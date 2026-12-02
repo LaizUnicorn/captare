@@ -1,0 +1,488 @@
+//! One overlay surface per monitor: coordinate mapping and rendering.
+
+use super::*;
+
+impl OverlayView {
+    pub(super) fn global(&self, p: Point<Pixels>) -> (f32, f32) {
+        let x: f32 = p.x.into();
+        let y: f32 = p.y.into();
+        (x + self.monitor.logical.x as f32, y + self.monitor.logical.y as f32)
+    }
+
+    pub(super) fn local(&self, x: f32, y: f32) -> Point<Pixels> {
+        point(px(x - self.monitor.logical.x as f32), px(y - self.monitor.logical.y as f32))
+    }
+
+    pub(super) fn local_rect(&self, r: RectF) -> Bounds<Pixels> {
+        Bounds::new(self.local(r.x, r.y), size(px(r.w), px(r.h)))
+    }
+
+    /// Local screen points of a shape for [`crate::ui::editor::paint_preview`].
+    pub(super) fn preview_points(&self, s: &Shape) -> Vec<Point<Pixels>> {
+        match &s.kind {
+            ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => points.iter().map(|p| self.local(p.x, p.y)).collect(),
+            _ => vec![self.local(s.start.x, s.start.y), self.local(s.end.x, s.end.y)],
+        }
+    }
+
+    /// After an event: give keyboard focus back to the surface once no text field is open.
+    pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).text_edit.is_none() && !self.focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+    }
+}
+
+impl Render for OverlayView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Free GPU memory of composites replaced since the last frame.
+        let stale = self.session.update(cx, |s, _| s.layers.get_mut(self.index).map(|l| std::mem::take(&mut l.stale)).unwrap_or_default());
+        for img in stale {
+            let _ = window.drop_image(img);
+        }
+        let theme = Theme::get(cx).clone();
+        let shown_at = *self.shown_at.get_or_insert_with(std::time::Instant::now);
+        let s = self.session.read(cx);
+        if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_FRAMES) {
+            static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let t = T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0;
+            let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            eprintln!("overlay-frame mon={} t={t:.1} wall={wall:.3} active={} cursor={:.0},{:.0}", self.index, window.is_window_active(), s.cursor.0, s.cursor.1);
+        }
+        let accent = crate::theme::from_core(s.settings.border_color);
+        // Animation: the dimming fades in on open and out on close; a capture flashes the
+        // selection; the selection border's dashes crawl ("marching ants").
+        let now = std::time::Instant::now();
+        let since_open = now.duration_since(shown_at).as_secs_f32();
+        let open_t = ease_out(since_open * 1000.0 / OPEN_FADE_MS as f32);
+        let (close_t, flash) = match s.closed_at {
+            Some((at, captured)) => {
+                let ms = if captured { CAPTURE_FADE_MS } else { CANCEL_FADE_MS } as f32;
+                (ease_out(now.duration_since(at).as_secs_f32() * 1000.0 / ms), captured)
+            }
+            None => (0.0, false),
+        };
+        let fade = open_t * (1.0 - close_t);
+        let ants_phase = since_open * ANTS_SPEED;
+        let dim = with_alpha(gpui::rgb(0x000000), s.settings.dim_opacity * fade);
+        let mode = s.mode;
+        let selection = s.selection;
+        let hovered = s.hovered_window.and_then(|i| s.windows.get(i)).map(|w| RectF::from_rect(w.logical));
+        let cursor = s.cursor;
+        let on_this_monitor = self.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32);
+        let dragging = s.drag.is_some() || s.adrag.is_some();
+        let ruler = s.ruler;
+        let annotate = s.annotate;
+        let tool = s.tool;
+        let drawing_tool = s.annotating() && tool != ATool::Select;
+        let show_mag = mode != OverlayMode::Transparent
+            && !s.closing
+            && !drawing_tool
+            && s.settings.show_magnifier
+            && on_this_monitor
+            && (mode == OverlayMode::ColorPicker || selection.is_none() || s.drag.is_some());
+        // Crosshair only while choosing or dragging out a region, never once one is picked.
+        let show_cross = mode != OverlayMode::Transparent
+            && !s.closing
+            && s.settings.show_crosshair
+            && on_this_monitor
+            && mode != OverlayMode::Window
+            && (selection.is_none() || matches!(s.drag, Some(Drag::New { .. })));
+        let mag_px = s.settings.magnifier_pixels.clamp(5, 41) | 1;
+        let mag_zoom = s.magnifier_zoom;
+        let mag_circle = s.settings.magnifier_shape == captare_core::config::MagnifierShape::Circle;
+        let mag_pixels: Vec<Option<[u8; 4]>> = if show_mag {
+            let half = (mag_px / 2) as i32;
+            // Sample at physical resolution around the cursor.
+            let shot = s.shot_for(cursor.0, cursor.1);
+            let (sx, sy) = shot.map(|sh| sh.monitor.scale_xy()).unwrap_or((1.0, 1.0));
+            let mut v = Vec::with_capacity((mag_px * mag_px) as usize);
+            for dy in -half..=half {
+                for dx in -half..=half {
+                    v.push(s.pixel_at(cursor.0 + dx as f32 / sx as f32, cursor.1 + dy as f32 / sy as f32));
+                }
+            }
+            v
+        } else {
+            vec![]
+        };
+        let center_color = s.pixel_at(cursor.0, cursor.1);
+        let size_label = s.size_label();
+        let ruler_text = s.ruler_text();
+        let show_toolbar = mode == OverlayMode::Region && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
+        // Only the monitor holding most of the selection shows its action bar (every
+        // surface would otherwise draw one, clamped to its own edge).
+        let bar_monitor = selection.and_then(|r| {
+            let overlap = |m: &captare_core::Rect| {
+                let w = ((m.x + m.w) as f32).min(r.x + r.w) - (m.x as f32).max(r.x);
+                let h = ((m.y + m.h) as f32).min(r.y + r.h) - (m.y as f32).max(r.y);
+                w.max(0.0) * h.max(0.0)
+            };
+            s.shots.iter().map(|sh| sh.monitor.logical).max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+        });
+        let show_toolbar = show_toolbar && bar_monitor.is_none_or(|m| m == self.monitor.logical);
+        let show_info = s.settings.show_info;
+        let hint = match mode {
+            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
+                tr("Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel")
+            }
+            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
+            OverlayMode::Freehand => tr("Draw a shape around the area · Esc to cancel"),
+            OverlayMode::Window => tr("Click a window to capture it · Esc to cancel"),
+            OverlayMode::ColorPicker => tr("Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel"),
+            OverlayMode::Ruler => tr("Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"),
+        };
+        let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
+        let cursor_monitor = s.layout.monitor_at(cursor.0 as i32, cursor.1 as i32).map(|m| m.name == self.monitor.name);
+        let hint_here = cursor_monitor.unwrap_or(first_monitor);
+        let image = (mode != OverlayMode::Transparent).then(|| s.layers.get(self.index).map(|l| l.composite.clone().unwrap_or_else(|| l.original.clone()))).flatten();
+        let mon = self.monitor.clone();
+        let sess = self.session.clone();
+
+        // Annotation overlays in local coordinates.
+        let preview = match &s.adrag {
+            Some(ADrag::Draw(shape)) => Some((shape.clone(), self.preview_points(shape))),
+            Some(ADrag::Move { index, .. } | ADrag::Handle { index, .. }) => {
+                // The composite lags behind while dragging: outline the live geometry.
+                s.shapes.get(*index).map(|sh| (sh.clone(), self.preview_points(sh)))
+            }
+            _ => None,
+        };
+        let clone_rect = match &s.adrag {
+            Some(ADrag::Clone { start, end }) => Some(self.local_rect(RectF::from_points(*start, *end))),
+            _ => None,
+        };
+        let editing_index = s.text_edit.as_ref().and_then(|t| t.index);
+        let selected_shape = s.selected_shape.filter(|i| annotate && Some(*i) != editing_index).and_then(|i| s.shapes.get(i)).map(|sh| {
+            let b = sh.bounds();
+            let r = Bounds::from_corners(self.local(b.x as f32, b.y as f32), self.local(b.right() as f32, b.bottom() as f32));
+            let hs: Vec<_> = sh.handles().into_iter().map(|(_, p)| self.local(p.x, p.y)).collect();
+            (r, hs)
+        });
+        let region_handles = !annotate || tool == ATool::Region;
+        // Toolbar placement.
+        let toolbar_here = annotate
+            && !s.closing
+            && match s.toolbar_pos {
+                Some((x, y)) => s.layout.monitor_at(x as i32 + 20, y as i32 + 10).map(|m| m.name == self.monitor.name).unwrap_or(self.index == s.toolbar_monitor.unwrap_or(0)),
+                None => self.index == s.toolbar_monitor.or_else(|| s.shots.iter().position(|sh| sh.monitor.primary)).unwrap_or(0),
+            };
+        let toolbar_local = s.toolbar_pos.map(|(x, y)| self.local(x, y));
+        let grabbing = s.toolbar_grab.is_some();
+        let tb_state = ToolbarState {
+            tool,
+            opts: s.options_tool().opts(),
+            color: s.current_color(),
+            width_level: s.width_level,
+            font_level: s.font_level,
+            strength_level: s.strength_level,
+            can_undo: !s.history.is_empty(),
+            can_redo: !s.future.is_empty(),
+            has_selected: s.selected_shape.is_some(),
+        };
+        let text_edit =
+            s.text_edit.as_ref().filter(|t| self.monitor.logical.contains(t.at.0 as i32, t.at.1 as i32)).map(|t| (self.local(t.at.0, t.at.1), t.state.clone(), t.balloon));
+        let text_style = (s.style.stroke, FONT_SIZES[s.font_level]);
+        let emoji_at = s.emoji_at.filter(|p| self.monitor.logical.contains(p.0 as i32, p.1 as i32)).map(|p| self.local(p.0, p.1));
+
+        // Convert selection etc. to local coordinates.
+        let sel_local = selection.map(|r| self.local_rect(r));
+        let extra_local: Vec<_> = s.extra.iter().map(|r| self.local_rect(*r)).collect();
+        let hov_local = hovered.filter(|_| selection.is_none()).map(|r| self.local_rect(r));
+        let cur_local = self.local(cursor.0, cursor.1);
+        let has_box = !matches!(mode, OverlayMode::ColorPicker | OverlayMode::Ruler) && (sel_local.is_some() || hov_local.is_some());
+        let animating = open_t < 1.0 || (s.closed_at.is_some() && close_t < 1.0) || (has_box && !s.closing);
+        let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
+        let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
+
+        let closing = s.closing;
+        let shapes_empty = s.shapes.is_empty();
+        let cursor_style = match mode {
+            _ if closing => CursorStyle::Arrow,
+            OverlayMode::Window => CursorStyle::PointingHand,
+            _ if annotate && tool == ATool::Select => CursorStyle::Arrow,
+            _ if annotate && matches!(tool, ATool::Text | ATool::Balloon) => CursorStyle::IBeam,
+            _ => CursorStyle::Crosshair,
+        };
+
+        let mut root = div()
+            .id(gpui::ElementId::Name(format!("overlay-{}", mon.name).into()))
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .cursor(cursor_style)
+            .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &theme))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                this.session.update(cx, |s, cx| s.on_key(ev, cx));
+                this.refocus(window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    let p = this.global(ev.position);
+                    this.session.update(cx, |s, cx| s.on_down(p, ev.button, ev.modifiers, ev.click_count, window, cx));
+                    this.refocus(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    let p = this.global(ev.position);
+                    this.session.update(cx, |s, cx| s.on_down(p, ev.button, ev.modifiers, ev.click_count, window, cx));
+                    this.refocus(window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let p = this.global(ev.position);
+                this.session.update(cx, |s, cx| s.on_move(p, ev.modifiers, cx));
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                    let p = this.global(ev.position);
+                    this.session.update(cx, |s, cx| s.on_up(p, cx));
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                this.session.update(cx, |s, cx| s.on_scroll(ev, cx));
+            }))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _cx| {
+                        if let Some(image) = image.clone() {
+                            let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, image, 0, false);
+                        }
+                        // Everything else goes in a layer above the screenshot: within one
+                        // layer gpui draws images after quads, which hid the dimming.
+                        window.paint_layer(bounds, |window| {
+                            // Dim everything except the selection / hovered window.
+                            let clear: Vec<Bounds<Pixels>> = match (mode, sel_local, hov_local) {
+                                (OverlayMode::ColorPicker | OverlayMode::Ruler, _, _) => vec![],
+                                (_, Some(s), _) => std::iter::once(s).chain(extra_local.iter().copied()).collect(),
+                                (_, None, Some(h)) => vec![h],
+                                _ => vec![],
+                            };
+                            paint_dim(window, bounds, &clear, dim, mode == OverlayMode::Ruler);
+                            if flash {
+                                let a = 0.45 * (1.0 - close_t);
+                                for r in &clear {
+                                    window.paint_quad(fill(*r, with_alpha(gpui::rgb(0xffffff), a)));
+                                }
+                            }
+                            if !closing {
+                                for r in &clear {
+                                    paint_marching_ants(window, r.dilate(px(1.0)), ants_phase, accent);
+                                }
+                            }
+                            if let (Some(s), true, false) = (sel_local, region_handles, closing) {
+                                paint_handles(window, s, accent);
+                            }
+                            if let Some((shape, pts)) = &preview {
+                                crate::ui::editor::paint_preview(window, shape, pts, 1.0, accent);
+                            }
+                            if let Some(r) = clone_rect {
+                                window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5)));
+                            }
+                            if let Some((b, hs)) = &selected_shape {
+                                window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));
+                                for h in hs {
+                                    let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
+                                    window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                                }
+                            }
+                            if free_local.len() > 1 {
+                                let mut pb = PathBuilder::stroke(px(2.0));
+                                pb.move_to(free_local[0]);
+                                for p in &free_local[1..] {
+                                    pb.line_to(*p);
+                                }
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, accent);
+                                }
+                            }
+                            if let Some((a, b)) = ruler_local {
+                                let mut pb = PathBuilder::stroke(px(2.0));
+                                pb.move_to(a);
+                                pb.line_to(b);
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, accent);
+                                }
+                                let r = Bounds::from_corners(point(a.x.min(b.x), a.y.min(b.y)), point(a.x.max(b.x), a.y.max(b.y)));
+                                window.paint_quad(crate::ui::widgets::outline(r, with_alpha(accent, 0.6), gpui::BorderStyle::Dashed));
+                                for p in [a, b] {
+                                    window.paint_quad(fill(Bounds::centered_at(p, size(px(7.0), px(7.0))), accent).corner_radii(px(3.5)));
+                                }
+                            }
+                            if show_cross && !show_mag {
+                                let c = with_alpha(accent, 0.55);
+                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, cur_local.y), size(bounds.size.width, px(1.0))), c));
+                                window.paint_quad(fill(Bounds::new(point(cur_local.x, bounds.origin.y), size(px(1.0), bounds.size.height)), c));
+                            }
+                            if show_mag {
+                                paint_magnifier(window, bounds, cur_local, &mag_pixels, mag_px, mag_zoom, accent, mag_circle);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+
+        // Labels.
+        let label = |text: String| div().whitespace_nowrap().opacity(fade).px_2().py_1().rounded_md().bg(with_alpha(gpui::rgb(0x101214), 0.85)).text_color(gpui::rgb(0xffffff)).text_xs().child(text);
+        if show_info {
+            if let (Some(s), Some(text)) = (sel_local, size_label.clone()) {
+                let y = if s.origin.y > px(28.0) { s.origin.y - px(26.0) } else { s.origin.y + px(4.0) };
+                root = root.child(div().absolute().left(s.origin.x).top(y).child(label(text)));
+            }
+            if let (Some(text), Some((_, b))) = (ruler_text, ruler_local) {
+                root = root.child(div().absolute().left(b.x + px(12.0)).top(b.y + px(12.0)).child(label(text)));
+            }
+            if on_this_monitor
+                && !drawing_tool
+                && mode != OverlayMode::Transparent
+                && (mode == OverlayMode::ColorPicker || (selection.is_none() && !dragging))
+                && let Some(c) = center_color
+            {
+                let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0 as i32, cursor.1 as i32, c[0], c[1], c[2]);
+                let mag_size = mag_px as f32 * mag_zoom as f32;
+                let (lx, ly) = mag_origin(cur_local, mag_size, self.monitor.logical);
+                let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
+                root = root
+                    .child(div().absolute().left(px(lx)).top(px(ly + if show_mag { mag_size + 6.0 } else { 20.0 })).child(label(text).flex().items_center().gap_1().child(swatch)));
+            }
+        }
+        if hint_here && !dragging && selection.is_none() && !(annotate && !shapes_empty) {
+            let top = match (toolbar_here, toolbar_local, self.tb_bounds) {
+                (true, None, Some(b)) => f32::from(b.origin.y + b.size.height) + 10.0,
+                (true, None, None) => 110.0,
+                _ => 18.0,
+            };
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(top))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .px_4()
+                    // Wraps on a narrow monitor instead of running past the edges.
+                    .child(div().min_w_0().px_4().py_2().rounded_lg().bg(with_alpha(gpui::rgb(0x101214), 0.82)).text_color(gpui::rgb(0xe8e8e8)).text_sm().child(hint)),
+            );
+        }
+        if show_toolbar && let Some(s) = sel_local {
+            let tb_w = 9.0 * 34.0 + 12.0;
+            let view_w: f32 = window.viewport_size().width.into();
+            let view_h: f32 = window.viewport_size().height.into();
+            let sx: f32 = s.origin.x.into();
+            let sy: f32 = (s.origin.y + s.size.height).into();
+            let x = (sx + f32::from(s.size.width) - tb_w).clamp(4.0, (view_w - tb_w - 4.0).max(4.0));
+            let y = if sy + 48.0 < view_h { sy + 8.0 } else { (f32::from(s.origin.y) - 46.0).max(4.0) };
+            let act = |icon: &'static str, tip: &'static str, a: QuickAction| {
+                let sess = sess.clone();
+                icon_button(icon, tip, &theme).on_click(move |_, _, cx| {
+                    sess.update(cx, |s, cx| s.finish(a, cx));
+                })
+            };
+            let sess2 = sess.clone();
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .flex()
+                    .gap_0p5()
+                    .p_1()
+                    .rounded_lg()
+                    .bg(with_alpha(theme.bg, 0.96))
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .cursor(CursorStyle::Arrow)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(act("edit", tr("Annotate (Ctrl+E)"), QuickAction::Edit))
+                    .child(act("copy", tr("Copy (Ctrl+C)"), QuickAction::Copy))
+                    .child(act("save", tr("Save (Ctrl+S)"), QuickAction::Save))
+                    .child(act("upload", tr("Upload (Ctrl+U)"), QuickAction::Upload))
+                    .child(act("pin", tr("Pin to Screen (Ctrl+P)"), QuickAction::Pin))
+                    .child(act("text", tr("Recognize Text"), QuickAction::Ocr))
+                    .child(act("qr", tr("Scan QR Code"), QuickAction::Qr))
+                    .child(act("check", tr("Capture (Enter)"), QuickAction::Default))
+                    .child(icon_button("close", tr("Cancel (Esc)"), &theme).on_click(move |_, _, cx| {
+                        sess2.update(cx, |s, cx| s.cancel(cx));
+                    })),
+            );
+        }
+        if let Some((p, state, balloon)) = text_edit {
+            let (color, fs) = text_style;
+            root = root.child(
+                div().absolute().left(p.x - px(9.0)).top(p.y - px(5.0)).cursor(CursorStyle::IBeam).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                    text_area("overlay-text")
+                        .state(state.downgrade())
+                        .placeholder(if balloon { tr("Balloon text · Ctrl+Enter to finish") } else { tr("Type text · Ctrl+Enter to finish") })
+                        .placeholder_color(theme.text_muted)
+                        .caret_color(crate::ui::widgets::hsla(theme.accent))
+                        .min_w(px(180.0))
+                        .px_2()
+                        .py_1()
+                        .text_size(px(fs))
+                        .text_color(from_core(color))
+                        .bg(with_alpha(theme.surface, 0.85))
+                        .border_1()
+                        .border_color(theme.accent)
+                        .rounded_md(),
+                ),
+            );
+        }
+        if let Some(p) = emoji_at {
+            let w = crate::ui::emoji::width() + 16.0;
+            let x = f32::from(p.x).min(self.monitor.logical.w as f32 - w - 8.0).max(8.0);
+            let y = f32::from(p.y).min(self.monitor.logical.h as f32 - 330.0).max(8.0);
+            let sess = sess.clone();
+            let grid = crate::ui::emoji::picker("ann-emoji", &theme, move |e, _, cx| {
+                sess.update(cx, |s, cx| s.place_emoji(e, cx));
+            });
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .p_2()
+                    .rounded_lg()
+                    .bg(theme.bg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .cursor(CursorStyle::Arrow)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(grid),
+            );
+        }
+        if toolbar_here {
+            let tb = self.annotation_toolbar(&tb_state, &theme, cx);
+            root = match toolbar_local {
+                Some(p) => root.child(div().absolute().left(p.x).top(p.y).opacity(fade).child(tb)),
+                None => root.child(div().absolute().top(px(12.0) - px(10.0 * (1.0 - open_t))).left_0().w_full().flex().justify_center().opacity(fade).child(tb)),
+            };
+        }
+        // While the toolbar is dragged, the pointer is a closed hand everywhere (it can
+        // leave the grip mid-drag); it opens again on release.
+        if grabbing {
+            root = root.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand));
+        }
+        // Keep redrawing while something moves (~60 fps); idle overlays draw nothing.
+        if animating && !self.tick_pending {
+            self.tick_pending = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.tick_pending = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        root
+    }
+}

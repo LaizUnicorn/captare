@@ -1,0 +1,436 @@
+//! The history page: thumbnail grid, cards and the full-size preview (lightbox).
+
+use super::*;
+
+/// Smallest history card width; cards grow to fill the row.
+const CARD_MIN_W: f32 = 188.0;
+const CARD_GAP: f32 = 16.0;
+/// Horizontal padding of the page (`p_6` on both sides) plus room for the scrollbar.
+const HISTORY_PAGE_PAD: f32 = 48.0 + 12.0;
+/// Height of a card's name line below the thumbnail (`gap_1` + `text_sm` line).
+const CARD_LABEL_H: f32 = 4.0 + 20.0;
+
+/// Columns and card width that fill `avail` logical pixels.
+fn grid_columns(avail: f32) -> (usize, f32) {
+    let avail = avail.max(CARD_MIN_W);
+    let cols = (((avail + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).floor() as usize).max(1);
+    (cols, (avail - CARD_GAP * (cols - 1) as f32) / cols as f32)
+}
+
+impl MainWindow {
+    /// Minimal history card: thumbnail (click to preview) and file name. Every action is
+    /// in the right-click menu (also reachable from the "⋯" button shown on hover).
+    pub(super) fn history_card(&self, e: &HistoryEntry, i: usize, thumb_h: f32, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = e.id;
+        let thumb = self.thumbs.get(&id).cloned();
+        let kind_icon = match e.kind {
+            EntryKind::Image => "image",
+            EntryKind::Video => "video",
+            EntryKind::Text => "text",
+            EntryKind::Url => "link",
+            EntryKind::File => "file",
+        };
+        let menu_open = self.menu.open == Some(MenuKey::History(id));
+        let group: SharedString = format!("hcard-{id}").into();
+        let accent = t.accent;
+        div()
+            .id(ElementId::Name(format!("hist-{id}").into()))
+            .group(group.clone())
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    mw.open_history_menu(id, ev.position, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .id(ElementId::Name(format!("hist-thumb-{id}").into()))
+                    .relative()
+                    .h(px(thumb_h))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(t.radius + 2.0))
+                    .overflow_hidden()
+                    .bg(t.bg_alt)
+                    .border_1()
+                    .border_color(if menu_open { accent } else { with_alpha(t.border, 0.6) })
+                    // Highlight while the pointer is anywhere on the card, the "⋯" button included.
+                    .group_hover(group.clone(), move |s| s.border_color(accent))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |mw, _, window, cx| mw.open_preview(i, window, cx)))
+                    .child(match thumb {
+                        Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
+                        None => icon(kind_icon, t.text_muted, 32.0).into_any_element(),
+                    })
+                    .when(e.favorite, |d| {
+                        // On a dark disc so it stays visible on any thumbnail.
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(5.0))
+                                .left(px(5.0))
+                                .size(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(with_alpha(gpui::rgb(0x000000), 0.55))
+                                .child(icon("star", t.warning, 14.0)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("hist-more-{id}").into()))
+                            .absolute()
+                            .top(px(4.0))
+                            .right(px(4.0))
+                            .size(px(26.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(t.radius))
+                            .bg(with_alpha(t.bg, 0.92))
+                            .border_1()
+                            .border_color(t.border)
+                            .opacity(if menu_open { 1.0 } else { 0.0 })
+                            .group_hover(group, |s| s.opacity(1.0))
+                            .cursor_pointer()
+                            .tooltip(tooltip_text(tr("More Actions")))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    mw.open_history_menu(id, ev.position, window, cx);
+                                }),
+                            )
+                            .child(icon("more", t.text, 16.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .id(ElementId::Name(format!("hist-name-{id}").into()))
+                    .px_1()
+                    .text_sm()
+                    .truncate()
+                    .text_color(if menu_open { t.accent } else { t.text })
+                    .tooltip(text_tooltip(e.file_name.clone()))
+                    .child(e.file_name.clone()),
+            )
+    }
+
+    pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let (search_state, search_el) = text_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
+        let search = search_state.read(cx).as_str().to_string();
+        thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+        let changed = LAST.with(|l| {
+            let mut l = l.borrow_mut();
+            let changed = *l != search;
+            if changed {
+                l.clone_from(&search);
+            }
+            changed
+        });
+        if self.history_dirty || changed {
+            if changed {
+                self.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+            }
+            self.load_history(cx, search);
+        }
+        let ent = cx.entity();
+        let kinds: [(Option<EntryKind>, &str); 6] = [
+            (None, tr("All")),
+            (Some(EntryKind::Image), tr("Images")),
+            (Some(EntryKind::Video), tr("Videos")),
+            (Some(EntryKind::File), tr("Files")),
+            (Some(EntryKind::Text), tr("Text")),
+            (Some(EntryKind::Url), tr("URLs")),
+        ];
+        // Fill the page width: as many columns as fit at the minimum card width, each
+        // stretched to share the leftover space; thumbnails keep a 3:2 shape. Only the
+        // visible rows are built (uniform list), so long histories stay fast.
+        let (cols, card_w) = grid_columns(f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        let thumb_h = (card_w * 0.66).round();
+        let rows = self.history.len().div_ceil(cols);
+        let grid = gpui::uniform_list(
+            "history-grid",
+            rows,
+            cx.processor(move |mw: &mut MainWindow, range: std::ops::Range<usize>, _window, cx| {
+                let t = Theme::get(cx).clone();
+                range
+                    .map(|r| {
+                        let mut row = div().w_full().flex().gap(px(CARD_GAP)).pb(px(CARD_GAP)).h(px(thumb_h + CARD_LABEL_H + CARD_GAP));
+                        for c in 0..cols {
+                            let i = r * cols + c;
+                            row = row.child(match mw.history.get(i).cloned() {
+                                Some(e) => div().flex_1().min_w_0().child(mw.history_card(&e, i, thumb_h, &t, cx)),
+                                None => div().flex_1().min_w_0(),
+                            });
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.history_scroll)
+        .flex_1()
+        .min_h_0();
+        let filtered = !self.history_search.trim().is_empty() || self.history_kind.is_some();
+        let empty = (self.history.is_empty() && !self.history_loading).then(|| match &self.history_error {
+            Some(err) => div().py_12().flex().justify_center().child(div().max_w(px(560.0)).text_sm().text_color(t.danger).child(trf!("Cannot read the history: {error}", error = err))),
+            None => div().py_12().flex().justify_center().child(muted(
+                if filtered { tr("No entries match the search or filter.") } else { tr("Nothing here yet — your captures and uploads will appear here.") },
+                t,
+            )),
+        });
+        let nothing_to_clear = self.history.is_empty() && !filtered && !self.history_loading;
+        let count = (!self.history.is_empty()).then(|| {
+            let n = self.history.len();
+            muted(trn!("{n} entry", "{n} entries", n), t)
+        });
+        div()
+            .size_full()
+            .p_6()
+            .pr(px(12.0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(
+                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(|_, _, _, cx| {
+                    let hist = AppState::get(cx).history.clone();
+                    cx.spawn(async move |mw, cx| {
+                        let h2 = hist.clone();
+                        let n = cx.background_spawn(async move { h2.lock().ok().and_then(|h| h.count().ok()).unwrap_or(0) }).await;
+                        if n == 0 {
+                            return;
+                        }
+                        let answer = crate::ui::confirm::ask(
+                            crate::ui::confirm::Confirm {
+                                title: tr("Clear History").into(),
+                                heading: tr("Clear the entire history?").into(),
+                                message: trn!(
+                                    "This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone.",
+                                    "This removes all {n} entries from the history list, along with their thumbnails and links. Files on disk and uploaded files are not deleted. This cannot be undone.",
+                                    n
+                                ),
+                                details: Vec::new(),
+                                confirm: tr("Clear History").into(),
+                                cancel: tr("Cancel").into(),
+                                danger: true,
+                                checkbox: None,
+                            },
+                            cx,
+                        )
+                        .await;
+                        if !answer.confirmed {
+                            return;
+                        }
+                        // Entries and thumbnails only: files on disk stay.
+                        let r = cx
+                            .background_spawn(async move {
+                                hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.clear()?;
+                                crate::pipeline::remove_all_thumbnails();
+                                anyhow::Ok(())
+                            })
+                            .await;
+                        let _ = mw.update(cx, |mw, cx| {
+                            if let Err(e) = r {
+                                crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
+                                mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
+                            }
+                            mw.close_preview();
+                            mw.history.clear();
+                            refresh_history(cx);
+                        });
+                    })
+                    .detach();
+                })),
+            ))
+            .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).child(search_el)).child(segmented(
+                "hkind",
+                &kinds,
+                &self.history_kind,
+                move |k, cx| {
+                    ent.update(cx, |mw, cx| {
+                        mw.history_kind = k;
+                        mw.history_dirty = true;
+                        mw.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        cx.notify();
+                    })
+                },
+                t,
+            )))
+            .children(self.notice_el(t, cx).map(|n| n.mr(px(12.0)).mb_0()))
+            .children(empty)
+            .child(grid)
+    }
+
+    pub(super) fn step_preview(&mut self, d: i64) {
+        if let Some(i) = self.preview {
+            let n = self.history.len() as i64;
+            if n > 0 {
+                self.preview = Some(((i as i64 + d).rem_euclid(n)) as usize);
+                self.view.reset();
+            }
+        }
+    }
+
+    /// Full-window preview of a history entry, with previous/next arrows (ShareX style).
+    pub(super) fn lightbox(&mut self, i: usize, e: HistoryEntry, sf: f32, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let n = self.history.len();
+        let file = e.file_path.clone().filter(|p| p.exists());
+        let thumb = crate::pipeline::thumbnail_path(e.id);
+        let image_path = match (e.kind, &file) {
+            (EntryKind::Image, Some(f)) => Some(f.clone()),
+            _ => thumb.exists().then_some(thumb),
+        };
+        let arrow = |id: &'static str, ic: &'static str, d: i64, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .size(px(52.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(with_alpha(gpui::rgb(0x000000), 0.45))
+                .hover(|s| s.bg(with_alpha(gpui::rgb(0x000000), 0.7)))
+                .cursor_pointer()
+                .child(icon(ic, gpui::rgb(0xffffff), 28.0))
+                .on_click(cx.listener(move |mw, _, _, cx| {
+                    mw.step_preview(d);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+        };
+        let zoomable = image_path.is_some();
+        let center: gpui::AnyElement = match image_path {
+            Some(p) => self.zoomable_image(p, sf, cx),
+            None => div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(icon(
+                    match e.kind {
+                        EntryKind::Video => "video",
+                        EntryKind::Text => "text",
+                        EntryKind::Url => "link",
+                        _ => "file",
+                    },
+                    gpui::rgb(0xdddddd),
+                    64.0,
+                ))
+                .child(div().max_w(px(640.0)).px_4().text_center().text_color(gpui::rgb(0xdddddd)).child(e.file_name.clone()))
+                .into_any_element(),
+        };
+        let zoom_controls = self.zoom_controls(cx);
+        let f_open = file.clone();
+        let f_edit = file.clone().filter(|_| e.kind == EntryKind::Image);
+        let url = e.best_url().map(str::to_string);
+        let url2 = url.clone();
+        let no_file = file.is_none();
+        let meta = [
+            Some(e.created.format("%Y-%m-%d %H:%M").to_string()),
+            e.width.zip(e.height).map(|(w, h)| format!("{w} × {h}")),
+            e.size.map(human_size),
+            Some(trf!("{index} of {count}", index = i + 1, count = n)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+        div()
+            .id("lightbox")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(with_alpha(gpui::rgb(0x000000), 0.88))
+            .cursor_pointer()
+            // Clicking anywhere in the preview (except the controls) closes it; when
+            // zoomed in, clicks on the image (and drags) don't.
+            .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, _, cx| {
+                if mw.view.dragged || (mw.view.is_zoomed_in() && mw.view.hits_image(ev.position())) {
+                    mw.view.dragged = false;
+                    return;
+                }
+                mw.close_preview();
+                cx.notify();
+            }))
+            .child(
+                // The image uses the whole area (zoomed images pan under the arrows);
+                // the fitted size keeps clear of them (see `zoom::FIT_MARGIN`).
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(div().absolute().inset_0().flex().items_center().justify_center().child(center))
+                    .child(div().absolute().left(px(16.0)).top_0().bottom_0().flex().items_center().child(arrow("lb-prev", "chevron-left", -1, cx)))
+                    .child(div().absolute().right(px(16.0)).top_0().bottom_0().flex().items_center().child(arrow("lb-next", "chevron-right", 1, cx))),
+            )
+            .child(
+                div()
+                    .id("lb-bar")
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .bg(with_alpha(gpui::rgb(0x000000), 0.5))
+                    .text_color(gpui::rgb(0xeeeeee))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().id("lb-name").truncate().text_sm().tooltip(text_tooltip(e.file_name.clone())).child(e.file_name.clone()))
+                            .child(div().text_xs().text_color(gpui::rgb(0xaaaaaa)).child(meta)),
+                    )
+                    .when(zoomable, |d| d.child(zoom_controls))
+                    .when_some(f_open, |d, f| {
+                        d.child(button("lb-open", tr("Open"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: f.clone() })))
+                    })
+                    .when_some(f_edit, |d, f| {
+                        d.child(
+                            button("lb-edit", tr("Annotate"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::EditImage { path: f.clone() })),
+                        )
+                    })
+                    .when_some(url.filter(|_| no_file), |d, u| {
+                        d.child(button("lb-open-url", tr("Open Link"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: u.clone() })))
+                    })
+                    .when_some(url2, |d, u| {
+                        d.child(
+                            button("lb-copy", tr("Copy Link"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::CopyText { text: u.clone() })),
+                        )
+                    })
+                    .child(button("lb-close", tr("Close"), ButtonKind::Primary, t).on_click(cx.listener(|mw, _, _, cx| {
+                        mw.close_preview();
+                        cx.notify();
+                    }))),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_fills_the_width() {
+        let (cols, w) = grid_columns(900.0);
+        assert_eq!(cols, 4);
+        assert!(w >= CARD_MIN_W);
+        assert!((w * 4.0 + CARD_GAP * 3.0 - 900.0).abs() < 0.01);
+        // Narrower than one card: a single card of the minimum width.
+        assert_eq!(grid_columns(50.0), (1, CARD_MIN_W));
+    }
+}

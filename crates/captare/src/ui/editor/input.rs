@@ -1,0 +1,452 @@
+//! Mouse and keyboard handling of the editor canvas (ShareX bindings).
+
+use super::selection::Order;
+use super::*;
+
+impl Editor {
+    pub(super) fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        if self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let zoom = self.effective_zoom(window.scale_factor());
+        let raw = self.to_image(ev.position, zoom);
+        if ev.button == MouseButton::Middle || (ev.button == MouseButton::Left && ev.modifiers.alt) {
+            self.drag = Some(Drag::Pan { last: ev.position });
+            return;
+        }
+        if ev.button == MouseButton::Right {
+            // ShareX: right-click cancels the shape being drawn, else deletes the shape
+            // under the pointer.
+            if matches!(self.drag, Some(Drag::Draw { .. })) {
+                self.drag = None;
+                self.end_live_now();
+            } else if self.drag.is_none() {
+                self.delete_at(raw, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if ev.button != MouseButton::Left {
+            return;
+        }
+        if self.text_edit.is_some() {
+            self.finish_text(cx);
+            return;
+        }
+        let ctrl = ev.modifiers.control || ev.modifiers.platform;
+        let p = self.snap(raw);
+        // Handles of a single selected shape take priority in every tool.
+        if let (Some(i), 1) = (self.primary(), self.sel.len()) {
+            let tol = 8.0 / zoom;
+            if let Some((h, _)) = self.doc.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - raw.x).abs() <= tol && (hp.y - raw.y).abs() <= tol)) {
+                self.push_undo();
+                self.drag = Some(Drag::Handle { index: i, handle: h });
+                self.begin_live(vec![i], window, cx);
+                return;
+            }
+        }
+        match self.tool {
+            Tool::Select => match self.doc.shape_at(raw) {
+                Some(i) if ctrl => self.toggle_selected(i),
+                Some(i) => {
+                    if !self.is_selected(i) {
+                        self.select_only(i);
+                    }
+                    if ev.click_count >= 2 {
+                        self.select_only(i);
+                        self.edit_text_of(i, window, cx);
+                        return;
+                    }
+                    // The undo snapshot is taken on the first actual movement.
+                    self.drag = Some(Drag::Move { last: raw, moved: false });
+                }
+                None => {
+                    if !ctrl && !ev.modifiers.shift {
+                        self.sel.clear();
+                    }
+                    self.drag = Some(Drag::Marquee { start: raw, end: raw, additive: ctrl || ev.modifiers.shift });
+                }
+            },
+            Tool::Crop => self.drag = Some(Drag::Crop { start: p, end: p }),
+            Tool::CutOut => self.drag = Some(Drag::CutOut { start: p, end: p }),
+            Tool::Clone => self.drag = Some(Drag::Clone { start: p, end: p }),
+            Tool::Emoji => self.menu = Some(Menu::Emoji(p)),
+            Tool::Eyedropper => {
+                let (bw, bh) = self.base_size();
+                if raw.x >= 0.0 && raw.y >= 0.0 && raw.x < bw && raw.y < bh {
+                    let px = self.doc.base.get_pixel(raw.x as u32, raw.y as u32).0;
+                    self.set_color(CRgba([px[0], px[1], px[2], 255]), cx);
+                    self.tool = Tool::Select;
+                }
+            }
+            Tool::ScreenImage => self.insert_from_screen(p, cx),
+            Tool::Sticker => self.insert_sticker(p, cx),
+            t if t.is_text() => {
+                let hit = self.doc.shape_at(raw).filter(|i| matches!(self.doc.shapes[*i].kind, ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. }));
+                match hit {
+                    Some(i) => self.edit_text_of(i, window, cx),
+                    None => self.start_text(None, p, String::new(), window, cx),
+                }
+            }
+            Tool::Step => {
+                let mut s = self.new_shape(ShapeKind::Step { number: 0 }, p);
+                s.end = p;
+                self.add_shape(s, cx);
+            }
+            Tool::Cursor => {
+                let mut s = self.new_shape(ShapeKind::Cursor, p);
+                s.end = IPoint { x: p.x + 24.0, y: p.y + 36.0 };
+                self.add_shape(s, cx);
+            }
+            t => {
+                if let Some(kind) = t.shape_kind(0, self.prefs.arrow_head) {
+                    let mut shape = self.new_shape(kind, p);
+                    if let ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } = &mut shape.kind {
+                        points.push(p);
+                    }
+                    self.sel.clear();
+                    self.drag = Some(Drag::Draw { shape, last: raw });
+                    self.begin_live(Vec::new(), window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.effective_zoom(window.scale_factor());
+        let raw = self.to_image(ev.position, zoom);
+        let p = self.snap(raw);
+        let (shift, ctrl) = (ev.modifiers.shift, ev.modifiers.control || ev.modifiers.platform);
+        let hover_changed = self.prefs.show_fps || self.hover.is_none_or(|h| (h.x as i32, h.y as i32) != (raw.x as i32, raw.y as i32));
+        self.hover = Some(raw);
+        if matches!(self.drag, Some(Drag::Move { moved: false, .. })) {
+            self.push_undo();
+            let sel = self.sel.clone();
+            self.begin_live(sel, window, cx);
+        }
+        let mut shapes_changed = false;
+        match &mut self.drag {
+            Some(Drag::Draw { shape, last }) => {
+                if ctrl {
+                    // ShareX: holding Ctrl while drawing moves the shape.
+                    shape.translate(raw.x - last.x, raw.y - last.y);
+                    *last = raw;
+                } else {
+                    *last = raw;
+                    match &mut shape.kind {
+                        ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => {
+                            if points.last().is_none_or(|q| (q.x - raw.x).abs() + (q.y - raw.y).abs() > 1.0 / zoom) {
+                                points.push(raw);
+                            }
+                            shape.end = raw;
+                        }
+                        ShapeKind::Line | ShapeKind::Arrow { .. } if shift => {
+                            let dx = p.x - shape.start.x;
+                            let dy = p.y - shape.start.y;
+                            let a = (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+                            let l = (dx * dx + dy * dy).sqrt();
+                            shape.end = IPoint { x: shape.start.x + l * a.cos(), y: shape.start.y + l * a.sin() };
+                        }
+                        _ if shift => {
+                            let d = (p.x - shape.start.x).abs().max((p.y - shape.start.y).abs());
+                            shape.end = IPoint { x: shape.start.x + d * (p.x - shape.start.x).signum(), y: shape.start.y + d * (p.y - shape.start.y).signum() };
+                        }
+                        _ => shape.end = p,
+                    }
+                }
+                shapes_changed = true;
+            }
+            Some(Drag::Move { last, moved }) => {
+                let (dx, dy) = (raw.x - last.x, raw.y - last.y);
+                for &i in &self.sel {
+                    if let Some(s) = self.doc.shapes.get_mut(i) {
+                        s.translate(dx, dy);
+                    }
+                }
+                *last = raw;
+                *moved = true;
+                shapes_changed = true;
+            }
+            Some(Drag::Handle { index, handle }) => {
+                let h = *handle;
+                if let Some(s) = self.doc.shapes.get_mut(*index) {
+                    s.drag_handle(h, p, shift);
+                }
+                shapes_changed = true;
+            }
+            Some(Drag::Pan { last }) => {
+                self.pan.0 += f32::from(ev.position.x - last.x);
+                self.pan.1 += f32::from(ev.position.y - last.y);
+                *last = ev.position;
+            }
+            Some(Drag::Marquee { end, .. }) => *end = raw,
+            Some(Drag::Crop { end, .. }) | Some(Drag::CutOut { end, .. }) | Some(Drag::Clone { end, .. }) => *end = p,
+            None => {
+                if hover_changed {
+                    cx.notify();
+                }
+                return;
+            }
+        }
+        if shapes_changed {
+            self.request_patch(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_up(&mut self, _ev: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        match self.drag.take() {
+            Some(Drag::Draw { shape, .. }) => {
+                let tiny = (shape.end.x - shape.start.x).abs() < 2.0 && (shape.end.y - shape.start.y).abs() < 2.0;
+                let is_path = matches!(shape.kind, ShapeKind::Freehand { .. } | ShapeKind::FreehandArrow { .. } | ShapeKind::Highlighter { .. });
+                if !tiny || is_path {
+                    self.add_shape(shape, cx);
+                    self.finish_live();
+                } else {
+                    self.end_live_now();
+                }
+            }
+            Some(Drag::Move { moved, .. }) => {
+                if moved {
+                    self.commit(cx);
+                    self.finish_live();
+                }
+            }
+            Some(Drag::Handle { .. }) => {
+                self.commit(cx);
+                self.finish_live();
+            }
+            Some(Drag::Marquee { start, end, additive }) => {
+                let hits = self.shapes_in(start, end);
+                if additive {
+                    for i in hits {
+                        if !self.is_selected(i) {
+                            self.sel.push(i);
+                        }
+                    }
+                } else {
+                    self.sel = hits;
+                }
+            }
+            Some(Drag::CutOut { start, end }) => self.cut_out(start, end, cx),
+            Some(Drag::Clone { start, end }) => {
+                let (bw, bh) = self.base_size();
+                let x0 = start.x.min(end.x).clamp(0.0, bw);
+                let y0 = start.y.min(end.y).clamp(0.0, bh);
+                let x1 = start.x.max(end.x).clamp(0.0, bw);
+                let y1 = start.y.max(end.y).clamp(0.0, bh);
+                if x1 - x0 >= 3.0 && y1 - y0 >= 3.0 {
+                    let source = captare_core::Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32);
+                    let off = 24.0;
+                    let mut s = self.new_shape(ShapeKind::Clone { source }, IPoint { x: x0 + off, y: y0 + off });
+                    s.end = IPoint { x: x1 + off, y: y1 + off };
+                    self.tool = Tool::Select;
+                    self.add_shape(s, cx);
+                }
+            }
+            Some(Drag::Crop { start, end }) => {
+                let (bw, bh) = self.base_size();
+                let x0 = start.x.min(end.x).clamp(0.0, bw);
+                let y0 = start.y.min(end.y).clamp(0.0, bh);
+                let x1 = start.x.max(end.x).clamp(0.0, bw);
+                let y1 = start.y.max(end.y).clamp(0.0, bh);
+                if x1 - x0 >= 4.0 && y1 - y0 >= 4.0 {
+                    self.push_undo();
+                    self.doc.crop = Some(captare_core::Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32));
+                    self.tool = Tool::Select;
+                    self.commit(cx);
+                }
+            }
+            Some(Drag::Pan { .. }) | None => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = ev.keystroke.key.as_str();
+        let m = &ev.keystroke.modifiers;
+        let ctrl = m.control || m.platform;
+        if self.text_edit.is_some() {
+            match k {
+                "escape" => self.finish_text(cx),
+                "enter" if ctrl => self.finish_text(cx),
+                _ => {}
+            }
+            return;
+        }
+        if matches!(self.menu, Some(Menu::Dialog(_))) {
+            if k == "escape" {
+                self.menu = None;
+                cx.notify();
+            }
+            return;
+        }
+        let pipeline = matches!(self.mode, EditorMode::Pipeline);
+        match k {
+            "escape" if self.menu.is_some() => self.menu = None,
+            "z" if ctrl && m.shift => self.redo(cx),
+            "z" if ctrl => self.undo_(cx),
+            "y" if ctrl => self.redo(cx),
+            "c" if ctrl && m.shift => self.action_copy(cx),
+            "c" if ctrl => {
+                if !self.copy_shapes() {
+                    self.action_copy(cx);
+                }
+            }
+            "x" if ctrl => self.cut_shapes(cx),
+            "v" if ctrl => self.paste(cx),
+            "d" if ctrl => self.duplicate(cx),
+            "a" if ctrl => self.select_all(),
+            "s" if ctrl && m.shift => self.action_save_as(window, cx),
+            "s" if ctrl => self.action_save(window, cx),
+            "u" if ctrl => self.action_upload(window, cx),
+            "p" if ctrl && m.shift => self.action_pin(cx),
+            "p" if ctrl => self.action_print(cx),
+            "n" if ctrl => self.open_dialog(Dialog::NewImage),
+            "o" if ctrl => self.action_open(cx),
+            "r" if ctrl && m.shift => self.apply_image_op(ImageOp::RotateRight, cx),
+            "home" => self.reorder(Order::Top, cx),
+            "end" => self.reorder(Order::Bottom, cx),
+            "pageup" => self.reorder(Order::Up, cx),
+            "pagedown" => self.reorder(Order::Down, cx),
+            "enter" => self.action_done(window, cx),
+            "space" if pipeline => self.action_done(window, cx),
+            "escape" => {
+                if self.sel.is_empty() {
+                    self.cancel(window);
+                } else {
+                    self.sel.clear();
+                }
+            }
+            "delete" if m.shift => self.clear_all(cx),
+            "delete" | "backspace" => self.delete_selected(cx),
+            "left" | "right" | "up" | "down" if !self.sel.is_empty() => {
+                let d = if m.shift { 10.0 } else { 1.0 };
+                let (dx, dy) = match k {
+                    "left" => (-d, 0.0),
+                    "right" => (d, 0.0),
+                    "up" => (0.0, -d),
+                    _ => (0.0, d),
+                };
+                let resize = if ctrl {
+                    Some(true)
+                } else if m.alt {
+                    Some(false)
+                } else {
+                    None
+                };
+                self.nudge(dx, dy, resize, cx);
+            }
+            "+" | "=" => self.zoom_by(1.25, window),
+            "-" => self.zoom_by(0.8, window),
+            "0" => self.zoom_fit(),
+            "1" if ctrl => self.zoom_actual(window),
+            key if !ctrl && !m.alt => match Tool::by_key(key) {
+                Some(t) => self.set_tool(t, cx),
+                None => return,
+            },
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
+        self.finish_text(cx);
+        self.menu = None;
+        self.tool = t;
+        if t != Tool::Select {
+            self.sel.clear();
+        }
+        self.color_target = ColorTarget::Main;
+    }
+
+    pub(super) fn zoom_by(&mut self, f: f32, window: &Window) {
+        let z = self.effective_zoom(window.scale_factor());
+        self.fit = false;
+        self.zoom = (z * f).clamp(0.02, 32.0);
+    }
+
+    pub(super) fn zoom_fit(&mut self) {
+        self.fit = true;
+        self.pan = (0.0, 0.0);
+    }
+
+    pub(super) fn zoom_actual(&mut self, window: &Window) {
+        self.fit = false;
+        self.pan = (0.0, 0.0);
+        self.zoom = 1.0 / window.scale_factor();
+    }
+
+    pub(super) fn start_text(&mut self, index: Option<usize>, at: IPoint, initial: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = cx.new(|cx| EditableTextState::new(StringStorage::from(initial), cx));
+        let fh = state.read(cx).focus_handle(cx);
+        fh.focus(window, cx);
+        self.text_edit = Some((index, at, state));
+        cx.notify();
+    }
+
+    pub(super) fn edit_text_of(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.doc.shapes.get(i) else {
+            return;
+        };
+        let text = match &s.kind {
+            ShapeKind::Text { text, .. } | ShapeKind::SpeechBalloon { text, .. } => text.clone(),
+            _ => return,
+        };
+        let at = s.start;
+        self.select_only(i);
+        self.start_text(Some(i), at, text, window, cx);
+    }
+
+    pub(super) fn finish_text(&mut self, cx: &mut Context<Self>) {
+        let Some((index, at, state)) = self.text_edit.take() else {
+            return;
+        };
+        let text = state.read(cx).as_str().to_string();
+        match index {
+            Some(i) => {
+                if text.trim().is_empty() {
+                    self.push_undo();
+                    if i < self.doc.shapes.len() {
+                        self.doc.shapes.remove(i);
+                    }
+                    self.sel.clear();
+                } else {
+                    let changed = matches!(
+                        self.doc.shapes.get(i).map(|s| &s.kind),
+                        Some(ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. }) if *t != text
+                    );
+                    if changed {
+                        self.push_undo();
+                        if let Some(ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. }) = self.doc.shapes.get_mut(i).map(|s| &mut s.kind) {
+                            *t = text;
+                        }
+                    }
+                }
+            }
+            None if !text.trim().is_empty() => {
+                let balloon = self.tool == Tool::Balloon;
+                let kind = if balloon {
+                    ShapeKind::SpeechBalloon { text: text.clone(), tail: IPoint { x: at.x - 30.0, y: at.y + 80.0 } }
+                } else {
+                    let bg = self.tool == Tool::TextBackground;
+                    ShapeKind::Text { text: text.clone(), background: bg, outline: !bg }
+                };
+                let mut s = self.new_shape(kind, at);
+                let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
+                let pad = if balloon { s.style.font_size * 0.8 } else { 4.0 };
+                s.end = IPoint { x: at.x + w + pad * 2.0, y: at.y + h + pad * 2.0 };
+                if balloon && let ShapeKind::SpeechBalloon { tail, .. } = &mut s.kind {
+                    *tail = IPoint { x: at.x + 20.0, y: s.end.y + 50.0 };
+                }
+                self.add_shape(s, cx);
+                return;
+            }
+            None => {}
+        }
+        self.commit(cx);
+    }
+}

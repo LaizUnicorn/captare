@@ -1,0 +1,360 @@
+//! Platform integration for Captare: screen/window capture, recording, global hotkeys,
+//! clipboard, desktop portals (dialogs, open URI) and notifications.
+//!
+//! All APIs are blocking; callers run them on background threads.
+//!
+//! Backends:
+//! * **Linux / Wayland** – KWin `ScreenShot2` (KDE), `wlr-screencopy` (Sway, Hyprland,
+//!   Wayfire, labwc, niri, …), `ext-image-copy-capture` (COSMIC, newer wlroots), GNOME
+//!   Shell screenshot, `xdg-desktop-portal` fallback. Monitor layout via `xdg-output`.
+//!   Window lists from KWin scripts or compositor IPC (Hyprland, sway, niri, Wayfire),
+//!   else foreign-toplevel names. See [`desktop`] and `docs/desktops.md`.
+//! * **Linux / X11** – core `GetImage` + RandR + EWMH.
+//! * **Windows** – GDI `BitBlt` per monitor at physical resolution, per-monitor-v2 DPI.
+//! * **macOS** – CoreGraphics display/window images.
+
+use anyhow::Result;
+use captare_core::config::CaptureBackend;
+use captare_core::{Layout, Monitor, Rect};
+use image::RgbaImage;
+
+mod stitch;
+pub use stitch::{stitch, stitch_all, split_workspace_image};
+
+pub mod clipboard;
+pub mod desktop;
+#[cfg(target_os = "linux")]
+pub mod file_manager;
+pub mod hotkeys;
+pub mod notify;
+pub mod portal;
+pub mod record;
+pub mod services;
+mod util;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod win;
+
+pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
+
+fn env_var(k: &str) -> Option<String> {
+    std::env::var(k).ok()
+}
+
+/// The kind of graphical session this process runs in.
+pub fn session_kind() -> SessionKind {
+    #[cfg(windows)]
+    {
+        SessionKind::Windows
+    }
+    #[cfg(target_os = "macos")]
+    {
+        SessionKind::MacOs
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        desktop::detect_session(&env_var)
+    }
+}
+
+/// The Wayland globals the compositor advertises (probed once, with a timeout; empty
+/// outside Wayland or when the probe fails).
+pub fn wayland_globals() -> &'static WaylandGlobals {
+    static G: std::sync::OnceLock<WaylandGlobals> = std::sync::OnceLock::new();
+    G.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        if session_kind() == SessionKind::Wayland {
+            return match linux::wayland::probe_globals() {
+                Ok(g) => g,
+                Err(e) => {
+                    log::warn!("could not list the Wayland globals: {e:#}");
+                    WaylandGlobals::default()
+                }
+            };
+        }
+        WaylandGlobals::default()
+    })
+}
+
+/// Best guess of the desktop environment / compositor (cached).
+pub fn desktop() -> Desktop {
+    static D: std::sync::OnceLock<Desktop> = std::sync::OnceLock::new();
+    *D.get_or_init(|| {
+        let session = session_kind();
+        let g = (session == SessionKind::Wayland).then(wayland_globals);
+        desktop::detect_desktop(session, &env_var, g)
+    })
+}
+
+/// Where window lists come from on this desktop.
+pub fn window_source() -> WindowSource {
+    desktop::window_source(session_kind(), desktop(), &env_var, wayland_globals())
+}
+
+/// How the capture overlay is shown (layer-shell, fullscreen toplevel, X11 popup).
+pub fn overlay_surface() -> OverlaySurface {
+    desktop::overlay_surface(session_kind(), wayland_globals(), std::env::var("CAPTARE_OVERLAY").ok().as_deref())
+}
+
+/// Whether the compositor offers `zwlr_layer_shell_v1` (Wayland only).
+pub fn has_layer_shell() -> bool {
+    overlay_surface() == OverlaySurface::LayerShell
+}
+
+/// Whether a see-through overlay over the live desktop can be shown. False on X11
+/// without a compositing manager, where transparent windows render black.
+pub fn supports_transparent_overlay() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| match session_kind() {
+        #[cfg(target_os = "linux")]
+        SessionKind::X11 => linux::x11::compositing_manager_running().unwrap_or(false),
+        _ => true,
+    })
+}
+
+/// Capture backends worth offering in Settings on this session.
+pub fn relevant_backends() -> Vec<CaptureBackend> {
+    desktop::relevant_backends(session_kind(), desktop(), wayland_globals())
+}
+
+/// One-line facts about the session for diagnostics (`captare` About page, logs).
+pub fn diagnostics() -> Vec<(&'static str, String)> {
+    let session = session_kind();
+    let mut v = vec![("Session", format!("{session:?}")), ("Desktop", desktop().name().to_string())];
+    if session == SessionKind::Wayland {
+        let g = wayland_globals();
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        v.push(("layer-shell", yes(g.layer_shell).into()));
+        v.push(("wlr-screencopy", yes(g.wlr_screencopy).into()));
+        v.push(("ext-image-copy-capture", yes(g.ext_image_copy).into()));
+        v.push(("foreign-toplevel", if g.wlr_foreign_toplevel { "wlr" } else if g.cosmic_toplevel_info && g.ext_foreign_toplevel_list { "ext + cosmic" } else if g.ext_foreign_toplevel_list { "ext" } else { "no" }.into()));
+    }
+    let chain = desktop::screenshot_chain(session, desktop(), wayland_globals());
+    v.push(("Screenshot chain", chain.iter().map(|b| format!("{b:?}")).collect::<Vec<_>>().join(" → ")));
+    v.push(("Window list", format!("{:?}", window_source())));
+    v.push(("Overlay", format!("{:?}", overlay_surface())));
+    v
+}
+
+/// One monitor captured at its native physical resolution.
+#[derive(Debug, Clone)]
+pub struct MonitorShot {
+    pub monitor: Monitor,
+    pub image: RgbaImage,
+}
+
+pub(crate) fn monitor_not_found(index: usize, count: usize) -> anyhow::Error {
+    anyhow::anyhow!("monitor-{index} not found: {count} monitor(s), numbered from 0")
+}
+
+/// Combine per-output captures so that one output that fails (a frozen output that never
+/// delivers a frame, a refused copy) doesn't fail the whole grab: it is filled with
+/// black and logged. Fails only when no output could be captured.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn tolerate_failed_outputs(results: Vec<(Monitor, Result<RgbaImage>)>) -> Result<Vec<MonitorShot>> {
+    if results.is_empty() {
+        anyhow::bail!("no monitors to capture");
+    }
+    if results.iter().all(|(_, r)| r.is_err()) {
+        let mut errors = results.into_iter().filter_map(|(m, r)| r.err().map(|e| e.context(format!("capturing output {}", m.name))));
+        return Err(errors.next().unwrap_or_else(|| anyhow::anyhow!("no output could be captured")));
+    }
+    Ok(results
+        .into_iter()
+        .map(|(monitor, r)| {
+            let image = r.unwrap_or_else(|e| {
+                log::warn!("output {} was not captured (filled with black): {e:#}", monitor.name);
+                RgbaImage::from_pixel(monitor.physical_width.max(1), monitor.physical_height.max(1), image::Rgba([0, 0, 0, 255]))
+            });
+            MonitorShot { monitor, image }
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowInfo {
+    /// Backend specific handle (KWin internal UUID, X11 window id, HWND, CGWindowID).
+    pub id: String,
+    pub title: String,
+    /// Wayland app id / X11 WM_CLASS / process executable name.
+    pub app_id: String,
+    /// Frame rectangle in global logical coordinates. Empty when the compositor names
+    /// the window but does not say where it is (foreign-toplevel lists, niri windows
+    /// off screen); such windows are left out of [`Capturer::windows`].
+    pub logical: Rect,
+    pub pid: Option<u32>,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WindowShot {
+    pub info: Option<WindowInfo>,
+    pub image: RgbaImage,
+    /// Physical pixels per logical pixel of the captured image.
+    pub scale: f64,
+}
+
+/// Internal backend interface.
+pub(crate) trait Backend: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn layout(&self) -> Result<Layout>;
+    fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>>;
+    /// One monitor (`index` in layout order, as in `monitor-N`). Backends that capture
+    /// per output override it to wait for that output only.
+    fn capture_monitor(&self, index: usize, show_cursor: bool) -> Result<MonitorShot> {
+        let shots = self.capture_monitors(show_cursor)?;
+        let n = shots.len();
+        shots.into_iter().nth(index).ok_or_else(|| monitor_not_found(index, n))
+    }
+    /// Like `capture_monitors`, but leaving Captare's own windows out where the
+    /// backend can (KWin); elsewhere the same as `capture_monitors`.
+    fn capture_monitors_without_own(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
+        self.capture_monitors(show_cursor)
+    }
+    fn capture_active_window(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot>;
+    fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot>;
+    /// Include the window's drop shadow in window captures (KWin only).
+    fn set_window_shadow(&self, _on: bool) {}
+    /// Every window the backend knows, topmost first; rectangles may be empty.
+    fn windows(&self) -> Result<Vec<WindowInfo>> {
+        Ok(Vec::new())
+    }
+    /// The focused window, possibly without a rectangle.
+    fn active_window(&self) -> Result<Option<WindowInfo>> {
+        Ok(self.windows()?.into_iter().find(|w| w.active))
+    }
+    fn cursor_position(&self) -> Option<(i32, i32)> {
+        None
+    }
+}
+
+/// Screen capturer; the backend is chosen at construction time.
+pub struct Capturer {
+    inner: Box<dyn Backend>,
+}
+
+impl Capturer {
+    /// Create a capturer. `CaptureBackend::Auto` tries the chain from
+    /// [`desktop::screenshot_chain`] (KWin on KDE, GNOME Shell/portal on GNOME,
+    /// wlr-screencopy or ext-image-copy-capture where advertised, then the portal; X11
+    /// on X11 sessions) and keeps the first that works. On Windows and macOS the native
+    /// backend is always used.
+    pub fn new(backend: CaptureBackend) -> Result<Capturer> {
+        #[cfg(target_os = "linux")]
+        let inner = linux::create_backend(backend)?;
+        #[cfg(windows)]
+        let inner: Box<dyn Backend> = {
+            let _ = backend;
+            Box::new(win::WinBackend::new()?)
+        };
+        #[cfg(target_os = "macos")]
+        let inner: Box<dyn Backend> = {
+            let _ = backend;
+            Box::new(macos::MacBackend::new()?)
+        };
+        log::info!("capture backend: {}", inner.name());
+        Ok(Capturer { inner })
+    }
+
+    pub fn backend_name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    /// Monitor layout: logical rectangles, physical sizes and scale per monitor.
+    pub fn layout(&self) -> Result<Layout> {
+        self.inner.layout()
+    }
+
+    /// Capture every monitor at native resolution.
+    pub fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
+        self.inner.capture_monitors(show_cursor)
+    }
+
+    /// Capture one monitor (`index` in layout order, from 0), waiting only for that one.
+    pub fn capture_monitor(&self, index: usize, show_cursor: bool) -> Result<MonitorShot> {
+        self.inner.capture_monitor(index, show_cursor)
+    }
+
+    /// Capture every monitor without Captare's own windows (where supported).
+    pub fn capture_monitors_without_own(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
+        self.inner.capture_monitors_without_own(show_cursor)
+    }
+
+    pub fn capture_active_window(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
+        self.inner.capture_active_window(show_cursor, decorations)
+    }
+
+    /// Include window shadows in later window captures (where the backend supports it).
+    pub fn set_window_shadow(&self, on: bool) {
+        self.inner.set_window_shadow(on)
+    }
+
+    /// Let the user click a window, then capture it.
+    pub fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
+        self.inner.capture_window_interactive(show_cursor, decorations)
+    }
+
+    /// Visible windows in stacking order (topmost first), logical coordinates. Empty when
+    /// the desktop does not tell where windows are (GNOME, COSMIC).
+    pub fn windows(&self) -> Result<Vec<WindowInfo>> {
+        Ok(self.inner.windows()?.into_iter().filter(|w| !w.logical.is_empty()).collect())
+    }
+
+    /// The focused window (title and program name; the rectangle may be empty), for
+    /// `%pn` / `%t` file names. `None` when the desktop does not say.
+    pub fn active_window(&self) -> Result<Option<WindowInfo>> {
+        self.inner.active_window()
+    }
+
+    /// Pointer position in global logical coordinates.
+    pub fn cursor_position(&self) -> Option<(i32, i32)> {
+        self.inner.cursor_position()
+    }
+
+    /// Convenience: capture a logical region (multi-monitor aware).
+    pub fn capture_region(&self, region: Rect, show_cursor: bool) -> Result<RgbaImage> {
+        let shots = self.capture_monitors(show_cursor)?;
+        Ok(stitch(&shots, region))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(name: &str, x: i32, w: u32) -> Monitor {
+        Monitor {
+            name: name.into(),
+            description: String::new(),
+            logical: Rect::new(x, 0, w as i32, 100),
+            physical_width: w,
+            physical_height: 100,
+            scale: 1.0,
+            refresh_mhz: 0,
+            primary: x == 0,
+        }
+    }
+
+    #[test]
+    fn one_frozen_output_is_filled_with_black() {
+        let ok = RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255]));
+        let shots = tolerate_failed_outputs(vec![(mon("A", 0, 200), Ok(ok)), (mon("B", 200, 300), Err(anyhow::anyhow!("the compositor did not answer in time")))]).unwrap();
+        assert_eq!(shots.len(), 2);
+        assert_eq!(shots[0].image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!((shots[1].image.width(), shots[1].image.height()), (300, 100));
+        assert_eq!(shots[1].image.get_pixel(10, 10).0, [0, 0, 0, 255]);
+        // The full-screen stitch still has the working monitor.
+        assert_eq!(stitch_all(&shots).width(), 500);
+    }
+
+    #[test]
+    fn all_outputs_failing_is_an_error_naming_the_output() {
+        let e = tolerate_failed_outputs(vec![(mon("A", 0, 200), Err(anyhow::anyhow!("timeout")))]).unwrap_err();
+        assert!(format!("{e:#}").contains("capturing output A"), "{e:#}");
+        assert!(tolerate_failed_outputs(Vec::new()).is_err());
+    }
+}

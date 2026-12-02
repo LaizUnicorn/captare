@@ -1,0 +1,494 @@
+//! Small styled building blocks shared by every window.
+
+use std::borrow::Cow;
+
+use gpui::{App, AssetSource, Div, ElementId, Hsla, IntoElement, Rgba, SharedString, Stateful, Window, div, prelude::*, px, svg};
+use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_input};
+
+use crate::i18n::tr;
+use crate::theme::{Theme, with_alpha};
+
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+}
+
+/// Serves embedded SVG icons as `icons/<name>.svg`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        Ok(embedded::ICONS.iter().find(|(p, _)| *p == path).map(|(_, b)| Cow::Borrowed(*b)))
+    }
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(embedded::ICONS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)).collect())
+    }
+}
+
+pub fn hsla(c: Rgba) -> Hsla {
+    gpui::rgb_to_hsla(c)
+}
+
+/// An icon tinted with `color`.
+pub fn icon(name: &str, color: Rgba, size: f32) -> impl IntoElement {
+    // A desktop icon theme is read straight from its file (gpui's asset registry only
+    // serves the embedded icons); anything the theme lacks uses the built-in icon.
+    let el = svg().size(px(size)).flex_none().text_color(color);
+    match crate::icon_theme::active_path(name) {
+        Some(file) => el.external_path(file),
+        None => el.path(format!("icons/{name}.svg")),
+    }
+}
+
+/// Square icon-only button with tooltip text.
+pub fn icon_button(name: &'static str, tooltip: &'static str, theme: &Theme) -> Stateful<Div> {
+    bare_icon_button(name, ElementId::Name(format!("ib-{name}-{tooltip}").into()), theme).tooltip(tooltip_text(tooltip))
+}
+
+/// Square icon-only button without a tooltip, for self-explanatory icons (− / +).
+pub fn bare_icon_button(name: &'static str, id: ElementId, theme: &Theme) -> Stateful<Div> {
+    let hover = theme.surface_hover;
+    div()
+        .id(id)
+        .size(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme.radius))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(|s| s.opacity(0.8))
+        .child(icon(name, theme.text, 18.0))
+}
+
+/// Tool-palette toggle button (selected state uses the accent).
+pub fn tool_button(name: &'static str, tooltip: &'static str, selected: bool, theme: &Theme) -> Stateful<Div> {
+    let b = icon_button(name, tooltip, theme);
+    if selected { b.bg(theme.selection_bg()).border_1().border_color(with_alpha(theme.accent, 0.7)) } else { b }
+}
+
+pub fn tooltip_text(text: &'static str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |_, cx| cx.new(|_| Tooltip(text)).into()
+}
+
+/// Tooltip with owned text, for long names, paths and URLs shown truncated
+/// (wrapped, width-capped).
+pub fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| OwnedTooltip(text.clone())).into()
+}
+
+struct OwnedTooltip(SharedString);
+
+impl Render for OwnedTooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx);
+        div().max_w(px(520.0)).px_2().py_1().rounded_md().bg(t.bg_alt).border_1().border_color(t.border).text_color(t.text).text_xs().shadow_md().child(self.0.clone())
+    }
+}
+
+struct Tooltip(&'static str);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx);
+        div().px_2().py_1().rounded_md().bg(t.bg_alt).border_1().border_color(t.border).text_color(t.text).text_xs().shadow_md().child(self.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    Normal,
+    Danger,
+    Ghost,
+}
+
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {
+    let (bg, fg, hover, border) = match kind {
+        ButtonKind::Primary => (theme.accent, theme.accent_text, theme.accent_hover, theme.accent),
+        ButtonKind::Normal => (theme.surface, theme.text, theme.surface_hover, theme.border),
+        ButtonKind::Danger => (theme.surface, theme.danger, theme.surface_hover, theme.border),
+        ButtonKind::Ghost => (with_alpha(theme.surface, 0.0), theme.text, theme.surface_hover, with_alpha(theme.border, 0.0)),
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(32.0))
+        .px_3()
+        .rounded(px(theme.radius))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .text_sm()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(|s| s.opacity(0.85))
+        .child(label.into())
+}
+
+pub fn icon_text_button(id: impl Into<ElementId>, icon_name: &'static str, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {
+    let color = match kind {
+        ButtonKind::Primary => theme.accent_text,
+        ButtonKind::Danger => theme.danger,
+        _ => theme.text,
+    };
+    let b = button(id, "", kind, theme);
+    b.child(icon(icon_name, color, 16.0)).child(label.into())
+}
+
+/// A switch (toggle) bound to a bool.
+pub fn switch(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    let track = if on { theme.accent } else { theme.border };
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(36.0))
+        .h(px(20.0))
+        .rounded_full()
+        .bg(track)
+        .p(px(2.0))
+        .flex()
+        .when(on, |d| d.justify_end())
+        .cursor_pointer()
+        .child(div().size(px(16.0)).rounded_full().bg(gpui::rgb(0xffffff)).shadow_sm())
+}
+
+/// A labelled settings row: label + description on the left, control on the right.
+pub fn row(title: impl Into<SharedString>, desc: Option<&str>, control: impl IntoElement, theme: &Theme) -> Div {
+    // Wraps on narrow windows: the control drops under its label instead of being clipped.
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .py_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w(px(180.0))
+                .flex_1()
+                .child(div().text_sm().text_color(theme.text).child(title.into()))
+                .children(desc.map(|d| div().text_xs().text_color(theme.text_muted).child(d.to_string()))),
+        )
+        .child(div().flex().justify_end().min_w_0().max_w_full().child(control))
+}
+
+/// The theme's UI font (family and script fallbacks) for a window's root element.
+pub trait ThemeFont: Styled + Sized {
+    fn theme_font(mut self, theme: &Theme) -> Self {
+        let style = self.text_style();
+        style.font_family = Some(theme.font_family.clone().into());
+        style.font_fallbacks = theme.font_fallbacks.clone();
+        self
+    }
+}
+
+impl<T: Styled> ThemeFont for T {}
+
+/// Full-size column filling a window, with the theme's background, text color and font.
+pub fn window_root(theme: &Theme) -> Div {
+    div().size_full().flex().flex_col().bg(theme.bg).text_color(theme.text).theme_font(theme).text_size(px(theme.font_size))
+}
+
+/// Round, clickable color swatch of `size` px with a 1 px (`thick`: 2 px) `border`.
+pub fn color_swatch(id: impl Into<ElementId>, color: Rgba, size: f32, thick: bool, border: Rgba) -> Stateful<Div> {
+    let d = div().id(id).size(px(size)).rounded_full().bg(color);
+    let d = if thick { d.border_2() } else { d.border_1() };
+    d.border_color(border).cursor_pointer()
+}
+
+/// Rounded card grouping related rows.
+pub fn card(title: Option<&str>, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .p_4()
+        .gap_1()
+        .rounded(px(theme.radius + 4.0))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(with_alpha(theme.border, 0.6))
+        .children(title.map(|t| div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).pb_1().child(t.to_string())))
+}
+
+pub fn heading(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(text.into())
+}
+
+pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    div().text_sm().text_color(theme.text_muted).child(text.into())
+}
+
+/// Segmented control: one of several options.
+pub fn segmented<T: Clone + PartialEq + 'static>(id: &str, options: &[(T, &'static str)], selected: &T, on_select: impl Fn(T, &mut App) + 'static + Clone, theme: &Theme) -> Div {
+    let mut d = div().flex().flex_wrap().max_w_full().p(px(2.0)).gap(px(2.0)).rounded(px(theme.radius)).bg(theme.bg_alt).border_1().border_color(theme.border);
+    for (i, (val, label)) in options.iter().enumerate() {
+        let sel = val == selected;
+        let v = val.clone();
+        let f = on_select.clone();
+        let hover = theme.surface_hover;
+        d = d.child(
+            div()
+                .id(ElementId::Name(format!("{id}-{i}").into()))
+                .px_3()
+                .py_1()
+                .rounded(px(theme.radius - 2.0))
+                .text_sm()
+                .cursor_pointer()
+                .when(sel, |e| e.bg(theme.accent).text_color(theme.accent_text))
+                .when(!sel, |e| e.text_color(theme.text).hover(move |s| s.bg(hover)))
+                .on_click(move |_, _, cx| f(v.clone(), cx))
+                .child(*label),
+        );
+    }
+    d
+}
+
+/// `−  value  +` control. `on_step` receives the direction (−1 or +1) and whether Shift
+/// was held. `compact` uses smaller buttons. No tooltips: − and + speak for themselves.
+pub fn stepper<V: 'static>(
+    id: &str,
+    shown: impl Into<SharedString>,
+    value_width: f32,
+    compact: bool,
+    theme: &Theme,
+    cx: &mut gpui::Context<V>,
+    on_step: impl Fn(&mut V, i64, bool, &mut gpui::Context<V>) + Clone + 'static,
+) -> Div {
+    let button = |name: &'static str, suffix: &str| {
+        let b = bare_icon_button(name, ElementId::Name(format!("{id}-{suffix}").into()), theme);
+        if compact { b.size(px(24.0)) } else { b }
+    };
+    let dec = on_step.clone();
+    let value = div().text_center().text_sm().child(shown.into());
+    // A rounded, darker box like the segmented controls, so steppers match them.
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .p(px(2.0))
+        .rounded(px(theme.radius))
+        .bg(theme.bg_alt)
+        .border_1()
+        .border_color(theme.border)
+        .when(compact, |d| d.gap_0p5())
+        .when(!compact, |d| d.gap_1())
+        .child(button("minus", "dec").on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| dec(v, -1, ev.modifiers().shift, cx))))
+        .child(if compact { value.min_w(px(value_width)) } else { value.w(px(value_width)) })
+        .child(button("plus", "inc").on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| on_step(v, 1, ev.modifiers().shift, cx))))
+}
+
+/// Single-line text field. State is keyed by `key` and lives as long as it is rendered.
+pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
+    let init = initial;
+    let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(init));
+    let t = Theme::get(cx).clone();
+    let el = text_input(key)
+        .state(state.downgrade())
+        .placeholder(placeholder)
+        .placeholder_color(t.text_muted)
+        .caret_color(hsla(t.accent))
+        .caret_blink_interval_500ms()
+        .w_full()
+        .min_h_auto()
+        .max_h_auto()
+        .whitespace_nowrap()
+        // Long text scrolls inside the field instead of running past it.
+        .min_w_0()
+        .overflow_x_scroll()
+        .px_3()
+        .py(px(6.0))
+        .rounded(px(t.radius))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.surface)
+        .text_sm()
+        .text_color(t.text);
+    (state, el)
+}
+
+/// A [`text_field`] showing `current`; returns the edited text when it differs from
+/// `current`, so callers can write it back.
+///
+/// The field also follows `current` when it changes elsewhere (a preset button, Reload
+/// Config, an import, `captare config set`): only text the user typed is reported, so an
+/// outside change is never overwritten by the field's stale text.
+pub fn edited_text_field(key: ElementId, current: &str, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
+    let sync_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "sync".into());
+    let (state, el) = text_field(key, current.to_string(), placeholder, window, cx);
+    let version = state.read(cx).version();
+    let initial = current.to_string();
+    let sync = window.use_keyed_state(sync_key, cx, move |_, _| FieldSync { version, value: initial, wrote: false });
+    let now = state.read(cx).as_str().to_string();
+    let (decision, next) = sync.read(cx).step(version, &now, current);
+    let edited = match decision {
+        FieldSync::EDITED => Some(now),
+        FieldSync::EXTERNAL => {
+            let cur = current.to_string();
+            state.update(cx, |s, cx| s.emplace(&cur, cx));
+            None
+        }
+        _ => None,
+    };
+    // After `emplace` the field's version moved on: remember it so it isn't taken for typing.
+    let version = state.read(cx).version();
+    sync.update(cx, |s, _| *s = FieldSync { version, ..next });
+    (edited, el)
+}
+
+/// What [`edited_text_field`] last saw: the field's text version and the outside value.
+#[derive(Debug, Clone, PartialEq)]
+struct FieldSync {
+    version: u16,
+    value: String,
+    /// An edit was reported last frame: the next change of the outside value is its echo
+    /// (possibly normalised, e.g. trimmed), not an outside change.
+    wrote: bool,
+}
+
+impl FieldSync {
+    const NONE: u8 = 0;
+    const EDITED: u8 = 1;
+    const EXTERNAL: u8 = 2;
+
+    /// Decide for one frame: the user typed (`EDITED`), the value changed elsewhere
+    /// (`EXTERNAL`: load it into the field) or nothing to do. Returns the next state.
+    fn step(&self, version: u16, now: &str, current: &str) -> (u8, FieldSync) {
+        let typed = version != self.version;
+        if typed {
+            let d = if now != current { Self::EDITED } else { Self::NONE };
+            return (d, FieldSync { version, value: current.to_string(), wrote: d == Self::EDITED });
+        }
+        if current != self.value && !self.wrote && now != current {
+            return (Self::EXTERNAL, FieldSync { version, value: current.to_string(), wrote: false });
+        }
+        (Self::NONE, FieldSync { version, value: current.to_string(), wrote: false })
+    }
+}
+
+/// Secret text field: same as [`text_field`] but shows dots unless revealed.
+pub fn badge(text: impl Into<SharedString>, color: Rgba) -> Div {
+    div().px_2().py(px(1.0)).rounded_full().text_xs().bg(with_alpha(color, 0.16)).text_color(color).child(text.into())
+}
+
+/// Format a byte count.
+pub fn human_size(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
+}
+
+/// Filled quad (builder-based replacement for gpui's deprecated `fill`).
+pub fn fill(bounds: impl Into<gpui::Bounds<gpui::Pixels>>, background: impl Into<gpui::Background>) -> gpui::PaintQuad {
+    gpui::PaintQuad::new(bounds).background(background)
+}
+
+/// 1 px outlined quad (replacement for gpui's deprecated `outline`).
+pub fn outline(bounds: impl Into<gpui::Bounds<gpui::Pixels>>, color: impl Into<gpui::Background>, style: gpui::BorderStyle) -> gpui::PaintQuad {
+    gpui::PaintQuad::new(bounds).border_widths(1f32).border_color(color).border_style(style)
+}
+
+/// Human-readable name for a capture or shortcut backend id.
+pub fn pretty_backend(id: &str) -> String {
+    match id {
+        "kwin" => "KWin".into(),
+        "portal" => "XDG Desktop Portal".into(),
+        "x11" => "X11".into(),
+        "wlr-screencopy" => "wlroots".into(),
+        "ext-image-copy" => "ext-image-copy-capture".into(),
+        "gnome" => "GNOME Shell".into(),
+        "coregraphics" => "Core Graphics".into(),
+        "gdi" => "Windows GDI".into(),
+        "win32" => "Windows".into(),
+        "carbon" => "macOS".into(),
+        "macos" => "macOS".into(),
+        "linux" => "Linux".into(),
+        "none" => tr("None").into(),
+        other => {
+            let mut c = other.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+/// Display copy of `s` with zero-width break opportunities inside long unbroken runs
+/// (URLs, paths, tokens): gpui wraps only between words, so such a run would otherwise
+/// run past its box.
+pub fn soft_wrap(s: &str) -> String {
+    const RUN: usize = 24;
+    let mut out = String::with_capacity(s.len() + s.len() / RUN * 3);
+    let mut run = 0;
+    for c in s.chars() {
+        out.push(c);
+        if c.is_whitespace() {
+            run = 0;
+        } else {
+            run += 1;
+            if run >= RUN || (run >= 8 && matches!(c, '/' | '?' | '&' | '=' | '.' | ',' | '"')) {
+                out.push('\u{200b}');
+                run = 0;
+            }
+        }
+    }
+    out
+}
+
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn soft_wrap_breaks_long_runs_only() {
+        assert_eq!(super::soft_wrap("short words stay"), "short words stay");
+        let w = super::soft_wrap(&"x".repeat(60));
+        assert_eq!(w.replace('\u{200b}', ""), "x".repeat(60));
+        assert!(w.split('\u{200b}').all(|p| p.chars().count() <= 24));
+    }
+
+    use super::FieldSync;
+
+    fn st(version: u16, value: &str) -> FieldSync {
+        FieldSync { version, value: value.into(), wrote: false }
+    }
+
+    #[test]
+    fn typing_is_reported_and_its_echo_is_not_an_outside_change() {
+        // The user types a trailing space; the setter trims it.
+        let (d, next) = st(1, "http://x").step(2, "http://x ", "http://x");
+        assert_eq!(d, FieldSync::EDITED);
+        // The setter trimmed it back to the same value: the field keeps its text.
+        let (d, next) = next.step(2, "http://x ", "http://x");
+        assert_eq!(d, FieldSync::NONE);
+        assert!(!next.wrote);
+        let (d, next) = st(1, "a").step(2, "ab ", "a");
+        assert_eq!(d, FieldSync::EDITED);
+        // Next frame: the config holds the trimmed "ab"; the field keeps "ab ".
+        let (d, next) = next.step(2, "ab ", "ab");
+        assert_eq!(d, FieldSync::NONE);
+        // And later frames leave it alone too.
+        assert_eq!(next.step(2, "ab ", "ab").0, FieldSync::NONE);
+    }
+
+    #[test]
+    fn outside_changes_are_loaded_into_the_field() {
+        // A preset button changed the value; the field still shows the old text.
+        let (d, next) = st(3, "$hex").step(3, "$hex", "$r, $g, $b");
+        assert_eq!(d, FieldSync::EXTERNAL);
+        assert_eq!(next.value, "$r, $g, $b");
+        // Unchanged afterwards: nothing to do.
+        assert_eq!(next.step(3, "$r, $g, $b", "$r, $g, $b").0, FieldSync::NONE);
+    }
+}

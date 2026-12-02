@@ -1,0 +1,266 @@
+//! Filesystem helpers that are careful about permissions, atomicity and path safety.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+
+/// Apply Unix permission bits and `O_NOFOLLOW` where supported. On Windows files inherit
+/// the ACL of the user's profile directory, which is already private to the user.
+fn secure_open(opts: &mut OpenOptions, mode: u32) -> &mut OpenOptions {
+    #[cfg(unix)]
+    {
+        opts.mode(mode).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    opts
+}
+
+fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| Error::io(path, e))?;
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}
+
+use crate::{Error, Result};
+
+/// Create a directory (and parents). `mode` is applied at creation time to every newly
+/// created directory and is still narrowed by the umask (a strict umask such as 077 is
+/// never widened by a later chmod). Existing directories are left untouched.
+pub fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    b.create(path).map_err(|e| Error::io(path, e))
+}
+
+/// Ensure a private (0700) directory exists and is owned by us. Used for runtime and
+/// config directories that may hold secrets.
+pub fn ensure_private_dir(path: &Path) -> Result<()> {
+    ensure_dir(path, 0o700)?;
+    let meta = fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+    if meta.file_type().is_symlink() {
+        return Err(Error::UnsafePath(format!("{} is a symlink", path.display())));
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != uid {
+            return Err(Error::UnsafePath(format!("{} is not owned by the current user", path.display())));
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            set_mode(path, 0o700)?;
+        }
+    }
+    Ok(())
+}
+
+/// Atomically write `data` to `path` via a temporary file in the same directory and a
+/// rename. `mode` is applied to the new file before any data is written, so secrets are
+/// never readable by other users even briefly.
+pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| Error::UnsafePath(path.display().to_string()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::UnsafePath(path.display().to_string()))?
+        .to_string_lossy();
+    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut f = secure_open(OpenOptions::new().write(true).create_new(true), mode)
+        .open(&tmp)
+        .map_err(|e| Error::io(&tmp, e))?;
+    let res = (|| {
+        f.write_all(data)?;
+        f.sync_all()
+    })();
+    if let Err(e) = res {
+        let _ = fs::remove_file(&tmp);
+        return Err(Error::io(&tmp, e));
+    }
+    drop(f);
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        Error::io(path, e)
+    })?;
+    // Persist the rename itself so a crash cannot lose config/secrets.
+    #[cfg(unix)]
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// Create (truncating any stale leftover) a private 0600 scratch file such as a
+/// download's `.part` sibling, refusing to follow a symlink planted at that path.
+pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    secure_open(OpenOptions::new().write(true).create_new(true), 0o600).open(path)
+}
+
+/// Create a new file without following symlinks and without clobbering an existing file.
+/// If `path` exists, ` (1)`, ` (2)`, … is appended to the stem until a free name is found.
+pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|s| s.to_string_lossy().into_owned());
+    let dir = path.parent().unwrap_or(Path::new("."));
+    for i in 0..10_000u32 {
+        let candidate = if i == 0 {
+            path.to_path_buf()
+        } else {
+            let mut n = format!("{stem} ({i})");
+            if let Some(ext) = &ext {
+                n.push('.');
+                n.push_str(ext);
+            }
+            dir.join(n)
+        };
+        match secure_open(OpenOptions::new().write(true).create_new(true), 0o644).open(&candidate)
+        {
+            Ok(f) => return Ok((candidate, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::io(&candidate, e)),
+        }
+    }
+    Err(Error::Other(format!("could not find a free file name for {}", path.display())))
+}
+
+/// Write bytes to a new unique file (see [`create_unique`]) and return the final path.
+pub fn write_unique(path: &Path, data: &[u8]) -> Result<PathBuf> {
+    if let Some(parent) = path.parent() {
+        ensure_dir(parent, 0o755)?;
+    }
+    let (p, mut f) = create_unique(path)?;
+    f.write_all(data).map_err(|e| Error::io(&p, e))?;
+    Ok(p)
+}
+
+/// Unicode bidi/format controls that make a name display differently from what it is
+/// (e.g. `U+202E` turning `gnp.exe` into `exe.png`).
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Turn an arbitrary string into a safe single path component: no separators, no NULs,
+/// no control characters, no leading dots, bounded length.
+pub fn sanitize_file_name(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() || is_bidi_control(c) => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = out.trim_start_matches(['.', ' ']).trim_end().to_string();
+    out = if trimmed.is_empty() { "capture".to_string() } else { trimmed };
+    // Keep names within common filesystem limits (255 bytes), respecting char boundaries.
+    while out.len() > 200 {
+        out.pop();
+    }
+    out
+}
+
+/// Join a user/template supplied relative path (which may contain `/` sub-directories)
+/// onto `base`, rejecting absolute paths and `..` traversal.
+pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
+    let rel = Path::new(relative);
+    let mut out = base.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => out.push(sanitize_file_name(&part.to_string_lossy())),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(Error::UnsafePath(relative.to_string()));
+            }
+        }
+    }
+    if out == base {
+        return Err(Error::UnsafePath(relative.to_string()));
+    }
+    Ok(out)
+}
+
+/// Expand a leading `~/` to the home directory.
+pub fn expand_home(p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix("~/") {
+        crate::paths::home().join(rest)
+    } else if p == "~" {
+        crate::paths::home()
+    } else {
+        PathBuf::from(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_strips_separators() {
+        assert_eq!(sanitize_file_name("../etc/passwd"), "_etc_passwd");
+        assert_eq!(sanitize_file_name("..."), "capture");
+        assert_eq!(sanitize_file_name("a\0b\nc"), "a_b_c");
+        assert_eq!(sanitize_file_name("shot\u{202e}gnp.exe"), "shot_gnp.exe");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_file_does_not_follow_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::write(&victim, b"keep").unwrap();
+        let part = dir.path().join(".x.part");
+        std::os::unix::fs::symlink(&victim, &part).unwrap();
+        let mut f = create_private_file(&part).unwrap();
+        f.write_all(b"new").unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+        assert!(!fs::symlink_metadata(&part).unwrap().file_type().is_symlink());
+        assert_eq!(fs::metadata(&part).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn safe_join_rejects_traversal() {
+        let base = Path::new("/tmp/base");
+        assert!(safe_join(base, "../x").is_err());
+        assert!(safe_join(base, "/abs").is_err());
+        assert_eq!(safe_join(base, "2026/11/shot.png").unwrap(), Path::new("/tmp/base/2026/11/shot.png"));
+    }
+
+    #[test]
+    fn unique_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.png");
+        let a = write_unique(&p, b"1").unwrap();
+        let b = write_unique(&p, b"2").unwrap();
+        assert_eq!(a, p);
+        assert_eq!(b, dir.path().join("a (1).png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("secret.toml");
+        atomic_write(&p, b"k=1", 0o600).unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&p).unwrap(), b"k=1");
+    }
+}

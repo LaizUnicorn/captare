@@ -1,0 +1,308 @@
+//! Anonymous / API-key image and file hosts.
+
+use anyhow::{anyhow, bail, Result};
+use captare_core::config::Secrets;
+
+use super::{base, json_str, need, plain_url};
+use crate::http::{snippet, Request};
+use crate::multipart::Multipart;
+use crate::FieldKind::*;
+use crate::{has_fields, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
+
+const IMAGE_FILE: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
+
+// ------------------------------------------------------------------------------ Imgur
+
+pub struct Imgur;
+
+impl Uploader for Imgur {
+    fn id(&self) -> String {
+        "imgur".into()
+    }
+    fn name(&self) -> String {
+        "Imgur".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        vec![DataKind::Image]
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::new("client_id", "Client ID", Secret)
+                .help("Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."),
+            SettingField::new("client_secret", "Client secret (for account uploads)", Secret),
+            SettingField::new("sign_in", "Account (optional)", OAuthSignIn),
+            SettingField::new("direct_link", "Use direct link", Bool).default("true"),
+        ]
+    }
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn oauth(&self) -> Option<crate::oauth::Flow> {
+        Some(crate::oauth::Flow::OAuth2(&crate::oauth::IMGUR))
+    }
+    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
+        has_fields("imgur", o, s, &["client_id"], &[]) || has_fields("imgur", o, s, &["access_token"], &[])
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let mut updated = vec![];
+        let auth = if ctx.secret("imgur", "access_token").is_some() {
+            let (t, u) = crate::oauth::bearer(ctx, "imgur", &crate::oauth::IMGUR)?;
+            updated = u;
+            format!("Bearer {t}")
+        } else {
+            format!("Client-ID {}", need(ctx.secret("imgur", "client_id"), "Imgur client ID")?)
+        };
+        let field = if data.mime().starts_with("video/") { "video" } else { "image" };
+        let m = Multipart::new().text("type", "file").data(field, data);
+        let resp = ctx.send(Request::post(format!("{}/3/image", ctx.api("https://api.imgur.com"))).header("Authorization", auth).multipart(m))?;
+        let v = resp.json()?;
+        if !resp.is_success() || v.get("success").and_then(|s| s.as_bool()) == Some(false) {
+            let msg = json_str(&v, &["data", "error"])
+                .map(str::to_string)
+                .or_else(|| v.pointer("/data/error/message").and_then(|m| m.as_str()).map(str::to_string))
+                .unwrap_or_else(|| snippet(&resp.body));
+            bail!("Imgur: {msg}");
+        }
+        let link = json_str(&v, &["data", "link"]).ok_or_else(|| anyhow!("Imgur response has no link"))?;
+        let id = json_str(&v, &["data", "id"]).unwrap_or_default();
+        let url = if ctx.opt_bool("direct_link", true) || id.is_empty() {
+            link.to_string()
+        } else {
+            format!("https://imgur.com/{id}")
+        };
+        let mut r = UploadResult::with_url("Imgur", url, &resp.body);
+        r.updated_secrets = updated;
+        if let Some(h) = json_str(&v, &["data", "deletehash"]) {
+            r.deletion_url = Some(format!("https://imgur.com/delete/{h}"));
+        }
+        if !id.is_empty() && field == "image" {
+            // "m" = medium thumbnail (320x320).
+            let ext = link.rsplit('.').next().unwrap_or("jpg");
+            r.thumbnail_url = Some(format!("https://i.imgur.com/{id}m.{ext}"));
+        }
+        Ok(r)
+    }
+}
+
+// ------------------------------------------------------------------------------ Catbox
+
+pub struct Catbox;
+
+impl Uploader for Catbox {
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn id(&self) -> String {
+        "catbox".into()
+    }
+    fn name(&self) -> String {
+        "Catbox".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        IMAGE_FILE.to_vec()
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![SettingField::new("userhash", "User hash (optional)", Secret)
+            .help("From your catbox.moe account page; uploads are then listed in your account.")]
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let mut m = Multipart::new().text("reqtype", "fileupload");
+        if let Some(h) = ctx.secret("catbox", "userhash") {
+            m = m.text("userhash", h);
+        }
+        m = m.data("fileToUpload", data);
+        plain_url("Catbox", ctx.send(Request::post(format!("{}/user/api.php", ctx.api("https://catbox.moe"))).multipart(m))?)
+    }
+}
+
+// ------------------------------------------------------------------------------ Litterbox
+
+pub struct Litterbox;
+
+impl Uploader for Litterbox {
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn id(&self) -> String {
+        "litterbox".into()
+    }
+    fn name(&self) -> String {
+        "Litterbox (temporary)".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        IMAGE_FILE.to_vec()
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![SettingField::new("time", "Expires after", Choice(vec!["1h".into(), "12h".into(), "24h".into(), "72h".into()]))
+            .default("24h")]
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let time = ctx.opt_or("time", "24h");
+        if !matches!(time.as_str(), "1h" | "12h" | "24h" | "72h") {
+            bail!("invalid Litterbox expiry {time:?}");
+        }
+        let m = Multipart::new().text("reqtype", "fileupload").text("time", &time).data("fileToUpload", data);
+        plain_url(
+            "Litterbox",
+            ctx.send(Request::post(format!("{}/resources/internals/api.php", ctx.api("https://litterbox.catbox.moe"))).multipart(m))?,
+        )
+    }
+}
+
+// ------------------------------------------------------------------------------ 0x0.st
+
+pub struct ZeroXZero;
+
+impl Uploader for ZeroXZero {
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn id(&self) -> String {
+        "0x0".into()
+    }
+    fn name(&self) -> String {
+        "0x0.st".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        IMAGE_FILE.to_vec()
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::new("instance", "Instance URL", Text).default("https://0x0.st"),
+            SettingField::new("expires", "Expires (hours, optional)", Number),
+            SettingField::new("secret", "Hard-to-guess URL", Bool).default("false"),
+        ]
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let mut m = Multipart::new().data("file", data);
+        let exp = ctx.opt("expires");
+        if !exp.trim().is_empty() {
+            let h: u32 = exp.trim().parse().map_err(|_| anyhow!("0x0 expiry must be a number of hours"))?;
+            m = m.text("expires", &h.to_string());
+        }
+        if ctx.opt_bool("secret", false) {
+            m = m.text("secret", "");
+        }
+        let url = base(&ctx.opt_or("instance", "https://0x0.st"));
+        let resp = ctx.send(Request::post(url).header("User-Agent", crate::http::USER_AGENT).multipart(m))?;
+        let token = resp.header("x-token").map(str::to_string);
+        let mut r = plain_url("0x0.st", resp)?;
+        if let Some(t) = token {
+            // 0x0 has no deletion URL; keep the management token in the response.
+            r.response = format!("X-Token: {t}\n{}", r.response);
+        }
+        Ok(r)
+    }
+}
+
+// ------------------------------------------------------------------------------ Pomf family
+
+fn pomf_upload(ctx: &UploadContext, host: &str, endpoint: &str, prefix: &str, data: &UploadData) -> Result<UploadResult> {
+    let m = Multipart::new().data("files[]", data);
+    let resp = ctx.send(Request::post(endpoint).multipart(m))?;
+    let v = resp.json()?;
+    if !resp.is_success() || v.get("success").and_then(|s| s.as_bool()) != Some(true) {
+        let msg = json_str(&v, &["description"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body));
+        bail!("{host}: {msg}");
+    }
+    let url = json_str(&v, &["files", "0", "url"]).ok_or_else(|| anyhow!("{host}: response has no URL"))?;
+    let url = if url.starts_with("http") { url.to_string() } else { format!("{}/{}", base(prefix), url.trim_start_matches('/')) };
+    Ok(UploadResult::with_url(host, url, &resp.body))
+}
+
+pub struct Uguu;
+
+impl Uploader for Uguu {
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn id(&self) -> String {
+        "uguu".into()
+    }
+    fn name(&self) -> String {
+        "Uguu (temporary)".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        IMAGE_FILE.to_vec()
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        pomf_upload(ctx, "Uguu", &format!("{}/upload", ctx.api("https://uguu.se")), "", data)
+    }
+}
+
+pub struct Pomf;
+
+impl Uploader for Pomf {
+    fn category(&self) -> crate::Category {
+        crate::Category::SelfHosted
+    }
+    fn id(&self) -> String {
+        "pomf".into()
+    }
+    fn name(&self) -> String {
+        "Pomf-compatible host".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        IMAGE_FILE.to_vec()
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::new("upload_url", "Upload endpoint", Text).help("e.g. https://pomf.example/upload.php"),
+            SettingField::new("result_prefix", "URL prefix for relative results", Text),
+        ]
+    }
+    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
+        has_fields("pomf", o, s, &[], &["upload_url"])
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        pomf_upload(ctx, "Pomf", &ctx.opt("upload_url"), &ctx.opt("result_prefix"), data)
+    }
+}
+
+// ------------------------------------------------------------------------------ ImgBB
+
+pub struct ImgBB;
+
+impl Uploader for ImgBB {
+    fn category(&self) -> crate::Category {
+        crate::Category::Popular
+    }
+    fn id(&self) -> String {
+        "imgbb".into()
+    }
+    fn name(&self) -> String {
+        "ImgBB".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        vec![DataKind::Image]
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::new("api_key", "API key", Secret).help("From https://api.imgbb.com/"),
+            SettingField::new("expiration", "Expiration (seconds, 60–15552000, optional)", Number),
+        ]
+    }
+    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
+        has_fields("imgbb", o, s, &["api_key"], &[])
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let key = need(ctx.secret("imgbb", "api_key"), "ImgBB API key")?;
+        let mut url = url::Url::parse(&format!("{}/1/upload", ctx.api("https://api.imgbb.com")))?;
+        url.query_pairs_mut().append_pair("key", key);
+        let exp = ctx.opt("expiration");
+        if !exp.trim().is_empty() {
+            let e: u32 = exp.trim().parse().map_err(|_| anyhow!("ImgBB expiration must be a number"))?;
+            url.query_pairs_mut().append_pair("expiration", &e.clamp(60, 15_552_000).to_string());
+        }
+        let resp = ctx.send(Request::post(url.to_string()).multipart(Multipart::new().data("image", data)))?;
+        let v = resp.json()?;
+        if !resp.is_success() {
+            bail!("ImgBB: {}", json_str(&v, &["error", "message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body)));
+        }
+        let link = json_str(&v, &["data", "url"]).ok_or_else(|| anyhow!("ImgBB response has no URL"))?;
+        let mut r = UploadResult::with_url("ImgBB", link, &resp.body);
+        r.thumbnail_url = json_str(&v, &["data", "thumb", "url"]).map(str::to_string);
+        r.deletion_url = json_str(&v, &["data", "delete_url"]).map(str::to_string);
+        Ok(r)
+    }
+}

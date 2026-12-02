@@ -1,0 +1,153 @@
+//! Small confirmation dialog: a heading, a message, an optional "don't ask again"
+//! checkbox and two buttons. Closing the window counts as "cancel".
+
+use futures::channel::oneshot;
+use gpui::{App, Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+
+use crate::theme::Theme;
+use crate::ui::widgets::*;
+
+pub struct Confirm {
+    /// Window title (" - Captare" is appended).
+    pub title: String,
+    pub heading: String,
+    pub message: String,
+    /// Extra lines shown in a muted box under the message (e.g. file names).
+    pub details: Vec<String>,
+    pub confirm: String,
+    pub cancel: String,
+    /// The confirm button is red (destructive actions).
+    pub danger: bool,
+    /// Label of an optional checkbox, e.g. "Always do this".
+    pub checkbox: Option<String>,
+}
+
+/// The user's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    pub confirmed: bool,
+    /// Closed with the window's close button or Escape instead of a button.
+    pub dismissed: bool,
+    /// State of the checkbox (false when there is none).
+    pub checked: bool,
+}
+
+impl Answer {
+    const DISMISSED: Answer = Answer { confirmed: false, dismissed: true, checked: false };
+}
+
+struct ConfirmView {
+    spec: Confirm,
+    checked: bool,
+    done: Option<oneshot::Sender<Answer>>,
+    focus: FocusHandle,
+}
+
+impl ConfirmView {
+    fn finish(&mut self, confirmed: bool, dismissed: bool, window: &mut Window) {
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(Answer { confirmed, dismissed, checked: self.checked && !dismissed });
+        }
+        window.remove_window();
+    }
+}
+
+impl Render for ConfirmView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl ConfirmView {
+    fn render_root(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let s = &self.spec;
+        let mut body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_5()
+            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(s.heading.clone())))
+            .child(div().text_color(t.text_muted).child(SharedString::from(s.message.clone())));
+        if !s.details.is_empty() {
+            let mut list = div().id("confirm-details").flex().flex_col().gap_0p5().p_2().rounded_md().bg(t.bg_alt).text_sm().max_h(px(110.0)).overflow_y_scroll();
+            for d in &s.details {
+                list = list.child(div().truncate().child(SharedString::from(d.clone())));
+            }
+            body = body.child(list);
+        }
+        if let Some(label) = &s.checkbox {
+            let on = self.checked;
+            body = body.child(
+                div()
+                    .id("confirm-check")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pt_1()
+                    .cursor_pointer()
+                    .child(switch("confirm-switch", on, &t))
+                    .child(SharedString::from(label.clone()))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.checked = !v.checked;
+                        cx.notify();
+                    })),
+            );
+        }
+        let kind = if s.danger { ButtonKind::Danger } else { ButtonKind::Primary };
+        window_root(&t)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                "escape" => v.finish(false, true, w),
+                "enter" => v.finish(true, false, w),
+                _ => {}
+            }))
+            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(button("confirm-cancel", SharedString::from(s.cancel.clone()), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(false, false, w))))
+                    .child(button("confirm-ok", SharedString::from(s.confirm.clone()), kind, &t).on_click(cx.listener(|v, _, w, _| v.finish(true, false, w)))),
+            )
+    }
+}
+
+/// Open the dialog and wait for the answer (dismissed if the window can't open).
+pub async fn ask(spec: Confirm, cx: &mut gpui::AsyncApp) -> Answer {
+    let rx = cx.update(|cx| open(spec, cx));
+    rx.await.unwrap_or(Answer::DISMISSED)
+}
+
+/// Open the dialog. Resolves once the user answers or closes the window.
+pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
+    let (tx, rx) = oneshot::channel();
+    let h = 190.0 + if spec.details.is_empty() { 0.0 } else { 90.0 } + if spec.checkbox.is_some() { 34.0 } else { 0.0 };
+    let opts = crate::ui::window::tool_window_options(&spec.title, 460.0, h, (360.0, 180.0), cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle() });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |_, cx| {
+            v2.update(cx, |v, _| {
+                if let Some(tx) = v.done.take() {
+                    let _ = tx.send(Answer::DISMISSED);
+                }
+            });
+            true
+        });
+        view
+    });
+    if let Err(e) = res {
+        log::error!("cannot open confirmation window: {e:#}");
+    }
+    rx
+}

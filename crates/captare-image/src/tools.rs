@@ -1,0 +1,321 @@
+//! Image tools: combiner, splitter, cropping, scrolling-capture stitching, color picking.
+
+use captare_core::Rect;
+use image::{imageops, Rgba as Px, RgbaImage};
+
+use crate::{clamp_size, Rgba};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Orientation {
+    Horizontal,
+    #[default]
+    Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// Place images side by side (horizontal) or stacked (vertical).
+pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spacing: u32, background: Rgba) -> RgbaImage {
+    let imgs: Vec<&RgbaImage> = images.iter().filter(|i| i.width() > 0 && i.height() > 0).collect();
+    if imgs.is_empty() {
+        return RgbaImage::new(0, 0);
+    }
+    let gaps = spacing as u64 * (imgs.len() as u64 - 1);
+    let (main, cross): (u64, u64) = match orientation {
+        Orientation::Horizontal => (
+            imgs.iter().map(|i| i.width() as u64).sum::<u64>() + gaps,
+            imgs.iter().map(|i| i.height() as u64).max().unwrap_or(0),
+        ),
+        Orientation::Vertical => (
+            imgs.iter().map(|i| i.height() as u64).sum::<u64>() + gaps,
+            imgs.iter().map(|i| i.width() as u64).max().unwrap_or(0),
+        ),
+    };
+    let (w, h) = match orientation {
+        Orientation::Horizontal => clamp_size(main, cross),
+        Orientation::Vertical => clamp_size(cross, main),
+    };
+    let mut out = RgbaImage::from_pixel(w, h, Px(background.0));
+    let mut pos = 0i64;
+    for img in imgs {
+        let (len, size) = match orientation {
+            Orientation::Horizontal => (img.width(), img.height()),
+            Orientation::Vertical => (img.height(), img.width()),
+        };
+        let off = match align {
+            Align::Start => 0,
+            Align::Center => (cross as i64 - size as i64) / 2,
+            Align::End => cross as i64 - size as i64,
+        };
+        match orientation {
+            Orientation::Horizontal => imageops::overlay(&mut out, img, pos, off),
+            Orientation::Vertical => imageops::overlay(&mut out, img, off, pos),
+        }
+        pos += len as i64 + spacing as i64;
+    }
+    out
+}
+
+/// Split into a `rows`×`cols` grid (row-major). Remainder pixels go to the last row/column.
+pub fn split(img: &RgbaImage, rows: u32, cols: u32) -> Vec<RgbaImage> {
+    let (w, h) = img.dimensions();
+    let rows = rows.clamp(1, h.max(1));
+    let cols = cols.clamp(1, w.max(1));
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let (tw, th) = (w / cols, h / rows);
+    let mut out = Vec::with_capacity((rows * cols) as usize);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x = c * tw;
+            let y = r * th;
+            let cw = if c == cols - 1 { w - x } else { tw };
+            let ch = if r == rows - 1 { h - y } else { th };
+            out.push(imageops::crop_imm(img, x, y, cw, ch).to_image());
+        }
+    }
+    out
+}
+
+/// Split into tiles of at most `tile_w`×`tile_h` (row-major).
+pub fn split_by_size(img: &RgbaImage, tile_w: u32, tile_h: u32) -> Vec<RgbaImage> {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let tw = if tile_w == 0 { w } else { tile_w.min(w) };
+    let th = if tile_h == 0 { h } else { tile_h.min(h) };
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            out.push(imageops::crop_imm(img, x, y, tw.min(w - x), th.min(h - y)).to_image());
+            x += tw;
+        }
+        y += th;
+    }
+    out
+}
+
+/// Crop to `r`, clamped to the image. Returns a 0×0 image when there is no overlap.
+pub fn crop(img: &RgbaImage, r: Rect) -> RgbaImage {
+    let full = Rect::new(0, 0, img.width() as i32, img.height() as i32);
+    match full.intersect(&r) {
+        Some(c) => imageops::crop_imm(img, c.x as u32, c.y as u32, c.w as u32, c.h as u32).to_image(),
+        None => RgbaImage::new(0, 0),
+    }
+}
+
+/// Color at (x, y), clamped to the image edges. Transparent for empty images.
+pub fn pixel_at(img: &RgbaImage, x: u32, y: u32) -> Rgba {
+    if img.width() == 0 || img.height() == 0 {
+        return Rgba::TRANSPARENT;
+    }
+    Rgba(img.get_pixel(x.min(img.width() - 1), y.min(img.height() - 1)).0)
+}
+
+fn row_hashes(img: &RgbaImage) -> Vec<(u64, bool)> {
+    let stride = img.width() as usize * 4;
+    img.as_raw()
+        .chunks_exact(stride)
+        .map(|row| {
+            // FNV-1a; `uniform` marks rows with no information (solid color).
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            for b in row {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            let uniform = row.chunks_exact(4).all(|p| p == &row[..4]);
+            (h, uniform)
+        })
+        .collect()
+}
+
+/// Find how many rows `b` scrolled relative to `a` within the content band
+/// `[top, bottom)`. Returns `None` when no reliable overlap exists.
+fn find_shift(a: &[(u64, bool)], b: &[(u64, bool)], top: usize, bottom: usize) -> Option<usize> {
+    let content = bottom.saturating_sub(top);
+    if content < 2 {
+        return None;
+    }
+    let mut best: Option<(usize, f32)> = None;
+    for s in 0..content {
+        let overlap = content - s;
+        if overlap < (content / 10).max(4).min(content) {
+            break;
+        }
+        let mut informative = 0usize;
+        let mut matched = 0usize;
+        for i in 0..overlap {
+            // b row i corresponds to a row i + s.
+            let (ha, ua) = a[top + i + s];
+            let (hb, ub) = b[top + i];
+            if ua && ub {
+                continue;
+            }
+            informative += 1;
+            if ha == hb {
+                matched += 1;
+            }
+        }
+        if informative < 3 {
+            continue;
+        }
+        let ratio = matched as f32 / informative as f32;
+        if ratio >= 0.95 {
+            // Smallest shift with a near-perfect match = largest overlap.
+            return Some(s);
+        }
+        if best.is_none_or(|(_, r)| ratio > r) {
+            best = Some((s, ratio));
+        }
+    }
+    best.filter(|(_, r)| *r >= 0.75).map(|(s, _)| s)
+}
+
+/// Stitch frames of a scrolling capture into one tall image.
+///
+/// Rows identical at the same position in consecutive frames at the very top and bottom
+/// (sticky headers, toolbars, footers) are treated as fixed and appear once. The
+/// remaining band is matched by row hashes to find the scroll offset; only the newly
+/// revealed rows of each frame are appended.
+pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
+    let frames: Vec<&RgbaImage> = frames.iter().filter(|f| f.width() > 0 && f.height() > 0).collect();
+    let Some(first) = frames.first() else { return RgbaImage::new(0, 0) };
+    if frames.len() == 1 {
+        return (*first).clone();
+    }
+    let w = frames.iter().map(|f| f.width()).min().unwrap_or(0);
+    let h = frames.iter().map(|f| f.height()).min().unwrap_or(0);
+    let frames: Vec<RgbaImage> = frames
+        .iter()
+        .map(|f| if f.width() == w && f.height() == h { (*f).clone() } else { imageops::crop_imm(*f, 0, 0, w, h).to_image() })
+        .collect();
+    let hashes: Vec<Vec<(u64, bool)>> = frames.iter().map(row_hashes).collect();
+    let hu = h as usize;
+
+    // Fixed header/footer: rows equal across *all* frames that changed somewhere.
+    let mut header = 0;
+    while header < hu && hashes.iter().all(|hs| hs[header].0 == hashes[0][header].0) {
+        header += 1;
+    }
+    let mut footer = 0;
+    while footer < hu - header && hashes.iter().all(|hs| hs[hu - 1 - footer].0 == hashes[0][hu - 1 - footer].0) {
+        footer += 1;
+    }
+    if header + footer >= hu {
+        return frames[0].clone(); // every frame identical
+    }
+    // Don't treat long uniform runs at the edge of the content as "fixed" beyond reason.
+    header = header.min(hu / 3);
+    footer = footer.min(hu / 3);
+    let bottom = hu - footer;
+
+    let mut rows: Vec<&[u8]> = Vec::new();
+    let stride = w as usize * 4;
+    for y in 0..bottom {
+        rows.push(row_slice(frames[0].as_raw(), stride, y));
+    }
+    for i in 1..frames.len() {
+        let new_rows = match find_shift(&hashes[i - 1], &hashes[i], header, bottom) {
+            Some(0) => 0,
+            Some(s) => s,
+            None => bottom - header, // no overlap: append the whole band
+        };
+        for y in (bottom - new_rows)..bottom {
+            rows.push(row_slice(frames[i].as_raw(), stride, y));
+        }
+    }
+    let last = frames.last().expect("non-empty");
+    for y in bottom..hu {
+        rows.push(row_slice(last.as_raw(), stride, y));
+    }
+    let (_, out_h) = clamp_size(w as u64, rows.len() as u64);
+    let mut data = Vec::with_capacity(stride * out_h as usize);
+    for r in rows.iter().take(out_h as usize) {
+        data.extend_from_slice(r);
+    }
+    RgbaImage::from_raw(w, out_h, data).unwrap_or_else(|| RgbaImage::new(0, 0))
+}
+
+fn row_slice(raw: &[u8], stride: usize, y: usize) -> &[u8] {
+    &raw[y * stride..(y + 1) * stride]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combine_and_split() {
+        let a = RgbaImage::from_pixel(10, 5, Px([255, 0, 0, 255]));
+        let b = RgbaImage::from_pixel(4, 8, Px([0, 255, 0, 255]));
+        let h = combine(&[a.clone(), b.clone()], Orientation::Horizontal, Align::Center, 2, Rgba::WHITE);
+        assert_eq!(h.dimensions(), (16, 8));
+        assert_eq!(h.get_pixel(0, 0).0, [255, 255, 255, 255]); // above centered a
+        assert_eq!(h.get_pixel(0, 3).0, [255, 0, 0, 255]);
+        let v = combine(&[a, b], Orientation::Vertical, Align::End, 0, Rgba::TRANSPARENT);
+        assert_eq!(v.dimensions(), (10, 13));
+        assert_eq!(v.get_pixel(9, 12).0, [0, 255, 0, 255]);
+        assert_eq!(combine(&[], Orientation::Vertical, Align::Start, 0, Rgba::WHITE).dimensions(), (0, 0));
+
+        let img = RgbaImage::new(10, 7);
+        let parts = split(&img, 2, 3);
+        assert_eq!(parts.len(), 6);
+        assert_eq!(parts[0].dimensions(), (3, 3));
+        assert_eq!(parts[5].dimensions(), (4, 4));
+        assert_eq!(split(&img, 0, 100).len(), 10);
+        let tiles = split_by_size(&img, 4, 4);
+        assert_eq!(tiles.len(), 6);
+        assert_eq!(tiles[2].dimensions(), (2, 4));
+    }
+
+    #[test]
+    fn crop_and_pick() {
+        let img = RgbaImage::from_fn(10, 10, |x, y| Px([x as u8, y as u8, 0, 255]));
+        assert_eq!(crop(&img, Rect::new(-5, 8, 8, 8)).dimensions(), (3, 2));
+        assert_eq!(crop(&img, Rect::new(20, 20, 5, 5)).dimensions(), (0, 0));
+        assert_eq!(pixel_at(&img, 3, 4), Rgba([3, 4, 0, 255]));
+        assert_eq!(pixel_at(&img, 100, 100), Rgba([9, 9, 0, 255]));
+        assert_eq!(pixel_at(&RgbaImage::new(0, 0), 0, 0), Rgba::TRANSPARENT);
+    }
+
+    /// A long "page" with unique rows; frames are windows into it with a fixed header and
+    /// footer drawn on top.
+    fn page(h: u32) -> RgbaImage {
+        RgbaImage::from_fn(20, h, |x, y| Px([(y * 7 % 251) as u8, (y * 13 % 241) as u8, (x * 9 + y) as u8, 255]))
+    }
+
+    fn frame(page: &RgbaImage, scroll: u32, fh: u32) -> RgbaImage {
+        let mut f = imageops::crop_imm(page, 0, scroll, 20, fh).to_image();
+        for y in 0..5 {
+            for x in 0..20 {
+                f.put_pixel(x, y, Px([10, 20, 30, 255])); // header (uniform → also tests ignore)
+                f.put_pixel(x, fh - 1 - y, Px([x as u8 * 3, 200, 100, 255])); // footer
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn stitches_scrolled_frames() {
+        let p = page(300);
+        let frames = vec![frame(&p, 0, 100), frame(&p, 37, 100), frame(&p, 80, 100), frame(&p, 80, 100), frame(&p, 150, 100)];
+        let out = stitch_scroll(&frames);
+        // header 5 + content rows 5..(150+95) + footer 5
+        assert_eq!(out.height(), 5 + (150 + 95 - 5) + 5);
+        // A content row deep in the page matches the original page.
+        let y = 5 + (200 - 5);
+        assert_eq!(out.get_pixel(3, y as u32), p.get_pixel(3, 200));
+        assert_eq!(stitch_scroll(&frames[..1]).dimensions(), (20, 100));
+        assert_eq!(stitch_scroll(&[]).dimensions(), (0, 0));
+    }
+}

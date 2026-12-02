@@ -1,0 +1,458 @@
+//! Selection state machine of the overlay session: hit testing, mouse and keyboard
+//! handling, and finishing or cancelling the capture.
+
+use super::*;
+
+impl Session {
+    pub(super) fn shot_for(&self, x: f32, y: f32) -> Option<&MonitorShot> {
+        self.shots.iter().find(|s| s.monitor.logical.contains(x.floor() as i32, y.floor() as i32))
+    }
+
+    /// Color of the physical pixel under a global logical point.
+    pub(super) fn pixel_at(&self, x: f32, y: f32) -> Option<[u8; 4]> {
+        let shot = self.shot_for(x, y)?;
+        let (sx, sy) = shot.monitor.scale_xy();
+        let px = ((x - shot.monitor.logical.x as f32) * sx as f32).floor() as i64;
+        let py = ((y - shot.monitor.logical.y as f32) * sy as f32).floor() as i64;
+        if px < 0 || py < 0 || px >= shot.image.width() as i64 || py >= shot.image.height() as i64 {
+            return None;
+        }
+        Some(shot.image.get_pixel(px as u32, py as u32).0)
+    }
+
+    pub(super) fn window_at(&self, x: f32, y: f32) -> Option<usize> {
+        // `windows` is in stacking order, topmost first.
+        self.windows.iter().position(|w| w.logical.contains(x as i32, y as i32) && !w.logical.is_empty())
+    }
+
+    pub(super) fn handle_at(&self, p: (f32, f32)) -> Option<Handle> {
+        let s = self.selection?;
+        let tol = 8.0;
+        let near = |a: f32, b: f32| (a - b).abs() <= tol;
+        let (l, t, r, b) = (s.x, s.y, s.x + s.w, s.y + s.h);
+        let in_x = p.0 >= l - tol && p.0 <= r + tol;
+        let in_y = p.1 >= t - tol && p.1 <= b + tol;
+        Some(match () {
+            _ if near(p.0, l) && near(p.1, t) => Handle::NW,
+            _ if near(p.0, r) && near(p.1, t) => Handle::NE,
+            _ if near(p.0, l) && near(p.1, b) => Handle::SW,
+            _ if near(p.0, r) && near(p.1, b) => Handle::SE,
+            _ if near(p.1, t) && in_x => Handle::N,
+            _ if near(p.1, b) && in_x => Handle::S,
+            _ if near(p.0, l) && in_y => Handle::W,
+            _ if near(p.0, r) && in_y => Handle::E,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn finish(&mut self, action: QuickAction, cx: &mut Context<Self>) {
+        self.finish_text(cx);
+        let result = match self.mode {
+            OverlayMode::ColorPicker => {
+                let c = self.pixel_at(self.cursor.0, self.cursor.1);
+                Some(OverlayResult {
+                    region: Rect::new(self.cursor.0 as i32, self.cursor.1 as i32, 1, 1),
+                    polygon: None,
+                    window: None,
+                    action,
+                    color: c,
+                    shots: self.shots.clone(),
+                    extra_regions: vec![],
+                    annotations: vec![],
+                })
+            }
+            OverlayMode::Ruler => None,
+            _ => {
+                let window = self.hovered_window.and_then(|i| self.windows.get(i).cloned());
+                let (region, polygon) = if self.mode == OverlayMode::Freehand && self.freehand.len() > 2 {
+                    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                    for &(x, y) in &self.freehand {
+                        x0 = x0.min(x);
+                        y0 = y0.min(y);
+                        x1 = x1.max(x);
+                        y1 = y1.max(y);
+                    }
+                    (RectF::from_points((x0, y0), (x1, y1)).to_rect(), Some(self.freehand.clone()))
+                } else if let Some(s) = self.selection.filter(|s| s.w >= 1.0 && s.h >= 1.0) {
+                    (s.to_rect(), None)
+                } else if let Some(w) = &window {
+                    (w.logical, None)
+                } else if let Some(m) = self.layout.monitor_at(self.cursor.0 as i32, self.cursor.1 as i32) {
+                    (m.logical, None)
+                } else {
+                    return self.cancel(cx);
+                };
+                let region = self.layout.clamp(&region);
+                if region.is_empty() {
+                    return self.cancel(cx);
+                }
+                let window = if self.selection.is_some() { None } else { window };
+                Some(OverlayResult {
+                    region,
+                    polygon,
+                    window,
+                    action,
+                    color: None,
+                    shots: self.shots.clone(),
+                    extra_regions: self.extra.iter().map(|r| self.layout.clamp(&r.to_rect())).collect(),
+                    annotations: if self.annotate { self.shapes.clone() } else { vec![] },
+                })
+            }
+        };
+        let captured = result.is_some();
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(result);
+        }
+        self.close_with(captured, cx);
+    }
+
+    pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(None);
+        }
+        self.close_all(cx);
+    }
+
+    pub(super) fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.close_with(false, cx);
+    }
+
+    /// Close every surface after a short fade-out (with a flash over the selection when
+    /// a capture was taken). The live-screen "transparent" mode closes at once, since the
+    /// screen is grabbed right after the overlay is gone.
+    fn close_with(&mut self, captured: bool, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        self.closed_at = Some((std::time::Instant::now(), captured));
+        self.drag = None;
+        self.adrag = None;
+        cx.notify();
+        let handles = std::mem::take(&mut self.handles);
+        let delay = if self.mode == OverlayMode::Transparent {
+            50
+        } else if captured {
+            CAPTURE_FADE_MS
+        } else {
+            CANCEL_FADE_MS
+        };
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
+            cx.update(|cx| {
+                for h in handles {
+                    let _ = h.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn on_down(&mut self, p: (f32, f32), button: MouseButton, modifiers: gpui::Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = p;
+        if self.emoji_at.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.text_edit.is_some() {
+            self.finish_text(cx);
+            cx.notify();
+            return;
+        }
+        if button == MouseButton::Right {
+            // Right click: deselect the shape, then the region; cancel when nothing is selected.
+            if self.selected_shape.take().is_some() {
+                cx.notify();
+                return;
+            }
+            if self.selection.take().is_none() {
+                self.cancel(cx);
+            }
+            cx.notify();
+            return;
+        }
+        if button != MouseButton::Left {
+            return;
+        }
+        if self.annotating() {
+            return self.annotate_down(p, click_count, window, cx);
+        }
+        match self.mode {
+            OverlayMode::ColorPicker => return self.finish(QuickAction::Default, cx),
+            OverlayMode::Ruler => {
+                self.ruler = Some((p, p));
+                self.drag = Some(Drag::New { anchor: p });
+            }
+            OverlayMode::Freehand => {
+                self.freehand = vec![p];
+                self.drag = Some(Drag::Freehand);
+            }
+            OverlayMode::Window => {}
+            _ => {
+                if click_count >= 2 && self.selection.is_some_and(|s| s.contains(p)) {
+                    return self.finish(QuickAction::Default, cx);
+                }
+                if let Some(h) = self.handle_at(p) {
+                    self.drag = Some(Drag::Resize { handle: h, orig: self.selection.unwrap_or_default() });
+                } else if let Some(s) = self.selection.filter(|s| s.contains(p)) {
+                    self.drag = Some(Drag::Move { grab: p, orig: s });
+                } else {
+                    if self.settings.multi_region
+                        && modifiers.control
+                        && let Some(s) = self.selection.take()
+                    {
+                        self.extra.push(s);
+                    }
+                    self.selection = None;
+                    self.drag = Some(Drag::New { anchor: p });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        self.cursor = p;
+        if self.toolbar_monitor.is_none() {
+            self.toolbar_monitor = self.shots.iter().position(|s| s.monitor.logical.contains(p.0 as i32, p.1 as i32));
+        }
+        if let Some(g) = self.toolbar_grab {
+            self.toolbar_pos = Some((p.0 - g.0, p.1 - g.1));
+            cx.notify();
+            return;
+        }
+        if self.adrag.is_some() {
+            return self.annotate_move(p, modifiers, cx);
+        }
+        match self.drag {
+            Some(Drag::New { anchor }) => {
+                if self.mode == OverlayMode::Ruler {
+                    let mut end = p;
+                    if modifiers.shift {
+                        // Snap to horizontal / vertical / 45°.
+                        let dx = p.0 - anchor.0;
+                        let dy = p.1 - anchor.1;
+                        let ang = dy.atan2(dx);
+                        let snapped = (ang / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+                        let len = (dx * dx + dy * dy).sqrt();
+                        end = (anchor.0 + len * snapped.cos(), anchor.1 + len * snapped.sin());
+                    }
+                    self.ruler = Some((anchor, end));
+                } else {
+                    let mut b = p;
+                    if modifiers.alt && !self.settings.snap_sizes.is_empty() {
+                        // Snap to the nearest preset size (physical pixels on the monitor
+                        // under the anchor), keeping the drag direction.
+                        let scale = self.layout.monitor_at(anchor.0 as i32, anchor.1 as i32).map(|m| m.scale as f32).unwrap_or(1.0).max(0.1);
+                        let (dx, dy) = (p.0 - anchor.0, p.1 - anchor.1);
+                        let (w, h) = snap_size((dx.abs(), dy.abs()), &self.settings.snap_sizes, scale);
+                        b = (anchor.0 + w * if dx < 0.0 { -1.0 } else { 1.0 }, anchor.1 + h * if dy < 0.0 { -1.0 } else { 1.0 });
+                    } else if modifiers.shift {
+                        // Square selection.
+                        let d = (p.0 - anchor.0).abs().max((p.1 - anchor.1).abs());
+                        b = (anchor.0 + d * (p.0 - anchor.0).signum(), anchor.1 + d * (p.1 - anchor.1).signum());
+                    }
+                    let r = RectF::from_points(anchor, b);
+                    // A tiny jitter while clicking should still count as a click (window pick).
+                    self.selection = if r.w >= 3.0 || r.h >= 3.0 { Some(r) } else { None };
+                }
+            }
+            Some(Drag::Move { grab, orig }) => {
+                let b = self.layout.bounds();
+                let nx = (orig.x + p.0 - grab.0).clamp(b.x as f32, (b.right() as f32 - orig.w).max(b.x as f32));
+                let ny = (orig.y + p.1 - grab.1).clamp(b.y as f32, (b.bottom() as f32 - orig.h).max(b.y as f32));
+                self.selection = Some(RectF { x: nx, y: ny, ..orig });
+            }
+            Some(Drag::Resize { handle, orig }) => {
+                let (mut l, mut t, mut r, mut bt) = (orig.x, orig.y, orig.x + orig.w, orig.y + orig.h);
+                match handle {
+                    Handle::N => t = p.1,
+                    Handle::S => bt = p.1,
+                    Handle::W => l = p.0,
+                    Handle::E => r = p.0,
+                    Handle::NW => (l, t) = p,
+                    Handle::NE => (r, t) = p,
+                    Handle::SW => (l, bt) = p,
+                    Handle::SE => (r, bt) = p,
+                }
+                self.selection = Some(RectF::from_points((l, t), (r, bt)));
+            }
+            Some(Drag::Freehand) if self.freehand.last().is_none_or(|q| (q.0 - p.0).abs() + (q.1 - p.1).abs() > 1.5) => {
+                self.freehand.push(p);
+            }
+            Some(Drag::Freehand) | None => {}
+        }
+        if self.drag.is_none() && self.selection.is_none() && !self.annotating() && (self.settings.snap_to_windows || self.mode == OverlayMode::Window) {
+            self.hovered_window = self.window_at(p.0, p.1);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_up(&mut self, p: (f32, f32), cx: &mut Context<Self>) {
+        self.cursor = p;
+        if self.toolbar_grab.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if let Some(d) = self.adrag.take() {
+            return self.annotate_up(d, cx);
+        }
+        let drag = self.drag.take();
+        match (self.mode, drag) {
+            (OverlayMode::Window, _) => return self.finish(QuickAction::Default, cx),
+            (OverlayMode::Freehand, Some(Drag::Freehand)) => {
+                return self.finish(QuickAction::Default, cx);
+            }
+            (OverlayMode::Ruler, _) => {}
+            (_, Some(Drag::New { .. })) => {
+                let toolbar = self.annotate || (self.settings.quick_annotate && self.mode == OverlayMode::Region);
+                if self.selection.is_none() {
+                    // Plain click: capture the window (or monitor) under the cursor.
+                    return self.finish(QuickAction::Default, cx);
+                }
+                if self.settings.confirm_on_release && !toolbar {
+                    return self.finish(QuickAction::Default, cx);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = ev.keystroke.key.as_str();
+        let m = &ev.keystroke.modifiers;
+        let step = if m.shift { 10.0 } else { 1.0 };
+        let ctrl = m.control || m.platform;
+        if self.text_edit.is_some() {
+            // Everything else goes to the text field.
+            if k == "escape" || (k == "enter" && ctrl) {
+                self.finish_text(cx);
+                cx.notify();
+            }
+            return;
+        }
+        match k {
+            "escape" => {
+                // Close the picker / deselect / leave the tool first; cancel last.
+                if self.emoji_at.take().is_some() || self.selected_shape.take().is_some() || self.adrag.take().is_some() {
+                } else if self.annotate && self.tool != ATool::Region {
+                    self.set_tool(ATool::Region, cx);
+                } else {
+                    return self.cancel(cx);
+                }
+            }
+            "enter" | "space" => return self.finish(QuickAction::Default, cx),
+            "z" if ctrl && m.shift => self.redo(cx),
+            "z" if ctrl => self.undo(cx),
+            "y" if ctrl => self.redo(cx),
+            "delete" | "backspace" if self.selected_shape.is_some() => self.delete_selected(cx),
+            "c" if ctrl => {
+                if self.mode == OverlayMode::Ruler {
+                    if let Some(text) = self.ruler_text() {
+                        let _ = captare_capture::clipboard::set_text(text);
+                    }
+                    return self.cancel(cx);
+                }
+                return self.finish(QuickAction::Copy, cx);
+            }
+            "s" if ctrl => return self.finish(QuickAction::Save, cx),
+            "u" if ctrl => return self.finish(QuickAction::Upload, cx),
+            "e" if ctrl => return self.finish(QuickAction::Edit, cx),
+            "p" if ctrl => return self.finish(QuickAction::Pin, cx),
+            "a" if ctrl => {
+                self.selection = Some(RectF::from_rect(self.layout.bounds()));
+            }
+            "m" => self.settings.show_magnifier = !self.settings.show_magnifier,
+            "left" | "right" | "up" | "down" => {
+                let (dx, dy) = match k {
+                    "left" => (-step, 0.0),
+                    "right" => (step, 0.0),
+                    "up" => (0.0, -step),
+                    _ => (0.0, step),
+                };
+                if let Some(i) = self.selected_shape.filter(|i| *i < self.shapes.len()) {
+                    self.push_undo();
+                    self.shapes[i].translate(dx, dy);
+                    self.schedule_render(cx);
+                } else if let Some(s) = self.selection.as_mut() {
+                    if m.alt {
+                        // Alt+arrows resize.
+                        s.w = (s.w + dx).max(1.0);
+                        s.h = (s.h + dy).max(1.0);
+                    } else {
+                        s.x += dx;
+                        s.y += dy;
+                    }
+                } else {
+                    // Move the cursor-point (pixel-precise color picking/magnifier).
+                    self.cursor.0 += dx;
+                    self.cursor.1 += dy;
+                }
+            }
+            key if self.annotate && !ctrl && !m.alt && ATool::by_key(key).is_some() => {
+                if let Some(t) = ATool::by_key(key) {
+                    self.set_tool(t, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
+        if dy > 0.0 {
+            self.magnifier_zoom = (self.magnifier_zoom + 2).min(40);
+        } else if dy < 0.0 {
+            self.magnifier_zoom = self.magnifier_zoom.saturating_sub(2).max(4);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn ruler_text(&self) -> Option<String> {
+        let (a, b) = self.ruler?;
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        let ang = (-dy).atan2(dx).to_degrees();
+        Some(trf!("W {w}  H {h}  Length {length}  Angle {angle}°", w = format!("{:.0}", dx.abs()), h = format!("{:.0}", dy.abs()), length = format!("{len:.1}"), angle = format!("{ang:.1}")))
+    }
+
+    pub(super) fn size_label(&self) -> Option<String> {
+        let s = self.selection?;
+        let r = s.to_rect();
+        let scale = self.layout.max_scale_in(&r);
+        if (scale - 1.0).abs() < 0.01 {
+            Some(format!("{} × {}", r.w, r.h))
+        } else {
+            Some(format!("{} × {}  ({} × {} px)", r.w, r.h, (r.w as f64 * scale).round(), (r.h as f64 * scale).round()))
+        }
+    }
+}
+
+/// The preset size (`[w, h]` in physical pixels) closest to a dragged logical size, as a
+/// logical size at `scale`.
+pub(super) fn snap_size(dragged: (f32, f32), sizes: &[[u32; 2]], scale: f32) -> (f32, f32) {
+    sizes
+        .iter()
+        .map(|[w, h]| (*w as f32 / scale, *h as f32 / scale))
+        .min_by(|a, b| {
+            let da = (a.0 - dragged.0).abs() + (a.1 - dragged.1).abs();
+            let db = (b.0 - dragged.0).abs() + (b.1 - dragged.1).abs();
+            da.total_cmp(&db)
+        })
+        .unwrap_or(dragged)
+}
+
+#[cfg(test)]
+mod snap_tests {
+    #[test]
+    fn snaps_to_the_nearest_preset_in_physical_pixels() {
+        let sizes = [[1280, 720], [1920, 1080], [800, 600]];
+        assert_eq!(super::snap_size((1000.0, 560.0), &sizes, 1.25), (1024.0, 576.0));
+        assert_eq!(super::snap_size((700.0, 500.0), &sizes, 1.0), (800.0, 600.0));
+        assert_eq!(super::snap_size((10.0, 10.0), &[], 1.0), (10.0, 10.0));
+    }
+}

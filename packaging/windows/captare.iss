@@ -1,0 +1,34 @@
+; Inno Setup script — build with: iscc packaging\windows\captare.iss
+#define AppVersion "0.1.0"
+[Setup]
+AppId={{6E2C8C0B-6B9B-4E0C-9F3B-0C6A3D9F2A11}
+AppName=Captare
+AppVersion={#AppVersion}
+AppPublisher=Captare contributors
+DefaultDirName={localappdata}\Programs\Captare
+DefaultGroupName=Captare
+PrivilegesRequired=lowest
+OutputDir=..\..\target
+OutputBaseFilename=Captare-{#AppVersion}-setup
+Compression=lzma2
+SolidCompression=yes
+ArchitecturesInstallIn64BitMode=x64compatible
+WizardStyle=modern
+
+[Files]
+Source: "..\..\target\release\captare.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\Captare"; Filename: "{app}\captare.exe"
+Name: "{userstartup}\Captare"; Filename: "{app}\captare.exe"; Parameters: "--background"; Tasks: autostart
+
+[Tasks]
+Name: autostart; Description: "Start Captare when I sign in"
+
+[Registry]
+; "Upload with Captare" in Explorer's context menu (per-user).
+Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload"; ValueType: string; ValueData: "Upload with Captare"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload\command"; ValueType: string; ValueData: """{app}\captare.exe"" upload ""%1"""
+
+[Run]
+Filename: "{app}\captare.exe"; Description: "Launch Captare"; Flags: nowait postinstall skipifsilent

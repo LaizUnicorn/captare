@@ -1,0 +1,526 @@
+//! Upload destinations for Captare: image/text/file hosts, URL shorteners, URL sharing
+//! and ShareX custom uploaders (`.sxcu`).
+//!
+//! The API is blocking; call it from a background thread.
+
+pub mod ai;
+pub mod browse;
+pub mod builtin;
+pub mod http;
+pub mod multipart;
+pub mod oauth;
+pub mod share;
+pub mod sigv4;
+pub mod sxcu;
+pub mod syntax;
+
+#[cfg(test)]
+mod e2e;
+/// Local HTTP server for end-to-end tests (also used by the app's CLI tests).
+#[cfg(any(test, feature = "test-util"))]
+#[doc(hidden)]
+pub mod mock;
+#[cfg(test)]
+mod sxcu_samples;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use anyhow::{anyhow, bail, Result};
+use captare_core::config::{Secrets, UploadSettings};
+use serde::{Deserialize, Serialize};
+
+pub use share::share_url;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum DataKind {
+    Image,
+    Text,
+    File,
+    Url,
+}
+
+pub enum UploadData {
+    File { path: PathBuf, name: String, mime: String },
+    Bytes { data: Arc<Vec<u8>>, name: String, mime: String },
+    Text { text: String, name: String },
+    Url(String),
+}
+
+impl UploadData {
+    /// Build from a file on disk, guessing the MIME type.
+    pub fn from_path(path: impl Into<PathBuf>) -> UploadData {
+        let path = path.into();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        let mime = mime_for_path(&path).to_string();
+        UploadData::File { path, name, mime }
+    }
+
+    pub fn kind(&self) -> DataKind {
+        match self {
+            UploadData::File { mime, .. } | UploadData::Bytes { mime, .. } if mime.starts_with("image/") => DataKind::Image,
+            UploadData::File { mime, .. } | UploadData::Bytes { mime, .. } if mime.starts_with("text/") => DataKind::Text,
+            UploadData::File { .. } | UploadData::Bytes { .. } => DataKind::File,
+            UploadData::Text { .. } => DataKind::Text,
+            UploadData::Url(_) => DataKind::Url,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            UploadData::File { name, .. } | UploadData::Bytes { name, .. } | UploadData::Text { name, .. } => name,
+            UploadData::Url(u) => u,
+        }
+    }
+
+    pub fn mime(&self) -> &str {
+        match self {
+            UploadData::File { mime, .. } | UploadData::Bytes { mime, .. } => mime,
+            UploadData::Text { .. } => "text/plain; charset=utf-8",
+            UploadData::Url(_) => "text/uri-list",
+        }
+    }
+
+    /// Size in bytes, if known.
+    pub fn len(&self) -> Option<u64> {
+        match self {
+            UploadData::File { path, .. } => std::fs::metadata(path).ok().map(|m| m.len()),
+            UploadData::Bytes { data, .. } => Some(data.len() as u64),
+            UploadData::Text { text, .. } => Some(text.len() as u64),
+            UploadData::Url(u) => Some(u.len() as u64),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == Some(0)
+    }
+
+    /// Text content for text uploaders (reads text files up to 16 MiB).
+    pub fn text(&self) -> Result<String> {
+        const MAX: u64 = 16 * 1024 * 1024;
+        match self {
+            UploadData::Text { text, .. } => Ok(text.clone()),
+            UploadData::Url(u) => Ok(u.clone()),
+            UploadData::Bytes { data, .. } => Ok(String::from_utf8_lossy(data).into_owned()),
+            UploadData::File { path, .. } => {
+                use std::io::Read;
+                let f = std::fs::File::open(path)?;
+                if f.metadata()?.len() > MAX {
+                    bail!("text file too large");
+                }
+                let mut s = String::new();
+                f.take(MAX).read_to_string(&mut s)?;
+                Ok(s)
+            }
+        }
+    }
+
+    /// The payload as an HTTP body (streamed for files).
+    pub(crate) fn as_body(&self) -> http::Body {
+        match self {
+            UploadData::File { path, .. } => http::Body::File(path.clone()),
+            UploadData::Bytes { data, .. } => http::Body::Bytes(data.as_ref().clone()),
+            UploadData::Text { text, .. } => http::Body::Bytes(text.as_bytes().to_vec()),
+            UploadData::Url(u) => http::Body::Bytes(u.as_bytes().to_vec()),
+        }
+    }
+
+    fn renamed(&self, name: String) -> UploadData {
+        match self {
+            UploadData::File { path, mime, .. } => UploadData::File { path: path.clone(), name, mime: mime.clone() },
+            UploadData::Bytes { data, mime, .. } => UploadData::Bytes { data: data.clone(), name, mime: mime.clone() },
+            UploadData::Text { text, .. } => UploadData::Text { text: text.clone(), name },
+            UploadData::Url(u) => UploadData::Url(u.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UploadResult {
+    pub url: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub deletion_url: Option<String>,
+    pub short_url: Option<String>,
+    pub host: String,
+    /// Raw response, truncated to 4 KiB.
+    pub response: String,
+    /// Secret values the uploader changed during the upload (refreshed OAuth tokens,
+    /// a pinned SSH host key, …) as full `"<id>.<field>"` keys. The app must save them.
+    #[serde(default)]
+    pub updated_secrets: Vec<(String, String)>,
+}
+
+impl UploadResult {
+    pub fn with_url(host: &str, url: impl Into<String>, response: &str) -> UploadResult {
+        UploadResult { url: Some(url.into()), host: host.to_string(), response: truncate(response, 4096), ..Default::default() }
+    }
+}
+
+pub(crate) fn truncate(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+pub struct UploadContext<'a> {
+    pub options: &'a toml::Table,
+    pub secrets: &'a Secrets,
+    pub settings: &'a UploadSettings,
+    pub progress: &'a (dyn Fn(u64, u64) + Sync),
+    pub cancel: &'a AtomicBool,
+    /// Dialogs for the interactive custom uploader functions (`{inputbox}`, `{select}`,
+    /// `{outputbox}`); `None` where no user interface is available.
+    pub interact: Option<syntax::InteractFn<'a>>,
+}
+
+impl UploadContext<'_> {
+    /// Non-secret option as a string (`""` when unset).
+    pub fn opt(&self, key: &str) -> String {
+        option_str(self.options, key)
+    }
+
+    pub fn opt_or(&self, key: &str, default: &str) -> String {
+        let v = self.opt(key);
+        if v.trim().is_empty() { default.to_string() } else { v }
+    }
+
+    /// Like [`opt_or`](Self::opt_or), but an option that is present and empty stays
+    /// empty (e.g. "no sub-folder") instead of falling back to the default.
+    pub fn opt_explicit(&self, key: &str, default: &str) -> String {
+        if self.options.contains_key(key) { self.opt(key) } else { default.to_string() }
+    }
+
+    pub fn opt_bool(&self, key: &str, default: bool) -> bool {
+        match self.options.get(key) {
+            Some(toml::Value::Boolean(b)) => *b,
+            Some(toml::Value::String(s)) => matches!(s.as_str(), "true" | "1" | "yes" | "on"),
+            Some(toml::Value::Integer(i)) => *i != 0,
+            _ => default,
+        }
+    }
+
+    pub fn secret(&self, uploader: &str, field: &str) -> Option<&str> {
+        self.secrets.get(&format!("{uploader}.{field}"))
+    }
+
+    pub(crate) fn http(&self) -> Result<http::Http> {
+        http::Http::new(self.settings)
+    }
+
+    pub(crate) fn monitor(&self) -> http::Monitor<'_> {
+        http::Monitor { progress: self.progress, cancel: self.cancel }
+    }
+
+    pub(crate) fn send(&self, req: http::Request) -> Result<http::Response> {
+        self.http()?.send(req, &self.monitor())
+    }
+
+    /// API base URL: the hidden `api_base` option overrides a service's default host
+    /// (self-hosted mirrors, and the local mock server in tests).
+    pub(crate) fn api(&self, default: &str) -> String {
+        let o = self.opt("api_base");
+        if o.trim().is_empty() { default.trim_end_matches('/').to_string() } else { o.trim().trim_end_matches('/').to_string() }
+    }
+
+    pub(crate) fn check_cancel(&self) -> Result<()> {
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            bail!("upload cancelled");
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn option_str(options: &toml::Table, key: &str) -> String {
+    match options.get(key) {
+        Some(toml::Value::String(s)) => s.clone(),
+        Some(toml::Value::Integer(i)) => i.to_string(),
+        Some(toml::Value::Float(f)) => f.to_string(),
+        Some(toml::Value::Boolean(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldKind {
+    Text,
+    Secret,
+    Bool,
+    Number,
+    Choice(Vec<String>),
+    Multiline,
+    /// Rendered as a "Sign in" button that runs [`oauth::authorize`].
+    OAuthSignIn,
+    /// A local file path (e.g. an SFTP private key), rendered with a file picker.
+    FilePath,
+}
+
+/// Grouping for the destinations UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    Popular,
+    SelfHosted,
+    Storage,
+    Cloud,
+    Paste,
+    Shortener,
+    Other,
+}
+
+/// Describes one setting of an uploader so the UI can render a form.
+/// `Secret` fields are stored in [`Secrets`] as `"<id>.<key>"`; all others in
+/// `Config.uploaders[id][key]`.
+#[derive(Debug, Clone)]
+pub struct SettingField {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: FieldKind,
+    pub default: &'static str,
+    pub help: &'static str,
+}
+
+impl SettingField {
+    pub const fn new(key: &'static str, label: &'static str, kind: FieldKind) -> SettingField {
+        SettingField { key, label, kind, default: "", help: "" }
+    }
+    pub const fn default(mut self, d: &'static str) -> SettingField {
+        self.default = d;
+        self
+    }
+    pub const fn help(mut self, h: &'static str) -> SettingField {
+        self.help = h;
+        self
+    }
+}
+
+pub trait Uploader: Send + Sync {
+    fn id(&self) -> String;
+    fn name(&self) -> String;
+    fn kinds(&self) -> Vec<DataKind>;
+    fn fields(&self) -> Vec<SettingField> {
+        vec![]
+    }
+    fn is_configured(&self, _options: &toml::Table, _secrets: &Secrets) -> bool {
+        true
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult>;
+    fn category(&self) -> Category {
+        Category::Other
+    }
+    /// Where to sign up / read about the service.
+    fn help_url(&self) -> Option<&'static str> {
+        None
+    }
+    /// Browser sign-in flow, when the service uses one.
+    fn oauth(&self) -> Option<oauth::Flow> {
+        None
+    }
+}
+
+/// Helper for `is_configured`: every listed field is present (secret or option).
+pub(crate) fn has_fields(id: &str, options: &toml::Table, secrets: &Secrets, secret_keys: &[&str], option_keys: &[&str]) -> bool {
+    secret_keys.iter().all(|k| secrets.get(&format!("{id}.{k}")).is_some())
+        && option_keys.iter().all(|k| !option_str(options, k).trim().is_empty())
+}
+
+pub struct Registry {
+    uploaders: Vec<Arc<dyn Uploader>>,
+}
+
+impl Registry {
+    pub fn new(custom: Vec<sxcu::CustomUploader>) -> Registry {
+        let mut uploaders = builtin::all();
+        for c in custom {
+            let id = c.id();
+            if uploaders.iter().any(|u| u.id() == id) {
+                log::warn!("duplicate custom uploader {id:?} ignored");
+                continue;
+            }
+            uploaders.push(Arc::new(c));
+        }
+        Registry { uploaders }
+    }
+
+    /// Built-ins plus every `*.sxcu` in the custom uploaders directory.
+    pub fn load_default() -> Registry {
+        Registry::new(sxcu::load_dir(&captare_core::paths::custom_uploaders_dir()))
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<dyn Uploader>> {
+        self.uploaders.iter().find(|u| u.id() == id).cloned()
+    }
+
+    pub fn list(&self, kind: DataKind) -> Vec<Arc<dyn Uploader>> {
+        self.uploaders.iter().filter(|u| u.kinds().contains(&kind)).cloned().collect()
+    }
+
+    pub fn all(&self) -> Vec<Arc<dyn Uploader>> {
+        self.uploaders.clone()
+    }
+}
+
+/// Upload `data` with the uploader `id`.
+pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+    let up = registry.get(id).ok_or_else(|| anyhow!("unknown uploader {id:?}"))?;
+    if !up.is_configured(ctx.options, ctx.secrets) {
+        bail!("uploader \"{}\" is not configured – open its settings first", up.name());
+    }
+    let kinds = up.kinds();
+    let kind = data.kind();
+    let ok = kinds.contains(&kind)
+        || (matches!(kind, DataKind::Image | DataKind::Text) && kinds.contains(&DataKind::File));
+    if !ok {
+        bail!("\"{}\" cannot upload {:?} data", up.name(), kind);
+    }
+    if data.is_empty() {
+        bail!("nothing to upload (empty data)");
+    }
+    let renamed;
+    let data = if ctx.settings.random_file_name && !matches!(data, UploadData::Url(_)) {
+        renamed = data.renamed(random_name(data.name()));
+        &renamed
+    } else {
+        data
+    };
+    let mut r = up.upload(ctx, data)?;
+    if r.host.is_empty() {
+        r.host = up.name();
+    }
+    for u in [&r.url, &r.thumbnail_url, &r.deletion_url, &r.short_url].into_iter().flatten() {
+        check_result_url(u)?;
+    }
+    Ok(r)
+}
+
+/// Shorten `url` with the shortener `id`, returning the short URL.
+pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
+    http::validate_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
+    let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
+    r.short_url.or(r.url).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("shortener returned no URL"))
+}
+
+/// Returned URLs end up in the clipboard and the browser: only http(s), no control chars.
+fn check_result_url(u: &str) -> Result<()> {
+    if u.is_empty() {
+        return Ok(());
+    }
+    if u.chars().any(char::is_control) {
+        bail!("server returned a malformed URL");
+    }
+    let parsed = url::Url::parse(u).map_err(|_| anyhow!("server returned an invalid URL: {}", http::snippet(u)))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("server returned a non-web URL scheme {:?}", parsed.scheme());
+    }
+    Ok(())
+}
+
+fn random_name(original: &str) -> String {
+    use rand::Rng;
+    const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut rng = rand::rng();
+    let stem: String = (0..12).map(|_| ALNUM[rng.random_range(0..ALNUM.len())] as char).collect();
+    match Path::new(original).extension() {
+        Some(e) => format!("{stem}.{}", e.to_string_lossy()),
+        None => stem,
+    }
+}
+
+pub fn mime_for_path(path: &Path) -> &'static str {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" | "apng" => "image/png",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "jxl" => "image/jxl",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" => "audio/ogg",
+        "opus" => "audio/opus",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "txt" | "log" | "md" | "ini" | "cfg" | "conf" | "toml" | "yaml" | "yml" | "rs" | "py" | "sh" | "c" | "h"
+        | "cpp" | "hpp" | "java" | "go" | "ts" | "tsx" | "jsx" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" | "sxcu" => "application/json",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "7z" => "application/x-7z-compressed",
+        "tar" => "application/x-tar",
+        "gz" | "tgz" => "application/gzip",
+        "xz" => "application/x-xz",
+        "zst" => "application/zstd",
+        "rar" => "application/vnd.rar",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_and_kind() {
+        assert_eq!(mime_for_path(Path::new("a/B.PNG")), "image/png");
+        assert_eq!(UploadData::from_path("x.png").kind(), DataKind::Image);
+        assert_eq!(UploadData::from_path("x.txt").kind(), DataKind::Text);
+        assert_eq!(UploadData::from_path("x.zip").kind(), DataKind::File);
+        assert!(random_name("a.png").ends_with(".png"));
+    }
+
+    #[test]
+    fn result_url_check() {
+        assert!(check_result_url("https://a.b/c").is_ok());
+        assert!(check_result_url("javascript:alert(1)").is_err());
+        assert!(check_result_url("file:///etc/passwd").is_err());
+        assert!(check_result_url("https://a.b/\nfoo").is_err());
+    }
+
+    #[test]
+    fn registry_contents() {
+        let r = Registry::new(vec![]);
+        for id in [
+            "imgur", "catbox", "litterbox", "0x0", "uguu", "pomf", "imgbb", "s3", "webdav", "localhost", "gist",
+            "pastebin", "paste_rs", "dpaste", "hastebin", "is_gd", "v_gd", "tinyurl", "dagd", "kutt", "yourls", "shlink",
+            "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish", "lambda", "sendspace",
+            "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "youtube", "mediafire", "gcs", "azure",
+            "b2", "ftp", "smb", "shared_folder", "seafile", "immich", "plik", "email", "paste_ee", "privatebin",
+            "onetimesecret", "paste2", "upaste", "slexy", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
+        ] {
+            assert!(r.get(id).is_some(), "missing {id}");
+        }
+        assert!(r.list(DataKind::Url).iter().any(|u| u.id() == "is_gd"));
+        assert!(r.list(DataKind::Image).iter().any(|u| u.id() == "imgur"));
+        // Ids are unique and every OAuth uploader exposes a sign-in field.
+        let all = r.all();
+        let mut ids: Vec<String> = all.iter().map(|u| u.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len());
+        for u in &all {
+            if u.oauth().is_some() {
+                assert!(u.fields().iter().any(|f| f.kind == FieldKind::OAuthSignIn), "{} lacks a sign-in field", u.id());
+            }
+        }
+    }
+}

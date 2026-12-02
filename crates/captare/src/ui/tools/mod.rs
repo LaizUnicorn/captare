@@ -1,0 +1,521 @@
+//! Tool windows (ShareX "Tools" menu) and small region-based helpers.
+
+use gpui::AppContext as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use captare_core::AfterCaptureTask;
+use captare_tools::color::Color;
+use captare_tools::hash::Algorithm;
+use gpui::{App, Bounds, Context, Entity, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, RenderImage, Window, canvas, div, point, prelude::*, px, size};
+use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_area};
+use image::RgbaImage;
+
+use crate::i18n::tr;
+use crate::pipeline;
+use crate::state::AppState;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::overlay::OverlayMode;
+use crate::ui::widgets::*;
+
+mod actions;
+mod body;
+mod color_picker;
+mod monitor_test;
+
+pub use actions::*;
+pub use monitor_test::monitor_test;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    UploadText,
+    UploadUrl,
+    DropZone,
+    ShortenUrl,
+    ColorPicker,
+    Combiner,
+    Splitter,
+    Thumbnailer,
+    VideoConverter,
+    VideoThumbnailer,
+    QrCode,
+    HashChecker,
+    DirectoryIndexer,
+    ClipboardViewer,
+    TextResult,
+}
+
+impl Tool {
+    fn title(self) -> &'static str {
+        match self {
+            Tool::UploadText => tr("Upload Text"),
+            Tool::UploadUrl => tr("Upload from URL"),
+            Tool::DropZone => tr("Drop Files to Upload"),
+            Tool::ShortenUrl => tr("Shorten URL"),
+            Tool::ColorPicker => tr("Color Picker"),
+            Tool::Combiner => tr("Image Combiner"),
+            Tool::Splitter => tr("Image Splitter"),
+            Tool::Thumbnailer => tr("Image Thumbnailer"),
+            Tool::VideoConverter => tr("Video Converter"),
+            Tool::VideoThumbnailer => tr("Video Thumbnailer"),
+            Tool::QrCode => tr("QR Code"),
+            Tool::HashChecker => tr("Hash Checker"),
+            Tool::DirectoryIndexer => tr("Directory Indexer"),
+            Tool::ClipboardViewer => tr("Clipboard Viewer"),
+            Tool::TextResult => tr("Result"),
+        }
+    }
+    fn size(self) -> (f32, f32) {
+        match self {
+            Tool::DropZone => (320.0, 240.0),
+            Tool::ColorPicker => (560.0, 470.0),
+            Tool::QrCode => (520.0, 560.0),
+            Tool::UploadText | Tool::TextResult | Tool::ClipboardViewer => (620.0, 480.0),
+            Tool::Combiner | Tool::VideoConverter | Tool::VideoThumbnailer => (620.0, 520.0),
+            _ => (560.0, 420.0),
+        }
+    }
+}
+
+/// Per-tool mutable state.
+#[derive(Default)]
+struct S {
+    files: Vec<PathBuf>,
+    status: String,
+    busy: bool,
+    progress: Option<f32>,
+    cancel: Arc<AtomicBool>,
+    result: String,
+    image: Option<Arc<RenderImage>>,
+    image_raw: Option<Arc<RgbaImage>>,
+    color: Option<Color>,
+    hsv: (f32, f32, f32),
+    vertical: bool,
+    algorithm: usize,
+    preset: usize,
+    index_format: usize,
+    rows: u32,
+    cols: u32,
+    count: u32,
+    width: u32,
+    title: String,
+    sv_bounds: Bounds<gpui::Pixels>,
+    hue_bounds: Bounds<gpui::Pixels>,
+}
+
+pub struct ToolView {
+    tool: Tool,
+    s: S,
+    text: Entity<EditableTextState>,
+}
+
+pub fn open(tool: Tool, cx: &mut App) {
+    open_with(tool, |_| {}, cx);
+}
+
+fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut App) {
+    let (w, h) = tool.size();
+    let opts = crate::ui::window::tool_window_options(tool.title(), w, h, (300.0, 200.0), cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        crate::ui::window::trace_first_frame(tool.title(), window);
+        cx.new(|cx| {
+            let mut v = ToolView {
+                tool,
+                s: S { rows: 2, cols: 2, count: 12, width: 256, hsv: (210.0, 0.7, 0.9), ..Default::default() },
+                text: cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)),
+            };
+            if tool == Tool::QrCode {
+                cx.observe(&v.text, |v: &mut ToolView, _, cx| v.update_qr(cx)).detach();
+            }
+            if tool == Tool::ColorPicker {
+                v.s.color = Some(Color::from_hsv(v.s.hsv.0, v.s.hsv.1, v.s.hsv.2));
+            }
+            if tool == Tool::ClipboardViewer {
+                v.refresh_clipboard(cx);
+            }
+            init(&mut v);
+            // Debug builds only (no-ops in release): preload files / text and run the
+            // main action, for visual checks without file dialogs or input injection.
+            let files = crate::debug_hooks::files();
+            if !files.is_empty() && matches!(tool, Tool::Combiner | Tool::Thumbnailer) {
+                v.s.files = files;
+            } else if let Some(f) = files.into_iter().next().filter(|_| matches!(tool, Tool::Splitter | Tool::VideoConverter | Tool::VideoThumbnailer | Tool::HashChecker | Tool::DirectoryIndexer)) {
+                v.s.files = vec![f];
+            }
+            if let Some(t) = crate::debug_hooks::value(crate::debug_hooks::TEXT).filter(|_| matches!(tool, Tool::HashChecker | Tool::UploadText | Tool::UploadUrl | Tool::ShortenUrl)) {
+                v.text.update(cx, |s, cx| s.emplace(&t, cx));
+            }
+            if let Some(i) = crate::debug_hooks::parse::<usize>(crate::debug_hooks::OPTION) {
+                (v.s.algorithm, v.s.preset, v.s.index_format) = (i.min(Algorithm::all().len() - 1), i.min(captare_tools::video::ConvertPreset::all().len() - 1), i.min(3));
+            }
+            if crate::debug_hooks::flag(crate::debug_hooks::RUN) {
+                cx.spawn(async move |this, cx| this.update(cx, |v, cx| v.run_main(cx))).detach();
+            }
+            v
+        })
+    });
+    if let Err(e) = res {
+        log::error!("cannot open tool window: {e:#}");
+    }
+}
+
+pub fn open_text_result(title: &str, text: String, cx: &mut App) {
+    let title = title.to_string();
+    open_with(
+        Tool::TextResult,
+        move |v| {
+            v.s.title = title;
+            v.s.result = text;
+        },
+        cx,
+    );
+}
+
+pub fn open_qr(text: String, cx: &mut App) {
+    open_with(Tool::QrCode, move |v| v.s.result = text, cx);
+}
+
+impl ToolView {
+    fn set_text(&self, which: &Entity<EditableTextState>, s: &str, cx: &mut Context<Self>) {
+        which.update(cx, |t, cx| t.emplace(s, cx));
+    }
+
+    fn text_of(&self, which: &Entity<EditableTextState>, cx: &App) -> String {
+        which.read(cx).as_str().to_string()
+    }
+
+    fn update_qr(&mut self, cx: &mut Context<Self>) {
+        let text = self.text_of(&self.text, cx);
+        if text.is_empty() {
+            self.s.image = None;
+            self.s.image_raw = None;
+            cx.notify();
+            return;
+        }
+        match captare_tools::qr::encode(&text, 8, [0, 0, 0, 255], [255, 255, 255, 255]) {
+            Ok(img) => {
+                self.s.image = Some(crate::images::to_render(&img));
+                self.s.image_raw = Some(Arc::new(img));
+                self.s.status.clear();
+            }
+            Err(e) => self.s.status = format!("{e:#}"),
+        }
+        cx.notify();
+    }
+
+    fn refresh_clipboard(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // Read and decode off the UI thread: clipboard images can be large.
+            let content = cx
+                .background_spawn(async {
+                    use captare_capture::clipboard::ClipboardContent as C;
+                    captare_capture::clipboard::get().map(|c| match c {
+                        C::Image { data, mime } => {
+                            let decoded = captare_image::encode::decode(&data).map(|img| {
+                                let render = crate::images::to_render(&img);
+                                (img, render)
+                            });
+                            (C::Image { data: Vec::new(), mime }, Some((decoded, data.len())))
+                        }
+                        other => (other, None),
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                use captare_capture::clipboard::ClipboardContent as C;
+                v.s.image = None;
+                v.s.image_raw = None;
+                match content {
+                    Ok((C::Text(t), _)) => {
+                        v.s.status = trn!("Text · {n} character", "Text · {n} characters", t.chars().count());
+                        v.s.result = t;
+                    }
+                    Ok((C::Image { mime, .. }, Some((decoded, len)))) => {
+                        v.s.result.clear();
+                        match decoded {
+                            Ok((img, render)) => {
+                                v.s.status = trf!("Image · {width} × {height} · {mime} · {size}", width = img.width(), height = img.height(), mime, size = human_size(len as u64));
+                                v.s.image = Some(render);
+                                v.s.image_raw = Some(Arc::new(img));
+                            }
+                            Err(e) => v.s.status = trf!("Image ({mime}) could not be decoded: {error}", mime, error = format!("{e:#}")),
+                        }
+                    }
+                    Ok((C::Files(f), _)) => {
+                        v.s.status = trn!("{n} file", "{n} files", f.len());
+                        v.s.result = f.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+                    }
+                    Ok((C::Empty, _)) | Ok((C::Image { .. }, None)) => {
+                        v.s.status = tr("Clipboard is empty").into();
+                        v.s.result.clear();
+                    }
+                    Err(e) => v.s.status = format!("{e:#}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pick_files(&mut self, multiple: bool, directory: bool, filters: crate::ui::dialogs::Filter, replace: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose"), multiple, directory, filters) }).await;
+            let _ = this.update(cx, |v, cx| {
+                match r {
+                    Ok(f) if !f.is_empty() => {
+                        if replace {
+                            v.s.files = f;
+                        } else {
+                            v.s.files.extend(f);
+                        }
+                        v.s.status.clear();
+                        v.s.result.clear();
+                    }
+                    Ok(_) => {}
+                    Err(e) => v.s.status = format!("{e:#}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run a background job with progress, writing a status message when done.
+    fn job<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(Arc<AtomicBool>) -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&mut ToolView, T, &mut Context<Self>) + 'static,
+    ) {
+        if self.s.busy {
+            return;
+        }
+        self.s.busy = true;
+        self.s.progress = None;
+        self.s.status = tr("Working…").into();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.s.cancel = cancel.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { work(cancel) }).await;
+            let _ = this.update(cx, |v, cx| {
+                v.s.busy = false;
+                v.s.progress = None;
+                match r {
+                    Ok(t) => {
+                        v.s.status.clear();
+                        done(v, t, cx)
+                    }
+                    Err(e) => v.s.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for ToolView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl ToolView {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let body = self.body(window, cx);
+        let status = self.s.status.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .text_size(px(t.font_size))
+            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+            .when(!status.is_empty() || self.s.busy, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(t.text_muted)
+                        .when(self.s.busy, |d| d.child(div().flex_none().size(px(8.0)).rounded_full().bg(t.accent)))
+                        // Saved paths are long: wrap them inside the window.
+                        .child(div().flex_1().min_w_0().line_clamp(3).child(breakable(&status))),
+                )
+            })
+    }
+}
+
+use crate::ui::dialogs::{IMAGE_FILTER, VIDEO_FILTER};
+
+/// Show a tool's output in the file manager (not during automated debug runs, where
+/// a file manager window would cover the tool being checked).
+pub fn reveal(path: PathBuf, cx: &App) {
+    if !crate::debug_hooks::flag(crate::debug_hooks::RUN) {
+        AppState::get(cx).commands.send(crate::command::Command::RevealPath { path });
+    }
+}
+
+/// Send an image through the default after-capture tasks (save / copy / upload…).
+fn process(img: RgbaImage, cx: &mut App) {
+    let task = AppState::config(cx).task.clone();
+    pipeline::spawn_process_image(img, task, tr("Task Failed"), cx);
+}
+
+/// Download a URL into the private runtime dir (https only unless allowed, size-capped,
+/// redirects re-validated hop by hop).
+/// File extension for downloaded content: sniffed image format first, then the
+/// Content-Type header.
+fn extension_for(bytes: &[u8], content_type: Option<&str>) -> Option<&'static str> {
+    if let Ok(f) = image::guess_format(bytes) {
+        return f.extensions_str().first().copied();
+    }
+    let ct = content_type?.split(';').next()?.trim().to_ascii_lowercase();
+    Some(match ct.as_str() {
+        "text/plain" => "txt",
+        "text/html" => "html",
+        "application/json" => "json",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        "audio/mpeg" => "mp3",
+        _ => return None,
+    })
+}
+
+fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyhow::Result<PathBuf> {
+    const MAX: u64 = 200 * 1024 * 1024;
+    let mut current = captare_upload::http::validate_url(url, settings.allow_insecure_http)?;
+    // Honour the user's proxy like every other request (a proxy/Tor user must not leak
+    // their address through this tool).
+    let proxy = match settings.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => Some(ureq::Proxy::new(p).map_err(|e| anyhow::anyhow!("invalid proxy: {e}"))?),
+        None => None,
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(settings.timeout_secs.max(10))))
+        .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .https_only(!settings.allow_insecure_http)
+        .proxy(proxy)
+        .user_agent(captare_upload::http::USER_AGENT)
+        .build()
+        .into();
+    for _ in 0..6 {
+        let resp = agent.get(current.as_str()).config().http_status_as_error(false).build().call()?;
+        let status = resp.status().as_u16();
+        if (300..400).contains(&status) {
+            let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| anyhow::anyhow!("redirect without location"))?;
+            current = captare_upload::http::check_redirect(&current, loc, settings.allow_insecure_http)?;
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            anyhow::bail!("server returned HTTP {status}");
+        }
+        let name = current.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into());
+        let mut name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
+        let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let mut body = resp.into_body();
+        let bytes = body.with_config().limit(MAX).read_to_vec()?;
+        // A name without an extension ("…/image?id=3") gets one from the content, so the
+        // file is routed to the right destination (image host vs file host).
+        if std::path::Path::new(&name).extension().is_none()
+            && let Some(ext) = extension_for(&bytes, content_type.as_deref())
+        {
+            name = format!("{name}.{ext}");
+        }
+        let dir = captare_core::paths::runtime_dir().join("downloads");
+        captare_core::fsutil::ensure_private_dir(&dir)?;
+        return Ok(captare_core::fsutil::write_unique(&dir.join(name), &bytes)?);
+    }
+    anyhow::bail!("too many redirects")
+}
+
+/// `s` with zero-width spaces after path separators and inside long unbroken runs, so
+/// hashes, URLs and paths wrap inside their box instead of running past it. Display only.
+pub(crate) fn breakable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 8);
+    let mut run = 0;
+    for c in s.chars() {
+        if run >= 16 {
+            out.push('\u{200B}');
+            run = 0;
+        }
+        out.push(c);
+        if c.is_whitespace() {
+            run = 0;
+        } else if matches!(c, '/' | '\\' | '?' | '&') {
+            out.push('\u{200B}');
+            run = 0;
+        } else {
+            run += 1;
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        // Byte-wise: slicing the `str` could split a multi-byte character and panic.
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decoding() {
+        assert_eq!(percent_decode("a%20b%C3%A9.png"), "a bé.png");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz%4"), "%zz%4");
+        // A '%' before a multi-byte character must not panic.
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("é%41"), "éA");
+    }
+
+    #[test]
+    fn breakable_inserts_zero_width_spaces() {
+        let h = "a".repeat(40);
+        let b = breakable(&h);
+        assert_eq!(b.matches('\u{200B}').count(), 2);
+        assert_eq!(b.replace('\u{200B}', ""), h);
+        assert_eq!(breakable("short words stay as they are"), "short words stay as they are");
+        assert_eq!(breakable("/a/b"), "/\u{200B}a/\u{200B}b");
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    #[test]
+    fn extension_from_content() {
+        let png = captare_image::encode::encode_png(&image::RgbaImage::new(2, 2)).unwrap();
+        assert_eq!(super::extension_for(&png, None), Some("png"));
+        assert_eq!(super::extension_for(b"hello", Some("text/plain; charset=utf-8")), Some("txt"));
+        assert_eq!(super::extension_for(b"??", Some("application/x-unknown")), None);
+    }
+}

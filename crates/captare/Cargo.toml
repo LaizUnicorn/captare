@@ -1,0 +1,92 @@
+[package]
+name = "captare"
+description = "Screenshot, screen recording, annotation and upload tool for Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "captare"
+path = "src/main.rs"
+
+[dependencies]
+captare-core.workspace = true
+captare-capture.workspace = true
+captare-image.workspace = true
+captare-upload.workspace = true
+captare-tools.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_ce_elements = "0.3.0"
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+clap.workspace = true
+futures.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+chrono.workspace = true
+smol.workspace = true
+uuid = { workspace = true, features = ["v5"] }
+interprocess = "2"
+rand.workspace = true
+subtle = "2"
+ureq.workspace = true
+kamadak-exif = "0.6"
+emojis = "0.9"
+clap_complete = "4.6"
+clap_mangen = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true
+captare-upload = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { workspace = true, features = ["blocking"] }
+# XEmbed tray icon for X11 panels without StatusNotifierItem (already used by captare-capture).
+x11rb.workspace = true
+zbus = { workspace = true, features = ["blocking-api"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.21"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Globalization"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+
+# Debian/Ubuntu: `cargo install cargo-deb`, then
+#   scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
+# (gen-shell-files.sh writes the completions and man page listed in the assets below).
+[package.metadata.deb]
+name = "captare"
+maintainer = "Captare contributors"
+section = "graphics"
+priority = "optional"
+extended-description = "Captures regions, windows and monitors natively on Wayland and X11, records the screen, annotates screenshots and runs ShareX-style workflows (copy, save, upload, shorten, OCR, QR)."
+depends = "$auto, xdg-desktop-portal, libvulkan1"
+recommends = "ffmpeg, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
+assets = [
+  ["target/release/captare", "usr/bin/", "755"],
+  ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
+  ["../../data/io.github.captare.Captare.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["../../assets/icons/captare.svg", "usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg", "644"],
+  ["../../assets/icons/captare-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg", "644"],
+  ["../../data/servicemenus/captare.desktop", "usr/share/kio/servicemenus/", "755"],
+  ["target/release/shell/captare.bash", "usr/share/bash-completion/completions/captare", "644"],
+  ["target/release/shell/_captare", "usr/share/zsh/vendor-completions/_captare", "644"],
+  ["target/release/shell/captare.fish", "usr/share/fish/vendor_completions.d/captare.fish", "644"],
+  ["target/release/shell/captare.1", "usr/share/man/man1/captare.1", "644"],
+]
+
+# macOS bundle metadata (see packaging/macos/bundle.sh)
+[package.metadata.bundle]
+name = "Captare"
+identifier = "io.github.captare.Captare"

@@ -1,0 +1,940 @@
+//! Image Effects window: build an effect preset with a live preview (ShareX's
+//! "Image Effects" dialog). Every effect parameter gets a proper control, and every
+//! change is saved to the preset right away.
+//!
+//! Also the preset list operations of the Image Effects page (rename, duplicate,
+//! delete, reorder, import and export), which keep references to a preset in sync.
+
+use gpui::AppContext as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use captare_core::effects::{ANCHORS, EffectPreset, Gradient, ImageEffect, ParamInfo, ParamKind, Rgba as CRgba};
+use captare_core::Config;
+use gpui::{App, Bounds, Context, ElementId, Global, RenderImage, Window, WindowHandle, canvas, div, prelude::*, px, size};
+use image::RgbaImage;
+use serde_json::{Value, json};
+
+use crate::i18n::{n_, tr};
+use crate::state::AppState;
+use crate::theme::{Theme, from_core, with_alpha};
+use crate::ui::widgets::*;
+
+pub struct EffectsView {
+    /// The preview image and its label; `None` shows the built-in sample.
+    image: Option<(Arc<RgbaImage>, String)>,
+    /// Opened on an image from Tools → Image Effects: "Apply" processes it.
+    apply_to_image: bool,
+    preset: EffectPreset,
+    preview: Option<Arc<RenderImage>>,
+    generation: u64,
+    rendering: bool,
+    adding: bool,
+    selected: Option<usize>,
+    save_pending: bool,
+    /// The last error (opening a preview image, saving), shown over the preview.
+    error: Option<String>,
+    /// Text fields: the value each one last showed, to tell outside changes from typing.
+    synced: std::collections::HashMap<String, String>,
+}
+
+/// Open editor windows, so a preset is edited in one window at a time and renames or
+/// deletions on the Image Effects page reach them.
+struct EffectWindows(Vec<WindowHandle<EffectsView>>);
+impl Global for EffectWindows {}
+
+/// Largest preview size: effects run on the real pixels (sizes in effect settings are
+/// pixels), only huge images are reduced first.
+const PREVIEW_MAX: (u32, u32) = (2560, 1600);
+
+const SWATCHES: &[u32] = &[0x000000, 0xffffff, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0x8b5cf6, 0xec4899, 0x6b7280];
+
+fn sample() -> RgbaImage {
+    // A neutral sample "window" so presets can be edited without a screenshot.
+    let mut img = RgbaImage::from_pixel(640, 400, image::Rgba([246, 247, 249, 255]));
+    for y in 0..36 {
+        for x in 0..640 {
+            img.put_pixel(x, y, image::Rgba([228, 231, 235, 255]));
+        }
+    }
+    for (i, w) in [420u32, 360, 500, 300, 460].iter().enumerate() {
+        let y0 = 70 + i as u32 * 48;
+        for y in y0..y0 + 14 {
+            for x in 40..40 + w {
+                img.put_pixel(x, y, image::Rgba([120, 130, 145, 255]));
+            }
+        }
+    }
+    img
+}
+
+/// A parameter value for its text field: integers plainly, floats without trailing zeros.
+fn fmt_number(v: f64, int: bool) -> String {
+    if int {
+        return format!("{}", v.round() as i64);
+    }
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// "keep_aspect" → "Keep Aspect", translated. Choice values are `&'static` and few, so
+/// each English label is built (and leaked) once.
+fn choice_label(value: &'static str) -> &'static str {
+    static CACHE: std::sync::Mutex<Vec<(&'static str, &'static str)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let english = match cache.iter().find(|(v, _)| *v == value) {
+        Some((_, l)) => *l,
+        None => {
+            let l: &'static str = Box::leak(pretty(value).into_boxed_str());
+            cache.push((value, l));
+            l
+        }
+    };
+    tr(english)
+}
+
+/// "keep_aspect" → "Keep Aspect".
+pub(crate) fn pretty(s: &str) -> String {
+    s.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn gradient_presets() -> Vec<(&'static str, Gradient)> {
+    let g = |a: u32, b: u32| Gradient {
+        stops: vec![(0.0, CRgba([(a >> 16) as u8, (a >> 8) as u8, a as u8, 255])), (1.0, CRgba([(b >> 16) as u8, (b >> 8) as u8, b as u8, 255]))],
+        angle: 135.0,
+    };
+    vec![
+        (n_("Indigo"), g(0x6366f1, 0xec4899)),
+        (n_("Ocean"), g(0x06b6d4, 0x3b82f6)),
+        (n_("Sunset"), g(0xf97316, 0xef4444)),
+        (n_("Forest"), g(0x22c55e, 0x14532d)),
+        (n_("Night"), g(0x1e293b, 0x0f172a)),
+        (n_("Peach"), g(0xfecaca, 0xfde68a)),
+    ]
+}
+
+impl EffectsView {
+    fn rerender(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.rendering = true;
+        let src = self.image.as_ref().map(|(i, _)| i.clone());
+        let effects = self.preset.effects.clone();
+        cx.spawn(async move |this, cx| {
+            let img = cx
+                .background_spawn(async move {
+                    let src = match src {
+                        Some(i) if i.width() > PREVIEW_MAX.0 || i.height() > PREVIEW_MAX.1 => captare_image::encode::thumbnail(&i, PREVIEW_MAX.0, PREVIEW_MAX.1),
+                        Some(i) => (*i).clone(),
+                        None => sample(),
+                    };
+                    crate::images::into_render(captare_image::effects::apply(src, &effects))
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                if v.generation == generation {
+                    v.preview = Some(img);
+                    v.rendering = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The effect list changed: update the preview and save the preset.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.rerender(cx);
+        self.persist(cx);
+        cx.notify();
+    }
+
+    /// Write the preset into the config now and to disk shortly after (edits can come
+    /// in quick succession, e.g. typing a colour).
+    fn persist(&mut self, cx: &mut Context<Self>) {
+        let p = self.preset.clone();
+        let c = &mut AppState::get_mut(cx).config;
+        match c.effect_presets.iter_mut().find(|x| x.name == p.name) {
+            Some(x) => x.effects = p.effects,
+            None => c.effect_presets.push(p),
+        }
+        if self.save_pending {
+            return;
+        }
+        self.save_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+            let _ = this.update(cx, |v, cx| {
+                v.save_pending = false;
+                if let Err(e) = AppState::config(cx).save() {
+                    v.error = Some(trf!("Cannot save the preset: {error}", error = e));
+                    log::error!("saving config: {e}");
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+
+    fn set(&mut self, i: usize, key: &str, value: Value, cx: &mut Context<Self>) {
+        if let Some(e) = self.preset.effects.get_mut(i)
+            && e.set_param(key, value)
+        {
+            self.changed(cx);
+        }
+        cx.notify();
+    }
+
+    /// Preview on an image file instead of the sample.
+    fn load_preview(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let img = cx.background_spawn(async move { captare_image::encode::open(&path) }).await;
+            let _ = this.update(cx, |v, cx| match img {
+                Ok(img) => {
+                    v.error = None;
+                    v.image = Some((Arc::new(img), name));
+                    v.rerender(cx);
+                }
+                Err(e) => {
+                    v.error = Some(trf!("Cannot open {name}: {error}", name, error = format!("{e:#}")));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A text field showing `cur` that follows changes made elsewhere (swatches,
+    /// Browse…, another effect taking this row after a reorder) and returns what the
+    /// user typed when it differs from `cur`.
+    fn synced_field(&mut self, id: String, cur: &str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> (Option<String>, gpui::AnyElement) {
+        let (state, el) = text_field(ElementId::Name(id.clone().into()), cur.to_string(), placeholder, window, cx);
+        let typed = state.read(cx).as_str().to_string();
+        if self.synced.get(&id).map(String::as_str) != Some(cur) {
+            self.synced.insert(id, cur.to_string());
+            if typed != cur {
+                let cur = cur.to_string();
+                state.update(cx, |s, cx| s.emplace(&cur, cx));
+            }
+            return (None, el.into_any_element());
+        }
+        ((typed != cur).then_some(typed), el.into_any_element())
+    }
+
+    /// Apply a value typed into field `id` (after this frame), remembering its
+    /// canonical text so the field keeps what the user is typing.
+    fn apply_typed(&mut self, id: String, shown: String, i: usize, key: &'static str, value: Value, cx: &mut Context<Self>) {
+        self.synced.insert(id, shown);
+        let ent = cx.entity();
+        cx.defer(move |cx| ent.update(cx, |e, cx| e.set(i, key, value, cx)));
+    }
+
+    /// A number field with −/+ buttons (Shift: ×10).
+    #[allow(clippy::too_many_arguments)]
+    fn number(&mut self, i: usize, key: &'static str, cur: f64, (min, max, step): (f64, f64, f64), int: bool, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let id = format!("fxn-{i}-{key}");
+        let shown = fmt_number(cur, int);
+        let (typed, field) = self.synced_field(id.clone(), &shown, "", window, cx);
+        if let Some(x) = typed.and_then(|s| s.trim().parse::<f64>().ok()).filter(|x| x.is_finite()) {
+            let x = if int { x.round() } else { x };
+            let clamped = x.clamp(min, max);
+            if (clamped - cur).abs() > 1e-9 {
+                let value = if int { json!(clamped as i64) } else { json!(clamped) };
+                // In range: keep the typed text; clamped: show the limit.
+                let shown = if clamped == x { fmt_number(clamped, int) } else { String::new() };
+                self.apply_typed(id, shown, i, key, value, cx);
+            }
+        }
+        let step_btn = |name: &'static str, dir: f64, cx: &mut Context<Self>| {
+            bare_icon_button(name, ElementId::Name(format!("fx-{i}-{key}-{name}").into()), t).size(px(24.0)).on_click(cx.listener(move |e, ev: &gpui::ClickEvent, _, cx| {
+                let d = if ev.modifiers().shift { dir * 10.0 } else { dir };
+                let nv = ((cur + d * step).clamp(min, max) * 1000.0).round() / 1000.0;
+                e.set(i, key, if int { json!(nv.round() as i64) } else { json!(nv) }, cx)
+            }))
+        };
+        // Same rounded, darker box as the shared stepper and segmented controls.
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .p(px(2.0))
+            .rounded(px(t.radius))
+            .bg(t.bg_alt)
+            .border_1()
+            .border_color(t.border)
+            .child(step_btn("minus", -1.0, cx))
+            .child(div().w(px(72.0)).child(field))
+            .child(step_btn("plus", 1.0, cx))
+            .into_any_element()
+    }
+
+    /// A control for one parameter of effect `i`.
+    fn control(&mut self, i: usize, p: &ParamInfo, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let v = self.preset.effects[i].get_param(p.key);
+        let key = p.key;
+        match &p.kind {
+            ParamKind::Int { min, max, step } => {
+                let cur = v.as_i64().unwrap_or(0) as f64;
+                self.number(i, key, cur, (*min as f64, *max as f64, (*step).max(1) as f64), true, t, window, cx)
+            }
+            ParamKind::Float { min, max, step } => {
+                let cur = v.as_f64().unwrap_or(0.0);
+                self.number(i, key, cur, (*min, *max, if *step > 0.0 { *step } else { 0.1 }), false, t, window, cx)
+            }
+            ParamKind::Bool => {
+                let on = v.as_bool().unwrap_or(false);
+                switch(ElementId::Name(format!("fx-{i}-{key}").into()), on, t).on_click(cx.listener(move |e, _, _, cx| e.set(i, key, json!(!on), cx))).into_any_element()
+            }
+            ParamKind::Color => {
+                let cur = v.as_str().and_then(CRgba::parse).unwrap_or(CRgba::BLACK);
+                let mut row_el = div().flex().flex_wrap().items_center().gap_1();
+                row_el = row_el.child(div().size(px(22.0)).rounded_md().bg(from_core(cur)).border_2().border_color(t.accent));
+                // Swatches keep the current opacity, except "fully transparent", which
+                // would make every swatch look like it does nothing.
+                let alpha = if cur.0[3] == 0 { 255 } else { cur.0[3] };
+                for &sw in SWATCHES {
+                    let c = CRgba([(sw >> 16) as u8, (sw >> 8) as u8, sw as u8, alpha]);
+                    row_el = row_el.child(
+                        color_swatch(ElementId::Name(format!("fx-{i}-{key}-{sw:06x}").into()), gpui::rgb(sw), 16.0, false, t.border)
+                            .on_click(cx.listener(move |e, _, _, cx| e.set(i, key, json!(c.hex()), cx))),
+                    );
+                }
+                let id = format!("fxc-{i}-{key}");
+                let (typed, field) = self.synced_field(id.clone(), &cur.hex(), "#rrggbbaa", window, cx);
+                if let Some(c) = typed.and_then(|s| CRgba::parse(s.trim())).filter(|c| *c != cur) {
+                    self.apply_typed(id, c.hex(), i, key, json!(c.hex()), cx);
+                }
+                row_el.child(div().w(px(110.0)).child(field)).into_any_element()
+            }
+            ParamKind::Text | ParamKind::Path => {
+                let cur = v.as_str().unwrap_or("").to_string();
+                let id = format!("fxt-{i}-{key}");
+                let (typed, field) = self.synced_field(id.clone(), &cur, "", window, cx);
+                if let Some(typed) = typed {
+                    self.apply_typed(id, typed.clone(), i, key, json!(typed), cx);
+                }
+                let folder = key == "folder";
+                let browse = matches!(p.kind, ParamKind::Path).then(|| {
+                    icon_button("folder", if folder { tr("Choose Folder…") } else { tr("Choose File…") }, t).id(ElementId::Name(format!("fxb-{i}-{key}").into())).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            cx.spawn(async move |this, cx| {
+                                let filters: &[(&str, &[&str])] = if folder { &[] } else { crate::ui::dialogs::IMAGE_FILTER };
+                                let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(if folder { tr("Choose Folder") } else { tr("Choose Image") }, false, folder, filters) }).await;
+                                let _ = this.update(cx, |e, cx| match r {
+                                    Ok(v) => {
+                                        if let Some(pth) = v.into_iter().next() {
+                                            e.set(i, key, json!(pth.display().to_string()), cx);
+                                        }
+                                    }
+                                    Err(err) => {
+                                        e.error = Some(trf!("Cannot open the file dialog: {error}", error = format!("{err:#}")));
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        },
+                    ))
+                });
+                div().flex().gap_1().items_center().child(div().flex_1().min_w(px(140.0)).child(field)).children(browse).into_any_element()
+            }
+            ParamKind::Choice(options) => {
+                let cur = v.as_str().unwrap_or("").to_string();
+                let mut seg = div().flex().flex_wrap().gap_1();
+                for &o in options.iter() {
+                    let sel = o == cur;
+                    seg = seg.child(
+                        button(ElementId::Name(format!("fxo-{i}-{key}-{o}").into()), choice_label(o), if sel { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+                            .h(px(26.0))
+                            .on_click(cx.listener(move |e, _, _, cx| e.set(i, key, json!(o), cx))),
+                    );
+                }
+                seg.into_any_element()
+            }
+            ParamKind::Anchor => {
+                let cur = v.as_str().unwrap_or("").to_string();
+                let mut grid = div().flex().flex_wrap().w(px(3.0 * 22.0 + 6.0)).gap(px(2.0));
+                for &a in ANCHORS.iter() {
+                    let sel = a == cur;
+                    let tip: &'static str = match a {
+                        "top_left" => tr("Top Left"),
+                        "top" => tr("Top"),
+                        "top_right" => tr("Top Right"),
+                        "left" => tr("Left"),
+                        "center" => tr("Center"),
+                        "right" => tr("Right"),
+                        "bottom_left" => tr("Bottom Left"),
+                        "bottom" => tr("Bottom"),
+                        _ => tr("Bottom Right"),
+                    };
+                    grid = grid.child(
+                        div()
+                            .id(ElementId::Name(format!("fxa-{i}-{key}-{a}").into()))
+                            .size(px(20.0))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(if sel { t.accent } else { t.surface })
+                            .cursor_pointer()
+                            .tooltip(tooltip_text(tip))
+                            .on_click(cx.listener(move |e, _, _, cx| e.set(i, key, json!(a), cx))),
+                    );
+                }
+                grid.into_any_element()
+            }
+            ParamKind::Gradient => {
+                let mut row_el = div().flex().flex_wrap().gap_1();
+                for (j, (name, g)) in gradient_presets().into_iter().enumerate() {
+                    let (a, b) = (g.stops[0].1, g.stops[1].1);
+                    let val = serde_json::to_value(&g).unwrap_or(Value::Null);
+                    row_el = row_el.child(
+                        div()
+                            .id(ElementId::Name(format!("fxg-{i}-{key}-{j}").into()))
+                            .w(px(38.0))
+                            .h(px(22.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(t.border)
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .flex()
+                            .tooltip(tooltip_text(tr(name)))
+                            .child(div().flex_1().h_full().bg(from_core(a)))
+                            .child(div().flex_1().h_full().bg(from_core(b)))
+                            .on_click(cx.listener(move |e, _, _, cx| e.set(i, key, val.clone(), cx))),
+                    );
+                }
+                row_el.into_any_element()
+            }
+        }
+    }
+}
+
+impl Render for EffectsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl EffectsView {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let preview = self.preview.clone();
+        let mut list = div().flex().flex_col().gap_1();
+        let n_effects = self.preset.effects.len();
+        if n_effects == 0 {
+            list = list.child(div().p_3().rounded(px(t.radius)).border_1().border_color(with_alpha(t.border, 0.6)).child(muted(tr("No effects yet. Add one below."), &t)));
+        }
+        for i in 0..n_effects {
+            let e = self.preset.effects[i].clone();
+            let sel = self.selected == Some(i);
+            let mut params = div().flex().flex_col().gap_1();
+            if sel {
+                for p in e.params() {
+                    let ctl = self.control(i, &p, &t, window, cx);
+                    params =
+                        params.child(div().flex().flex_wrap().items_center().justify_between().gap_2().child(div().text_xs().text_color(t.text_muted).child(tr(p.label))).child(ctl));
+                }
+            }
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("fx-{i}").into()))
+                    .p_2()
+                    .rounded(px(t.radius))
+                    .bg(if sel { t.selection_bg() } else { t.surface })
+                    .border_1()
+                    .border_color(with_alpha(t.border, 0.6))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("fxh-{i}").into()))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.selected = if v.selected == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            }))
+                            .child(icon(if sel { "chevron-down" } else { "chevron-right" }, t.text_muted, 14.0))
+                            .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(format!("{}. {}", i + 1, tr(e.name()))))
+                            .child(div().text_xs().text_color(t.text_muted).child(e.category()))
+                            .child(
+                                icon_button("chevron-up", tr("Move Up"), &t)
+                                    .size(px(26.0))
+                                    .when(i == 0, |d| d.opacity(0.35))
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if i > 0 {
+                                            v.preset.effects.swap(i, i - 1);
+                                            v.selected = v.selected.map(|s| if s == i { i - 1 } else if s == i - 1 { i } else { s });
+                                            v.changed(cx);
+                                        }
+                                    })),
+                            )
+                            .child(
+                                icon_button("chevron-down", tr("Move Down"), &t)
+                                    .size(px(26.0))
+                                    .when(i + 1 == n_effects, |d| d.opacity(0.35))
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if i + 1 < v.preset.effects.len() {
+                                            v.preset.effects.swap(i, i + 1);
+                                            v.selected = v.selected.map(|s| if s == i { i + 1 } else if s == i + 1 { i } else { s });
+                                            v.changed(cx);
+                                        }
+                                    })),
+                            )
+                            .child(icon_button("copy", tr("Duplicate"), &t).size(px(26.0)).on_click(cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(e) = v.preset.effects.get(i).cloned() {
+                                    v.preset.effects.insert(i + 1, e);
+                                    v.selected = Some(i + 1);
+                                    v.changed(cx);
+                                }
+                            })))
+                            .child(icon_button("trash", tr("Remove"), &t).size(px(26.0)).on_click(cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                if i < v.preset.effects.len() {
+                                    v.preset.effects.remove(i);
+                                    v.selected = match v.selected {
+                                        Some(s) if s == i => None,
+                                        Some(s) if s > i => Some(s - 1),
+                                        s => s,
+                                    };
+                                    v.changed(cx);
+                                }
+                            }))),
+                    )
+                    .when(sel, |d| d.child(div().pt_2().child(params))),
+            );
+        }
+        let mut catalog = div().flex().flex_col().gap_2();
+        if self.adding {
+            for (cat, effects) in ImageEffect::catalog_by_category() {
+                let mut group = div().flex().flex_wrap().gap_1();
+                for (j, e) in effects.into_iter().enumerate() {
+                    let name = tr(e.name());
+                    group = group.child(button(ElementId::Name(format!("cat-{cat}-{j}").into()), name, ButtonKind::Normal, &t).h(px(28.0)).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            v.preset.effects.push(e.clone());
+                            v.selected = Some(v.preset.effects.len() - 1);
+                            v.adding = false;
+                            v.changed(cx);
+                        },
+                    )));
+                }
+                catalog = catalog.child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_muted).child(tr(cat).to_uppercase())).child(group);
+            }
+        }
+        let can_apply = self.apply_to_image && self.image.is_some();
+        let preview_label = match &self.image {
+            Some((_, name)) => trf!("Preview: {name}", name),
+            None => tr("Preview: sample image").to_string(),
+        };
+        let rendering = self.rendering;
+        div()
+            .size_full()
+            .flex()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(
+                div().flex_1().min_w_0().p_4().flex().flex_col().gap_2().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().id("fx-preview-label").flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).tooltip(text_tooltip(preview_label.clone())).child(preview_label))
+                        .when(rendering, |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("Updating…"))))
+                        .when_some(self.error.clone(), |d, e| d.child(div().id("fx-error").max_w(px(360.0)).truncate().text_xs().text_color(t.danger).tooltip(text_tooltip(e.clone())).child(e)))
+                        .when(!self.apply_to_image, |d| {
+                            d.child(icon_text_button("fx-preview-pick", "image", tr("Preview Image…"), ButtonKind::Normal, &t).on_click(cx.listener(|_, _, _, cx| {
+                                cx.spawn(async move |this, cx| {
+                                    let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Choose Preview Image"), false, false, crate::ui::dialogs::IMAGE_FILTER) }).await;
+                                    match r {
+                                        Ok(v) => {
+                                            if let Some(p) = v.into_iter().next() {
+                                                let _ = this.update(cx, |v, cx| v.load_preview(p, cx));
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let _ = this.update(cx, |v, cx| {
+                                                v.error = Some(trf!("Cannot open the file dialog: {error}", error = format!("{e:#}")));
+                                                cx.notify();
+                                            });
+                                        }
+                                    }
+                                })
+                                .detach();
+                            })))
+                        }),
+                ).child(div().flex_1().min_h_0().child(
+                    canvas(
+                        |_, _, _| {},
+                        move |b, _, w, _| {
+                            if let Some(img) = preview.clone() {
+                                let s = img.size(0);
+                                let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
+                                let sc = (f32::from(b.size.width) / iw).min(f32::from(b.size.height) / ih).min(1.0);
+                                let r = Bounds::centered_at(b.center(), size(px(iw * sc), px(ih * sc)));
+                                let _ = w.paint_image(b, r, Default::default(), 0.0, img, 0, false);
+                            }
+                        },
+                    )
+                    .size_full(),
+                )),
+            )
+            .child(
+                div()
+                    .id("fx-side")
+                    .w(px(400.0))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .bg(t.bg_alt)
+                    .border_l_1()
+                    .border_color(t.border)
+                    // The effect list scrolls; the buttons stay at the bottom.
+                    .child(
+                        div().id("fx-side-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+                            div()
+                                .p_3()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(div().id("fx-title").min_w_0().truncate().tooltip(text_tooltip(self.preset.name.clone())).child(heading(self.preset.name.clone(), &t)))
+                                .child(muted(tr("Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically."), &t))
+                                .child(list)
+                                .child(icon_text_button("add-fx", "plus", if self.adding { tr("Close Effect List") } else { tr("Add Effect") }, ButtonKind::Normal, &t).on_click(
+                                    cx.listener(|v, _, _, cx| {
+                                        v.adding = !v.adding;
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(catalog),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .p_3()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .flex()
+                            .gap_2()
+                            .justify_end()
+                            .child(button("fx-close", if can_apply { tr("Cancel") } else { tr("Close") }, ButtonKind::Normal, &t).on_click(|_, w, _| w.remove_window()))
+                            .when(can_apply, |d| {
+                                d.child(button("apply", tr("Apply"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
+                                    let Some((src, _)) = v.image.clone() else { return };
+                                    let effects = v.preset.effects.clone();
+                                    let task = AppState::config(cx).task.clone();
+                                    cx.spawn(async move |_, cx| {
+                                        let img = cx.background_spawn(async move { captare_image::effects::apply((*src).clone(), &effects) }).await;
+                                        let mut t = task;
+                                        t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AddImageEffects);
+                                        if let Err(e) = crate::pipeline::process_image(img, Default::default(), t, cx).await {
+                                            cx.update(|cx| crate::pipeline::error(tr("Task failed"), &e, cx));
+                                        }
+                                    })
+                                    .detach();
+                                    w.remove_window();
+                                })))
+                            }),
+                    ),
+            )
+    }
+}
+
+fn open_window(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset: EffectPreset, cx: &mut App) {
+    let bounds = crate::ui::window::centered_bounds(1180.0, 760.0, (80.0, 80.0), cx);
+    let opts = crate::ui::window::app_window_options(crate::ui::window::title(&trf!("Image Effects: {name}", name = preset.name)), bounds, (760.0, 480.0));
+    let want_last_capture = image.is_none();
+    match crate::ui::window::open(cx, opts, move |_, cx| {
+        cx.new(|cx| {
+            let mut v = EffectsView {
+                image: image.map(|(i, n)| (Arc::new(i), n)),
+                apply_to_image,
+                preset,
+                preview: None,
+                generation: 0,
+                rendering: false,
+                adding: false,
+                selected: None,
+                save_pending: false,
+                error: None,
+                synced: Default::default(),
+            };
+            #[cfg(debug_assertions)]
+            match crate::debug_hooks::value(crate::debug_hooks::EFFECTS).as_deref() {
+                Some("add") => v.adding = true,
+                Some(n) => v.selected = n.parse().ok().filter(|i| *i < v.preset.effects.len()),
+                None => {}
+            }
+            v.rerender(cx);
+            if want_last_capture {
+                v.preview_last_capture(cx);
+            }
+            v
+        })
+    }) {
+        Ok(h) => {
+            let mut list = cx.try_global::<EffectWindows>().map(|w| w.0.clone()).unwrap_or_default();
+            list.retain(|w| w.read(cx).is_ok());
+            list.push(h);
+            cx.set_global(EffectWindows(list));
+        }
+        Err(e) => log::error!("cannot open the Image Effects window: {e:#}"),
+    }
+}
+
+impl EffectsView {
+    /// Preview on the newest image capture, when there is one (else the sample stays).
+    fn preview_last_capture(&mut self, cx: &mut Context<Self>) {
+        let hist = AppState::get(cx).history.clone();
+        cx.spawn(async move |this, cx| {
+            let path = cx
+                .background_spawn(async move {
+                    let q = captare_core::history::HistoryQuery { kind: Some(captare_core::history::EntryKind::Image), limit: 20, ..Default::default() };
+                    let entries = hist.lock().ok()?.query(&q).ok()?;
+                    entries.into_iter().filter_map(|e| e.file_path).find(|p| p.is_file())
+                })
+                .await;
+            if let Some(p) = path {
+                let _ = this.update(cx, |v, cx| {
+                    if v.image.is_none() {
+                        v.load_preview(p, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// Open windows editing presets (not applying to an image), with their preset names.
+fn editors(cx: &mut App) -> Vec<(WindowHandle<EffectsView>, String)> {
+    let list = cx.try_global::<EffectWindows>().map(|w| w.0.clone()).unwrap_or_default();
+    list.into_iter().filter_map(|h| h.read(cx).ok().filter(|v| !v.apply_to_image).map(|v| (h, v.preset.name.clone()))).collect()
+}
+
+/// A preset was renamed on the Image Effects page: follow it in its editor window.
+pub fn preset_renamed(old: &str, new: &str, cx: &mut App) {
+    for (h, name) in editors(cx) {
+        if name == old {
+            let new = new.to_string();
+            let _ = h.update(cx, |v, window, cx| {
+                crate::ui::csd::set_title(window, &crate::ui::window::title(&trf!("Image Effects: {name}", name = new)));
+                v.preset.name = new;
+                cx.notify();
+            });
+        }
+    }
+}
+
+/// A preset was deleted on the Image Effects page: close its editor window.
+pub fn preset_deleted(name: &str, cx: &mut App) {
+    for (h, n) in editors(cx) {
+        if n == name {
+            let _ = h.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+}
+
+pub fn open(path: PathBuf, cx: &mut App) {
+    let preset = AppState::config(cx).effect_presets.first().cloned().unwrap_or(EffectPreset { name: "Default".into(), effects: vec![] });
+    cx.spawn(async move |cx| {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let img = cx.background_spawn(async move { captare_image::encode::open(&path) }).await;
+        cx.update(|cx| match img {
+            Ok(img) => open_window(Some((img, name)), true, preset, cx),
+            Err(e) => crate::pipeline::error(tr("Cannot open image"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+/// Edit a preset (focusing its window when it is already open).
+pub fn open_preset(name: String, cx: &mut App) {
+    if let Some((h, _)) = editors(cx).into_iter().find(|(_, n)| *n == name) {
+        let _ = h.update(cx, |_, window, _| crate::ui::window::raise(window));
+        return;
+    }
+    let preset = AppState::config(cx).effect_preset(&name).cloned().unwrap_or(EffectPreset { name, effects: vec![] });
+    open_window(None, false, preset, cx);
+}
+
+/// `base`, or `base (2)`, `base (3)`… whichever no preset uses yet.
+pub fn unique_preset_name(c: &Config, base: &str) -> String {
+    let base = base.trim();
+    let base = if base.is_empty() { "Preset" } else { base };
+    let taken = |n: &str| c.effect_presets.iter().any(|p| p.name == n);
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|i| format!("{base} ({i})")).find(|n| !taken(n)).unwrap_or_default()
+}
+
+/// Rename a preset and every setting that refers to it by name.
+pub fn rename_preset(c: &mut Config, old: &str, new: &str) -> Result<(), String> {
+    let new = new.trim();
+    if new.is_empty() {
+        return Err(tr("The name cannot be empty.").into());
+    }
+    if new != old && c.effect_presets.iter().any(|p| p.name == new) {
+        return Err(trf!("A preset named \"{name}\" already exists.", name = new));
+    }
+    let Some(p) = c.effect_presets.iter_mut().find(|p| p.name == old) else {
+        return Err(trf!("There is no preset named \"{name}\".", name = old));
+    };
+    p.name = new.to_string();
+    let fix = |r: &mut Option<String>| {
+        if r.as_deref() == Some(old) {
+            *r = Some(new.to_string());
+        }
+    };
+    fix(&mut c.task.effects_preset);
+    for w in &mut c.workflows {
+        if let Some(t) = &mut w.task {
+            fix(&mut t.effects_preset);
+        }
+    }
+    if c.beautify_preset == old {
+        c.beautify_preset = new.to_string();
+    }
+    Ok(())
+}
+
+/// Delete a preset; settings that used it fall back to the default (first) preset.
+pub fn delete_preset(c: &mut Config, name: &str) {
+    c.effect_presets.retain(|p| p.name != name);
+    let clear = |r: &mut Option<String>| {
+        if r.as_deref() == Some(name) {
+            *r = None;
+        }
+    };
+    clear(&mut c.task.effects_preset);
+    for w in &mut c.workflows {
+        if let Some(t) = &mut w.task {
+            clear(&mut t.effects_preset);
+        }
+    }
+}
+
+/// Presets from an exported file: one preset or a list, as JSON, or TOML with
+/// `[[effect_presets]]` tables (a Captare config). Names are made unique.
+pub fn import_presets(c: &mut Config, text: &str) -> Result<Vec<String>, String> {
+    let presets: Vec<EffectPreset> = if let Ok(p) = serde_json::from_str::<EffectPreset>(text) {
+        vec![p]
+    } else if let Ok(v) = serde_json::from_str::<Vec<EffectPreset>>(text) {
+        v
+    } else {
+        #[derive(serde::Deserialize)]
+        struct File {
+            #[serde(default)]
+            effect_presets: Vec<EffectPreset>,
+        }
+        match toml::from_str::<File>(text) {
+            Ok(f) if !f.effect_presets.is_empty() => f.effect_presets,
+            _ => return Err(tr("The file is not an exported effect preset.").into()),
+        }
+    };
+    if presets.is_empty() {
+        return Err(tr("The file has no presets.").into());
+    }
+    let mut names = Vec::new();
+    for mut p in presets {
+        p.name = unique_preset_name(c, &p.name);
+        names.push(p.name.clone());
+        c.effect_presets.push(p);
+    }
+    Ok(names)
+}
+
+/// A preset as pretty JSON (what [`import_presets`] reads back).
+pub fn export_preset(p: &EffectPreset) -> String {
+    serde_json::to_string_pretty(p).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use captare_core::effects::ImageEffect;
+
+    fn config() -> Config {
+        Config { effect_presets: vec![EffectPreset { name: "A".into(), effects: vec![ImageEffect::Grayscale] }, EffectPreset { name: "B".into(), effects: vec![] }], ..Default::default() }
+    }
+
+    #[test]
+    fn number_text() {
+        assert_eq!(fmt_number(12.0, true), "12");
+        assert_eq!(fmt_number(1.5, false), "1.5");
+        assert_eq!(fmt_number(0.25, false), "0.25");
+        assert_eq!(fmt_number(135.0, false), "135");
+        assert_eq!(fmt_number(-0.0001, false), "0");
+    }
+
+    #[test]
+    fn unique_names() {
+        let mut c = config();
+        assert_eq!(unique_preset_name(&c, "C"), "C");
+        assert_eq!(unique_preset_name(&c, " A "), "A (2)");
+        c.effect_presets.push(EffectPreset { name: "A (2)".into(), effects: vec![] });
+        assert_eq!(unique_preset_name(&c, "A"), "A (3)");
+        assert_eq!(unique_preset_name(&c, "  "), "Preset");
+    }
+
+    #[test]
+    fn rename_updates_references() {
+        let mut c = config();
+        c.task.effects_preset = Some("A".into());
+        c.beautify_preset = "A".into();
+        let mut wt = c.task.clone();
+        wt.effects_preset = Some("A".into());
+        c.workflows.push(captare_core::Workflow { name: "w".into(), action: captare_core::HotkeyAction::OpenHistory, shortcut: None, enabled: true, task: Some(wt) });
+        assert!(rename_preset(&mut c, "A", "B").is_err(), "names stay unique");
+        assert!(rename_preset(&mut c, "A", " ").is_err());
+        assert!(rename_preset(&mut c, "Z", "Y").is_err());
+        rename_preset(&mut c, "A", " Renamed ").unwrap();
+        assert_eq!(c.effect_presets[0].name, "Renamed");
+        assert_eq!(c.task.effects_preset.as_deref(), Some("Renamed"));
+        assert_eq!(c.beautify_preset, "Renamed");
+        assert_eq!(c.workflows.last().unwrap().task.as_ref().unwrap().effects_preset.as_deref(), Some("Renamed"));
+        // Renaming to the same name is fine.
+        rename_preset(&mut c, "Renamed", "Renamed").unwrap();
+    }
+
+    #[test]
+    fn delete_clears_references() {
+        let mut c = config();
+        c.task.effects_preset = Some("A".into());
+        delete_preset(&mut c, "A");
+        assert_eq!(c.effect_presets.len(), 1);
+        assert_eq!(c.task.effects_preset, None);
+    }
+
+    #[test]
+    fn export_import_round_trip() {
+        let mut c = config();
+        let text = export_preset(&c.effect_presets[0]);
+        assert_eq!(import_presets(&mut c, &text).unwrap(), vec!["A (2)".to_string()]);
+        assert_eq!(c.effect_presets[2].effects, vec![ImageEffect::Grayscale]);
+        let list = serde_json::to_string(&vec![c.effect_presets[1].clone()]).unwrap();
+        assert_eq!(import_presets(&mut c, &list).unwrap(), vec!["B (2)".to_string()]);
+        let toml_text = "[[effect_presets]]\nname = \"T\"\n[[effect_presets.effects]]\ntype = \"grayscale\"\n";
+        assert_eq!(import_presets(&mut c, toml_text).unwrap(), vec!["T".to_string()]);
+        assert!(import_presets(&mut c, "not a preset").is_err());
+        assert!(import_presets(&mut c, "[]").is_err());
+    }
+}

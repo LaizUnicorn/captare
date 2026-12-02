@@ -1,0 +1,64 @@
+//! Global application state, stored as a gpui `Global`.
+
+use std::sync::{Arc, Mutex};
+
+use captare_capture::Capturer;
+use captare_core::Config;
+use captare_core::config::Secrets;
+use captare_core::history::History;
+use captare_upload::Registry;
+use gpui::{AnyWindowHandle, App, Global};
+
+use crate::command::Commands;
+
+pub struct AppState {
+    pub config: Config,
+    pub secrets: Secrets,
+    pub registry: Arc<Registry>,
+    pub history: Arc<Mutex<History>>,
+    /// Lazily created on a background thread; capture backends can block on D-Bus.
+    pub capturer: Arc<Mutex<Option<Capturer>>>,
+    pub commands: Commands,
+    pub recorder: Arc<Mutex<Option<captare_capture::record::Recorder>>>,
+    pub hotkeys: Option<Arc<captare_capture::hotkeys::HotkeyManager>>,
+    pub main_window: Option<AnyWindowHandle>,
+    /// A capture overlay is open; ignore repeated triggers until it closes.
+    pub overlay_open: bool,
+    pub auto_capture_running: Arc<std::sync::atomic::AtomicBool>,
+    pub _watcher: Option<captare_tools::watch::FolderWatcher>,
+}
+
+impl Global for AppState {}
+
+impl AppState {
+    pub fn get(cx: &App) -> &AppState {
+        cx.global::<AppState>()
+    }
+
+    pub fn config(cx: &App) -> &Config {
+        &cx.global::<AppState>().config
+    }
+
+    /// Mutate the config and persist it.
+    pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
+        let st = cx.global_mut::<AppState>();
+        f(&mut st.config);
+        if let Err(e) = st.config.save() {
+            log::error!("saving config: {e}");
+        }
+        crate::app::sync_tray_workflows(cx);
+    }
+
+    /// Run `f` with the capturer on the calling (background) thread, creating it on first use.
+    pub fn with_capturer<R>(
+        cap: &Arc<Mutex<Option<Capturer>>>,
+        backend: captare_core::config::CaptureBackend,
+        f: impl FnOnce(&Capturer) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
+        let mut guard = cap.lock().map_err(|_| anyhow::anyhow!("capturer lock poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(Capturer::new(backend)?);
+        }
+        f(guard.as_ref().expect("initialized above"))
+    }
+}

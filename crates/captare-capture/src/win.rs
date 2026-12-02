@@ -1,0 +1,307 @@
+//! Windows backend: GDI BitBlt capture per monitor at physical resolution with
+//! per-monitor-v2 DPI awareness.
+//!
+//! Coordinate convention on Windows: Captare's "logical" rectangles are virtual-screen
+//! physical pixels (what a per-monitor-v2 aware process sees), so `logical_to_physical`
+//! is the identity; `Monitor::scale` still carries each monitor's DPI factor
+//! (dpi / 96) for UI sizing.
+
+use std::path::Path;
+use std::sync::Once;
+
+use anyhow::{anyhow, bail, Context, Result};
+use captare_core::{Layout, Monitor, Rect};
+use image::RgbaImage;
+use windows::core::{BOOL, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits,
+    GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
+    HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
+};
+use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DrawIconEx, EnumWindows, GetAncestor, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING, DI_NORMAL,
+    GA_ROOT, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
+};
+
+use crate::{Backend, MonitorShot, WindowInfo, WindowShot};
+
+static DPI: Once = Once::new();
+
+fn ensure_dpi_awareness() {
+    DPI.call_once(|| {
+        // SAFETY: process-wide setting, called once before any window/DC queries.
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    });
+}
+
+pub(crate) struct WinBackend;
+
+impl WinBackend {
+    pub fn new() -> Result<WinBackend> {
+        ensure_dpi_awareness();
+        Ok(WinBackend)
+    }
+}
+
+fn to_rect(r: &RECT) -> Rect {
+    Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+unsafe extern "system" fn monitor_cb(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, data: LPARAM) -> BOOL {
+    // SAFETY: `data` is the &mut Vec passed by `layout()` and outlives the enumeration.
+    let list = unsafe { &mut *(data.0 as *mut Vec<HMONITOR>) };
+    list.push(hmon);
+    BOOL(1)
+}
+
+fn monitors() -> Vec<Monitor> {
+    let mut handles: Vec<HMONITOR> = Vec::new();
+    // SAFETY: callback only pushes into the Vec we pass by pointer.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(monitor_cb), LPARAM(&mut handles as *mut _ as isize));
+    }
+    handles
+        .into_iter()
+        .filter_map(|h| {
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            // SAFETY: info is a properly sized MONITORINFOEXW.
+            unsafe { GetMonitorInfoW(h, &mut info as *mut _ as *mut MONITORINFO) }.as_bool().then_some(())?;
+            let (mut dx, mut dy) = (96u32, 96u32);
+            // SAFETY: valid monitor handle and out pointers.
+            let _ = unsafe { GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
+            let r = to_rect(&info.monitorInfo.rcMonitor);
+            let name_len = info.szDevice.iter().position(|c| *c == 0).unwrap_or(info.szDevice.len());
+            let name = String::from_utf16_lossy(&info.szDevice[..name_len]);
+            Some(Monitor {
+                description: name.trim_start_matches(r"\\.\").to_string(),
+                name,
+                logical: r,
+                physical_width: r.w.max(0) as u32,
+                physical_height: r.h.max(0) as u32,
+                scale: dx as f64 / 96.0,
+                refresh_mhz: 0,
+                primary: info.monitorInfo.dwFlags & 1 != 0,
+            })
+        })
+        .collect()
+}
+
+/// BitBlt a virtual-screen rectangle into an RGBA image.
+fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
+    if r.is_empty() || r.w > 32768 || r.h > 32768 {
+        bail!("invalid capture rectangle");
+    }
+    // SAFETY: standard GDI capture sequence; every handle is released below.
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            bail!("GetDC failed");
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, r.w, r.h);
+        let old = SelectObject(mem, bmp.into());
+        let ok = BitBlt(mem, 0, 0, r.w, r.h, Some(screen), r.x, r.y, SRCCOPY | CAPTUREBLT).is_ok();
+        if ok && cursor {
+            let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+            if GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING {
+                let _ = DrawIconEx(mem, ci.ptScreenPos.x - r.x, ci.ptScreenPos.y - r.y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+            }
+        }
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: r.w,
+                biHeight: -r.h, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; r.w as usize * r.h as usize * 4];
+        let lines = GetDIBits(mem, bmp, 0, r.h as u32, Some(buf.as_mut_ptr().cast()), &mut bi, DIB_RGB_COLORS);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        if !ok || lines == 0 {
+            bail!("BitBlt/GetDIBits failed");
+        }
+        crate::util::bgra_to_rgba(&buf, r.w as u32, r.h as u32, r.w as usize * 4, false, false).ok_or_else(|| anyhow!("bad bitmap"))
+    }
+}
+
+fn window_text(hwnd: HWND) -> String {
+    // SAFETY: buffer sized from GetWindowTextLengthW (+1 for NUL).
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd).max(0) as usize;
+        if len == 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; len + 1];
+        let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
+        String::from_utf16_lossy(&buf[..n])
+    }
+}
+
+fn process_name(pid: u32) -> String {
+    // SAFETY: limited-information handle, closed before returning.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        Path::new(&full).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(full)
+    }
+}
+
+fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
+    // SAFETY: read-only window queries on a handle from EnumWindows/WindowFromPoint.
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+            return None;
+        }
+        let mut cloaked: u32 = 0;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        if cloaked != 0 {
+            return None;
+        }
+        let mut rc = RECT::default();
+        DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rc as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).ok()?;
+        let r = to_rect(&rc);
+        if r.is_empty() {
+            return None;
+        }
+        let title = window_text(hwnd);
+        if title.is_empty() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        Some(WindowInfo {
+            id: format!("{:#x}", hwnd.0 as usize),
+            title,
+            app_id: process_name(pid),
+            logical: r,
+            pid: (pid != 0).then_some(pid),
+            active: hwnd == active,
+        })
+    }
+}
+
+unsafe extern "system" fn enum_cb(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `data` points at the Vec owned by `windows_list`.
+    let list = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
+    list.push(hwnd);
+    BOOL(1)
+}
+
+fn windows_list() -> Vec<WindowInfo> {
+    let mut hwnds: Vec<HWND> = Vec::new();
+    // SAFETY: callback only pushes handles; EnumWindows enumerates top-down in z-order.
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut hwnds as *mut _ as isize));
+    }
+    let active = unsafe { GetForegroundWindow() };
+    hwnds.into_iter().filter_map(|h| window_info(h, active)).collect()
+}
+
+impl Backend for WinBackend {
+    fn name(&self) -> &'static str {
+        "gdi"
+    }
+
+    fn layout(&self) -> Result<Layout> {
+        Ok(Layout { monitors: monitors() })
+    }
+
+    fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
+        monitors().into_iter().map(|m| Ok(MonitorShot { image: grab(m.logical, show_cursor)?, monitor: m })).collect()
+    }
+
+    fn capture_active_window(&self, show_cursor: bool, _decorations: bool) -> Result<WindowShot> {
+        let active = unsafe { GetForegroundWindow() };
+        let info = window_info(active, active).ok_or_else(|| anyhow!("no capturable foreground window"))?;
+        let scale = monitors().iter().find(|m| m.logical.intersect(&info.logical).is_some()).map(|m| m.scale).unwrap_or(1.0);
+        Ok(WindowShot { image: grab(info.logical, show_cursor)?, info: Some(info), scale })
+    }
+
+    fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
+        let _ = decorations;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        // Wait for the button to be released first, then for a fresh click.
+        let pressed = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+        while pressed(VK_LBUTTON.0 as i32) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        loop {
+            if pressed(VK_ESCAPE.0 as i32) {
+                bail!("capture cancelled");
+            }
+            if pressed(VK_LBUTTON.0 as i32) {
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                bail!("window selection timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p) }.context("GetCursorPos")?;
+        let hwnd = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
+        let info = window_info(hwnd, hwnd).ok_or_else(|| anyhow!("no capturable window under the pointer"))?;
+        Ok(WindowShot { image: grab(info.logical, show_cursor)?, info: Some(info), scale: 1.0 })
+    }
+
+    fn windows(&self) -> Result<Vec<WindowInfo>> {
+        Ok(windows_list())
+    }
+
+    fn cursor_position(&self) -> Option<(i32, i32)> {
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p) }.ok()?;
+        Some((p.x, p.y))
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Open a URI with the default handler (ShellExecuteW "open").
+pub(crate) fn shell_open(uri: &str) -> Result<()> {
+    let (verb, target) = (wide("open"), wide(uri));
+    // SAFETY: NUL-terminated wide strings that outlive the call.
+    let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if r.0 as isize <= 32 {
+        bail!("ShellExecuteW failed ({})", r.0 as isize);
+    }
+    Ok(())
+}
+
+/// Reveal a file in Explorer with it selected.
+pub(crate) fn reveal(path: &Path) -> Result<()> {
+    let mut arg = std::ffi::OsString::from("/select,");
+    arg.push(path.as_os_str());
+    std::process::Command::new("explorer.exe").arg(arg).spawn().context("starting explorer")?;
+    Ok(())
+}

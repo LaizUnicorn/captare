@@ -1,0 +1,683 @@
+//! The per-tool body of the tool window, and its small form helpers.
+
+use super::*;
+use crate::i18n::n_;
+
+impl ToolView {
+    pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = Theme::get(cx).clone();
+        match self.tool {
+            Tool::UploadText => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .size_full()
+                .child(self.area(&self.text.clone(), tr("Paste or Type Text to Upload"), &t))
+                .child(div().flex().gap_2().justify_end().child(button("up", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
+                    let text = v.text_of(&v.text, cx);
+                    if !text.trim().is_empty() {
+                        pipeline::upload_text(text, None, cx);
+                        w.remove_window();
+                    }
+                }))))
+                .into_any_element(),
+            Tool::TextResult => {
+                let text = self.s.result.clone();
+                let text2 = text.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .size_full()
+                    .child(heading(self.s.title.clone(), &t))
+                    .child(
+                        div()
+                            .id("result-scroll")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .p_3()
+                            .rounded_md()
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.border)
+                            .text_sm()
+                            .font_family("monospace")
+                            .child(if text.is_empty() { tr("(no text)").to_string() } else { breakable(&text) }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .justify_end()
+                            .when(pipeline::url_like(text.trim()), |d| {
+                                let u = text.trim().to_string();
+                                d.child(icon_text_button("open", "open", tr("Open Link"), ButtonKind::Normal, &t).on_click(move |_, _, cx| {
+                                    AppState::get(cx).commands.send(crate::command::Command::OpenUrl { url: u.clone() });
+                                }))
+                            })
+                            .child(icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), None, cx)))
+                            .child(icon_text_button("cp", "copy", tr("Copy"), ButtonKind::Primary, &t).on_click(move |_, _, cx| {
+                                let s = text.clone();
+                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                            })),
+                    )
+                    .into_any_element()
+            }
+            Tool::UploadUrl | Tool::ShortenUrl => {
+                let shorten = self.tool == Tool::ShortenUrl;
+                let field = self.line(&self.text.clone(), "https://…", &t);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(muted(if shorten { tr("Shorten a link with your configured URL shortener.") } else { tr("Download a file from the web and upload it to your file host.") }, &t))
+                    .child(field)
+                    .child(div().flex().gap_2().justify_end().child(button("go", if shorten { tr("Shorten") } else { tr("Upload") }, ButtonKind::Primary, &t).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            let url = v.text_of(&v.text, cx).trim().to_string();
+                            if !pipeline::url_like(&url) {
+                                v.s.status = tr("Enter an http(s) URL").into();
+                                cx.notify();
+                                return;
+                            }
+                            if shorten {
+                                v.shorten(url, cx);
+                            } else {
+                                v.download_upload(url, cx);
+                            }
+                        },
+                    ))))
+                    .when(!self.s.result.is_empty(), |d| {
+                        let r = self.s.result.clone();
+                        d.child(card(Some(tr("Result")), &t).child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().child(breakable(&r))).child(
+                            icon_button("copy", tr("Copy"), &t).on_click(move |_, _, cx| {
+                                let s = r.clone();
+                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                            }),
+                        )))
+                    })
+                    .into_any_element()
+            }
+            Tool::DropZone => div()
+                .id("drop")
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .rounded_xl()
+                .border_2()
+                .border_dashed()
+                .border_color(with_alpha(t.accent, 0.7))
+                .bg(with_alpha(t.accent, 0.06))
+                .drag_over::<ExternalPaths>({
+                    let a = t.accent;
+                    move |s, _, _, _| s.bg(with_alpha(a, 0.18))
+                })
+                .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                    pipeline::upload_files(paths.paths().to_vec(), None, cx);
+                }))
+                .child(icon("drop", t.accent, 40.0))
+                .child(div().text_color(t.text).child(tr("Drop files here to upload")))
+                .child(muted(tr("They go to your configured image / file host"), &t))
+                .into_any_element(),
+            Tool::ColorPicker => self.color_picker(&t, window, cx),
+            Tool::QrCode => {
+                #[cfg(debug_assertions)]
+                if let Some(t) = crate::debug_hooks::value(crate::debug_hooks::TEXT)
+                    && self.text_of(&self.text, cx).is_empty()
+                    && self.s.result.is_empty()
+                {
+                    self.s.result = t;
+                }
+                if !self.s.result.is_empty() && self.text_of(&self.text, cx).is_empty() {
+                    let r = std::mem::take(&mut self.s.result);
+                    self.set_text(&self.text.clone(), &r, cx);
+                }
+                let img = self.s.image.clone();
+                let raw = self.s.image_raw.clone();
+                let raw2 = raw.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .size_full()
+                    .child(self.line(&self.text.clone(), tr("Text or URL to Encode"), &t))
+                    .child(
+                        div().flex_1().flex().items_center().justify_center().rounded_md().bg(gpui::rgb(0xffffff)).child(match img {
+                            Some(img) => canvas(
+                                |_, _, _| {},
+                                move |b, _, w, _| {
+                                    let s = b.size.width.min(b.size.height) - px(16.0);
+                                    let r = Bounds::centered_at(b.center(), size(s, s));
+                                    let _ = w.paint_image(b, r, Default::default(), 0.0, img.clone(), 0, false);
+                                },
+                            )
+                            .size_full()
+                            .into_any_element(),
+                            None => div().text_color(gpui::rgb(0x777777)).child(tr("Type something to generate a QR code")).into_any_element(),
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(icon_text_button("dec", "search", tr("Decode from Image…"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.decode_qr_file(cx))))
+                            .child(icon_text_button("scan", "qr", tr("Scan Screen"), ButtonKind::Normal, &t).on_click(|_, _, cx| scan_screen_qr(cx)))
+                            .child(div().flex_1())
+                            .child(icon_button("copy", tr("Copy Image"), &t).on_click(move |_, _, cx| {
+                                if let Some(img) = raw.clone() {
+                                    cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).detach();
+                                }
+                            }))
+                            .child(icon_button("save", tr("Save / Upload…"), &t).on_click(move |_, _, cx| {
+                                if let Some(img) = raw2.clone() {
+                                    process(img.as_ref().clone(), cx);
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            }
+            Tool::HashChecker => {
+                let algs = Algorithm::all();
+                let opts: Vec<(usize, &'static str)> = algs.iter().enumerate().map(|(i, a)| (i, a.name())).collect();
+                let ent = cx.entity();
+                let expected = self.text_of(&self.text, cx);
+                let matches = (!expected.trim().is_empty() && !self.s.result.is_empty()).then(|| captare_tools::hash::compare(&expected, &self.s.result));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.file_row(n_("Choose File…"), false, &[], &t, cx))
+                    .child(segmented(
+                        "alg",
+                        &opts,
+                        &self.s.algorithm,
+                        move |i, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.s.algorithm = i;
+                                v.s.result.clear();
+                                cx.notify();
+                            })
+                        },
+                        &t,
+                    ))
+                    .child(div().flex().gap_2().child(button("calc", tr("Compute"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                    .when(!self.s.result.is_empty(), |d| {
+                        let r = self.s.result.clone();
+                        d.child(card(Some(tr("Hash")), &t).child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family("monospace").child(breakable(&r))).child(
+                            icon_button("copy", tr("Copy"), &t).on_click(move |_, _, cx| {
+                                let s = r.clone();
+                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                            }),
+                        )))
+                    })
+                    .child(self.line(&self.text.clone(), tr("Paste the Expected Hash to Compare"), &t))
+                    .children(matches.map(|m| if m { badge(tr("✓ Hashes match"), t.success) } else { badge(tr("✗ Hashes differ"), t.danger) }))
+                    .into_any_element()
+            }
+            Tool::Combiner => {
+                let ent = cx.entity();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .size_full()
+                    .child(self.file_row(n_("Add Images…"), true, IMAGE_FILTER, &t, cx))
+                    .child(segmented(
+                        "orient",
+                        &[(false, tr("Side by Side")), (true, tr("Stacked"))],
+                        &self.s.vertical,
+                        move |v, cx| {
+                            ent.update(cx, |t, cx| {
+                                t.s.vertical = v;
+                                cx.notify();
+                            })
+                        },
+                        &t,
+                    ))
+                    .child(div().flex().gap_2().child(button("go", tr("Combine"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                    .into_any_element()
+            }
+            Tool::Splitter => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.file_row(n_("Choose Image…"), false, IMAGE_FILTER, &t, cx))
+                .child(self.stepper(n_("Rows"), self.s.rows, 1, 50, |v, n| v.s.rows = n, &t, cx))
+                .child(self.stepper(n_("Columns"), self.s.cols, 1, 50, |v, n| v.s.cols = n, &t, cx))
+                .child(div().flex().gap_2().child(button("go", tr("Split"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                .into_any_element(),
+            Tool::Thumbnailer => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.file_row(n_("Add Images…"), true, IMAGE_FILTER, &t, cx))
+                .child(self.stepper(n_("Max Width (px)"), self.s.width, 16, 4096, |v, n| v.s.width = n, &t, cx))
+                .child(div().flex().gap_2().child(button("go", tr("Create Thumbnails"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                .into_any_element(),
+            Tool::VideoConverter => {
+                use captare_tools::video::ConvertPreset;
+                let presets = ConvertPreset::all();
+                let opts: Vec<(usize, &'static str)> = presets.iter().enumerate().map(|(i, p)| (i, tr(p.name()))).collect();
+                let ent = cx.entity();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.file_row(n_("Choose Video…"), false, VIDEO_FILTER, &t, cx))
+                    .child(div().flex().flex_wrap().gap_1().child(segmented(
+                        "preset",
+                        &opts,
+                        &self.s.preset,
+                        move |i, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.s.preset = i;
+                                cx.notify();
+                            })
+                        },
+                        &t,
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("go", tr("Convert"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx))))
+                            .when(self.s.busy, |d| {
+                                d.child(button("cancel", tr("Cancel"), ButtonKind::Danger, &t).on_click(cx.listener(|v, _, _, _| v.s.cancel.store(true, Ordering::Relaxed))))
+                            }),
+                    )
+                    .into_any_element()
+            }
+            Tool::VideoThumbnailer => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.file_row(n_("Choose Video…"), false, VIDEO_FILTER, &t, cx))
+                .child(self.stepper(n_("Frames"), self.s.count, 1, 100, |v, n| v.s.count = n, &t, cx))
+                .child(self.stepper(n_("Columns"), self.s.cols.max(1), 1, 10, |v, n| v.s.cols = n, &t, cx))
+                .child(div().flex().gap_2().child(button("go", tr("Create Contact Sheet"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                .into_any_element(),
+            Tool::DirectoryIndexer => {
+                let ent = cx.entity();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.file_row(n_("Choose Folder…"), false, &[], &t, cx).id("dir"))
+                    .child(segmented(
+                        "fmt",
+                        &[(0usize, "HTML"), (1, tr("Text")), (2, "JSON"), (3, "XML")],
+                        &self.s.index_format,
+                        move |i, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.s.index_format = i;
+                                cx.notify();
+                            })
+                        },
+                        &t,
+                    ))
+                    .child(div().flex().gap_2().child(button("go", tr("Create Index"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
+                    .when(!self.s.result.is_empty(), |d| {
+                        let p = PathBuf::from(&self.s.result);
+                        let p2 = p.clone();
+                        let p3 = p.clone();
+                        d.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    button("open", tr("Open"), ButtonKind::Normal, &t)
+                                        .on_click(move |_, _, cx| AppState::get(cx).commands.send(crate::command::Command::OpenPath { path: p.clone() })),
+                                )
+                                .child(button("save", tr("Save As…"), ButtonKind::Normal, &t).on_click(move |_, _, cx| {
+                                    let src = p2.clone();
+                                    cx.background_spawn(async move {
+                                        let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                                        if let Ok(Some(dst)) = crate::ui::dialogs::save_file_dialog(tr("Save Index"), &name, &[]) {
+                                            let _ = std::fs::copy(&src, dst);
+                                        }
+                                    })
+                                    .detach();
+                                }))
+                                .child(button("upload", tr("Upload"), ButtonKind::Primary, &t).on_click(move |_, _, cx| pipeline::upload_files(vec![p3.clone()], None, cx))),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Tool::ClipboardViewer => {
+                let img = self.s.image.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .size_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(muted(self.s.status.clone(), &t))
+                            .child(div().flex_1())
+                            .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
+                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).on_click(|_, _, cx| pipeline::upload_clipboard(None, cx))),
+                    )
+                    .child(match img {
+                        Some(img) => canvas(
+                            |_, _, _| {},
+                            move |b, _, w, _| {
+                                let s = img.size(0);
+                                let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
+                                let sc = (f32::from(b.size.width) / iw).min(f32::from(b.size.height) / ih).min(1.0);
+                                let r = Bounds::centered_at(b.center(), size(px(iw * sc), px(ih * sc)));
+                                let _ = w.paint_image(b, r, Default::default(), 0.0, img.clone(), 0, false);
+                            },
+                        )
+                        .flex_1()
+                        .into_any_element(),
+                        None => div()
+                            .id("clip-text")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .p_3()
+                            .rounded_md()
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.border)
+                            .text_sm()
+                            .font_family("monospace")
+                            .child(breakable(&self.s.result))
+                            .into_any_element(),
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// The tool's main action (its primary button).
+    pub(super) fn run_main(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.tool, Tool::HashChecker | Tool::Splitter | Tool::Thumbnailer | Tool::VideoConverter | Tool::VideoThumbnailer | Tool::DirectoryIndexer) && self.s.files.is_empty() {
+            self.s.status = if self.tool == Tool::DirectoryIndexer { tr("Choose a folder first") } else { tr("Choose a file first") }.into();
+            return cx.notify();
+        }
+        match self.tool {
+            Tool::HashChecker => {
+                let f = self.s.files[0].clone();
+                let alg = Algorithm::all()[self.s.algorithm];
+                self.job(cx, move |cancel| captare_tools::hash::hash_file(alg, &f, &|_, _| {}, &cancel), |v, h, _| v.s.result = h);
+            }
+            Tool::Combiner => {
+                let files = self.s.files.clone();
+                if files.len() < 2 {
+                    self.s.status = tr("Add at least two images").into();
+                    return cx.notify();
+                }
+                let vertical = self.s.vertical;
+                self.job(
+                    cx,
+                    move |_| {
+                        let imgs: Vec<_> = files.iter().map(|f| captare_image::encode::open(f)).collect::<anyhow::Result<_>>()?;
+                        Ok(captare_image::tools::combine(
+                            &imgs,
+                            if vertical { captare_image::tools::Orientation::Vertical } else { captare_image::tools::Orientation::Horizontal },
+                            captare_image::tools::Align::Center,
+                            0,
+                            captare_core::effects::Rgba::TRANSPARENT,
+                        ))
+                    },
+                    |v, img, cx| {
+                        v.s.status = trf!("Combined into {width} × {height}", width = img.width(), height = img.height());
+                        process(img, cx)
+                    },
+                );
+            }
+            Tool::Splitter => {
+                let f = self.s.files[0].clone();
+                let (r, c) = (self.s.rows, self.s.cols);
+                self.job(
+                    cx,
+                    move |_| {
+                        let img = captare_image::encode::open(&f)?;
+                        let tiles = captare_image::tools::split(&img, r, c);
+                        let stem = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                        let dir = f.parent().unwrap_or(std::path::Path::new(".")).join(format!("{stem}_tiles"));
+                        captare_core::fsutil::ensure_dir(&dir, 0o755)?;
+                        for (i, t) in tiles.iter().enumerate() {
+                            let png = captare_image::encode::encode_png(t)?;
+                            captare_core::fsutil::write_unique(&dir.join(format!("{stem}_{:03}.png", i + 1)), &png)?;
+                        }
+                        Ok((tiles.len(), dir))
+                    },
+                    |v, (n, dir), cx| {
+                        v.s.status = trn!("Saved {n} tile to {folder}", "Saved {n} tiles to {folder}", n, folder = dir.display());
+                        reveal(dir, cx);
+                    },
+                );
+            }
+            Tool::Thumbnailer => {
+                let files = self.s.files.clone();
+                let w = self.s.width;
+                self.job(
+                    cx,
+                    move |cancel| {
+                        let mut n = 0;
+                        for f in &files {
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let img = captare_image::encode::open(f)?;
+                            let th = captare_image::encode::thumbnail(&img, w, 0);
+                            let png = captare_image::encode::encode_png(&th)?;
+                            let stem = f.file_stem().unwrap_or_default().to_string_lossy();
+                            captare_core::fsutil::write_unique(&f.with_file_name(format!("{stem}_thumb.png")), &png)?;
+                            n += 1;
+                        }
+                        Ok(n)
+                    },
+                    |v, n, _| v.s.status = trn!("Created {n} thumbnail next to the original", "Created {n} thumbnails next to the originals", n),
+                );
+            }
+            Tool::VideoConverter => {
+                use captare_tools::video::ConvertPreset;
+                let f = self.s.files[0].clone();
+                let preset = ConvertPreset::all()[self.s.preset];
+                let out = f.with_extension(preset.extension());
+                let out = if out == f { f.with_file_name(format!("{}_converted.{}", f.file_stem().unwrap_or_default().to_string_lossy(), preset.extension())) } else { out };
+                self.job(
+                    cx,
+                    move |cancel| {
+                        let (out, file) = captare_core::fsutil::create_unique(&out)?;
+                        drop(file);
+                        let opts = captare_tools::video::ConvertOptions { preset, ..Default::default() };
+                        let r = captare_tools::video::convert(&f, &out, &opts, &|_| {}, &cancel);
+                        if r.is_err() {
+                            let _ = std::fs::remove_file(&out);
+                        }
+                        r.map(|_| out)
+                    },
+                    |v, out, cx| {
+                        v.s.status = trf!("Saved {path}", path = out.display());
+                        reveal(out, cx);
+                    },
+                );
+            }
+            Tool::VideoThumbnailer => {
+                let f = self.s.files[0].clone();
+                let (count, cols) = (self.s.count, self.s.cols.max(1));
+                self.job(
+                    cx,
+                    move |_| {
+                        let o = captare_tools::video::ThumbnailOptions { count, columns: cols, width: 320, add_timestamps: true, padding: 8 };
+                        let frames = captare_tools::video::extract_frames(&f, &o)?;
+                        Ok(captare_tools::video::contact_sheet(&frames, cols, 8, [24, 24, 27, 255]))
+                    },
+                    |v, img, cx| {
+                        v.s.status = trf!("Contact sheet {width} × {height}", width = img.width(), height = img.height());
+                        process(img, cx)
+                    },
+                );
+            }
+            Tool::DirectoryIndexer => {
+                use captare_tools::indexer::{IndexFormat, IndexOptions};
+                let dir = self.s.files[0].clone();
+                let format = [IndexFormat::Html, IndexFormat::Text, IndexFormat::Json, IndexFormat::Xml][self.s.index_format];
+                self.job(
+                    cx,
+                    move |_| {
+                        let s = captare_tools::indexer::index(&dir, &IndexOptions { format, ..Default::default() })?;
+                        let out = captare_core::paths::runtime_dir().join("index");
+                        captare_core::fsutil::ensure_private_dir(&out)?;
+                        let name = format!("{}_index.{}", dir.file_name().unwrap_or_default().to_string_lossy(), format.extension());
+                        let p = captare_core::fsutil::write_unique(&out.join(captare_core::fsutil::sanitize_file_name(&name)), s.as_bytes())?;
+                        Ok((s, p))
+                    },
+                    |v, (s, p), _| {
+                        v.s.result = p.display().to_string();
+                        v.s.status = trf!("Index created ({size})", size = human_size(s.len() as u64));
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn area(&self, state: &Entity<EditableTextState>, placeholder: &'static str, t: &Theme) -> impl IntoElement + use<> {
+        text_area("area")
+            .state(state.downgrade())
+            .placeholder(placeholder)
+            .placeholder_color(t.text_muted)
+            .caret_color(hsla(t.accent))
+            .w_full()
+            .flex_1()
+            .whitespace_normal()
+            .overflow_scroll()
+            .p_3()
+            .rounded(px(t.radius))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_sm()
+            .text_color(t.text)
+            .font_family("monospace")
+    }
+
+    pub(super) fn line(&self, state: &Entity<EditableTextState>, placeholder: &'static str, t: &Theme) -> impl IntoElement + use<> {
+        gpui_ce_elements::editable_text::text_input(gpui::ElementId::Name(format!("line-{}", state.entity_id()).into()))
+            .state(state.downgrade())
+            .placeholder(placeholder)
+            .placeholder_color(t.text_muted)
+            .caret_color(hsla(t.accent))
+            .w_full()
+            .whitespace_nowrap()
+            // Long text scrolls inside the field instead of running past it.
+            .min_w_0()
+            .overflow_x_scroll()
+            .px_3()
+            .py(px(7.0))
+            .rounded(px(t.radius))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_sm()
+            .text_color(t.text)
+    }
+
+    pub(super) fn file_row(&self, label: &'static str, multiple: bool, filters: crate::ui::dialogs::Filter, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        // "Choose Folder…" opens a folder picker (labels are title case).
+        let dir = label.to_lowercase().contains("folder");
+        let summary = match self.s.files.len() {
+            0 => tr("Nothing Selected").to_string(),
+            1 => self.s.files[0].display().to_string(),
+            n => trn!("{n} file selected", "{n} files selected", n),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                icon_text_button(label, if dir { "folder" } else { "file" }, tr(label), ButtonKind::Normal, t)
+                    .on_click(cx.listener(move |v, _, _, cx| v.pick_files(multiple, dir, filters, !multiple, cx))),
+            )
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).child(summary))
+            .when(multiple && !self.s.files.is_empty(), |d| {
+                d.child(icon_button("trash", tr("Clear"), t).on_click(cx.listener(|v, _, _, cx| {
+                    v.s.files.clear();
+                    cx.notify();
+                })))
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stepper(&self, label: &'static str, value: u32, min: u32, max: u32, set: fn(&mut ToolView, u32), t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        // Steps of 10 above 20, of 1 below.
+        let control = stepper(label, value.to_string(), 56.0, false, t, cx, move |v: &mut ToolView, dir, _, cx| {
+            set(v, if dir < 0 { value.saturating_sub(if value > 20 { 10 } else { 1 }).max(min) } else { (value + if value >= 20 { 10 } else { 1 }).min(max) });
+            cx.notify();
+        });
+        row(tr(label), None, control, t)
+    }
+
+    pub(super) fn shorten(&mut self, url: String, cx: &mut Context<Self>) {
+        self.s.busy = true;
+        self.s.status = tr("Shortening…").into();
+        let task = AppState::config(cx).task.clone();
+        cx.spawn(async move |this, cx| {
+            let r = pipeline::shorten(url, &task, cx).await;
+            let _ = this.update(cx, |v, cx| {
+                v.s.busy = false;
+                match r {
+                    Ok(s) => {
+                        v.s.status.clear();
+                        v.s.result = s.clone();
+                        cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                    }
+                    Err(e) => v.s.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn download_upload(&mut self, url: String, cx: &mut Context<Self>) {
+        let settings = AppState::config(cx).upload.clone();
+        self.job(
+            cx,
+            move |_| download(&url, &settings),
+            |v, path, cx| {
+                v.s.status = tr("Downloaded, uploading…").into();
+                pipeline::upload_files(vec![path], None, cx);
+            },
+        );
+    }
+
+    pub(super) fn decode_qr_file(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async {
+                    let f = crate::ui::dialogs::open_file_dialog(tr("Decode QR Code"), false, false, IMAGE_FILTER)?;
+                    let Some(f) = f.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    let img = captare_image::encode::open(&f)?;
+                    anyhow::Ok(Some(captare_tools::qr::decode(&img)))
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                match r {
+                    Ok(Some(codes)) if !codes.is_empty() => {
+                        let joined = codes.join("\n");
+                        v.text.update(cx, |t, cx| t.emplace(&joined, cx));
+                        v.s.status = trn!("Decoded {n} code", "Decoded {n} codes", codes.len());
+                    }
+                    Ok(Some(_)) => v.s.status = tr("No QR code found").into(),
+                    Ok(None) => {}
+                    Err(e) => v.s.status = format!("{e:#}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

@@ -1,0 +1,776 @@
+//! Photo editor: non-destructive adjustments (exposure, contrast, colour…) plus rotate,
+//! flip and crop, with a debounced live preview rendered from a downscaled copy. The
+//! same edit list is applied at full resolution when saving, copying or finishing.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use captare_core::Rect;
+use captare_core::effects::{ImageEffect, Rgba as CRgba};
+use futures::channel::oneshot;
+use gpui::{
+    App, Bounds, Context, CursorStyle, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, Window, canvas, div, point,
+    prelude::*, px,
+};
+use image::RgbaImage;
+
+use super::*;
+use crate::theme::with_alpha;
+use crate::ui::widgets::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Geo {
+    RotL,
+    RotR,
+    FlipH,
+    FlipV,
+    /// Fractions of the image at this point of the edit list.
+    Crop {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Adjust {
+    exposure: f32,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    vibrance: f32,
+    temperature: f32,
+    tint: f32,
+    hue: f32,
+    gamma: f32,
+    sharpen: f32,
+    vignette: f32,
+    grayscale: bool,
+}
+
+impl Default for Adjust {
+    fn default() -> Self {
+        Adjust {
+            exposure: 0.0,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            vibrance: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            hue: 0.0,
+            gamma: 1.0,
+            sharpen: 0.0,
+            vignette: 0.0,
+            grayscale: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+struct Edits {
+    geo: Vec<Geo>,
+    adj: Adjust,
+}
+
+fn effects(a: &Adjust) -> Vec<ImageEffect> {
+    let mut fx = Vec::new();
+    if a.exposure != 0.0 {
+        fx.push(ImageEffect::Exposure { stops: a.exposure });
+    }
+    if a.brightness != 0.0 {
+        fx.push(ImageEffect::Brightness { value: a.brightness / 100.0 * 0.5 });
+    }
+    if a.contrast != 0.0 {
+        fx.push(ImageEffect::Contrast { value: a.contrast / 100.0 });
+    }
+    if a.saturation != 0.0 {
+        fx.push(ImageEffect::Saturation { value: a.saturation / 100.0 });
+    }
+    if a.vibrance != 0.0 {
+        fx.push(ImageEffect::Vibrance { value: a.vibrance / 100.0 });
+    }
+    if a.temperature != 0.0 || a.tint != 0.0 {
+        fx.push(ImageEffect::TemperatureTint { temperature: a.temperature, tint: a.tint });
+    }
+    if a.hue != 0.0 {
+        fx.push(ImageEffect::Hue { degrees: (a.hue + 360.0) % 360.0 });
+    }
+    if (a.gamma - 1.0).abs() > 0.001 {
+        fx.push(ImageEffect::Gamma { value: a.gamma });
+    }
+    for _ in 0..(a.sharpen.round() as u32).min(5) {
+        fx.push(ImageEffect::Sharpen);
+    }
+    if a.grayscale {
+        fx.push(ImageEffect::Grayscale);
+    }
+    if a.vignette > 0.0 {
+        fx.push(ImageEffect::Vignette { strength: a.vignette / 100.0, size: 0.45, color: CRgba::BLACK });
+    }
+    fx
+}
+
+fn crop_rect(w: u32, h: u32, (x, y, cw, ch): (f64, f64, f64, f64)) -> Rect {
+    let x0 = (x * w as f64).round().clamp(0.0, w as f64 - 1.0) as i32;
+    let y0 = (y * h as f64).round().clamp(0.0, h as f64 - 1.0) as i32;
+    let x1 = ((x + cw) * w as f64).round().clamp(x0 as f64 + 1.0, w as f64) as i32;
+    let y1 = ((y + ch) * h as f64).round().clamp(y0 as f64 + 1.0, h as f64) as i32;
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+fn apply_geo(img: RgbaImage, g: &Geo) -> RgbaImage {
+    use captare_image::ops;
+    match *g {
+        Geo::RotL => ops::rotate_90_ccw(&img),
+        Geo::RotR => ops::rotate_90_cw(&img),
+        Geo::FlipH => ops::flip_horizontal(&img),
+        Geo::FlipV => ops::flip_vertical(&img),
+        Geo::Crop { x, y, w, h } => {
+            if img.width() == 0 || img.height() == 0 {
+                return img;
+            }
+            ops::crop(&img, crop_rect(img.width(), img.height(), (x, y, w, h)))
+        }
+    }
+}
+
+/// Output dimensions of the geometric part of the edit list, without processing pixels.
+fn geo_dims(mut w: u32, mut h: u32, geo: &[Geo]) -> (u32, u32) {
+    for g in geo {
+        match *g {
+            Geo::RotL | Geo::RotR => (w, h) = (h, w),
+            Geo::FlipH | Geo::FlipV => {}
+            Geo::Crop { x, y, w: cw, h: ch } => {
+                if w > 0 && h > 0 {
+                    let r = crop_rect(w, h, (x, y, cw, ch));
+                    (w, h) = (r.w as u32, r.h as u32);
+                }
+            }
+        }
+    }
+    (w, h)
+}
+
+fn render_edits(img: &RgbaImage, e: &Edits) -> RgbaImage {
+    let mut out = img.clone();
+    for g in &e.geo {
+        out = apply_geo(out, g);
+    }
+    captare_image::effects::apply(out, &effects(&e.adj))
+}
+
+pub(super) struct PhotoEditor {
+    path: Option<PathBuf>,
+    source: Option<Arc<RgbaImage>>,
+    base: Option<Arc<RgbaImage>>,
+    edits: Edits,
+    undo: Vec<Edits>,
+    last_change: Option<(&'static str, Instant)>,
+    preview: Option<Arc<RenderImage>>,
+    preview_gen: u64,
+    stale: Stale,
+    crop_mode: bool,
+    crop_drag: Option<((f32, f32), (f32, f32))>,
+    dragging: bool,
+    img_rect: Rc<Cell<Bounds<Pixels>>>,
+    status: String,
+    busy: bool,
+    done: Option<oneshot::Sender<Option<RgbaImage>>>,
+    pipeline: bool,
+    close: bool,
+    focus: FocusHandle,
+}
+
+pub(super) fn open(cx: &mut App) {
+    let opts = window_options(tr("Photo Editor"), 1120.0, 760.0, (720.0, 480.0), cx);
+    let res = crate::ui::window::open(cx, opts, |window, cx| {
+        let view = cx.new(|cx| {
+            let mut v = PhotoEditor::new(None, cx);
+            #[cfg(debug_assertions)]
+            if let Some(f) = test_files().into_iter().next() {
+                v.load_path(f, cx);
+                return v;
+            }
+            v.pick(cx);
+            v
+        });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        view
+    });
+    if let Err(e) = res {
+        log::error!("cannot open photo editor: {e:#}");
+    }
+}
+
+pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Option<RgbaImage>> {
+    let (tx, rx) = oneshot::channel();
+    let opts = window_options(tr("Photo Editor"), 1120.0, 760.0, (720.0, 480.0), cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        let view = cx.new(|cx| {
+            let mut v = PhotoEditor::new(Some(tx), cx);
+            v.set_source(image, cx);
+            v
+        });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        // Closing the window without "Done" cancels the capture.
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |_, cx| {
+            v2.update(cx, |e, _| {
+                if let Some(tx) = e.done.take() {
+                    let _ = tx.send(None);
+                }
+            });
+            true
+        });
+        view
+    });
+    if let Err(e) = res {
+        log::error!("cannot open photo editor: {e:#}");
+    }
+    rx
+}
+
+impl PhotoEditor {
+    fn new(done: Option<oneshot::Sender<Option<RgbaImage>>>, cx: &mut Context<Self>) -> Self {
+        PhotoEditor {
+            path: None,
+            source: None,
+            base: None,
+            edits: Edits::default(),
+            undo: Vec::new(),
+            last_change: None,
+            preview: None,
+            preview_gen: 0,
+            stale: Stale::default(),
+            crop_mode: false,
+            crop_drag: None,
+            dragging: false,
+            img_rect: Rc::new(Cell::new(Bounds::default())),
+            status: String::new(),
+            busy: false,
+            pipeline: done.is_some(),
+            done,
+            close: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn pick(&mut self, cx: &mut Context<Self>) {
+        pick_file(tr("Open Image"), IMAGE_FILTER, cx, |v, p, cx| v.load_path(p, cx), |v, e| v.status = e);
+    }
+
+    fn load_path(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        self.status = tr("Loading…").into();
+        self.path = Some(p.clone());
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+            let _ = this.update(cx, |v, cx| {
+                match r {
+                    Ok(img) => {
+                        v.status.clear();
+                        v.set_source(img, cx);
+                        // Debug builds only: show some edits for visual checks.
+                        #[cfg(debug_assertions)]
+                        if crate::debug_hooks::flag(crate::debug_hooks::PHOTO_FX) {
+                            v.change(
+                                "test",
+                                |e| {
+                                    e.geo.push(Geo::RotR);
+                                    e.adj.saturation = -60.0;
+                                    e.adj.vignette = 70.0;
+                                    e.adj.exposure = 0.4;
+                                },
+                                cx,
+                            );
+                            v.crop_mode = true;
+                            v.crop_drag = Some(((0.1, 0.1), (0.7, 0.55)));
+                        }
+                    }
+                    Err(e) => v.status = trf!("Cannot open image: {error}", error = format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_source(&mut self, img: RgbaImage, cx: &mut Context<Self>) {
+        let base = captare_image::encode::thumbnail(&img, 1400, 1000);
+        self.source = Some(Arc::new(img));
+        self.base = Some(Arc::new(base));
+        self.edits = Edits::default();
+        self.undo.clear();
+        self.crop_mode = false;
+        self.crop_drag = None;
+        self.refresh(0, cx);
+    }
+
+    /// Re-render the preview after `delay_ms` unless another change supersedes it.
+    fn refresh(&mut self, delay_ms: u64, cx: &mut Context<Self>) {
+        let Some(base) = self.base.clone() else {
+            return;
+        };
+        self.preview_gen += 1;
+        let generation = self.preview_gen;
+        let edits = self.edits.clone();
+        cx.spawn(async move |this, cx| {
+            if delay_ms > 0 {
+                cx.background_executor().timer(Duration::from_millis(delay_ms)).await;
+                if this.update(cx, |v, _| v.preview_gen != generation).unwrap_or(true) {
+                    return;
+                }
+            }
+            let img = cx.background_spawn(async move { crate::images::into_render(render_edits(&base, &edits)) }).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.preview_gen == generation {
+                    let old = v.preview.replace(img);
+                    v.stale.push(old);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Apply a change, recording an undo step. Consecutive changes of the same control
+    /// within a short time (a slider drag) share one undo step.
+    fn change(&mut self, key: &'static str, f: impl FnOnce(&mut Edits), cx: &mut Context<Self>) {
+        if self.source.is_none() {
+            return;
+        }
+        let before = self.edits.clone();
+        f(&mut self.edits);
+        if self.edits == before {
+            return;
+        }
+        let coalesce = matches!(self.last_change, Some((k, at)) if k == key && at.elapsed() < Duration::from_millis(800));
+        if !coalesce {
+            self.undo.push(before);
+            if self.undo.len() > 200 {
+                self.undo.remove(0);
+            }
+        }
+        self.last_change = Some((key, Instant::now()));
+        self.refresh(60, cx);
+        cx.notify();
+    }
+
+    fn do_undo(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.undo.pop() {
+            self.edits = prev;
+            self.last_change = None;
+            self.refresh(0, cx);
+            cx.notify();
+        }
+    }
+
+    fn geo(&mut self, g: Geo, cx: &mut Context<Self>) {
+        self.crop_mode = false;
+        self.crop_drag = None;
+        self.change("geo", |e| e.geo.push(g), cx);
+    }
+
+    fn apply_crop(&mut self, cx: &mut Context<Self>) {
+        let Some((a, b)) = self.crop_drag.take() else {
+            return;
+        };
+        self.crop_mode = false;
+        let (x0, y0) = (a.0.min(b.0) as f64, a.1.min(b.1) as f64);
+        let (w, h) = ((a.0 - b.0).abs() as f64, (a.1 - b.1).abs() as f64);
+        if w < 0.005 || h < 0.005 {
+            return;
+        }
+        self.change("geo", |e| e.geo.push(Geo::Crop { x: x0, y: y0, w, h }), cx);
+    }
+
+    fn frac_at(&self, p: gpui::Point<Pixels>) -> (f32, f32) {
+        let r = self.img_rect.get();
+        let w = f32::from(r.size.width).max(1.0);
+        let h = f32::from(r.size.height).max(1.0);
+        (((f32::from(p.x - r.origin.x)) / w).clamp(0.0, 1.0), ((f32::from(p.y - r.origin.y)) / h).clamp(0.0, 1.0))
+    }
+
+    fn full_res(&mut self, cx: &mut Context<Self>, label: &str, then: impl FnOnce(&mut Self, RgbaImage, &mut Context<Self>) -> anyhow::Result<()> + 'static) {
+        let Some(src) = self.source.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.status = label.to_string();
+        let edits = self.edits.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let img = cx.background_spawn(async move { render_edits(&src, &edits) }).await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                v.status.clear();
+                if let Err(e) = then(v, img, cx) {
+                    v.status = trf!("Failed: {error}", error = format!("{e:#}"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run IO for a finished image on the background executor and report in the status line.
+    fn io(&mut self, img: RgbaImage, cx: &mut Context<Self>, work: impl FnOnce(RgbaImage) -> anyhow::Result<String> + Send + 'static) {
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { work(img) }).await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                v.status = match r {
+                    Ok(s) => s,
+                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_next_to_original(&mut self, cx: &mut Context<Self>) {
+        let Some(orig) = self.path.clone() else {
+            return self.save_as(cx);
+        };
+        self.full_res(cx, tr("Rendering…"), move |v, img, cx| {
+            v.io(img, cx, move |img| {
+                let png = captare_image::encode::encode_png(&img)?;
+                let stem = orig.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                let target = orig.with_file_name(captare_core::fsutil::sanitize_file_name(&format!("{stem}_edited.png")));
+                let out = captare_core::fsutil::write_unique(&target, &png)?;
+                Ok(trf!("Saved {path}", path = out.display()))
+            });
+            Ok(())
+        });
+    }
+
+    fn save_as(&mut self, cx: &mut Context<Self>) {
+        let name = format!("{}_edited.png", stem_of(self.path.as_ref(), "photo"));
+        self.full_res(cx, tr("Rendering…"), move |v, img, cx| {
+            v.io(img, cx, move |img| {
+                Ok(match save_png_dialog(&img, &name)? {
+                    Some(p) => trf!("Saved {path}", path = p.display()),
+                    None => String::new(),
+                })
+            });
+            Ok(())
+        });
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        self.full_res(cx, tr("Rendering…"), |v, img, cx| {
+            v.io(img, cx, |img| copy_png(&img).map(|_| tr("Copied to clipboard").to_string()));
+            Ok(())
+        });
+    }
+
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        self.full_res(cx, tr("Applying…"), |v, img, cx| {
+            if let Some(tx) = v.done.take() {
+                let _ = tx.send(Some(img));
+            }
+            v.close = true;
+            cx.notify();
+            Ok(())
+        });
+    }
+
+    fn cancel(&mut self, window: &mut Window) {
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(None);
+        }
+        window.remove_window();
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        let ctrl = m.control || m.platform;
+        match ev.keystroke.key.as_str() {
+            "z" if ctrl => self.do_undo(cx),
+            "enter" if self.crop_mode => self.apply_crop(cx),
+            "escape" if self.crop_mode => {
+                self.crop_mode = false;
+                self.crop_drag = None;
+                cx.notify();
+            }
+            "escape" if self.pipeline => self.cancel(window),
+            _ => {}
+        }
+    }
+
+    fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let has = self.source.is_some();
+        let dims = self.source.as_ref().map(|s| {
+            let (w, h) = geo_dims(s.width(), s.height(), &self.edits.geo);
+            format!("{w} × {h}")
+        });
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(t.border)
+            .when(!self.pipeline, |d| {
+                d.child(icon_text_button("open", "folder", tr("Open…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(cx)))).child(div().w(px(8.0)))
+            })
+            .when(has, |d| {
+                d.child(icon_button("undo", tr("Undo (Ctrl+Z)"), t).on_click(cx.listener(|v, _, _, cx| v.do_undo(cx))))
+                    .child(icon_button("rotate-left", tr("Rotate Left"), t).on_click(cx.listener(|v, _, _, cx| v.geo(Geo::RotL, cx))))
+                    .child(icon_button("rotate-right", tr("Rotate Right"), t).on_click(cx.listener(|v, _, _, cx| v.geo(Geo::RotR, cx))))
+                    .child(icon_button("flip-h", tr("Flip Horizontally"), t).on_click(cx.listener(|v, _, _, cx| v.geo(Geo::FlipH, cx))))
+                    .child(icon_button("flip-v", tr("Flip Vertically"), t).on_click(cx.listener(|v, _, _, cx| v.geo(Geo::FlipV, cx))))
+                    .child(tool_button("crop", tr("Crop (Drag on the Image)"), self.crop_mode, t).on_click(cx.listener(|v, _, _, cx| {
+                        v.crop_mode = !v.crop_mode;
+                        v.crop_drag = None;
+                        cx.notify();
+                    })))
+                    .when(self.crop_mode && self.crop_drag.is_some(), |d| {
+                        d.child(button("apply-crop", tr("Apply Crop"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.apply_crop(cx))))
+                    })
+                    .child(button("reset", tr("Reset"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.change("reset", |e| *e = Edits::default(), cx))))
+            })
+            .child(div().flex_1())
+            .children(dims.map(|d| muted(d, t)))
+    }
+
+    fn adjustments(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let a = &self.edits.adj;
+        macro_rules! s {
+            ($id:literal, $label:expr, $field:ident, $range:expr, $fmt:expr) => {
+                slider_row($id, $label, a.$field, $fmt(a.$field), $range, t, cx, |v: &mut PhotoEditor, n, cx| v.change($id, |e| e.adj.$field = n, cx))
+            };
+        }
+        let signed = |v: f32| format!("{v:+.0}");
+        let grayscale = a.grayscale;
+        side_panel(t, 300.0)
+            .child(
+                card(Some(tr("Light")), t)
+                    .child(s!("exposure", tr("Exposure"), exposure, (-3.0, 3.0, 0.05), |v: f32| format!("{v:+.2} EV")))
+                    .child(s!("brightness", tr("Brightness"), brightness, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("contrast", tr("Contrast"), contrast, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("gamma", tr("Gamma"), gamma, (0.2, 3.0, 0.05), |v: f32| format!("{v:.2}"))),
+            )
+            .child(
+                card(Some(tr("Color")), t)
+                    .child(s!("saturation", tr("Saturation"), saturation, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("vibrance", tr("Vibrance"), vibrance, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("temperature", tr("Temperature"), temperature, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("tint", tr("Tint"), tint, (-100.0, 100.0, 1.0), signed))
+                    .child(s!("hue", tr("Hue"), hue, (-180.0, 180.0, 1.0), |v: f32| format!("{v:+.0}°")))
+                    .child(row(
+                        tr("Grayscale"),
+                        None,
+                        switch("grayscale", grayscale, t).on_click(cx.listener(move |v, _, _, cx| v.change("grayscale", |e| e.adj.grayscale = !grayscale, cx))),
+                        t,
+                    )),
+            )
+            .child(card(Some(tr("Detail")), t).child(s!("sharpen", tr("Sharpen"), sharpen, (0.0, 3.0, 1.0), |v: f32| format!("{v:.0}×"))).child(s!(
+                "vignette",
+                tr("Vignette"),
+                vignette,
+                (0.0, 100.0, 1.0),
+                |v: f32| format!("{v:.0}%")
+            )))
+    }
+
+    fn preview_area(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let img = self.preview.clone();
+        let rect_cell = self.img_rect.clone();
+        let checker = checker_colors(t);
+        let crop = if self.crop_mode { self.crop_drag } else { None };
+        let crop_mode = self.crop_mode;
+        let accent = t.accent;
+        let has_source = self.source.is_some();
+        div()
+            .id("photo-preview")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .p_3()
+            .relative()
+            .when(crop_mode, |d| d.cursor(CursorStyle::Crosshair))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, ev: &MouseDownEvent, _, cx| {
+                    if v.crop_mode {
+                        let p = v.frac_at(ev.position);
+                        v.crop_drag = Some((p, p));
+                        v.dragging = true;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
+                if v.dragging && ev.pressed_button == Some(MouseButton::Left) {
+                    let p = v.frac_at(ev.position);
+                    if let Some((a, _)) = v.crop_drag {
+                        v.crop_drag = Some((a, p));
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _: &MouseUpEvent, _, cx| {
+                    v.dragging = false;
+                    cx.notify();
+                }),
+            )
+            .child(match img {
+                Some(img) => canvas(
+                    |_, _, _| {},
+                    move |b, _, w, _| {
+                        let (iw, ih) = render_size(&img);
+                        let r = fit(b, iw, ih, false);
+                        rect_cell.set(r);
+                        paint_checker(w, r, 10.0, checker);
+                        let _ = w.paint_image(r, r, Default::default(), 0.0, img.clone(), 0, false);
+                        if let Some((a, c)) = crop {
+                            let (rw, rh) = (f32::from(r.size.width), f32::from(r.size.height));
+                            let sel = Bounds::from_corners(
+                                point(r.origin.x + px(a.0.min(c.0) * rw), r.origin.y + px(a.1.min(c.1) * rh)),
+                                point(r.origin.x + px(a.0.max(c.0) * rw), r.origin.y + px(a.1.max(c.1) * rh)),
+                            );
+                            let dim = with_alpha(gpui::rgb(0x000000), 0.5);
+                            let (l, tp, rt, bt) = (sel.origin.x, sel.origin.y, sel.origin.x + sel.size.width, sel.origin.y + sel.size.height);
+                            let (rl, rtp, rr, rb) = (r.origin.x, r.origin.y, r.origin.x + r.size.width, r.origin.y + r.size.height);
+                            w.paint_quad(fill(Bounds::from_corners(point(rl, rtp), point(rr, tp)), dim));
+                            w.paint_quad(fill(Bounds::from_corners(point(rl, bt), point(rr, rb)), dim));
+                            w.paint_quad(fill(Bounds::from_corners(point(rl, tp), point(l, bt)), dim));
+                            w.paint_quad(fill(Bounds::from_corners(point(rt, tp), point(rr, bt)), dim));
+                            w.paint_quad(outline(sel, accent, gpui::BorderStyle::Solid));
+                        } else if crop_mode {
+                            w.paint_quad(outline(r, accent, gpui::BorderStyle::Dashed));
+                        }
+                    },
+                )
+                .size_full()
+                .into_any_element(),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(t.text_muted)
+                    .child(if has_source { tr("Rendering…") } else { tr("Open an Image to Start Editing") })
+                    .into_any_element(),
+            })
+            .when(crop_mode, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(16.0))
+                        .left(px(16.0))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(with_alpha(t.bg, 0.9))
+                        .text_xs()
+                        .child(tr("Drag to choose the area · Enter applies · Esc cancels")),
+                )
+            })
+    }
+
+    fn actions(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let has = self.source.is_some();
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(t.border)
+            .when(has, |d| {
+                d.child(icon_text_button("copy", "copy", tr("Copy"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.copy(cx))))
+                    .child(icon_text_button("save-as", "save", tr("Save As…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.save_as(cx))))
+            })
+            .when(has && !self.pipeline && self.path.is_some(), |d| {
+                d.child(
+                    icon_text_button("save", "save", tr("Save Copy"), ButtonKind::Primary, t)
+                        .tooltip(tooltip_text(tr("Saves <name>_edited.png next to the original")))
+                        .on_click(cx.listener(|v, _, _, cx| v.save_next_to_original(cx))),
+                )
+            })
+            .when(self.pipeline, |d| {
+                d.child(button("cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, _| v.cancel(w))))
+                    .child(icon_text_button("done", "check", tr("Done"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.finish(cx))))
+            })
+    }
+}
+
+impl Render for PhotoEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl PhotoEditor {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        self.stale.drain(window);
+        if self.close {
+            window.remove_window();
+        }
+        let t = Theme::get(cx).clone();
+        let has = self.source.is_some();
+        window_root(&t)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| v.on_key(ev, w, cx)))
+            .child(self.toolbar(&t, cx))
+            .child(div().flex_1().min_h_0().flex().child(self.preview_area(&t, cx)).when(has, |d| d.child(self.adjustments(&t, cx))))
+            .child(self.actions(&t, cx))
+            .children(status_bar(&self.status, self.busy, &t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geometry_and_dims() {
+        let mut img = RgbaImage::from_pixel(40, 20, image::Rgba([10, 20, 30, 255]));
+        img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        let e = Edits { geo: vec![Geo::RotR], adj: Adjust::default() };
+        let out = render_edits(&img, &e);
+        assert_eq!(out.dimensions(), (20, 40));
+        // Rotating clockwise moves the top-left pixel to the top-right.
+        assert_eq!(out.get_pixel(19, 0).0, [255, 0, 0, 255]);
+        let e = Edits { geo: vec![Geo::Crop { x: 0.25, y: 0.5, w: 0.5, h: 0.5 }, Geo::RotL], adj: Adjust::default() };
+        assert_eq!(render_edits(&img, &e).dimensions(), (10, 20));
+        assert_eq!(geo_dims(40, 20, &e.geo), (10, 20));
+        // The same crop fractions give proportional results at preview size.
+        assert_eq!(geo_dims(400, 200, &e.geo), (100, 200));
+    }
+
+    #[test]
+    fn neutral_adjustments_are_identity() {
+        assert!(effects(&Adjust::default()).is_empty());
+        let a = Adjust { exposure: 0.5, grayscale: true, sharpen: 2.0, ..Default::default() };
+        assert_eq!(effects(&a).len(), 4);
+        let img = RgbaImage::from_pixel(4, 4, image::Rgba([200, 100, 50, 255]));
+        let gray = render_edits(&img, &Edits { geo: vec![], adj: Adjust { grayscale: true, ..Default::default() } });
+        let p = gray.get_pixel(1, 1).0;
+        assert!(p[0] == p[1] && p[1] == p[2]);
+    }
+}

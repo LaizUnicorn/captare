@@ -1,0 +1,131 @@
+//! Captare – screenshot, screen recording, annotation and sharing.
+//!
+//! `captare` with no arguments starts the background service (tray icon, hotkeys).
+//! `captare <action>` triggers an action in the running instance (starting it if
+//! needed), so desktop-environment shortcuts can be bound to e.g. `captare region`.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[macro_use]
+mod i18n;
+mod app;
+mod cli;
+mod command;
+mod debug_hooks;
+mod headless;
+mod icon;
+mod icon_theme;
+mod images;
+mod import;
+mod ipc;
+mod pipeline;
+mod state;
+mod theme;
+mod tray;
+mod ui;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == cli::clipboard::HELPER) {
+        harden_process();
+        return match cli::clipboard::helper_main(&args[2..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(cli::code::FAILURE),
+        };
+    }
+    let cli = cli::parse_from(args);
+    let plan = cli::plan(&cli);
+    let scripted = matches!(plan, Ok(cli::Plan::Script));
+    // The app logs Captare's own messages at info; scripted commands keep stderr for
+    // results and errors (RUST_LOG still overrides).
+    let filter = if !scripted {
+        // Everything else (gpui, wgpu, D-Bus internals) only when it matters.
+        "warn,captare=info,captare_capture=info,captare_upload=info,captare_tools=info,captare_image=info,zbus=error,tracing=error"
+    } else if cli.quiet {
+        "error"
+    } else {
+        "error,captare=warn,captare_capture=warn,captare_upload=warn"
+    };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).format_timestamp_millis().init();
+    harden_process();
+
+    let result = match plan {
+        Ok(cli::Plan::Script) => cli::run(&cli),
+        Ok(cli::Plan::App { command, background, replace }) => run_app(command, background, replace),
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(()) => ExitCode::from(cli::code::OK),
+        Err(e) => {
+            let code = cli::exit_code(&e);
+            if code == cli::code::CANCELLED {
+                if !cli.quiet {
+                    eprintln!("captare: cancelled");
+                }
+            } else if code != cli::code::NOT_RUNNING {
+                eprintln!("captare: error: {e:#}");
+            }
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// The original behaviour: hand the command to the running instance, or become the
+/// instance (tray, hotkeys, IPC) and run it.
+fn run_app(command: Option<command::Command>, background: bool, replace: bool) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    if let Some(cmd) = &command {
+        // Deliver to a running instance when there is one.
+        match ipc::send_to_running(cmd)? {
+            true => return Ok(()),
+            // Commands that only make sense for a running instance: don't start one just
+            // to run them (e.g. `captare stop-recording` when Captare isn't running).
+            false if cli::legacy::only_for_running(cmd) => {
+                anyhow::bail!("Captare is not running");
+            }
+            false => {}
+        }
+        if let command::Command::UploadPaths { .. } = cmd
+            && std::io::stderr().is_terminal()
+        {
+            eprintln!("captare: uploading in the app; add --print to upload here and print the links");
+        }
+    } else if !replace {
+        if background {
+            // `-b` (autostart) never opens the window, also not the running instance's.
+            match ipc::send_to_running(&command::Command::Status) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                // An instance is there (an older version, or one not answering).
+                Err(e) => {
+                    log::warn!("{e:#}");
+                    return Ok(());
+                }
+            }
+        } else if ipc::send_to_running(&command::Command::ShowMain { page: None })? {
+            return Ok(());
+        }
+    }
+    // A quitting instance may still hold the lock for a moment.
+    if !replace && ipc::running_pid().is_some() && !ipc::wait_until_gone(ipc::EXIT_TIMEOUT) {
+        anyhow::bail!("another Captare instance is running but not answering (start with --replace to take over)");
+    }
+    app::run(command, background, replace);
+    Ok(())
+}
+
+/// Process-level hardening: no core dumps, since memory holds screenshots and tokens.
+/// (`PR_SET_DUMPABLE=0` is deliberately not used: it makes `/proc/<pid>` root-owned,
+/// which breaks xdg-desktop-portal's app identification.)
+fn harden_process() {
+    #[cfg(unix)]
+    {
+        let lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: setrlimit with a valid, fully-initialized struct.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &lim) } != 0 {
+            log::warn!("could not disable core dumps: {}", std::io::Error::last_os_error());
+        }
+    }
+}

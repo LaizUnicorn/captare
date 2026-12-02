@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="cosmic_toplevel_info_unstable_v1">
+  <copyright>
+    Interface description of COSMIC's toplevel-info protocol, version 3
+    (https://github.com/pop-os/cosmic-protocols,
+    unstable/cosmic-toplevel-info-unstable-v1.xml; Copyright © System76, distributed
+    under the GNU General Public License version 3, compatible with Captare's
+    GPL-3.0-or-later).
+
+    This file was written for Captare from the protocol's interface and message names,
+    order, argument types and versions, because the original XML was not available
+    when it was added. The opcodes and argument order were checked against cosmic-comp
+    1.12's own protocol log (WAYLAND_DEBUG=server: get_cosmic_toplevel, state,
+    output_enter, geometry, ext_workspace_enter and info.done decoded identically on
+    both sides). Descriptions are Captare's own. Only the client side is generated.
+    To update, replace this file with the upstream XML (same interfaces).
+  </copyright>
+
+  <interface name="zcosmic_toplevel_info_v1" version="3">
+    <description summary="COSMIC extensions to ext-foreign-toplevel-list">
+      From version 2 on, toplevels are listed by ext_foreign_toplevel_list_v1 (title,
+      app id, identifier, closed); get_cosmic_toplevel adds the COSMIC state (activated,
+      minimized, …), the outputs and the geometry per output.
+    </description>
+
+    <event name="toplevel" deprecated-since="2">
+      <description summary="a toplevel was mapped (version 1 only)"/>
+      <arg name="toplevel" type="new_id" interface="zcosmic_toplevel_handle_v1"/>
+    </event>
+
+    <request name="stop">
+      <description summary="stop sending events; the server answers with finished"/>
+    </request>
+
+    <event name="finished">
+      <description summary="no more events will be sent"/>
+    </event>
+
+    <request name="get_cosmic_toplevel" since="2">
+      <description summary="COSMIC state of an ext-foreign-toplevel-list handle"/>
+      <arg name="cosmic_toplevel" type="new_id" interface="zcosmic_toplevel_handle_v1"/>
+      <arg name="foreign_toplevel" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+    </request>
+
+    <event name="done" since="2">
+      <description summary="a batch of toplevel changes is complete"/>
+    </event>
+  </interface>
+
+  <interface name="zcosmic_toplevel_handle_v1" version="3">
+    <description summary="COSMIC state of one toplevel"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the handle"/>
+    </request>
+
+    <event name="closed" deprecated-since="2">
+      <description summary="the toplevel was unmapped (version 1 only)"/>
+    </event>
+
+    <event name="done">
+      <description summary="all properties of this batch were sent"/>
+    </event>
+
+    <event name="title" deprecated-since="2">
+      <description summary="title (version 1 only)"/>
+      <arg name="title" type="string"/>
+    </event>
+
+    <event name="app_id" deprecated-since="2">
+      <description summary="app id (version 1 only)"/>
+      <arg name="app_id" type="string"/>
+    </event>
+
+    <event name="output_enter">
+      <description summary="the toplevel became visible on an output"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </event>
+
+    <event name="output_leave">
+      <description summary="the toplevel stopped being visible on an output"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </event>
+
+    <event name="workspace_enter" deprecated-since="3">
+      <description summary="the toplevel entered a workspace (zcosmic-workspace)"/>
+      <arg name="workspace" type="object" interface="zcosmic_workspace_handle_v1"/>
+    </event>
+
+    <event name="workspace_leave" deprecated-since="3">
+      <description summary="the toplevel left a workspace (zcosmic-workspace)"/>
+      <arg name="workspace" type="object" interface="zcosmic_workspace_handle_v1"/>
+    </event>
+
+    <event name="state">
+      <description summary="the toplevel's states: an array of 32-bit state values"/>
+      <arg name="state" type="array"/>
+    </event>
+
+    <enum name="state">
+      <entry name="maximized" value="0"/>
+      <entry name="minimized" value="1"/>
+      <entry name="activated" value="2"/>
+      <entry name="fullscreen" value="3"/>
+      <entry name="sticky" value="4" since="2"/>
+    </enum>
+
+    <event name="geometry" since="2">
+      <description summary="the toplevel's rectangle on one output">
+        Position relative to the output's logical position, size in logical pixels.
+        Sent once for every output the toplevel is on (that the client has bound).
+      </description>
+      <arg name="output" type="object" interface="wl_output"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="ext_workspace_enter" since="3">
+      <description summary="the toplevel entered a workspace (ext-workspace)"/>
+      <arg name="workspace" type="object" interface="ext_workspace_handle_v1"/>
+    </event>
+
+    <event name="ext_workspace_leave" since="3">
+      <description summary="the toplevel left a workspace (ext-workspace)"/>
+      <arg name="workspace" type="object" interface="ext_workspace_handle_v1"/>
+    </event>
+  </interface>
+
+  <!-- Stand-in for cosmic-workspace-unstable-v1's handle, referenced above by the
+       deprecated workspace events. Captare never binds the COSMIC workspace manager, so
+       the compositor never sends them (no such objects exist on our connection). -->
+  <interface name="zcosmic_workspace_handle_v1" version="1">
+    <description summary="placeholder for the COSMIC workspace handle (never created)"/>
+  </interface>
+</protocol>

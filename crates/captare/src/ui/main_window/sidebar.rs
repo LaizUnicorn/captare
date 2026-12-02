@@ -1,0 +1,158 @@
+//! The navigation sidebar (ShareX's main window menu strip).
+
+use super::*;
+
+impl MainWindow {
+    pub(super) fn sidebar(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Client-side decorations: the logo row moves the window, and window buttons the
+        // desktop puts on the left go before the logo.
+        let left_controls = crate::ui::csd::controls(crate::ui::csd::Side::Left, window, cx);
+        let show_logo = AppState::config(cx).general.sidebar_logo;
+        let open = match &self.menu.open {
+            Some(MenuKey::Flyout(f)) => Some(*f),
+            _ => None,
+        };
+        let mut nav = div().id("nav").flex_1().min_h_0().flex().flex_col().gap_0p5().px_2().pb_2().overflow_y_scroll().track_scroll(&self.nav_scroll);
+        let mut light = false;
+        let mut seen: Vec<Page> = Vec::new();
+        for (i, (n, ic, label)) in nav_items().into_iter().enumerate() {
+            if matches!(n, Nav::Sep) {
+                light = true;
+                nav = nav.child(div().h(px(9.0)).flex_none().flex().items_center().px_3().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))));
+                continue;
+            }
+            let sel = match &n {
+                Nav::Page(p) => {
+                    let first = !seen.contains(p);
+                    seen.push(*p);
+                    first && open.is_none() && self.page == *p
+                }
+                Nav::Flyout(f) => open == Some(*f),
+                _ => false,
+            };
+            let hover = t.surface_hover;
+            let mut row = div()
+                .id(ElementId::Name(format!("nav-{i}").into()))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .px_3()
+                // Long (translated) names wrap to a second line instead of being cut.
+                .min_h(px(if light { 28.0 } else { 34.0 }))
+                .py(px(3.0))
+                .rounded(px(t.radius))
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if light && !sel { t.text_muted } else { t.text })
+                .when(sel, |d| d.bg(t.selection_bg()))
+                .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+                .child(icon(ic, if sel { t.accent } else { t.text_muted }, if light { 16.0 } else { 18.0 }))
+                .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().line_height(gpui::relative(1.15)).child(label))
+                // Full name on hover for long (translated) page names; flyout rows open a
+                // menu on hover instead.
+                .when(!matches!(n, Nav::Flyout(_)) && label.chars().count() > 20, |d| d.tooltip(crate::ui::widgets::text_tooltip(label.to_string())));
+            match n {
+                Nav::Flyout(f) => {
+                    row = row
+                        .child(icon("chevron-right", if sel { t.text } else { t.text_muted }, 14.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |mw, _, window, cx| {
+                                cx.stop_propagation();
+                                if mw.menu.open == Some(MenuKey::Flyout(f)) {
+                                    mw.menu.close();
+                                    cx.notify();
+                                } else {
+                                    mw.open_flyout(f, window, cx);
+                                }
+                            }),
+                        )
+                        // Like a menu bar: while one flyout is open, hovering another switches to it.
+                        .on_hover(cx.listener(move |mw, hovered: &bool, window, cx| {
+                            if *hovered && matches!(mw.menu.open, Some(MenuKey::Flyout(g)) if g != f) {
+                                mw.open_flyout(f, window, cx);
+                            }
+                        }));
+                }
+                Nav::Page(p) => row = row.on_click(cx.listener(move |mw, _, _, cx| mw.go(p, cx))),
+                Nav::Run(a) => row = row.on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::run(a.clone()))),
+                Nav::Call(f) => row = row.on_click(move |_, _, cx| f(cx)),
+                Nav::Sep => {}
+            }
+            nav = nav.child(row);
+        }
+        let progress = crate::ui::progress::current();
+        let recording = crate::ui::recording::is_recording(cx);
+        div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(SIDEBAR_W))
+            .h_full()
+            .bg(t.bg_alt)
+            .rounded_tl(crate::ui::csd::top_radii(window).0)
+            .border_r_1()
+            .border_color(t.border)
+            // Clicking anywhere in the sidebar (outside a flyout entry) closes the flyout.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|mw, _, _, cx| {
+                    if mw.menu.is_open() {
+                        mw.menu.close();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(if show_logo {
+                crate::ui::csd::drag_area("sidebar-logo", window)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .when(left_controls.is_none(), |d| d.px_4())
+                    .when(left_controls.is_some(), |d| d.pr_4())
+                    .h(px(56.0))
+                    .children(left_controls)
+                    .child(icon_image())
+                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Captare"))
+            } else {
+                // Logo off: window buttons on the left (client-side decorations) keep
+                // their row; otherwise only a little space above the first entry.
+                let has_controls = left_controls.is_some();
+                crate::ui::csd::drag_area("sidebar-logo", window).flex().flex_none().items_center().when(has_controls, |d| d.h(px(40.0))).when(!has_controls, |d| d.h(px(8.0))).children(left_controls)
+            })
+            .child(nav)
+            .when(recording, |d| {
+                d.child(
+                    div()
+                        .m_2()
+                        .p_2()
+                        .rounded(px(t.radius))
+                        .bg(with_alpha(t.danger, 0.15))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .child(icon("record", t.danger, 16.0))
+                        .child(tr("Recording"))
+                        .child(div().flex_1())
+                        .child(button("stop-rec", tr("Stop"), ButtonKind::Danger, t).on_click(|_, _, cx| crate::ui::recording::stop(false, cx))),
+                )
+            })
+            .children(progress.map(|(host, frac)| {
+                div()
+                    .m_2()
+                    .p_2()
+                    .rounded(px(t.radius))
+                    .bg(t.surface)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .child(trf!("Uploading to {host}…", host))
+                    .child(div().h(px(4.0)).w_full().rounded_full().bg(t.border).child(div().h_full().rounded_full().bg(t.accent).w(gpui::relative(frac.unwrap_or(0.3)))))
+            }))
+    }
+}

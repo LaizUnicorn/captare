@@ -1,0 +1,543 @@
+//! `captare upload`, `captare shorten`, `captare destinations list` – without the app.
+
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use anyhow::{Context, anyhow, bail};
+use captare_core::config::{ImportMetadata, Secrets};
+use captare_core::history::History;
+use captare_core::{Config, TaskSettings, fsutil};
+use captare_upload::{DataKind, Registry, UploadResult};
+use serde::Serialize;
+
+use super::run::{load_config, table, task_for, tell_running};
+use super::{Cli, DestinationsCmd, Out, ShortenArgs, UploadArgs, is_dash, read_stdin, usage};
+use crate::command::Command;
+use crate::headless::{self, Uploads};
+use crate::import::{self, Prepared};
+
+/// Largest standard-input upload.
+const MAX_STDIN: u64 = 1024 * 1024 * 1024;
+/// Largest text upload (`--text`).
+const MAX_TEXT: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct Uploaded {
+    /// What was uploaded: the file, or `-` for standard input.
+    pub input: String,
+    pub destination: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deletion_url: Option<String>,
+    pub host: String,
+    /// Private metadata was removed before uploading.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub metadata_removed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Uploaded {
+    pub fn best(&self) -> Option<&str> {
+        self.short_url.as_deref().or(self.url.as_deref())
+    }
+}
+
+/// What to do with image metadata on the command line: the flags win; "Ask" cannot ask
+/// here, so it removes metadata (the safe choice; `--keep-metadata` keeps it).
+pub fn strip_metadata(mode: ImportMetadata, strip_flag: bool, keep_flag: bool) -> bool {
+    if keep_flag {
+        false
+    } else if strip_flag {
+        true
+    } else {
+        mode != ImportMetadata::Keep
+    }
+}
+
+/// One input to upload.
+enum Input {
+    File(PathBuf),
+    /// Standard input, saved to a private temporary file under this name.
+    Stdin(PathBuf),
+}
+
+/// Everything an upload run needs, loaded once.
+pub struct Env {
+    pub config: Config,
+    pub task: TaskSettings,
+    pub secrets: Secrets,
+    pub registry: Registry,
+    pub history: std::sync::Mutex<History>,
+}
+
+impl Env {
+    pub fn load(workflow: Option<&str>) -> anyhow::Result<Env> {
+        let config = load_config()?;
+        let task = task_for(&config, workflow)?;
+        Ok(Env {
+            task,
+            secrets: Secrets::load(),
+            registry: Registry::load_default(),
+            history: std::sync::Mutex::new(History::open_default().context("opening the history")?),
+            config,
+        })
+    }
+}
+
+/// Options of one upload run (independent of clap, for tests).
+#[derive(Debug, Default, Clone)]
+pub struct UploadOptions {
+    pub destination: Option<String>,
+    pub text: bool,
+    pub shorten: bool,
+}
+
+/// Upload files (already prepared for metadata) and record them in history. Errors of
+/// single files are reported in their result; the others still go.
+pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &UploadOptions, progress: &(dyn Fn(u64, u64) + Sync), out: Out) -> Vec<Uploaded> {
+    let cancel = AtomicBool::new(false);
+    let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress, cancel: &cancel };
+    let mut results = Vec::new();
+    for (input, f, removed) in files {
+        let mut res = Uploaded { input: input.clone(), metadata_removed: *removed, ..Uploaded::default() };
+        let r = (|| -> anyhow::Result<()> {
+            let (kind, mut entry, data) = if opts.text {
+                let text = read_text(&f.path)?;
+                let (entry, data) = headless::text_upload(text);
+                (DataKind::Text, entry, data)
+            } else {
+                let plan = headless::plan_file(&f.path, &f.original)?;
+                (plan.kind, plan.entry, plan.data)
+            };
+            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
+            res.destination = dest.clone();
+            out.info(format!("Uploading {input} to {dest}…"));
+            let mut r = ups.upload(&dest, &data)?;
+            persist_secrets(&r)?;
+            if opts.shorten
+                && r.short_url.is_none()
+                && let Some(u) = r.url.clone()
+            {
+                match ups.shorten(&env.task.url_shortener, &u) {
+                    Ok(s) => r.short_url = Some(s),
+                    Err(e) => out.info(format!("captare: shortening failed (the full link is used): {e:#}")),
+                }
+            }
+            headless::fill_urls(&mut entry, &r);
+            res.history_id = headless::record_history(&env.history, &env.config.history, &entry, None);
+            set_result(&mut res, r);
+            Ok(())
+        })();
+        f.cleanup();
+        if let Err(e) = r {
+            res.error = Some(format!("{e:#}"));
+        }
+        results.push(res);
+    }
+    results
+}
+
+fn set_result(res: &mut Uploaded, r: UploadResult) {
+    res.url = r.url;
+    res.short_url = r.short_url;
+    res.thumbnail_url = r.thumbnail_url;
+    res.deletion_url = r.deletion_url;
+    res.host = r.host;
+}
+
+fn persist_secrets(r: &UploadResult) -> anyhow::Result<()> {
+    if !r.updated_secrets.is_empty() {
+        headless::store_updated_secrets(&r.updated_secrets)?;
+        tell_running(Command::ReloadSecrets);
+    }
+    Ok(())
+}
+
+fn read_text(p: &Path) -> anyhow::Result<String> {
+    use std::io::Read;
+    let f = std::fs::File::open(p).with_context(|| format!("opening {}", p.display()))?;
+    let mut buf = Vec::new();
+    f.take(MAX_TEXT + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_TEXT {
+        bail!("text larger than {} MiB", MAX_TEXT >> 20);
+    }
+    let text = String::from_utf8(buf).map_err(|_| anyhow!("{} is not UTF-8 text", p.display()))?;
+    if text.trim().is_empty() {
+        bail!("nothing to upload (empty text)");
+    }
+    Ok(text)
+}
+
+/// A private directory for standard input saved before uploading; removed afterwards.
+struct StdinDir(PathBuf);
+
+impl Drop for StdinDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// File name for data from standard input: `--name`, else `stdin.<ext>` (sniffed).
+fn stdin_name(name: Option<&str>, data: &[u8], text: bool) -> String {
+    if let Some(n) = name {
+        let n = fsutil::sanitize_file_name(n);
+        if !n.is_empty() {
+            return n;
+        }
+    }
+    let ext = if text {
+        "txt"
+    } else {
+        match image::guess_format(data) {
+            Ok(f) => f.extensions_str().first().copied().unwrap_or("bin"),
+            Err(_) if std::str::from_utf8(data).is_ok() => "txt",
+            Err(_) => "bin",
+        }
+    };
+    format!("stdin.{ext}")
+}
+
+pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
+    let mut inputs = Vec::new();
+    let mut stdin_dir = None;
+    let files: Vec<PathBuf> = if a.files.is_empty() { vec![PathBuf::from("-")] } else { a.files.clone() };
+    if files.iter().filter(|f| is_dash(f)).count() > 1 {
+        return Err(usage("standard input (`-`) can only be read once"));
+    }
+    if a.name.is_some() && !files.iter().any(|f| is_dash(f)) {
+        return Err(usage("--name names data from standard input (`-`)"));
+    }
+    let env = Env::load(cli.workflow.as_deref())?;
+    for f in &files {
+        if is_dash(f) {
+            let data = read_stdin(if a.text { MAX_TEXT } else { MAX_STDIN })?;
+            if data.is_empty() {
+                bail!("nothing to upload (standard input is empty)");
+            }
+            let dir = captare_core::paths::runtime_dir().join("cli");
+            fsutil::ensure_private_dir(&dir)?;
+            let dir = dir.join(format!("{:016x}", rand::random::<u64>()));
+            fsutil::ensure_private_dir(&dir)?;
+            let p = dir.join(stdin_name(a.name.as_deref(), &data, a.text));
+            let mut file = fsutil::create_private_file(&p)?;
+            std::io::Write::write_all(&mut file, &data)?;
+            stdin_dir = Some(StdinDir(dir));
+            inputs.push(Input::Stdin(p));
+        } else {
+            let p = std::path::absolute(f)?;
+            if !std::fs::metadata(&p).is_ok_and(|m| m.is_file()) {
+                bail!("{} is not a file", f.display());
+            }
+            inputs.push(Input::File(p));
+        }
+    }
+
+    let strip = !a.text && strip_metadata(env.config.general.import_metadata, a.strip_metadata, a.keep_metadata);
+    let names: Vec<String> = inputs
+        .iter()
+        .map(|i| match i {
+            Input::File(p) => p.display().to_string(),
+            Input::Stdin(_) => "-".into(),
+        })
+        .collect();
+    let scanned: Vec<(PathBuf, Option<captare_image::metadata::Report>)> = inputs
+        .into_iter()
+        .map(|i| {
+            let p = match i {
+                Input::File(p) | Input::Stdin(p) => p,
+            };
+            let r = if a.text { None } else { import::scan(&p) };
+            (p, r)
+        })
+        .collect();
+    for ((_, r), n) in scanned.iter().zip(&names) {
+        if let Some(r) = r {
+            if strip {
+                out.info(format!("Removing {} from {n} before uploading (the original is not changed; --keep-metadata keeps it)", r.summary()));
+            } else {
+                out.info(format!("Note: {n} contains {} and is uploaded with it", r.summary()));
+            }
+        }
+    }
+    let (prepared, failed) = import::resolve(scanned, strip);
+    // `resolve` keeps the order of the files it could prepare; match them to names.
+    let mut named = Vec::new();
+    for f in prepared {
+        let input = names.iter().find(|n| *n == &f.original.display().to_string()).cloned().unwrap_or_else(|| "-".into());
+        let removed = f.path != f.original;
+        named.push((input, f, removed));
+    }
+
+    let tty = std::io::stderr().is_terminal() && !out.quiet;
+    let last = AtomicU64::new(u64::MAX);
+    let progress = |done: u64, total: u64| {
+        if tty && total > 0 {
+            let pct = done.saturating_mul(100) / total;
+            if last.swap(pct, Ordering::Relaxed) != pct {
+                eprint!("\r{pct:>3}%");
+                if pct >= 100 {
+                    eprint!("\r    \r");
+                }
+            }
+        }
+    };
+    let opts = UploadOptions { destination: a.destination.clone(), text: a.text, shorten: a.shorten };
+    let mut results = upload_files(&env, &named, &opts, &progress, out);
+    drop(stdin_dir);
+    for f in failed {
+        results.push(Uploaded { input: f.clone(), error: Some(format!("could not remove metadata, not uploaded: {f}")), ..Uploaded::default() });
+    }
+
+    if a.clipboard {
+        let links: Vec<&str> = results.iter().filter_map(Uploaded::best).collect();
+        if !links.is_empty() {
+            super::clipboard::copy(captare_capture::clipboard::Payload::Text(links.join("\n")))?;
+        }
+    }
+    if out.json {
+        out.json(&results);
+    } else {
+        for r in &results {
+            if let Some(u) = r.best() {
+                out.line(u);
+            }
+        }
+    }
+    let errors: Vec<String> = results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.input))).collect();
+    if errors.is_empty() { Ok(()) } else { Err(anyhow!(errors.join("\n"))) }
+}
+
+pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
+    for u in &a.urls {
+        if !crate::pipeline::url_like(u) {
+            return Err(usage(format!("`{u}` is not an http(s) link")));
+        }
+    }
+    let env = Env::load(cli.workflow.as_deref())?;
+    let dest = a.destination.clone().unwrap_or_else(|| env.task.url_shortener.clone());
+    let cancel = AtomicBool::new(false);
+    let noop = |_: u64, _: u64| {};
+    let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress: &noop, cancel: &cancel };
+    let mut results = Vec::new();
+    for u in &a.urls {
+        results.push(ups.shorten(&dest, u).with_context(|| format!("shortening {u} with {dest}"))?);
+    }
+    if a.clipboard {
+        super::clipboard::copy(captare_capture::clipboard::Payload::Text(results.join("\n")))?;
+    }
+    if out.json {
+        let v: Vec<serde_json::Value> = a.urls.iter().zip(&results).map(|(u, s)| serde_json::json!({ "url": u, "short_url": s, "destination": dest })).collect();
+        out.json(&v);
+    } else {
+        for s in &results {
+            out.line(s);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+struct DestinationOut {
+    id: String,
+    name: String,
+    kinds: Vec<&'static str>,
+    configured: bool,
+    /// The kinds of data this is the default destination for.
+    default_for: Vec<&'static str>,
+}
+
+fn kind_name(k: DataKind) -> &'static str {
+    match k {
+        DataKind::Image => "image",
+        DataKind::Text => "text",
+        DataKind::File => "file",
+        DataKind::Url => "url",
+    }
+}
+
+pub fn destinations(cli: &Cli, cmd: &DestinationsCmd, out: Out) -> anyhow::Result<()> {
+    let DestinationsCmd::List { kind, configured } = cmd;
+    let config = load_config()?;
+    let task = task_for(&config, cli.workflow.as_deref())?;
+    let secrets = Secrets::load();
+    let registry = Registry::load_default();
+    let list: Vec<DestinationOut> = registry
+        .all()
+        .iter()
+        .filter(|u| kind.is_none_or(|k| u.kinds().contains(&k.data_kind())))
+        .map(|u| {
+            let id = u.id();
+            let default_for =
+                [DataKind::Image, DataKind::Text, DataKind::File, DataKind::Url].into_iter().filter(|k| headless::destination(&task, *k) == id).map(kind_name).collect();
+            DestinationOut {
+                configured: u.is_configured(&config.uploader_options(&id), &secrets),
+                name: u.name(),
+                kinds: u.kinds().into_iter().map(kind_name).collect(),
+                default_for,
+                id,
+            }
+        })
+        .filter(|d| !configured || d.configured)
+        .collect();
+    if out.json {
+        out.json(&list);
+    } else {
+        let rows: Vec<[String; 5]> =
+            list.iter().map(|d| [d.id.clone(), d.name.clone(), d.kinds.join(","), if d.configured { "yes".into() } else { "no".into() }, d.default_for.join(",")]).collect();
+        table(&["ID", "NAME", "KINDS", "SET UP", "DEFAULT FOR"], &rows, out);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_choice_is_safe_by_default() {
+        use ImportMetadata as M;
+        assert!(strip_metadata(M::Ask, false, false), "Ask cannot ask on the command line: strip");
+        assert!(strip_metadata(M::Strip, false, false));
+        assert!(!strip_metadata(M::Keep, false, false));
+        assert!(!strip_metadata(M::Ask, false, true));
+        assert!(!strip_metadata(M::Strip, false, true));
+        assert!(strip_metadata(M::Keep, true, false));
+    }
+
+    #[test]
+    fn stdin_names() {
+        assert_eq!(stdin_name(None, b"\x89PNG\r\n\x1a\n....", false), "stdin.png");
+        assert_eq!(stdin_name(None, b"hello", false), "stdin.txt");
+        assert_eq!(stdin_name(None, &[0xff, 0x00, 0xfe], false), "stdin.bin");
+        assert_eq!(stdin_name(None, &[0xff, 0x00], true), "stdin.txt");
+        assert_eq!(stdin_name(Some("../../x.png"), b"", false), fsutil::sanitize_file_name("../../x.png"));
+        assert!(!stdin_name(Some("../../x.png"), b"", false).contains('/'));
+    }
+
+    /// End to end without the app: a JPEG with GPS data is cleaned, uploaded to a
+    /// custom uploader (captare-upload's local mock server), shortened, and recorded in
+    /// history; a text upload goes to the text destination; a failing upload is reported
+    /// without stopping the batch.
+    #[test]
+    fn headless_upload_against_mock_server() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, rx) = serve(5, |r| {
+            if r.path.starts_with("/short") {
+                Reply::ok("https://s.example/q\n")
+            } else if r.path.starts_with("/fail") {
+                Reply { status: 500, headers: vec![], body: r#"{"error":"server on fire"}"#.into() }
+            } else {
+                Reply::ok(r#"{"link":"https://i.example/abc","del":"https://i.example/del/abc"}"#)
+            }
+        });
+        let host = |name: &str, kinds: &str, path: &str| {
+            let json = format!(
+                r#"{{"Version":"15.0.0","Name":"{name}","DestinationType":"{kinds}","RequestMethod":"POST","RequestURL":"{base}{path}","Body":"MultipartFormData","FileFormName":"file","URL":"{{json:link}}","DeletionURL":"{{json:del}}","ErrorMessage":"{{json:error}}"}}"#
+            );
+            captare_upload::sxcu::parse(&json).unwrap()
+        };
+        let shortener = captare_upload::sxcu::parse(&format!(
+            r#"{{"Version":"15.0.0","Name":"Short","DestinationType":"URLShortener","RequestMethod":"GET","RequestURL":"{base}/short","Parameters":{{"url":"{{input}}"}}}}"#
+        ))
+        .unwrap();
+        let registry = Registry::new(vec![host("Mock", "ImageUploader, TextUploader, FileUploader", "/up"), host("Broken", "FileUploader", "/fail"), shortener]);
+        let mut config = Config::default();
+        config.upload.allow_insecure_http = true;
+        config.upload.timeout_secs = 10;
+        let task = TaskSettings {
+            image_destination: "custom:Mock".into(),
+            text_destination: "custom:Mock".into(),
+            file_destination: "custom:Mock".into(),
+            url_shortener: "custom:Short".into(),
+            ..TaskSettings::default()
+        };
+        let env = Env { config, task, secrets: Secrets::default(), registry, history: std::sync::Mutex::new(History::open_in_memory().unwrap()) };
+
+        // A real JPEG carrying an EXIF GPS block.
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("photo.jpg");
+        let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 10, 10, 255]));
+        let jpeg = captare_image::encode::encode(&img, &captare_image::encode::EncodeOptions { format: captare_core::config::ImageFormat::Jpeg, ..Default::default() }).unwrap();
+        // APP1 "Exif" with a TIFF (big endian) IFD0 holding only a GPS IFD pointer, and a
+        // GPS IFD with GPSLatitude.
+        let mut t: Vec<u8> = b"MM\0\x2a\0\0\0\x08".to_vec();
+        let gps_off = 8 + 2 + 12 + 4;
+        t.extend_from_slice(&1u16.to_be_bytes());
+        t.extend_from_slice(&[0x88, 0x25, 0, 4, 0, 0, 0, 1]);
+        t.extend_from_slice(&(gps_off as u32).to_be_bytes());
+        t.extend_from_slice(&0u32.to_be_bytes());
+        let lat_off = gps_off + 2 + 12 + 4;
+        t.extend_from_slice(&1u16.to_be_bytes());
+        t.extend_from_slice(&[0x00, 0x02, 0, 5, 0, 0, 0, 3]);
+        t.extend_from_slice(&(lat_off as u32).to_be_bytes());
+        t.extend_from_slice(&0u32.to_be_bytes());
+        for v in [40u32, 1, 26, 1, 0, 1] {
+            t.extend_from_slice(&v.to_be_bytes());
+        }
+        let mut exif = vec![0xFF, 0xE1];
+        exif.extend_from_slice(&((2 + 6 + t.len()) as u16).to_be_bytes());
+        exif.extend_from_slice(b"Exif\0\0");
+        exif.extend_from_slice(&t);
+        let mut with_gps = jpeg[..2].to_vec();
+        with_gps.extend_from_slice(&exif);
+        with_gps.extend_from_slice(&jpeg[2..]);
+        std::fs::write(&photo, &with_gps).unwrap();
+        assert!(import::scan(&photo).is_some_and(|r| r.gps), "test image must carry GPS data");
+        let note = dir.path().join("note.txt");
+        std::fs::write(&note, "hello from the CLI").unwrap();
+
+        let (prepared, failed) = import::resolve(vec![(photo.clone(), import::scan(&photo)), (note.clone(), None)], strip_metadata(ImportMetadata::Ask, false, false));
+        assert!(failed.is_empty());
+        let files: Vec<(String, Prepared, bool)> = prepared.into_iter().map(|p| (p.original.display().to_string(), p.clone(), p.path != p.original)).collect();
+        assert!(files[0].2, "the photo is sent as a clean copy");
+        let clean_copy = files[0].1.path.clone();
+        let out = Out { json: true, quiet: true };
+        let opts = UploadOptions { shorten: true, ..UploadOptions::default() };
+        let res = upload_files(&env, &files, &opts, &|_, _| {}, out);
+        assert_eq!(res.len(), 2);
+        for r in &res {
+            assert_eq!(r.error, None, "{r:?}");
+            assert_eq!(r.url.as_deref(), Some("https://i.example/abc"));
+            assert_eq!(r.short_url.as_deref(), Some("https://s.example/q"));
+            assert_eq!(r.best(), Some("https://s.example/q"));
+            assert_eq!(r.deletion_url.as_deref(), Some("https://i.example/del/abc"));
+        }
+        assert!(res[0].metadata_removed);
+        assert!(!clean_copy.exists(), "the clean copy is removed after sending");
+        assert_eq!(std::fs::read(&photo).unwrap(), with_gps, "the original is never changed");
+
+        // What the server received: the photo without its GPS block, then the text file.
+        let photo_req = rx.recv().unwrap();
+        let _short = rx.recv().unwrap();
+        assert!(photo_req.path.starts_with("/up"));
+        let body = &photo_req.body;
+        assert!(body.windows(2).any(|w| w == b"\xff\xd8"), "the JPEG was sent");
+        assert!(!body.windows(6).any(|w| w == b"Exif\0\0"), "EXIF must not be uploaded");
+        let text_req = rx.recv().unwrap();
+        assert!(String::from_utf8_lossy(&text_req.body).contains("hello from the CLI"));
+
+        // History: both uploads, with their links and the user's file names.
+        let h = env.history.lock().unwrap();
+        let entries = h.query(&Default::default()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().any(|e| e.file_name == "photo.jpg" && e.file_path.as_deref() == Some(photo.as_path()) && e.short_url.as_deref() == Some("https://s.example/q")));
+        drop(h);
+
+        // A failing destination is reported per file.
+        let opts = UploadOptions { destination: Some("custom:Broken".into()), ..UploadOptions::default() };
+        let bin = dir.path().join("x.bin");
+        std::fs::write(&bin, [1u8, 2, 3]).unwrap();
+        let files = vec![("x.bin".to_string(), Prepared { path: bin.clone(), original: bin }, false)];
+        let res = upload_files(&env, &files, &opts, &|_, _| {}, out);
+        assert!(res[0].error.as_deref().is_some_and(|e| e.contains("server on fire")), "{res:?}");
+    }
+}

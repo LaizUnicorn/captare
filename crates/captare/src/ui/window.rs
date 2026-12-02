@@ -1,0 +1,160 @@
+//! Shared window construction: every decorated Captare window uses the same app id,
+//! icon and title format.
+
+use gpui::{App, Bounds, Pixels, SharedString, WindowBounds, WindowOptions, point, px, size};
+
+/// `"{title} - Captare"`, the title of every secondary window.
+/// Bring an open window to the front. On Wayland a background app may only raise its
+/// window with an activation token from the desktop (tray click, shortcut, launcher);
+/// without one the compositor just marks it as wanting attention.
+pub fn raise(window: &mut gpui::Window) {
+    #[cfg(target_os = "linux")]
+    if let Some(token) = captare_capture::hotkeys::take_activation_token()
+        && window.activate_with_token(&token)
+    {
+        return;
+    }
+    window.activate();
+}
+
+pub fn title(name: &str) -> String {
+    format!("{name} - Captare")
+}
+
+/// Monitor layout from the capture backend (true logical sizes). gpui reports physical
+/// display sizes with fractional scaling, which made windows taller than the screen.
+static LAYOUT: std::sync::RwLock<Option<captare_core::geometry::Layout>> = std::sync::RwLock::new(None);
+
+/// Remember the monitor layout (fetched at startup and whenever a capture reads it).
+pub fn remember_layout(layout: &captare_core::geometry::Layout) {
+    if !layout.monitors.is_empty()
+        && let Ok(mut l) = LAYOUT.write()
+    {
+        *l = Some(layout.clone());
+    }
+}
+
+/// The remembered monitor layout, in the capture backend's order (the order
+/// `CaptureKind::Monitor(i)` indexes).
+pub fn known_layout() -> Option<captare_core::geometry::Layout> {
+    LAYOUT.read().ok().and_then(|l| l.clone())
+}
+
+/// The primary monitor's area in logical pixels.
+pub fn primary_area(cx: &App) -> Option<Bounds<Pixels>> {
+    let from_layout = LAYOUT.read().ok().and_then(|l| {
+        let l = l.as_ref()?;
+        let m = l.monitors.iter().find(|m| m.primary).or(l.monitors.first())?;
+        Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32))))
+    });
+    from_layout.or_else(|| cx.primary_display().map(|d| d.bounds()))
+}
+
+/// A `w`×`h` window centred on the primary display (shrunk to fit it), or at `fallback`
+/// when there is none.
+pub fn centered_bounds(w: f32, h: f32, fallback: (f32, f32), cx: &App) -> Bounds<Pixels> {
+    match primary_area(cx) {
+        Some(area) => {
+            let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+            let (w, h) = (w.min(aw * 0.94), h.min(ah * 0.9));
+            Bounds::centered_at(area.center(), size(px(w), px(h)))
+        }
+        None => Bounds::new(point(px(fallback.0), px(fallback.1)), size(px(w), px(h))),
+    }
+}
+
+/// Options for a normal decorated, focused window with the Captare app id and icon.
+pub fn app_window_options(title: impl Into<SharedString>, bounds: Bounds<Pixels>, min: (f32, f32)) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        app_id: Some(captare_core::APP_ID.to_string()),
+        icon: crate::icon::window_icon(),
+        window_min_size: Some(size(px(min.0), px(min.1))),
+        // Client-side only where the compositor draws none (see `csd`).
+        window_decorations: Some(crate::ui::csd::requested()),
+        focus: true,
+        show: true,
+        ..Default::default()
+    }
+}
+
+/// Standard tool window titled `"{name} - Captare"`, `w`×`h`, centred on the primary
+/// display (at 120,120 without one).
+pub fn tool_window_options(name: &str, w: f32, h: f32, min: (f32, f32), cx: &App) -> WindowOptions {
+    app_window_options(title(name), centered_bounds(w, h, (120.0, 120.0), cx), min)
+}
+
+/// `cx.open_window` for a decorated window: also remembers its title for the title bar
+/// drawn when the compositor leaves decorations to the client (see `csd::frame`).
+pub fn open<V: 'static + gpui::Render>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    open_with(cx, opts, true, build)
+}
+
+/// [`open`] for a window that merges the window buttons into its own top bar
+/// (`csd::bare`): no extra room for a title bar.
+pub fn open_bare<V: 'static + gpui::Render>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    open_with(cx, opts, false, build)
+}
+
+fn open_with<V: 'static + gpui::Render>(
+    cx: &mut App,
+    mut opts: WindowOptions,
+    title_bar: bool,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    let title = opts.titlebar.as_ref().and_then(|t| t.title.clone()).unwrap_or_default();
+    // Room for the title bar Captare draws where the compositor draws none.
+    let grown = title_bar && crate::ui::csd::seen_client();
+    if grown && let Some(WindowBounds::Windowed(b)) = &mut opts.window_bounds {
+        b.size.height += px(crate::ui::csd::BAR_H);
+    }
+    cx.open_window(opts, move |window, cx| {
+        crate::ui::csd::register(window, title, grown, cx);
+        build(window, cx)
+    })
+}
+
+/// When the last command was dispatched, for the "first frame after N ms" timing log
+/// (`RUST_LOG=captare::timing=debug`).
+static COMMAND_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Remember when a command started (called by the command dispatcher).
+pub fn mark_command() {
+    if let Ok(mut t) = COMMAND_AT.lock() {
+        *t = Some(std::time::Instant::now());
+    }
+}
+
+/// Log how long after the last command `name`'s first frame was drawn.
+pub fn trace_first_frame(name: &'static str, window: &gpui::Window) {
+    if !log::log_enabled!(target: "captare::timing", log::Level::Debug) {
+        return;
+    }
+    let opened = std::time::Instant::now();
+    window.on_next_frame(move |_, _| {
+        let since_cmd = COMMAND_AT.lock().ok().and_then(|t| *t).map(|t| t.elapsed().as_secs_f64() * 1000.0);
+        log::debug!(
+            target: "captare::timing",
+            "{name}: first frame {:.1} ms after open_window, {} after the command",
+            opened.elapsed().as_secs_f64() * 1000.0,
+            since_cmd.map(|m| format!("{m:.1} ms")).unwrap_or_else(|| "?".into())
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn titles_use_a_plain_hyphen() {
+        assert_eq!(super::title("Hash Checker"), "Hash Checker - Captare");
+    }
+}

@@ -1,0 +1,459 @@
+//! Windows that interrupt the task pipeline (ShareX's quick task menu, after-capture
+//! window, before-upload window and after-upload window).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use captare_core::AfterCaptureTask;
+use captare_upload::{DataKind, UploadResult};
+use futures::channel::oneshot;
+use gpui::{App, Bounds, Context, ElementId, FocusHandle, KeyDownEvent, RenderImage, Window, WindowOptions, canvas, div, prelude::*, px, size};
+use image::RgbaImage;
+
+use crate::command::Command;
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::widgets::*;
+
+fn options(title: &str, w: f32, h: f32, cx: &App) -> WindowOptions {
+    crate::ui::window::tool_window_options(title, w, h, (420.0, 300.0), cx)
+}
+
+fn preview(img: Arc<RenderImage>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, w, _| {
+            let s = img.size(0);
+            let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
+            if iw <= 0.0 || ih <= 0.0 {
+                return;
+            }
+            let sc = (f32::from(b.size.width) / iw).min(f32::from(b.size.height) / ih).min(1.0);
+            let r = Bounds::centered_at(b.center(), size(px(iw * sc), px(ih * sc)));
+            let _ = w.paint_image(b, r, Default::default(), 0.0, img.clone(), 0, false);
+        },
+    )
+    .size_full()
+}
+
+// ---------------------------------------------------------------------------------------
+// After-capture window / quick task menu
+
+pub struct AfterCaptureView {
+    image: Arc<RenderImage>,
+    size: (u32, u32),
+    tasks: Vec<AfterCaptureTask>,
+    quick: bool,
+    done: Option<oneshot::Sender<Option<Vec<AfterCaptureTask>>>>,
+    focus: FocusHandle,
+}
+
+impl AfterCaptureView {
+    fn finish(&mut self, result: Option<Vec<AfterCaptureTask>>, window: &mut Window) {
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(result);
+        }
+        window.remove_window();
+    }
+}
+
+fn selectable(t: AfterCaptureTask) -> bool {
+    !matches!(t, AfterCaptureTask::ShowQuickTaskMenu | AfterCaptureTask::ShowAfterCaptureWindow)
+}
+
+impl Render for AfterCaptureView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl AfterCaptureView {
+    fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let mut side = div().id("ac-side").flex().flex_col().gap_1().w(px(300.0)).h_full().overflow_y_scroll().p_3().bg(t.bg_alt).border_l_1().border_color(t.border);
+        if self.quick {
+            side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("What should happen with this capture?")));
+            let presets = AppState::config(cx).quick_task_presets.clone();
+            for (i, p) in presets.into_iter().enumerate() {
+                let tasks = p.tasks.clone();
+                let hover = t.surface_hover;
+                side = side.child(
+                    div()
+                        .id(ElementId::Name(format!("qt-{i}").into()))
+                        .flex()
+                        .flex_col()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(t.radius))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(with_alpha(t.border, 0.6))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(div().text_sm().child(p.name.clone()))
+                        .child(div().text_xs().text_color(t.text_muted).child(p.tasks.iter().map(|x| tr(x.label())).collect::<Vec<_>>().join(" · ")))
+                        .on_click(cx.listener(move |v, _, w, _| v.finish(Some(tasks.clone()), w))),
+                );
+            }
+            side = side.child(div().pt_2().child(button("ac-custom", tr("Customize…"), ButtonKind::Ghost, &t).on_click(cx.listener(|v, _, _, cx| {
+                v.quick = false;
+                cx.notify();
+            }))));
+        } else {
+            side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("Tasks for This Capture")));
+            for task in AfterCaptureTask::all().iter().copied().filter(|x| selectable(*x)) {
+                let on = self.tasks.contains(&task);
+                side = side.child(row(
+                    tr(task.label()),
+                    None,
+                    switch(ElementId::Name(format!("act-{task:?}").into()), on, &t).on_click(cx.listener(move |v, _, _, cx| {
+                        crate::tray::toggle_task(&mut v.tasks, task);
+                        cx.notify();
+                    })),
+                    &t,
+                ));
+            }
+        }
+        let (w, h) = self.size;
+        div()
+            .id("after-capture")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                "escape" => v.finish(None, w),
+                "enter" if !v.quick => {
+                    let tasks = v.tasks.clone();
+                    v.finish(Some(tasks), w)
+                }
+                _ => {}
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().flex_1().min_h_0().child(preview(self.image.clone())))
+                            .child(muted(trf!("{w} × {h} px", w, h), &t)),
+                    )
+                    .child(side),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(button("ac-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))))
+                    .when(!self.quick, |d| {
+                        d.child(button("ac-go", tr("Continue"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, _| {
+                            let tasks = v.tasks.clone();
+                            v.finish(Some(tasks), w)
+                        })))
+                    }),
+            )
+    }
+}
+
+/// Let the user choose the tasks for this capture. Resolves to `None` when cancelled.
+pub fn after_capture_window(image: Arc<RgbaImage>, tasks: Vec<AfterCaptureTask>, quick_menu: bool, cx: &mut App) -> oneshot::Receiver<Option<Vec<AfterCaptureTask>>> {
+    let (tx, rx) = oneshot::channel();
+    let render = crate::images::to_render(&captare_image::encode::thumbnail(&image, 1200, 900));
+    let size = image.dimensions();
+    let tasks: Vec<_> = tasks.into_iter().filter(|t| selectable(*t)).collect();
+    let opts = options(if quick_menu { tr("Quick Tasks") } else { tr("After Capture") }, 880.0, 560.0, cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        let view = cx.new(|cx| AfterCaptureView { image: render, size, tasks, quick: quick_menu, done: Some(tx), focus: cx.focus_handle() });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |_, cx| {
+            v2.update(cx, |v, _| {
+                if let Some(tx) = v.done.take() {
+                    let _ = tx.send(None);
+                }
+            });
+            true
+        });
+        view
+    });
+    if let Err(e) = res {
+        crate::pipeline::error(tr("Cannot open the After Capture window"), &e, cx);
+    }
+    rx
+}
+
+// ---------------------------------------------------------------------------------------
+// Before-upload window
+
+pub struct BeforeUploadView {
+    image: Option<Arc<RenderImage>>,
+    name: String,
+    kind: DataKind,
+    dest: String,
+    done: Option<oneshot::Sender<Option<(String, String)>>>,
+    focus: FocusHandle,
+}
+
+impl BeforeUploadView {
+    fn finish(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let name = gpui_ce_elements::editable_text::EditableTextState::use_keyed_init(ElementId::Name("bu-name".into()), window, cx, |_, _| {
+            gpui_ce_elements::editable_text::StringStorage::default()
+        });
+        let typed = name.read(cx).as_str().trim().to_string();
+        let name = if typed.is_empty() { self.name.clone() } else { captare_core::fsutil::sanitize_file_name(&typed) };
+        if let Some(tx) = self.done.take() {
+            let _ = tx.send(ok.then(|| (name, self.dest.clone())));
+        }
+        window.remove_window();
+    }
+}
+
+impl Render for BeforeUploadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl BeforeUploadView {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let (_, name_el) = text_field(ElementId::Name("bu-name".into()), self.name.clone(), tr("File Name"), window, cx);
+        let registry = AppState::get(cx).registry.clone();
+        let mut list = div().id("bu-dests").flex().flex_col().gap_0p5().flex_1().min_h_0().overflow_y_scroll();
+        for u in registry.list(self.kind) {
+            let id = u.id();
+            let sel = id == self.dest;
+            let hover = t.surface_hover;
+            let id2 = id.clone();
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("bu-{id}").into()))
+                    .px_3()
+                    .py_1p5()
+                    .rounded(px(t.radius))
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(sel, |d| d.bg(t.selection_bg()))
+                    .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+                    .child(u.name())
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.dest = id2.clone();
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .id("before-upload")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
+                "escape" => v.finish(false, w, cx),
+                "enter" => v.finish(true, w, cx),
+                _ => {}
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(heading(tr("Upload"), &t))
+            .child(
+                div().flex().gap_3().flex_1().min_h_0().children(self.image.clone().map(|img| div().w(px(240.0)).h_full().child(preview(img)))).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_xs().text_color(t.text_muted).child(tr("FILE NAME")))
+                        .child(name_el)
+                        .child(div().text_xs().text_color(t.text_muted).pt_2().child(tr("DESTINATION")))
+                        .child(list),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(button("bu-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, cx| v.finish(false, w, cx))))
+                    .child(button("bu-go", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| v.finish(true, w, cx)))),
+            )
+    }
+}
+
+/// Confirm file name and destination. Resolves to `(file_name, destination_id)`.
+pub fn before_upload_window(image: Option<&RgbaImage>, name: String, kind: DataKind, dest: String, cx: &mut App) -> oneshot::Receiver<Option<(String, String)>> {
+    let (tx, rx) = oneshot::channel();
+    let image = image.map(|i| crate::images::to_render(&captare_image::encode::thumbnail(i, 480, 360)));
+    let opts = options(tr("Upload"), 720.0, 480.0, cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        let view = cx.new(|cx| BeforeUploadView { image, name, kind, dest, done: Some(tx), focus: cx.focus_handle() });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |_, cx| {
+            v2.update(cx, |v, _| {
+                if let Some(tx) = v.done.take() {
+                    let _ = tx.send(None);
+                }
+            });
+            true
+        });
+        view
+    });
+    if let Err(e) = res {
+        crate::pipeline::error(tr("Cannot open the Upload window"), &e, cx);
+    }
+    rx
+}
+
+// ---------------------------------------------------------------------------------------
+// After-upload window
+
+pub struct AfterUploadView {
+    result: UploadResult,
+    image: Option<Arc<RenderImage>>,
+    copied: Option<&'static str>,
+}
+
+impl Render for AfterUploadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl AfterUploadView {
+    fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let r = self.result.clone();
+        let link_row = |id: &'static str, label: &'static str, value: Option<String>, cx: &mut Context<Self>| {
+            value.map(|v| {
+                let v2 = v.clone();
+                let v3 = v.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(100.0)).flex_none().text_xs().text_color(t.text_muted).child(label))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_family("monospace").child(v))
+                    .child(icon_button("copy", tr("Copy"), &t).id(ElementId::Name(format!("au-copy-{id}").into())).on_click(cx.listener(move |view, _, _, cx| {
+                        AppState::get(cx).commands.send(Command::CopyText { text: v2.clone() });
+                        view.copied = Some(id);
+                        cx.notify();
+                    })))
+                    .child(icon_button("open", tr("Open"), &t).id(ElementId::Name(format!("au-open-{id}").into())).on_click(move |_, _, cx| {
+                        AppState::get(cx).commands.send(Command::OpenUrl { url: v3.clone() });
+                    }))
+            })
+        };
+        let best = r.short_url.clone().or(r.url.clone());
+        let mut share = div().flex().flex_wrap().gap_1();
+        if let Some(u) = best.clone() {
+            for svc in captare_upload::share::services() {
+                let u = u.clone();
+                let id = svc.id;
+                share = share.child(button(ElementId::Name(format!("share-{id}").into()), svc.name, ButtonKind::Normal, &t).on_click(move |_, _, cx| {
+                    let (id, u) = (id.to_string(), u.clone());
+                    cx.spawn(async move |cx| {
+                        if let Err(e) = crate::pipeline::share_with(Some(id), u, cx).await {
+                            cx.update(|cx| crate::pipeline::error(tr("Share failed"), &e, cx));
+                        }
+                    })
+                    .detach();
+                }));
+            }
+        }
+        let qr_url = best.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(div().flex().items_center().gap_2().child(icon("check", t.success, 20.0)).child(heading(trf!("Uploaded to {host}", host = r.host), &t)))
+            .child(
+                div().flex().gap_3().children(self.image.clone().map(|img| div().w(px(200.0)).h(px(140.0)).flex_none().rounded_md().bg(t.bg_alt).child(preview(img)))).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(link_row("short", tr("Short Link"), r.short_url.clone(), cx))
+                        .children(link_row("url", tr("Link"), r.url.clone(), cx))
+                        .children(link_row("thumb", tr("Thumbnail"), r.thumbnail_url.clone(), cx))
+                        .children(link_row("del", tr("Deletion Link"), r.deletion_url.clone(), cx))
+                        .children(self.copied.map(|_| badge(tr("Copied to clipboard"), t.success))),
+                ),
+            )
+            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("SHARE"))).child(share))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .when_some(qr_url, |d, u| {
+                        d.child(icon_text_button("au-qr", "qr", tr("QR Code"), ButtonKind::Normal, &t).on_click(move |_, _, cx| crate::ui::tools::open_qr(u.clone(), cx)))
+                    })
+                    .child(button("au-close", tr("Close"), ButtonKind::Primary, &t).on_click(|_, w, _| w.remove_window())),
+            )
+    }
+}
+
+pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mut App) {
+    let opts = options(tr("Upload finished"), 680.0, 420.0, cx);
+    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, copied: None })) {
+        // The preview is decoded in the background and appears when ready.
+        Ok(h) => {
+            if let Some(p) = image {
+                cx.spawn(async move |cx| {
+                    let thumb = cx
+                        .background_spawn(async move { captare_image::encode::open(&p).ok().map(|i| crate::images::to_render(&captare_image::encode::thumbnail(&i, 400, 280))) })
+                        .await;
+                    let _ = h.update(cx, |v, _, cx| {
+                        v.image = thumb;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        Err(e) => crate::pipeline::error(tr("Cannot open the After Upload window"), &e, cx),
+    }
+}
+
+/// Send a file to the default printer with CUPS `lp` (argv only, no shell).
+pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
+    let lp = captare_tools::proc::find_executable("lp").ok_or_else(|| anyhow::anyhow!("printing needs CUPS (`lp`), which was not found"))?;
+    let out = std::process::Command::new(lp).arg("--").arg(path).stdin(std::process::Stdio::null()).output()?;
+    if !out.status.success() {
+        anyhow::bail!("lp failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}

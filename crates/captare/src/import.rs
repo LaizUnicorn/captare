@@ -1,0 +1,219 @@
+//! Files brought in from outside the app (drag & drop, file dialogs, clipboard, watch
+//! folders, CLI) before they are uploaded as-is.
+//!
+//! Images carrying private metadata (GPS location, camera details, dates, names) are
+//! either cleaned automatically, left alone, or the user is asked — per
+//! `general.import_metadata`. Cleaning works on a private copy; the user's original file
+//! is never modified. Images Captare made itself never carry metadata, so re-uploading
+//! them never asks.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use captare_core::config::ImportMetadata;
+use captare_core::fsutil;
+use captare_image::metadata::{self, Report};
+use gpui::{App, AppContext as _};
+
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::ui::confirm::{self, Confirm};
+
+/// Largest file inspected (bigger files are passed through untouched).
+const MAX_SCAN: u64 = 256 * 1024 * 1024;
+/// Clean copies older than this are removed at startup.
+const KEEP_SECS: u64 = 24 * 3600;
+
+/// A file ready to upload: `path` is what gets sent (a clean copy, or the original),
+/// `original` is the user's file (recorded in history).
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    pub path: PathBuf,
+    pub original: PathBuf,
+}
+
+impl Prepared {
+    fn same(p: PathBuf) -> Self {
+        Prepared { path: p.clone(), original: p }
+    }
+
+    /// Delete the clean copy (if this is one) once it has been sent.
+    pub fn cleanup(&self) {
+        if self.path != self.original
+            && let Some(dir) = self.path.parent()
+            && dir.starts_with(clean_root())
+        {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn clean_root() -> PathBuf {
+    captare_core::paths::cache_dir().join("clean")
+}
+
+/// The private metadata `p` carries, if it is an image Captare can clean.
+pub fn scan(p: &Path) -> Option<Report> {
+    let meta = std::fs::metadata(p).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SCAN {
+        return None;
+    }
+    // Sniff the header first: videos and archives are not read whole.
+    let mut head = [0u8; 16];
+    let n = std::io::Read::read(&mut std::fs::File::open(p).ok()?, &mut head).ok()?;
+    if !metadata::can_strip(&head[..n]) {
+        return None;
+    }
+    let bytes = std::fs::read(p).ok()?;
+    metadata::can_strip(&bytes).then(|| metadata::inspect(&bytes)).filter(Report::any)
+}
+
+/// Write a metadata-free copy of `p` into a fresh private directory, same file name.
+fn clean_copy(p: &Path) -> anyhow::Result<PathBuf> {
+    let bytes = std::fs::read(p)?;
+    let clean = metadata::strip(&bytes).ok_or_else(|| anyhow::anyhow!("unsupported or damaged image"))?;
+    let root = clean_root();
+    fsutil::ensure_private_dir(&root)?;
+    let dir = root.join(format!("{:016x}", rand::random::<u64>()));
+    fsutil::ensure_private_dir(&dir)?;
+    let name = fsutil::sanitize_file_name(&p.file_name().unwrap_or_default().to_string_lossy());
+    let out = dir.join(if name.is_empty() { "image".to_string() } else { name });
+    let mut f = fsutil::create_private_file(&out)?;
+    f.write_all(&clean)?;
+    f.sync_all()?;
+    Ok(out)
+}
+
+/// Resolve scanned files to what gets sent: with `strip`, every flagged image is
+/// replaced by a clean copy (a file that cannot be cleaned is reported in the second
+/// list and never sent with its metadata); otherwise everything is sent as-is.
+pub fn resolve(scanned: Vec<(PathBuf, Option<Report>)>, strip: bool) -> (Vec<Prepared>, Vec<String>) {
+    if !strip {
+        return (scanned.into_iter().map(|(p, _)| Prepared::same(p)).collect(), Vec::new());
+    }
+    let mut ok = Vec::new();
+    let mut failed = Vec::new();
+    for (p, r) in scanned {
+        match r {
+            // Never send a file the user asked to clean with its metadata intact.
+            Some(_) => match clean_copy(&p) {
+                Ok(c) => ok.push(Prepared { path: c, original: p }),
+                Err(e) => failed.push(format!("{}: {e:#}", p.display())),
+            },
+            None => ok.push(Prepared::same(p)),
+        }
+    }
+    (ok, failed)
+}
+
+/// Remove clean copies left over from earlier sessions.
+pub fn cleanup_old() {
+    let Ok(rd) = std::fs::read_dir(clean_root()) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age.as_secs() > KEEP_SECS);
+        if old && e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Check `paths` for metadata and resolve the user's choice, then call `then` with the
+/// files to send. `then` is not called when the user dismisses the question.
+pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared>, &mut App) + 'static) {
+    let mode = AppState::config(cx).general.import_metadata;
+    if mode == ImportMetadata::Keep || paths.is_empty() {
+        then(paths.into_iter().map(Prepared::same).collect(), cx);
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let scanned: Vec<(PathBuf, Option<Report>)> = cx
+            .background_spawn(async move {
+                paths
+                    .into_iter()
+                    .map(|p| {
+                        let r = scan(&p);
+                        (p, r)
+                    })
+                    .collect()
+            })
+            .await;
+        let flagged: Vec<(&PathBuf, Report)> = scanned.iter().filter_map(|(p, r)| r.map(|r| (p, r))).collect();
+        let strip = if flagged.is_empty() {
+            false
+        } else if mode == ImportMetadata::Strip {
+            true
+        } else {
+            let mut all = Report::default();
+            for (_, r) in &flagged {
+                all.gps |= r.gps;
+                all.camera |= r.camera;
+                all.date |= r.date;
+                all.author |= r.author;
+                all.other |= r.other;
+            }
+            let (heading, message) = if flagged.len() == 1 {
+                (tr("Remove metadata from this image?").to_string(), trf!("It contains {metadata} that would be uploaded with it. Your original files are not changed.", metadata = summary(&all)))
+            } else {
+                (trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()), trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all)))
+            };
+            let details = flagged.iter().map(|(p, r)| format!("{} — {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
+            let answer = confirm::ask(
+                Confirm {
+                    title: tr("Image Metadata").into(),
+                    heading,
+                    message,
+                    details,
+                    confirm: tr("Remove Metadata").into(),
+                    cancel: tr("Keep").into(),
+                    danger: false,
+                    checkbox: Some(tr("Always do this for files from outside").into()),
+                },
+                cx,
+            )
+            .await;
+            if answer.dismissed {
+                return;
+            }
+            if answer.checked {
+                let mode = if answer.confirmed { ImportMetadata::Strip } else { ImportMetadata::Keep };
+                cx.update(|cx| AppState::update_config(cx, |c| c.general.import_metadata = mode));
+            }
+            answer.confirmed
+        };
+        let (prepared, failed) = cx.background_spawn(async move { resolve(scanned, strip) }).await;
+        cx.update(|cx| {
+            if !failed.is_empty() {
+                crate::pipeline::error(tr("Could not remove metadata"), &anyhow::anyhow!("{}\n{}", tr("Not uploaded:"), failed.join("\n")), cx);
+            }
+            if !prepared.is_empty() {
+                then(prepared, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Translated [`Report::summary`]: "GPS location, camera details".
+fn summary(r: &Report) -> String {
+    let mut parts = Vec::new();
+    if r.gps {
+        parts.push(tr("GPS location"));
+    }
+    if r.camera {
+        parts.push(tr("camera details"));
+    }
+    if r.date {
+        parts.push(tr("date taken"));
+    }
+    if r.author {
+        parts.push(tr("author names"));
+    }
+    // "Other" only matters when nothing more specific was found.
+    if parts.is_empty() && r.other {
+        parts.push(tr("other metadata"));
+    }
+    // TRANSLATORS: separator between list items ("GPS location, camera details")
+    parts.join(tr(", "))
+}

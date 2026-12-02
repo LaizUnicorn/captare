@@ -1,0 +1,67 @@
+[package]
+name = "captare-capture"
+description = "Screen capture, recording, hotkeys, clipboard and desktop integration for Captare"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+captare-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true, features = ["blocking-api"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screenshot", "screencast", "global_shortcuts", "file_chooser", "open_uri", "background"] }
+smol.workspace = true
+futures.workspace = true
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# COSMIC's toplevel-info protocol (protocols/*.xml) is generated at build time.
+wayland-scanner = "0.31"
+x11rb = { workspace = true, features = ["randr", "xfixes", "xinerama"] }
+wl-clipboard-rs.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+rfd = { version = "0.15", default-features = false }
+global-hotkey = "0.7"
+notify-rust = { version = "4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_System_Threading",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Storage_FileSystem",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+core-foundation = "0.10"
+
+[dev-dependencies]
+image = { workspace = true }
+
+# `examples/x11probe.rs` injects input with XTEST for the nested X11 overlay tests;
+# `examples/wlinput.rs` injects keys / pointer drags into nested Wayland compositors
+# (virtual-keyboard + wlr-virtual-pointer).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { workspace = true, features = ["xtest"] }
+wayland-backend = "0.3"

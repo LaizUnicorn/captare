@@ -1,0 +1,1626 @@
+//! The task pipeline: capture → after-capture tasks → upload → after-upload tasks.
+//!
+//! Heavy work (capturing, stitching, encoding, uploading, OCR) runs on the background
+//! executor; anything that opens a window (overlay, editor, pin) runs on the UI thread.
+
+use gpui::AppContext as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use anyhow::anyhow;
+use captare_capture::{MonitorShot, WindowInfo};
+use captare_core::config::{ImageFormat, Secrets, UploadSettings};
+use captare_core::history::{EntryKind, HistoryEntry};
+use captare_core::naming::{self, NameContext};
+use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, Rect, TaskSettings, fsutil, paths};
+use captare_upload::{DataKind, Registry, UploadContext, UploadData, UploadResult};
+use gpui::{App, AsyncApp};
+use image::RgbaImage;
+use serde::Serialize;
+
+use crate::command::{Command, Reply, Responder};
+use crate::headless::{self, format_for_ext};
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::ui::overlay::{self, OverlayMode, QuickAction};
+
+/// Metadata carried along with a captured image.
+#[derive(Clone, Default)]
+pub struct CaptureMeta {
+    pub window: Option<WindowInfo>,
+}
+
+pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
+    if !AppState::get(cx).config.general.show_notifications {
+        return;
+    }
+    show_notification(summary, body, image, actions, false, cx);
+}
+
+/// Show a notification regardless of the "show notifications" setting (errors: with
+/// notifications off a failure would otherwise be invisible). `must_show`: when no
+/// notification server runs, show it in a window instead.
+fn show_notification(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, cx: &App) {
+    let (summary, body) = (summary.into(), body.into());
+    let fallback = must_show.then(|| Command::ShowMessage { heading: summary.clone(), message: body.clone() });
+    let st = AppState::get(cx);
+    let commands = st.commands.clone();
+    let mut acts = Vec::new();
+    let mut map = Vec::new();
+    for (i, (c, label)) in actions.into_iter().enumerate() {
+        acts.push((format!("a{i}"), label.to_string()));
+        map.push(c);
+    }
+    let n = captare_capture::notify::Notification { summary, body, image, actions: acts };
+    let fallback_commands = commands.clone();
+    // D-Bus round trips (and a server that is slow to start) stay off the UI thread.
+    std::thread::spawn(move || {
+        if let Err(e) = captare_capture::notify::show(n, move |id| {
+            if let Some(i) = id.strip_prefix('a').and_then(|n| n.parse::<usize>().ok()) {
+                if let Some(c) = map.get(i) {
+                    commands.send(c.clone());
+                }
+            } else if id == "default"
+                && let Some(c) = map.first()
+            {
+                commands.send(c.clone());
+            }
+        }) {
+            if captare_capture::notify::is_no_server(&e) {
+                log::debug!("notification not shown: {e:#}");
+            } else {
+                log::warn!("notification failed: {e:#}");
+            }
+            if let Some(c) = fallback {
+                fallback_commands.send(c);
+            }
+        }
+    });
+}
+
+/// A plain notification: no image, no actions.
+pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App) {
+    notify(summary, body, None, vec![], cx);
+}
+
+pub fn error(title: &str, err: &anyhow::Error, cx: &App) {
+    log::error!("{title}: {err:#}");
+    play(captare_tools::sound::Sound::Error, cx);
+    show_notification(title.to_string(), format!("{err:#}"), None, vec![], true, cx);
+}
+
+fn play(sound: captare_tools::sound::Sound, cx: &App) {
+    if AppState::config(cx).general.play_sounds {
+        captare_tools::sound::play(sound);
+    }
+}
+
+/// An overlay that just closed may still be on screen for a frame (wlroots, niri…: the
+/// grab can't leave our own surfaces out): don't capture its dimmed image.
+async fn wait_for_overlay_to_go(cx: &mut AsyncApp) {
+    if let Some(wait) = overlay_settle_left() {
+        cx.background_executor().timer(wait).await;
+    }
+}
+
+/// How much longer a screen grab should wait for the last overlay to leave the screen.
+pub fn overlay_settle_left() -> Option<std::time::Duration> {
+    let since_close = OVERLAY_CLOSED_AT.lock().ok().and_then(|g| *g).map(|t| t.elapsed());
+    since_close.and_then(|e| OVERLAY_SETTLE.checked_sub(e)).filter(|d| !d.is_zero())
+}
+
+/// Answer `Command::WaitForOverlay` once no overlay is on screen: an overlay that is
+/// closing gets up to 500 ms to close (one still waiting for the user doesn't hold the
+/// answer longer), then the compositor gets [`OVERLAY_SETTLE`] to take it off screen.
+pub fn reply_when_overlay_gone(reply: Option<crate::command::Responder>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while cx.update(|cx| AppState::get(cx).overlay_open) && std::time::Instant::now() < deadline {
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        }
+        wait_for_overlay_to_go(cx).await;
+        crate::command::reply(reply, crate::command::Reply::ok());
+    })
+    .detach();
+}
+
+/// Grab every monitor (and the window list when needed) on a background thread.
+pub async fn grab(cx: &mut AsyncApp, want_windows: bool) -> anyhow::Result<(Arc<Vec<MonitorShot>>, Vec<WindowInfo>)> {
+    grab_with(cx, want_windows, false, None).await
+}
+
+/// Grab the screen, optionally without Captare's own windows (`hide_own`). `cursor`
+/// overrides the global "show cursor" setting (a workflow may turn it on).
+pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: bool, cursor: Option<bool>) -> anyhow::Result<(Arc<Vec<MonitorShot>>, Vec<WindowInfo>)> {
+    wait_for_overlay_to_go(cx).await;
+    let (cap, backend, cursor) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.capturer.clone(), st.config.capture.backend, cursor.unwrap_or(st.config.capture.show_cursor))
+    });
+    cx.background_spawn(async move {
+        AppState::with_capturer(&cap, backend, |c| {
+            let t = std::time::Instant::now();
+            // The window list (for snapping) is fetched while the screen is captured.
+            let (shots, windows) = std::thread::scope(|scope| {
+                let windows = want_windows.then(|| {
+                    scope.spawn(|| {
+                        c.windows().unwrap_or_else(|e| {
+                            log::warn!("window list unavailable (no window snapping): {e:#}");
+                            vec![]
+                        })
+                    })
+                });
+                let shots = if hide_own { c.capture_monitors_without_own(cursor) } else { c.capture_monitors(cursor) };
+                (shots, windows.map(|h| h.join().unwrap_or_default()).unwrap_or_default())
+            });
+            log::debug!(target: "captare::timing", "screen grab{} in {:.1} ms", if want_windows { " + window list" } else { "" }, t.elapsed().as_secs_f64() * 1000.0);
+            let shots = shots?;
+            // Keep the remembered layout current (monitors may have changed since start).
+            crate::ui::window::remember_layout(&captare_core::Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() });
+            Ok((Arc::new(shots), windows))
+        })
+    })
+    .await
+}
+
+/// What a capture, upload or recording produced; sent to a waiting CLI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Outcome {
+    /// The file kept on disk (not set for temporary copies or files deleted after upload).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deletion_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<i64>,
+    /// Steps that failed (the others still ran).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    #[serde(skip)]
+    pub cancelled: bool,
+}
+
+impl Outcome {
+    pub fn cancelled() -> Outcome {
+        Outcome { cancelled: true, ..Outcome::default() }
+    }
+
+    fn set_upload(&mut self, r: &UploadResult) {
+        self.url = r.url.clone();
+        self.short_url = r.short_url.clone();
+        self.thumbnail_url = r.thumbnail_url.clone();
+        self.deletion_url = r.deletion_url.clone();
+        self.host = Some(r.host.clone());
+    }
+
+    pub fn into_reply(self) -> Reply {
+        if self.cancelled {
+            return Reply::cancelled();
+        }
+        let errors = self.errors.join("\n");
+        let mut r = Reply::data(&self);
+        if !errors.is_empty() {
+            r.status = crate::command::ReplyStatus::Error;
+            r.message = Some(errors);
+        }
+        r
+    }
+}
+
+/// Per-invocation overrides from the command line.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CaptureOverrides {
+    pub delay: Option<f32>,
+    pub cursor: Option<bool>,
+}
+
+/// Entry point for every capture action.
+pub fn capture(kind: CaptureKind, workflow: Option<String>, cx: &mut App) {
+    capture_with(kind, workflow, CaptureOverrides::default(), None, cx);
+}
+
+/// [`capture`] with command-line overrides; the result goes to `reply`.
+pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOverrides, reply: Option<Responder>, cx: &mut App) {
+    if AppState::get(cx).overlay_open {
+        crate::command::reply(reply, Reply::error("a capture overlay is already open"));
+        return;
+    }
+    let task = AppState::config(cx).task_for(workflow.as_deref());
+    cx.spawn(async move |cx| {
+        let delay = ov.delay.unwrap_or(task.capture_delay);
+        if delay > 0.0 {
+            cx.background_executor().timer(std::time::Duration::from_secs_f32(delay.min(300.0))).await;
+        }
+        match capture_inner(kind, workflow, task, ov.cursor, cx).await {
+            Ok(o) => crate::command::reply(reply, o.into_reply()),
+            Err(e) => {
+                cx.update(|cx| error(tr("Capture failed"), &e, cx));
+                crate::command::reply(reply, Reply::error(format!("{e:#}")));
+            }
+        }
+    })
+    .detach();
+}
+
+/// The result of an interactive selection.
+pub struct Selected {
+    pub image: RgbaImage,
+    pub meta: CaptureMeta,
+    pub action: QuickAction,
+}
+
+/// Run the overlay for an interactive capture kind (region, freehand, transparent
+/// region, window pick). `None` when the user cancelled.
+async fn select_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) -> anyhow::Result<Option<Selected>> {
+    let (cap, backend, deco) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.capturer.clone(), st.config.capture.backend, st.config.capture.window_decorations)
+    });
+    let snap = cx.update(|cx| AppState::config(cx).region.snap_to_windows) || kind == CaptureKind::WindowPick;
+    // Without a compositing manager (plain i3, Openbox, bspwm on X11) a see-through overlay
+    // renders black: freeze the screen like a normal region capture instead.
+    let transparent = kind == CaptureKind::RegionTransparent && captare_capture::supports_transparent_overlay();
+    if kind == CaptureKind::RegionTransparent && !transparent {
+        log::info!("no compositing manager: the transparent region capture uses a frozen screenshot");
+    }
+    let (shots, windows) = if transparent {
+        // Live desktop: only the monitor layout (and window list) is needed now;
+        // the screen is captured after the overlay has closed.
+        let cap2 = cap.clone();
+        cx.background_spawn(async move {
+            AppState::with_capturer(&cap2, backend, |c| {
+                let layout = c.layout()?;
+                let shots: Vec<MonitorShot> = layout.monitors.into_iter().map(|monitor| MonitorShot { monitor, image: RgbaImage::new(1, 1) }).collect();
+                let windows = if snap { c.windows().unwrap_or_default() } else { vec![] };
+                Ok((Arc::new(shots), windows))
+            })
+        })
+        .await?
+    } else {
+        grab_with(cx, snap, false, Some(cursor_on)).await?
+    };
+    let mode = match kind {
+        CaptureKind::RegionFreehand => OverlayMode::Freehand,
+        CaptureKind::WindowPick if !windows.is_empty() => OverlayMode::Window,
+        CaptureKind::WindowPick => {
+            // No window list on this platform: let the compositor pick.
+            let shadow = cx.update(|cx| AppState::config(cx).capture.window_shadow);
+            let picked = cx
+                .background_spawn(async move {
+                    AppState::with_capturer(&cap, backend, |c| {
+                        c.set_window_shadow(shadow);
+                        c.capture_window_interactive(cursor_on, deco)
+                    })
+                })
+                .await;
+            match picked {
+                Ok(shot) => {
+                    let meta = CaptureMeta { window: shot.info.clone() };
+                    return Ok(Some(Selected { image: shot.image, meta, action: QuickAction::Default }));
+                }
+                // Cancelled in the desktop's picker: like Escape in the overlay.
+                Err(e) if format!("{e:#}").contains("cancelled") => return Ok(None),
+                // GNOME's screenshot UI answers Escape with a plain failure, not "cancelled".
+                #[cfg(target_os = "linux")]
+                Err(e) if captare_capture::window_source() == captare_capture::WindowSource::None => {
+                    log::info!("the desktop's window picker closed without a capture ({e:#})");
+                    return Ok(None);
+                }
+                // The portal has no picker here (niri: xdg-desktop-portal-gnome needs GNOME
+                // Shell's screenshot UI; niri with only tiled windows lists no positions):
+                // let the user select the window as a region on the frozen screen.
+                Err(e) => {
+                    log::warn!("the desktop's window picker failed ({e:#}); selecting a region instead");
+                    OverlayMode::Region
+                }
+            }
+        }
+        CaptureKind::RegionTransparent if transparent => OverlayMode::Transparent,
+        _ => OverlayMode::Region,
+    };
+    let Some(res) = run_overlay(mode, shots, windows, cx).await else {
+        return Ok(None);
+    };
+    // Transparent overlay: let the surfaces go away (they are removed ~50 ms after
+    // confirming) and the compositor repaint before grabbing the live screen.
+    let fresh = if transparent {
+        cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+        // Without Captare's windows, in case an overlay surface is still fading out.
+        Some(grab_with(cx, false, true, Some(cursor_on)).await?.0)
+    } else {
+        None
+    };
+    cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
+    let polygon = res.polygon.clone();
+    let region = res.region;
+    let extra = res.extra_regions.clone();
+    let shots = fresh.unwrap_or_else(|| res.shots.clone());
+    let window = res.window.clone();
+    let annotations = res.annotations.clone();
+    let image = cx
+        .background_spawn(async move {
+            // Annotations drawn in the overlay are burnt in before masking, so a
+            // freehand shape clips them like the screenshot.
+            let mut img = overlay::render_annotations(captare_capture::stitch(&shots, region), &annotations, region);
+            if let Some(poly) = polygon {
+                let sx = img.width() as f32 / region.w.max(1) as f32;
+                let sy = img.height() as f32 / region.h.max(1) as f32;
+                let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - region.x as f32) * sx, (y - region.y as f32) * sy)).collect();
+                crate::images::mask_polygon(&mut img, &pts);
+            }
+            if !extra.is_empty() {
+                let mut parts = vec![img];
+                parts.extend(extra.iter().map(|r| overlay::render_annotations(captare_capture::stitch(&shots, *r), &annotations, *r)));
+                img = captare_image::tools::combine(
+                    &parts,
+                    captare_image::tools::Orientation::Vertical,
+                    captare_image::tools::Align::Start,
+                    8,
+                    captare_core::effects::Rgba::TRANSPARENT,
+                );
+            }
+            img
+        })
+        .await;
+    Ok(Some(Selected { image, meta: CaptureMeta { window }, action: res.action }))
+}
+
+/// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
+async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) -> anyhow::Result<Option<RgbaImage>> {
+    let rect = cx.update(|cx| {
+        let c = &AppState::config(cx).capture;
+        if kind == CaptureKind::LastRegion { c.last_region } else { c.custom_region }
+    });
+    let Some(rect) = rect.map(Rect::from_array) else {
+        return Ok(None);
+    };
+    let (shots, _) = grab_with(cx, false, false, Some(cursor_on)).await?;
+    let layout = captare_core::Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
+    let rect = checked_region(&layout, rect).ok_or_else(|| {
+        let what = if kind == CaptureKind::LastRegion { "The last region" } else { "The custom region" };
+        anyhow!("{what} ({}, {}, {}×{}) is not on any monitor", rect.x, rect.y, rect.w, rect.h)
+    })?;
+    Ok(Some(cx.background_spawn(async move { captare_capture::stitch(&shots, rect) }).await))
+}
+
+async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSettings, cursor: Option<bool>, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
+    let meta = CaptureMeta { window: None };
+    let (cap, backend, cursor_on, deco) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.capturer.clone(), st.config.capture.backend, cursor.unwrap_or(st.config.capture.show_cursor || task.show_cursor), st.config.capture.window_decorations)
+    });
+    match kind {
+        CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
+            let Some(sel) = select_region(kind, cursor_on, cx).await? else {
+                return Ok(Outcome::cancelled());
+            };
+            quick_action(sel.action, sel.image, sel.meta, task, cx).await
+        }
+        CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await? {
+            Some(img) => process_image(img, meta, task, cx).await,
+            // Nothing stored yet: fall back to an interactive region.
+            None => Box::pin(capture_inner(CaptureKind::Region, workflow, task, cursor, cx)).await,
+        },
+        CaptureKind::Fullscreen => {
+            let (shots, _) = grab_with(cx, false, false, Some(cursor_on)).await?;
+            let img = cx.background_spawn(async move { captare_capture::stitch_all(&shots) }).await;
+            process_image(img, meta, task, cx).await
+        }
+        CaptureKind::ActiveMonitor | CaptureKind::Monitor(_) => {
+            wait_for_overlay_to_go(cx).await;
+            let image = cx
+                .background_spawn(async move {
+                    AppState::with_capturer(&cap, backend, |c| {
+                        let idx = match kind {
+                            CaptureKind::Monitor(i) => i as usize,
+                            // The monitor under the pointer; where the desktop doesn't tell
+                            // the pointer position (sway, niri, GNOME, …), the one with the
+                            // focused window.
+                            _ => {
+                                let monitors = c.layout()?.monitors;
+                                let point = c.cursor_position().or_else(|| {
+                                    let w = c.active_window().ok().flatten()?;
+                                    (!w.logical.is_empty()).then(|| (w.logical.x + w.logical.w / 2, w.logical.y + w.logical.h / 2))
+                                });
+                                point.and_then(|(x, y)| monitors.iter().position(|m| m.logical.contains(x, y))).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0)
+                            }
+                        };
+                        // Only this monitor is waited for (another one may be frozen).
+                        Ok(c.capture_monitor(idx, cursor_on)?.image)
+                    })
+                })
+                .await?;
+            process_image(image, meta, task, cx).await
+        }
+        CaptureKind::ActiveWindow => {
+            let shadow = cx.update(|cx| AppState::config(cx).capture.window_shadow);
+            let shot = cx
+                .background_spawn(async move {
+                    AppState::with_capturer(&cap, backend, |c| {
+                        c.set_window_shadow(shadow);
+                        c.capture_active_window(cursor_on, deco)
+                    })
+                })
+                .await?;
+            let meta = CaptureMeta { window: shot.info.clone() };
+            process_image(shot.image, meta, task, cx).await
+        }
+    }
+}
+
+/// `captare capture region -o …`: let the user select, then hand the image to the CLI
+/// as a private PNG in the runtime directory (no after-capture tasks run here).
+pub fn select(kind: CaptureKind, ov: CaptureOverrides, reply: Responder, cx: &mut App) {
+    if AppState::get(cx).overlay_open {
+        return reply.send(Reply::error("a capture overlay is already open"));
+    }
+    let show_cursor = AppState::config(cx).capture.show_cursor;
+    cx.spawn(async move |cx| {
+        if let Some(d) = ov.delay.filter(|d| *d > 0.0) {
+            cx.background_executor().timer(std::time::Duration::from_secs_f32(d.min(300.0))).await;
+        }
+        let cursor_on = ov.cursor.unwrap_or(show_cursor);
+        let selected = match kind {
+            CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await {
+                Ok(Some(image)) => Ok(Some(image)),
+                Ok(None) => select_region(CaptureKind::Region, cursor_on, cx).await.map(|s| s.map(|s| s.image)),
+                Err(e) => Err(e),
+            },
+            CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
+                select_region(kind, cursor_on, cx).await.map(|s| s.map(|s| s.image))
+            }
+            other => Err(anyhow!("{} is not an interactive capture", HotkeyActionId(other))),
+        };
+        let r = match selected {
+            Ok(None) => Reply::cancelled(),
+            Ok(Some(image)) => match cx.background_spawn(async move { write_selection(&image) }).await {
+                Ok(v) => Reply::data(v),
+                Err(e) => Reply::error(format!("{e:#}")),
+            },
+            Err(e) => Reply::error(format!("{e:#}")),
+        };
+        reply.send(r);
+    })
+    .detach();
+}
+
+struct HotkeyActionId(CaptureKind);
+impl std::fmt::Display for HotkeyActionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&captare_core::HotkeyAction::Capture(self.0).id())
+    }
+}
+
+/// The selection handed to the CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct Selection {
+    pub image: PathBuf,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Directory for selections handed to the CLI (private, in the runtime dir).
+pub fn selections_dir() -> PathBuf {
+    paths::runtime_dir().join("selections")
+}
+
+fn write_selection(image: &RgbaImage) -> anyhow::Result<Selection> {
+    use std::io::Write as _;
+    let dir = selections_dir();
+    fsutil::ensure_private_dir(&dir)?;
+    // Selections a CLI never collected (it was interrupted) don't pile up.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let stale = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 600);
+            if stale && e.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let png = captare_image::encode::encode_png(image)?;
+    let path = dir.join(format!("{:016x}.png", rand::random::<u64>()));
+    let mut f = fsutil::create_private_file(&path)?;
+    f.write_all(&png)?;
+    f.sync_all()?;
+    Ok(Selection { image: path, width: image.width(), height: image.height() })
+}
+
+/// A stored (last / custom) region limited to the monitors; `None` when it is empty or
+/// entirely off-screen.
+fn checked_region(layout: &captare_core::Layout, rect: Rect) -> Option<Rect> {
+    if rect.w <= 0 || rect.h <= 0 {
+        return None;
+    }
+    Some(layout.clamp(&rect)).filter(|r| !r.is_empty())
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn stored_regions_are_limited_to_the_screen() {
+        // One 1920×1080 panel at 125 %: 1536×864 logical.
+        let m = captare_core::Monitor {
+            logical: Rect::new(0, 0, 1536, 864),
+            physical_width: 1920,
+            physical_height: 1080,
+            scale: 1.25,
+            primary: true,
+            name: "eDP-1".into(),
+            description: String::new(),
+            refresh_mhz: 60000,
+        };
+        let layout = captare_core::Layout { monitors: vec![m] };
+        assert_eq!(checked_region(&layout, Rect::new(10, 20, 300, 200)), Some(Rect::new(10, 20, 300, 200)));
+        assert_eq!(checked_region(&layout, Rect::new(1400, 800, 400, 300)), Some(Rect::new(1400, 800, 136, 64)));
+        assert_eq!(checked_region(&layout, Rect::new(2000, 0, 100, 100)), None);
+        assert_eq!(checked_region(&layout, Rect::new(10, 10, 0, 50)), None);
+    }
+}
+
+/// Open the overlay and wait for the user.
+pub async fn run_overlay(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, cx: &mut AsyncApp) -> Option<overlay::OverlayResult> {
+    let rx = cx.update(|cx| {
+        // One overlay at a time (e.g. a delayed capture finishing while another is open).
+        if AppState::get(cx).overlay_open {
+            log::debug!("overlay already open; ignoring another {mode:?} overlay");
+            return None;
+        }
+        AppState::get_mut(cx).overlay_open = true;
+        let settings = AppState::config(cx).region.clone();
+        Some(overlay::open(mode, shots, windows, settings, cx))
+    })?;
+    let res = rx.await.ok().flatten();
+    if let Ok(mut g) = OVERLAY_CLOSED_AT.lock() {
+        *g = Some(std::time::Instant::now());
+    }
+    cx.update(|cx| AppState::get_mut(cx).overlay_open = false);
+    res
+}
+
+/// When the last overlay closed, and how long a screen grab waits after that for the
+/// compositor to take its surfaces off screen.
+static OVERLAY_CLOSED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
+    use AfterCaptureTask as T;
+    match action {
+        QuickAction::Default => {}
+        QuickAction::Copy => task.after_capture = vec![T::CopyImageToClipboard],
+        QuickAction::Save => task.after_capture = vec![T::SaveImageToFile, T::CopyFilePathToClipboard],
+        QuickAction::Upload => task.after_capture = vec![T::SaveImageToFile, T::UploadImage],
+        QuickAction::Edit => {
+            task.after_capture.retain(|t| *t != T::AnnotateImage);
+            task.after_capture.insert(0, T::AnnotateImage);
+        }
+        QuickAction::Pin => task.after_capture = vec![T::PinToScreen],
+        QuickAction::Ocr => task.after_capture = vec![T::PerformOcr],
+        QuickAction::Qr => task.after_capture = vec![T::ScanQrCode],
+    }
+    process_image(image, meta, task, cx).await
+}
+
+/// Run `image` through `task`'s after-capture steps on a detached task; a failure is
+/// reported as an error notification titled `error_title`.
+pub fn spawn_process_image(image: RgbaImage, task: TaskSettings, error_title: &'static str, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if let Err(e) = process_image(image, CaptureMeta::default(), task, cx).await {
+            cx.update(|cx| error(error_title, &e, cx));
+        }
+    })
+    .detach();
+}
+
+/// Save `image` and upload it with the default task settings (the "Upload" buttons of
+/// the editor and tool windows).
+pub fn upload_image(image: RgbaImage, cx: &mut App) {
+    let mut task = AppState::config(cx).task.clone();
+    task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
+    spawn_process_image(image, task, tr("Upload failed"), cx);
+}
+
+/// Run the after-capture tasks on an image.
+pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
+    use AfterCaptureTask as T;
+    cx.update(|cx| {
+        if AppState::config(cx).capture.play_shutter_sound {
+            play(captare_tools::sound::Sound::Shutter, cx);
+        }
+    });
+    let mut image = image;
+    let mut task = task;
+
+    // Let the user pick the tasks for this capture (ShareX quick task menu / after-capture window).
+    let quick = task.after_capture.contains(&T::ShowQuickTaskMenu);
+    if quick || task.after_capture.contains(&T::ShowAfterCaptureWindow) {
+        let img = Arc::new(image);
+        let tasks = task.after_capture.clone();
+        let rx = cx.update(|cx| crate::ui::task_windows::after_capture_window(img.clone(), tasks, quick, cx));
+        let chosen = rx.await.ok().flatten();
+        image = Arc::try_unwrap(img).unwrap_or_else(|a| (*a).clone());
+        match chosen {
+            Some(t) => task.after_capture = t,
+            None => return Ok(Outcome::cancelled()),
+        }
+    }
+    let task = task;
+    let has = |t: T| task.after_capture.contains(&t);
+
+    if has(T::AddImageEffects) {
+        let preset = cx.update(|cx| {
+            let c = AppState::config(cx);
+            task.effects_preset.as_deref().and_then(|n| c.effect_preset(n)).or(c.effect_presets.first()).cloned()
+        });
+        match preset {
+            Some(p) => image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.effects) }).await,
+            None => cx.update(|cx| notify_text(tr("No image effects preset"), tr("Create one under Image Effects; the capture was kept unchanged."), cx)),
+        }
+    }
+    if has(T::BeautifyImage) {
+        let preset = cx.update(|cx| {
+            let c = AppState::config(cx);
+            c.effect_preset(&c.beautify_preset).or(c.effect_preset("Showcase")).cloned()
+        });
+        match preset {
+            Some(p) => image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.effects) }).await,
+            None => cx.update(|cx| notify_text(tr("No beautify preset"), tr("Pick one on the After Capture page; the capture was kept unchanged."), cx)),
+        }
+    }
+    if has(T::OpenInPhotoEditor) {
+        let rx = cx.update(|cx| crate::ui::tools_more::photo_editor_for(image, cx));
+        match rx.await.ok().flatten() {
+            Some(img) => image = img,
+            None => return Ok(Outcome::cancelled()), // cancelled in the photo editor
+        }
+    }
+    if has(T::AnnotateImage) {
+        let rx = cx.update(|cx| crate::ui::editor::open(image, crate::ui::editor::EditorMode::Pipeline, cx));
+        match rx.await.ok().flatten() {
+            Some(img) => image = img,
+            None => return Ok(Outcome::cancelled()), // cancelled in the editor
+        }
+    }
+    let image = Arc::new(image);
+    let config = cx.update(|cx| AppState::config(cx).clone());
+    // Name the file after the captured program (`%pn`, as in ShareX). Region and screen
+    // captures don't target a window: use the one that was active (the foreground app).
+    let window = match meta.window {
+        Some(w) => Some(w),
+        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
+            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
+            cx.background_spawn(async move { AppState::with_capturer(&cap, backend, |c| c.active_window()).ok().flatten() }).await
+        }
+        None => None,
+    };
+    let ctx = NameContext {
+        window_title: window.as_ref().map(|w| w.title.clone()),
+        process_name: window.as_ref().map(|w| w.app_id.clone()),
+        width: Some(image.width()),
+        height: Some(image.height()),
+        auto_increment: config.output.auto_increment + 1,
+    };
+    cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
+
+    // Encode once in the background (PNG for clipboard is done separately and fast).
+    let enc = {
+        let img = image.clone();
+        let c = config.clone();
+        cx.background_spawn(async move { headless::encode(&img, &c) }).await?
+    };
+    let ext = enc.format.extension();
+    let (keep_file, needs_file) = file_needs(&task.after_capture);
+
+    if has(T::CopyImageToClipboard) {
+        let img = image.clone();
+        let r = cx
+            .background_spawn(async move {
+                let png = captare_image::encode::encode_png(&img)?;
+                captare_capture::clipboard::set_image_png(png)
+            })
+            .await;
+        // A clipboard failure must not cost the user the saved file / upload.
+        if let Err(e) = r {
+            cx.update(|cx| error(tr("Copying image to clipboard failed"), &e, cx));
+        }
+    }
+
+    // Decide where the file goes. `written` lists every file kept on disk (for
+    // "Delete file after upload"); `saved` is the one the later tasks use.
+    let mut saved: Option<PathBuf> = None;
+    let mut written: Vec<PathBuf> = Vec::new();
+    let mut temporary = false;
+    if has(T::SaveImageToFile) {
+        let path = headless::output_path(&task, &ctx, ext, &config.output.screenshots_dir)?;
+        let bytes = enc.bytes.clone();
+        let p = cx.background_spawn(async move { fsutil::write_unique(&path, &bytes) }).await?;
+        written.push(p.clone());
+        saved = Some(p);
+    }
+    if has(T::SaveImageToFileAs) {
+        let suggested = format!("{}.{ext}", naming::file_name(&task.filename_template, &ctx));
+        let ext_s = ext.to_string();
+        let chosen = cx.background_spawn(async move { crate::ui::dialogs::save_file_dialog(tr("Save Screenshot"), &suggested, &[(tr("Image"), &[ext_s.as_str()])]) }).await;
+        match chosen {
+            Ok(Some(p)) => {
+                let (p, format) = save_as_target(p, enc.format);
+                let (bytes, img, c) = (enc.bytes.clone(), image.clone(), config.clone());
+                let p2 = p.clone();
+                let r = cx
+                    .background_spawn(async move {
+                        // A different extension typed in the dialog gets that format.
+                        let bytes = if format == enc.format {
+                            bytes
+                        } else {
+                            let o = &c.output;
+                            Arc::new(captare_image::encode::encode(
+                                &img,
+                                &captare_image::encode::EncodeOptions { format, jpeg_quality: o.jpeg_quality, png_compression: o.png_compression },
+                            )?)
+                        };
+                        fsutil::atomic_write(&p2, &bytes, 0o644).map_err(anyhow::Error::from)
+                    })
+                    .await;
+                match r {
+                    Ok(()) => {
+                        written.push(p.clone());
+                        saved = Some(p);
+                    }
+                    Err(e) => cx.update(|cx| error(tr("Saving the screenshot failed"), &e, cx)),
+                }
+            }
+            Ok(None) => {}
+            Err(e) => cx.update(|cx| error(tr("Save As failed"), &e, cx)),
+        }
+    }
+    if saved.is_none() && needs_file {
+        // Copy file / path / folder and Show in file manager hand the file itself to the
+        // user, so it is kept in the screenshots folder; upload, print and custom actions
+        // only need a temporary copy.
+        let base = if keep_file { config.output.screenshots_dir.clone() } else { paths::runtime_dir().join("captures") };
+        if !keep_file {
+            fsutil::ensure_private_dir(&base)?;
+            temporary = true;
+        }
+        // Temporary copies skip the subfolder: no empty folders pile up in the runtime dir.
+        let path = if temporary {
+            headless::output_path(&TaskSettings { subfolder_template: String::new(), ..task.clone() }, &ctx, ext, &base)?
+        } else {
+            headless::output_path(&task, &ctx, ext, &base)?
+        };
+        let bytes = enc.bytes.clone();
+        let p = cx.background_spawn(async move { fsutil::write_unique(&path, &bytes) }).await?;
+        if !temporary {
+            written.push(p.clone());
+        }
+        saved = Some(p);
+    }
+
+    // History entry (+ local thumbnail).
+    let mut entry =
+        HistoryEntry::new(EntryKind::Image, saved.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Screenshot".into()));
+    entry.file_path = saved.clone().filter(|_| !temporary);
+    entry.width = Some(image.width());
+    entry.height = Some(image.height());
+    entry.size = Some(enc.bytes.len() as u64);
+    let entry_id = record_history(&entry, Some(image.clone()), cx).await;
+    entry.id = entry_id.unwrap_or(0);
+
+    if has(T::SaveThumbnailToFile) {
+        // Next to the saved file, or in the screenshots folder under the file name
+        // template when the image itself is not kept (as in ShareX).
+        let kept = saved.clone().filter(|_| !temporary);
+        let tp = match kept {
+            Some(p) => Ok(p),
+            None => headless::output_path(&task, &ctx, "png", &config.output.screenshots_dir),
+        }
+        .map(|p| thumbnail_file(&p));
+        let img = image.clone();
+        let (tw, th) = (config.output.thumbnail_width, config.output.thumbnail_height);
+        let r = match tp {
+            Ok(tp) => {
+                cx.background_spawn(async move {
+                    let t = captare_image::encode::thumbnail(&img, tw, th);
+                    let png = captare_image::encode::encode_png(&t)?;
+                    fsutil::write_unique(&tp, &png).map(|_| ()).map_err(anyhow::Error::from)
+                })
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = r {
+            cx.update(|cx| error(tr("Saving the thumbnail failed"), &e, cx));
+        }
+    }
+    if let Some(p) = &saved {
+        if has(T::CopyFileToClipboard) {
+            let p = p.clone();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_files(vec![p]) }).await {
+                cx.update(|cx| error(tr("Copying the file to the clipboard failed"), &e, cx));
+            }
+        }
+        if has(T::CopyFilePathToClipboard) {
+            let s = p.display().to_string();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).await {
+                cx.update(|cx| error(tr("Copying the file path failed"), &e, cx));
+            }
+        }
+        if has(T::CopyFolderPathToClipboard)
+            && let Some(dir) = p.parent()
+        {
+            let s = dir.display().to_string();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).await {
+                cx.update(|cx| error(tr("Copying the folder path failed"), &e, cx));
+            }
+        }
+        if has(T::SendImageToPrinter) {
+            let p2 = p.clone();
+            match cx.background_spawn(async move { crate::ui::task_windows::print_file(&p2) }).await {
+                Ok(()) => cx.update(|cx| notify_text(tr("Sent to printer"), p.display().to_string(), cx)),
+                Err(e) => cx.update(|cx| error(tr("Printing failed"), &e, cx)),
+            }
+        }
+        if has(T::RunActions) {
+            run_actions(&config, p, cx).await;
+        }
+    }
+
+    if has(T::PinToScreen) {
+        let img = (*image).clone();
+        cx.update(|cx| crate::ui::pin::open(img, None, cx));
+    }
+    if has(T::PerformOcr) {
+        let img = image.clone();
+        let langs = config.ocr.languages.clone();
+        let single = config.ocr.single_line;
+        let text = cx
+            .background_spawn(async move {
+                let png = captare_image::encode::encode_png(&img)?;
+                captare_tools::ocr::recognize_png(&png, &langs, single)
+            })
+            .await;
+        match text {
+            Ok(text) => {
+                if config.ocr.copy_to_clipboard && !text.trim().is_empty() {
+                    let t = text.clone();
+                    cx.background_spawn(async move { captare_capture::clipboard::set_text(t) }).await.ok();
+                }
+                cx.update(|cx| {
+                    if config.ocr.show_result_window {
+                        crate::ui::tools::open_text_result(tr("Recognized Text"), text.clone(), cx);
+                    } else {
+                        notify_text(tr("Text recognized"), truncate(&text, 200), cx);
+                    }
+                });
+            }
+            Err(e) => cx.update(|cx| error(tr("Text recognition failed"), &e, cx)),
+        }
+    }
+    if has(T::ScanQrCode) {
+        let img = image.clone();
+        let codes = cx.background_spawn(async move { captare_tools::qr::decode(&img) }).await;
+        cx.update(|cx| {
+            if codes.is_empty() {
+                notify_text(tr("No QR code found"), "", cx);
+            } else {
+                // Clipboard writes can block (Wayland round trips): off the UI thread.
+                let text = codes.join("\n");
+                cx.background_spawn(async move { captare_capture::clipboard::set_text(text) }).detach();
+                crate::ui::tools::open_text_result(tr("QR Code"), codes.join("\n\n"), cx);
+            }
+        });
+    }
+
+    if has(T::AnalyzeImage) {
+        let img = image.clone();
+        let png = cx.background_spawn(async move { captare_image::encode::encode_png(&img) }).await?;
+        let r = crate::ui::tools_more::analyze_image(png, cx).await;
+        match r {
+            Ok(text) => cx.update(|cx| crate::ui::tools::open_text_result(tr("Image Analysis"), text, cx)),
+            Err(e) => cx.update(|cx| error(tr("Image analysis failed"), &e, cx)),
+        }
+    }
+    let mut uploaded: Option<UploadResult> = None;
+    let mut upload_error: Option<String> = None;
+    if has(T::UploadImage)
+        && let Some(p) = &saved
+    {
+        let mut name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut utask = task.clone();
+        if has(T::ShowBeforeUploadWindow) {
+            let img = image.clone();
+            let (n, d) = (name.clone(), task.image_destination.clone());
+            let rx = cx.update(|cx| crate::ui::task_windows::before_upload_window(Some(&img), n, DataKind::Image, d, cx));
+            match rx.await.ok().flatten() {
+                Some((n, d)) => {
+                    name = n;
+                    utask.image_destination = d;
+                }
+                None => {
+                    utask.after_capture.clear();
+                    name.clear();
+                }
+            }
+        }
+        // From the path: a file saved with "Save As" may be in another format.
+        let data = UploadData::File { path: p.clone(), name: name.clone(), mime: captare_upload::mime_for_path(p).to_string() };
+        let result = if name.is_empty() { Err(anyhow!("upload cancelled")) } else { upload(data, DataKind::Image, &utask, cx).await };
+        match result {
+            Ok(r) => uploaded = Some(r),
+            Err(_) if name.is_empty() => {} // cancelled in the before-upload window
+            Err(e) => {
+                upload_error = Some(format!("Upload failed: {e:#}"));
+                cx.update(|cx| error(tr("Upload failed"), &e, cx));
+            }
+        }
+    }
+    if let Some(r) = uploaded.clone() {
+        uploaded = Some(after_upload(r, &task, entry.clone(), cx).await);
+        if has(T::DeleteFileAfterUpload) && !written.is_empty() {
+            delete_after_upload(&written, entry.id, cx).await;
+        }
+    }
+    if temporary {
+        // Temporary files are only needed for upload/actions.
+        if let Some(p) = &saved {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    if let (Some(p), false) = (&saved, temporary)
+        && has(T::ShowInFileManager)
+    {
+        show_in_file_manager(p.clone(), cx).await;
+    }
+
+    // Final notification (upload notification is handled in after_upload).
+    if uploaded.is_none() {
+        // "Saved" only when a file was really kept (Save As may have been cancelled).
+        let kept = saved.is_some() && !temporary;
+        let summary = if kept {
+            tr("Screenshot saved")
+        } else if has(T::CopyImageToClipboard) {
+            tr("Screenshot copied to clipboard")
+        } else {
+            ""
+        };
+        if !summary.is_empty() {
+            let file = saved.clone().filter(|_| !temporary);
+            cx.update(|cx| {
+                let mut actions = vec![];
+                if let Some(f) = &file {
+                    actions.push((Command::OpenPath { path: f.clone() }, tr("Open")));
+                    actions.push((Command::EditImage { path: f.clone() }, tr("Annotate")));
+                    actions.push((Command::RevealPath { path: f.clone() }, tr("Show in Folder")));
+                }
+                let body = file.as_ref().map(|f| f.display().to_string()).unwrap_or_else(|| format!("{} × {}", image.width(), image.height()));
+                notify(summary, body, file.clone(), actions, cx);
+            });
+        }
+    }
+    cx.update(|cx| {
+        play(captare_tools::sound::Sound::TaskCompleted, cx);
+        crate::ui::main_window::refresh_history(cx);
+    });
+    let mut out = Outcome {
+        file: saved.filter(|p| !temporary && p.exists()),
+        width: Some(image.width()),
+        height: Some(image.height()),
+        history_id: (entry.id > 0).then_some(entry.id),
+        errors: upload_error.into_iter().collect(),
+        ..Outcome::default()
+    };
+    if let Some(r) = &uploaded {
+        out.set_upload(r);
+    }
+    Ok(out)
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
+}
+
+/// Which after-capture tasks need the image as a file: `(keep, any)`. `keep` tasks hand
+/// the file itself to the user (so it must stay on disk); the others only read it.
+fn file_needs(tasks: &[AfterCaptureTask]) -> (bool, bool) {
+    use AfterCaptureTask as T;
+    let has = |t: T| tasks.contains(&t);
+    let keep = has(T::SaveImageToFile) || has(T::CopyFileToClipboard) || has(T::CopyFilePathToClipboard) || has(T::CopyFolderPathToClipboard) || has(T::ShowInFileManager);
+    let any = keep || has(T::SaveImageToFileAs) || has(T::SendImageToPrinter) || has(T::UploadImage) || has(T::RunActions);
+    (keep, any)
+}
+
+/// The path and format for a "Save As" choice: a name typed without an extension gets
+/// the configured one; a known image extension picks that format.
+fn save_as_target(p: PathBuf, default: ImageFormat) -> (PathBuf, ImageFormat) {
+    match p.extension().map(|e| e.to_string_lossy().into_owned()) {
+        None => (p.with_extension(default.extension()), default),
+        Some(e) => (p, format_for_ext(&e).unwrap_or(default)),
+    }
+}
+
+/// `dir/name-thumbnail.png` for `dir/name.ext`.
+fn thumbnail_file(p: &Path) -> PathBuf {
+    p.with_file_name(format!("{}-thumbnail.png", p.file_stem().unwrap_or_default().to_string_lossy()))
+}
+
+/// Run every enabled custom action on `path`; failures are shown.
+async fn run_actions(config: &Config, path: &Path, cx: &mut AsyncApp) {
+    let actions: Vec<_> = config.actions.iter().filter(|a| a.enabled).cloned().collect();
+    if actions.is_empty() {
+        cx.update(|cx| notify_text(tr("No custom actions enabled"), tr("Add or enable one under Actions."), cx));
+        return;
+    }
+    let p = path.to_path_buf();
+    let failed: Vec<String> = cx
+        .background_spawn(async move {
+            actions.iter().filter_map(|a| captare_tools::actions::run(a, &p, None, std::time::Duration::from_secs(300)).err().map(|e| format!("{}: {e:#}", a.name))).collect()
+        })
+        .await;
+    if !failed.is_empty() {
+        cx.update(|cx| error(tr("Custom action failed"), &anyhow!(failed.join("\n")), cx));
+    }
+}
+
+/// Delete the files written for this capture after a successful upload, and drop the
+/// history entry's (now dangling) file path.
+async fn delete_after_upload(files: &[PathBuf], entry_id: i64, cx: &mut AsyncApp) {
+    let files = files.to_vec();
+    let failed: Vec<String> = cx
+        .background_spawn(async move {
+            files.iter().filter_map(|p| std::fs::remove_file(p).err().filter(|e| e.kind() != std::io::ErrorKind::NotFound).map(|e| format!("{}: {e}", p.display()))).collect()
+        })
+        .await;
+    cx.update(|cx| {
+        if !failed.is_empty() {
+            error(tr("Deleting the file after upload failed"), &anyhow!(failed.join("\n")), cx);
+        } else if entry_id != 0
+            && let Ok(h) = AppState::get(cx).history.lock()
+        {
+            let _ = h.clear_file_path(entry_id);
+        }
+    });
+}
+
+/// Show `path` selected in the file manager; once it is gone (deleted after upload), open
+/// its folder instead.
+async fn show_in_file_manager(path: PathBuf, cx: &mut AsyncApp) {
+    let r = cx
+        .background_spawn(async move {
+            if path.exists() { captare_capture::portal::open_directory(&path) } else { captare_capture::portal::open_path(path.parent().ok_or_else(|| anyhow!("no folder"))?) }
+        })
+        .await;
+    if let Err(e) = r {
+        cx.update(|cx| error(tr("Cannot open the file manager"), &e, cx));
+    }
+}
+
+/// Add to history and write a local thumbnail. Returns the entry id.
+async fn record_history(entry: &HistoryEntry, image: Option<Arc<RgbaImage>>, cx: &mut AsyncApp) -> Option<i64> {
+    let (hist, settings) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.history.clone(), st.config.history.clone())
+    });
+    let entry = entry.clone();
+    cx.background_spawn(async move { headless::record_history(&hist, &settings, &entry, image.as_deref()) }).await
+}
+
+pub use crate::headless::{remove_all_thumbnails, thumbnail_path};
+
+/// Upload `data` to the task's destination for `kind`.
+pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
+    let dest = headless::destination(task, kind);
+    let (registry, options, secrets, settings) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.registry.clone(), st.config.uploader_options(&dest), st.secrets.clone(), st.config.upload.clone())
+    });
+    // "Simultaneous uploads": wait for a free slot (cancelled by "Stop all uploads").
+    let generation = upload_generation();
+    let _slot = loop {
+        if let Some(s) = UploadSlot::take(settings.max_parallel) {
+            break s;
+        }
+        if upload_generation() != generation {
+            anyhow::bail!("upload cancelled");
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+    };
+    cx.update(|cx| crate::ui::progress::begin(&dest, cx));
+    // Custom uploaders may ask the user ({inputbox}, {select}) or show text ({outputbox}).
+    let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
+    let res = cx.background_spawn(async move { run_upload(&registry, &dest, &options, &secrets, &settings, &data, &interactor) }).await;
+    cx.update(|cx| {
+        crate::ui::progress::end(cx);
+        // Uploaders may refresh OAuth tokens while uploading; persist them.
+        if let Ok(r) = &res
+            && !r.updated_secrets.is_empty()
+        {
+            let st = AppState::get_mut(cx);
+            for (k, v) in &r.updated_secrets {
+                st.secrets.set(k.clone(), v.clone());
+            }
+            let _ = st.secrets.save();
+        }
+    });
+    res
+}
+
+fn run_upload(
+    registry: &Registry,
+    dest: &str,
+    options: &toml::Table,
+    secrets: &Secrets,
+    settings: &UploadSettings,
+    data: &UploadData,
+    interactor: &crate::ui::uploader_prompt::Interactor,
+) -> anyhow::Result<UploadResult> {
+    let cancel = CancelFlag::register();
+    let progress = |done: u64, total: u64| crate::ui::progress::report(done, total);
+    let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
+    let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
+    captare_upload::upload(registry, dest, &ctx, data)
+}
+
+/// "Stop all uploads": every running upload or shortening registers its own cancel flag
+/// here (a single shared flag was reset by the next upload of a batch, so a folder upload
+/// carried on), and batches stop when the generation changes.
+static ACTIVE_UPLOADS: std::sync::Mutex<Vec<Arc<AtomicBool>>> = std::sync::Mutex::new(Vec::new());
+static UPLOAD_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A registered cancel flag, unregistered on drop.
+struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    fn register() -> CancelFlag {
+        let f = Arc::new(AtomicBool::new(false));
+        if let Ok(mut v) = ACTIVE_UPLOADS.lock() {
+            v.push(f.clone());
+        }
+        CancelFlag(f)
+    }
+}
+
+impl Drop for CancelFlag {
+    fn drop(&mut self) {
+        if let Ok(mut v) = ACTIVE_UPLOADS.lock() {
+            v.retain(|f| !Arc::ptr_eq(f, &self.0));
+        }
+    }
+}
+
+/// Uploads running now, limited by `upload.max_parallel`.
+static UPLOADS_RUNNING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// One of the `max_parallel` upload slots, released on drop.
+struct UploadSlot;
+
+impl UploadSlot {
+    fn take(limit: u32) -> Option<UploadSlot> {
+        take_slot(&UPLOADS_RUNNING, limit).then_some(UploadSlot)
+    }
+}
+
+impl Drop for UploadSlot {
+    fn drop(&mut self) {
+        UPLOADS_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Count one more upload when fewer than `limit` (at least 1) are running.
+fn take_slot(running: &std::sync::atomic::AtomicU32, limit: u32) -> bool {
+    use std::sync::atomic::Ordering;
+    running.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < limit.max(1)).then_some(n + 1)).is_ok()
+}
+
+fn upload_generation() -> u64 {
+    UPLOAD_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn cancel_uploads() {
+    UPLOAD_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(v) = ACTIVE_UPLOADS.lock() {
+        for f in v.iter() {
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// After-upload tasks: shorten, copy, open, QR, notify, history.
+pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: HistoryEntry, cx: &mut AsyncApp) -> UploadResult {
+    use AfterUploadTask as U;
+    let has = |t: U| task.after_upload.contains(&t);
+    if has(U::ShortenUrl)
+        && r.short_url.is_none()
+        && let Some(url) = r.url.clone()
+    {
+        let t = task.clone();
+        match shorten(url, &t, cx).await {
+            Ok(s) => r.short_url = Some(s),
+            // The full link is still used; say why it isn't short.
+            Err(e) => cx.update(|cx| error(tr("URL shortening failed"), &e, cx)),
+        }
+    }
+    let best = r.short_url.clone().or(r.url.clone());
+    if let Some(url) = &best {
+        if has(U::CopyUrlToClipboard) {
+            let u = url.clone();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(u) }).await {
+                cx.update(|cx| error(tr("Copying the link failed"), &e, cx));
+            }
+        }
+        if has(U::OpenUrl) {
+            let u = url.clone();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::portal::open_uri(&u) }).await {
+                cx.update(|cx| error(tr("Cannot open the link"), &e, cx));
+            }
+        }
+        if has(U::ShowQrCode) {
+            let u = url.clone();
+            cx.update(|cx| crate::ui::tools::open_qr(u, cx));
+        }
+        if has(U::ShareUrl)
+            && let Err(e) = share(url.clone(), cx).await
+        {
+            cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
+        }
+    }
+    if has(U::ShowAfterUploadWindow) {
+        let r2 = r.clone();
+        let file = entry.file_path.clone().filter(|_| entry.kind == EntryKind::Image);
+        cx.update(|cx| crate::ui::task_windows::after_upload_window(r2, file, cx));
+    }
+    headless::fill_urls(&mut entry, &r);
+    if entry.id > 0 {
+        let hist = cx.update(|cx| AppState::get(cx).history.clone());
+        let e2 = entry.clone();
+        cx.background_spawn(async move {
+            if let Ok(h) = hist.lock() {
+                let _ = h.update_urls(&e2);
+            }
+        })
+        .await;
+    } else {
+        // Not recorded yet (uploaded files and text): honours "history off" and the
+        // entry limit.
+        entry.id = record_history(&entry, None, cx).await.unwrap_or(0);
+    }
+    cx.update(|cx| {
+        if has(U::ShowNotification) {
+            let mut actions = vec![];
+            if let Some(u) = &best {
+                actions.push((Command::OpenUrl { url: u.clone() }, tr("Open")));
+                actions.push((Command::CopyText { text: u.clone() }, tr("Copy Link")));
+            }
+            notify(trf!("Uploaded to {host}", host = r.host), best.clone().unwrap_or_else(|| tr("Upload finished").into()), entry.file_path.clone().filter(|p| p.exists()), actions, cx);
+        }
+        crate::ui::main_window::refresh_history(cx);
+    });
+    r
+}
+
+/// Share `url` with the configured service: Pushbullet pushes it through the API with
+/// the Pushbullet destination's token; the others open a share page in the browser.
+async fn share(url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
+    share_with(None, url, cx).await
+}
+
+/// Share `url` with `service` (or the configured share service): Pushbullet pushes it,
+/// the others open their share page in the browser.
+pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
+    let (svc, settings, token, device) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        let svc = service.unwrap_or_else(|| st.config.share_service.clone());
+        let opts = st.config.uploader_options("pushbullet");
+        let device = opts.get("device_iden").and_then(|v| v.as_str()).map(str::to_string);
+        (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device)
+    });
+    if svc == "pushbullet" {
+        let token = token.ok_or_else(|| anyhow!("Pushbullet needs an access token: set it up under Destinations → Pushbullet"))?;
+        return cx.background_spawn(async move { captare_upload::share::pushbullet_link(&settings, &token, &url, device.as_deref()) }).await;
+    }
+    let link = captare_upload::share_url(&svc, &url).ok_or_else(|| anyhow!("unknown share service \"{svc}\""))?;
+    cx.background_spawn(async move { captare_capture::portal::open_uri(&link) }).await
+}
+
+pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<String> {
+    let dest = task.url_shortener.clone();
+    let (registry, options, secrets, settings) = cx.update(|cx| {
+        let st = AppState::get(cx);
+        (st.registry.clone(), st.config.uploader_options(&dest), st.secrets.clone(), st.config.upload.clone())
+    });
+    let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
+    cx.background_spawn(async move {
+        let cancel = CancelFlag::register();
+        let progress = |_: u64, _: u64| {};
+        let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
+        let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
+        captare_upload::shorten(&registry, &dest, &ctx, &url)
+    })
+    .await
+}
+
+/// Upload arbitrary files (CLI, drag & drop, watch folders, file dialog). Images with
+/// private metadata go through [`crate::import::prepare`] first (ask / strip / keep).
+pub fn upload_files(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App) {
+    crate::import::prepare(paths, cx, move |files, cx| upload_prepared(files, workflow, cx));
+}
+
+fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, cx: &mut App) {
+    let task = AppState::config(cx).task_for(workflow.as_deref());
+    let generation = upload_generation();
+    cx.spawn(async move |cx| {
+        for f in files {
+            // "Stop all uploads" also drops the rest of the batch.
+            if upload_generation() != generation {
+                f.cleanup();
+                continue;
+            }
+            let plan = match headless::plan_file(&f.path, &f.original) {
+                Ok(p) => p,
+                Err(e) => {
+                    cx.update(|cx| error(tr("Upload failed"), &e, cx));
+                    f.cleanup();
+                    continue;
+                }
+            };
+            let result = upload(plan.data, plan.kind, &task, cx).await;
+            f.cleanup();
+            match result {
+                Ok(r) => {
+                    after_upload(r, &task, plan.entry, cx).await;
+                }
+                Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+            }
+        }
+    })
+    .detach();
+}
+
+pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
+    let task = AppState::config(cx).task_for(workflow.as_deref());
+    cx.spawn(async move |cx| {
+        let (entry, data) = headless::text_upload(text);
+        match upload(data, DataKind::Text, &task, cx).await {
+            Ok(r) => {
+                after_upload(r, &task, entry, cx).await;
+            }
+            Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+        }
+    })
+    .detach();
+}
+
+/// Upload whatever is on the clipboard (image, files, URL or text).
+pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
+    let task = AppState::config(cx).task_for(workflow.as_deref());
+    let shorten_urls = AppState::config(cx).upload.shorten_clipboard_urls;
+    let text_as_file = AppState::config(cx).upload.clipboard_text_as_file;
+    cx.spawn(async move |cx| {
+        let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
+        use captare_capture::clipboard::ClipboardContent as C;
+        match content {
+            Ok(C::Image { data, .. }) => {
+                let img = cx.background_spawn(async move { captare_image::encode::decode(&data) }).await;
+                match img {
+                    Ok(img) => {
+                        let mut t = task.clone();
+                        t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
+                        if let Err(e) = process_image(img, CaptureMeta::default(), t, cx).await {
+                            cx.update(|cx| error(tr("Upload failed"), &e, cx));
+                        }
+                    }
+                    Err(e) => cx.update(|cx| error(tr("Clipboard image unreadable"), &e, cx)),
+                }
+            }
+            Ok(C::Files(files)) => cx.update(|cx| upload_files(files, workflow.clone(), cx)),
+            Ok(C::Text(t)) => {
+                let trimmed = t.trim().to_string();
+                let is_url = url_like(&trimmed);
+                if is_url && shorten_urls {
+                    match shorten(trimmed.clone(), &task, cx).await {
+                        Ok(s) => {
+                            let s2 = s.clone();
+                            cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await.ok();
+                            cx.update(|cx| notify_text(tr("Short URL copied"), s, cx));
+                        }
+                        Err(e) => cx.update(|cx| error(tr("Shortening failed"), &e, cx)),
+                    }
+                } else if !trimmed.is_empty() && text_as_file {
+                    // "Upload clipboard text as a file": to the file destination, as a .txt.
+                    let (entry, data) = headless::text_file_upload(t);
+                    match upload(data, DataKind::File, &task, cx).await {
+                        Ok(r) => {
+                            after_upload(r, &task, entry, cx).await;
+                        }
+                        Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+                    }
+                } else if !trimmed.is_empty() {
+                    cx.update(|cx| upload_text(t, workflow.clone(), cx));
+                }
+            }
+            Ok(C::Empty) => cx.update(|cx| notify_text(tr("Clipboard is empty"), "", cx)),
+            Err(e) => cx.update(|cx| error(tr("Cannot read clipboard"), &e, cx)),
+        }
+    })
+    .detach();
+}
+
+pub fn url_like(s: &str) -> bool {
+    (s.starts_with("https://") || s.starts_with("http://")) && !s.contains(char::is_whitespace) && s.len() < 8192
+}
+
+/// Process a finished recording (or any non-image file) with the after-capture tasks
+/// that make sense for files.
+pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
+    use AfterCaptureTask as T;
+    let has = |t: T| task.after_capture.contains(&t);
+    let mut entry = HistoryEntry::new(kind, path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+    entry.file_path = Some(path.clone());
+    entry.size = std::fs::metadata(&path).ok().map(|m| m.len());
+    entry.id = record_history(&entry, None, cx).await.unwrap_or(0);
+    let mut out = Outcome { history_id: (entry.id > 0).then_some(entry.id), ..Outcome::default() };
+    if has(T::CopyFileToClipboard) || has(T::CopyImageToClipboard) {
+        let p = path.clone();
+        if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_files(vec![p]) }).await {
+            cx.update(|cx| error(tr("Copying the file to the clipboard failed"), &e, cx));
+        }
+    }
+    if has(T::CopyFilePathToClipboard) {
+        let s = path.display().to_string();
+        if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).await {
+            cx.update(|cx| error(tr("Copying the file path failed"), &e, cx));
+        }
+    }
+    if has(T::CopyFolderPathToClipboard)
+        && let Some(dir) = path.parent()
+    {
+        let s = dir.display().to_string();
+        if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).await {
+            cx.update(|cx| error(tr("Copying the folder path failed"), &e, cx));
+        }
+    }
+    if has(T::RunActions) {
+        let config = cx.update(|cx| AppState::config(cx).clone());
+        run_actions(&config, &path, cx).await;
+    }
+    if has(T::UploadImage) {
+        // Animated images (GIF/WebP/APNG recordings) go to the image host, videos to the file host.
+        let dkind = if kind == EntryKind::Image { DataKind::Image } else { DataKind::File };
+        let mut name = entry.file_name.clone();
+        let mut utask = task.clone();
+        let mut go = true;
+        if has(T::ShowBeforeUploadWindow) {
+            let d = if dkind == DataKind::Image { task.image_destination.clone() } else { task.file_destination.clone() };
+            let rx = cx.update(|cx| crate::ui::task_windows::before_upload_window(None, name.clone(), dkind, d, cx));
+            match rx.await.ok().flatten() {
+                Some((n, d)) => {
+                    name = n;
+                    if dkind == DataKind::Image {
+                        utask.image_destination = d;
+                    } else {
+                        utask.file_destination = d;
+                    }
+                }
+                None => go = false,
+            }
+        }
+        if go {
+            let mime = captare_upload::mime_for_path(&path).to_string();
+            let data = UploadData::File { path: path.clone(), name, mime };
+            match upload(data, dkind, &utask, cx).await {
+                Ok(r) => {
+                    let id = entry.id;
+                    let r = after_upload(r, &task, entry, cx).await;
+                    out.set_upload(&r);
+                    if has(T::DeleteFileAfterUpload) {
+                        delete_after_upload(std::slice::from_ref(&path), id, cx).await;
+                    }
+                    // after_upload already notified; still honor "Show in file manager".
+                    if has(T::ShowInFileManager) {
+                        show_in_file_manager(path.clone(), cx).await;
+                    }
+                    out.file = Some(path).filter(|p| p.exists());
+                    return out;
+                }
+                Err(e) => {
+                    out.errors.push(format!("Upload failed: {e:#}"));
+                    cx.update(|cx| error(tr("Upload failed"), &e, cx));
+                }
+            }
+        }
+    }
+    if has(T::ShowInFileManager) {
+        show_in_file_manager(path.clone(), cx).await;
+    }
+    cx.update(|cx| {
+        notify(
+            tr("Recording saved"),
+            path.display().to_string(),
+            None,
+            vec![(Command::OpenPath { path: path.clone() }, tr("Open")), (Command::RevealPath { path: path.clone() }, tr("Show in Folder"))],
+            cx,
+        );
+        crate::ui::main_window::refresh_history(cx);
+    });
+    out.file = Some(path).filter(|p| p.exists());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use AfterCaptureTask as T;
+
+    #[test]
+    fn file_needs_keeps_files_the_user_is_handed() {
+        assert_eq!(file_needs(&[T::CopyImageToClipboard, T::PinToScreen, T::PerformOcr]), (false, false));
+        assert_eq!(file_needs(&[T::SaveImageToFile]), (true, true));
+        // Upload, print and actions read a temporary copy.
+        for t in [T::UploadImage, T::SendImageToPrinter, T::RunActions, T::SaveImageToFileAs] {
+            assert_eq!(file_needs(&[t]), (false, true), "{t:?}");
+        }
+        // These give the user the file or its location, so it must stay on disk.
+        for t in [T::CopyFileToClipboard, T::CopyFilePathToClipboard, T::CopyFolderPathToClipboard, T::ShowInFileManager] {
+            assert_eq!(file_needs(&[T::UploadImage, t]), (true, true), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn save_as_picks_format_from_extension() {
+        let png = ImageFormat::Png;
+        assert_eq!(save_as_target("/x/shot".into(), png), (PathBuf::from("/x/shot.png"), png));
+        assert_eq!(save_as_target("/x/shot.JPG".into(), png), (PathBuf::from("/x/shot.JPG"), ImageFormat::Jpeg));
+        assert_eq!(save_as_target("/x/shot.webp".into(), ImageFormat::Jpeg), (PathBuf::from("/x/shot.webp"), ImageFormat::Webp));
+        // Unknown extension: the name is kept, the configured format is written.
+        assert_eq!(save_as_target("/x/shot.v2".into(), png), (PathBuf::from("/x/shot.v2"), png));
+    }
+
+    #[test]
+    fn outcomes_become_replies() {
+        use crate::command::ReplyStatus;
+        assert_eq!(Outcome::cancelled().into_reply().status, ReplyStatus::Cancelled);
+        let ok = Outcome { file: Some("/s/a.png".into()), url: Some("https://x/a".into()), ..Outcome::default() }.into_reply();
+        assert_eq!(ok.status, ReplyStatus::Ok);
+        assert_eq!(ok.data["file"], "/s/a.png");
+        assert_eq!(ok.data["url"], "https://x/a");
+        assert!(ok.data.get("short_url").is_none());
+        // Saved but the upload failed: an error that still carries the file.
+        let r = Outcome { file: Some("/s/a.png".into()), errors: vec!["Upload failed: 500".into()], ..Outcome::default() }.into_reply();
+        assert_eq!(r.status, ReplyStatus::Error);
+        assert_eq!(r.message.as_deref(), Some("Upload failed: 500"));
+        assert_eq!(r.data["file"], "/s/a.png");
+    }
+
+    #[test]
+    fn upload_slots_respect_the_limit() {
+        let running = std::sync::atomic::AtomicU32::new(0);
+        assert!(take_slot(&running, 2));
+        assert!(take_slot(&running, 2));
+        assert!(!take_slot(&running, 2));
+        running.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(take_slot(&running, 2));
+        // 0 means "one at a time", never "none".
+        let none = std::sync::atomic::AtomicU32::new(0);
+        assert!(take_slot(&none, 0));
+        assert!(!take_slot(&none, 0));
+    }
+
+    #[test]
+    fn thumbnail_sits_next_to_the_file() {
+        assert_eq!(thumbnail_file(Path::new("/p/firefox_2026.jpg")), PathBuf::from("/p/firefox_2026-thumbnail.png"));
+    }
+}

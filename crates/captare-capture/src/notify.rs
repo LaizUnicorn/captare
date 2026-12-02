@@ -1,0 +1,263 @@
+//! Desktop notifications with actions.
+//!
+//! Linux: `org.freedesktop.Notifications` over D-Bus (KDE, GNOME, dunst, mako, swaync…),
+//! with the action listener on a background thread. Action buttons and body markup are
+//! used only when the server advertises them; without a server, [`show`] fails fast
+//! with [`NoServer`] (logged once). Windows/macOS: `notify-rust`.
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+#[derive(Debug, Clone, Default)]
+pub struct Notification {
+    pub summary: String,
+    pub body: String,
+    /// Image shown in the notification (e.g. the screenshot thumbnail).
+    pub image: Option<PathBuf>,
+    /// `(action_key, label)`. The key `"default"` is the click-on-body action.
+    pub actions: Vec<(String, String)>,
+}
+
+/// Escape text for notification servers that interpret a subset of HTML in the body.
+pub fn escape_markup(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// No notification server answered (none running, or it doesn't respond): callers
+/// that must not lose the message (errors) show it another way.
+#[derive(Debug, Clone, Copy)]
+pub struct NoServer;
+
+impl std::fmt::Display for NoServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no notification server is running (org.freedesktop.Notifications)")
+    }
+}
+
+impl std::error::Error for NoServer {}
+
+/// Whether an error from [`show`] means there is no notification server.
+pub fn is_no_server(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<NoServer>()) || e.downcast_ref::<NoServer>().is_some()
+}
+
+/// Whether the notification server shows action buttons (`None`: no server). Probes
+/// D-Bus (cached).
+pub fn supports_actions() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::capabilities().map(|c| c.iter().any(|x| x == "actions"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Some(true)
+}
+
+/// Whether a notification server answered the last probe, without probing (`None`:
+/// not probed yet). For UI that renders often.
+pub fn cached_available() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::cached().map(|c| c.is_some())
+    }
+    #[cfg(not(target_os = "linux"))]
+    Some(true)
+}
+
+/// Show a notification. `on_action` is called at most once with the invoked action key.
+pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::show(n, on_action)
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let mut nr = notify_rust::Notification::new();
+        nr.appname(captare_core::APP_NAME).summary(&n.summary).body(&n.body);
+        #[cfg(windows)]
+        nr.app_id(captare_core::APP_ID);
+        if let Some(img) = &n.image {
+            nr.image_path(&img.to_string_lossy());
+        }
+        for (k, l) in &n.actions {
+            nr.action(k, l);
+        }
+        let handle = nr.show()?;
+        #[cfg(windows)]
+        {
+            let _ = (handle, on_action);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = handle;
+            let _ = on_action;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use anyhow::Result;
+    use zbus::blocking::MessageIterator;
+    use zbus::zvariant::Value;
+    use zbus::MatchRule;
+
+    use super::{escape_markup, Notification, NoServer};
+
+    /// What the notification server supports (`GetCapabilities`), re-checked a while
+    /// after "no server" since a daemon (dunst, mako) may start after us.
+    struct Probe {
+        at: Instant,
+        caps: Option<Vec<String>>,
+    }
+    static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
+    static LOGGED_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn cached() -> Option<Option<Vec<String>>> {
+        PROBE.lock().ok()?.as_ref().map(|p| p.caps.clone())
+    }
+
+    pub fn capabilities() -> Option<Vec<String>> {
+        let mut p = PROBE.lock().ok()?;
+        if let Some(pr) = p.as_ref()
+            && (pr.caps.is_some() || pr.at.elapsed() < Duration::from_secs(30))
+        {
+            return pr.caps.clone();
+        }
+        let caps = (|| {
+            let bus = crate::services::session_bus()?;
+            let r = bus
+                .call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "GetCapabilities", &())
+                .map_err(|e| log::debug!("notification server: {e}"))
+                .ok()?;
+            r.body().deserialize::<Vec<String>>().ok()
+        })();
+        match &caps {
+            Some(c) => {
+                log::debug!("notification server capabilities: {}", c.join(", "));
+                LOGGED_MISSING.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            None if !LOGGED_MISSING.swap(true, std::sync::atomic::Ordering::Relaxed) => {
+                log::warn!("no notification server on the session bus (install one, e.g. dunst, mako or swaync, if your desktop has none); errors will be shown in a window instead");
+            }
+            None => {}
+        }
+        *p = Some(Probe { at: Instant::now(), caps: caps.clone() });
+        caps
+    }
+
+    pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) -> Result<()> {
+        let Some(caps) = capabilities() else { return Err(NoServer.into()) };
+        let has = |c: &str| caps.iter().any(|x| x == c);
+        let conn = crate::services::session_bus().ok_or(NoServer)?;
+        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Value::from(captare_core::APP_ID));
+        // Servers ignore hints they don't know (spec), so the image needs no capability.
+        let image_uri = n.image.as_ref().filter(|p| p.is_file()).map(|p| crate::util::file_uri(p));
+        if let Some(u) = &image_uri {
+            hints.insert("image-path", Value::from(u.as_str()));
+        }
+        // Buttons only where the server shows them; elsewhere the body says enough.
+        let use_actions = has("actions") && !n.actions.is_empty();
+        let mut actions: Vec<&str> = Vec::new();
+        if use_actions {
+            for (k, l) in &n.actions {
+                actions.push(k);
+                actions.push(l);
+            }
+        }
+        // Markup escapes would show literally on servers without body markup.
+        let body = if has("body-markup") { escape_markup(&n.body) } else { n.body.clone() };
+
+        // Subscribe before sending so no signal is missed.
+        let iter = if use_actions {
+            let rule = MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .interface("org.freedesktop.Notifications")?
+                .path("/org/freedesktop/Notifications")?
+                .build();
+            Some(MessageIterator::for_match_rule(rule, &conn, Some(16))?)
+        } else {
+            None
+        };
+        let reply = conn.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(captare_core::APP_NAME, 0u32, captare_core::APP_ID, n.summary.as_str(), body.as_str(), actions, hints, -1i32),
+        );
+        let reply = match reply {
+            Ok(r) => r,
+            Err(e) => {
+                // The server went away: probe again next time.
+                if let Ok(mut p) = PROBE.lock() {
+                    *p = None;
+                }
+                return Err(anyhow::Error::from(e).context(NoServer));
+            }
+        };
+        let id: u32 = reply.body().deserialize()?;
+        // Only the notification server that answered may trigger actions: any other
+        // session-bus peer could otherwise forge `ActionInvoked` for our id.
+        let server = reply.header().sender().map(|s| s.to_string());
+        if let Some(iter) = iter {
+            std::thread::Builder::new().name("captare-notify".into()).spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(600);
+                for msg in iter {
+                    if Instant::now() > deadline {
+                        break;
+                    }
+                    let Ok(msg) = msg else { break };
+                    let h = msg.header();
+                    if server.is_some() && h.sender().map(|s| s.to_string()) != server {
+                        continue;
+                    }
+                    match h.member().map(|m| m.as_str()) {
+                        Some("ActionInvoked") => {
+                            if let Ok((nid, key)) = msg.body().deserialize::<(u32, String)>()
+                                && nid == id
+                            {
+                                on_action(key);
+                                break;
+                            }
+                        }
+                        Some("NotificationClosed") => {
+                            if let Ok((nid, _)) = msg.body().deserialize::<(u32, u32)>()
+                                && nid == id
+                            {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            })?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn markup() {
+        assert_eq!(super::escape_markup("<b>a&b</b>"), "&lt;b&gt;a&amp;b&lt;/b&gt;");
+    }
+}

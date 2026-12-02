@@ -1,0 +1,66 @@
+# Command line
+
+Every action of the app can be run from a terminal, a script or a desktop shortcut.
+Each command also has a manual page: `man captare`, `man captare-capture`,
+`man captare-history-list`, … (`captare COMMAND --help` shows the same text).
+
+## Actions
+
+Single-word actions are what desktop shortcuts bind: they hand the action to the running
+app (starting it if needed) and return at once.
+
+```sh
+captare                    # start in the tray (or show the window if already running)
+captare region             # any action; delivered to the running instance
+captare fullscreen | window | active-window | screen-record | screen-record-gif | ocr
+captare upload FILE...     # upload files
+captare edit FILE          # annotate an image
+captare --workflow "Upload to S3" region
+captare --help             # every action and subcommand
+```
+
+## Subcommands for scripts
+
+Subcommands print results on stdout,
+messages and errors on stderr, accept `--json` and `-q`, and exit with 0 (ok), 1 (failed),
+2 (bad usage), 3 (`status`: not running) or 130 (cancelled).
+
+```sh
+# Screenshots. Without -o/--no-tasks your after-capture tasks run, like the hotkey, and the
+# saved file and/or link is printed. Fullscreen, monitor, active window, --geometry and
+# stored regions work without the app; region/window selection uses the running app.
+captare capture fullscreen -o shot.png          # just the image (also --format, --delay)
+captare capture monitor 1 -o - | wl-copy        # PNG on stdout
+captare capture region --geometry 0,0,800,600 --no-tasks   # save to the screenshots folder
+captare capture region -o sel.png --upload      # select, save, upload, print the link
+captare capture active-window --clipboard --no-cursor
+
+# Uploads without the app (configured destinations, history recorded). Image metadata is
+# removed when the setting is "Ask" (the CLI can't ask); --keep-metadata keeps it.
+captare upload --print a.png b.zip              # one link per line
+echo hello | captare upload --text              # text host
+captare upload -d imgur --json shot.png
+captare shorten https://example.com/a/long/link
+captare destinations list --kind image
+
+captare history list --limit 5 --json           # also search, show, open, copy-url, delete
+captare history clear                           # asks first (--yes in scripts); files are kept
+
+captare qr encode "hello" -o qr.png ; captare qr decode qr.png ; captare qr scan
+captare ocr shot.png ; captare ocr --screen
+captare hash --algorithm blake3 file.iso ; captare metadata strip photo.jpg -o clean.jpg
+captare image convert a.png -o a.webp ; captare image resize a.png -o b.png --scale 50
+captare image effects a.png -o b.png --preset Showcase
+captare color pick                              # via the app
+
+captare record start [--gif] [--fullscreen|--window] ; captare record stop   # via the app
+captare open settings ; captare status ; captare quit   # quit waits until it has exited
+captare workflow list ; captare workflow run "Upload to S3"
+captare config get capture.backend ; captare config set general.play_sounds false
+captare config edit                             # $EDITOR; checked before saving
+captare completions bash|zsh|fish ; captare man --dir DIR   # man pages
+```
+
+`config` only touches `config.toml`; secrets are never printed or set from the command line.
+The packages and `scripts/install.sh` install the completions and the manual: `man captare`, plus a
+page for every command (`man captare-capture`, `man captare-history-list`, …).

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.captare.Captare</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Captare</name>
+  <summary>Capture, record, annotate and share your screen</summary>
+  <description>
+    <p>Captare is a fast screenshot and screen recording tool written in Rust. It captures
+    regions, windows and monitors natively on Wayland and X11, lets you annotate the
+    result, and runs configurable after-capture workflows: copy, save, upload to dozens of
+    hosts (including ShareX custom uploaders), shorten links, recognise text and more.</p>
+  </description>
+  <launchable type="desktop-id">io.github.captare.Captare.desktop</launchable>
+  <url type="homepage">https://github.com/LaizUnicorn/captare</url>
+  <url type="bugtracker">https://github.com/LaizUnicorn/captare/issues</url>
+  <provides><binary>captare</binary></provides>
+  <categories><category>Graphics</category><category>Utility</category></categories>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,952 @@
+//! Application settings page.
+
+use crate::ui::main_window::*;
+
+impl MainWindow {
+    pub(in crate::ui::main_window) fn page_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        // Copy only the sections shown here; the closures below need `cx` mutably.
+        let (general, capture, region, recording, upload, ocr, history) = {
+            let c = AppState::config(cx);
+            (c.general.clone(), c.capture.clone(), c.region.clone(), c.recording.clone(), c.upload.clone(), c.ocr.clone(), c.history.clone())
+        };
+        let ocr_languages = ocr.languages.clone();
+        let ent = cx.entity();
+        let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
+        let r1 = refresh.clone();
+        let r2 = refresh.clone();
+        let r3 = refresh.clone();
+        let r4 = refresh.clone();
+        let r5 = refresh.clone();
+        let r6 = refresh.clone();
+        let r7 = refresh.clone();
+        let r8 = refresh.clone();
+        let r9 = refresh.clone();
+        let r10 = refresh.clone();
+        let r11 = refresh.clone();
+        let langs = self.bound_text("ocr-langs", ocr_languages, "eng", |c, v| c.ocr.languages = v, window, cx);
+        let proxy = self.bound_text(
+            "proxy",
+            upload.proxy.clone().unwrap_or_default(),
+            "http://127.0.0.1:8080",
+            |c, v| c.upload.proxy = (!v.trim().is_empty()).then(|| v.trim().to_string()),
+            window,
+            cx,
+        );
+        let rec_dir = self.bound_text(
+            "rec-dir",
+            recording.output_dir.display().to_string(),
+            "~/Videos/Captare",
+            |c, v| {
+                // Empty: back to the default folder (never the working directory).
+                c.recording.output_dir = if v.trim().is_empty() { captare_core::paths::default_recordings_dir() } else { captare_core::fsutil::expand_home(v.trim()) }
+            },
+            window,
+            cx,
+        );
+        // Busy (being created, or capturing): "Starting…"; none after a failure.
+        let backend_name = match AppState::get(cx).capturer.try_lock() {
+            Ok(g) => g.as_ref().map(|c| pretty_backend(c.backend_name())).unwrap_or_else(|| tr("Not available").into()),
+            Err(_) => tr("Starting…").into(),
+        };
+        let proxy_error = upload.proxy.as_deref().and_then(|p| ureq::Proxy::new(p).err()).map(|e| trf!("Invalid proxy: {error}", error = e));
+        let langs_ok = captare_tools::ocr::valid_languages(&ocr.languages);
+        let autostart_on = crate::ui::autostart::is_enabled().unwrap_or(general.autostart);
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
+            .child(heading(tr("Settings"), t))
+            .child(
+                card(Some(tr("General")), t)
+                    .child(row(
+                        tr("Language"),
+                        Some(tr("System follows your desktop's language")),
+                        self.language_picker(t, cx),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Theme"),
+                        Some(tr("System follows your desktop's color scheme and accent")),
+                        segmented(
+                            "theme",
+                            &[(ThemePref::System, tr("System")), (ThemePref::Light, tr("Light")), (ThemePref::Dark, tr("Dark"))],
+                            &general.theme,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.general.theme = v);
+                                let appearance = cx.window_appearance();
+                                let st = AppState::config(cx).general.clone();
+                                let def = captare_core::config::General::default().accent;
+                                cx.set_global(Theme::detect(st.theme, appearance, (st.accent != def).then(|| crate::theme::from_core(st.accent))));
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(tr("Icons"), Some(tr("Use Captare's own icons, your desktop's icon theme, or any installed theme")), self.icon_theme_picker(t, cx), t))
+                    .child(row(
+                        tr("Tray Icon"),
+                        Some(tr("Show Captare in the panel's system tray")),
+                        switch("tray", general.show_tray_icon, t).on_click(|_, _, cx| {
+                            let on = !AppState::config(cx).general.show_tray_icon;
+                            AppState::update_config(cx, |c| c.general.show_tray_icon = on);
+                            crate::app::set_tray_visible(on, cx);
+                            cx.refresh_windows();
+                        }),
+                        t,
+                    ))
+                    .when(general.show_tray_icon && crate::app::tray_missing(), |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(crate::tray::no_tray_hint())))
+                    .when(cfg!(target_os = "linux"), |d| {
+                        d.child(row(tr("File Manager"), Some(tr("Opens folders: Screenshots Folder, Show in Folder")), self.file_manager_picker(t, cx), t))
+                    })
+                    .child(row(
+                        tr("Sidebar Logo"),
+                        Some(tr("Show the Captare logo and name above the Home tab")),
+                        self.toggle("sidebar-logo", general.sidebar_logo, |c| c.general.sidebar_logo = !c.general.sidebar_logo, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Start Minimized to Tray"),
+                        Some(tr("Open no window on start while the tray icon is shown")),
+                        self.toggle("min", general.start_minimized, |c| c.general.start_minimized = !c.general.start_minimized, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Start with the Desktop"),
+                        Some(tr("Runs in the background after you log in")),
+                        switch("autostart", autostart_on, t).on_click(move |_, _, cx| {
+                            let on = !crate::ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
+                            // Off the UI thread: in a Flatpak this asks the desktop, which may
+                            // show a dialog.
+                            cx.spawn(async move |cx| {
+                                let r = cx.background_spawn(async move { crate::ui::autostart::set(on) }).await;
+                                cx.update(|cx| {
+                                    match r {
+                                        Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
+                                        Err(e) => crate::pipeline::error(tr("Autostart"), &e, cx),
+                                    }
+                                    cx.refresh_windows();
+                                });
+                            })
+                            .detach();
+                        }),
+                        t,
+                    ))
+                    .when_some(autostart_on.then(crate::ui::autostart::wm_startup_here).flatten(), |d, (desktop, file, line)| {
+                        d.child(div().text_xs().text_color(t.text_muted).child(trf!("{desktop} doesn't run autostart entries by itself. Add this to {file}:", desktop, file)))
+                            .child(div().pb_2().child(crate::ui::dialogs::code_block("autostart-line", line, t)))
+                    })
+                    .child(row(tr("Notifications"), Some(tr("Desktop notifications after captures, uploads and errors")), self.toggle("notif", general.show_notifications, |c| c.general.show_notifications = !c.general.show_notifications, t), t))
+                    .when(captare_capture::notify::cached_available() == Some(false), |d| {
+                        d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none.")))
+                    })
+                    .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", general.play_sounds, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
+                    .child(row(
+                        tr("Global Shortcuts"),
+                        Some(tr("Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead")),
+                        segmented(
+                            "hkb",
+                            &[(HotkeyBackend::Auto, tr("Automatic")), (HotkeyBackend::None, tr("Off (Use Desktop Settings)"))],
+                            &general.hotkey_backend,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.general.hotkey_backend = v);
+                                // Apply now: drop the registered shortcuts, or register them.
+                                if v == HotkeyBackend::None {
+                                    crate::app::stop_hotkeys(cx);
+                                } else {
+                                    crate::app::start_hotkeys(cx);
+                                }
+                                r1(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Capture")), t)
+                    .child(row(
+                        tr("Capture Backend"),
+                        Some(&trf!("In use: {backend}", backend = backend_name)),
+                        segmented(
+                            "cb",
+                            &capture_backend_choices(capture.backend),
+                            &capture.backend,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.capture.backend = v);
+                                // Recreate the capturer with the new backend. Dropping it waits for
+                                // any capture in progress, so never on the UI thread.
+                                let cap = AppState::get(cx).capturer.clone();
+                                let r2b = r2.clone();
+                                cx.spawn(async move |cx| {
+                                    let made = cx
+                                        .background_spawn(async move {
+                                            if let Ok(mut g) = cap.lock() {
+                                                *g = None;
+                                            }
+                                            AppState::with_capturer(&cap, v, |_| Ok(()))
+                                        })
+                                        .await;
+                                    cx.update(|cx| {
+                                        if let Err(e) = made {
+                                            crate::pipeline::error(tr("Capture backend unavailable"), &e, cx);
+                                        }
+                                        r2b(cx);
+                                    });
+                                })
+                                .detach();
+                                r2(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Window Decorations"),
+                        Some(tr("Include the title bar when capturing windows")),
+                        self.toggle("deco", capture.window_decorations, |c| c.capture.window_decorations = !c.capture.window_decorations, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Window Shadow"),
+                        Some(tr("Include the window's drop shadow in window captures (KDE Plasma)")),
+                        self.toggle("shadow", capture.window_shadow, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Shutter Sound"),
+                        Some(tr("Play a camera sound after each capture (when Sounds is on)")),
+                        self.toggle("shutter", capture.play_shutter_sound, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
+                        t,
+                    ))
+                    .child(row(tr("Crosshair"), None, self.toggle("cross", region.show_crosshair, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
+                    .child(row(
+                        tr("Magnifier Shape"),
+                        None,
+                        segmented(
+                            "magshape",
+                            &[(MagnifierShape::Square, tr("Square")), (MagnifierShape::Circle, tr("Circle"))],
+                            &region.magnifier_shape,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.region.magnifier_shape = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Magnifier Zoom"),
+                        None,
+                        segmented(
+                            "magzoom",
+                            &[(6u32, "6×"), (8, "8×"), (10, "10×"), (14, "14×"), (20, "20×")],
+                            &region.magnifier_zoom,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.region.magnifier_zoom = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(tr("Selection Info"), None, self.toggle("info", region.show_info, |c| c.region.show_info = !c.region.show_info, t), t))
+                    .child(row(
+                        tr("Annotation Toolbar"),
+                        Some(tr("Show drawing tools while selecting a region")),
+                        self.toggle("annot-toolbar", region.annotation_toolbar, |c| c.region.annotation_toolbar = !c.region.annotation_toolbar, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Multiple Regions"),
+                        Some(tr("Hold Ctrl to add regions; they are combined")),
+                        self.toggle("multi", region.multi_region, |c| c.region.multi_region = !c.region.multi_region, t),
+                        t,
+                    ))
+                    .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), snap_chips(&region.snap_sizes, t), t))
+                    .child(row(
+                        tr("Capture on Mouse Release"),
+                        Some(tr("Only when the annotation toolbar and the quick action toolbar are off")),
+                        self.toggle("release", region.confirm_on_release, |c| c.region.confirm_on_release = !c.region.confirm_on_release, t),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Screen Recording")), t)
+                    .child(row(
+                        tr("Video Format"),
+                        None,
+                        segmented(
+                            "vf",
+                            &[(VideoFormat::Mp4, "MP4"), (VideoFormat::Webm, "WebM"), (VideoFormat::Mkv, "MKV")],
+                            &recording.format,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.format = v);
+                                r3(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Animated Format"),
+                        None,
+                        segmented(
+                            "gf",
+                            &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")],
+                            &recording.gif_format,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.gif_format = v);
+                                r4(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Encoder"),
+                        None,
+                        segmented(
+                            "enc",
+                            &[(VideoEncoder::Auto, tr("Auto")), (VideoEncoder::Software, tr("Software")), (VideoEncoder::Vaapi, "VA-API"), (VideoEncoder::Nvenc, "NVENC")],
+                            &recording.encoder,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.encoder = v);
+                                r5(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Frame Rate"),
+                        None,
+                        segmented(
+                            "fps",
+                            &[(15u32, "15"), (24, "24"), (30, "30"), (60, "60")],
+                            &recording.fps,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.fps = v);
+                                r6(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("System Audio"),
+                        None,
+                        self.toggle("sysaudio", recording.record_system_audio, |c| c.recording.record_system_audio = !c.recording.record_system_audio, t),
+                        t,
+                    ))
+                    .child(row(tr("Microphone"), None, self.toggle("mic", recording.record_microphone, |c| c.recording.record_microphone = !c.recording.record_microphone, t), t))
+                    .child(row(tr("Show Cursor"), None, self.toggle("rcursor", recording.show_cursor, |c| c.recording.show_cursor = !c.recording.show_cursor, t), t))
+                    .child(row(
+                        tr("Save Recordings To"),
+                        None,
+                        div().flex().items_center().gap_2().w(px(380.0)).max_w_full().child(div().flex_1().min_w_0().child(rec_dir)).child(
+                            button("rec-dir-browse", tr("Browse…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                                cx.spawn(async move |cx| {
+                                    let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Save Recordings To"), false, true, &[]) }).await;
+                                    match r {
+                                        Ok(dirs) => {
+                                            if let Some(d) = dirs.into_iter().next() {
+                                                cx.update(|cx| {
+                                                    AppState::update_config(cx, |c| c.recording.output_dir = d);
+                                                    cx.refresh_windows();
+                                                });
+                                            }
+                                        }
+                                        Err(e) => cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), &e, cx)),
+                                    }
+                                })
+                                .detach();
+                            }),
+                        ),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Uploads & Privacy")), t)
+                    .child(row(
+                        tr("Metadata in Outside Images"),
+                        Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
+                        segmented(
+                            "import-meta",
+                            &ImportMetadata::ALL.map(|m| (m, tr(m.label()))),
+                            &general.import_metadata,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.general.import_metadata = v);
+                                r7(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Random File Names"),
+                        Some(tr("Do not reveal local file names to hosts")),
+                        self.toggle("rnd", upload.random_file_name, |c| c.upload.random_file_name = !c.upload.random_file_name, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Shorten Copied Links"),
+                        Some(tr("Uploading a URL from the clipboard shortens it")),
+                        self.toggle("shorten", upload.shorten_clipboard_urls, |c| c.upload.shorten_clipboard_urls = !c.upload.shorten_clipboard_urls, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Upload Clipboard Text as File"),
+                        Some(tr("Send copied text to the file destination as a .txt file instead of the text destination")),
+                        self.toggle("text-file", upload.clipboard_text_as_file, |c| c.upload.clipboard_text_as_file = !c.upload.clipboard_text_as_file, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Simultaneous Uploads"),
+                        Some(tr("More uploads wait until one finishes")),
+                        segmented(
+                            "max-parallel",
+                            &[(1u32, "1"), (2, "2"), (3, "3"), (5, "5"), (10, "10")],
+                            &upload.max_parallel,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.upload.max_parallel = v);
+                                r8(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Upload Timeout"),
+                        Some(tr("Give up on an upload that takes longer")),
+                        segmented(
+                            "timeout",
+                            &[(30u64, tr("30 s")), (60, tr("1 min")), (120, tr("2 min")), (300, tr("5 min")), (900, tr("15 min"))],
+                            &upload.timeout_secs,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.upload.timeout_secs = v);
+                                r9(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Allow Insecure HTTP"),
+                        Some(tr("Not recommended: credentials and files travel unencrypted")),
+                        self.toggle("http", upload.allow_insecure_http, |c| c.upload.allow_insecure_http = !c.upload.allow_insecure_http, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Proxy"),
+                        Some(proxy_error.as_deref().unwrap_or(tr("For uploads and downloads: http://, https:// or socks5:// address"))),
+                        div().w(px(300.0)).max_w_full().child(proxy),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("History")), t)
+                    .child(row(
+                        tr("Keep History"),
+                        Some(tr("Remember captures and uploads in History")),
+                        self.toggle("hist", history.enabled, |c| c.history.enabled = !c.history.enabled, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Keep Thumbnails"),
+                        Some(tr("Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files")),
+                        switch("keep-thumbs", history.keep_thumbnails, t).on_click(|_, _, cx| {
+                            let keep = !AppState::config(cx).history.keep_thumbnails;
+                            AppState::update_config(cx, |c| c.history.keep_thumbnails = keep);
+                            if keep {
+                                crate::ui::main_window::refresh_history(cx);
+                            } else {
+                                // Refresh once the files are gone, so Home shows the images instead.
+                                cx.spawn(async move |cx| {
+                                    cx.background_spawn(async { crate::pipeline::remove_all_thumbnails() }).await;
+                                    cx.update(crate::ui::main_window::refresh_history);
+                                })
+                                .detach();
+                            }
+                            cx.refresh_windows();
+                        }),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Maximum Entries"),
+                        Some(tr("The oldest entries are removed beyond this")),
+                        segmented(
+                            "hist-max",
+                            &[(1_000u32, "1,000"), (5_000, "5,000"), (10_000, "10,000"), (50_000, "50,000")],
+                            &history.max_entries,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.history.max_entries = v);
+                                r10(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Image Preview"),
+                        Some(tr("How clicking an item in History shows it")),
+                        segmented(
+                            "preview-mode",
+                            &[(captare_core::config::PreviewMode::Fullscreen, tr("Full Screen")), (captare_core::config::PreviewMode::InWindow, tr("Inside the Window"))],
+                            &history.preview_mode,
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.history.preview_mode = v);
+                                r11(cx);
+                            },
+                            t,
+                        ),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Text Recognition")), t)
+                    .child(row(
+                        tr("OCR Languages"),
+                        Some(if !captare_tools::ocr::is_available() {
+                            tr("Tesseract is not installed")
+                        } else if langs_ok {
+                            tr("Tesseract language codes joined with +, e.g. eng+deu")
+                        } else {
+                            tr("Invalid: use lowercase codes joined with +, e.g. eng+deu")
+                        }),
+                        div().w(px(300.0)).max_w_full().child(langs),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Copy Text to Clipboard"),
+                        None,
+                        self.toggle("ocr-copy", ocr.copy_to_clipboard, |c| c.ocr.copy_to_clipboard = !c.ocr.copy_to_clipboard, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Show Result Window"),
+                        Some(tr("Shows the text to review, copy or search")),
+                        self.toggle("ocr-window", ocr.show_result_window, |c| c.ocr.show_result_window = !c.ocr.show_result_window, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Single Line"),
+                        Some(tr("Read the selection as one line of text")),
+                        self.toggle("ocr-single", ocr.single_line, |c| c.ocr.single_line = !c.ocr.single_line, t),
+                        t,
+                    )),
+            )
+            .child(self.extra_settings(t, window, cx))
+            .child(
+                card(Some(tr("Files")), t).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            button("cfgdir", tr("Open Config Folder"), ButtonKind::Normal, t)
+                                .on_click(|_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: captare_core::paths::config_dir() })),
+                        )
+                        .child(button("reload", tr("Reload Config"), ButtonKind::Normal, t).on_click(|_, _, cx| AppState::get(cx).commands.send(Command::ReloadConfig)))
+                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.text_muted).child(captare_core::paths::config_file().display().to_string())),
+                ),
+            )
+    }
+
+    /// Settings → Language: a drop-down button.
+    fn language_picker(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let setting = AppState::config(cx).general.language.clone();
+        let label = language_choice_label(&setting);
+        let open = self.menu.open == Some(MenuKey::Language);
+        button("language", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .max_w(px(280.0))
+            .child(div().min_w_0().truncate().child(label))
+            .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
+            .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                if mw.menu.open == Some(MenuKey::Language) {
+                    mw.menu.close();
+                } else {
+                    mw.menu.show(MenuKey::Language, Anchor::Point(ev.position()));
+                    mw.focus.focus(window, cx);
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Settings → File Manager: a drop-down button.
+    fn file_manager_picker(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = file_manager_label(&AppState::config(cx).general.file_manager);
+        let open = self.menu.open == Some(MenuKey::FileManager);
+        button("file-manager", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .max_w(px(280.0))
+            .child(div().min_w_0().truncate().child(label))
+            .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
+            .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                if mw.menu.open == Some(MenuKey::FileManager) {
+                    mw.menu.close();
+                } else {
+                    // Installed or removed since the list was read.
+                    file_managers(true);
+                    mw.menu.show(MenuKey::FileManager, Anchor::Point(ev.position()));
+                    mw.focus.focus(window, cx);
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Items of the File Manager drop-down: the system default, then every installed
+    /// file manager.
+    pub(in crate::ui::main_window) fn file_manager_menu(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let setting = AppState::config(cx).general.file_manager.clone();
+        let (list, _) = file_managers(false);
+        let item = |label: String, id: String| {
+            let checked = id == setting;
+            MenuItem::action(label, move |_, cx| {
+                crate::app::set_file_manager(&id);
+                let v = id.clone();
+                AppState::update_config(cx, move |c| c.general.file_manager = v);
+                cx.refresh_windows();
+            })
+            .checked(checked)
+        };
+        let mut items = vec![item(file_manager_label(""), String::new())];
+        if !list.is_empty() {
+            items.push(MenuItem::Separator);
+        }
+        items.extend(list.into_iter().map(|(id, label)| item(label, id)));
+        items
+    }
+
+    /// Items of the Language drop-down.
+    pub(in crate::ui::main_window) fn language_menu(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let setting = AppState::config(cx).general.language.clone();
+        let item = |label: SharedString, value: &'static str| {
+            let checked = if value == crate::i18n::SYSTEM { setting.eq_ignore_ascii_case(value) } else { crate::i18n::resolve(&setting) == value && !setting.eq_ignore_ascii_case(crate::i18n::SYSTEM) };
+            MenuItem::action(label, move |_, cx| crate::app::set_language(value, cx)).checked(checked)
+        };
+        let mut items = vec![item(language_choice_label(crate::i18n::SYSTEM).into(), crate::i18n::SYSTEM), MenuItem::Separator];
+        items.extend(crate::i18n::LANGUAGES.iter().map(|l| item(l.native.into(), l.code)));
+        if crate::debug_hooks::flag(crate::debug_hooks::PSEUDO_LANGUAGE) {
+            items.push(MenuItem::Separator);
+            items.push(item("Pseudo (qps)".into(), crate::i18n::PSEUDO));
+        }
+        items
+    }
+
+    pub(in crate::ui::main_window) fn icon_theme_picker(&self, t: &Theme, _cx: &mut Context<Self>) -> gpui::Div {
+        let current = AppState::config(_cx).general.icon_theme.clone();
+        let sys = crate::icon_theme::system_theme_cached().map(|s| trf!("System ({theme})", theme = s)).unwrap_or_else(|| tr("System").into());
+        let mut opts: Vec<(String, String)> = vec![(crate::icon_theme::BUILTIN.into(), "Captare".into()), (crate::icon_theme::SYSTEM.into(), sys)];
+        opts.extend(crate::icon_theme::installed());
+        let mut d = div().flex().flex_wrap().gap_1().justify_end();
+        for (id, label) in opts {
+            let sel = id == current;
+            d = d.child(button(ElementId::Name(format!("it-{id}").into()), label, if sel { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(move |_, _, cx| {
+                let v = id.clone();
+                crate::icon_theme::set(&v);
+                AppState::update_config(cx, |c| c.general.icon_theme = v);
+                cx.refresh_windows();
+            }));
+        }
+        d
+    }
+
+    pub(in crate::ui::main_window) fn extra_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        use HotkeyAction as A;
+        let (general, color_format, watch_folders) = {
+            let c = AppState::config(cx);
+            (c.general.clone(), c.region.color_format.clone(), c.watch_folders.clone())
+        };
+        let tray_opts: [(HotkeyAction, &str); 5] = [
+            (A::Capture(CaptureKind::Region), tr("Capture Region")),
+            (A::Capture(CaptureKind::Fullscreen), tr("Full Screen")),
+            (A::OpenMainWindow, tr("Open Window")),
+            (A::ScreenColorPicker, tr("Color Picker")),
+            (A::UploadClipboard, tr("Upload Clipboard")),
+        ];
+        let color_fmt = self.bound_text("color-fmt", color_format, "$hex", |c, v| c.region.color_format = v, window, cx);
+        let mut folders = div().flex().flex_col().gap_1();
+        for (i, f) in watch_folders.iter().enumerate() {
+            folders = folders.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon("folder", t.text_muted, 16.0))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(f.path.display().to_string()))
+                    .child(icon_button("trash", tr("Stop Watching"), t).id(ElementId::Name(format!("wf-rm-{i}").into())).on_click(move |_, _, cx| {
+                        AppState::update_config(cx, |c| {
+                            if i < c.watch_folders.len() {
+                                c.watch_folders.remove(i);
+                            }
+                        });
+                        crate::app::restart_watchers(cx);
+                        cx.refresh_windows();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                card(Some(tr("Tray Icon")), t)
+                    .child(row(
+                        tr("Icon Style"),
+                        Some(tr("Monochrome matches your panel's other icons and follows the desktop theme")),
+                        segmented(
+                            "tray-style",
+                            &[(captare_core::config::TrayIconStyle::Color, tr("Color")), (captare_core::config::TrayIconStyle::Monochrome, tr("Monochrome"))],
+                            &general.tray_icon_style,
+                            |v, cx| {
+                                AppState::get(cx).commands.send(crate::command::Command::SetTrayStyle { style: v });
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Left Click"),
+                        None,
+                        segmented(
+                            "tray-left",
+                            &tray_opts,
+                            &general.tray_click_action,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.general.tray_click_action = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Double Click"),
+                        None,
+                        segmented(
+                            "tray-double",
+                            &tray_opts,
+                            &general.tray_double_click_action,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.general.tray_double_click_action = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Triple Click"),
+                        None,
+                        segmented(
+                            "tray-triple",
+                            &tray_opts,
+                            &general.tray_triple_click_action,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.general.tray_triple_click_action = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Middle Click"),
+                        None,
+                        segmented(
+                            "tray-mid",
+                            &tray_opts,
+                            &general.tray_middle_click_action,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.general.tray_middle_click_action = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Screen Color Picker")), t)
+                    .child(row(tr("Copy Format"), Some("$hex $HEX $r $g $b $a $h $s $v $c $m $y $k $decimal"), div().w(px(240.0)).max_w_full().child(color_fmt), t))
+                    .child(div().flex().gap_1().children([("$hex", "#hex"), ("$r, $g, $b", "r, g, b"), ("rgb($r, $g, $b)", "rgb()"), ("$decimal", tr("Decimal"))].map(|(f, l)| {
+                        button(ElementId::Name(format!("cf-{f}").into()), l, ButtonKind::Ghost, t).on_click(move |_, _, cx| {
+                            AppState::update_config(cx, |c| c.region.color_format = f.to_string());
+                            cx.refresh_windows();
+                        })
+                    }))),
+            )
+            .child(
+                card(Some(tr("Watch Folders")), t)
+                    .child(muted(tr("New files appearing in these folders are uploaded automatically."), t))
+                    .child(folders)
+                    .child(div().flex().child(icon_text_button("wf-add", "plus", tr("Add Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                        cx.spawn(async move |cx| {
+                            let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Watch Folder"), false, true, &[]) }).await;
+                            if let Ok(dirs) = r {
+                                cx.update(|cx| {
+                                    AppState::update_config(cx, |c| {
+                                        for d in dirs {
+                                            if c.watch_folders.iter().any(|w| w.path == d) {
+                                                continue;
+                                            }
+                                            c.watch_folders.push(captare_core::config::WatchFolder {
+                                                path: d,
+                                                filter: String::new(),
+                                                recursive: false,
+                                                move_to_screenshots_dir: false,
+                                            });
+                                        }
+                                    });
+                                    crate::app::restart_watchers(cx);
+                                    cx.refresh_windows();
+                                });
+                            }
+                        })
+                        .detach();
+                    }))),
+            )
+            .child(
+                card(Some(tr("Backup")), t).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(button("export-cfg", tr("Export Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                            let cfg = toml::to_string_pretty(AppState::config(cx)).unwrap_or_default();
+                            cx.background_spawn(async move {
+                                if let Ok(Some(p)) = crate::ui::dialogs::save_file_dialog(tr("Export Settings"), "captare-settings.toml", crate::ui::dialogs::TOML_FILTER) {
+                                    let _ = captare_core::fsutil::atomic_write(&p, cfg.as_bytes(), 0o600);
+                                }
+                            })
+                            .detach();
+                        }))
+                        .child(button("import-cfg", tr("Import Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                            cx.spawn(async move |cx| {
+                                let r = cx
+                                    .background_spawn(async {
+                                        let f = crate::ui::dialogs::open_file_dialog(tr("Import Settings"), false, false, crate::ui::dialogs::TOML_FILTER)?;
+                                        let Some(f) = f.into_iter().next() else { return anyhow::Ok(None) };
+                                        let meta = std::fs::metadata(&f)?;
+                                        anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", tr("The file is too large"));
+                                        let text = std::fs::read_to_string(&f)?;
+                                        Ok(Some(toml::from_str::<Config>(&text)?))
+                                    })
+                                    .await;
+                                cx.update(|cx| match r {
+                                    Ok(Some(mut c)) => {
+                                        // Imported files may come from someone else: never let them
+                                        // enable programs or redirect stored tokens on their own.
+                                        let notes = c.sanitize_import(AppState::config(cx));
+                                        AppState::update_config(cx, |cfg| *cfg = c);
+                                        crate::app::apply_config(cx);
+                                        let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };
+                                        crate::pipeline::notify_text(tr("Settings imported"), body, cx);
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => crate::pipeline::error(tr("Import failed"), &e, cx),
+                                });
+                            })
+                            .detach();
+                        }))
+                        .child(div().min_w_0().child(muted(tr("Secrets (API keys, tokens) are never exported."), t))),
+                ),
+            )
+    }
+}
+
+/// Common region sizes offered as Alt-snap presets (custom ones can be set in the config).
+const SNAP_PRESETS: &[[u32; 2]] = &[[640, 480], [800, 600], [1024, 768], [1280, 720], [1366, 768], [1600, 900], [1920, 1080], [2560, 1440], [1080, 1080], [1080, 1920]];
+
+/// Toggle chips for the snap sizes: the presets plus any custom sizes from the config.
+fn snap_chips(current: &[[u32; 2]], t: &Theme) -> gpui::Div {
+    let mut all: Vec<[u32; 2]> = SNAP_PRESETS.to_vec();
+    all.extend(current.iter().filter(|s| !SNAP_PRESETS.contains(s)).copied());
+    let mut d = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.0));
+    for size in all {
+        let on = current.contains(&size);
+        d = d.child(
+            button(ElementId::Name(format!("snap-{}x{}", size[0], size[1]).into()), format!("{}×{}", size[0], size[1]), if on { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(move |_, _, cx| {
+                AppState::update_config(cx, |c| {
+                    let list = &mut c.region.snap_sizes;
+                    if let Some(i) = list.iter().position(|s| *s == size) {
+                        list.remove(i);
+                    } else {
+                        list.push(size);
+                    }
+                });
+                cx.refresh_windows();
+            }),
+        );
+    }
+    d
+}
+
+/// "System (Deutsch)" for `system`, else the language's own name.
+fn language_choice_label(setting: &str) -> String {
+    let native = |code: &str| crate::i18n::language(code).map_or("Pseudo (qps)", |l| l.native);
+    if setting.trim().is_empty() || setting.eq_ignore_ascii_case(crate::i18n::SYSTEM) {
+        let detected = crate::i18n::system_language().unwrap_or("en");
+        trf!("System ({language})", language = native(detected))
+    } else {
+        native(crate::i18n::resolve(setting)).to_string()
+    }
+}
+
+/// Capture backends offered on this session (what the desktop can actually use), plus the
+/// configured one so it stays visible.
+fn capture_backend_choices(current: CaptureBackend) -> Vec<(CaptureBackend, &'static str)> {
+    let label = |b: CaptureBackend| -> &'static str {
+        match b {
+            CaptureBackend::Auto => tr("Auto"),
+            CaptureBackend::Kwin => "KWin",
+            CaptureBackend::Gnome => "GNOME",
+            CaptureBackend::WlrScreencopy => "wlroots",
+            CaptureBackend::ExtImageCopy => "ext-image-copy",
+            CaptureBackend::Portal => "Portal",
+            CaptureBackend::X11 => "X11",
+        }
+    };
+    #[cfg(target_os = "linux")]
+    let mut list = captare_capture::relevant_backends();
+    #[cfg(not(target_os = "linux"))]
+    let mut list = vec![CaptureBackend::Auto];
+    if !list.contains(&current) {
+        list.push(current);
+    }
+    list.into_iter().map(|b| (b, label(b))).collect()
+}
+
+/// Installed file managers (id, label) and the system default's label, read once and
+/// again when `refresh` (the drop-down opens).
+#[cfg(target_os = "linux")]
+fn file_managers(refresh: bool) -> (Vec<(String, String)>, Option<String>) {
+    type Found = (Vec<(String, String)>, Option<String>);
+    static CACHE: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if refresh || g.is_none() {
+        use captare_capture::file_manager as fm;
+        *g = Some((fm::installed().into_iter().map(|f| (f.id.clone(), f.label())).collect(), fm::system_default().map(|f| f.label())));
+    }
+    g.clone().unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn file_managers(_refresh: bool) -> (Vec<(String, String)>, Option<String>) {
+    (Vec::new(), None)
+}
+
+/// "System Default (Dolphin)", or the picked file manager's name (its id when it is no
+/// longer installed).
+fn file_manager_label(id: &str) -> String {
+    let (list, default) = file_managers(false);
+    if id.is_empty() {
+        return match default {
+            Some(d) => trf!("System Default ({name})", name = d).to_string(),
+            None => tr("System Default").to_string(),
+        };
+    }
+    list.into_iter().find(|(i, _)| i == id).map(|(_, l)| l).unwrap_or_else(|| id.trim_end_matches(".desktop").to_string())
+}

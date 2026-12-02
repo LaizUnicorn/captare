@@ -1,0 +1,62 @@
+Name:           captare
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Screenshot, screen recording, annotation and upload tool
+License:        GPL-3.0-or-later
+URL:            https://github.com/LaizUnicorn/captare
+Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+
+BuildRequires:  cargo >= 1.95
+BuildRequires:  rust >= 1.95
+BuildRequires:  clang
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(xkbcommon-x11)
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(freetype2)
+BuildRequires:  desktop-file-utils
+Requires:       xdg-desktop-portal
+Requires:       vulkan-loader
+Recommends:     ffmpeg-free
+Recommends:     gstreamer1-plugins-base
+Recommends:     pipewire-gstreamer
+Recommends:     tesseract
+Recommends:     tesseract-langpack-eng
+
+%description
+Captare captures regions, windows and monitors natively on Wayland and X11, records the
+screen, annotates screenshots and runs ShareX-style after-capture workflows (copy, save,
+upload to many hosts including ShareX custom uploaders, shorten URLs, OCR, QR codes).
+
+%prep
+%autosetup
+
+%build
+# A rustup toolchain lives in ~/.cargo/bin.
+export PATH="$HOME/.cargo/bin:$PATH"
+scripts/build-release.sh --locked
+
+%check
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --release --locked --workspace
+
+%install
+DESTDIR=%{buildroot} CAPTARE_BIN=target/release/captare scripts/install.sh %{_prefix}
+desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Captare.desktop
+
+%files
+%{_bindir}/captare
+%{_datadir}/applications/io.github.captare.Captare.desktop
+%{_datadir}/metainfo/io.github.captare.Captare.metainfo.xml
+%{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
+%{_datadir}/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg
+%{_datadir}/kio/servicemenus/captare.desktop
+%{_datadir}/bash-completion/completions/captare
+%{_datadir}/zsh/site-functions/_captare
+%{_datadir}/fish/vendor_completions.d/captare.fish
+%{_mandir}/man1/captare*.1*
+
+%changelog
+* Sun Nov 29 2026 Captare contributors - 0.1.0-1
+- Initial package

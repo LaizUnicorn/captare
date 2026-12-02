@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+  <defs>
+    <style type="text/css" id="current-color-scheme">.ColorScheme-Text { color: #fcfcfc; }</style>
+  </defs>
+  <path class="ColorScheme-Text" style="fill:currentColor" d="M2.64 2.64 L10.204 2.64 L10.204 5.029 L5.029 5.029 L5.029 10.204 L2.64 10.204ZM2.64 19.36 L10.204 19.36 L10.204 16.971 L5.029 16.971 L5.029 11.796 L2.64 11.796ZM19.36 2.64 L11.796 2.64 L11.796 5.029 L16.971 5.029 L16.971 10.204 L19.36 10.204ZM19.36 19.36 L11.796 19.36 L11.796 16.971 L16.971 16.971 L16.971 11.796 L19.36 11.796Z"/>
+  <circle class="ColorScheme-Text" style="fill:currentColor" cx="11" cy="11" r="3.483"/>
+</svg>

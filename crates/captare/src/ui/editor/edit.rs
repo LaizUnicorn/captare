@@ -1,0 +1,448 @@
+//! Document edits: undo/redo, styling the selection, inserting images and text,
+//! cut-out, and whole-image operations (resize, canvas size, rotate, effects).
+
+use super::*;
+
+impl Editor {
+    pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+        self.dirty = true;
+        self.rerender(cx);
+    }
+
+    pub(super) fn push_undo(&mut self) {
+        self.undo_tag = None;
+        self.history.push(self.doc.clone());
+        if self.history.len() > 200 {
+            self.history.remove(0);
+        }
+        self.future.clear();
+    }
+
+    /// Like [`Editor::push_undo`], but repeated edits with the same `tag` in quick
+    /// succession (key repeat while nudging) share one undo step.
+    pub(super) fn push_undo_coalesced(&mut self, tag: &'static str) {
+        let now = std::time::Instant::now();
+        if let Some((t, at)) = self.undo_tag
+            && t == tag
+            && now.duration_since(at).as_millis() < 900
+        {
+            self.undo_tag = Some((tag, now));
+            return;
+        }
+        self.push_undo();
+        self.undo_tag = Some((tag, now));
+    }
+
+    pub(super) fn rerender(&mut self, cx: &mut Context<Self>) {
+        self.render_generation += 1;
+        let generation = self.render_generation;
+        let doc = self.doc.clone();
+        let scale = self.render_scale();
+        let task = cx.background_spawn(async move {
+            let img = doc.render_scaled(scale);
+            let size = img.dimensions();
+            (crate::images::into_render(img), size)
+        });
+        cx.spawn(async move |this, cx| {
+            let (img, size) = task.await;
+            let _ = this.update(cx, |e, cx| {
+                if e.render_generation == generation {
+                    if let Some(old) = e.rendered.replace(img) {
+                        e.stale.push(old);
+                    }
+                    e.rendered_size = size;
+                    // A finished drag's preview is no longer needed.
+                    if e.live.as_ref().is_some_and(|l| l.ended) {
+                        e.end_live_now();
+                    }
+                    cx.notify();
+                } else {
+                    e.stale.push(img);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn new_shape(&mut self, kind: ShapeKind, at: IPoint) -> Shape {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut style = self.prefs.styles[Group::of_shape(&kind).index()].clone();
+        if matches!(kind, ShapeKind::Image { .. }) {
+            style.image_filter = self.prefs.image_filter;
+        }
+        let mut s = Shape::new(kind, at, at, style);
+        s.id = id;
+        s
+    }
+
+    /// Push a finished new shape, select it and (optionally) switch to Select.
+    pub(super) fn add_shape(&mut self, s: Shape, cx: &mut Context<Self>) {
+        self.push_undo();
+        self.doc.shapes.push(s);
+        self.sel = vec![self.doc.shapes.len() - 1];
+        self.renumber();
+        if self.prefs.select_after_draw {
+            self.tool = Tool::Select;
+        }
+        self.commit(cx);
+    }
+
+    pub(super) fn insert_sticker(&mut self, at: IPoint, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_spawn(async {
+                    let files = crate::ui::dialogs::open_file_dialog(tr("Insert Image"), false, false, crate::ui::dialogs::INSERT_IMAGE_FILTER)?;
+                    let Some(p) = files.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    anyhow::Ok(Some(captare_image::encode::open(&p)?))
+                })
+                .await;
+            let _ = this.update(cx, |e, cx| match picked {
+                Ok(Some(img)) => e.insert_image(&img, Some(at), false, cx),
+                Ok(None) => {}
+                Err(err) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn undo_(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.history.pop() {
+            self.future.push(std::mem::replace(&mut self.doc, prev));
+            self.sel.clear();
+            self.undo_tag = None;
+            self.commit(cx);
+        }
+    }
+
+    pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.future.pop() {
+            self.history.push(std::mem::replace(&mut self.doc, next));
+            self.sel.clear();
+            self.undo_tag = None;
+            self.commit(cx);
+        }
+    }
+
+    pub(super) fn set_color(&mut self, col: CRgba, cx: &mut Context<Self>) {
+        let target = self.color_target;
+        self.prefs.push_recent(col);
+        self.apply(
+            move |s| match target {
+                ColorTarget::Main => s.stroke = col,
+                ColorTarget::Fill => s.fill = col,
+                ColorTarget::Outline => s.outline_color = Some(col),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_opacity(&mut self, a: f32, cx: &mut Context<Self>) {
+        let target = self.color_target;
+        let alpha = (a.clamp(0.05, 1.0) * 255.0).round() as u8;
+        self.apply(
+            move |s| {
+                let c = match target {
+                    ColorTarget::Main => &mut s.stroke,
+                    ColorTarget::Fill => &mut s.fill,
+                    ColorTarget::Outline => {
+                        if let Some(o) = s.outline_color.as_mut() {
+                            o.0[3] = alpha;
+                        }
+                        return;
+                    }
+                };
+                if c.0[3] > 0 {
+                    c.0[3] = alpha;
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Change a style property for future shapes of the current group and for every
+    /// selected shape.
+    pub(super) fn apply(&mut self, f: impl Fn(&mut Style), cx: &mut Context<Self>) {
+        let g = self.group().index();
+        f(&mut self.prefs.styles[g]);
+        if !self.sel.is_empty() {
+            self.push_undo_coalesced("style");
+            for &i in &self.sel {
+                if let Some(s) = self.doc.shapes.get_mut(i) {
+                    f(&mut s.style);
+                }
+            }
+            self.commit(cx);
+        }
+        cx.notify();
+    }
+
+    /// Change the kind-specific part of selected shapes (arrow heads, text flags…).
+    pub(super) fn apply_kind(&mut self, f: impl Fn(&mut Shape), cx: &mut Context<Self>) {
+        if self.sel.is_empty() {
+            return;
+        }
+        self.push_undo_coalesced("kind");
+        for &i in &self.sel {
+            if let Some(s) = self.doc.shapes.get_mut(i) {
+                f(s);
+            }
+        }
+        self.commit(cx);
+    }
+
+    pub(super) fn set_arrow_head(&mut self, head: ArrowHead, cx: &mut Context<Self>) {
+        self.prefs.arrow_head = head;
+        self.apply_kind(
+            move |s| {
+                if let ShapeKind::Arrow { head: h, .. } = &mut s.kind {
+                    *h = head;
+                }
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Straighten / bend the selected lines (the center handle bends them freely).
+    pub(super) fn set_curved(&mut self, curved: bool, cx: &mut Context<Self>) {
+        self.apply_kind(
+            move |s| {
+                if let ShapeKind::Arrow { curved: c, .. } = &mut s.kind {
+                    *c = false;
+                }
+                s.bend = curved.then_some(IPoint::new(0.5, 0.15));
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_text_flags(&mut self, background: Option<bool>, outline: Option<bool>, cx: &mut Context<Self>) {
+        self.apply_kind(
+            move |s| {
+                if let ShapeKind::Text { background: bg, outline: ol, .. } = &mut s.kind {
+                    if let Some(v) = background {
+                        *bg = v;
+                    }
+                    if let Some(v) = outline {
+                        *ol = v;
+                    }
+                }
+                if background == Some(true) && s.style.fill.0[3] == 0 {
+                    s.style.fill = CRgba([0xef, 0x44, 0x44, 255]);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Insert an image as a movable, resizable shape centred on `at` (top-left at `at`
+    /// when `corner`).
+    pub(super) fn insert_image(&mut self, img: &RgbaImage, at: Option<IPoint>, corner: bool, cx: &mut Context<Self>) {
+        let Ok(png) = captare_image::encode::encode_png(img) else {
+            return;
+        };
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let (bw, bh) = self.base_size();
+        let scale = (bw * 0.6 / w).min(bh * 0.6 / h).min(1.0);
+        let (sw, sh) = (w * scale, h * scale);
+        let at = at.unwrap_or(IPoint { x: bw / 2.0, y: bh / 2.0 });
+        let origin = if corner { at } else { IPoint { x: at.x - sw / 2.0, y: at.y - sh / 2.0 } };
+        let mut s = self.new_shape(ShapeKind::Image { png: Arc::new(png) }, origin);
+        s.end = IPoint { x: origin.x + sw, y: origin.y + sh };
+        self.tool = Tool::Select;
+        self.add_shape(s, cx);
+    }
+
+    pub(super) fn insert_from_screen(&mut self, at: IPoint, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let (shots, windows) = match crate::pipeline::grab(cx, true).await {
+                Ok(v) => v,
+                Err(e) => return cx.update(|cx| crate::pipeline::error(tr("Capture failed"), &e, cx)),
+            };
+            let Some(res) = crate::pipeline::run_overlay(crate::ui::overlay::OverlayMode::Select, shots, windows, cx).await else {
+                return;
+            };
+            let region = res.region;
+            let shots = res.shots.clone();
+            let img = cx.background_spawn(async move { captare_capture::stitch(&shots, region) }).await;
+            let _ = this.update(cx, |e, cx| e.insert_image(&img, Some(at), false, cx));
+        })
+        .detach();
+    }
+
+    /// Paste shapes, an image (as a shape) or text (as a text shape) from the clipboard.
+    pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
+            use captare_capture::clipboard::ClipboardContent as C;
+            let image = match content {
+                Ok(C::Image { data, .. }) => cx.background_spawn(async move { captare_image::encode::decode(&data).ok() }).await,
+                Ok(C::Files(f)) if !f.is_empty() => {
+                    let p = f[0].clone();
+                    cx.background_spawn(async move { captare_image::encode::open(&p).ok() }).await
+                }
+                Ok(C::Text(t)) if !t.trim().is_empty() => {
+                    let _ = this.update(cx, |e, cx| {
+                        if !e.paste_shapes_text(&t, cx) {
+                            e.insert_text(t.clone(), cx);
+                        }
+                    });
+                    None
+                }
+                Err(_) => {
+                    let _ = this.update(cx, |e, cx| e.paste_shapes_local(cx));
+                    None
+                }
+                _ => None,
+            };
+            if let Some(img) = image {
+                let _ = this.update(cx, |e, cx| e.insert_image(&img, None, false, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn insert_text(&mut self, t: String, cx: &mut Context<Self>) {
+        let (bw, bh) = self.base_size();
+        let at = IPoint { x: bw / 3.0, y: bh / 3.0 };
+        let bg = self.tool == Tool::TextBackground;
+        let s = self.new_shape(ShapeKind::Text { text: t, background: bg, outline: !bg }, at);
+        self.add_shape(s, cx);
+    }
+
+    /// Remove a horizontal or vertical strip and join the remaining parts (ShareX "Cut
+    /// out", with its edge effects).
+    pub(super) fn cut_out(&mut self, start: IPoint, end: IPoint, cx: &mut Context<Self>) {
+        let dx = (end.x - start.x).abs();
+        let dy = (end.y - start.y).abs();
+        if dx < 2.0 && dy < 2.0 {
+            return;
+        }
+        let columns = dx >= dy;
+        let (ox, oy) = self.view_origin();
+        let (a, b) = if columns {
+            ((start.x.min(end.x) - ox).max(0.0) as u32, (start.x.max(end.x) - ox).max(0.0) as u32)
+        } else {
+            ((start.y.min(end.y) - oy).max(0.0) as u32, (start.y.max(end.y) - oy).max(0.0) as u32)
+        };
+        let flat = self.doc.render();
+        let (effect, size, bg) = (self.prefs.cut_effect, self.prefs.cut_size, self.prefs.cut_background);
+        let out = captare_image::ops::cut_out_with(&flat, columns, a, b, effect, size, bg);
+        if out.dimensions() != flat.dimensions() {
+            self.replace_base(out, cx);
+        }
+    }
+
+    pub(super) fn replace_base(&mut self, img: RgbaImage, cx: &mut Context<Self>) {
+        self.push_undo();
+        self.doc = Document::new(img);
+        self.sel.clear();
+        self.fit = true;
+        self.pan = (0.0, 0.0);
+        self.commit(cx);
+    }
+
+    /// Image size: scale the image *and* the annotations (they stay editable).
+    pub(super) fn resize_image(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
+        let region = self.doc.region();
+        if w == 0 || h == 0 || region.w <= 0 || region.h <= 0 || (w as i32 == region.w && h as i32 == region.h) {
+            return;
+        }
+        let cropped = captare_image::ops::crop(&self.doc.base, region);
+        let k = (w as f32 / region.w as f32 + h as f32 / region.h as f32) / 2.0;
+        let (rx, ry) = (region.x as f32, region.y as f32);
+        let filter = match self.prefs.image_filter {
+            ImageFilter::Nearest => captare_image::ops::ResizeFilter::Nearest,
+            ImageFilter::Bilinear => captare_image::ops::ResizeFilter::Bilinear,
+            ImageFilter::Bicubic => captare_image::ops::ResizeFilter::Bicubic,
+        };
+        let out = captare_image::ops::resize_image(&cropped, w, h, false, captare_image::ops::AspectAnchor::Width, filter);
+        self.push_undo();
+        // Shapes are relative to the full base; move them to the crop origin first.
+        for s in &mut self.doc.shapes {
+            s.translate(-rx, -ry);
+        }
+        self.doc.rebase(out, k, 0.0, 0.0);
+        self.sel.clear();
+        self.fit = true;
+        self.commit(cx);
+    }
+
+    /// Canvas size: add (or, negative, remove) margins around the image; annotations
+    /// move with the image.
+    pub(super) fn resize_canvas(&mut self, top: i32, right: i32, bottom: i32, left: i32, color: CRgba, cx: &mut Context<Self>) {
+        if top == 0 && right == 0 && bottom == 0 && left == 0 {
+            return;
+        }
+        let region = self.doc.region();
+        let cropped = captare_image::ops::crop(&self.doc.base, region);
+        let out = captare_image::ops::resize_canvas_margins(&cropped, top, right, bottom, left, color);
+        if out.width() == 0 || out.height() == 0 {
+            return;
+        }
+        self.push_undo();
+        self.doc.rebase(out, 1.0, left as f32 - region.x as f32, top as f32 - region.y as f32);
+        self.sel.clear();
+        self.fit = true;
+        self.commit(cx);
+    }
+
+    pub(super) fn apply_image_op(&mut self, op: ImageOp, cx: &mut Context<Self>) {
+        use captare_core::effects::{ImageEffect as E, Rgba as R};
+        self.finish_text(cx);
+        if op == ImageOp::ClearCrop {
+            if self.doc.crop.is_some() {
+                self.push_undo();
+                self.doc.crop = None;
+                self.commit(cx);
+            }
+            return;
+        }
+        let flat = self.doc.render();
+        let presets = AppState::config(cx).effect_presets.clone();
+        let stroke = self.prefs.styles[Group::Shapes.index()].stroke;
+        cx.spawn(async move |this, cx| {
+            let out = cx
+                .background_spawn(async move {
+                    use captare_image::ops;
+                    let fx = captare_image::effects::apply_one;
+                    match op {
+                        ImageOp::RotateLeft => ops::rotate_90_ccw(&flat),
+                        ImageOp::RotateRight => ops::rotate_90_cw(&flat),
+                        ImageOp::Rotate180 => ops::rotate_180(&flat),
+                        ImageOp::FlipH => ops::flip_horizontal(&flat),
+                        ImageOp::FlipV => ops::flip_vertical(&flat),
+                        ImageOp::AutoCrop => ops::auto_crop(&flat, 8),
+                        ImageOp::Border => fx(flat, &E::Border { width: 4, color: stroke }),
+                        ImageOp::RoundedCorners => fx(flat, &E::RoundedCorners { radius: 16 }),
+                        ImageOp::Shadow => fx(flat, &E::Shadow { radius: 18.0, offset_x: 0, offset_y: 8, color: R([0, 0, 0, 120]) }),
+                        ImageOp::Showcase => match presets.iter().find(|p| p.name == "Showcase") {
+                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            None => captare_image::effects::apply(
+                                flat,
+                                &[
+                                    E::RoundedCorners { radius: 10 },
+                                    E::Shadow { radius: 24.0, offset_x: 0, offset_y: 12, color: R([0, 0, 0, 110]) },
+                                    E::BackgroundGradient { from: R([0x63, 0x66, 0xf1, 255]), to: R([0xec, 0x48, 0x99, 255]), angle: 135.0, padding: 64, radius: 0 },
+                                ],
+                            ),
+                        },
+                        ImageOp::Preset(i) => match presets.get(i) {
+                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            None => flat,
+                        },
+                        ImageOp::Grayscale => fx(flat, &E::Grayscale),
+                        ImageOp::Invert => fx(flat, &E::Invert),
+                        ImageOp::Sharpen => fx(flat, &E::Sharpen),
+                        ImageOp::ClearCrop => flat,
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |e, cx| e.replace_base(out, cx));
+        })
+        .detach();
+    }
+}

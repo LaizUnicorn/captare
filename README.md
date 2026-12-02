@@ -1,0 +1,259 @@
+<div align="center">
+
+<img src="assets/icons/captare.svg" width="96" alt="Captare logo">
+
+# Captare
+
+**Capture, record, annotate and share your screen — on Linux, natively.**
+
+A fast, private screenshot and screen recording tool in the spirit of ShareX, written
+in Rust. Wayland and X11, every major desktop, 60+ upload destinations, and a full
+command line.
+
+[Features](#features) · [Install](#install) · [Privacy](#privacy) · [Command line](docs/cli.md) · [Desktop support](docs/desktops.md)
+
+<img src="docs/screenshots/home.png" width="860" alt="Captare's main window, showing recent captures">
+
+</div>
+
+## Why Captare
+
+- **Made for the Linux desktop.** A tray icon, shortcuts registered through your desktop's
+  own shortcut settings, a capture overlay that sits above panels, and on KDE your color
+  scheme, accent color and font. It works on Wayland and X11 alike.
+- **Pixel-exact on high-resolution screens.** Every monitor is captured at its native
+  resolution, including mixed and fractional scaling: a region spanning a 2× and a 1×
+  screen comes out sharp.
+- **Light.** About 30 MB of memory in the tray, no CPU use while idle, and the overlay
+  draws at your monitor's full refresh rate.
+- **Private by default.** No account, no telemetry, no update checks: nothing leaves your
+  computer unless you upload something. [More below](#privacy).
+- **Compatible with ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
+
+## Features
+
+### Capture
+
+Region (with window snapping, magnifier and crosshair), freehand shape, window, active
+window, active monitor, any monitor, all screens, last region, a fixed region, delayed and
+automatic (interval) capture, and scrolling capture that stitches a long page while you
+scroll. Annotate right in the capture overlay before saving.
+
+### Screen recording
+
+Region, window or whole screen to **MP4, WebM or MKV**, or to **GIF, WebP or APNG**, with
+hardware encoding (VA-API), system audio and microphone, a countdown, a time limit, and a
+small floating bar to stop or discard.
+
+### Annotation editor
+
+<img src="docs/screenshots/editor.png" width="760" alt="The annotation editor">
+
+Rectangles, ellipses, lines, arrows, freehand, highlighter, text, speech balloons, step
+numbers, blur, pixelate, highlight, magnify, spotlight, smart eraser, stickers, cursor and
+crop; with shadows, fills, undo/redo and zoom. 32 image effects (borders, rounded corners,
+shadows, backgrounds, torn edges, watermarks, color adjustments…) combine into reusable
+presets.
+
+### After capture, automatically
+
+Choose what happens after each capture: apply effects, open the editor, copy, pin to the
+screen, save, upload, shorten the link, copy the URL, show a QR code, recognize text (OCR),
+scan QR codes, run your own commands… Workflows bundle a capture with its own steps and
+shortcut, like "region → blur → upload to S3 → copy link".
+
+### Upload anywhere
+
+| | |
+|---|---|
+| **Image and file hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
+| **Cloud storage** | Dropbox, Google Drive, OneDrive, Box, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
+| **Your own server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
+| **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |
+| **Short links** | is.gd, v.gd, TinyURL, da.gd, Bitly, Kutt, YOURLS, Shlink, Polr and more |
+| **Anything else** | Custom uploaders in ShareX's `.sxcu` format: import them, or write your own with the built-in guide ([docs](docs/custom-uploaders.md)) |
+
+### History
+
+<img src="docs/screenshots/history.png" width="760" alt="The History window with three items selected">
+
+Every capture and upload, with thumbnails, search, filters by type, host, date and
+favorites, and actions on one or many items at once (copy links, upload again, delete).
+
+### Tools
+
+Color picker, ruler, pin to screen, QR code maker and scanner, OCR, hash checker, image
+combiner, splitter, resizer, converter, watermark, beautifier and comparer, background
+remover, photo and pixel editors, GIF maker and trimmer, video converter, trimmer and
+thumbnailer, metadata viewer and remover, directory indexer, clipboard viewer, monitor
+test patterns, mouse highlighter and more.
+
+### And
+
+- A complete [command line](docs/cli.md) for scripts and shortcuts, with shell completions
+  and a manual page for every command.
+- File naming templates (`%y-%mo-%d_%h-%mi-%s` and friends) and folders by month, week or
+  year.
+- 14 languages: English, Español, Português (Brasil), Français, Deutsch, Italiano,
+  Nederlands, Polski, Русский, Українська, Türkçe, 简体中文, 日本語 and 한국어.
+
+<table>
+<tr>
+<td><img src="docs/screenshots/settings.png" alt="Application settings"></td>
+<td><img src="docs/screenshots/destinations.png" alt="Upload destinations"></td>
+</tr>
+</table>
+
+## Install
+
+Download a package from the [Releases page](../../releases):
+
+| | Package | Notes |
+|---|---|---|
+| **Any Linux** | `Captare-x86_64.AppImage` | Make it executable and run it. Needs glibc 2.35 or newer. |
+| **Any Linux** | `Captare.flatpak` | `flatpak install --user Captare.flatpak`. Sandboxed; see [the notes below](#flatpak-and-appimage). |
+| **Arch, CachyOS, Manjaro** | `.pkg.tar.zst` | `sudo pacman -U captare-*.pkg.tar.zst` |
+| **Debian, Ubuntu, Mint** | `.deb` | `sudo apt install ./captare_*.deb` |
+| **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` |
+| Windows | `Captare-*-setup.exe` | Experimental, see [status](#status). |
+| macOS | `Captare.dmg` | Experimental, see [status](#status). |
+
+**Optional helpers**, used when installed: `ffmpeg` (GIF and video tools), GStreamer with
+PipeWire (screen recording on Wayland), `tesseract` (text recognition) and your desktop's
+`xdg-desktop-portal` backend. [docs/desktops.md](docs/desktops.md) lists the exact
+packages for each desktop.
+
+### Flatpak and AppImage
+
+- **Flatpak:** screenshots go through your desktop's screenshot portal, so the first
+  capture asks for permission. GIF recording, the video tools and text recognition need
+  `ffmpeg` and `tesseract`, which the sandbox doesn't include: use a native package or the
+  AppImage for those. Run commands as `flatpak run io.github.captare.Captare region`.
+- **AppImage:** uses `ffmpeg` and `tesseract` from your system when they're installed.
+
+### Build from source
+
+You need Rust (stable) and the development files of fontconfig, freetype, libxkbcommon,
+libxcb, Wayland and Vulkan.
+
+```sh
+git clone https://github.com/LaizUnicorn/captare.git && cd captare
+scripts/build-release.sh          # release build
+scripts/install.sh                # installs to ~/.local (or: sudo scripts/install.sh /usr)
+```
+
+Package recipes live in [`packaging/`](packaging) (Arch, RPM, Flatpak, Windows, macOS);
+`scripts/build-appimage.sh` and `scripts/build-flatpak.sh` build the portable formats.
+Build anything you distribute with `scripts/build-release.sh`: it keeps the paths of your
+computer out of the binary.
+
+## Getting started
+
+1. Start Captare from your app menu. It lives in the tray.
+2. Press <kbd>Ctrl</kbd>+<kbd>Print</kbd> to capture a region, or <kbd>Print</kbd> for the
+   whole screen (change them in **Hotkey Settings**; on Wayland your desktop asks once to
+   allow them).
+3. Drag over what you want, then press <kbd>Enter</kbd>. By default the capture is saved
+   and copied to the clipboard; choose what else happens in **After Capture Tasks**.
+
+From a terminal: `captare region`, `captare fullscreen`, `captare upload file.png`,
+`captare history list`… See [the command line guide](docs/cli.md) or `man captare`.
+
+## Privacy
+
+Captare doesn't collect anything, and has nothing to collect it with.
+
+- **No account, telemetry, analytics, crash reporting or update checks.** The app makes
+  no network requests on its own.
+- **Network access only when you ask for it:** uploading or shortening to a destination
+  you chose, browsing your remote storage, fetching a URL you gave it, or describing an
+  image with an AI model you configured yourself (with your own key, or a local model).
+- **Your data stays on your computer:** settings in `~/.config/captare/config.toml`,
+  passwords and API keys in a separate `secrets.toml` that only you can read (the
+  command line never prints them), and the history in a local database you can turn
+  off, prune or clear.
+- **Image metadata:** when you bring in a photo with location, camera or date
+  information, Captare asks whether to remove it before uploading (or always removes or
+  keeps it, as you choose).
+- **Redaction:** blur and pixelate tools in the editor and capture overlay hide secrets
+  before you share.
+- **Screen access goes through your desktop:** on Wayland, the desktop grants screen
+  capture, and you can revoke it in its settings.
+
+### Security
+
+Captare never runs a shell, uploads over HTTPS only (unless you allow plain HTTP), checks
+every redirect, caps response sizes, decodes untrusted images with size and memory
+limits, parses `.sxcu` files with strict limits, and talks to its running instance over a
+private, token-protected socket.
+
+## Desktop support
+
+| | |
+|---|---|
+| **Wayland** | KDE Plasma, GNOME, COSMIC, Hyprland, Sway, niri, Wayfire, labwc, Qtile |
+| **X11** | Xfce, Cinnamon, MATE, Budgie, LXQt, LXDE, Openbox, i3, bspwm and other window managers |
+
+Each desktop gets the best capture method it offers (KWin, GNOME Shell, wlr-screencopy,
+ext-image-copy-capture, the screenshot portal or X11). Where a desktop doesn't let apps
+register global shortcuts, Captare shows the lines to add to its configuration.
+Details: [docs/desktops.md](docs/desktops.md).
+
+## Built with
+
+- **[Rust](https://www.rust-lang.org/)**, for speed and memory safety.
+- **[gpui](https://gpui-ce.github.io/)** (community edition): the GPU-accelerated UI
+  framework of the Zed editor, rendering through Vulkan.
+- **[tiny-skia](https://github.com/linebender/tiny-skia)** for drawing annotations and
+  effects, and the **[image](https://github.com/image-rs/image)** crate for decoding and
+  encoding.
+- **[zbus](https://github.com/dbus2/zbus)** and **[ashpd](https://github.com/bilelmoussaoui/ashpd)**
+  for D-Bus and desktop portals; **wayland-client** and **x11rb** for the display servers;
+  **[ksni](https://github.com/iovxw/ksni)** for the tray icon.
+- **SQLite** ([rusqlite](https://github.com/rusqlite/rusqlite)) for the history, and
+  **[ureq](https://github.com/algesten/ureq)** with rustls for uploads.
+- **GStreamer** / **PipeWire** and **ffmpeg** for recording, **Tesseract** for text
+  recognition.
+- Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
+  coding assistant.
+
+```
+crates/
+  captare-core     settings, workflows, naming templates, history (SQLite), geometry
+  captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
+  captare-image    annotation document and renderer, effects, encoders, image tools
+  captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
+  captare-tools    OCR, QR, hashing, colors, ffmpeg tools, indexer, folder watcher
+  captare          the app: tray, overlay, editor, windows, command line
+```
+
+## Translations
+
+Translations are TOML files in [`assets/i18n/`](assets/i18n): copy `template.toml` to your
+language's code and translate the values. `scripts/update-i18n.sh` checks every
+translation for missing texts, placeholders and plural forms. Corrections from native
+speakers are very welcome: the current translations were machine-made and reviewed only
+lightly.
+
+## Status
+
+Captare is young. On **Linux** it's in daily use on KDE Plasma (Wayland) and has been
+tested in nested sessions of every desktop listed above. Some features have unit tests but
+haven't been exercised against real services yet, such as most upload hosts (tested
+against a local mock server).
+
+**Windows and macOS** have their own capture, tray and shortcut code, but haven't been
+built or run yet; consider them experimental until the first release says otherwise.
+
+Not there yet: audio in Windows recordings, and keeping pinned images above other windows
+on Wayland (a KWin window rule can do it on KDE).
+
+## Contributing
+
+Bug reports, translations and pull requests are welcome. Please run `cargo test
+--workspace` and `cargo clippy --workspace` before sending changes.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Captare is an independent project, inspired by
+[ShareX](https://getsharex.com/) and not affiliated with it.

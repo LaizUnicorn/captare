@@ -1,0 +1,49 @@
+#!/bin/sh
+# Install Captare for the current user (default) or system-wide.
+#   scripts/install.sh                 → ~/.local
+#   sudo scripts/install.sh /usr       → /usr
+#   DESTDIR=pkg scripts/install.sh /usr  (for packagers)
+set -eu
+PREFIX="${1:-$HOME/.local}"
+DEST="${DESTDIR:-}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="${CAPTARE_BIN:-$ROOT/target/release/captare}"
+[ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
+
+install -Dm755 "$BIN" "$DEST$PREFIX/bin/captare"
+install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/share/applications/io.github.captare.Captare.desktop"
+install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
+install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"
+install -Dm644 "$ROOT/assets/icons/captare-symbolic.svg" "$DEST$PREFIX/share/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg"
+# Dolphin "Upload with Captare" (KDE requires service menus to be executable).
+install -Dm755 "$ROOT/data/servicemenus/captare.desktop" "$DEST$PREFIX/share/kio/servicemenus/captare.desktop"
+
+# Shell completions and `man captare`, generated from the binary being installed.
+SHELLDIR="$(mktemp -d)"
+trap 'rm -rf "$SHELLDIR"' EXIT
+if "$ROOT/scripts/gen-shell-files.sh" "$BIN" "$SHELLDIR" >/dev/null; then
+  install -Dm644 "$SHELLDIR/captare.bash" "$DEST$PREFIX/share/bash-completion/completions/captare"
+  install -Dm644 "$SHELLDIR/_captare" "$DEST$PREFIX/share/zsh/site-functions/_captare"
+  install -Dm644 "$SHELLDIR/captare.fish" "$DEST$PREFIX/share/fish/vendor_completions.d/captare.fish"
+  for page in "$SHELLDIR"/man/*.1; do
+    install -Dm644 "$page" "$DEST$PREFIX/share/man/man1/$(basename "$page")"
+  done
+else
+  echo "warning: could not generate shell completions / man pages (cross-compiled binary?)" >&2
+fi
+
+if [ -z "$DEST" ]; then
+  # A user-local install must point the desktop entry at the absolute binary path so
+  # KWin can match the caller for its restricted screenshot interface.
+  if [ "$PREFIX" != "/usr" ] && [ "$PREFIX" != "/usr/local" ]; then
+    sed -i "s|^Exec=captare|Exec=$PREFIX/bin/captare|" "$PREFIX/share/applications/io.github.captare.Captare.desktop" "$PREFIX/share/kio/servicemenus/captare.desktop"
+  fi
+  command -v update-desktop-database >/dev/null && update-desktop-database -q "$PREFIX/share/applications" || true
+  command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$PREFIX/share/icons/hicolor" || true
+  command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
+  if [ "$PREFIX" != "/usr" ] && [ "$PREFIX" != "/usr/local" ]; then
+    echo "Completions: bash and fish pick them up from $PREFIX/share; for zsh add"
+    echo "  fpath=($PREFIX/share/zsh/site-functions \$fpath)   to ~/.zshrc (before compinit)."
+  fi
+fi
+echo "Installed Captare to $DEST$PREFIX"

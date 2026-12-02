@@ -1,0 +1,414 @@
+//! Animated GIF trimmer: choose start/end frames, optionally change the speed or reverse,
+//! and save a new looping GIF.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, Context, ElementId, RenderImage, Window, div, prelude::*, px};
+use image::RgbaImage;
+
+use super::*;
+use crate::ui::widgets::*;
+
+/// Refuse GIFs whose decoded frames would need more than this many bytes.
+const MAX_DECODED: u64 = 1536 << 20;
+/// Browsers clamp shorter delays to ~100 ms; 20 ms is the shortest that plays reliably.
+const MIN_DELAY_MS: u32 = 20;
+
+struct GifFrame {
+    image: RgbaImage,
+    delay_ms: u32,
+}
+
+fn decode_gif(bytes: &[u8]) -> anyhow::Result<Vec<GifFrame>> {
+    use image::{AnimationDecoder, ImageDecoder};
+    let mut dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))?;
+    // The logical screen size drives the per-frame compositing buffer: check it before
+    // decoding anything so a tiny file cannot claim a 65535×65535 canvas.
+    let (w, h) = dec.dimensions();
+    if !captare_image::size_ok(w, h) {
+        anyhow::bail!(trf!("GIF is too large to edit ({w}×{h})", w, h));
+    }
+    dec.set_limits(captare_image::encode::limits())?;
+    let mut out = Vec::new();
+    let mut total: u64 = 0;
+    for f in dec.into_frames() {
+        let f = f?;
+        let (n, d) = f.delay().numer_denom_ms();
+        let delay_ms = n.checked_div(d).map_or(100, |v| v.max(1));
+        let image = f.into_buffer();
+        total += image.as_raw().len() as u64;
+        if total > MAX_DECODED {
+            anyhow::bail!(trf!("GIF is too large to edit ({size} MiB decoded)", size = total >> 20));
+        }
+        out.push(GifFrame { image, delay_ms });
+    }
+    if out.is_empty() {
+        anyhow::bail!(tr("GIF has no frames"));
+    }
+    Ok(out)
+}
+
+/// Delays of frames `start..=end` after applying `speed` and `reverse`, in output order.
+fn plan(delays: &[u32], start: usize, end: usize, speed: f32, reverse: bool) -> Vec<(usize, u32)> {
+    if delays.is_empty() {
+        return vec![];
+    }
+    let end = end.min(delays.len() - 1);
+    let start = start.min(end);
+    let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
+    let mut v: Vec<(usize, u32)> = (start..=end).map(|i| (i, ((delays[i] as f32 / speed).round() as u32).max(MIN_DELAY_MS))).collect();
+    if reverse {
+        v.reverse();
+    }
+    v
+}
+
+fn encode_gif(frames: &[GifFrame], order: &[(usize, u32)]) -> anyhow::Result<Vec<u8>> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    use image::{Delay, Frame};
+    let mut out = Vec::new();
+    {
+        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
+        enc.set_repeat(Repeat::Infinite)?;
+        for &(i, d) in order {
+            enc.encode_frame(Frame::from_parts(frames[i].image.clone(), 0, 0, Delay::from_numer_denom_ms(d, 1)))?;
+        }
+    }
+    Ok(out)
+}
+
+fn fmt_ms(ms: u64) -> String {
+    format!("{}.{:02} s", ms / 1000, (ms % 1000) / 10)
+}
+
+pub(super) struct GifTrimmer {
+    path: Option<PathBuf>,
+    frames: Option<Arc<Vec<GifFrame>>>,
+    start: usize,
+    end: usize,
+    speed: f32,
+    reverse: bool,
+    previews: [Option<Arc<RenderImage>>; 2],
+    preview_gen: u64,
+    stale: Stale,
+    status: String,
+    busy: bool,
+}
+
+pub(super) fn open(cx: &mut App) {
+    let opts = window_options(tr("GIF Trimmer"), 820.0, 700.0, (600.0, 480.0), cx);
+    let res = crate::ui::window::open(cx, opts, |_, cx| {
+        cx.new(|cx| {
+            let mut v = GifTrimmer {
+                path: None,
+                frames: None,
+                start: 0,
+                end: 0,
+                speed: 1.0,
+                reverse: false,
+                previews: [None, None],
+                preview_gen: 0,
+                stale: Stale::default(),
+                status: String::new(),
+                busy: false,
+            };
+            #[cfg(debug_assertions)]
+            if let Some(f) = test_files().into_iter().next() {
+                v.load(f, cx);
+                return v;
+            }
+            v.pick(cx);
+            v
+        })
+    });
+    if let Err(e) = res {
+        log::error!("cannot open GIF trimmer: {e:#}");
+    }
+}
+
+impl GifTrimmer {
+    fn pick(&mut self, cx: &mut Context<Self>) {
+        pick_file(tr("Open GIF"), crate::ui::dialogs::GIF_FILTER, cx, |v, p, cx| v.load(p, cx), |v, e| v.status = e);
+    }
+
+    fn load(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        self.status = tr("Decoding…").into();
+        self.busy = true;
+        self.path = Some(p.clone());
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    captare_tools::proc::require_file(&p)?;
+                    anyhow::ensure!(std::fs::metadata(&p)?.len() <= 256 << 20, tr("GIF file is too large to edit"));
+                    let bytes = std::fs::read(&p)?;
+                    decode_gif(&bytes)
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                match r {
+                    Ok(frames) => {
+                        v.status.clear();
+                        v.start = 0;
+                        v.end = frames.len() - 1;
+                        v.frames = Some(Arc::new(frames));
+                        v.refresh(cx);
+                    }
+                    Err(e) => v.status = trf!("Cannot open GIF: {error}", error = format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(frames) = self.frames.clone() else {
+            return;
+        };
+        self.preview_gen += 1;
+        let generation = self.preview_gen;
+        let (s, e) = (self.start, self.end);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(40)).await;
+            if this.update(cx, |v, _| v.preview_gen != generation).unwrap_or(true) {
+                return;
+            }
+            let imgs = cx
+                .background_spawn(async move {
+                    let r = |i: usize| crate::images::into_render(captare_image::encode::thumbnail(&frames[i].image, 480, 360));
+                    [r(s), r(e)]
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                if v.preview_gen == generation {
+                    let [a, b] = imgs;
+                    let old = std::mem::replace(&mut v.previews, [Some(a), Some(b)]);
+                    for o in old {
+                        v.stale.push(o);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(frames) = self.frames.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let delays: Vec<u32> = frames.iter().map(|f| f.delay_ms).collect();
+        let order = plan(&delays, self.start, self.end, self.speed, self.reverse);
+        let name = format!("{}_trimmed.gif", stem_of(self.path.as_ref(), "animation"));
+        self.busy = true;
+        self.status = tr("Encoding GIF…").into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    let bytes = encode_gif(&frames, &order)?;
+                    let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save GIF"), &name, crate::ui::dialogs::GIF_FILTER)? else {
+                        return Ok(None);
+                    };
+                    captare_core::fsutil::atomic_write(&path, &bytes, 0o644)?;
+                    Ok::<_, anyhow::Error>(Some((path, bytes.len())))
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                v.busy = false;
+                v.status = match r {
+                    Ok(Some((p, n))) => trf!("Saved {path} ({size})", path = p.display(), size = human_size(n as u64)),
+                    Ok(None) => String::new(),
+                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn frame_ctrl(&self, which: usize, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let frames = self.frames.as_ref().map(|f| f.len()).unwrap_or(0);
+        let cur = if which == 0 { self.start } else { self.end };
+        let at_ms: u64 = self.frames.as_ref().map(|f| f[..cur].iter().map(|f| f.delay_ms as u64).sum()).unwrap_or(0);
+        let mut steps = div().flex().flex_wrap().items_center().justify_center().gap_1();
+        for (d, lbl) in [(-10i64, "−10"), (-1, "−1"), (1, "+1"), (10, "+10")] {
+            steps = steps.child(button(ElementId::Name(format!("f{which}{lbl}").into()), lbl, ButtonKind::Normal, t).on_click(cx.listener(move |v, _, _, cx| {
+                let n = v.frames.as_ref().map(|f| f.len()).unwrap_or(0) as i64;
+                if n == 0 {
+                    return;
+                }
+                if which == 0 {
+                    v.start = (v.start as i64 + d).clamp(0, v.end as i64) as usize;
+                } else {
+                    v.end = (v.end as i64 + d).clamp(v.start as i64, n - 1) as usize;
+                }
+                v.refresh(cx);
+                cx.notify();
+            })));
+        }
+        let preview = self.previews[which].clone();
+        let checker = checker_colors(t);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_sm()
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(if which == 0 { tr("Start") } else { tr("End") }))
+                    .child(div().text_color(t.text_muted).child(trf!("Frame {n} / {total} · {time}", n = cur + 1, total = frames, time = fmt_ms(at_ms)))),
+            )
+            .child(
+                div().h(px(200.0)).rounded_md().border_1().border_color(t.border).overflow_hidden().child(match preview {
+                    Some(img) => gpui::canvas(
+                        |_, _, _| {},
+                        move |b, _, w, _| {
+                            let (iw, ih) = render_size(&img);
+                            let r = fit(b, iw, ih, true);
+                            paint_checker(w, r, 8.0, checker);
+                            let _ = w.paint_image(r, r, Default::default(), 0.0, img.clone(), 0, false);
+                        },
+                    )
+                    .size_full()
+                    .into_any_element(),
+                    None => div().size_full().into_any_element(),
+                }),
+            )
+            .child(steps)
+    }
+}
+
+impl Render for GifTrimmer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl GifTrimmer {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        self.stale.drain(window);
+        let t = Theme::get(cx).clone();
+        let ent = cx.entity();
+        let name = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| tr("No GIF chosen").into());
+        let body = match self.frames.clone() {
+            None => div().flex_1().flex().items_center().justify_center().child(muted(if self.busy { tr("Decoding…") } else { tr("Open an animated GIF to trim it") }, &t)),
+            Some(frames) => {
+                let delays: Vec<u32> = frames.iter().map(|f| f.delay_ms).collect();
+                let total: u64 = delays.iter().map(|&d| d as u64).sum();
+                let (w, h) = frames[0].image.dimensions();
+                let order = plan(&delays, self.start, self.end, self.speed, self.reverse);
+                let out_ms: u64 = order.iter().map(|&(_, d)| d as u64).sum();
+                let speeds: &[(u32, &'static str)] = &[(25, "0.25×"), (50, "0.5×"), (100, "1×"), (150, "1.5×"), (200, "2×"), (400, "4×")];
+                let cur_speed = (self.speed * 100.0).round() as u32;
+                let reverse = self.reverse;
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(muted(trn!("{w} × {h} · {n} frame · {duration}", "{w} × {h} · {n} frames · {duration}", frames.len(), w, h, duration = fmt_ms(total)), &t))
+                    .child(div().flex().gap_3().child(self.frame_ctrl(0, &t, cx)).child(self.frame_ctrl(1, &t, cx)))
+                    .child(
+                        card(Some(tr("Output")), &t)
+                            .child(row(
+                                tr("Speed"),
+                                None,
+                                segmented(
+                                    "speed",
+                                    speeds,
+                                    &cur_speed,
+                                    move |s, cx| {
+                                        ent.update(cx, |v, cx| {
+                                            v.speed = s as f32 / 100.0;
+                                            cx.notify();
+                                        })
+                                    },
+                                    &t,
+                                ),
+                                &t,
+                            ))
+                            .child(row(
+                                tr("Reverse"),
+                                Some(tr("Play the selected frames backwards")),
+                                switch("reverse", reverse, &t).on_click(cx.listener(move |v, _, _, cx| {
+                                    v.reverse = !reverse;
+                                    cx.notify();
+                                })),
+                                &t,
+                            ))
+                            .child(muted(trn!("Result: {n} frame · {duration} · loops forever", "Result: {n} frames · {duration} · loops forever", order.len(), duration = fmt_ms(out_ms)), &t)),
+                    )
+                    .child(div().flex().justify_end().child(button("save", tr("Save Trimmed GIF…"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.save(cx)))))
+            }
+        };
+        window_root(&t)
+            .child(
+                div()
+                    .id("gif-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon_text_button("pick", "gif", tr("Open GIF…"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.pick(cx))))
+                            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).child(name)),
+                    )
+                    .child(body),
+            )
+            .children(status_bar(&self.status, self.busy, &t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frames(n: usize) -> Vec<GifFrame> {
+        (0..n).map(|i| GifFrame { image: RgbaImage::from_pixel(8, 6, image::Rgba([i as u8 * 40, 0, 0, 255])), delay_ms: 100 + i as u32 * 10 }).collect()
+    }
+
+    #[test]
+    fn plan_trims_scales_and_reverses() {
+        let d = [100, 110, 120, 130, 140];
+        assert_eq!(plan(&d, 1, 3, 1.0, false), vec![(1, 110), (2, 120), (3, 130)]);
+        assert_eq!(plan(&d, 1, 3, 2.0, true), vec![(3, 65), (2, 60), (1, 55)]);
+        // Out-of-range indices are clamped; tiny delays get the minimum.
+        assert_eq!(plan(&d, 9, 99, 100.0, false), vec![(4, MIN_DELAY_MS)]);
+        assert!(plan(&[], 0, 0, 1.0, false).is_empty());
+    }
+
+    #[test]
+    fn trimmed_gif_round_trip() {
+        let f = frames(5);
+        let order = plan(&f.iter().map(|f| f.delay_ms).collect::<Vec<_>>(), 1, 3, 1.0, true);
+        let bytes = encode_gif(&f, &order).unwrap();
+        assert_eq!(&bytes[0..6], b"GIF89a");
+        let back = decode_gif(&bytes).unwrap();
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0].image.dimensions(), (8, 6));
+        assert_eq!(back[0].delay_ms, 130);
+        assert_eq!(back[2].delay_ms, 110);
+        // Reversed: the first output frame is source frame 3 (red = 120).
+        assert!((back[0].image.get_pixel(0, 0)[0] as i32 - 120).abs() <= 8);
+        assert!(decode_gif(b"not a gif").is_err());
+    }
+}

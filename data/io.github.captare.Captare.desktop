@@ -1,0 +1,53 @@
+[Desktop Entry]
+Type=Application
+Name=Captare
+GenericName=Screenshot Tool
+Comment=Capture, record, annotate and share your screen
+Exec=captare
+Icon=io.github.captare.Captare
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+Keywords=screenshot;screen;capture;record;recording;annotate;upload;share;sharex;ocr;
+StartupNotify=false
+StartupWMClass=io.github.captare.Captare
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true
+# KWin only lets listed applications use its screenshot interface (no permission prompt,
+# native resolution, per-monitor capture). The Exec binary must match this file.
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+Actions=Region;Fullscreen;Window;Record;Gif;Ocr;History;
+
+[Desktop Action Region]
+Name=Capture Region
+Exec=captare region
+Icon=select-rectangular
+
+[Desktop Action Fullscreen]
+Name=Capture Entire Screen
+Exec=captare fullscreen
+Icon=view-fullscreen
+
+[Desktop Action Window]
+Name=Capture Window
+Exec=captare window
+Icon=window
+
+[Desktop Action Record]
+Name=Record Screen
+Exec=captare screen-record
+Icon=media-record
+
+[Desktop Action Gif]
+Name=Record GIF
+Exec=captare screen-record-gif
+Icon=media-record
+
+[Desktop Action Ocr]
+Name=Capture Text (OCR)
+Exec=captare ocr
+Icon=edit-select-text
+
+[Desktop Action History]
+Name=History
+Exec=captare history
+Icon=view-history

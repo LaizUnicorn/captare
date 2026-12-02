@@ -1,0 +1,504 @@
+//! Hardened HTTP layer on top of `ureq`.
+//!
+//! * Only `https://` (or `http://` when explicitly allowed) URLs are accepted.
+//! * Redirects are followed manually (max [`MAX_REDIRECTS`]) so every hop is validated;
+//!   credentials are dropped when a redirect changes origin.
+//! * Response bodies are capped at [`MAX_RESPONSE`] bytes.
+//! * Upload progress is reported and uploads can be cancelled.
+//! * Error messages never contain header values or URL query strings (which may hold
+//!   API keys).
+
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use ureq::http;
+use url::Url;
+
+use crate::multipart::Multipart;
+
+pub const MAX_REDIRECTS: u32 = 5;
+pub const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
+pub const USER_AGENT: &str = concat!("Captare/", env!("CARGO_PKG_VERSION"), " (+https://github.com/LaizUnicorn/captare)");
+
+/// Headers whose values must never appear in logs or errors.
+const SENSITIVE_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "api-key",
+    "x-auth-token",
+    "token",
+];
+
+pub fn is_sensitive_header(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    SENSITIVE_HEADERS.contains(&n.as_str()) || n.contains("token") || n.contains("secret") || n.contains("key")
+}
+
+/// Headers kept when a redirect changes origin; everything else may be a credential.
+const CROSS_ORIGIN_HEADERS: &[&str] =
+    &["accept", "accept-language", "content-type", "content-length", "content-range", "content-disposition", "range", "user-agent"];
+
+fn is_cross_origin_safe_header(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    CROSS_ORIGIN_HEADERS.contains(&n.as_str())
+}
+
+/// Validate and parse a URL for outgoing requests.
+pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
+    let url = Url::parse(raw.trim()).map_err(|e| anyhow!("invalid URL {}: {e}", redact_url(raw)))?;
+    match url.scheme() {
+        "https" => {}
+        "http" if allow_insecure => {}
+        "http" => bail!(
+            "refusing insecure http:// URL {} (enable \"Allow insecure HTTP\" to permit it)",
+            redact_url(raw)
+        ),
+        s => bail!("unsupported URL scheme {s:?}"),
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        bail!("URL has no host");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        bail!("credentials embedded in URLs are not allowed; use the uploader's auth settings");
+    }
+    Ok(url)
+}
+
+/// Resolve and validate a redirect `Location` relative to `from`.
+pub fn check_redirect(from: &Url, location: &str, allow_insecure: bool) -> Result<Url> {
+    let next = from.join(location).map_err(|_| anyhow!("invalid redirect target"))?;
+    let next = validate_url(next.as_str(), allow_insecure).context("redirect rejected")?;
+    if from.scheme() == "https" && next.scheme() != "https" {
+        bail!("refusing redirect from https to {}", next.scheme());
+    }
+    Ok(next)
+}
+
+/// Strip query, fragment and userinfo from a URL for display.
+pub fn redact_url(raw: &str) -> String {
+    match Url::parse(raw) {
+        Ok(mut u) => {
+            let had_query = u.query().is_some();
+            u.set_query(None);
+            u.set_fragment(None);
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            let mut s = u.to_string();
+            if had_query {
+                s.push_str("?…");
+            }
+            s
+        }
+        Err(_) => {
+            let cut = raw.find(['?', '#']).unwrap_or(raw.len());
+            let mut s: String = raw[..cut].chars().take(200).collect();
+            if cut < raw.len() {
+                s.push_str("?…");
+            }
+            s
+        }
+    }
+}
+
+/// Request body. Re-creatable so 307/308 redirects can replay it.
+pub enum Body {
+    Empty,
+    Bytes(Vec<u8>),
+    /// Raw file contents streamed from disk.
+    File(PathBuf),
+    Multipart(Multipart),
+}
+
+pub struct Request {
+    pub method: http::Method,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Body,
+}
+
+impl Request {
+    pub fn new(method: http::Method, url: impl Into<String>) -> Request {
+        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty }
+    }
+    pub fn get(url: impl Into<String>) -> Request {
+        Request::new(http::Method::GET, url)
+    }
+    pub fn post(url: impl Into<String>) -> Request {
+        Request::new(http::Method::POST, url)
+    }
+    pub fn put(url: impl Into<String>) -> Request {
+        Request::new(http::Method::PUT, url)
+    }
+    pub fn header(mut self, k: impl Into<String>, v: impl Into<String>) -> Request {
+        self.headers.push((k.into(), v.into()));
+        self
+    }
+    pub fn body(mut self, b: Body) -> Request {
+        self.body = b;
+        self
+    }
+    pub fn form(self, fields: &[(&str, &str)]) -> Request {
+        let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+        self.header("Content-Type", "application/x-www-form-urlencoded").body(Body::Bytes(body.into_bytes()))
+    }
+    pub fn json(self, v: &serde_json::Value) -> Request {
+        self.header("Content-Type", "application/json").body(Body::Bytes(v.to_string().into_bytes()))
+    }
+    pub fn multipart(self, m: Multipart) -> Request {
+        let ct = m.content_type();
+        self.header("Content-Type", ct).body(Body::Multipart(m))
+    }
+    fn has_header(&self, name: &str) -> bool {
+        self.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    /// Final URL after redirects.
+    pub url: String,
+}
+
+impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+    pub fn json(&self) -> Result<serde_json::Value> {
+        serde_json::from_str(&self.body).with_context(|| {
+            if self.is_success() {
+                format!("invalid JSON response: {}", snippet(&self.body))
+            } else {
+                format!("server returned HTTP {}: {}", self.status, snippet(&self.body))
+            }
+        })
+    }
+    /// Error unless 2xx, with a short body snippet for diagnostics.
+    pub fn error_for_status(self) -> Result<Response> {
+        if self.is_success() {
+            Ok(self)
+        } else {
+            Err(anyhow!("server returned HTTP {}: {}", self.status, snippet(&self.body)))
+        }
+    }
+}
+
+/// First 300 chars of a body, single line.
+pub fn snippet(s: &str) -> String {
+    let t: String = s.trim().chars().take(300).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if s.trim().chars().count() > 300 { format!("{t}…") } else { t }
+}
+
+pub struct Http {
+    agent: ureq::Agent,
+    pub allow_insecure: bool,
+}
+
+/// Callbacks for progress/cancellation.
+pub struct Monitor<'a> {
+    pub progress: &'a (dyn Fn(u64, u64) + Sync),
+    pub cancel: &'a AtomicBool,
+}
+
+impl Http {
+    pub fn new(settings: &captare_core::config::UploadSettings) -> Result<Http> {
+        let mut b = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(settings.timeout_secs.clamp(5, 3600))))
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            // WebDAV needs MKCOL / PROPFIND.
+            .allow_non_standard_methods(true)
+            .user_agent(USER_AGENT)
+            .https_only(!settings.allow_insecure_http);
+        if let Some(p) = settings.proxy.as_deref().filter(|p| !p.trim().is_empty()) {
+            let proxy = ureq::Proxy::new(p.trim()).map_err(|e| anyhow!("invalid proxy: {e}"))?;
+            b = b.proxy(Some(proxy));
+        }
+        Ok(Http { agent: b.build().into(), allow_insecure: settings.allow_insecure_http })
+    }
+
+    pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
+        self.send_with(req, mon, |resp, url| {
+            let mut resp = resp;
+            let status = resp.status().as_u16();
+            let headers = header_list(&resp);
+            let bytes = resp
+                .body_mut()
+                .with_config()
+                .limit(MAX_RESPONSE)
+                .read_to_vec()
+                .map_err(|e| anyhow!("reading response failed: {}", sanitize_error(&e.to_string())))?;
+            Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string() })
+        })
+    }
+
+    /// Send `req` (following validated redirects) and stream a successful body into
+    /// `dest`, failing when it exceeds `max` bytes. Progress is reported while reading.
+    /// The file is written to a temporary sibling first and only renamed on success.
+    pub fn download(&self, req: Request, mon: &Monitor, dest: &std::path::Path, max: u64) -> Result<u64> {
+        self.send_with(req, mon, |mut resp, _url| {
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) {
+                let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
+                bail!("server returned HTTP {status}: {}", snippet(&String::from_utf8_lossy(&body)));
+            }
+            let total = resp
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            if total > max {
+                bail!("file is too large ({total} bytes, limit {max})");
+            }
+            let reader = resp.into_body().into_reader();
+            copy_capped(reader, dest, max, total, mon.progress, mon.cancel)
+        })
+    }
+
+    fn send_with<R>(
+        &self,
+        mut req: Request,
+        mon: &Monitor,
+        mut finish: impl FnMut(http::Response<ureq::Body>, &Url) -> Result<R>,
+    ) -> Result<R> {
+        let mut url = validate_url(&req.url, self.allow_insecure)?;
+        let origin = url.origin();
+        for _hop in 0..=MAX_REDIRECTS {
+            if mon.cancel.load(Ordering::Relaxed) {
+                bail!("upload cancelled");
+            }
+            let resp = self.send_once(&req, &url, mon)?;
+            let status = resp.status().as_u16();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let loc = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| anyhow!("redirect without Location"))?
+                    .to_string();
+                let next = check_redirect(&url, &loc, self.allow_insecure)?;
+                if next.origin() != origin {
+                    // Never leak credentials to another origin: custom auth headers
+                    // (`.sxcu` can name them anything) are dropped by allowlist, and a
+                    // request body (which may carry API keys in form fields, and the
+                    // user's file) is never replayed to a different host.
+                    if matches!(status, 307 | 308) && !matches!(req.body, Body::Empty) {
+                        bail!("refusing to resend the request body to another host ({})", redact_url(next.as_str()));
+                    }
+                    req.headers.retain(|(k, _)| is_cross_origin_safe_header(k));
+                }
+                if matches!(status, 301..=303) && req.method != http::Method::HEAD {
+                    req.method = http::Method::GET;
+                    req.body = Body::Empty;
+                    req.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"));
+                }
+                url = next;
+                continue;
+            }
+            return finish(resp, &url);
+        }
+        bail!("too many redirects")
+    }
+
+    fn send_once(&self, req: &Request, url: &Url, mon: &Monitor) -> Result<http::Response<ureq::Body>> {
+        let mut b = http::Request::builder().method(req.method.clone()).uri(url.as_str());
+        for (k, v) in &req.headers {
+            let name = http::HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| anyhow!("invalid header name {k:?}"))?;
+            let value = http::HeaderValue::from_str(v.trim()).map_err(|_| anyhow!("invalid value for header {k:?}"))?;
+            b = b.header(name, value);
+        }
+        let (reader, len): (Option<Box<dyn Read + Send>>, u64) = match &req.body {
+            Body::Empty => (None, 0),
+            Body::Bytes(v) => (Some(Box::new(io::Cursor::new(v.clone()))), v.len() as u64),
+            Body::File(p) => {
+                let f = std::fs::File::open(p).with_context(|| format!("cannot open {}", p.display()))?;
+                let len = f.metadata()?.len();
+                (Some(Box::new(f.take(len))), len)
+            }
+            Body::Multipart(m) => {
+                let len = m.content_length()?;
+                (Some(m.reader()?), len)
+            }
+        };
+        let result = match reader {
+            None => {
+                let r = b.body(()).map_err(|e| anyhow!("invalid request: {e}"))?;
+                self.agent.run(r)
+            }
+            Some(reader) => {
+                if !req.has_header("content-length") {
+                    b = b.header("Content-Length", len.to_string());
+                }
+                let mut pr = ProgressReader { inner: reader, sent: 0, total: len, mon_progress: mon.progress, cancel: mon.cancel };
+                let body = ureq::SendBody::from_reader(&mut pr);
+                let r = b.body(body).map_err(|e| anyhow!("invalid request: {e}"))?;
+                self.agent.run(r)
+            }
+        };
+        result.map_err(|e| {
+            if mon.cancel.load(Ordering::Relaxed) {
+                anyhow!("upload cancelled")
+            } else {
+                anyhow!("request to {} failed: {}", redact_url(url.as_str()), sanitize_error(&e.to_string()))
+            }
+        })
+    }
+}
+
+fn header_list(resp: &http::Response<ureq::Body>) -> Vec<(String, String)> {
+    resp.headers()
+        .iter()
+        .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
+        .collect()
+}
+
+/// Stream `reader` into `dest` (via a `.part` sibling renamed on success), at most `max`
+/// bytes, reporting progress against `total` (0 = unknown) and honouring `cancel`.
+pub fn copy_capped(
+    mut reader: impl Read,
+    dest: &std::path::Path,
+    max: u64,
+    total: u64,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    cancel: &AtomicBool,
+) -> Result<u64> {
+    use std::io::Write;
+    let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination path"))?.to_string_lossy().into_owned();
+    let tmp = dest.with_file_name(format!(".{name}.part"));
+    let res = (|| -> Result<u64> {
+        let mut f = captare_core::fsutil::create_private_file(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut done = 0u64;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("download cancelled");
+            }
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(anyhow!("download failed: {}", sanitize_error(&e.to_string()))),
+            };
+            if n == 0 {
+                break;
+            }
+            done += n as u64;
+            if done > max {
+                bail!("file is larger than the {max}-byte download limit");
+            }
+            f.write_all(&buf[..n])?;
+            progress(done, total.max(done));
+        }
+        f.flush()?;
+        f.sync_all().ok();
+        Ok(done)
+    })();
+    match res {
+        Ok(n) => {
+            std::fs::rename(&tmp, dest).with_context(|| format!("cannot write {}", dest.display()))?;
+            Ok(n)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Remove anything that looks like a URL query from an error string.
+fn sanitize_error(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split(' ') {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if word.starts_with("http://") || word.starts_with("https://") {
+            out.push_str(&redact_url(word));
+        } else {
+            out.push_str(word);
+        }
+    }
+    out
+}
+
+struct ProgressReader<'a> {
+    inner: Box<dyn Read + Send>,
+    sent: u64,
+    total: u64,
+    mon_progress: &'a (dyn Fn(u64, u64) + Sync),
+    cancel: &'a AtomicBool,
+}
+
+impl Read for ProgressReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::other("upload cancelled"));
+        }
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        (self.mon_progress)(self.sent, self.total);
+        Ok(n)
+    }
+}
+
+/// Percent-encode everything except RFC 3986 unreserved characters.
+pub fn pct(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_validation() {
+        assert!(validate_url("https://example.com/x", false).is_ok());
+        assert!(validate_url("http://example.com/x", false).is_err());
+        assert!(validate_url("http://127.0.0.1:8080/x", true).is_ok());
+        assert!(validate_url("file:///etc/passwd", true).is_err());
+        assert!(validate_url("ftp://example.com", true).is_err());
+        assert!(validate_url("javascript:alert(1)", true).is_err());
+        assert!(validate_url("https://user:pw@example.com", false).is_err());
+        assert!(validate_url("not a url", false).is_err());
+    }
+
+    #[test]
+    fn redaction() {
+        assert_eq!(redact_url("https://a.com/p?key=SECRET"), "https://a.com/p?…");
+        assert!(!sanitize_error("failed https://x.io/a?k=SECRET boom").contains("SECRET"));
+        assert!(is_sensitive_header("Authorization"));
+        assert!(is_sensitive_header("X-API-Key"));
+        assert!(!is_sensitive_header("Content-Type"));
+    }
+
+    #[test]
+    fn json_error_mentions_status() {
+        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new() };
+        let e = format!("{:#}", r.json().unwrap_err());
+        assert!(e.contains("HTTP 503") && e.contains("Service Unavailable"), "{e}");
+    }
+
+    #[test]
+    fn pct_encoding() {
+        assert_eq!(pct("a b&c/d~"), "a%20b%26c%2Fd~");
+        assert_eq!(pct("é"), "%C3%A9");
+    }
+}

@@ -1,0 +1,89 @@
+//! XDG locations used by Captare.
+
+use std::path::PathBuf;
+
+use directories::{ProjectDirs, UserDirs};
+
+fn project() -> Option<ProjectDirs> {
+    ProjectDirs::from("io.github", "captare", "captare")
+}
+
+/// `$XDG_CONFIG_HOME/captare`
+pub fn config_dir() -> PathBuf {
+    project()
+        .map(|p| p.config_dir().to_path_buf())
+        .unwrap_or_else(|| home().join(".config/captare"))
+}
+
+/// `$XDG_DATA_HOME/captare` (history database, thumbnails)
+pub fn data_dir() -> PathBuf {
+    project()
+        .map(|p| p.data_dir().to_path_buf())
+        .unwrap_or_else(|| home().join(".local/share/captare"))
+}
+
+/// `$XDG_CACHE_HOME/captare` (temporary captures, thumbnails)
+pub fn cache_dir() -> PathBuf {
+    project()
+        .map(|p| p.cache_dir().to_path_buf())
+        .unwrap_or_else(|| home().join(".cache/captare"))
+}
+
+/// Private per-session scratch space: `$XDG_RUNTIME_DIR/captare` on Linux (mode 0700);
+/// a `run` folder inside the per-user cache dir elsewhere, never the shared `/tmp`.
+pub fn runtime_dir() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
+        return PathBuf::from(d).join("captare");
+    }
+    cache_dir().join("run")
+}
+
+pub fn config_file() -> PathBuf {
+    config_dir().join("config.toml")
+}
+
+pub fn secrets_file() -> PathBuf {
+    config_dir().join("secrets.toml")
+}
+
+pub fn custom_uploaders_dir() -> PathBuf {
+    config_dir().join("uploaders")
+}
+
+pub fn history_db() -> PathBuf {
+    data_dir().join("history.sqlite3")
+}
+
+pub fn thumbnails_dir() -> PathBuf {
+    cache_dir().join("thumbnails")
+}
+
+/// Default directory screenshots are saved to: `~/Pictures/Captare`.
+pub fn default_screenshots_dir() -> PathBuf {
+    UserDirs::new()
+        .and_then(|u| u.picture_dir().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| home().join("Pictures"))
+        .join("Captare")
+}
+
+/// Default directory screen recordings are saved to: `~/Videos/Captare`.
+pub fn default_recordings_dir() -> PathBuf {
+    UserDirs::new()
+        .and_then(|u| u.video_dir().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| home().join("Videos"))
+        .join("Captare")
+}
+
+/// `$XDG_CONFIG_HOME` (`~/.config`): where desktop-wide files such as autostart entries live.
+pub fn config_home() -> PathBuf {
+    directories::BaseDirs::new()
+        .map(|b| b.config_dir().to_path_buf())
+        .unwrap_or_else(|| home().join(".config"))
+}
+
+pub fn home() -> PathBuf {
+    directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}

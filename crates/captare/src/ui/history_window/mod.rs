@@ -1,0 +1,1078 @@
+//! The History window (ShareX's History and Image history windows in one).
+//!
+//! List and grid views with search, kind/host/date/favorite filters, a preview panel,
+//! per-entry actions (also on right click), statistics, and paged loading.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use captare_core::history::{EntryKind, HistoryEntry, HistoryQuery, HistorySort, HistoryStats};
+use chrono::{Datelike, Local, TimeZone};
+use gpui::AppContext as _;
+use gpui::Focusable as _;
+use gpui::{
+    App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, WindowHandle, div, img, prelude::*, px,
+};
+use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
+
+use crate::command::Command;
+use crate::i18n::{n_, tr};
+use crate::state::AppState;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::widgets::*;
+
+mod preview;
+mod views;
+
+const PAGE: u32 = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    List,
+    Grid,
+    Stats,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Range {
+    Any,
+    Today,
+    Week,
+    Month,
+    Year,
+}
+
+impl Range {
+    fn since(self) -> Option<chrono::DateTime<Local>> {
+        let now = Local::now();
+        let midnight = |d: chrono::NaiveDate| Local.from_local_datetime(&d.and_hms_opt(0, 0, 0)?).earliest();
+        match self {
+            Range::Any => None,
+            Range::Today => midnight(now.date_naive()),
+            Range::Week => Some(now - chrono::Duration::days(7)),
+            Range::Month => Some(now - chrono::Duration::days(30)),
+            Range::Year => midnight(chrono::NaiveDate::from_ymd_opt(now.year(), 1, 1)?),
+        }
+    }
+}
+
+/// The toolbar's drop-down menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dropdown {
+    Host,
+    Sort,
+}
+
+fn sort_label(s: HistorySort) -> &'static str {
+    match s {
+        HistorySort::Newest => tr("Newest First"),
+        HistorySort::Oldest => tr("Oldest First"),
+        HistorySort::Name => tr("Name"),
+        HistorySort::Size => tr("Largest First"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Copy {
+    Url,
+    ShortUrl,
+    ThumbnailUrl,
+    DeletionUrl,
+    FilePath,
+    FileName,
+    Markdown,
+    Html,
+    BbCode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    OpenFile,
+    OpenUrl,
+    Copy(Copy),
+    Reveal,
+    Edit,
+    Pin,
+    Reupload,
+    ToggleFavorite,
+    EditTags,
+    Remove,
+    DeleteFile,
+    OpenDeletionUrl,
+}
+
+/// An action on every selected entry (when more than one is selected).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bulk {
+    CopyLinks,
+    CopyPaths,
+    Reupload,
+    Favorite(bool),
+    Remove,
+    DeleteFiles,
+}
+
+pub struct HistoryWindow {
+    entries: Vec<HistoryEntry>,
+    /// Image shown for an entry in the grid (thumbnail, or a small original), resolved
+    /// when the entries load rather than on every frame.
+    grid_images: HashMap<i64, PathBuf>,
+    has_more: bool,
+    loading: bool,
+    /// The last query failed (shown instead of the empty state).
+    error: Option<String>,
+    /// An action failed (shown under the toolbar until dismissed).
+    notice: Option<String>,
+    sort: HistorySort,
+    /// Scroll state of the (virtualized) list view.
+    list_scroll: gpui::UniformListScrollHandle,
+    /// Scroll state of the grid view.
+    grid_scroll: gpui::ScrollHandle,
+    generation: u64,
+    kind: Option<EntryKind>,
+    host: Option<String>,
+    hosts: Vec<String>,
+    range: Range,
+    favorites_only: bool,
+    view: View,
+    thumb: u32,
+    /// The entry last clicked or moved to; always in `marked` when set.
+    selected: Option<i64>,
+    /// Where Shift ranges start (the last entry clicked without Shift).
+    anchor: Option<i64>,
+    /// Every selected entry, in the order they were picked.
+    marked: Vec<i64>,
+    menu: Option<(i64, Point<Pixels>)>,
+    /// Open toolbar drop-down and where it was clicked.
+    dropdown: Option<(Dropdown, Point<Pixels>)>,
+    confirm_delete: bool,
+    editing_tags: bool,
+    search: Entity<EditableTextState>,
+    tags: Entity<EditableTextState>,
+    stats: Option<Result<HistoryStats, String>>,
+    /// The view options last written to the config (saved again only when they change).
+    saved_prefs: captare_core::config::HistoryViewPrefs,
+    focus: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+struct HistoryHandle(Option<WindowHandle<HistoryWindow>>);
+impl Global for HistoryHandle {}
+
+fn window_title() -> String {
+    crate::ui::window::title(tr("History"))
+}
+
+/// The history changed elsewhere (capture, upload, deletion from Home): reload the
+/// open window, keeping as many entries loaded as before.
+pub fn refresh(cx: &mut App) {
+    if let Some(h) = cx.try_global::<HistoryHandle>().and_then(|g| g.0) {
+        let _ = h.update(cx, |hw, _, cx| hw.refresh(cx));
+    }
+}
+
+pub fn open(cx: &mut App) {
+    open_view(false, cx);
+}
+
+/// Open the history window on its statistics view (sidebar "Stats…").
+pub fn open_stats(cx: &mut App) {
+    open_view(true, cx);
+}
+
+fn open_view(stats: bool, cx: &mut App) {
+    let default_view = if stats { View::Stats } else { View::List };
+    if let Some(h) = cx.try_global::<HistoryHandle>().and_then(|g| g.0) {
+        let ok = h
+            .update(cx, |hw, window, cx| {
+                if stats {
+                    hw.view = View::Stats;
+                    hw.load_stats(cx);
+                }
+                crate::ui::csd::set_title(window, &window_title());
+                // Keep the scroll position and selection.
+                hw.refresh(cx);
+                crate::ui::window::raise(window);
+            })
+            .is_ok();
+        if ok {
+            return;
+        }
+    }
+    let bounds = crate::ui::window::centered_bounds(1100.0, 720.0, (100.0, 100.0), cx);
+    let opts = crate::ui::window::app_window_options(window_title(), bounds, (760.0, 460.0));
+    match crate::ui::window::open(cx, opts, move |window, cx| {
+        crate::ui::window::trace_first_frame("History", window);
+        cx.new(|cx| {
+            let search = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+            let tags = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+            let subs = vec![
+                cx.subscribe(&search, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.reload(cx)),
+                cx.observe_window_activation(window, |hw: &mut HistoryWindow, window, cx| {
+                    // Pick up changes made elsewhere without losing the place.
+                    if window.is_window_active() {
+                        hw.refresh(cx);
+                    }
+                }),
+            ];
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let mut hw = HistoryWindow {
+                entries: vec![],
+                grid_images: HashMap::new(),
+                has_more: false,
+                loading: false,
+                error: None,
+                notice: None,
+                sort: HistorySort::Newest,
+                list_scroll: gpui::UniformListScrollHandle::new(),
+                grid_scroll: gpui::ScrollHandle::new(),
+                generation: 0,
+                kind: None,
+                host: None,
+                hosts: vec![],
+                range: Range::Any,
+                favorites_only: false,
+                view: default_view,
+                thumb: 200,
+                selected: None,
+                anchor: None,
+                marked: Vec::new(),
+                menu: None,
+                dropdown: None,
+                confirm_delete: false,
+                editing_tags: false,
+                search,
+                tags,
+                stats: None,
+                saved_prefs: Default::default(),
+                focus,
+                _subs: subs,
+            };
+            hw.load_prefs(stats, cx);
+            hw.reload(cx);
+            hw
+        })
+    }) {
+        Ok(h) => cx.set_global(HistoryHandle(Some(h))),
+        Err(e) => log::error!("cannot open history window: {e:#}"),
+    }
+}
+
+impl HistoryWindow {
+    fn query(&self, cx: &App, offset: u32, limit: u32) -> HistoryQuery {
+        let s = self.search.read(cx).as_str().trim().to_string();
+        HistoryQuery {
+            search: (!s.is_empty()).then_some(s),
+            kind: self.kind,
+            host: self.host.clone(),
+            favorites_only: self.favorites_only,
+            since: self.range.since(),
+            until: None,
+            limit,
+            offset,
+            sort: self.sort,
+        }
+    }
+
+    /// Reload from the first page (filters changed).
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.list_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+        self.grid_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        self.fetch(0, PAGE, cx);
+        if self.view == View::Stats {
+            self.load_stats(cx);
+        }
+    }
+
+    /// Reload the same filters in place (the data changed), keeping what was loaded.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let n = (self.entries.len() as u32).div_ceil(PAGE).max(1) * PAGE;
+        self.fetch(0, n, cx);
+        if self.view == View::Stats {
+            self.load_stats(cx);
+        }
+    }
+
+    fn fetch(&mut self, offset: u32, limit: u32, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.loading = true;
+        let q = self.query(cx, offset, limit);
+        let hist = AppState::get(cx).history.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                    let entries = h.query(&q)?;
+                    let hosts = h.hosts()?;
+                    drop(h);
+                    let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e).map(|p| (e.id, p))).collect();
+                    anyhow::Ok((entries, hosts, images))
+                })
+                .await;
+            let _ = this.update(cx, |hw, cx| {
+                if hw.generation != generation {
+                    return;
+                }
+                hw.loading = false;
+                let (entries, hosts, images) = match res {
+                    Ok(r) => {
+                        hw.error = None;
+                        r
+                    }
+                    Err(e) => {
+                        log::error!("history: {e:#}");
+                        hw.error = Some(format!("{e:#}"));
+                        (vec![], hw.hosts.clone(), vec![])
+                    }
+                };
+                hw.has_more = entries.len() as u32 == limit;
+                if offset == 0 {
+                    hw.entries = entries;
+                    hw.grid_images.clear();
+                } else {
+                    hw.entries.extend(entries);
+                }
+                hw.grid_images.extend(images);
+                hw.hosts = hosts;
+                hw.drop_missing();
+                #[cfg(debug_assertions)]
+                hw.apply_test_hook(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_stats(&mut self, cx: &mut Context<Self>) {
+        let hist = AppState::get(cx).history.clone();
+        cx.spawn(async move |this, cx| {
+            let st = cx
+                .background_spawn(async move {
+                    match hist.lock() {
+                        Ok(h) => h.stats().map_err(|e| format!("{e:#}")),
+                        Err(_) => Err(tr("The history database is unavailable.").to_string()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |hw, cx| {
+                hw.stats = Some(st);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn selected_entry(&self) -> Option<&HistoryEntry> {
+        self.selected.and_then(|id| self.entries.iter().find(|e| e.id == id))
+    }
+
+    /// Select only `id`.
+    fn select(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.selected != Some(id) || self.marked.len() > 1 {
+            self.confirm_delete = false;
+            self.editing_tags = false;
+        }
+        self.selected = Some(id);
+        self.anchor = Some(id);
+        self.marked = vec![id];
+        cx.notify();
+    }
+
+    fn is_marked(&self, id: i64) -> bool {
+        self.marked.contains(&id)
+    }
+
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.anchor = None;
+        self.marked.clear();
+        self.confirm_delete = false;
+        self.editing_tags = false;
+        cx.notify();
+    }
+
+    /// Forget selected entries that are no longer listed.
+    fn drop_missing(&mut self) {
+        let entries = &self.entries;
+        self.marked.retain(|id| entries.iter().any(|e| e.id == *id));
+        if self.selected.is_some_and(|id| !self.marked.contains(&id)) {
+            self.selected = self.marked.last().copied();
+        }
+        if self.anchor.is_some_and(|id| !entries.iter().any(|e| e.id == id)) {
+            self.anchor = self.selected;
+        }
+        if self.marked.is_empty() {
+            self.confirm_delete = false;
+            self.editing_tags = false;
+        }
+    }
+
+    /// A click on an entry: plain selects it alone (or clears the selection when it is
+    /// the only one selected), Ctrl adds or removes it, Shift selects the range from
+    /// the last clicked entry.
+    fn click_entry(&mut self, id: i64, m: &gpui::Modifiers, cx: &mut Context<Self>) {
+        let ctrl = m.control || m.platform;
+        if m.shift
+            && let Some(anchor) = self.anchor.or(self.selected)
+        {
+            self.select_range(anchor, id, ctrl);
+        } else if ctrl {
+            if let Some(i) = self.marked.iter().position(|x| *x == id) {
+                self.marked.remove(i);
+                self.selected = self.marked.last().copied();
+            } else {
+                self.marked.push(id);
+                self.selected = Some(id);
+            }
+            self.anchor = self.selected;
+            self.confirm_delete = false;
+            self.editing_tags = false;
+        } else if self.marked == [id] {
+            self.clear_selection(cx);
+            return;
+        } else {
+            self.select(id, cx);
+        }
+        cx.notify();
+    }
+
+    /// Select the entries from `anchor` to `to` (keeping the rest when `add`); the
+    /// anchor stays so further Shift clicks change the same range, and `to` becomes
+    /// the current entry.
+    fn select_range(&mut self, anchor: i64, to: i64, add: bool) {
+        let pos = |id: i64| self.entries.iter().position(|e| e.id == id);
+        let (Some(a), Some(b)) = (pos(anchor), pos(to)) else { return };
+        let range: Vec<i64> = self.entries[a.min(b)..=a.max(b)].iter().map(|e| e.id).collect();
+        if !add {
+            self.marked.clear();
+        }
+        for id in range {
+            if !self.marked.contains(&id) {
+                self.marked.push(id);
+            }
+        }
+        self.anchor = Some(anchor);
+        self.selected = Some(to);
+        self.confirm_delete = false;
+        self.editing_tags = false;
+    }
+
+    /// The selected entries, in list order.
+    fn marked_entries(&self) -> Vec<HistoryEntry> {
+        self.entries.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect()
+    }
+
+    fn run_bulk(&mut self, action: Bulk, cx: &mut Context<Self>) {
+        self.menu = None;
+        let entries = self.marked_entries();
+        let commands = AppState::get(cx).commands.clone();
+        let files = || entries.iter().filter_map(|e| e.file_path.clone()).filter(|p| p.exists()).collect::<Vec<_>>();
+        match action {
+            Bulk::CopyLinks => {
+                let text = entries.iter().filter_map(|e| e.best_url()).collect::<Vec<_>>().join("\n");
+                if !text.is_empty() {
+                    commands.send(Command::CopyText { text });
+                }
+            }
+            Bulk::CopyPaths => {
+                let text = entries.iter().filter_map(|e| e.file_path.as_ref()).map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+                if !text.is_empty() {
+                    commands.send(Command::CopyText { text });
+                }
+            }
+            Bulk::Reupload => {
+                let f = files();
+                if !f.is_empty() {
+                    crate::pipeline::upload_files(f, None, cx);
+                }
+            }
+            Bulk::Favorite(fav) => {
+                let ids: Vec<i64> = entries.iter().map(|e| e.id).collect();
+                let ids2 = ids.clone();
+                self.with_history(cx, move |h| ids2.iter().try_for_each(|id| h.set_favorite(*id, fav)).map_err(Into::into));
+                for x in self.entries.iter_mut().filter(|x| ids.contains(&x.id)) {
+                    x.favorite = fav;
+                }
+                if self.favorites_only && !fav {
+                    self.entries.retain(|x| !ids.contains(&x.id));
+                    self.drop_missing();
+                }
+            }
+            Bulk::Remove => {
+                let ids: Vec<i64> = entries.iter().map(|e| e.id).collect();
+                self.forget(ids, cx);
+            }
+            Bulk::DeleteFiles => {
+                if !self.confirm_delete {
+                    self.confirm_delete = true;
+                } else {
+                    self.confirm_delete = false;
+                    let mut gone = Vec::new();
+                    let mut failed = Vec::new();
+                    for e in &entries {
+                        match e.file_path.as_ref().map(std::fs::remove_file) {
+                            Some(Err(err)) if err.kind() != std::io::ErrorKind::NotFound => failed.push(format!("{}: {err}", e.file_path.as_ref().unwrap().display())),
+                            _ => gone.push(e.id),
+                        }
+                    }
+                    self.forget(gone, cx);
+                    if !failed.is_empty() {
+                        let e = anyhow::anyhow!("{}", failed.join("; "));
+                        crate::pipeline::error(tr("Cannot delete file"), &e, cx);
+                        self.notice = Some(trf!("Cannot delete the file: {error}", error = e));
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Remove entries from the history (and their thumbnails).
+    fn forget(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        for id in &ids {
+            let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(*id));
+        }
+        self.entries.retain(|x| !ids.contains(&x.id));
+        self.with_history(cx, move |h| ids.iter().try_for_each(|id| h.delete(*id)).map_err(Into::into));
+        self.drop_missing();
+        crate::ui::main_window::refresh_home(cx);
+    }
+
+    /// Select the entry at `i` (clamped) and scroll it into view.
+    fn select_index(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(last) = self.entries.len().checked_sub(1) else { return };
+        let i = i.min(last);
+        let id = self.entries[i].id;
+        self.select(id, cx);
+        match self.view {
+            View::List => self.list_scroll.scroll_to_item(i, gpui::ScrollStrategy::Nearest),
+            View::Grid => self.grid_scroll.scroll_to_item(i),
+            View::Stats => {}
+        }
+    }
+
+    /// Open the entry's file, else its link (double click, Enter).
+    fn open_entry(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let has_file = self.entries.iter().find(|e| e.id == id).and_then(|e| e.file_path.as_ref()).is_some_and(|p| p.exists());
+        self.run(id, if has_file { Action::OpenFile } else { Action::OpenUrl }, window, cx);
+    }
+
+    fn run(&mut self, id: i64, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some(e) = self.entries.iter().find(|e| e.id == id).cloned() else {
+            return;
+        };
+        let commands = AppState::get(cx).commands.clone();
+        let file = e.file_path.clone().filter(|p| p.exists());
+        let url = e.best_url().map(str::to_string);
+        match action {
+            Action::OpenFile => {
+                if let Some(p) = file {
+                    commands.send(Command::OpenPath { path: p });
+                }
+            }
+            Action::OpenUrl => {
+                if let Some(u) = url {
+                    commands.send(Command::OpenUrl { url: u });
+                }
+            }
+            Action::OpenDeletionUrl => {
+                if let Some(u) = e.deletion_url.clone() {
+                    commands.send(Command::OpenUrl { url: u });
+                }
+            }
+            Action::Copy(what) => {
+                let main = e.url.clone().or(e.short_url.clone());
+                let image = e.kind == EntryKind::Image;
+                let text = match what {
+                    Copy::Url => main,
+                    Copy::ShortUrl => e.short_url.clone(),
+                    Copy::ThumbnailUrl => e.thumbnail_url.clone(),
+                    Copy::DeletionUrl => e.deletion_url.clone(),
+                    Copy::FilePath => e.file_path.as_ref().map(|p| p.display().to_string()),
+                    Copy::FileName => Some(e.file_name.clone()),
+                    Copy::Markdown | Copy::Html | Copy::BbCode => main.map(|u| link_markup(what, image, &e.file_name, &u)),
+                };
+                if let Some(t) = text {
+                    commands.send(Command::CopyText { text: t });
+                }
+            }
+            Action::Reveal => {
+                if let Some(p) = file {
+                    commands.send(Command::RevealPath { path: p });
+                }
+            }
+            Action::Edit => {
+                if let Some(p) = file {
+                    commands.send(Command::EditImage { path: p });
+                }
+            }
+            Action::Pin => {
+                if let Some(p) = file {
+                    commands.send(Command::PinImage { path: p });
+                }
+            }
+            Action::Reupload => {
+                if let Some(p) = file {
+                    crate::pipeline::upload_files(vec![p], None, cx);
+                }
+            }
+            Action::ToggleFavorite => {
+                let fav = !e.favorite;
+                self.with_history(cx, move |h| h.set_favorite(id, fav).map_err(Into::into));
+                if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
+                    x.favorite = fav;
+                }
+                if self.favorites_only && !fav {
+                    self.entries.retain(|x| x.id != id);
+                    self.drop_missing();
+                }
+            }
+            Action::EditTags => {
+                self.select(id, cx);
+                self.editing_tags = true;
+                let t = e.tags.clone().unwrap_or_default();
+                self.tags.update(cx, |s, cx| s.emplace(&t, cx));
+                let fh = self.tags.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+            }
+            Action::Remove => {
+                self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
+                let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                self.entries.retain(|x| x.id != id);
+                self.drop_missing();
+                crate::ui::main_window::refresh_home(cx);
+            }
+            Action::DeleteFile => {
+                if !self.confirm_delete {
+                    self.select(id, cx);
+                    self.confirm_delete = true;
+                } else {
+                    self.confirm_delete = false;
+                    if let Some(p) = e.file_path.clone()
+                        && let Err(err) = std::fs::remove_file(&p)
+                        && err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        let e = anyhow::anyhow!("{}: {err}", p.display());
+                        crate::pipeline::error(tr("Cannot delete file"), &e, cx);
+                        self.notice = Some(trf!("Cannot delete the file: {error}", error = e));
+                        cx.notify();
+                        return;
+                    }
+                    self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
+                    let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                    self.entries.retain(|x| x.id != id);
+                    self.drop_missing();
+                    crate::ui::main_window::refresh_home(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_tags(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else { return };
+        let t = self.tags.read(cx).as_str().trim().to_string();
+        let tags = (!t.is_empty()).then_some(t);
+        let t2 = tags.clone();
+        self.with_history(cx, move |h| h.set_tags(id, t2).map_err(Into::into));
+        if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
+            x.tags = tags;
+        }
+        self.editing_tags = false;
+        cx.notify();
+    }
+
+    fn with_history(&self, cx: &mut Context<Self>, f: impl FnOnce(&captare_core::history::History) -> anyhow::Result<()> + Send + 'static) {
+        let hist = AppState::get(cx).history.clone();
+        cx.background_spawn(async move {
+            if let Ok(h) = hist.lock()
+                && let Err(e) = f(&h)
+            {
+                log::error!("history: {e:#}");
+            }
+        })
+        .detach();
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = ev.keystroke.key.as_str();
+        let m = &ev.keystroke.modifiers;
+        let ctrl = m.control || m.platform;
+        let in_search = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let in_tags = self.tags.read(cx).focus_handle(cx).is_focused(window);
+        if ctrl && k == "f" {
+            let fh = self.search.read(cx).focus_handle(cx);
+            fh.focus(window, cx);
+            return;
+        }
+        if k == "escape" {
+            let closed = self.menu.take().is_some() | self.dropdown.take().is_some();
+            if self.editing_tags {
+                self.editing_tags = false;
+                self.focus.focus(window, cx);
+            } else if self.confirm_delete {
+                self.confirm_delete = false;
+            } else if !closed && !self.marked.is_empty() && !in_search {
+                self.clear_selection(cx);
+            } else if !closed {
+                self.focus.focus(window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if in_tags {
+            if k == "enter" {
+                self.save_tags(cx);
+                self.focus.focus(window, cx);
+            }
+            return;
+        }
+        // From the search field, ↓ / Enter move into the results.
+        if in_search && !matches!(k, "down" | "enter") {
+            return;
+        }
+        if self.view == View::Stats {
+            return;
+        }
+        if ctrl && k == "a" && !in_search {
+            self.marked = self.entries.iter().map(|e| e.id).collect();
+            if self.selected.is_none() {
+                self.selected = self.marked.first().copied();
+            }
+            self.confirm_delete = false;
+            self.editing_tags = false;
+            cx.notify();
+            return;
+        }
+        let cur = self.selected.and_then(|id| self.entries.iter().position(|e| e.id == id));
+        // Grid rows hold several cards: ←/→ step, ↑/↓ jump a row.
+        let per_row = if self.view == View::Grid { self.grid_columns(window) } else { 1 };
+        let page = if self.view == View::List { 12 } else { per_row * 3 };
+        let next = match (k, cur) {
+            ("down" | "up" | "left" | "right" | "home" | "pagedown" | "pageup", None) => Some(0),
+            ("end", _) => Some(usize::MAX),
+            ("home", _) => Some(0),
+            ("down", Some(i)) => Some(i + per_row),
+            ("up", Some(i)) => Some(i.saturating_sub(per_row)),
+            ("right", Some(i)) if per_row > 1 => Some(i + 1),
+            ("left", Some(i)) if per_row > 1 => Some(i.saturating_sub(1)),
+            ("pagedown", Some(i)) => Some(i + page),
+            ("pageup", Some(i)) => Some(i.saturating_sub(page)),
+            _ => None,
+        };
+        if let Some(n) = next {
+            if in_search {
+                self.focus.focus(window, cx);
+            }
+            // Shift extends the selection from the anchor.
+            let anchor = self.anchor.or(self.selected).filter(|_| m.shift);
+            self.select_index(n, cx);
+            if let (Some(a), Some(to)) = (anchor, self.selected) {
+                self.select_range(a, to, false);
+            }
+            return;
+        }
+        if self.marked.len() > 1 {
+            match k {
+                "delete" => self.run_bulk(if m.shift { Bulk::DeleteFiles } else { Bulk::Remove }, cx),
+                "c" if ctrl => {
+                    let any_url = self.marked_entries().iter().any(|e| e.best_url().is_some());
+                    self.run_bulk(if any_url { Bulk::CopyLinks } else { Bulk::CopyPaths }, cx)
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(id) = self.selected else { return };
+        match k {
+            "delete" => self.run(id, if m.shift { Action::DeleteFile } else { Action::Remove }, window, cx),
+            "enter" => self.open_entry(id, window, cx),
+            "c" if ctrl => {
+                let has_url = self.selected_entry().and_then(|e| e.best_url()).is_some();
+                self.run(id, Action::Copy(if has_url { Copy::Url } else { Copy::FilePath }), window, cx)
+            }
+            _ => {}
+        }
+    }
+
+    /// Cards per row in the grid view (matches the wrapping layout).
+    fn grid_columns(&self, window: &Window) -> usize {
+        let preview = if !self.marked.is_empty() { 300.0 } else { 0.0 };
+        let avail = f32::from(window.viewport_size().width) - preview - 32.0;
+        let gap = 12.0;
+        (((avail + gap) / (self.thumb as f32 + gap)).floor() as usize).max(1)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl HistoryWindow {
+    /// See [`crate::debug_hooks::HISTORY_WINDOW`]; applied once.
+    fn apply_test_hook(&mut self, cx: &mut Context<Self>) {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(v) = crate::debug_hooks::value(crate::debug_hooks::HISTORY_WINDOW) else { return };
+        if self.entries.is_empty() || DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let mut parts = v.split(':');
+        match parts.next() {
+            Some("grid") => self.view = View::Grid,
+            Some("stats") => {
+                self.view = View::Stats;
+                self.load_stats(cx);
+            }
+            _ => self.view = View::List,
+        }
+        let first = parts.next();
+        // "a-b": select entries a to b (a multi-selection).
+        if let Some((a, b)) = first.and_then(|r| r.split_once('-')).and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))) {
+            if let (Some(x), Some(y)) = (self.entries.get(a).map(|e| e.id), self.entries.get(b).map(|e| e.id)) {
+                self.select_range(x, y, false);
+            }
+            if parts.next() == Some("menu") {
+                self.menu = self.selected.map(|id| (id, gpui::point(px(420.0), px(260.0))));
+            }
+        } else if let Some(i) = first.and_then(|i| i.parse::<usize>().ok()) {
+            self.select_index(i, cx);
+            let at = gpui::point(px(420.0), px(260.0));
+            match parts.next() {
+                Some("menu") => self.menu = self.selected.map(|id| (id, at)),
+                Some("host") => self.dropdown = Some((Dropdown::Host, gpui::point(px(560.0), px(80.0)))),
+                Some("sort") => self.dropdown = Some((Dropdown::Sort, gpui::point(px(700.0), px(80.0)))),
+                Some("tags") => {
+                    self.editing_tags = true;
+                    let t = self.selected_entry().and_then(|e| e.tags.clone()).unwrap_or_default();
+                    self.tags.update(cx, |s, cx| s.emplace(&t, cx));
+                }
+                Some("delete") => self.confirm_delete = true,
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// Markdown / HTML / BBCode for a link: an embedded image for images, a link otherwise.
+fn link_markup(what: Copy, image: bool, name: &str, url: &str) -> String {
+    match (what, image) {
+        (Copy::Markdown, true) => format!("![{}]({url})", name.replace(']', "\\]")),
+        (Copy::Markdown, false) => format!("[{}]({url})", name.replace(']', "\\]")),
+        (Copy::Html, true) => format!("<img src=\"{}\" alt=\"{}\">", html_escape(url), html_escape(name)),
+        (Copy::Html, false) => format!("<a href=\"{}\">{}</a>", html_escape(url), html_escape(name)),
+        (_, true) => format!("[img]{url}[/img]"),
+        (_, false) => format!("[url={url}]{name}[/url]"),
+    }
+}
+
+impl Render for HistoryWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.save_prefs(cx);
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl HistoryWindow {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        let width = f32::from(window.viewport_size().width);
+        let narrow = width < 900.0;
+        let toolbar = self.toolbar(&t, narrow, cx);
+        let selected = self.selected_entry().cloned();
+        let bulk = self.marked.len() > 1;
+        let show_preview = selected.is_some() && self.view != View::Stats;
+        let list_width = if show_preview { width - 300.0 } else { width };
+        let body = match self.view {
+            View::List => self.list(&t, list_width, cx),
+            View::Grid => self.grid(&t, cx),
+            View::Stats => self.stats_view(&t, cx),
+        };
+        let preview = selected.filter(|_| show_preview).map(|e| if bulk { self.bulk_panel(&t, cx) } else { self.preview(&e, &t, window, cx) });
+        let menu = self.menu.map(|(id, at)| self.context_menu(id, at, &t, window, cx));
+        let dropdown = self.dropdown.map(|(d, at)| self.dropdown_el(d, at, &t, window, cx));
+        div()
+            .id("history-window")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .text_size(px(t.font_size))
+            .on_key_down(cx.listener(|hw, ev: &KeyDownEvent, w, cx| hw.on_key(ev, w, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|hw, _, _, cx| {
+                    if hw.menu.take().is_some() | hw.dropdown.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(toolbar)
+            .children(self.notice.clone().map(|n| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_1()
+                    .bg(with_alpha(t.danger, 0.12))
+                    .border_b_1()
+                    .border_color(with_alpha(t.danger, 0.5))
+                    .child(div().flex_1().min_w_0().text_sm().child(n))
+                    .child(icon_button("close", tr("Dismiss"), &t).size(px(22.0)).on_click(cx.listener(|hw, _, _, cx| {
+                        hw.notice = None;
+                        cx.notify();
+                    })))
+            }))
+            .child(div().flex().flex_1().min_h_0().child(div().flex_1().min_w_0().h_full().child(body)).children(preview))
+            .children(dropdown)
+            .children(menu)
+    }
+}
+
+fn kind_icon(k: EntryKind) -> &'static str {
+    match k {
+        EntryKind::Image => "image",
+        EntryKind::Video => "video",
+        EntryKind::Text => "text",
+        EntryKind::Url => "link",
+        EntryKind::File => "file",
+    }
+}
+
+fn kind_label(k: EntryKind) -> &'static str {
+    match k {
+        EntryKind::Image => tr("Image"),
+        EntryKind::Video => tr("Video"),
+        EntryKind::Text => tr("Text"),
+        EntryKind::Url => tr("URL"),
+        EntryKind::File => tr("File"),
+    }
+}
+
+/// Only decode originals for previews when they are reasonably small.
+/// The image a grid card shows: the thumbnail, else the original when it is a small image.
+fn grid_image(e: &HistoryEntry) -> Option<PathBuf> {
+    let thumb = crate::pipeline::thumbnail_path(e.id);
+    if thumb.exists() { Some(thumb) } else { e.file_path.clone().filter(|p| e.kind == EntryKind::Image && p.exists() && small_file(p)) }
+}
+
+fn small_file(p: &PathBuf) -> bool {
+    std::fs::metadata(p).map(|m| m.len() < 8 * 1024 * 1024).unwrap_or(false)
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+impl HistoryWindow {
+    /// The current view options in their remembered form.
+    fn prefs(&self) -> captare_core::config::HistoryViewPrefs {
+        captare_core::config::HistoryViewPrefs {
+            view: match self.view {
+                View::List => "list",
+                View::Grid => "grid",
+                // The statistics view is opened on purpose; don't make it the default.
+                View::Stats => self.saved_prefs.view.as_str(),
+            }
+            .to_string(),
+            sort: match self.sort {
+                HistorySort::Newest => "newest",
+                HistorySort::Oldest => "oldest",
+                HistorySort::Name => "name",
+                HistorySort::Size => "size",
+            }
+            .into(),
+            kind: self.kind.map(|k| k.as_str().to_string()).unwrap_or_default(),
+            host: self.host.clone(),
+            range: match self.range {
+                Range::Any => "any",
+                Range::Today => "today",
+                Range::Week => "week",
+                Range::Month => "month",
+                Range::Year => "year",
+            }
+            .into(),
+            favorites_only: self.favorites_only,
+            thumb: self.thumb,
+        }
+    }
+
+    /// Restore this window's remembered options (unknown values keep the defaults).
+    fn load_prefs(&mut self, stats: bool, cx: &App) {
+        let h = &AppState::config(cx).history;
+        let p = h.window.clone();
+        if !stats {
+            match p.view.as_str() {
+                "list" => self.view = View::List,
+                "grid" => self.view = View::Grid,
+                _ => {}
+            }
+        }
+        self.sort = match p.sort.as_str() {
+            "oldest" => HistorySort::Oldest,
+            "name" => HistorySort::Name,
+            "size" => HistorySort::Size,
+            _ => HistorySort::Newest,
+        };
+        self.kind = (!p.kind.is_empty()).then(|| EntryKind::parse(&p.kind));
+        self.host = p.host.clone();
+        self.range = match p.range.as_str() {
+            "today" => Range::Today,
+            "week" => Range::Week,
+            "month" => Range::Month,
+            "year" => Range::Year,
+            _ => Range::Any,
+        };
+        self.favorites_only = p.favorites_only;
+        if p.thumb > 0 {
+            self.thumb = p.thumb;
+        }
+        self.saved_prefs = p;
+    }
+
+    /// Write the view options to the config when they changed.
+    fn save_prefs(&mut self, cx: &mut App) {
+        let now = self.prefs();
+        if now == self.saved_prefs {
+            return;
+        }
+        let p = now.clone();
+        AppState::update_config(cx, move |c| c.history.window = p);
+        self.saved_prefs = now;
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_markup_embeds_images_and_links_the_rest() {
+        let u = "https://x.invalid/a.png";
+        assert_eq!(link_markup(Copy::Markdown, true, "a]b.png", u), "![a\\]b.png](https://x.invalid/a.png)");
+        assert_eq!(link_markup(Copy::Markdown, false, "doc.pdf", u), "[doc.pdf](https://x.invalid/a.png)");
+        assert_eq!(link_markup(Copy::Html, true, "<a>", u), "<img src=\"https://x.invalid/a.png\" alt=\"&lt;a&gt;\">");
+        assert_eq!(link_markup(Copy::Html, false, "a&b", u), "<a href=\"https://x.invalid/a.png\">a&amp;b</a>");
+        assert_eq!(link_markup(Copy::BbCode, true, "a", u), "[img]https://x.invalid/a.png[/img]");
+        assert_eq!(link_markup(Copy::BbCode, false, "a", u), "[url=https://x.invalid/a.png]a[/url]");
+    }
+
+    #[test]
+    fn ranges_start_in_the_past() {
+        let now = Local::now();
+        assert!(Range::Any.since().is_none());
+        for r in [Range::Today, Range::Week, Range::Month, Range::Year] {
+            assert!(r.since().unwrap() <= now, "{r:?}");
+        }
+    }
+}

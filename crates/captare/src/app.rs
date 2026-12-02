@@ -1,0 +1,841 @@
+//! Application bootstrap and command dispatch.
+
+use gpui::AppContext as _;
+use std::sync::{Arc, Mutex};
+
+use captare_core::config::Secrets;
+use captare_core::history::History;
+use captare_core::{CaptureKind, Config, HotkeyAction};
+use futures::StreamExt;
+use gpui::{App, Global, QuitMode};
+use gpui_ce_elements::editable_text::actions::{DEFAULT_INPUT_CONTEXT, default_bindings};
+
+use crate::command::{Command, Commands, Page};
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::theme::Theme;
+use crate::{pipeline, ui};
+
+struct TrayGlobal(Option<crate::tray::TrayHandle>);
+impl Global for TrayGlobal {}
+
+fn workflow_names(w: &[captare_core::task::Workflow]) -> Vec<String> {
+    w.iter().filter(|w| w.enabled).map(|w| w.name.clone()).collect()
+}
+
+/// Bring the tray's Workflows submenu up to date (after the config was saved).
+pub fn sync_tray_workflows(cx: &App) {
+    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref()) {
+        t.set_workflows(workflow_names(&AppState::config(cx).workflows));
+    }
+}
+
+/// Run the app (tray, hotkeys, IPC). `background`: never open the main window on start.
+/// `replace`: take over the control socket even while another instance holds it.
+pub fn run(initial: Option<Command>, background: bool, replace: bool) {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<(Command, Option<crate::command::Responder>)>();
+    let commands = Commands(tx);
+
+    gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
+        cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
+
+        let config = Config::load();
+        let t0 = std::time::Instant::now();
+        let lang = crate::i18n::set_language(&config.general.language);
+        log::debug!("UI language {lang} ({:.1} ms)", t0.elapsed().as_secs_f64() * 1000.0);
+        let secrets = Secrets::load();
+        let history = History::open_default()
+            .or_else(|e| {
+                log::error!("history database unavailable ({e}); using an in-memory history");
+                History::open_in_memory()
+            })
+            .expect("in-memory sqlite");
+        std::thread::spawn(crate::import::cleanup_old);
+        let registry = Arc::new(captare_upload::Registry::load_default());
+
+        let accent_default = captare_core::config::General::default().accent;
+        let accent = (config.general.accent != accent_default).then(|| crate::theme::from_core(config.general.accent));
+        cx.set_global(Theme::detect(config.general.theme, cx.window_appearance(), accent));
+
+        crate::icon_theme::set(&config.general.icon_theme);
+        set_file_manager(&config.general.file_manager);
+        let show_tray = config.general.show_tray_icon;
+        let start_minimized = config.general.start_minimized;
+        cx.set_global(AppState {
+            config,
+            secrets,
+            registry,
+            history: Arc::new(Mutex::new(history)),
+            capturer: Arc::new(Mutex::new(None)),
+            commands: commands.clone(),
+            recorder: Arc::new(Mutex::new(None)),
+            hotkeys: None,
+            main_window: None,
+            overlay_open: false,
+            auto_capture_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            _watcher: None,
+        });
+
+        // Dark mode, accent and icon theme from the desktop's settings where the portal
+        // doesn't say (off the UI thread; re-applied when it answers).
+        crate::theme::probe(cx);
+        // Learn early whether a notification server runs (Settings warns when none does).
+        cx.background_spawn(async { captare_capture::notify::supports_actions() }).detach();
+
+        if let Err(e) = crate::ipc::serve(commands.clone(), replace) {
+            log::error!("IPC unavailable, `captare <action>` will start new instances: {e:#}");
+        }
+
+        cx.set_global(TrayGlobal(None));
+        set_tray_visible(show_tray, cx);
+        let has_tray = cx.global::<TrayGlobal>().0.is_some();
+
+        start_hotkeys(cx);
+        start_watchers(cx);
+        warm_up_capturer(cx);
+
+        // Command loop.
+        cx.spawn(async move |cx| {
+            while let Some((cmd, reply)) = rx.next().await {
+                cx.update(|cx| dispatch(cmd, reply, cx));
+            }
+        })
+        .detach();
+
+        // The tray is wanted but there is none (yet): at login the panel may start after
+        // us, so keep looking for a while before telling the user how to get one.
+        let wait_for_tray = show_tray && !has_tray;
+        let nothing_to_show = background && initial.is_none();
+        match initial {
+            Some(c) => commands.send(c),
+            // `--background` (autostart) opens no window while a tray icon can appear; if
+            // none does, the window opens after all, or the app would be unreachable.
+            None if background => {
+                if !show_tray {
+                    log::info!("running in the background without a tray icon; open the window with `captare open`");
+                }
+            }
+            None if !start_minimized || !has_tray => commands.send(Command::ShowMain { page: None }),
+            None => {}
+        }
+        if wait_for_tray {
+            watch_for_tray(nothing_to_show, cx);
+        }
+    });
+}
+
+/// Create the capture backend early so the first screenshot is instant.
+fn warm_up_capturer(cx: &mut App) {
+    let st = AppState::get(cx);
+    let cap = st.capturer.clone();
+    let backend = st.config.capture.backend;
+    cx.background_spawn(async move {
+        // Also learn the true monitor layout, so windows fit the screen (gpui reports
+        // physical sizes with fractional scaling).
+        match AppState::with_capturer(&cap, backend, |c| Ok((c.backend_name(), c.layout()))) {
+            Ok((name, layout)) => {
+                log::debug!("capture backend ready: {name}");
+                match layout {
+                    Ok(l) => crate::ui::window::remember_layout(&l),
+                    Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
+                }
+            }
+            Err(e) => log::warn!("capture backend unavailable: {e:#}"),
+        }
+    })
+    .detach();
+}
+
+/// Bumped whenever shortcuts are (re)started or stopped, so a registration still waiting
+/// on the portal is dropped when the user turned shortcuts off (or restarted) meanwhile.
+static HOTKEY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Why the shortcut backend couldn't start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyError {
+    /// The desktop has no GlobalShortcuts portal: only its own config can bind keys.
+    NoPortal,
+    /// Anything else (the portal refused, no X server…), as reported.
+    Other(String),
+}
+
+static HOTKEY_ERROR: Mutex<Option<HotkeyError>> = Mutex::new(None);
+
+/// The last shortcut registration error, if registration failed.
+pub fn hotkey_error() -> Option<HotkeyError> {
+    HOTKEY_ERROR.lock().ok().and_then(|g| g.clone())
+}
+
+/// The bindings last handed to the shortcut backend (empty while shortcuts are off), so
+/// Hotkey Settings can tell edits that aren't applied yet.
+static APPLIED_BINDINGS: Mutex<Vec<captare_capture::hotkeys::Binding>> = Mutex::new(Vec::new());
+
+fn set_applied(b: Vec<captare_capture::hotkeys::Binding>) {
+    if let Ok(mut g) = APPLIED_BINDINGS.lock() {
+        *g = b;
+    }
+}
+
+/// Whether the workflows' shortcuts differ from the registered ones.
+pub fn hotkeys_pending(cx: &App) -> bool {
+    let cfg = AppState::config(cx);
+    if cfg.general.hotkey_backend == captare_core::config::HotkeyBackend::None || !cfg.general.hotkeys_enabled {
+        return false;
+    }
+    APPLIED_BINDINGS.lock().map(|g| *g != hotkey_bindings(&cfg.workflows)).unwrap_or(false)
+}
+
+/// Turn hotkeys on or off (ShareX "Disable hotkeys"), registering them if needed.
+pub fn set_hotkeys_enabled(on: bool, cx: &mut App) {
+    AppState::update_config(cx, |c| c.general.hotkeys_enabled = on);
+    if let Some(h) = &AppState::get(cx).hotkeys {
+        h.set_enabled(on);
+    } else if on {
+        start_hotkeys(cx);
+    }
+}
+
+/// The global shortcuts for the config: enabled workflows with a shortcut, one per
+/// workflow name (the first wins, as for `workflow:<name>`).
+pub fn hotkey_bindings(workflows: &[captare_core::task::Workflow]) -> Vec<captare_capture::hotkeys::Binding> {
+    let mut seen = std::collections::HashSet::new();
+    workflows
+        .iter()
+        .filter(|w| w.enabled && !w.name.trim().is_empty())
+        .filter(|w| seen.insert(w.name.as_str()))
+        .filter_map(|w| {
+            let s = w.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+            Some(captare_capture::hotkeys::Binding { id: w.name.clone(), label: w.name.clone(), accelerator: s.to_string() })
+        })
+        .collect()
+}
+
+/// Register the workflows' shortcuts (or update them), per the config. Does nothing when
+/// shortcuts are off; see [`stop_hotkeys`].
+pub fn start_hotkeys(cx: &mut App) {
+    let st = AppState::get(cx);
+    let cfg = &st.config;
+    if cfg.general.hotkey_backend == captare_core::config::HotkeyBackend::None {
+        stop_hotkeys(cx);
+        return;
+    }
+    if !cfg.general.hotkeys_enabled {
+        return;
+    }
+    let bindings = hotkey_bindings(&cfg.workflows);
+    set_applied(bindings.clone());
+    let backend = cfg.general.hotkey_backend;
+    let commands = st.commands.clone();
+    if let Some(h) = AppState::get(cx).hotkeys.clone() {
+        // The portal may show a dialog: never wait for it on the UI thread.
+        #[cfg(target_os = "linux")]
+        cx.background_spawn(async move {
+            if let Err(e) = h.rebind(bindings) {
+                log::warn!("rebinding hotkeys: {e:#}");
+            }
+        })
+        .detach();
+        #[cfg(not(target_os = "linux"))]
+        if let Err(e) = h.rebind(bindings) {
+            log::warn!("rebinding hotkeys: {e:#}");
+        }
+        return;
+    }
+    let generation = HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    // Registration may block on a portal dialog; do it off the UI thread.
+    let task = cx.background_spawn(async move {
+        captare_capture::hotkeys::HotkeyManager::start(backend, bindings, move |id| {
+            commands.send(Command::Run { action: HotkeyAction::RunWorkflow(id), workflow: None });
+        })
+    });
+    cx.spawn(async move |cx| match task.await {
+        Ok(m) => cx.update(|cx| {
+            let g = &AppState::config(cx).general;
+            let wanted = g.hotkey_backend != captare_core::config::HotkeyBackend::None;
+            if HOTKEY_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation || !wanted {
+                log::debug!("dropping a shortcut registration that was superseded");
+                return;
+            }
+            m.set_enabled(g.hotkeys_enabled);
+            log::info!("global shortcuts: {}", m.backend_name());
+            if let Ok(mut e) = HOTKEY_ERROR.lock() {
+                *e = None;
+            }
+            AppState::get_mut(cx).hotkeys = Some(Arc::new(m));
+            cx.refresh_windows();
+        }),
+        Err(e) => {
+            log::warn!("global shortcuts unavailable ({e:#}); bind `captare <action>` in your desktop's shortcut settings");
+            let error = if e.downcast_ref::<captare_capture::hotkeys::NoShortcutPortal>().is_some() { HotkeyError::NoPortal } else { HotkeyError::Other(format!("{e:#}")) };
+            if let Ok(mut g) = HOTKEY_ERROR.lock() {
+                *g = Some(error);
+            }
+            cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
+/// Unregister all shortcuts (backend "Off"), including a registration still in progress.
+pub fn stop_hotkeys(cx: &mut App) {
+    HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    set_applied(Vec::new());
+    AppState::get_mut(cx).hotkeys = None;
+}
+
+/// Set when the tray icon is wanted but the desktop has no tray to show it in.
+static TRAY_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the tray icon is on but no tray host was found (Settings explains why).
+pub fn tray_missing() -> bool {
+    TRAY_MISSING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Keep probing for a tray host (StatusNotifierWatcher or X11 tray) for ~30 s after
+/// start; show the icon as soon as one appears. If none does, open the main window
+/// when nothing else would (`open_main`) and explain once how to get a tray.
+fn watch_for_tray(open_main: bool, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        for _ in 0..15 {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let wanted = cx.update(|cx| AppState::config(cx).general.show_tray_icon && cx.global::<TrayGlobal>().0.is_none());
+            if !wanted {
+                return;
+            }
+            if cx.background_spawn(async { crate::tray::host_available() }).await {
+                let shown = cx.update(|cx| {
+                    set_tray_visible(true, cx);
+                    cx.global::<TrayGlobal>().0.is_some()
+                });
+                if shown {
+                    cx.update(|cx| cx.refresh_windows());
+                    return;
+                }
+            }
+        }
+        cx.update(|cx| {
+            if !AppState::config(cx).general.show_tray_icon || cx.global::<TrayGlobal>().0.is_some() {
+                return;
+            }
+            log::warn!("no system tray found; the tray icon stays hidden");
+            if open_main {
+                ui::main_window::show(None, cx);
+            }
+            show_no_tray_hint_once(cx);
+        });
+        // A bar started (or restarted) later still gets the icon: keep checking, slowly.
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(10)).await;
+            let wanted = cx.update(|cx| AppState::config(cx).general.show_tray_icon && cx.global::<TrayGlobal>().0.is_none());
+            if !wanted {
+                return;
+            }
+            if cx.background_spawn(async { crate::tray::host_available() }).await {
+                log::info!("a system tray appeared; showing the tray icon");
+                cx.update(|cx| {
+                    set_tray_visible(true, cx);
+                    cx.refresh_windows();
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// The "how to get a system tray" message, once per installation.
+fn show_no_tray_hint_once(cx: &mut App) {
+    let marker = captare_core::paths::data_dir().join("no-tray-hint-shown");
+    if marker.exists() {
+        return;
+    }
+    if let Some(dir) = marker.parent() {
+        let _ = captare_core::fsutil::ensure_dir(dir, 0o700);
+    }
+    let _ = std::fs::write(&marker, b"");
+    ui::dialogs::show_message(tr("No System Tray"), &crate::tray::no_tray_hint(), cx);
+}
+
+/// Re-apply the monochrome tray icon's color (after the desktop's look was probed).
+pub fn refresh_tray_color(cx: &mut App) {
+    let mono = AppState::config(cx).general.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome;
+    if mono && let Some(t) = &cx.global::<TrayGlobal>().0 {
+        t.set_mono(Some(crate::tray::mono_color()));
+    }
+}
+
+/// Show or remove the tray icon now.
+pub fn set_tray_visible(on: bool, cx: &mut App) {
+    let shown = cx.global::<TrayGlobal>().0.is_some();
+    if !on {
+        TRAY_MISSING.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    if on == shown {
+        return;
+    }
+    if !on {
+        cx.global_mut::<TrayGlobal>().0 = None;
+        return;
+    }
+    let cfg = AppState::config(cx);
+    let mono = (cfg.general.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color);
+    let (after, workflows) = (cfg.task.after_capture.clone(), workflow_names(&cfg.workflows));
+    match crate::tray::spawn(AppState::get(cx).commands.clone(), after, mono, workflows) {
+        Ok(t) => {
+            if ui::recording::is_recording(cx) {
+                t.set_recording(true);
+            }
+            cx.global_mut::<TrayGlobal>().0 = Some(t);
+            TRAY_MISSING.store(false, std::sync::atomic::Ordering::Relaxed);
+            // The "No System Tray" hint (shown when none was found at start) is moot now.
+            ui::dialogs::close_message(tr("No System Tray"), cx);
+        }
+        Err(e) => {
+            log::warn!("tray icon unavailable: {e:#}");
+            TRAY_MISSING.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// Switch the UI language (`general.language`: "system" or a code) and save it.
+pub fn set_language(setting: &str, cx: &mut App) {
+    let setting = setting.to_string();
+    AppState::update_config(cx, |c| c.general.language = setting);
+    apply_language(cx);
+}
+
+/// Apply `general.language` now: every window re-renders and the tray menu is rebuilt.
+fn apply_language(cx: &mut App) {
+    let setting = AppState::config(cx).general.language.clone();
+    let before = crate::i18n::current();
+    let now = crate::i18n::set_language(&setting);
+    if now != before {
+        log::info!("UI language: {now}");
+        cx.global_mut::<Theme>().font_fallbacks = crate::i18n::font_fallbacks(now);
+        let rebuilt = cx.global::<TrayGlobal>().0.as_ref().is_none_or(|t| t.relabel());
+        if !rebuilt {
+            set_tray_visible(false, cx);
+            set_tray_visible(AppState::config(cx).general.show_tray_icon, cx);
+        }
+    }
+    cx.refresh_windows();
+}
+
+/// Apply a config that was replaced as a whole (Reload Config, Import Settings): theme,
+/// icons, tray, shortcuts and watch folders follow it without a restart.
+/// The file manager folders open in (empty: the desktop's default).
+pub fn set_file_manager(id: &str) {
+    #[cfg(target_os = "linux")]
+    captare_capture::file_manager::set_preferred(Some(id.to_string()));
+    #[cfg(not(target_os = "linux"))]
+    let _ = id;
+}
+
+pub fn apply_config(cx: &mut App) {
+    let g = AppState::config(cx).general.clone();
+    let def = captare_core::config::General::default().accent;
+    cx.set_global(Theme::detect(g.theme, cx.window_appearance(), (g.accent != def).then(|| crate::theme::from_core(g.accent))));
+    crate::icon_theme::set(&g.icon_theme);
+    set_file_manager(&g.file_manager);
+    apply_language(cx);
+    set_tray_visible(g.show_tray_icon, cx);
+    if let Some(t) = &cx.global::<TrayGlobal>().0 {
+        t.set_mono((g.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
+        t.set_after_capture(AppState::config(cx).task.after_capture.clone());
+    }
+    sync_tray_workflows(cx);
+    if let Some(h) = &AppState::get(cx).hotkeys {
+        h.set_enabled(g.hotkeys_enabled);
+    }
+    start_hotkeys(cx);
+    restart_watchers(cx);
+    // The capture backend may have changed: recreate the capturer.
+    let st = AppState::get(cx);
+    let (cap, backend) = (st.capturer.clone(), st.config.capture.backend);
+    cx.background_spawn(async move {
+        if let Ok(mut g) = cap.lock() {
+            *g = None;
+        }
+        if let Err(e) = AppState::with_capturer(&cap, backend, |_| Ok(())) {
+            log::warn!("capture backend unavailable: {e:#}");
+        }
+    })
+    .detach();
+    cx.refresh_windows();
+}
+
+/// Watch the configured folders again (after they changed).
+pub fn restart_watchers(cx: &mut App) {
+    AppState::get_mut(cx)._watcher = None;
+    start_watchers(cx);
+}
+
+fn start_watchers(cx: &mut App) {
+    let folders = AppState::config(cx).watch_folders.clone();
+    if folders.is_empty() {
+        return;
+    }
+    let commands = AppState::get(cx).commands.clone();
+    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p] })) {
+        Ok(w) => AppState::get_mut(cx)._watcher = Some(w),
+        Err(e) => log::warn!("watch folders unavailable: {e:#}"),
+    }
+}
+
+impl AppState {
+    pub fn get_mut(cx: &mut App) -> &mut AppState {
+        cx.global_mut::<AppState>()
+    }
+}
+
+pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, cx: &mut App) {
+    crate::ui::window::mark_command();
+    let started = std::time::Instant::now();
+    dispatch_inner(cmd, reply, cx);
+    log::debug!(target: "captare::timing", "command handled on the UI thread in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+}
+
+/// Handle a command. `reply` (from a waiting CLI) is answered by the scripted commands;
+/// for the others, dropping it answers "ok" once the command has been dispatched.
+fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &mut App) {
+    use crate::command::Reply;
+    // Only the variant: payloads can hold clipboard text, URLs and file paths.
+    if log::log_enabled!(log::Level::Debug) {
+        let full = format!("{cmd:?}");
+        log::debug!("command: {}", full.split([' ', '{', '(']).next().unwrap_or_default());
+    }
+    match cmd {
+        // Asked for by a script: run a workflow, reporting a capture's result.
+        Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
+        Command::Run { action, workflow } => run_action(action, workflow, cx),
+        Command::UploadPaths { paths } => pipeline::upload_files(paths, None, cx),
+        Command::EditImage { path } => ui::editor::open_file(path, cx),
+        Command::PinImage { path } => match captare_image::encode::open(&path) {
+            Ok(img) => ui::pin::open(img, Some(path), cx),
+            Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
+        },
+        Command::OpenUrl { url } => {
+            cx.background_spawn(async move { captare_capture::portal::open_uri(&url) }).detach();
+        }
+        Command::OpenPath { path } => {
+            cx.background_spawn(async move { captare_capture::portal::open_path(&path) }).detach();
+        }
+        Command::RevealPath { path } => {
+            cx.background_spawn(async move { captare_capture::portal::open_directory(&path) }).detach();
+        }
+        Command::CopyText { text } => {
+            cx.background_spawn(async move { captare_capture::clipboard::set_text(text) }).detach();
+        }
+        Command::ShowMain { page } => ui::main_window::show(page, cx),
+        Command::ShowStats => ui::history_window::open_stats(cx),
+        Command::ReloadConfig => {
+            AppState::get_mut(cx).config = Config::load();
+            apply_config(cx);
+        }
+        Command::TrayMiddleClick => {
+            let a = AppState::config(cx).general.tray_middle_click_action.clone();
+            run_action(a, None, cx);
+        }
+        Command::TrayClick => {
+            ui::tray_menu::close(cx);
+            tray_click(cx)
+        }
+        Command::TrayMenu { x, y } => ui::tray_menu::open(x, y, cx),
+        Command::ShowMessage { heading, message } => ui::dialogs::show_message(&heading, &message, cx),
+        Command::SetTrayStyle { style } => {
+            AppState::update_config(cx, |c| c.general.tray_icon_style = style);
+            if let Some(t) = &cx.global::<TrayGlobal>().0 {
+                t.set_mono((style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
+            }
+            cx.refresh_windows();
+        }
+        Command::SetAfterCapture { tasks } => {
+            AppState::update_config(cx, |c| c.task.after_capture = tasks.clone());
+            if let Some(t) = &cx.global::<TrayGlobal>().0 {
+                t.set_after_capture(tasks);
+            }
+            cx.refresh_windows();
+        }
+        Command::Quit => quit(cx),
+        Command::ReloadSecrets => AppState::get_mut(cx).secrets = Secrets::load(),
+        Command::Status => {
+            let st = AppState::get(cx);
+            // Busy while a capture runs; the name is only needed for display.
+            let backend = match st.capturer.try_lock() {
+                Ok(c) => c.as_ref().map(|c| c.backend_name().to_string()),
+                Err(_) => Some("busy".into()),
+            };
+            let status = crate::command::InstanceStatus {
+                pid: std::process::id(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                capture_backend: backend,
+                capture_backend_setting: format!("{:?}", st.config.capture.backend).to_lowercase(),
+                recording: ui::recording::is_recording(cx),
+                overlay_open: st.overlay_open,
+                hotkeys: st.hotkeys.as_ref().map(|h| h.backend_name().to_string()),
+                desktop: captare_capture::diagnostics().into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            };
+            crate::command::reply(reply, Reply::data(status));
+        }
+        Command::Capture { kind, workflow, delay, cursor } => pipeline::capture_with(kind, workflow, pipeline::CaptureOverrides { delay, cursor }, reply, cx),
+        Command::Select { kind, delay, cursor } => match reply {
+            Some(r) => pipeline::select(kind, pipeline::CaptureOverrides { delay, cursor }, r, cx),
+            None => log::warn!("selection requested without a reply channel"),
+        },
+        Command::RecordStart { gif, target, workflow } => {
+            use crate::command::RecordTarget as R;
+            use ui::recording::Target as T;
+            let t = match target {
+                R::Region => T::Region,
+                R::Fullscreen => T::Fullscreen,
+                R::ActiveWindow => T::ActiveWindow,
+                R::CustomRegion => T::CustomRegion,
+                R::LastRegion => T::LastRegion,
+            };
+            ui::recording::start_with(gif, t, workflow, reply, false, cx);
+        }
+        Command::RecordStop { abort } => ui::recording::stop_with(abort, reply, cx),
+        Command::PickColor => ui::tools::pick_color_reply(reply, cx),
+        Command::WaitForOverlay => pipeline::reply_when_overlay_gone(reply, cx),
+    }
+}
+
+/// `captare workflow run NAME`: a capture workflow reports its result; any other
+/// workflow answers once started.
+fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx: &mut App) {
+    let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
+    match wf {
+        Some(w) if !w.enabled => crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" is disabled"))),
+        Some(w) => match w.action {
+            HotkeyAction::Capture(kind) => pipeline::capture_with(kind, Some(w.name), pipeline::CaptureOverrides::default(), reply, cx),
+            HotkeyAction::RunWorkflow(_) => crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" runs another workflow, which isn't allowed"))),
+            action => run_action(action, Some(w.name), cx),
+        },
+        None => crate::command::reply(reply, crate::command::Reply::error(format!("no workflow named \"{name}\" (see `captare workflow list`)"))),
+    }
+}
+
+/// Quit: stop accepting commands first (a `captare` started meanwhile starts its own
+/// instance instead of handing its command to this one), stop a recording, then exit.
+fn quit(cx: &mut App) {
+    crate::ipc::begin_shutdown();
+    if let Ok(mut r) = AppState::get(cx).recorder.lock()
+        && let Some(rec) = r.take()
+    {
+        rec.abort();
+    }
+    cx.quit();
+}
+
+/// Count tray clicks that arrive close together and act once they stop:
+/// 1 = tray click action, 2 = double-click action, 3+ = triple-click action.
+fn tray_click(cx: &mut App) {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    COUNT.fetch_add(1, Ordering::SeqCst);
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+        // A later click restarted the timer; let that one decide.
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let clicks = COUNT.swap(0, Ordering::SeqCst);
+        cx.update(|cx| {
+            let g = &AppState::config(cx).general;
+            let action = match clicks {
+                0 | 1 => g.tray_click_action.clone(),
+                2 => g.tray_double_click_action.clone(),
+                _ => g.tray_triple_click_action.clone(),
+            };
+            run_action(action, None, cx);
+        });
+    })
+    .detach();
+}
+
+pub fn set_tray_recording(recording: bool, cx: &App) {
+    if let Some(t) = &cx.global::<TrayGlobal>().0 {
+        t.set_recording(recording);
+    }
+}
+
+pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) {
+    use HotkeyAction as A;
+    match action {
+        A::Capture(kind) => pipeline::capture(kind, workflow, cx),
+        A::AutoCapture => ui::tools::set_auto_capture(None, cx),
+        A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), cx),
+        A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), cx),
+        A::ScrollingCapture => ui::tools::scrolling_capture(workflow, cx),
+        A::Ocr => ui::tools::region_then(ui::tools::RegionUse::Ocr, workflow, cx),
+        A::ScreenRecord => ui::recording::start(false, ui::recording::Target::Region, workflow, cx),
+        A::ScreenRecordGif => ui::recording::start(true, ui::recording::Target::Region, workflow, cx),
+        A::ScreenRecordActiveWindow => ui::recording::start(false, ui::recording::Target::ActiveWindow, workflow, cx),
+        A::ScreenRecordFullscreen => ui::recording::start(false, ui::recording::Target::Fullscreen, workflow, cx),
+        A::ScreenRecordCustomRegion => ui::recording::start(false, ui::recording::Target::CustomRegion, workflow, cx),
+        A::ScreenRecordGifCustomRegion => ui::recording::start(true, ui::recording::Target::CustomRegion, workflow, cx),
+        A::ScreenRecordGifActiveWindow => ui::recording::start(true, ui::recording::Target::ActiveWindow, workflow, cx),
+        A::StartScreenRecordLastRegion => ui::recording::start(false, ui::recording::Target::LastRegion, workflow, cx),
+        A::StopRecording => ui::recording::stop(false, cx),
+        A::AbortRecording => ui::recording::stop(true, cx),
+        A::UploadFile | A::UploadFolder => {
+            let folder = action == A::UploadFolder;
+            cx.spawn(async move |cx| {
+                let picked = cx
+                    .background_spawn(async move { crate::ui::dialogs::open_file_dialog(if folder { tr("Upload Folder") } else { tr("Upload Files") }, !folder, folder, &[]) })
+                    .await;
+                match picked {
+                    Ok(paths) if !paths.is_empty() => cx.update(|cx| {
+                        let files = if folder { collect_files(&paths) } else { paths };
+                        pipeline::upload_files(files, workflow, cx)
+                    }),
+                    Ok(_) => {}
+                    Err(e) => cx.update(|cx| pipeline::error(tr("File dialog failed"), &e, cx)),
+                }
+            })
+            .detach();
+        }
+        A::UploadClipboard => pipeline::upload_clipboard(workflow, cx),
+        A::UploadClipboardWithViewer => ui::tools::open(ui::tools::Tool::ClipboardViewer, cx),
+        A::StopUploads => {
+            pipeline::cancel_uploads();
+            pipeline::notify_text(tr("Uploads stopped"), "", cx);
+        }
+        A::UploadText => ui::tools::open(ui::tools::Tool::UploadText, cx),
+        A::UploadUrl => ui::tools::open(ui::tools::Tool::UploadUrl, cx),
+        A::DragDropUpload => ui::tools::open(ui::tools::Tool::DropZone, cx),
+        A::ShortenUrl => ui::tools::open(ui::tools::Tool::ShortenUrl, cx),
+        A::ColorPicker => ui::tools::open(ui::tools::Tool::ColorPicker, cx),
+        A::ScreenColorPicker => ui::tools::screen_color_picker(cx),
+        A::Ruler => ui::tools::region_then(ui::tools::RegionUse::Ruler, workflow, cx),
+        A::PinToScreen => ui::tools::region_then(ui::tools::RegionUse::Pin, workflow, cx),
+        A::PinToScreenFromClipboard => ui::tools::pin_clipboard(cx),
+        A::PinToScreenFromFile => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),
+        A::PinToScreenCloseAll => ui::pin::close_all(cx),
+        A::ClassicRuler => ui::tools_extra::open(ui::tools_extra::ExtraTool::ClassicRuler, cx),
+        A::ImageEditor => ui::tools::pick_image_then(ui::tools::ImageUse::Edit, cx),
+        A::ImageEffects => ui::tools::pick_image_then(ui::tools::ImageUse::Effects, cx),
+        A::ImageViewer => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),
+        A::ImageCombiner => ui::tools::open(ui::tools::Tool::Combiner, cx),
+        A::ImageSplitter => ui::tools::open(ui::tools::Tool::Splitter, cx),
+        A::ImageThumbnailer => ui::tools::open(ui::tools::Tool::Thumbnailer, cx),
+        A::ImageResizer => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageResizer, cx),
+        A::ImageConverter => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageConverter, cx),
+        A::ImageWatermark => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageWatermark, cx),
+        A::ImageBeautifier => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageBeautifier, cx),
+        A::ImageComparer => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageComparer, cx),
+        A::IconConverter => ui::tools_extra::open(ui::tools_extra::ExtraTool::IconConverter, cx),
+        A::ImageMetadata => ui::tools_extra::open(ui::tools_extra::ExtraTool::ImageMetadata, cx),
+        A::StripMetadata => ui::tools_extra::open(ui::tools_extra::ExtraTool::StripMetadata, cx),
+        A::AnimatedGifMaker => ui::tools_extra::open(ui::tools_extra::ExtraTool::AnimatedGifMaker, cx),
+        A::VideoConverter => ui::tools::open(ui::tools::Tool::VideoConverter, cx),
+        A::VideoThumbnailer => ui::tools::open(ui::tools::Tool::VideoThumbnailer, cx),
+        A::QrCode => ui::tools::open(ui::tools::Tool::QrCode, cx),
+        A::QrCodeScanScreen => ui::tools::scan_screen_qr(cx),
+        A::QrCodeScanRegion => ui::tools::region_then(ui::tools::RegionUse::Qr, workflow, cx),
+        A::HashChecker => ui::tools::open(ui::tools::Tool::HashChecker, cx),
+        A::DirectoryIndexer => ui::tools::open(ui::tools::Tool::DirectoryIndexer, cx),
+        A::MonitorTest => ui::tools::monitor_test(cx),
+        A::ClipboardViewer => ui::tools::open(ui::tools::Tool::ClipboardViewer, cx),
+        A::VideoTrimmer => ui::tools_extra::open(ui::tools_extra::ExtraTool::VideoTrimmer, cx),
+        A::MouseHighlighter => ui::tools_more::open(ui::tools_more::MoreTool::MouseHighlighter, cx),
+        A::BackgroundRemover => ui::tools_more::open(ui::tools_more::MoreTool::BackgroundRemover, cx),
+        A::PhotoEditor => ui::tools_more::open(ui::tools_more::MoreTool::PhotoEditor, cx),
+        A::PixelEditor => ui::tools_more::open(ui::tools_more::MoreTool::PixelEditor, cx),
+        A::AnimatedGifTrimmer => ui::tools_more::open(ui::tools_more::MoreTool::AnimatedGifTrimmer, cx),
+        A::VideoPlayer => ui::tools_more::open(ui::tools_more::MoreTool::VideoPlayer, cx),
+        A::AnalyzeImage => ui::tools_more::open(ui::tools_more::MoreTool::AnalyzeImage, cx),
+        A::RemoteStorageBrowser => ui::tools_more::open(ui::tools_more::MoreTool::RemoteStorageBrowser, cx),
+        A::BorderlessWindow => ui::tools_more::open(ui::tools_more::MoreTool::BorderlessWindow, cx),
+        A::InspectWindow => ui::tools_more::open(ui::tools_more::MoreTool::InspectWindow, cx),
+        A::OpenMainWindow => ui::main_window::show(None, cx),
+        A::OpenHistory | A::OpenImageHistory => ui::history_window::open(cx),
+        A::OpenSettings => ui::main_window::show(Some(Page::Settings), cx),
+        A::OpenScreenshotsFolder => {
+            // Created when missing (a fresh install has no screenshots yet); failures are
+            // reported instead of doing nothing.
+            let dir = AppState::config(cx).output.screenshots_dir.clone();
+            cx.spawn(async move |cx| {
+                let d = dir.clone();
+                let r = cx.background_spawn(async move { captare_core::fsutil::ensure_dir(&d, 0o755).map_err(anyhow::Error::from).and_then(|()| captare_capture::portal::open_path(&d)) }).await;
+                if let Err(e) = r {
+                    cx.update(|cx| {
+                        pipeline::error(tr("Cannot open the screenshots folder"), &e, cx);
+                        ui::main_window::show_notice(trf!("Cannot open the screenshots folder {path}: {error}", path = dir.display(), error = format!("{e:#}")), cx);
+                    });
+                }
+            })
+            .detach();
+        }
+        A::ToggleHotkeys => {
+            let on = !AppState::config(cx).general.hotkeys_enabled;
+            set_hotkeys_enabled(on, cx);
+            cx.refresh_windows();
+            pipeline::notify_text(if on { tr("Hotkeys enabled") } else { tr("Hotkeys disabled") }, "", cx);
+        }
+        A::RunWorkflow(name) => {
+            let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
+            match wf {
+                Some(w) if !matches!(w.action, A::RunWorkflow(_)) => run_action(w.action, Some(w.name), cx),
+                Some(_) => crate::pipeline::notify_text(trf!("Workflow \"{name}\" can't run", name), tr("It runs another workflow, which isn't allowed."), cx),
+                None => {
+                    // Bindings registered before a rename: treat the id as an action id.
+                    if let Some(a) = HotkeyAction::from_id(&name).filter(|a| !matches!(a, A::RunWorkflow(_))) {
+                        run_action(a, None, cx);
+                    } else {
+                        log::warn!("unknown workflow {name}");
+                        crate::pipeline::notify_text(trf!("No workflow named \"{name}\"", name), tr("Check the name in Workflows."), cx);
+                    }
+                }
+            }
+        }
+        A::Exit => quit(cx),
+    }
+    let _ = CaptureKind::Region;
+}
+
+/// Recursively list regular files (no symlinks) under the given folders, capped.
+fn collect_files(roots: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack: Vec<_> = roots.to_vec();
+    while let Some(p) = stack.pop() {
+        if out.len() >= 1000 {
+            break;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                stack.extend(rd.filter_map(|e| e.ok()).map(|e| e.path()));
+            }
+        } else if meta.is_file() {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hotkey_bindings;
+    use captare_core::task::Workflow;
+    use captare_core::{CaptureKind, HotkeyAction};
+
+    #[test]
+    fn bindings_skip_disabled_unbound_and_duplicate_workflows() {
+        let mut off = Workflow::new(HotkeyAction::Ocr, Some("Meta+T"));
+        off.enabled = false;
+        let mut dup = Workflow::new(HotkeyAction::Capture(CaptureKind::Region), Some("Ctrl+1"));
+        dup.name = "Region".into();
+        let mut first = Workflow::new(HotkeyAction::Capture(CaptureKind::Fullscreen), Some(" Print "));
+        first.name = "Region".into();
+        let mut blank = Workflow::new(HotkeyAction::ScreenColorPicker, Some("Ctrl+2"));
+        blank.name = " ".into();
+        let unbound = Workflow::new(HotkeyAction::ScreenRecord, None);
+        let b = hotkey_bindings(&[off, first, dup, blank, unbound]);
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert_eq!((b[0].id.as_str(), b[0].accelerator.as_str()), ("Region", "Print"));
+    }
+}

@@ -1,0 +1,36 @@
+# Local package of the working tree, for installing a build you made yourself:
+#   scripts/build-release.sh
+#   cd packaging/arch/local && makepkg -f
+#   sudo pacman -U ../../../target/arch/captare-*.pkg.tar.zst
+# (For a from-source release package use ../PKGBUILD.)
+pkgname=captare
+pkgver=0.1.0
+pkgrel=31
+pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
+arch=('x86_64')
+url="https://github.com/LaizUnicorn/captare"
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal')
+optdepends=(
+  'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
+  'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'
+  'xdg-desktop-portal-wlr: screen recording on wlroots compositors'
+  'ffmpeg: screen recording, GIF export and video tools'
+  'gst-plugin-pipewire: screen recording on Wayland'
+  'gst-plugins-base: screen recording on Wayland (videoconvert)'
+  'gst-plugin-va: hardware-accelerated recording'
+  'tesseract: text recognition (OCR)'
+  'tesseract-data-eng: English OCR language data'
+)
+options=('!strip' '!debug')
+
+package() {
+  local root="$startdir/../../.."
+  [ -x "$root/target/release/captare" ] || { echo "run: scripts/build-release.sh" >&2; return 1; }
+  # Built with plain `cargo build`, the binary names the home folder: refuse it.
+  if grep -a -q -F "$HOME/" "$root/target/release/captare"; then
+    echo "target/release/captare contains your home folder path; build it with scripts/build-release.sh" >&2
+    return 1
+  fi
+  DESTDIR="$pkgdir" CAPTARE_BIN="$root/target/release/captare" "$root/scripts/install.sh" /usr
+}

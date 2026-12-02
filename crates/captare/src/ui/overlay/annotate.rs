@@ -1,0 +1,585 @@
+//! In-capture annotation: tool selection, shape creation and editing, text entry,
+//! undo/redo and the background compositing of committed shapes.
+
+use super::*;
+
+impl Session {
+    /// An annotation tool other than the region tool is active.
+    pub(super) fn annotating(&self) -> bool {
+        self.annotate && self.tool != ATool::Region
+    }
+
+    pub(super) fn set_tool(&mut self, t: ATool, cx: &mut Context<Self>) {
+        self.finish_text(cx);
+        self.tool = t;
+        self.emoji_at = None;
+        self.hovered_window = None;
+        if matches!(t, ATool::Region) {
+            self.selected_shape = None;
+        }
+        cx.notify();
+    }
+
+    /// The tool whose options the strip shows (the selected shape's in the Select tool).
+    pub(super) fn options_tool(&self) -> ATool {
+        match (self.tool, self.selected_shape.and_then(|i| self.shapes.get(i))) {
+            (ATool::Select, Some(s)) => ATool::of_kind(&s.kind),
+            (t, _) => t,
+        }
+    }
+
+    pub(super) fn current_color(&self) -> CRgba {
+        if self.options_tool() == ATool::Highlight { self.highlight_color } else { self.style.stroke }
+    }
+
+    pub(super) fn push_undo(&mut self) {
+        self.history.push(self.shapes.clone());
+        if self.history.len() > 200 {
+            self.history.remove(0);
+        }
+        self.future.clear();
+    }
+
+    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
+        if let Some(prev) = self.history.pop() {
+            self.future.push(std::mem::replace(&mut self.shapes, prev));
+            self.selected_shape = None;
+            self.schedule_render(cx);
+        }
+    }
+
+    pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
+        if let Some(next) = self.future.pop() {
+            self.history.push(std::mem::replace(&mut self.shapes, next));
+            self.selected_shape = None;
+            self.schedule_render(cx);
+        }
+    }
+
+    pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.selected_shape.take().filter(|i| *i < self.shapes.len()) {
+            self.push_undo();
+            self.shapes.remove(i);
+            self.schedule_render(cx);
+        }
+    }
+
+    pub(super) fn add_shape(&mut self, mut s: Shape, cx: &mut Context<Self>) {
+        self.push_undo();
+        s.id = self.next_id;
+        self.next_id += 1;
+        self.shapes.push(s);
+        self.selected_shape = Some(self.shapes.len() - 1);
+        self.schedule_render(cx);
+    }
+
+    pub(super) fn new_shape(&self, kind: ShapeKind, at: IPoint) -> Shape {
+        let mut style = self.style.clone();
+        style.width = WIDTHS[self.width_level];
+        style.font_size = FONT_SIZES[self.font_level];
+        match kind {
+            ShapeKind::Highlight => style.stroke = self.highlight_color,
+            ShapeKind::Blur | ShapeKind::Pixelate => style.effect_strength = STRENGTHS[self.strength_level],
+            ShapeKind::Magnify => style.effect_strength = 2.0,
+            ShapeKind::Spotlight => style.effect_strength = 60.0,
+            _ => {}
+        }
+        Shape::new(kind, at, at, style)
+    }
+
+    pub(super) fn shape_at(&self, p: IPoint) -> Option<usize> {
+        self.shapes.iter().rposition(|s| s.hit_test(p, 4.0))
+    }
+
+    pub(super) fn is_text(&self, i: usize) -> bool {
+        self.shapes.get(i).is_some_and(|s| matches!(s.kind, ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. }))
+    }
+
+    pub(super) fn annotate_down(&mut self, p: (f32, f32), click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let ip = IPoint::new(p.0, p.1);
+        // Handles of the selected shape take priority in every tool.
+        if let Some(i) = self.selected_shape {
+            let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= 7.0 && (hp.y - p.1).abs() <= 7.0));
+            if let Some((h, _)) = hit {
+                self.push_undo();
+                self.adrag = Some(ADrag::Handle { index: i, handle: h });
+                cx.notify();
+                return;
+            }
+        }
+        let hit = self.shape_at(ip);
+        let in_selection = self.selection.is_some_and(|s| s.contains(p));
+        match self.tool {
+            ATool::Region => {}
+            ATool::Select => {
+                if click_count >= 2 {
+                    if let Some(i) = hit.filter(|i| self.is_text(*i)) {
+                        return self.edit_text_of(i, window, cx);
+                    }
+                    if in_selection && hit.is_none() {
+                        return self.finish(QuickAction::Default, cx);
+                    }
+                }
+                self.selected_shape = hit;
+                if let Some(i) = hit {
+                    self.adrag = Some(ADrag::Move { index: i, last: ip, moved: false });
+                }
+            }
+            ATool::Text | ATool::Balloon => {
+                if let Some(i) = hit.filter(|i| self.is_text(*i)) {
+                    return self.edit_text_of(i, window, cx);
+                }
+                self.selected_shape = None;
+                self.start_text(None, p, String::new(), self.tool == ATool::Balloon, window, cx);
+            }
+            ATool::Step => {
+                let n = self.step_number();
+                let s = self.new_shape(ShapeKind::Step { number: n }, ip);
+                self.add_shape(s, cx);
+            }
+            ATool::Emoji => self.emoji_at = Some(p),
+            ATool::ImageFile => self.insert_image_file(p, cx),
+            ATool::ImageScreen => {
+                self.selected_shape = None;
+                self.adrag = Some(ADrag::Clone { start: p, end: p });
+            }
+            t => {
+                if click_count >= 2 && in_selection {
+                    return self.finish(QuickAction::Default, cx);
+                }
+                if let Some(kind) = t.drag_kind() {
+                    let mut shape = self.new_shape(kind, ip);
+                    if let ShapeKind::Freehand { points } = &mut shape.kind {
+                        points.push(ip);
+                    }
+                    self.selected_shape = None;
+                    self.adrag = Some(ADrag::Draw(shape));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn step_number(&self) -> u32 {
+        self.shapes.iter().filter_map(|s| if let ShapeKind::Step { number } = s.kind { Some(number) } else { None }).max().unwrap_or(0) + 1
+    }
+
+    pub(super) fn annotate_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        let ip = IPoint::new(p.0, p.1);
+        let shift = modifiers.shift;
+        if matches!(self.adrag, Some(ADrag::Move { moved: false, .. })) {
+            self.push_undo();
+        }
+        let mut rerender = false;
+        match &mut self.adrag {
+            Some(ADrag::Draw(shape)) => match &mut shape.kind {
+                ShapeKind::Freehand { points } => {
+                    if points.last().is_none_or(|q| (q.x - ip.x).abs() + (q.y - ip.y).abs() > 1.0) {
+                        points.push(ip);
+                    }
+                    shape.end = ip;
+                }
+                ShapeKind::Line | ShapeKind::Arrow { .. } if shift => {
+                    let dx = ip.x - shape.start.x;
+                    let dy = ip.y - shape.start.y;
+                    let a = (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+                    let l = (dx * dx + dy * dy).sqrt();
+                    shape.end = IPoint::new(shape.start.x + l * a.cos(), shape.start.y + l * a.sin());
+                }
+                _ if shift => {
+                    let d = (ip.x - shape.start.x).abs().max((ip.y - shape.start.y).abs());
+                    shape.end = IPoint::new(shape.start.x + d * (ip.x - shape.start.x).signum(), shape.start.y + d * (ip.y - shape.start.y).signum());
+                }
+                _ => shape.end = ip,
+            },
+            Some(ADrag::Move { index, last, moved }) => {
+                if let Some(s) = self.shapes.get_mut(*index) {
+                    s.translate(ip.x - last.x, ip.y - last.y);
+                }
+                *last = ip;
+                *moved = true;
+                rerender = true;
+            }
+            Some(ADrag::Handle { index, handle }) => {
+                let h = *handle;
+                if let Some(s) = self.shapes.get_mut(*index) {
+                    s.drag_handle(h, ip, shift);
+                }
+                rerender = true;
+            }
+            Some(ADrag::Clone { end, .. }) => *end = p,
+            None => {}
+        }
+        if rerender {
+            self.schedule_render(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn annotate_up(&mut self, d: ADrag, cx: &mut Context<Self>) {
+        match d {
+            ADrag::Draw(shape) => {
+                let tiny = (shape.end.x - shape.start.x).abs() < 3.0 && (shape.end.y - shape.start.y).abs() < 3.0;
+                let path = matches!(&shape.kind, ShapeKind::Freehand { points } if points.len() > 1);
+                if !tiny || path {
+                    self.add_shape(shape, cx);
+                }
+            }
+            ADrag::Move { .. } | ADrag::Handle { .. } => self.schedule_render(cx),
+            ADrag::Clone { start, end } => {
+                let r = self.layout.clamp(&RectF::from_points(start, end).to_rect());
+                if r.w >= 3 && r.h >= 3 {
+                    self.insert_from_screen(r, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Copy an area of the frozen screenshot as a movable image shape.
+    pub(super) fn insert_from_screen(&mut self, r: Rect, cx: &mut Context<Self>) {
+        let shots = self.shots.clone();
+        cx.spawn(async move |this, cx| {
+            let png = cx.background_spawn(async move { captare_image::encode::encode_png(&captare_capture::stitch(&shots, r)) }).await;
+            let _ = this.update(cx, |s, cx| match png {
+                Ok(png) => {
+                    let off = 24.0;
+                    let mut shape = s.new_shape(ShapeKind::Image { png: Arc::new(png) }, IPoint::new(r.x as f32 + off, r.y as f32 + off));
+                    shape.end = IPoint::new(r.right() as f32 + off, r.bottom() as f32 + off);
+                    s.add_shape(shape, cx);
+                    s.tool = ATool::Select;
+                    cx.notify();
+                }
+                Err(e) => log::warn!("insert from screen failed: {e:#}"),
+            });
+        })
+        .detach();
+    }
+
+    /// Pick an image file and insert it centred on `at`. The overlay surfaces are closed
+    /// while the file dialog is open (they would cover it) and reopened afterwards.
+    pub(super) fn insert_image_file(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
+        if self.suspended || self.closing {
+            return;
+        }
+        let handles = std::mem::take(&mut self.handles);
+        self.suspended = true;
+        self.adrag = None;
+        self.drag = None;
+        let scale = self.shot_for(at.0, at.1).map(|s| s.monitor.scale_xy().0 as f32).unwrap_or(1.0);
+        let mon = self.layout.monitor_at(at.0 as i32, at.1 as i32).map(|m| m.logical).unwrap_or_else(|| self.layout.bounds());
+        cx.spawn(async move |this, cx| {
+            cx.update(|cx| {
+                for h in handles {
+                    let _ = h.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+            let picked = cx
+                .background_spawn(async {
+                    let files = crate::ui::dialogs::open_file_dialog(tr("Insert Image"), false, false, crate::ui::dialogs::INSERT_IMAGE_FILTER)?;
+                    let Some(p) = files.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    let img = captare_image::encode::open(&p)?;
+                    let png = captare_image::encode::encode_png(&img)?;
+                    anyhow::Ok(Some((png, img.width(), img.height())))
+                })
+                .await;
+            let Some(session) = this.upgrade() else {
+                return;
+            };
+            cx.update(|cx| {
+                session.update(cx, |s, cx| {
+                    s.suspended = false;
+                    match picked {
+                        Ok(Some((png, w, h))) => {
+                            // Show the image at 1:1 physical pixels, at most half the monitor.
+                            let (lw, lh) = (w as f32 / scale, h as f32 / scale);
+                            let k = (mon.w as f32 * 0.5 / lw).min(mon.h as f32 * 0.5 / lh).min(1.0);
+                            let (sw, sh) = (lw * k, lh * k);
+                            let mut shape = s.new_shape(ShapeKind::Image { png: Arc::new(png) }, IPoint::new(at.0 - sw / 2.0, at.1 - sh / 2.0));
+                            shape.end = IPoint::new(at.0 + sw / 2.0, at.1 + sh / 2.0);
+                            s.add_shape(shape, cx);
+                            s.tool = ATool::Select;
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::warn!("insert image failed: {e:#}"),
+                    }
+                });
+                let handles = open_surfaces(&session, cx);
+                session.update(cx, |s, _| s.handles = handles);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn place_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        let Some(at) = self.emoji_at.take() else {
+            return;
+        };
+        let size = (FONT_SIZES[self.font_level] * 2.0).max(32.0);
+        let mut s = self.new_shape(ShapeKind::Emoji { emoji: emoji.to_string() }, IPoint::new(at.0 - size / 2.0, at.1 - size / 2.0));
+        s.end = IPoint::new(at.0 + size / 2.0, at.1 + size / 2.0);
+        self.add_shape(s, cx);
+    }
+
+    pub(super) fn start_text(&mut self, index: Option<usize>, at: (f32, f32), initial: String, balloon: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let state = cx.new(|cx| EditableTextState::new(StringStorage::from(initial), cx));
+        let fh = state.read(cx).focus_handle(cx);
+        fh.focus(window, cx);
+        self.text_edit = Some(TextEdit { index, at, balloon, state });
+        // Hide the shape being edited from the composite.
+        self.schedule_render(cx);
+        cx.notify();
+    }
+
+    pub(super) fn edit_text_of(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.shapes.get(i) else { return };
+        let (text, balloon) = match &s.kind {
+            ShapeKind::Text { text, .. } => (text.clone(), false),
+            ShapeKind::SpeechBalloon { text, .. } => (text.clone(), true),
+            _ => return,
+        };
+        let at = (s.start.x.min(s.end.x), s.start.y.min(s.end.y));
+        self.selected_shape = Some(i);
+        self.start_text(Some(i), at, text, balloon, window, cx);
+    }
+
+    pub(super) fn finish_text(&mut self, cx: &mut Context<Self>) {
+        let Some(te) = self.text_edit.take() else {
+            return;
+        };
+        let text = te.state.read(cx).as_str().to_string();
+        let empty = text.trim().is_empty();
+        match te.index {
+            Some(i) if i < self.shapes.len() => {
+                if empty {
+                    self.push_undo();
+                    self.shapes.remove(i);
+                    self.selected_shape = None;
+                } else {
+                    let changed = matches!(&self.shapes[i].kind, ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. } if *t != text);
+                    if changed {
+                        self.push_undo();
+                        let s = &mut self.shapes[i];
+                        if let ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. } = &mut s.kind {
+                            *t = text.clone();
+                        }
+                        let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
+                        let pad = if te.balloon { 16.0 } else { 4.0 };
+                        let x0 = s.start.x.min(s.end.x);
+                        let y0 = s.start.y.min(s.end.y);
+                        s.start = IPoint::new(x0, y0);
+                        s.end = IPoint::new(x0 + w + pad * 2.0, y0 + h + pad * 2.0);
+                    }
+                }
+            }
+            None if !empty => {
+                let at = IPoint::new(te.at.0, te.at.1);
+                let kind =
+                    if te.balloon { ShapeKind::SpeechBalloon { text: text.clone(), tail: at } } else { ShapeKind::Text { text: text.clone(), background: false, outline: true } };
+                let mut s = self.new_shape(kind, at);
+                let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
+                let pad = if te.balloon { 16.0 } else { 4.0 };
+                s.end = IPoint::new(at.x + w + pad * 2.0, at.y + h + pad * 2.0);
+                if let ShapeKind::SpeechBalloon { tail, .. } = &mut s.kind {
+                    *tail = IPoint::new(at.x + 20.0, s.end.y + 40.0);
+                }
+                self.add_shape(s, cx);
+            }
+            _ => {}
+        }
+        self.schedule_render(cx);
+    }
+
+    /// Set the active color (and the selected shape's).
+    pub(super) fn set_color(&mut self, c: CRgba, cx: &mut Context<Self>) {
+        if self.options_tool() == ATool::Highlight {
+            self.highlight_color = c;
+        } else {
+            self.style.stroke = c;
+        }
+        self.apply_to_selected(
+            |s| {
+                if !matches!(ATool::of_kind(&s.kind).opts(), Opts { color: true, .. }) {
+                    return false;
+                }
+                s.style.stroke = c;
+                true
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_width(&mut self, level: usize, cx: &mut Context<Self>) {
+        self.width_level = level;
+        self.apply_to_selected(
+            |s| {
+                let ok = ATool::of_kind(&s.kind).opts().width;
+                if ok {
+                    s.style.width = WIDTHS[level];
+                }
+                ok
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_font(&mut self, level: usize, cx: &mut Context<Self>) {
+        self.font_level = level;
+        let old = self.selected_shape.and_then(|i| self.shapes.get(i)).map(|s| s.style.font_size);
+        self.apply_to_selected(
+            |s| {
+                if !ATool::of_kind(&s.kind).opts().font {
+                    return false;
+                }
+                let k = FONT_SIZES[level] / old.unwrap_or(FONT_SIZES[level]).max(1.0);
+                s.style.font_size = FONT_SIZES[level];
+                match &s.kind {
+                    ShapeKind::Text { text, .. } | ShapeKind::SpeechBalloon { text, .. } => {
+                        let (w, h) = captare_image::text::measure(text, s.style.font_size, &s.style.font_family, s.style.bold);
+                        let pad = if matches!(s.kind, ShapeKind::SpeechBalloon { .. }) { 16.0 } else { 4.0 };
+                        s.end = IPoint::new(s.start.x + w + pad * 2.0, s.start.y + h + pad * 2.0);
+                    }
+                    ShapeKind::Emoji { .. } => {
+                        let c = IPoint::new((s.start.x + s.end.x) / 2.0, (s.start.y + s.end.y) / 2.0);
+                        let (hw, hh) = ((s.end.x - s.start.x) / 2.0 * k, (s.end.y - s.start.y) / 2.0 * k);
+                        s.start = IPoint::new(c.x - hw, c.y - hh);
+                        s.end = IPoint::new(c.x + hw, c.y + hh);
+                    }
+                    _ => {}
+                }
+                true
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_strength(&mut self, level: usize, cx: &mut Context<Self>) {
+        self.strength_level = level;
+        self.apply_to_selected(
+            |s| {
+                let ok = ATool::of_kind(&s.kind).opts().strength;
+                if ok {
+                    s.style.effect_strength = STRENGTHS[level];
+                }
+                ok
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn apply_to_selected(&mut self, f: impl Fn(&mut Shape) -> bool, cx: &mut Context<Self>) {
+        if let Some(i) = self.selected_shape.filter(|i| *i < self.shapes.len()) {
+            let before = self.shapes.clone();
+            if f(&mut self.shapes[i]) && self.shapes[i] != before[i] {
+                self.history.push(before);
+                self.future.clear();
+                self.schedule_render(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Re-render the composites of monitors whose shapes changed (debounced, background).
+    pub(super) fn schedule_render(&mut self, cx: &mut Context<Self>) {
+        if self.mode == OverlayMode::Transparent {
+            return;
+        }
+        let skip = self.text_edit.as_ref().and_then(|t| t.index);
+        for i in 0..self.layers.len().min(self.shots.len()) {
+            let wanted = shapes_for_monitor(&self.shapes, skip, &self.shots[i].monitor);
+            let layer = &mut self.layers[i];
+            if wanted == layer.wanted {
+                continue;
+            }
+            layer.wanted = wanted;
+            layer.generation += 1;
+            if !layer.busy {
+                self.kick_render(i, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn kick_render(&mut self, i: usize, cx: &mut Context<Self>) {
+        let base = &self.shots[i].image;
+        let layer = &mut self.layers[i];
+        layer.busy = true;
+        let doc = layer.doc.get_or_insert_with(|| Arc::new(Mutex::new(Document::new(base.clone())))).clone();
+        cx.spawn(async move |this, cx| {
+            // Debounce: coalesce bursts of edits (dragging) into one render.
+            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            let Ok((shapes, generation)) = this.update(cx, |s, _| (s.layers[i].wanted.clone(), s.layers[i].generation)) else {
+                return;
+            };
+            let img = if shapes.is_empty() {
+                None
+            } else {
+                Some(
+                    cx.background_spawn(async move {
+                        let mut d = doc.lock().unwrap_or_else(|e| e.into_inner());
+                        d.shapes = shapes;
+                        crate::images::into_render(d.render())
+                    })
+                    .await,
+                )
+            };
+            let _ = this.update(cx, |s, cx| {
+                let layer = &mut s.layers[i];
+                if let Some(old) = std::mem::replace(&mut layer.composite, img) {
+                    layer.stale.push(old);
+                }
+                layer.busy = false;
+                if layer.generation != generation && !s.closing {
+                    s.kick_render(i, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Debug builds only: sample annotations for visual checks.
+    #[cfg(debug_assertions)]
+    pub(super) fn add_test_annotations(&mut self, cx: &mut Context<Self>) {
+        let o = self.layout.primary().map(|m| (m.logical.x as f32, m.logical.y as f32)).unwrap_or_default();
+        let p = |x: f32, y: f32| IPoint::new(o.0 + x, o.1 + y);
+        self.selection = Some(RectF { x: o.0 + 100.0, y: o.1 + 100.0, w: 400.0, h: 300.0 });
+        let mut r = self.new_shape(ShapeKind::Rectangle, p(130.0, 130.0));
+        r.end = p(300.0, 220.0);
+        self.add_shape(r, cx);
+        let mut a = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, p(330.0, 340.0));
+        a.end = p(240.0, 245.0);
+        self.add_shape(a, cx);
+        let text = "Hello Captare";
+        let mut t = self.new_shape(ShapeKind::Text { text: text.into(), background: false, outline: true }, p(130.0, 250.0));
+        let (w, h) = captare_image::text::measure(text, t.style.font_size, &t.style.font_family, t.style.bold);
+        t.end = p(130.0 + w + 8.0, 250.0 + h + 8.0);
+        self.add_shape(t, cx);
+        let mut b = self.new_shape(ShapeKind::Blur, p(340.0, 120.0));
+        b.end = p(480.0, 200.0);
+        self.add_shape(b, cx);
+        let n = self.step_number();
+        let s = self.new_shape(ShapeKind::Step { number: n }, p(450.0, 150.0));
+        self.add_shape(s, cx);
+        // Partly outside the selection: must be clipped in the capture.
+        let mut e = self.new_shape(ShapeKind::Ellipse, p(430.0, 330.0));
+        e.end = p(580.0, 430.0);
+        self.add_shape(e, cx);
+        self.selected_shape = None;
+        let tool = crate::debug_hooks::value(crate::debug_hooks::OVERLAY_TOOL).and_then(|k| ATool::by_key(&k)).unwrap_or(ATool::Rectangle);
+        self.tool = tool;
+        match tool {
+            ATool::Select => self.selected_shape = Some(0),
+            ATool::Emoji => self.emoji_at = Some((o.0 + 600.0, o.1 + 200.0)),
+            ATool::Text | ATool::Balloon => {
+                let state = cx.new(|cx| EditableTextState::new(StringStorage::from("Typing here".to_string()), cx));
+                self.text_edit = Some(TextEdit { index: None, at: (o.0 + 140.0, o.1 + 300.0), balloon: tool == ATool::Balloon, state });
+            }
+            _ => {}
+        }
+    }
+}

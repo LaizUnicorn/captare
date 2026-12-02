@@ -1,0 +1,226 @@
+//! "Pin to screen": a borderless floating image.
+//!
+//! Drag to move (compositor-driven interactive move, so it feels native), wheel to zoom,
+//! Ctrl+wheel for opacity, double-click or Esc to close, right-click for actions.
+//! On X11/Windows/macOS the window is kept above others; on Wayland the compositor
+//! decides stacking (Captare ships a KWin rule that keeps `…Captare.Pin` windows above).
+
+use gpui::AppContext as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{
+    App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, RenderImage, ScrollWheelEvent, Window, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    point, prelude::*, px, size,
+};
+use image::RgbaImage;
+
+use crate::i18n::tr;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::widgets::icon_button;
+
+pub struct Pin {
+    image: Arc<RgbaImage>,
+    render: Arc<RenderImage>,
+    zoom: f32,
+    opacity: f32,
+    base_size: (f32, f32),
+    menu: bool,
+    path: Option<PathBuf>,
+    focus: FocusHandle,
+}
+
+impl Pin {
+    fn set_zoom(&mut self, z: f32, window: &mut Window) {
+        self.zoom = z.clamp(0.1, 8.0);
+        window.resize(size(px(self.base_size.0 * self.zoom), px(self.base_size.1 * self.zoom)));
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+        match ev.keystroke.key.as_str() {
+            "escape" => window.remove_window(),
+            "c" if ctrl => self.copy(cx),
+            "s" if ctrl => self.save(cx),
+            "e" if ctrl => self.edit(window, cx),
+            "+" | "=" => self.set_zoom(self.zoom * 1.1, window),
+            "-" => self.set_zoom(self.zoom / 1.1, window),
+            "0" => self.set_zoom(1.0, window),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn copy(&self, cx: &mut Context<Self>) {
+        let img = self.image.clone();
+        cx.background_spawn(async move {
+            if let Err(e) = captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) {
+                log::error!("copy: {e:#}");
+            }
+        })
+        .detach();
+    }
+
+    fn save(&self, cx: &mut Context<Self>) {
+        let img = (*self.image).clone();
+        let mut task = crate::state::AppState::config(cx).task.clone();
+        task.after_capture = vec![captare_core::AfterCaptureTask::SaveImageToFileAs];
+        cx.spawn(async move |_, cx| {
+            let _ = crate::pipeline::process_image(img, Default::default(), task, cx).await;
+        })
+        .detach();
+    }
+
+    fn edit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let img = (*self.image).clone();
+        let mode = match &self.path {
+            Some(p) => crate::ui::editor::EditorMode::File(p.clone()),
+            None => crate::ui::editor::EditorMode::Pipeline,
+        };
+        let rx = crate::ui::editor::open(img, mode.clone(), cx);
+        if matches!(mode, crate::ui::editor::EditorMode::Pipeline) {
+            let task = crate::state::AppState::config(cx).task.clone();
+            cx.spawn(async move |_, cx| {
+                if let Ok(Some(img)) = rx.await {
+                    let mut t = task;
+                    t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AnnotateImage);
+                    let _ = crate::pipeline::process_image(img, Default::default(), t, cx).await;
+                }
+            })
+            .detach();
+        }
+        window.remove_window();
+    }
+}
+
+impl Render for Pin {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(cx).clone();
+        let img = self.render.clone();
+        let opacity = self.opacity;
+        let accent = theme.accent;
+        let mut root = div()
+            .id("pin")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .opacity(opacity)
+            .border_1()
+            .border_color(with_alpha(accent, 0.8))
+            .on_key_down(cx.listener(|p, ev: &KeyDownEvent, w, cx| p.on_key(ev, w, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|p, ev: &MouseDownEvent, w, cx| {
+                    if ev.click_count >= 2 {
+                        w.remove_window();
+                        return;
+                    }
+                    p.menu = false;
+                    w.start_window_move();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|p, _, _, cx| {
+                    p.menu = !p.menu;
+                    cx.notify();
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|p, ev: &ScrollWheelEvent, w, cx| {
+                let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
+                if ev.modifiers.control {
+                    p.opacity = (p.opacity + if dy > 0.0 { 0.05 } else { -0.05 }).clamp(0.15, 1.0);
+                } else {
+                    let f = if dy > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                    p.set_zoom(p.zoom * f, w);
+                }
+                cx.notify();
+            }))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| {
+                        let _ = window.paint_image(b, b, Default::default(), 0.0, img.clone(), 0, false);
+                    },
+                )
+                .size_full(),
+            );
+        if self.menu {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .right(px(6.0))
+                    .flex()
+                    .gap_0p5()
+                    .p_1()
+                    .rounded_lg()
+                    .bg(with_alpha(theme.bg, 0.95))
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(icon_button("copy", tr("Copy (Ctrl+C)"), &theme).on_click(cx.listener(|p, _, _, cx| p.copy(cx))))
+                    .child(icon_button("save", tr("Save as… (Ctrl+S)"), &theme).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
+                    .child(icon_button("edit", tr("Annotate (Ctrl+E)"), &theme).on_click(cx.listener(|p, _, w, cx| p.edit(w, cx))))
+                    .child(icon_button("fit", tr("Original Size (0)"), &theme).on_click(cx.listener(|p, _, w, cx| {
+                        p.set_zoom(1.0, w);
+                        cx.notify();
+                    })))
+                    .child(icon_button("close", tr("Close (Esc)"), &theme).on_click(cx.listener(|_, _, w, _| w.remove_window()))),
+            );
+        }
+        root
+    }
+}
+
+pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
+    let (iw, ih) = (image.width() as f32, image.height() as f32);
+    let display = crate::ui::window::primary_area(cx);
+    let (maxw, maxh) = display.map(|b| (f32::from(b.size.width) * 0.8, f32::from(b.size.height) * 0.8)).unwrap_or((1200.0, 800.0));
+    let origin = display.map(|b| b.center()).unwrap_or(point(px(400.0), px(300.0)));
+    // Initial guess at scale 1; corrected below once the window knows its output scale.
+    let fit0 = (maxw / iw).min(maxh / ih).min(1.0);
+    let bounds = Bounds::centered_at(origin, size(px(iw * fit0), px(ih * fit0)));
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        is_resizable: false,
+        is_minimizable: false,
+        focus: true,
+        show: true,
+        app_id: Some(format!("{}.Pin", captare_core::APP_ID)),
+        icon: crate::icon::window_icon(),
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..Default::default()
+    };
+    let render = crate::images::to_render(&image);
+    let res = cx.open_window(opts, move |window, cx| {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        // Show at 1:1 physical pixels on HiDPI outputs.
+        let scale = window.scale_factor().max(0.5);
+        let base = (iw / scale, ih / scale);
+        let fit = (maxw / base.0).min(maxh / base.1).min(1.0);
+        window.resize(size(px(base.0 * fit), px(base.1 * fit)));
+        cx.new(|_| Pin { image: Arc::new(image), render, zoom: fit, opacity: 1.0, base_size: base, menu: false, path, focus })
+    });
+    match res {
+        Ok(h) => PINS.with(|p| p.borrow_mut().push(h.into())),
+        Err(e) => log::error!("cannot open pin window: {e:#}"),
+    }
+}
+
+thread_local! {
+    static PINS: std::cell::RefCell<Vec<gpui::AnyWindowHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Close every pinned image.
+pub fn close_all(cx: &mut App) {
+    let pins = PINS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    for h in pins {
+        let _ = h.update(cx, |_, w, _| w.remove_window());
+    }
+}

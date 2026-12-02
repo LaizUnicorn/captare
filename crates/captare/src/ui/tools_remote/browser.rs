@@ -1,0 +1,566 @@
+//! Remote storage browser (ShareX "Remote storage browser"): browse, download, delete
+//! and upload files on configured destinations that support listing.
+
+use super::*;
+
+/// Everything a background browse/upload job needs (cloned from the app state).
+struct Job {
+    registry: Arc<Registry>,
+    id: String,
+    options: toml::Table,
+    secrets: Secrets,
+    settings: UploadSettings,
+    cancel: Arc<AtomicBool>,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+}
+
+impl Job {
+    fn run<R>(&self, options: Option<&toml::Table>, f: impl FnOnce(&Registry, &UploadContext) -> R) -> R {
+        let (done, total) = (self.done.clone(), self.total.clone());
+        let progress = move |d: u64, t: u64| {
+            done.store(d, Ordering::Relaxed);
+            total.store(t, Ordering::Relaxed);
+        };
+        let ctx = UploadContext { options: options.unwrap_or(&self.options), secrets: &self.secrets, settings: &self.settings, progress: &progress, cancel: &self.cancel, interact: None };
+        f(&self.registry, &ctx)
+    }
+}
+
+struct Browser {
+    dests: Vec<(String, String)>,
+    dest: Option<String>,
+    /// Navigation stack below the root: (display name, path).
+    crumbs: Vec<(String, String)>,
+    entries: Vec<RemoteEntry>,
+    selected: Option<usize>,
+    confirm_delete: bool,
+    busy: bool,
+    status: String,
+    error: bool,
+    cancel: Arc<AtomicBool>,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+}
+
+pub fn open_remote_browser(cx: &mut App) {
+    let opts = window_options(tr("Remote Storage Browser"), 860.0, 580.0, (520.0, 360.0), cx);
+    let res = crate::ui::window::open(cx, opts, |_, cx| {
+        cx.new(|cx| {
+            let mut b = Browser {
+                dests: vec![],
+                dest: None,
+                crumbs: vec![],
+                entries: vec![],
+                selected: None,
+                confirm_delete: false,
+                busy: false,
+                status: String::new(),
+                error: false,
+                cancel: Arc::new(AtomicBool::new(false)),
+                done: Arc::new(AtomicU64::new(0)),
+                total: Arc::new(AtomicU64::new(0)),
+            };
+            b.load_destinations(cx);
+            if b.dest.is_some() {
+                b.refresh(cx);
+            }
+            b
+        })
+    });
+    if let Err(e) = res {
+        log::error!("cannot open remote storage browser: {e:#}");
+    }
+}
+
+impl Browser {
+    fn load_destinations(&mut self, cx: &mut Context<Self>) {
+        let st = AppState::get(cx);
+        self.dests = st
+            .registry
+            .all()
+            .into_iter()
+            .filter(|u| browse::supports_browse(&u.id()) && u.is_configured(&st.config.uploader_options(&u.id()), &st.secrets))
+            .map(|u| (u.id(), u.name()))
+            .collect();
+        let preferred = [st.config.task.image_destination.clone(), st.config.task.file_destination.clone()];
+        if self.dest.as_ref().is_none_or(|d| !self.dests.iter().any(|(id, _)| id == d)) {
+            self.dest = preferred.iter().find(|p| self.dests.iter().any(|(id, _)| id == *p)).cloned().or_else(|| self.dests.first().map(|(id, _)| id.clone()));
+        }
+    }
+
+    fn dir(&self) -> String {
+        self.crumbs.last().map(|(_, p)| p.clone()).unwrap_or_default()
+    }
+
+    fn job_env(&mut self, cx: &App) -> Option<Job> {
+        let id = self.dest.clone()?;
+        let st = AppState::get(cx);
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+        Some(Job {
+            registry: st.registry.clone(),
+            options: st.config.uploader_options(&id),
+            id,
+            secrets: st.secrets.clone(),
+            settings: st.config.upload.clone(),
+            cancel: self.cancel.clone(),
+            done: self.done.clone(),
+            total: self.total.clone(),
+        })
+    }
+
+    /// Run `work` on the background executor with a status line; `done` runs on success.
+    fn job<T: Send + 'static>(
+        &mut self,
+        label: &str,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Job) -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Browser, T, &mut Context<Self>) + 'static,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(env) = self.job_env(cx) else { return };
+        self.busy = true;
+        self.error = false;
+        self.status = label.to_string();
+        cx.notify();
+        // Repaint while busy so the progress line moves.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let busy = this.update(cx, |v, cx| {
+                    cx.notify();
+                    v.busy
+                });
+                if !matches!(busy, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { work(&env) }).await;
+            let _ = this.update(cx, |v, cx| {
+                save_secrets(browse::take_updated_secrets(), cx);
+                v.busy = false;
+                match r {
+                    Ok(t) => {
+                        v.status.clear();
+                        done(v, t, cx)
+                    }
+                    Err(e) => {
+                        v.error = true;
+                        v.status = format!("{e:#}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let dir = self.dir();
+        self.confirm_delete = false;
+        self.job(
+            tr("Loading…"),
+            cx,
+            move |j| j.run(None, |r, ctx| browse::list(r, &j.id, ctx, &dir)),
+            |v, entries, _| {
+                v.selected = None;
+                let (dirs, files) = (entries.iter().filter(|e| e.is_dir).count(), entries.iter().filter(|e| !e.is_dir).count());
+                v.status = format!("{}, {}", trn!("{n} folder", "{n} folders", dirs), trn!("{n} file", "{n} files", files));
+                v.entries = entries;
+            },
+        );
+    }
+
+    fn select_dest(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.busy || self.dest.as_deref() == Some(&id) {
+            return;
+        }
+        self.dest = Some(id);
+        self.crumbs.clear();
+        self.entries.clear();
+        self.selected = None;
+        self.refresh(cx);
+    }
+
+    fn enter(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(e) = self.entries.get(idx).cloned() else {
+            return;
+        };
+        if e.is_dir {
+            self.crumbs.push((e.name, e.path));
+            self.entries.clear();
+            self.refresh(cx);
+        } else if e.public_url.is_some() {
+            self.open_url(cx);
+        }
+    }
+
+    fn go_to(&mut self, depth: usize, cx: &mut Context<Self>) {
+        if self.busy || depth == self.crumbs.len() {
+            return;
+        }
+        self.crumbs.truncate(depth);
+        self.entries.clear();
+        self.refresh(cx);
+    }
+
+    fn selected_entry(&self) -> Option<&RemoteEntry> {
+        self.selected.and_then(|i| self.entries.get(i))
+    }
+
+    fn selected_url(&self) -> Option<String> {
+        self.selected_entry().and_then(|e| e.public_url.clone())
+    }
+
+    fn open_url(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.selected_url() else {
+            return;
+        };
+        cx.background_spawn(async move {
+            if let Err(e) = captare_capture::portal::open_uri(&url) {
+                log::warn!("open URL: {e:#}");
+            }
+        })
+        .detach();
+    }
+
+    fn copy_url(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.selected_url() else {
+            return;
+        };
+        self.status = tr("URL copied to the clipboard").into();
+        self.error = false;
+        cx.background_spawn(async move { captare_capture::clipboard::set_text(url) }).detach();
+        cx.notify();
+    }
+
+    fn download(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.selected_entry().filter(|e| !e.is_dir).cloned() else {
+            return;
+        };
+        self.job(
+            tr("Downloading…"),
+            cx,
+            move |j| {
+                let Some(dest) = crate::ui::dialogs::save_file_dialog(tr("Save File"), &e.name, &[])? else {
+                    return Ok(None);
+                };
+                j.run(None, |r, ctx| browse::download(r, &j.id, ctx, &e.path, &dest))?;
+                Ok(Some(dest))
+            },
+            |v, dest: Option<PathBuf>, _| {
+                if let Some(d) = dest {
+                    v.status = trf!("Saved to {path}", path = d.display());
+                }
+            },
+        );
+    }
+
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.selected_entry().filter(|e| !e.is_dir).cloned() else {
+            return;
+        };
+        self.confirm_delete = false;
+        self.job(
+            tr("Deleting…"),
+            cx,
+            move |j| j.run(None, |r, ctx| browse::delete(r, &j.id, ctx, &e.path)).map(|_| e.name),
+            |v, name, cx| {
+                v.refresh(cx);
+                v.status = trf!("Deleted {name}", name);
+            },
+        );
+    }
+
+    fn upload_here(&mut self, cx: &mut Context<Self>) {
+        let dir = self.dir();
+        self.job(
+            tr("Uploading…"),
+            cx,
+            move |j| {
+                let files = crate::ui::dialogs::open_file_dialog(tr("Upload Files"), true, false, &[])?;
+                let options = browse::upload_options(&j.id, &j.options, &dir);
+                let mut urls = Vec::new();
+                let mut updated = Vec::new();
+                for f in &files {
+                    let r = j.run(options.as_ref(), |reg, ctx| captare_upload::upload(reg, &j.id, ctx, &UploadData::from_path(f)))?;
+                    updated.extend(r.updated_secrets);
+                    urls.extend(r.url);
+                }
+                Ok((files.len(), urls, updated, options.is_some()))
+            },
+            |v, (n, urls, updated, here), cx| {
+                save_secrets(updated, cx);
+                if n == 0 {
+                    return;
+                }
+                v.refresh(cx);
+                v.status = match (urls.last(), here) {
+                    (Some(u), true) => trn!("Uploaded {n} file into this folder: {url}", "Uploaded {n} files into this folder: {url}", n, url = u),
+                    (Some(u), false) => trn!("Uploaded {n} file to the destination's default folder: {url}", "Uploaded {n} files to the destination's default folder: {url}", n, url = u),
+                    (None, true) => trn!("Uploaded {n} file into this folder", "Uploaded {n} files into this folder", n),
+                    (None, false) => trn!("Uploaded {n} file to the destination's default folder", "Uploaded {n} files to the destination's default folder", n),
+                };
+            },
+        );
+    }
+
+    fn toolbar(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let sel = self.selected_entry().cloned();
+        let has_url = sel.as_ref().is_some_and(|e| e.public_url.is_some());
+        let is_file = sel.as_ref().is_some_and(|e| !e.is_dir);
+        let enabled = |d: gpui::Stateful<gpui::Div>, on: bool| {
+            if on { d } else { d.opacity(0.45).cursor_default() }
+        };
+        let mut bar = div().flex().flex_wrap().items_center().gap_2().px_4().py_2().border_b_1().border_color(t.border);
+        bar = bar
+            .child(icon_text_button("rb-refresh", "rotate-right", tr("Refresh"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.refresh(cx))))
+            .child(icon_text_button("rb-upload", "upload", tr("Upload Here…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.upload_here(cx))))
+            .child(div().w(px(1.0)).h(px(20.0)).bg(t.border))
+            .child(enabled(icon_text_button("rb-open", "open", tr("Open URL"), ButtonKind::Normal, t), has_url).on_click(cx.listener(|v, _, _, cx| v.open_url(cx))))
+            .child(enabled(icon_text_button("rb-copy", "copy", tr("Copy URL"), ButtonKind::Normal, t), has_url).on_click(cx.listener(|v, _, _, cx| v.copy_url(cx))))
+            .child(enabled(icon_text_button("rb-dl", "save", tr("Download…"), ButtonKind::Normal, t), is_file).on_click(cx.listener(|v, _, _, cx| v.download(cx))))
+            .child(enabled(icon_text_button("rb-del", "trash", tr("Delete"), ButtonKind::Danger, t), is_file).on_click(cx.listener(|v, _, _, cx| {
+                if v.selected_entry().is_some_and(|e| !e.is_dir) {
+                    v.confirm_delete = true;
+                    cx.notify();
+                }
+            })));
+        bar
+    }
+
+    fn breadcrumb(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let root_name = self.dests.iter().find(|(id, _)| Some(id) == self.dest.as_ref()).map(|(_, n)| n.clone()).unwrap_or_default();
+        let mut bc = div().flex().flex_wrap().items_center().gap_1().px_4().py_2().text_sm();
+        let up_ok = !self.crumbs.is_empty();
+        bc = bc.child(
+            div()
+                .id("rb-up")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(26.0))
+                .rounded(px(t.radius))
+                .when(up_ok, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+                .when(!up_ok, |d| d.opacity(0.4))
+                .tooltip(tooltip_text(tr("Up One Folder")))
+                .on_click(cx.listener(|v, _, _, cx| {
+                    let n = v.crumbs.len();
+                    if n > 0 {
+                        v.go_to(n - 1, cx);
+                    }
+                }))
+                .child(icon("chevron-left", t.text, 16.0)),
+        );
+        let mut parts: Vec<(usize, String)> = vec![(0, root_name)];
+        parts.extend(self.crumbs.iter().enumerate().map(|(i, (n, _))| (i + 1, n.clone())));
+        let last = parts.len() - 1;
+        for (depth, name) in parts {
+            if depth > 0 {
+                bc = bc.child(icon("chevron-right", t.text_muted, 12.0));
+            }
+            let current = depth == last;
+            bc = bc.child(
+                div()
+                    .id(ElementId::Name(format!("rb-crumb-{depth}").into()))
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(t.radius))
+                    .when(current, |d| d.text_color(t.text).font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(!current, |d| d.text_color(t.accent).cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+                    .on_click(cx.listener(move |v, _, _, cx| v.go_to(depth, cx)))
+                    .child(if depth == 0 { format!("{name}  /") } else { name }),
+            );
+        }
+        bc
+    }
+
+    fn list_view(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .h(px(30.0))
+            .flex_none()
+            .border_b_1()
+            .border_color(t.border)
+            .bg(t.bg_alt)
+            .text_xs()
+            .text_color(t.text_muted)
+            .child(div().w(px(18.0)).flex_none())
+            .child(div().flex_1().min_w_0().truncate().child(tr("Name")))
+            .child(div().w(px(90.0)).flex_none().text_right().truncate().child(tr("Size")))
+            .child(div().w(px(150.0)).flex_none().truncate().child(tr("Modified")));
+        let mut rows = div().flex().flex_col();
+        let hover = t.surface_hover;
+        for (i, e) in self.entries.iter().enumerate() {
+            let sel = self.selected == Some(i);
+            let modified = e.modified.map(|m| m.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(format!("rb-row-{i}").into()))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .h(px(30.0))
+                    .flex_none()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(sel, |d| d.bg(t.selection_bg()))
+                    .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+                    .on_click(cx.listener(move |v, ev: &ClickEvent, _, cx| {
+                        if v.selected != Some(i) {
+                            v.confirm_delete = false;
+                        }
+                        v.selected = Some(i);
+                        if ev.click_count() >= 2 {
+                            v.enter(i, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().w(px(18.0)).flex_none().child(icon(if e.is_dir { "folder" } else { "file" }, if e.is_dir { t.accent } else { t.text_muted }, 15.0)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(e.name.clone()))
+                    .child(div().w(px(90.0)).flex_none().text_right().text_color(t.text_muted).child(e.size.map(human_size).unwrap_or_default()))
+                    .child(div().w(px(150.0)).flex_none().text_color(t.text_muted).child(modified)),
+            );
+        }
+        let empty = self.entries.is_empty();
+        let empty_text = if self.busy { tr("Loading…") } else { tr("This folder is empty") };
+        div()
+            .id("rb-list")
+            .flex_1()
+            .min_h_0()
+            .mx_4()
+            .mb_3()
+            .flex()
+            .flex_col()
+            .rounded(px(t.radius + 2.0))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .overflow_hidden()
+            .child(header)
+            .child(
+                div()
+                    .id("rb-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when(empty, |d| d.flex().items_center().justify_center().child(muted(empty_text, t)))
+                    .when(!empty, |d| d.child(rows)),
+            )
+    }
+
+    fn confirm_bar(&mut self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.confirm_delete {
+            return None;
+        }
+        let name = self.selected_entry()?.name.clone();
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .mx_4()
+                .mb_3()
+                .px_3()
+                .py_2()
+                .rounded(px(t.radius))
+                .border_1()
+                .border_color(with_alpha(t.danger, 0.5))
+                .bg(with_alpha(t.danger, 0.08))
+                .child(icon("trash", t.danger, 16.0))
+                .child(div().flex_1().min_w(px(160.0)).text_sm().child(crate::ui::tools::breakable(&trf!("Delete \"{name}\" from the server? This cannot be undone.", name))))
+                .child(button("rb-del-yes", tr("Delete"), ButtonKind::Danger, t).on_click(cx.listener(|v, _, _, cx| v.delete(cx))))
+                .child(button("rb-del-no", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| {
+                    v.confirm_delete = false;
+                    cx.notify();
+                }))),
+        )
+    }
+}
+
+impl Render for Browser {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.render_root(window, cx);
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl Browser {
+    fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        let t = Theme::get(cx).clone();
+        if self.dests.is_empty() {
+            return window_root(&t).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_6()
+                    .child(icon("cloud", t.text_muted, 40.0))
+                    .child(heading(tr("No browsable destination configured"), &t))
+                    .child(div().max_w(px(460.0)).text_center().child(muted(
+                        tr("Configure S3, FTP/SFTP, WebDAV, a shared or local web folder, Google Cloud Storage, Azure, B2, Dropbox, Google Drive or OneDrive under Destinations, then reopen this window."),
+                        &t,
+                    )))
+                    .child(button("rb-reload", tr("Check Again"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| {
+                        v.load_destinations(cx);
+                        if v.dest.is_some() {
+                            v.refresh(cx);
+                        }
+                        cx.notify();
+                    }))),
+            );
+        }
+        let mut picker = div().flex().flex_wrap().items_center().gap_2().px_4().pt_3().pb_2();
+        picker = picker.child(div().text_sm().text_color(t.text_muted).mr_1().child(tr("Destination")));
+        let hover = t.surface_hover;
+        for (id, name) in self.dests.clone() {
+            let sel = self.dest.as_deref() == Some(id.as_str());
+            let id2 = id.clone();
+            picker = picker.child(
+                div()
+                    .id(ElementId::Name(format!("rb-dest-{id}").into()))
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .border_1()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(sel, |d| d.bg(t.accent).border_color(t.accent).text_color(t.accent_text))
+                    .when(!sel, |d| d.border_color(t.border).bg(t.surface).hover(move |s| s.bg(hover)))
+                    .on_click(cx.listener(move |v, _, _, cx| v.select_dest(id2.clone(), cx)))
+                    .child(SharedString::from(name)),
+            );
+        }
+        let progress = if self.busy { Some((self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))) } else { None };
+        let toolbar = self.toolbar(&t, cx);
+        let crumbs = self.breadcrumb(&t, cx);
+        let confirm = self.confirm_bar(&t, cx);
+        let list = self.list_view(&t, cx);
+        let status = status_line(&self.status, self.busy, self.error, progress, &t);
+        let busy = self.busy;
+        window_root(&t).child(picker).child(toolbar).child(crumbs).children(confirm).child(list).child(status.when(busy, |d| {
+            d.child(div().flex_1()).child(button("rb-cancel", tr("Cancel"), ButtonKind::Ghost, &t).h(px(24.0)).on_click(cx.listener(|v, _, _, cx| {
+                v.cancel.store(true, Ordering::Relaxed);
+                cx.notify();
+            })))
+        }))
+    }
+}

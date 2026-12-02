@@ -1,0 +1,163 @@
+//! Emoji picker shared by the capture overlay and the editor.
+//!
+//! The grid shows the same color glyphs that end up in the image (rendered with the
+//! system's color emoji font — Noto Color Emoji on Linux, Segoe UI Emoji on Windows,
+//! Apple Color Emoji on macOS) instead of relying on UI text fallback, which can pick
+//! a monochrome symbol font. Glyphs are rendered once per process and cached.
+//! The list is the complete Unicode emoji set (via the `emojis` crate).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use gpui::{App, InteractiveElement, IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window, div, img, px};
+
+use crate::i18n::{n_, tr};
+use crate::theme::Theme;
+
+/// Picker tabs, in the order phone keyboards use: `(name, tab icon, group)`. The emoji
+/// come from the full Unicode list (CLDR order), default skin tone.
+const GROUPS: &[(&str, &str, emojis::Group)] = &[
+    (n_("Smileys & Emotion"), "😀", emojis::Group::SmileysAndEmotion),
+    (n_("People & Body"), "👋", emojis::Group::PeopleAndBody),
+    (n_("Animals & Nature"), "🐶", emojis::Group::AnimalsAndNature),
+    (n_("Food & Drink"), "🍔", emojis::Group::FoodAndDrink),
+    (n_("Travel & Places"), "🚗", emojis::Group::TravelAndPlaces),
+    (n_("Activities"), "⚽", emojis::Group::Activities),
+    (n_("Objects"), "💡", emojis::Group::Objects),
+    (n_("Symbols"), "🔣", emojis::Group::Symbols),
+    (n_("Flags"), "🏁", emojis::Group::Flags),
+];
+
+/// The emoji of a tab that the installed color font can draw (newer ones would show as
+/// boxes on systems with an older font). Computed once per tab.
+fn group_emoji(tab: usize) -> Vec<&'static str> {
+    static LISTS: std::sync::OnceLock<Vec<std::sync::OnceLock<Vec<&'static str>>>> = std::sync::OnceLock::new();
+    let lists = LISTS.get_or_init(|| GROUPS.iter().map(|_| std::sync::OnceLock::new()).collect());
+    lists[tab].get_or_init(|| GROUPS[tab].2.emojis().map(|e| e.as_str()).filter(|e| captare_image::text::emoji_supported(e)).collect()).clone()
+}
+
+/// Index of the "Recent" tab (shown before the categories).
+const RECENT: usize = usize::MAX;
+const MAX_RECENT: usize = 30;
+const COLUMNS: usize = 10;
+const CELL: f32 = 34.0;
+/// Rendered size of each glyph; drawn at `GLYPH` logical px, so this stays sharp at 2× scale.
+const RENDER_PX: f32 = 64.0;
+const GLYPH: f32 = 26.0;
+
+/// The tab the picker opens on; remembered for the rest of the session.
+static TAB: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static CACHE: RefCell<HashMap<&'static str, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
+    static RECENTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+fn glyph(e: &'static str) -> Option<Arc<RenderImage>> {
+    CACHE.with(|c| c.borrow_mut().entry(e).or_insert_with(|| captare_image::text::render_emoji(e, RENDER_PX).map(crate::images::into_render)).clone())
+}
+
+fn remember(e: &'static str) {
+    RECENTS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|x| *x != e);
+        r.insert(0, e);
+        r.truncate(MAX_RECENT);
+    });
+}
+
+fn recents() -> Vec<&'static str> {
+    RECENTS.with(|r| r.borrow().clone())
+}
+
+/// Width of the picker's content (without the popover padding).
+pub fn width() -> f32 {
+    COLUMNS as f32 * (CELL + 2.0)
+}
+
+/// One cell: the color glyph, or the text as a fallback when no emoji font renders it.
+fn cell(id: String, e: &'static str, size: f32, active: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover = theme.surface_hover;
+    let content = match glyph(e) {
+        Some(i) => img(gpui::ImageSource::Render(i)).size(px(size)).into_any_element(),
+        None => div().text_size(px(size * 0.8)).child(e).into_any_element(),
+    };
+    let d =
+        div().id(gpui::ElementId::Name(id.into())).size(px(CELL)).flex().items_center().justify_center().rounded_md().cursor_pointer().hover(move |s| s.bg(hover)).child(content);
+    if active { d.bg(theme.surface_hover) } else { d }
+}
+
+/// The picker body: category tabs, the category name and a scrollable grid.
+/// `on_pick` receives the chosen emoji; the popover chrome is up to the caller.
+pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> gpui::AnyElement {
+    let on_pick = Rc::new(on_pick);
+    let recent = recents();
+    let mut tab = TAB.load(Ordering::Relaxed);
+    if tab == RECENT && recent.is_empty() || tab != RECENT && tab >= GROUPS.len() {
+        tab = 0;
+    }
+
+    let mut tabs = div().flex().gap_0p5().pb_1().border_b_1().border_color(theme.border);
+    let tab_button = |idx: usize, icon: &'static str, theme: &Theme| {
+        cell(format!("{id}-tab-{idx}"), icon, 20.0, idx == tab, theme).on_click(move |_, window, _| {
+            TAB.store(idx, Ordering::Relaxed);
+            window.refresh();
+        })
+    };
+    if !recent.is_empty() {
+        tabs = tabs.child(tab_button(RECENT, "🕘", theme));
+    }
+    for (i, (_, icon, _)) in GROUPS.iter().enumerate() {
+        tabs = tabs.child(tab_button(i, icon, theme));
+    }
+
+    let (name, list): (&str, Vec<&'static str>) = if tab == RECENT { (tr("Recently Used"), recent) } else { (tr(GROUPS[tab].0), group_emoji(tab)) };
+    let mut grid = div().flex().flex_wrap().gap_0p5();
+    for (i, e) in list.into_iter().enumerate() {
+        let on_pick = on_pick.clone();
+        grid = grid.child(cell(format!("{id}-{tab}-{i}"), e, GLYPH, false, theme).on_click(move |_, window, cx| {
+            remember(e);
+            on_pick(e, window, cx);
+        }));
+    }
+
+    div()
+        .w(px(width()))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(tabs)
+        .child(div().text_xs().text_color(theme.text_muted).child(name))
+        .child(div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(CELL * 8.0 + 12.0)).overflow_y_scroll().child(grid))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_cover_the_full_list() {
+        let total: usize = GROUPS.iter().map(|g| g.2.emojis().count()).sum();
+        assert!(total > 1800, "{total}");
+        for (name, icon, group) in GROUPS {
+            assert!(group.emojis().any(|e| e.as_str() == *icon), "{name}: tab icon {icon} belongs to its group");
+        }
+    }
+
+    #[test]
+    fn recents_are_most_recent_first_and_capped() {
+        let faces: Vec<&'static str> = emojis::Group::SmileysAndEmotion.emojis().map(|e| e.as_str()).collect();
+        for e in faces.iter().take(MAX_RECENT + 5) {
+            remember(e);
+        }
+        remember(faces[MAX_RECENT + 1]);
+        let r = recents();
+        assert_eq!(r.len(), MAX_RECENT);
+        assert_eq!(r[0], faces[MAX_RECENT + 1]);
+        assert_eq!(r.iter().filter(|e| **e == r[0]).count(), 1);
+    }
+}

@@ -1,0 +1,696 @@
+//! Main window: navigation sidebar + pages (ShareX's main window, task settings,
+//! destination settings, hotkey settings and application settings in one place).
+//!
+//! This module holds the window state and shared helpers; the sidebar, its flyout
+//! menus, the history grid and the individual pages live in submodules.
+
+use gpui::AppContext as _;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use captare_core::config::{CaptureBackend, HotkeyBackend, ImageFormat, ImportMetadata, MagnifierShape, Theme as ThemePref, VideoEncoder, VideoFormat};
+use captare_core::history::{EntryKind, HistoryEntry, HistoryQuery};
+use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, HotkeyAction, Workflow};
+use captare_upload::{DataKind, FieldKind};
+use gpui::{AnyWindowHandle, App, Context, ElementId, ExternalPaths, Global, MouseButton, ScrollHandle, SharedString, Window, div, img, prelude::*, px};
+
+use crate::command::{Command, Page};
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::menu::{self, Anchor, MenuItem, MenuState, Tone};
+use crate::ui::widgets::*;
+
+mod fullscreen;
+mod history;
+mod menus;
+mod pages;
+mod sidebar;
+mod zoom;
+
+pub struct MainWindow {
+    page: Page,
+    history: Vec<HistoryEntry>,
+    /// Ids in `history` that have a thumbnail file (checked once per load, not per frame).
+    thumbs: std::collections::HashMap<i64, std::path::PathBuf>,
+    history_kind: Option<EntryKind>,
+    history_dirty: bool,
+    /// The search the shown entries match (for the empty-state message).
+    history_search: String,
+    /// The first load hasn't finished yet (no empty-state message until it has).
+    history_loading: bool,
+    /// The last history query failed.
+    history_error: Option<String>,
+    /// Scroll state of the virtualized card grid.
+    history_scroll: gpui::UniformListScrollHandle,
+    /// Index into `history` shown in the full-size preview.
+    preview: Option<usize>,
+    /// Zoom and pan of the preview.
+    view: zoom::PreviewView,
+    /// The full-screen preview surface: `Some(None)` while it opens.
+    fullscreen: Option<Option<AnyWindowHandle>>,
+    focus: gpui::FocusHandle,
+    dest_kind: DataKind,
+    configuring: Option<String>,
+    adding_workflow: bool,
+    save_pending: bool,
+    /// The open sidebar flyout or history context menu.
+    menu: MenuState<MenuKey>,
+    /// Scroll state (and child bounds) of the sidebar list; flyouts align with its rows.
+    nav_scroll: ScrollHandle,
+    /// "Delete file" was clicked once in the history context menu.
+    delete_confirm: bool,
+    /// Image Effects page: the preset being renamed, and the last rename error.
+    effects_rename: Option<(String, Option<String>)>,
+    /// A result or error of a background action, shown at the top of its page
+    /// (notifications may be turned off): page, text, is an error.
+    notice: Option<(Page, String, bool)>,
+    /// The custom uploader settings page.
+    custom: pages::custom_uploaders::CustomState,
+    /// Debug builds: open this submenu index once the test menu is shown.
+    #[cfg(debug_assertions)]
+    test_menu: Option<(String, Option<usize>)>,
+}
+
+struct MainHandle(Option<gpui::WindowHandle<MainWindow>>);
+impl Global for MainHandle {}
+
+pub fn show(page: Option<Page>, cx: &mut App) {
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let ok = h
+            .update(cx, |mw, window, cx| {
+                if let Some(p) = page {
+                    mw.page = p;
+                    mw.configuring = None;
+                    mw.custom.invalidate();
+                }
+                // (Debug builds keep a test menu opened via CAPTARE_TEST_MENU.)
+                if !crate::debug_hooks::flag(crate::debug_hooks::MENU) {
+                    mw.menu.close();
+                }
+                mw.history_dirty = true;
+                crate::ui::window::raise(window);
+                cx.notify();
+            })
+            .is_ok();
+        if ok {
+            return;
+        }
+    }
+    // Debug builds: CAPTARE_TEST_WINDOW=760x480 opens the window at that size.
+    let (w, h) = crate::debug_hooks::window_size().unwrap_or((1020.0, 700.0));
+    let bounds = crate::ui::window::centered_bounds(w, h, (100.0, 100.0), cx);
+    let opts = crate::ui::window::app_window_options("Captare", bounds, (760.0, 480.0));
+    match crate::ui::window::open_bare(cx, opts, |window, cx| {
+        crate::ui::window::trace_first_frame("Main window", window);
+        crate::theme::Theme::refresh(window, cx);
+        window.observe_window_appearance(|window, cx| crate::theme::Theme::refresh(window, cx)).detach();
+        cx.new(|cx| {
+            #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+            let mut mw = MainWindow {
+                page: page.unwrap_or(Page::History),
+                history: vec![],
+                thumbs: Default::default(),
+                history_kind: None,
+                history_dirty: true,
+                history_search: String::new(),
+                history_loading: true,
+                history_error: None,
+                history_scroll: gpui::UniformListScrollHandle::new(),
+                dest_kind: DataKind::Image,
+                configuring: None,
+                adding_workflow: false,
+                save_pending: false,
+                menu: MenuState::new(),
+                nav_scroll: ScrollHandle::new(),
+                delete_confirm: false,
+                effects_rename: None,
+                notice: None,
+                custom: Default::default(),
+                #[cfg(debug_assertions)]
+                test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
+                    Some((n, i)) => (n.to_string(), i.parse().ok()),
+                    None => (v, None),
+                }),
+                // Debug builds only: open the history preview for visual checks.
+                preview: crate::debug_hooks::parse(crate::debug_hooks::HISTORY_PREVIEW),
+                fullscreen: None,
+                view: Default::default(),
+                focus: cx.focus_handle(),
+            };
+            mw.focus.focus(window, cx);
+            #[cfg(debug_assertions)]
+            mw.open_test_menu();
+            // Debug hook: open the preview the way a click does (full screen per settings).
+            #[cfg(debug_assertions)]
+            if let Some(i) = mw.preview {
+                cx.defer_in(window, move |mw: &mut MainWindow, window, cx| mw.open_preview(i, window, cx));
+            }
+            mw
+        })
+    }) {
+        Ok(h) => {
+            AppState::get_mut(cx).main_window = Some(AnyWindowHandle::from(h));
+            cx.set_global(MainHandle(Some(h)));
+        }
+        Err(e) => log::error!("cannot open main window: {e:#}"),
+    }
+}
+
+/// The history changed (capture, upload, deletion): reload the Home page and the
+/// History window.
+pub fn refresh_history(cx: &mut App) {
+    refresh_home(cx);
+    crate::ui::history_window::refresh(cx);
+}
+
+/// Show a result or error at the top of `page` in the main window (and as a
+/// notification when those are on).
+pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let _ = h.update(cx, |mw, _, cx| {
+            mw.notice = Some((page, text, error));
+            cx.notify();
+        });
+    }
+}
+
+/// Show an error on the main window's current page, if the window is open.
+pub fn show_notice(text: String, cx: &mut App) {
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let _ = h.update(cx, |mw, _, cx| {
+            mw.notice = Some((mw.page, text, true));
+            cx.notify();
+        });
+    }
+}
+
+/// Mark the Home page's history stale (the History window reloads itself).
+pub fn refresh_home(cx: &mut App) {
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let _ = h.update(cx, |mw, _, cx| {
+            mw.history_dirty = true;
+            cx.notify();
+        });
+    }
+}
+
+const SIDEBAR_W: f32 = 232.0;
+
+/// Most entries the Home page loads (the grid is virtualized, so this only bounds the
+/// query; the history itself is capped by its "max entries" setting).
+const HOME_LIMIT: u32 = 50_000;
+
+/// Sidebar entries that open a flyout menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Flyout {
+    Capture,
+    Upload,
+    AfterCapture,
+    AfterUpload,
+    Destinations,
+    Tools,
+    Workflows,
+}
+
+#[derive(Clone, PartialEq)]
+enum MenuKey {
+    Flyout(Flyout),
+    /// Context menu of a history entry.
+    History(i64),
+    /// Settings → Language.
+    Language,
+    /// Settings → File Manager.
+    FileManager,
+}
+
+#[derive(Clone)]
+enum Nav {
+    Page(Page),
+    Flyout(Flyout),
+    Run(HotkeyAction),
+    /// Open something that has no hotkey action of its own.
+    Call(fn(&mut App)),
+    Sep,
+}
+
+/// The sidebar menu (ShareX's main window menu strip). Entries after the first
+/// separator are drawn lighter.
+fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
+    use HotkeyAction as A;
+    vec![
+        (Nav::Page(Page::History), "home", tr("Home")),
+        (Nav::Flyout(Flyout::Capture), "region", tr("Capture")),
+        (Nav::Flyout(Flyout::Upload), "upload", tr("Upload")),
+        (Nav::Flyout(Flyout::AfterCapture), "tasks", tr("After Capture Tasks")),
+        (Nav::Flyout(Flyout::AfterUpload), "share", tr("After Upload Tasks")),
+        (Nav::Flyout(Flyout::Destinations), "cloud", tr("Destinations")),
+        (Nav::Flyout(Flyout::Tools), "tools", tr("Tools")),
+        (Nav::Flyout(Flyout::Workflows), "workflow", tr("Workflows")),
+        (Nav::Sep, "", ""),
+        (Nav::Page(Page::Effects), "effects", tr("Image Effects…")),
+        (Nav::Page(Page::Settings), "settings", tr("Application Settings…")),
+        (Nav::Page(Page::Workflows), "keyboard", tr("Hotkey Settings…")),
+        (Nav::Page(Page::Destinations), "cloud", tr("Destination Settings…")),
+        (Nav::Page(Page::CustomUploaders), "file", tr("Custom Uploaders…")),
+        (Nav::Sep, "", ""),
+        (Nav::Run(A::OpenScreenshotsFolder), "folder", tr("Screenshots Folder…")),
+        (Nav::Run(A::OpenHistory), "history", tr("History…")),
+        (Nav::Call(crate::ui::history_window::open_stats), "grid", tr("Stats…")),
+        (Nav::Page(Page::About), "info", tr("About…")),
+    ]
+}
+
+fn nav_index(f: Flyout) -> usize {
+    nav_items().iter().position(|(n, _, _)| matches!(n, Nav::Flyout(x) if *x == f)).unwrap_or(0)
+}
+
+fn menu_state(mw: &mut MainWindow) -> &mut MenuState<MenuKey> {
+    &mut mw.menu
+}
+
+fn shortcut_for(a: &HotkeyAction, cx: &App) -> Option<String> {
+    AppState::config(cx).workflows.iter().find(|w| &w.action == a && w.enabled).and_then(|w| w.shortcut.clone())
+}
+
+/// Menu item running a hotkey action, showing its shortcut if one is bound.
+fn run_item(label: &str, a: HotkeyAction, ic: &'static str, cx: &App) -> MenuItem {
+    let sc = shortcut_for(&a, cx);
+    MenuItem::action(label.to_string(), move |_, cx| AppState::get(cx).commands.send(Command::run(a.clone()))).icon(ic).shortcut(sc)
+}
+
+fn send_item(label: &str, ic: &'static str, c: Command) -> MenuItem {
+    MenuItem::action(label.to_string(), move |_, cx| AppState::get(cx).commands.send(c.clone())).icon(ic)
+}
+
+fn category(c: captare_upload::Category) -> (u8, &'static str) {
+    use captare_upload::Category as C;
+    match c {
+        C::Popular => (0, tr("Popular")),
+        C::Cloud => (1, tr("Cloud Accounts")),
+        C::Storage => (2, tr("Storage & Servers")),
+        C::SelfHosted => (3, tr("Self-hosted")),
+        C::Paste => (4, tr("Paste Sites")),
+        C::Shortener => (5, tr("URL Shorteners")),
+        C::Other => (6, tr("Other")),
+    }
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Delete a history entry (and optionally its file) off the UI thread.
+fn delete_entry(id: i64, file: Option<PathBuf>, cx: &mut App) {
+    let hist = AppState::get(cx).history.clone();
+    cx.spawn(async move |cx| {
+        let r = cx
+            .background_spawn(async move {
+                if let Some(p) = &file
+                    && let Err(e) = std::fs::remove_file(p)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(anyhow::anyhow!("{}: {e}", p.display()));
+                }
+                if let Ok(h) = hist.lock() {
+                    h.delete(id)?;
+                }
+                let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                anyhow::Ok(())
+            })
+            .await;
+        cx.update(|cx| {
+            if let Err(e) = r {
+                crate::pipeline::error(tr("Cannot delete file"), &e, cx);
+                page_notice(Page::History, trf!("Cannot delete the file: {error}", error = format!("{e:#}")), true, cx);
+            }
+            refresh_history(cx);
+        });
+    })
+    .detach();
+}
+
+impl MainWindow {
+    fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.configuring = None;
+        self.menu.close();
+        if page == Page::History {
+            self.history_dirty = true;
+        }
+        if page == Page::CustomUploaders {
+            self.custom.invalidate();
+        }
+        cx.notify();
+    }
+
+    fn page_item(&self, label: &str, page: Page, ic: &'static str, cx: &Context<Self>) -> MenuItem {
+        let ent = cx.entity();
+        MenuItem::action(label.to_string(), move |_, cx| ent.update(cx, |mw, cx| mw.go(page, cx))).icon(ic)
+    }
+
+    fn open_flyout(&mut self, f: Flyout, window: &mut Window, cx: &mut Context<Self>) {
+        // The anchor is recomputed from the sidebar row on every render.
+        self.menu.show(MenuKey::Flyout(f), Anchor::Beside { left: SIDEBAR_W + 4.0, top: 0.0 });
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_history_menu(&mut self, id: i64, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_confirm = false;
+        self.menu.show(MenuKey::History(id), Anchor::Point(at));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn flyout_anchor(&self, f: Flyout, window: &Window) -> Anchor {
+        let i = nav_index(f);
+        let top = match self.nav_scroll.bounds_for_item(i) {
+            Some(b) => f32::from(b.origin.y) + f32::from(self.nav_scroll.offset().y),
+            None => {
+                // First frame: no layout yet. Estimate and re-render once laid out.
+                window.request_animation_frame();
+                60.0 + i as f32 * 36.0
+            }
+        };
+        Anchor::Beside { left: SIDEBAR_W + 4.0, top }
+    }
+
+    #[cfg(debug_assertions)]
+    fn open_test_menu(&mut self) {
+        let Some((name, sub)) = self.test_menu.clone() else {
+            return;
+        };
+        let (f, sub) = match name.as_str() {
+            "capture" => (Flyout::Capture, sub),
+            "upload" => (Flyout::Upload, sub),
+            "after-capture" => (Flyout::AfterCapture, sub),
+            "after-upload" => (Flyout::AfterUpload, sub),
+            "destinations" => (Flyout::Destinations, sub),
+            "destinations-image" => (Flyout::Destinations, Some(0)),
+            "tools" => (Flyout::Tools, sub),
+            "workflows" => (Flyout::Workflows, sub),
+            "language" => {
+                self.menu.show(MenuKey::Language, Anchor::Point(gpui::point(px(560.0), px(120.0))));
+                self.test_menu = None;
+                return;
+            }
+            "file-manager" => {
+                self.menu.show(MenuKey::FileManager, Anchor::Point(gpui::point(px(760.0), px(560.0))));
+                self.test_menu = None;
+                return;
+            }
+            // "history-context" opens once the history has loaded.
+            _ => return,
+        };
+        self.menu.show(MenuKey::Flyout(f), Anchor::Beside { left: SIDEBAR_W + 4.0, top: 60.0 });
+        self.menu.path = sub.into_iter().collect();
+        self.test_menu = None;
+    }
+
+    fn flyout_items(&self, f: Flyout, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        match f {
+            Flyout::Capture => self.capture_menu(cx),
+            Flyout::Upload => self.upload_menu(cx),
+            Flyout::AfterCapture => self.after_capture_menu(cx),
+            Flyout::AfterUpload => self.after_upload_menu(cx),
+            Flyout::Destinations => self.destinations_menu(cx),
+            Flyout::Tools => self.tools_menu(cx),
+            Flyout::Workflows => self.workflows_menu(cx),
+        }
+    }
+}
+
+impl MainWindow {
+    fn load_history(&mut self, cx: &mut Context<Self>, search: String) {
+        self.history_dirty = false;
+        let hist = AppState::get(cx).history.clone();
+        let kind = self.history_kind;
+        let q = HistoryQuery { search: Some(search.clone()), kind, limit: HOME_LIMIT, ..Default::default() };
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let entries = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?;
+                    // The saved thumbnail, or the image itself when thumbnails aren't kept.
+                    let thumbs: std::collections::HashMap<i64, std::path::PathBuf> = entries
+                        .iter()
+                        .filter_map(|e| {
+                            let t = crate::pipeline::thumbnail_path(e.id);
+                            if t.exists() {
+                                return Some((e.id, t));
+                            }
+                            e.file_path.clone().filter(|p| e.kind == EntryKind::Image && p.is_file()).map(|p| (e.id, p))
+                        })
+                        .collect();
+                    anyhow::Ok((entries, thumbs))
+                })
+                .await;
+            let _ = this.update(cx, |mw, cx| {
+                mw.history_loading = false;
+                mw.history_search = search;
+                let (entries, thumbs) = match res {
+                    Ok(r) => {
+                        mw.history_error = None;
+                        r
+                    }
+                    Err(e) => {
+                        log::error!("history: {e:#}");
+                        mw.history_error = Some(format!("{e:#}"));
+                        Default::default()
+                    }
+                };
+                // Keep the previewed entry when the list reloads under it.
+                let shown = mw.preview.and_then(|i| mw.history.get(i)).map(|e| e.id);
+                mw.history = entries;
+                mw.thumbs = thumbs;
+                if let Some(id) = shown {
+                    match mw.history.iter().position(|e| e.id == id) {
+                        Some(i) => mw.preview = Some(i),
+                        None if mw.history.is_empty() => mw.close_preview(),
+                        None => mw.preview = mw.preview.map(|i| i.min(mw.history.len() - 1)),
+                    }
+                }
+                #[cfg(debug_assertions)]
+                if let Some(row) = crate::debug_hooks::parse::<usize>(crate::debug_hooks::HOME_SCROLL) {
+                    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !mw.history.is_empty() && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        mw.history_scroll.scroll_to_item(row, gpui::ScrollStrategy::Top);
+                    }
+                }
+                #[cfg(debug_assertions)]
+                if let Some((name, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
+                    let _ = name;
+                    let pick = mw.history.iter().find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.first()).map(|e| e.id);
+                    if let Some(id) = pick {
+                        mw.menu.show(MenuKey::History(id), Anchor::Point(gpui::point(px(240.0), px(60.0))));
+                        mw.menu.path = sub.into_iter().collect();
+                        mw.test_menu = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Persist config changes made from text fields at most every 600 ms.
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        if self.save_pending {
+            return;
+        }
+        self.save_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = this.update(cx, |mw, cx| {
+                mw.save_pending = false;
+                if let Err(e) = AppState::config(cx).save() {
+                    log::error!("saving config: {e}");
+                }
+                if let Err(e) = AppState::get(cx).secrets.save() {
+                    log::error!("saving secrets: {e}");
+                }
+                crate::app::sync_tray_workflows(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A text field bound to a config string. Edits update the in-memory config
+    /// immediately and are saved shortly after.
+    fn bound_text(
+        &mut self,
+        key: &str,
+        current: String,
+        placeholder: &'static str,
+        set: impl FnOnce(&mut Config, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder, window, cx);
+        if let Some(now) = edited {
+            set(&mut AppState::get_mut(cx).config, now);
+            self.schedule_save(cx);
+        }
+        el.into_any_element()
+    }
+
+    fn bound_secret(&mut self, key: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
+        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder, window, cx);
+        if let Some(now) = edited {
+            AppState::get_mut(cx).secrets.set(key, now);
+            self.schedule_save(cx);
+        }
+        el.into_any_element()
+    }
+
+    fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> impl IntoElement {
+        switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| {
+            AppState::update_config(cx, |c| f(c));
+            cx.refresh_windows();
+        })
+    }
+}
+
+impl MainWindow {
+    /// The page's notice banner, if any.
+    fn notice_el(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        self.notice.clone().filter(|(p, _, _)| *p == self.page).map(|(_, text, error)| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .mb_3()
+                .px_3()
+                .py_2()
+                .rounded(px(t.radius))
+                .border_1()
+                .border_color(with_alpha(if error { t.danger } else { t.success }, 0.5))
+                .bg(with_alpha(if error { t.danger } else { t.success }, 0.1))
+                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(icon_button("close", tr("Dismiss"), t).size(px(22.0)).on_click(cx.listener(|mw, _, _, cx| {
+                    mw.notice = None;
+                    cx.notify();
+                })))
+        })
+    }
+}
+
+fn icon_image() -> impl IntoElement {
+    thread_local! {
+        static ICON: std::sync::Arc<gpui::RenderImage> = crate::images::into_render(crate::icon::draw(64, false));
+    }
+    let i = ICON.with(|i| i.clone());
+    img(gpui::ImageSource::Render(i)).size(px(28.0))
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx).clone();
+        #[cfg(debug_assertions)]
+        self.open_test_menu();
+        let page = match self.page {
+            Page::Capture => self.page_capture(&t, cx),
+            Page::Upload => self.page_upload(&t, cx),
+            Page::Tools => self.page_tools(&t, cx),
+            Page::History => self.page_history(&t, window, cx),
+            Page::Workflows => self.page_workflows(&t, window, cx),
+            Page::Tasks => self.page_tasks(&t, window, cx),
+            Page::AfterUpload => self.page_after_upload(&t, cx),
+            Page::Destinations => self.page_destinations(&t, window, cx),
+            Page::CustomUploaders => self.page_custom_uploaders(&t, window, cx),
+            Page::Effects => self.page_effects(&t, window, cx),
+            Page::Settings => self.page_settings(&t, window, cx),
+            Page::About => self.page_about(&t, cx),
+        };
+        // Every page other than the history grid is reached from a menu: offer a way back.
+        // The history grid uses the whole width; settings pages stay at a readable width.
+        let full_width = self.page == Page::History;
+        let notice = self.notice_el(&t, cx);
+        let page =
+            if self.page == Page::History {
+                page
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().flex().pb_3().ml(px(-10.0)).child(
+                            icon_text_button("back-history", "chevron-left", tr("Home"), ButtonKind::Ghost, &t).on_click(cx.listener(|mw, _, _, cx| mw.go(Page::History, cx))),
+                        ),
+                    )
+                    .children(notice)
+                    .child(page)
+            };
+        let shown = if self.page == Page::History { self.preview.and_then(|i| self.history.get(i).cloned().map(|e| (i, e))) } else { None };
+        let sf = window.scale_factor();
+        let lightbox = shown.filter(|_| !self.preview_is_fullscreen()).map(|(i, e)| self.lightbox(i, e, sf, &t, cx));
+        let menu_items = match self.menu.open.clone() {
+            Some(MenuKey::Flyout(f)) => {
+                self.menu.anchor = self.flyout_anchor(f, window);
+                Some((self.flyout_items(f, cx), SIDEBAR_W))
+            }
+            Some(MenuKey::History(id)) => match self.history_menu(id, cx) {
+                Some(items) => Some((items, 0.0)),
+                None => {
+                    self.menu.close();
+                    None
+                }
+            },
+            Some(MenuKey::Language) => Some((self.language_menu(cx), 0.0)),
+            Some(MenuKey::FileManager) => Some((self.file_manager_menu(cx), 0.0)),
+            None => None,
+        };
+        let ent = cx.entity();
+        let menus = menu_items.map(|(items, left)| menu::render(&items, &self.menu, left, window, &ent, menu_state, &t)).unwrap_or_default();
+        // Client-side decorations: a bar over the page holds the window buttons (the
+        // sidebar's logo row is the rest of the title bar).
+        let csd_bar = crate::ui::csd::client(window).map(|_| {
+            let controls = crate::ui::csd::controls(crate::ui::csd::Side::Right, window, cx);
+            div().flex().flex_none().h(px(crate::ui::csd::BAR_H)).child(crate::ui::csd::drag_area("main-drag", window).flex_1().h_full()).children(controls)
+        });
+        // The Home grid scrolls itself (virtualized); other pages scroll as a whole.
+        let page = if full_width {
+            div().id("page").flex_1().min_w_0().child(page)
+        } else {
+            div().id("page").flex_1().min_w_0().overflow_y_scroll().child(div().w_full().p_6().max_w(px(1100.0)).child(page))
+        };
+        let page = match csd_bar {
+            Some(bar) => div().flex_1().min_w_0().h_full().flex().flex_col().child(bar).child(page.min_h_0()).into_any_element(),
+            None => page.h_full().into_any_element(),
+        };
+        let sidebar = self.sidebar(&t, window, cx);
+        let root = div()
+            .id("main-root")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|mw, ev: &gpui::KeyDownEvent, _, cx| {
+                if mw.menu.is_open() {
+                    if ev.keystroke.key == "escape" {
+                        mw.menu.close();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    return;
+                }
+                if mw.preview.is_none() {
+                    return;
+                }
+                if mw.preview_key(ev.keystroke.key.as_str()) {
+                    cx.notify();
+                }
+            }))
+            .relative()
+            .size_full()
+            .flex()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .text_size(px(t.font_size))
+            .child(sidebar)
+            .child(page)
+            // Drawn last so they sit above the sidebar and page.
+            .children(lightbox.map(|l| div().absolute().top_0().left_0().size_full().child(l)))
+            .children(menus);
+        crate::ui::csd::bare(root, window, cx)
+    }
+}

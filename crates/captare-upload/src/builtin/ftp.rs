@@ -1,0 +1,547 @@
+//! ShareX's "FTP" account: FTP, FTPS (explicit/implicit TLS) and SFTP, with a
+//! name-template sub-folder and an HTTP home path for the public URL.
+//!
+//! Security: TLS certificates are verified against the Mozilla roots unless the user
+//! explicitly opts out; SFTP pins the server host key on first use (TOFU) and refuses
+//! to connect if it ever changes.
+
+use std::io::Read;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use captare_core::config::Secrets;
+use captare_core::naming::{self, NameContext};
+
+use crate::http::pct;
+use crate::FieldKind::*;
+use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Ftp,
+    FtpsExplicit,
+    FtpsImplicit,
+    Sftp,
+}
+
+impl Protocol {
+    pub(crate) fn parse(s: &str) -> Result<Protocol> {
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "ftp" => Protocol::Ftp,
+            "ftps" | "ftps (explicit)" | "ftpes" => Protocol::FtpsExplicit,
+            "ftps (implicit)" | "ftps-implicit" => Protocol::FtpsImplicit,
+            // Unset = SFTP, matching the default the settings form shows; falling back
+            // to cleartext FTP would silently send the password unencrypted.
+            "" | "sftp" => Protocol::Sftp,
+            other => bail!("unknown FTP protocol {other:?}"),
+        })
+    }
+    fn default_port(self) -> u16 {
+        match self {
+            Protocol::Ftp | Protocol::FtpsExplicit => 21,
+            Protocol::FtpsImplicit => 990,
+            Protocol::Sftp => 22,
+        }
+    }
+}
+
+/// Remote directory segments from the sub-folder template (`%host` = host).
+pub(crate) fn remote_segments(template: &str, host: &str) -> Vec<String> {
+    naming::expand(&template.replace("%host", host), &NameContext::default())
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .map(captare_core::fsutil::sanitize_file_name)
+        .collect()
+}
+
+/// Public URL per ShareX: HttpHomePath (+ sub-folder when enabled) + file name;
+/// without a home path, `<browser protocol>://host/<sub-folder>/<file>`.
+pub(crate) fn public_url(home: &str, host: &str, browser_protocol: &str, segs: &[String], file: &str, auto_add_subfolder: bool, no_ext: bool) -> String {
+    let file = if no_ext { std::path::Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { file.to_string() };
+    let enc_file = pct(&file);
+    let sub: Vec<String> = segs.iter().map(|s| pct(s)).collect();
+    let home = naming::expand(&home.replace("%host", host), &NameContext::default());
+    let home = home.trim().trim_end_matches('/');
+    let mut parts: Vec<String> = Vec::new();
+    if home.is_empty() {
+        parts.push(format!("{browser_protocol}://{host}"));
+        parts.extend(sub);
+    } else {
+        let h = if home.contains("://") { home.to_string() } else { format!("{browser_protocol}://{home}") };
+        parts.push(h);
+        if auto_add_subfolder {
+            parts.extend(sub);
+        }
+    }
+    parts.push(enc_file);
+    parts.join("/")
+}
+
+pub struct Ftp;
+
+impl Uploader for Ftp {
+    fn id(&self) -> String {
+        "ftp".into()
+    }
+    fn name(&self) -> String {
+        "FTP / FTPS / SFTP".into()
+    }
+    fn kinds(&self) -> Vec<DataKind> {
+        vec![DataKind::Image, DataKind::File, DataKind::Text]
+    }
+    fn category(&self) -> Category {
+        Category::SelfHosted
+    }
+    fn fields(&self) -> Vec<SettingField> {
+        vec![
+            SettingField::new("protocol", "Protocol", Choice(vec!["FTP".into(), "FTPS (explicit)".into(), "FTPS (implicit)".into(), "SFTP".into()])).default("SFTP"),
+            SettingField::new("host", "Host", Text).help("e.g. ftp.example.com"),
+            SettingField::new("port", "Port", Number).help("Empty = 21 (FTP/FTPS explicit), 990 (implicit), 22 (SFTP)"),
+            SettingField::new("username", "Username", Text),
+            SettingField::new("password", "Password", Secret),
+            SettingField::new("key_path", "SFTP private key (optional)", FilePath).help("OpenSSH private key file; used instead of the password."),
+            SettingField::new("key_passphrase", "Key passphrase", Secret),
+            SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo").help("Remote folder; name tokens like %y, %mo, %d and %host work."),
+            SettingField::new("http_home", "HTTP home path", Text).help("URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host."),
+            SettingField::new("http_home_add_subfolder", "Add sub-folder to HTTP home path", Bool).default("true"),
+            SettingField::new("http_no_extension", "Remove file extension from URL", Bool).default("false"),
+            SettingField::new("browser_protocol", "Browser protocol", Choice(vec!["https".into(), "http".into(), "ftp".into(), "ftps".into()])).default("https"),
+            SettingField::new("active_mode", "Active mode (FTP)", Bool).default("false").help("Off = passive mode, which works behind NAT."),
+            SettingField::new("accept_invalid_certs", "Accept invalid TLS certificates (FTPS)", Bool)
+                .default("false")
+                .help("DANGEROUS: disables certificate verification and allows man-in-the-middle attacks. Only for self-signed test servers."),
+            // Stored as a secret so the field shows (and can clear) the fingerprint that is
+            // pinned automatically on first connect (`ftp.host_key`).
+            SettingField::new("host_key", "SFTP host key fingerprint", Secret).help("Pinned automatically on first connect (SHA256:…). Clear it if the server's key legitimately changed."),
+        ]
+    }
+    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
+        has_fields("ftp", o, s, &[], &["host", "username"])
+    }
+    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        let proto = Protocol::parse(&ctx.opt("protocol"))?;
+        let host = ctx.opt("host").trim().to_string();
+        if host.is_empty() || host.contains(['/', ' ', '@']) {
+            bail!("invalid FTP host {host:?}");
+        }
+        let port: u16 = match ctx.opt("port").trim() {
+            "" => proto.default_port(),
+            p => p.parse().map_err(|_| anyhow!("invalid port {p:?}"))?,
+        };
+        let user = ctx.opt("username");
+        let segs = remote_segments(&ctx.opt_explicit("subfolder", "%y-%mo"), &host);
+        let file = captare_core::fsutil::sanitize_file_name(data.name());
+        let mut updated = Vec::new();
+        match proto {
+            Protocol::Sftp => {
+                if let Some(fp) = sftp_upload(ctx, &host, port, &user, &segs, &file, data)? {
+                    // TOFU: remember the host key for next time. Stored as a secret so the
+                    // app persists it alongside tokens; the option stays the source of truth
+                    // when the user pins it manually.
+                    updated.push(("ftp.host_key".into(), fp));
+                }
+            }
+            _ => ftp_upload(ctx, proto, &host, port, &user, &segs, &file, data)?,
+        }
+        let url = public_url(
+            &ctx.opt("http_home"),
+            &host,
+            &ctx.opt_or("browser_protocol", "https"),
+            &segs,
+            &file,
+            ctx.opt_bool("http_home_add_subfolder", true),
+            ctx.opt_bool("http_no_extension", false),
+        );
+        let mut r = UploadResult::with_url("FTP", url, "");
+        r.updated_secrets = updated;
+        Ok(r)
+    }
+}
+
+fn data_reader(data: &UploadData) -> Result<Box<dyn Read + Send>> {
+    Ok(match data {
+        UploadData::File { path, .. } => Box::new(std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?),
+        UploadData::Bytes { data, .. } => Box::new(std::io::Cursor::new(data.as_ref().clone())),
+        UploadData::Text { text, .. } => Box::new(std::io::Cursor::new(text.clone().into_bytes())),
+        UploadData::Url(_) => bail!("cannot upload a URL over FTP"),
+    })
+}
+
+/// Reads while reporting progress and honouring cancellation.
+struct Progress<'a, R> {
+    inner: R,
+    sent: u64,
+    total: u64,
+    ctx: &'a UploadContext<'a>,
+}
+
+impl<R: Read> Read for Progress<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::Error::other("upload cancelled"));
+        }
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        (self.ctx.progress)(self.sent, self.total);
+        Ok(n)
+    }
+}
+
+fn tls_config(accept_invalid: bool) -> Arc<rustls::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().expect("ring supports TLS 1.2/1.3");
+    let cfg = if accept_invalid {
+        builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider))).with_no_client_auth()
+    } else {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        builder.with_root_certificates(roots).with_no_client_auth()
+    };
+    Arc::new(cfg)
+}
+
+/// Connection parameters shared by uploads and the remote browser.
+pub(crate) struct Target {
+    pub proto: Protocol,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+}
+
+impl Target {
+    pub(crate) fn from_ctx(ctx: &UploadContext) -> Result<Target> {
+        let proto = Protocol::parse(&ctx.opt("protocol"))?;
+        let host = ctx.opt("host").trim().to_string();
+        if host.is_empty() || host.contains(['/', ' ', '@']) {
+            bail!("invalid FTP host {host:?}");
+        }
+        let port: u16 = match ctx.opt("port").trim() {
+            "" => proto.default_port(),
+            p => p.parse().map_err(|_| anyhow!("invalid port {p:?}"))?,
+        };
+        Ok(Target { proto, host, port, user: ctx.opt("username") })
+    }
+}
+
+/// Connect, secure (FTPS), set the transfer mode, log in and switch to binary.
+pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
+    use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.next().ok_or_else(|| anyhow!("cannot resolve {host}"))?;
+    let tls = RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false)));
+    let mut ftp = match proto {
+        Protocol::FtpsImplicit => {
+            let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))?;
+            RustlsFtpStream::connect_secure_implicit_with_stream(s, tls, host).map_err(|e| anyhow!("FTPS connect failed: {e}"))?
+        }
+        _ => {
+            let ftp = RustlsFtpStream::connect_timeout(addr, Duration::from_secs(20)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+            if proto == Protocol::FtpsExplicit {
+                ftp.into_secure(tls, host).map_err(|e| anyhow!("FTPS (AUTH TLS) failed: {e}"))?
+            } else {
+                ftp
+            }
+        }
+    };
+    if ctx.opt_bool("active_mode", false) {
+        ftp = ftp.active_mode(Duration::from_secs(30));
+    } else {
+        ftp.set_mode(Mode::ExtendedPassive);
+        ftp.set_passive_nat_workaround(true);
+    }
+    let pass = ctx.secret("ftp", "password").unwrap_or("");
+    ftp.login(user, pass).map_err(|e| anyhow!("FTP login failed: {e}"))?;
+    ftp.transfer_type(suppaftp::types::FileType::Binary).map_err(|e| anyhow!("{e}"))?;
+    Ok(ftp)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str, segs: &[String], file: &str, data: &UploadData) -> Result<()> {
+    let mut ftp = ftp_connect(ctx, proto, host, port, user)?;
+    for s in segs {
+        // Ignore "already exists"; the cwd that follows is authoritative.
+        let _ = ftp.mkdir(s);
+        ftp.cwd(s).map_err(|e| anyhow!("cannot enter remote folder {s:?}: {e}"))?;
+    }
+    let mut r = Progress { inner: data_reader(data)?, sent: 0, total: data.len().unwrap_or(0), ctx };
+    ftp.put_file(file, &mut r).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    let _ = ftp.quit();
+    Ok(())
+}
+
+/// Accepts any certificate (opt-in for self-signed FTPS servers only).
+#[derive(Debug)]
+struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for NoVerify {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+// ------------------------------------------------------------------------------ SFTP
+
+pub(crate) struct HostKeyCheck {
+    expected: Option<String>,
+    seen: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl russh::client::Handler for HostKeyCheck {
+    type Error = anyhow::Error;
+
+    async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let fp = key.public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string();
+        *self.seen.lock().map_err(|_| anyhow!("lock"))? = Some(fp.clone());
+        match &self.expected {
+            Some(e) if e.trim() != fp => {
+                bail!("SFTP host key changed! Expected {e}, server sent {fp}. If this is expected, clear the pinned fingerprint in the FTP settings.")
+            }
+            _ => Ok(true),
+        }
+    }
+}
+
+/// An authenticated SFTP session (call from inside a tokio runtime).
+pub(crate) struct SftpConn {
+    pub session: russh::client::Handle<HostKeyCheck>,
+    pub sftp: russh_sftp::client::SftpSession,
+}
+
+impl SftpConn {
+    pub(crate) async fn close(self) {
+        let _ = self.sftp.close().await;
+        let _ = self.session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+    }
+}
+
+/// Pinned host key (option wins over the TOFU secret).
+pub(crate) fn pinned_host_key(ctx: &UploadContext) -> Option<String> {
+    Some(ctx.opt("host_key")).filter(|s| !s.trim().is_empty()).or_else(|| ctx.secret("ftp", "host_key").map(str::to_string))
+}
+
+/// Connect, verify/pin the host key, authenticate and open the SFTP subsystem.
+/// `seen` receives the server's fingerprint.
+pub(crate) async fn sftp_connect(
+    ctx: &UploadContext<'_>,
+    host: &str,
+    port: u16,
+    user: &str,
+    seen: Arc<std::sync::Mutex<Option<String>>>,
+) -> Result<SftpConn> {
+    let handler = HostKeyCheck { expected: pinned_host_key(ctx), seen };
+    let password = ctx.secret("ftp", "password").map(str::to_string);
+    let key_path = ctx.opt("key_path");
+    let passphrase = ctx.secret("ftp", "key_passphrase").map(str::to_string);
+    let config = Arc::new(russh::client::Config { inactivity_timeout: Some(Duration::from_secs(60)), ..Default::default() });
+    let mut session = tokio::time::timeout(Duration::from_secs(20), russh::client::connect(config, (host, port), handler))
+        .await
+        .map_err(|_| anyhow!("SFTP connect timed out"))??;
+    let ok = if !key_path.trim().is_empty() {
+        let path = captare_core::fsutil::expand_home(key_path.trim());
+        let key = russh::keys::load_secret_key(&path, passphrase.as_deref()).map_err(|e| anyhow!("cannot load SSH key {}: {e}", path.display()))?;
+        let hash = session.best_supported_rsa_hash().await?.flatten();
+        session.authenticate_publickey(user, russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?.success()
+    } else {
+        session.authenticate_password(user, password.unwrap_or_default()).await?.success()
+    };
+    if !ok {
+        bail!("SFTP authentication failed for user {user:?}");
+    }
+    let channel = session.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await?;
+    Ok(SftpConn { session, sftp })
+}
+
+/// Upload over SFTP. Returns the server fingerprint when it was not pinned yet.
+fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[String], file: &str, data: &UploadData) -> Result<Option<String>> {
+    let pinned = pinned_host_key(ctx);
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let total = data.len().unwrap_or(0);
+    let mut reader = data_reader(data)?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let seen2 = seen.clone();
+    rt.block_on(async move {
+        use tokio::io::AsyncWriteExt;
+        let conn = sftp_connect(ctx, host, port, user, seen2).await?;
+        let sftp = &conn.sftp;
+        let mut dir = String::from(".");
+        for s in segs {
+            dir = format!("{dir}/{s}");
+            if !sftp.try_exists(&dir).await.unwrap_or(false) {
+                sftp.create_dir(&dir).await.map_err(|e| anyhow!("cannot create remote folder {dir}: {e}"))?;
+            }
+        }
+        let target = format!("{dir}/{file}");
+        let mut f = sftp.create(&target).await.map_err(|e| anyhow!("cannot create {target}: {e}"))?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut sent = 0u64;
+        loop {
+            ctx.check_cancel()?;
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            f.write_all(&buf[..n]).await?;
+            sent += n as u64;
+            (ctx.progress)(sent, total);
+        }
+        f.shutdown().await?;
+        conn.close().await;
+        Ok::<(), anyhow::Error>(())
+    })?;
+    let fp = seen.lock().map_err(|_| anyhow!("lock"))?.clone();
+    Ok(if pinned.is_none() { fp } else { None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_building() {
+        let segs = vec!["2026-11".to_string()];
+        assert_eq!(public_url("", "example.com", "https", &segs, "a b.png", true, false), "https://example.com/2026-11/a%20b.png");
+        assert_eq!(public_url("https://cdn.%host/i", "example.com", "https", &segs, "x.png", true, true), "https://cdn.example.com/i/2026-11/x");
+        assert_eq!(public_url("img.example.com", "h", "https", &segs, "x.png", false, false), "https://img.example.com/x.png");
+    }
+
+    #[test]
+    fn protocols_and_segments() {
+        assert_eq!(Protocol::parse("").unwrap(), Protocol::Sftp, "unset must not fall back to cleartext FTP");
+        assert_eq!(Protocol::parse("FTPS (implicit)").unwrap().default_port(), 990);
+        assert_eq!(Protocol::parse("SFTP").unwrap(), Protocol::Sftp);
+        assert!(Protocol::parse("gopher").is_err());
+        assert_eq!(remote_segments("a/../%host/./b", "srv"), vec!["a", "srv", "b"]);
+    }
+
+    /// Cancelling must abort the FTP copy loop (`std::io::copy` retries `Interrupted`,
+    /// which used to spin forever).
+    #[test]
+    fn cancel_stops_the_copy_loop() {
+        let env = crate::mock::Env::new();
+        env.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let ctx = env.ctx();
+        let mut r = Progress { inner: std::io::Cursor::new(vec![0u8; 1024]), sent: 0, total: 1024, ctx: &ctx };
+        let e = std::io::copy(&mut r, &mut std::io::sink()).unwrap_err();
+        assert!(e.to_string().contains("cancelled"));
+    }
+
+    /// Real SFTP against a throwaway local `sshd` (see the report); run with
+    /// `CAPTARE_SFTP_TEST=<port>:<private key>:<passphrase>:<start dir> cargo test -- --ignored sftp`.
+    #[test]
+    #[ignore]
+    fn sftp_against_local_sshd() {
+        let spec = std::env::var("CAPTARE_SFTP_TEST").expect("CAPTARE_SFTP_TEST");
+        let v: Vec<&str> = spec.splitn(4, ':').collect();
+        let mut env = crate::mock::Env::new();
+        for (k, val) in [("protocol", "SFTP"), ("host", "127.0.0.1"), ("subfolder", "a/%host"), ("http_home", "https://i.example"), ("key_path", v[1])] {
+            env.options.insert(k.into(), val.into());
+        }
+        env.options.insert("port".into(), toml::Value::Integer(v[0].parse().unwrap()));
+        env.options.insert("username".into(), std::env::var("USER").unwrap().into());
+        env.secrets.set("ftp.key_passphrase", v[2]);
+        let data = UploadData::Bytes { data: Arc::new(b"SFTP DATA".to_vec()), name: "s.png".into(), mime: "image/png".into() };
+        let r = Ftp.upload(&env.ctx(), &data).unwrap();
+        assert_eq!(r.url.as_deref(), Some("https://i.example/a/127.0.0.1/s.png"));
+        let pinned = r.updated_secrets.iter().find(|(k, _)| k == "ftp.host_key").map(|(_, v)| v.clone()).expect("host key pinned on first use");
+        assert!(pinned.starts_with("SHA256:"));
+        assert_eq!(std::fs::read(std::path::Path::new(v[3]).join("a/127.0.0.1/s.png")).unwrap(), b"SFTP DATA");
+        // Pinned key accepted; a different pinned key is refused.
+        env.secrets.set("ftp.host_key", pinned);
+        assert!(Ftp.upload(&env.ctx(), &data).unwrap().updated_secrets.is_empty());
+        env.secrets.set("ftp.host_key", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        let e = format!("{:#}", Ftp.upload(&env.ctx(), &data).unwrap_err());
+        assert!(e.contains("host key changed"), "{e}");
+    }
+
+    /// Minimal in-process FTP server: verifies the command sequence and stored bytes.
+    #[test]
+    fn plain_ftp_upload_against_mock() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let ctrl = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ctrl.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel::<(Vec<String>, Vec<u8>)>();
+        std::thread::spawn(move || {
+            let (s, _) = ctrl.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let mut r = BufReader::new(s);
+            let mut log = Vec::new();
+            let mut stored = Vec::new();
+            let data = TcpListener::bind("127.0.0.1:0").unwrap();
+            let dport = data.local_addr().unwrap().port();
+            w.write_all(b"220 mock\r\n").unwrap();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let cmd = line.trim_end().to_string();
+                log.push(cmd.clone());
+                let verb = cmd.split(' ').next().unwrap_or("").to_ascii_uppercase();
+                let reply = match verb.as_str() {
+                    "USER" => "331 pw\r\n".to_string(),
+                    "PASS" => "230 ok\r\n".to_string(),
+                    "TYPE" => "200 ok\r\n".to_string(),
+                    "MKD" => "257 made\r\n".to_string(),
+                    "CWD" => "250 ok\r\n".to_string(),
+                    "EPSV" => format!("229 Entering Extended Passive Mode (|||{dport}|)\r\n"),
+                    "STOR" => {
+                        w.write_all(b"150 go\r\n").unwrap();
+                        let (mut d, _) = data.accept().unwrap();
+                        std::io::Read::read_to_end(&mut d, &mut stored).unwrap();
+                        "226 done\r\n".to_string()
+                    }
+                    "QUIT" => {
+                        w.write_all(b"221 bye\r\n").unwrap();
+                        break;
+                    }
+                    _ => "502 no\r\n".to_string(),
+                };
+                w.write_all(reply.as_bytes()).unwrap();
+            }
+            tx.send((log, stored)).unwrap();
+        });
+        let mut env = crate::mock::Env::new();
+        for (k, v) in [("protocol", "FTP"), ("host", "127.0.0.1"), ("username", "bob"), ("subfolder", "shots"), ("http_home", "https://i.example")] {
+            env.options.insert(k.into(), v.into());
+        }
+        env.options.insert("port".into(), (port as i64).into());
+        env.secrets.set("ftp.password", "pw");
+        let data = UploadData::Bytes { data: Arc::new(b"HELLO FTP".to_vec()), name: "a.png".into(), mime: "image/png".into() };
+        let r = Ftp.upload(&env.ctx(), &data).unwrap();
+        assert_eq!(r.url.as_deref(), Some("https://i.example/shots/a.png"));
+        let (log, stored) = rx.recv().unwrap();
+        assert_eq!(stored, b"HELLO FTP");
+        assert!(log.iter().any(|l| l == "USER bob"));
+        assert!(log.iter().any(|l| l == "MKD shots") && log.iter().any(|l| l == "CWD shots"));
+        assert!(log.iter().any(|l| l == "STOR a.png"));
+    }
+}
