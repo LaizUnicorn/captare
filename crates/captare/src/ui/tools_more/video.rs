@@ -486,8 +486,10 @@ mod tests {
         assert_eq!(preview_size(1080, 1920), (450, 800));
         assert_eq!(preview_size(333, 101), (332, 100));
         assert_eq!(preview_size(0, 0), (640, 360));
-        let args = decode_args(Path::new("/tmp/-x.mp4"), 1.5, (320, 180), 25.0).unwrap();
-        assert!(args.contains(&"file:/tmp/-x.mp4".to_string()));
+        let input = Path::new("/tmp/-x.mp4");
+        let args = decode_args(input, 1.5, (320, 180), 25.0).unwrap();
+        // The absolute path (`C:\tmp\-x.mp4` on Windows) behind `file:`.
+        assert!(args.contains(&format!("file:{}", std::path::absolute(input).unwrap().display())), "{args:?}");
         assert!(args.contains(&"1.500".to_string()));
     }
 

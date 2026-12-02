@@ -527,7 +527,8 @@ mod tests {
         let items = collect().unwrap_or_else(|e| panic!("{e}"));
         let text = render(&items);
         let path = template_path();
-        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        // A checkout with CRLF line endings (Git on Windows) has the same content.
+        let current = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
         if current != text {
             if std::env::var_os(UPDATE_ENV).is_some() {
                 std::fs::write(&path, &text).expect("write template");
