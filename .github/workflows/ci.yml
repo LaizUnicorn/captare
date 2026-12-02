@@ -183,18 +183,22 @@ jobs:
             image: ubuntu:22.04
             artifact: package-deb
             install: apt-get update && apt-get install -y ./*.deb
+            files: dpkg-deb -c ./*.deb
           - name: Debian 12 .deb
             image: debian:12
             artifact: package-deb
             install: apt-get update && apt-get install -y ./*.deb
+            files: dpkg-deb -c ./*.deb
           - name: Fedora .rpm
             image: fedora:latest
             artifact: package-rpm
             install: dnf install -y ./*.rpm
+            files: rpm -qlp ./*.rpm
           - name: Arch package
             image: archlinux:latest
             artifact: package-arch
             install: pacman -Syu --noconfirm && pacman -U --noconfirm ./*.pkg.tar.zst
+            files: tar -tf ./*.pkg.tar.zst
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -205,9 +209,14 @@ jobs:
           captare --version
           captare --help > /dev/null
           captare man | head -n 3
-          test -f /usr/share/applications/io.github.captare.Captare.desktop
-          test -f /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
-          test "$(ls /usr/share/man/man1 | grep -c '^captare')" -ge 50
+          for f in /usr/share/applications/io.github.captare.Captare.desktop \
+                   /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg; do
+            if [ ! -f "$f" ]; then echo "missing: $f"; exit 1; fi
+          done
+          # Container images skip installing man pages, so count them in the package.
+          n=$(${{ matrix.files }} | grep -c 'share/man/man1/captare' || true)
+          echo "man pages in the package: $n"
+          if [ "$n" -lt 50 ]; then echo 'man pages missing from the package'; exit 1; fi
           if grep -a -q -e '/home/runner/' -e '/github/home/' /usr/bin/captare; then echo 'build path in the binary'; exit 1; fi
 
   verify-appimage:
