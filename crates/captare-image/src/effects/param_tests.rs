@@ -65,6 +65,9 @@ fn partners(e: &ImageEffect, key: &str, dir: &std::path::Path) -> Vec<(&'static 
         (DrawImage { .. }, "size_mode") => vec![("path", png), ("width", json!(50))],
         (DrawImage { .. }, "auto_hide") => vec![("path", png), ("size_mode", json!("absolute_size")), ("width", json!(300))],
         (DrawBackgroundImage { .. } | WatermarkImage { .. } | DrawImage { .. }, k) if k != "path" => vec![("path", png)],
+        // Text far larger than the test image, so hiding text that doesn't fit always shows,
+        // whatever the system's fonts measure.
+        (DrawText { .. } | DrawTextEx { .. }, "auto_hide") => vec![("font_size", json!(120.0)), ("placement", json!("center"))],
         (DrawTextEx { .. }, "outline_size" | "outline_color") => vec![("outline", json!(true))],
         (DrawTextEx { .. }, "shadow_offset_x" | "shadow_offset_y" | "shadow_color") => vec![("shadow", json!(true))],
         (DrawParticles { .. }, "angle_min" | "angle_max") => vec![("folder", folder), ("random_angle", json!(true))],
