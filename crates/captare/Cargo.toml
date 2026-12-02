@@ -83,7 +83,7 @@ assets = [
   ["target/release/shell/captare.bash", "usr/share/bash-completion/completions/captare", "644"],
   ["target/release/shell/_captare", "usr/share/zsh/vendor-completions/_captare", "644"],
   ["target/release/shell/captare.fish", "usr/share/fish/vendor_completions.d/captare.fish", "644"],
-  ["target/release/shell/captare.1", "usr/share/man/man1/captare.1", "644"],
+  ["target/release/shell/man/*.1", "usr/share/man/man1/", "644"],
 ]
 
 # macOS bundle metadata (see packaging/macos/bundle.sh)

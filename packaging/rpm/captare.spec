@@ -1,3 +1,7 @@
+# Fedora's default compiler flags add build-path notes (annobin) to the binary; the
+# release script sets its own.
+%undefine _auto_set_build_flags
+
 Name:           captare
 Version:        0.1.0
 Release:        1%{?dist}
