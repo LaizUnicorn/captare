@@ -142,7 +142,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --locked
+      # Report every failing test, not just the first crate's (runs here take an hour).
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p captare
       - name: Installer
         run: |
@@ -159,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: brew install librsvg
       - run: packaging/macos/bundle.sh
       - uses: actions/upload-artifact@v4

@@ -22,8 +22,11 @@ pub fn file_uri(path: &Path) -> String {
     #[cfg(not(unix))]
     let bytes: Vec<u8> = path.to_string_lossy().replace('\\', "/").into_bytes();
     let mut out = String::from("file://");
+    // `C:/x` becomes `file:///C:/x`; a path that already starts with `/` keeps one slash.
     #[cfg(not(unix))]
-    out.push('/');
+    if !bytes.starts_with(b"/") {
+        out.push('/');
+    }
     for b in bytes {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
