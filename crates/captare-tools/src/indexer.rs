@@ -290,10 +290,22 @@ summary:hover,.file:hover{{background:var(--hover)}}
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    const HTML_NAME: &str = "<script>alert(1)&'\".txt";
+    #[cfg(not(unix))]
+    const HTML_NAME: &str = "alert(1)&'.txt";
+    #[cfg(unix)]
+    const HTML_ESCAPED: &str = "&lt;script&gt;alert(1)&amp;&#39;&quot;.txt";
+    #[cfg(not(unix))]
+    const HTML_ESCAPED: &str = "alert(1)&amp;&#39;.txt";
+
     fn fixture() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("sub/deeper")).unwrap();
-        std::fs::write(d.path().join("<script>alert(1)&'\".txt"), b"xss").unwrap();
+        // File names that are HTML: they must come out escaped. Windows doesn't allow
+        // `<`, `>` or `"` in file names, so there the same check uses `&` and `'`.
+        std::fs::write(d.path().join(HTML_NAME), b"xss").unwrap();
+        #[cfg(unix)]
         std::fs::write(d.path().join("<img src=x onerror=alert(1)>"), b"xss").unwrap();
         std::fs::write(d.path().join("sub/a.txt"), b"hello").unwrap();
         std::fs::write(d.path().join("sub/deeper/b.bin"), vec![0u8; 2048]).unwrap();
@@ -308,7 +320,8 @@ mod tests {
         let d = fixture();
         let out = index(d.path(), &IndexOptions::default()).unwrap();
         assert!(!out.contains("<script>") && !out.contains("<img"));
-        assert!(out.contains("&lt;script&gt;alert(1)&amp;&#39;&quot;.txt"));
+        assert!(out.contains(HTML_ESCAPED), "{out}");
+        #[cfg(unix)]
         assert!(out.contains("&lt;img src=x onerror=alert(1)&gt;"));
         assert!(!out.contains(".hidden"));
         assert!(out.contains("a.txt"));
@@ -321,7 +334,7 @@ mod tests {
         let j: serde_json::Value = serde_json::from_str(&index(d.path(), &o(IndexFormat::Json)).unwrap()).unwrap();
         assert!(j["children"].as_array().unwrap().iter().any(|c| c["name"] == "sub"));
         let x = index(d.path(), &o(IndexFormat::Xml)).unwrap();
-        assert!(x.contains("name=\"&lt;script&gt;alert(1)&amp;&#39;&quot;.txt\""));
+        assert!(x.contains(&format!("name=\"{HTML_ESCAPED}\"")), "{x}");
         let t = index(d.path(), &o(IndexFormat::Text)).unwrap();
         assert!(t.contains("└── ") && t.contains(".hidden"));
         let shallow = index(d.path(), &IndexOptions { format: IndexFormat::Text, max_depth: 1, ..Default::default() }).unwrap();

@@ -74,7 +74,11 @@ pub fn path_from_file_uri(uri: &str) -> Option<PathBuf> {
     #[cfg(not(unix))]
     {
         let s = String::from_utf8(out).ok()?;
-        Some(PathBuf::from(s.trim_start_matches('/')))
+        // `/C:/x` (from `file:///C:/x`) is the drive path `C:/x`; other paths keep
+        // their leading slash.
+        let b = s.as_bytes();
+        let drive = b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':';
+        Some(PathBuf::from(if drive { &s[1..] } else { s.as_str() }))
     }
 }
 

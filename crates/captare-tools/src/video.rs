@@ -414,7 +414,10 @@ mod tests {
         assert!(a.contains(&"file:/x/-y.mp4".to_string()));
         assert!(a.iter().any(|x| x.contains("palettegen") && x.contains("fps=10,scale=320")));
         assert_eq!(a.last().unwrap(), "file:/o.gif");
-        assert!(file_arg(Path::new("/a/concat:b")).unwrap().starts_with("file:/"));
+        // Always `file:` + an absolute path (`file:/a/…`, or `file:C:\a\…` on Windows), so
+        // `concat:` in a name is never read as a protocol.
+        let arg = file_arg(Path::new("/a/concat:b")).unwrap();
+        assert!(arg.starts_with("file:") && Path::new(&arg["file:".len()..]).is_absolute(), "{arg}");
     }
 
     #[test]
