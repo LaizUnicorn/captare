@@ -168,10 +168,119 @@ jobs:
           name: package-macos
           path: target/Captare.dmg
 
+  # ---- Install each package on a clean system and start it ----
+
+  verify-linux:
+    name: Verify (${{ matrix.name }})
+    needs: [arch, deb, rpm]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04 .deb
+            image: ubuntu:22.04
+            artifact: package-deb
+            install: apt-get update && apt-get install -y ./*.deb
+          - name: Debian 12 .deb
+            image: debian:12
+            artifact: package-deb
+            install: apt-get update && apt-get install -y ./*.deb
+          - name: Fedora .rpm
+            image: fedora:latest
+            artifact: package-rpm
+            install: dnf install -y ./*.rpm
+          - name: Arch package
+            image: archlinux:latest
+            artifact: package-arch
+            install: pacman -Syu --noconfirm && pacman -U --noconfirm ./*.pkg.tar.zst
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+      - run: ${{ matrix.install }}
+      - name: Starts, has its files, no build paths
+        run: |
+          captare --version
+          captare --help > /dev/null
+          captare man | head -n 3
+          test -f /usr/share/applications/io.github.captare.Captare.desktop
+          test -f /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
+          test "$(ls /usr/share/man/man1 | grep -c '^captare')" -ge 50
+          if grep -a -q -e '/home/runner/' -e '/github/home/' /usr/bin/captare; then echo 'build path in the binary'; exit 1; fi
+
+  verify-appimage:
+    name: Verify (AppImage)
+    needs: [appimage]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-appimage
+      # The libraries every desktop already has.
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 libxcb1 libfontconfig1 libfreetype6
+      - run: |
+          chmod +x Captare-x86_64.AppImage
+          ./Captare-x86_64.AppImage --appimage-extract-and-run --version
+          ./Captare-x86_64.AppImage --appimage-extract-and-run man | head -n 3
+          if grep -a -q -e '/home/runner/' Captare-x86_64.AppImage; then echo 'build path in the AppImage'; exit 1; fi
+
+  verify-flatpak:
+    name: Verify (Flatpak)
+    needs: [flatpak]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-flatpak
+      - run: sudo apt-get update && sudo apt-get install -y flatpak
+      - run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08
+          flatpak install --user -y --noninteractive Captare.flatpak
+          flatpak run io.github.captare.Captare --version
+          flatpak run io.github.captare.Captare man | head -n 3
+
+  verify-windows:
+    name: Verify (Windows installer)
+    needs: [windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-windows
+      - name: Silent install, then start
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem Captare-*-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Captare\captare.exe'
+          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+          # A windowed app: capture its output explicitly.
+          Start-Process -FilePath $exe -ArgumentList '--version' -Wait -NoNewWindow -RedirectStandardOutput version.txt
+          $v = Get-Content version.txt
+          Write-Output $v
+          if (-not ($v -match 'captare')) { throw "no version output" }
+
+  verify-macos:
+    name: Verify (macOS .dmg)
+    needs: [macos]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-macos
+      - run: |
+          hdiutil attach Captare.dmg -mountpoint /Volumes/Captare -nobrowse
+          /Volumes/Captare/Captare.app/Contents/MacOS/captare --version
+          /Volumes/Captare/Captare.app/Contents/MacOS/captare man | head -n 3
+          hdiutil detach /Volumes/Captare
+
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, arch, deb, rpm, appimage, flatpak, windows, macos]
+    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
