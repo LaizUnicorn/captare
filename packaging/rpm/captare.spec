@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,5 +64,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Thu Dec 03 2026 Captare contributors - 0.1.1-1
+- Fix a crash when clearing the history
+- Show which shortcut keys the desktop kept (KDE and other GlobalShortcuts portals)
+- Windows .msi installer
+
 * Sun Nov 29 2026 Captare contributors - 0.1.0-1
 - Initial package
