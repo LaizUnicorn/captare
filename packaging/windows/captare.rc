@@ -2,8 +2,7 @@
 // Icon 1 is the one gpui loads for every window (title bar, taskbar, Alt+Tab); Explorer
 // and the Start menu use the first icon too.
 1 ICON "../../assets/icons/captare.ico"
-// 24 = RT_MANIFEST
-1 24 "captare.exe.manifest"
+// No manifest here: gpui embeds its own (per-monitor DPI awareness, Common Controls 6).
 
 // File details (Explorer's Properties, Task Manager). VER_NUM and VER_STR come from
 // build.rs (the Cargo.toml version).

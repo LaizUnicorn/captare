@@ -280,7 +280,7 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
-          # The embedded resources (build.rs): file details, icon, DPI-aware manifest.
+          # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
           $info = (Get-Item $exe).VersionInfo
           Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
           if ($info.ProductName -ne 'Captare') { throw "no version resource in captare.exe" }
@@ -312,7 +312,7 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
-          # The embedded resources (build.rs): file details, icon, DPI-aware manifest.
+          # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
           $info = (Get-Item $exe).VersionInfo
           Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
           if ($info.ProductName -ne 'Captare') { throw "no version resource in captare.exe" }
