@@ -166,9 +166,12 @@ fn window_title() -> String {
 /// The history changed elsewhere (capture, upload, deletion from Home): reload the
 /// open window, keeping as many entries loaded as before.
 pub fn refresh(cx: &mut App) {
-    if let Some(h) = cx.try_global::<HistoryHandle>().and_then(|g| g.0) {
-        let _ = h.update(cx, |hw, _, cx| hw.refresh(cx));
-    }
+    // Deferred, like `main_window::refresh_home`: the caller may be updating this window.
+    cx.defer(|cx| {
+        if let Some(h) = cx.try_global::<HistoryHandle>().and_then(|g| g.0) {
+            let _ = h.update(cx, |hw, _, cx| hw.refresh(cx));
+        }
+    });
 }
 
 pub fn open(cx: &mut App) {

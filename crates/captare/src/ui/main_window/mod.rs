@@ -167,32 +167,42 @@ pub fn refresh_history(cx: &mut App) {
 /// Show a result or error at the top of `page` in the main window (and as a
 /// notification when those are on).
 pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
-    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
-        let _ = h.update(cx, |mw, _, cx| {
-            mw.notice = Some((page, text, error));
-            cx.notify();
-        });
-    }
+    // Deferred, so it is safe to call while the main window is being updated.
+    cx.defer(move |cx| {
+        if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+            let _ = h.update(cx, |mw, _, cx| {
+                mw.notice = Some((page, text, error));
+                cx.notify();
+            });
+        }
+    });
 }
 
 /// Show an error on the main window's current page, if the window is open.
 pub fn show_notice(text: String, cx: &mut App) {
-    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
-        let _ = h.update(cx, |mw, _, cx| {
-            mw.notice = Some((mw.page, text, true));
-            cx.notify();
-        });
-    }
+    // Deferred, so it is safe to call while the main window is being updated.
+    cx.defer(move |cx| {
+        if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+            let _ = h.update(cx, |mw, _, cx| {
+                mw.notice = Some((mw.page, text, true));
+                cx.notify();
+            });
+        }
+    });
 }
 
 /// Mark the Home page's history stale (the History window reloads itself).
 pub fn refresh_home(cx: &mut App) {
-    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
-        let _ = h.update(cx, |mw, _, cx| {
-            mw.history_dirty = true;
-            cx.notify();
-        });
-    }
+    // Deferred: callers may be inside an update of the main window itself (Clear History
+    // refreshes from its own handler), and updating an entity twice at once panics.
+    cx.defer(|cx| {
+        if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+            let _ = h.update(cx, |mw, _, cx| {
+                mw.history_dirty = true;
+                cx.notify();
+            });
+        }
+    });
 }
 
 const SIDEBAR_W: f32 = 232.0;

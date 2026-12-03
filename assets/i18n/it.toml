@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Apre le cartelle: Cartella schermate, Mostra nella cartella"
 "System Default ({name})" = "Predefinito di sistema ({name})"
 "System Default" = "Predefinito di sistema"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} non ha assegnato alcun tasto a questa scorciatoia (potrebbe essere già in uso). Impostane uno in «Impostazioni scorciatoie del desktop…»."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} usa {key} per questa scorciatoia. Per cambiarla, usa «Impostazioni scorciatoie del desktop…»."

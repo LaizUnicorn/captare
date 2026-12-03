@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Відкриває теки: «Тека знімків екрана», «Показати в теці»"
 "System Default ({name})" = "Системний типовий ({name})"
 "System Default" = "Системний типовий"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} не призначив клавішу цьому скороченню (можливо, її вже зайнято). Задайте її в «Налаштування скорочень стільниці…»."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} використовує {key} для цього скорочення. Щоб змінити його, відкрийте «Налаштування скорочень стільниці…»."

@@ -227,12 +227,15 @@ pub fn start_hotkeys(cx: &mut App) {
     let backend = cfg.general.hotkey_backend;
     let commands = st.commands.clone();
     if let Some(h) = AppState::get(cx).hotkeys.clone() {
-        // The portal may show a dialog: never wait for it on the UI thread.
+        // The portal may show a dialog: never wait for it on the UI thread. Refresh once
+        // it answered, so Hotkey Settings shows the keys the desktop actually kept.
         #[cfg(target_os = "linux")]
-        cx.background_spawn(async move {
-            if let Err(e) = h.rebind(bindings) {
+        cx.spawn(async move |cx| {
+            let r = cx.background_spawn(async move { h.rebind(bindings) }).await;
+            if let Err(e) = r {
                 log::warn!("rebinding hotkeys: {e:#}");
             }
+            cx.update(|cx| cx.refresh_windows());
         })
         .detach();
         #[cfg(not(target_os = "linux"))]

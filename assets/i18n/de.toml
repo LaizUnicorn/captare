@@ -5925,3 +5925,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Öffnet Ordner: Bildschirmfoto-Ordner, Im Ordner anzeigen"
 "System Default ({name})" = "Systemstandard ({name})"
 "System Default" = "Systemstandard"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} hat diesem Kürzel keine Taste zugewiesen (sie ist vielleicht schon belegt). Lege eine unter „Tastenkürzel der Arbeitsumgebung…“ fest."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} verwendet {key} für dieses Kürzel. Ändern kannst du es unter „Tastenkürzel der Arbeitsumgebung…“."

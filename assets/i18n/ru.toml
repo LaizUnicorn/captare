@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Открывает папки: «Папка снимков экрана», «Показать в папке»"
 "System Default ({name})" = "Системный по умолчанию ({name})"
 "System Default" = "Системный по умолчанию"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} не назначил клавишу этой комбинации (возможно, она уже занята). Задайте её в «Настройки комбинаций клавиш рабочего стола…»."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} использует {key} для этой комбинации. Чтобы изменить её, откройте «Настройки комбинаций клавиш рабочего стола…»."

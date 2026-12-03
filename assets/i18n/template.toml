@@ -2904,6 +2904,12 @@
 "e.g. Ctrl+Shift+4" = "e.g. Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Another workflow has this name: shortcuts and `workflow:<name>` run the first one."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs

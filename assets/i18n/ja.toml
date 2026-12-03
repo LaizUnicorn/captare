@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "フォルダーを開くのに使用：スクリーンショットフォルダー、フォルダーに表示"
 "System Default ({name})" = "システムの既定（{name}）"
 "System Default" = "システムの既定"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} はこのショートカットにキーを割り当てませんでした（使用中の可能性があります）。「デスクトップのショートカット設定…」で設定してください。"
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} はこのショートカットに {key} を使っています。変更するには「デスクトップのショートカット設定…」を使ってください。"

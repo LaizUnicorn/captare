@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "用于打开文件夹：截图文件夹、在文件夹中显示"
 "System Default ({name})" = "系统默认（{name}）"
 "System Default" = "系统默认"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} 没有为此快捷键分配按键（可能已被占用）。请在“桌面快捷键设置…”中设置。"
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} 对此快捷键使用 {key}。要更改，请使用“桌面快捷键设置…”。"

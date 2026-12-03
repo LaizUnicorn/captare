@@ -5911,3 +5911,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "폴더를 여는 데 사용: 스크린샷 폴더, 폴더에서 보기"
 "System Default ({name})" = "시스템 기본값 ({name})"
 "System Default" = "시스템 기본값"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop}이(가) 이 단축키에 키를 할당하지 않았습니다(이미 사용 중일 수 있습니다). '데스크톱 단축키 설정…'에서 지정하세요."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop}은(는) 이 단축키에 {key}을(를) 사용합니다. 바꾸려면 '데스크톱 단축키 설정…'을 사용하세요."

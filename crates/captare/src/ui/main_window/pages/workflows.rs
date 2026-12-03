@@ -15,6 +15,10 @@ impl MainWindow {
             None => tr("Paused").into(),
         };
         let pending = crate::app::hotkeys_pending(cx);
+        // Through the portal the desktop owns the keys: it takes Captare's only as a
+        // suggestion the first time, so say where it kept a different one.
+        let kept = if active == Some("portal") && !pending { captare_capture::hotkeys::kept_keys(&crate::app::hotkey_bindings(&workflows)) } else { Vec::new() };
+        let desktop_name = captare_capture::services::current().name();
         let global_task = AppState::config(cx).task.clone();
         // Field state is keyed by position: include the count so removing a workflow
         // can't leave its text in the next one's fields (and write it back).
@@ -48,6 +52,13 @@ impl MainWindow {
             );
             let overrides = self.workflow_overrides(i, w, &global_task, t);
             let problem = shortcut_problem(i, &workflows);
+            let kept_note = kept.iter().find(|k| k.id == w.name).map(|k| {
+                if k.assigned.is_empty() {
+                    trf!("{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…", desktop = desktop_name)
+                } else {
+                    trf!("{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…", desktop = desktop_name, key = k.assigned.clone())
+                }
+            });
             list = list.child(
                 card(None, t).child(
                     div()
@@ -79,6 +90,7 @@ impl MainWindow {
                 )
                 .when(duplicate, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Another workflow has this name: shortcuts and `workflow:<name>` run the first one."))))
                 .children(problem.map(|p| div().min_w_0().text_xs().text_color(t.danger).child(p)))
+                .children(kept_note.map(|n| div().min_w_0().text_xs().text_color(t.warning).child(n)))
                 .child(overrides),
             );
         }

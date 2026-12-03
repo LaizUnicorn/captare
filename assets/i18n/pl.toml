@@ -5910,3 +5910,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Otwiera foldery: Folder zrzutów ekranu, Pokaż w folderze"
 "System Default ({name})" = "Domyślny systemowy ({name})"
 "System Default" = "Domyślny systemowy"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} nie przypisał klawisza do tego skrótu (może być już zajęty). Ustaw go w „Ustawienia skrótów pulpitu…”."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} używa {key} dla tego skrótu. Aby to zmienić, użyj „Ustawienia skrótów pulpitu…”."

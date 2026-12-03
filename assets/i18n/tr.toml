@@ -5910,3 +5910,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Klasörleri açar: Ekran görüntüleri klasörü, Klasörde göster"
 "System Default ({name})" = "Sistem varsayılanı ({name})"
 "System Default" = "Sistem varsayılanı"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} bu kısayola bir tuş atamadı (tuş kullanımda olabilir). “Masaüstü kısayol ayarları…” bölümünden bir tuş atayın."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} bu kısayol için {key} kullanıyor. Değiştirmek için “Masaüstü kısayol ayarları…” bölümünü kullanın."

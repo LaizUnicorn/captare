@@ -61,6 +61,7 @@ async fn bind(portal: &GlobalShortcuts, bindings: &[Binding]) -> Result<Session<
     for s in bound.shortcuts() {
         log::debug!("bound shortcut {} -> {}", s.id(), s.trigger_description());
     }
+    super::set_assigned(bound.shortcuts().iter().map(|s| (s.id().to_string(), s.trigger_description().to_string())).collect());
     Ok(session)
 }
 

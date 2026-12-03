@@ -489,6 +489,7 @@ fn remember_activation_token() {
             ksni::Category::ApplicationStatus
         }
         fn activate(&mut self, _x: i32, _y: i32) {
+            log::debug!("tray: click from the panel");
             remember_activation_token();
             if self.recording {
                 self.commands.send(Command::run(HotkeyAction::StopRecording));
@@ -497,10 +498,12 @@ fn remember_activation_token() {
             }
         }
         fn secondary_activate(&mut self, _x: i32, _y: i32) {
+            log::debug!("tray: middle click from the panel");
             remember_activation_token();
             self.commands.send(Command::TrayMiddleClick);
         }
         fn menu(&self) -> Vec<MenuItem<Self>> {
+            log::debug!("tray: the panel asked for the menu");
             self.build(menu_model())
         }
     }

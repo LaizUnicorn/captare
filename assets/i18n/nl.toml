@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Opent mappen: Map met schermafdrukken, Tonen in map"
 "System Default ({name})" = "Systeemstandaard ({name})"
 "System Default" = "Systeemstandaard"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} heeft deze sneltoets geen toets gegeven (die is misschien al in gebruik). Stel er een in via ‘Sneltoetsinstellingen van bureaublad…’."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} gebruikt {key} voor deze sneltoets. Wijzig dit via ‘Sneltoetsinstellingen van bureaublad…’."

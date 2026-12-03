@@ -5926,3 +5926,7 @@
 "Opens folders: Screenshots Folder, Show in Folder" = "Abre pastas: Pasta de capturas, Mostrar na pasta"
 "System Default ({name})" = "Padrão do sistema ({name})"
 "System Default" = "Padrão do sistema"
+
+# Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
+"{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} não atribuiu nenhuma tecla a este atalho (ela pode estar em uso). Defina uma em “Configurações de atalhos da área de trabalho…”."
+"{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} usa {key} para este atalho. Para mudar, use “Configurações de atalhos da área de trabalho…”."

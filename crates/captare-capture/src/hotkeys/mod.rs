@@ -37,6 +37,50 @@ pub struct Binding {
 
 pub(crate) type Callback = Arc<dyn Fn(String) + Send + Sync>;
 
+/// The keys the desktop actually assigned through the GlobalShortcuts portal, by binding
+/// id, as it describes them (`"Meta+Print"`; empty = no key). The portal only takes our
+/// keys as suggestions the first time: later changes are made in the desktop's settings.
+static ASSIGNED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn set_assigned(keys: Vec<(String, String)>) {
+    if let Ok(mut a) = ASSIGNED.lock() {
+        *a = keys;
+    }
+}
+
+/// A shortcut whose key the desktop kept different from the one Captare asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptKey {
+    pub id: String,
+    /// The key in Captare's settings.
+    pub wanted: String,
+    /// The key the desktop uses; empty when it assigned none.
+    pub assigned: String,
+}
+
+/// The `bindings` whose key the desktop kept different (portal backend only). A
+/// description that can't be parsed (a translated key name, say) is never reported.
+pub fn kept_keys(bindings: &[Binding]) -> Vec<KeptKey> {
+    let assigned = ASSIGNED.lock().map(|a| a.clone()).unwrap_or_default();
+    kept_keys_in(bindings, &assigned)
+}
+
+fn kept_keys_in(bindings: &[Binding], assigned: &[(String, String)]) -> Vec<KeptKey> {
+    bindings
+        .iter()
+        .filter_map(|b| {
+            let wanted = Accelerator::parse(&b.accelerator).ok()?;
+            let (_, desc) = assigned.iter().find(|(id, _)| *id == b.id)?;
+            let differs = match desc.trim() {
+                "" => true,
+                d => Accelerator::parse(d).ok()? != wanted,
+            };
+            differs.then(|| KeptKey { id: b.id.clone(), wanted: b.accelerator.clone(), assigned: desc.trim().to_string() })
+        })
+        .collect()
+}
+
 /// The last xdg-activation token handed to Captare (a GlobalShortcuts portal activation,
 /// or `XDG_ACTIVATION_TOKEN` of a `captare <action>` launched by the desktop), with when.
 static ACTIVATION_TOKEN: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
@@ -211,4 +255,41 @@ pub(crate) fn parse_bindings(bindings: &[Binding]) -> Vec<(Binding, Option<Accel
             (b.clone(), acc)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kept_keys_in, Binding, KeptKey};
+
+    fn b(id: &str, key: &str) -> Binding {
+        Binding { id: id.into(), label: id.into(), accelerator: key.into() }
+    }
+
+    #[test]
+    fn reports_only_keys_the_desktop_kept_different() {
+        let bindings = [b("Region", "Ctrl+Print"), b("Full", "Print"), b("Ocr", "Meta+Shift+T"), b("Gif", "Ctrl+Shift+Print"), b("New", "Alt+X")];
+        let assigned = [
+            // Same key, other spelling: not reported.
+            ("Region".to_string(), "Ctrl+Print".to_string()),
+            ("Ocr".to_string(), "Shift+Meta+T".to_string()),
+            // The desktop kept an older key.
+            ("Full".to_string(), "Meta+Print".to_string()),
+            // No key assigned (taken by something else).
+            ("Gif".to_string(), String::new()),
+            // A translated description can't be compared: never reported.
+            ("New".to_string(), "Strg+Druck".to_string()),
+        ];
+        assert_eq!(
+            kept_keys_in(&bindings, &assigned),
+            vec![
+                KeptKey { id: "Full".into(), wanted: "Print".into(), assigned: "Meta+Print".into() },
+                KeptKey { id: "Gif".into(), wanted: "Ctrl+Shift+Print".into(), assigned: String::new() },
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_reported_before_the_desktop_answers() {
+        assert!(kept_keys_in(&[b("Region", "Ctrl+Print")], &[]).is_empty());
+    }
 }
