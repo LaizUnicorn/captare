@@ -145,14 +145,22 @@ jobs:
       # Report every failing test, not just the first crate's (runs here take an hour).
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p captare
-      - name: Installer
+      - name: Installer (.exe)
         run: |
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\captare.iss
+      - name: Installer (.msi)
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          dotnet tool install --global wix --version 5.0.2
+          wix build packaging\windows\captare.wxs -arch x64 -d Version=$version -d BinDir=target\release -o "target\Captare-$version-x64.msi"
       - uses: actions/upload-artifact@v4
         with:
           name: package-windows
-          path: target/Captare-*-setup.exe
+          path: |
+            target/Captare-*-setup.exe
+            target/Captare-*-x64.msi
 
   macos:
     name: Package (macOS)
@@ -272,6 +280,35 @@ jobs:
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
 
+  verify-windows-msi:
+    name: Verify (Windows .msi)
+    needs: [windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-windows
+      - name: Silent install without admin rights, start, uninstall
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem Captare-*-x64.msi | Select-Object -First 1).FullName
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "msiexec /i failed: $($p.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Captare\captare.exe'
+          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Captare.lnk'
+          if (-not (Test-Path $lnk)) { throw "no Start menu shortcut: $lnk" }
+          if (-not (Test-Path 'HKCU:\Software\Classes\*\shell\CaptareUpload\command')) { throw "no context menu entry" }
+          Start-Process -FilePath $exe -ArgumentList '--version' -Wait -NoNewWindow -RedirectStandardOutput version.txt
+          $v = Get-Content version.txt
+          Write-Output $v
+          if (-not ($v -match 'captare')) { throw "no version output" }
+          $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
+          if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
+          if (Test-Path $lnk) { throw "Start menu shortcut left after uninstall" }
+          Write-Output 'installed, started and uninstalled cleanly'
+
   verify-macos:
     name: Verify (macOS .dmg)
     needs: [macos]
@@ -295,8 +332,8 @@ jobs:
       always() && startsWith(github.ref, 'refs/tags/v') &&
       needs.test.result == 'success' && needs.verify-linux.result == 'success' &&
       needs.verify-appimage.result == 'success' && needs.verify-flatpak.result == 'success' &&
-      needs.verify-windows.result == 'success'
-    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-macos]
+      needs.verify-windows.result == 'success' && needs.verify-windows-msi.result == 'success'
+    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi, verify-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

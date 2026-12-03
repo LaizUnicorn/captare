@@ -116,6 +116,7 @@ Download a package from the [Releases page](../../releases):
 | **Debian, Ubuntu, Mint** | `.deb` | `sudo apt install ./captare_*.deb` |
 | **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` |
 | Windows | `Captare-*-setup.exe` | Experimental, see [status](#status). |
+| Windows | `Captare-*-x64.msi` | The same, as a Windows Installer package. Experimental, see [status](#status). |
 
 **Optional helpers**, used when installed: `ffmpeg` (GIF and video tools), GStreamer with
 PipeWire (screen recording on Wayland), `tesseract` (text recognition) and your desktop's

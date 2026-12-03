@@ -54,8 +54,10 @@ sudo dnf install gcc clang pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x1
 ```
 
 **Windows:** install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-with the "Desktop development with C++" workload, then rustup. To build the installer,
-also install [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+with the "Desktop development with C++" workload, then rustup. To build the `.exe`
+installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php); for the `.msi`, the
+[.NET SDK](https://dotnet.microsoft.com/download) and the WiX Toolset (see
+[Building packages](#9-building-packages)).
 
 **macOS:** install the Xcode command line tools (`xcode-select --install`), then rustup.
 To build the `.dmg` with its icon, also install `librsvg` (`brew install librsvg`).
@@ -224,6 +226,7 @@ folder, out of the binary, and refuses a binary that still contains them.
 | AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
 | Windows | `cargo build --release -p captare`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
+| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then the `wix build` line at the top of `packaging\windows\captare.wxs` | Writes `target\Captare-<version>-x64.msi`; needs the [.NET SDK](https://dotnet.microsoft.com/download) |
 | macOS | `packaging/macos/bundle.sh` | Writes `target/Captare.app` and `target/Captare.dmg` |
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built
@@ -238,7 +241,8 @@ request:
 1. Tests and clippy on Linux; tests on Windows and macOS.
 2. Every package is built.
 3. Every package is installed on a clean system (Ubuntu, Debian, Fedora, Arch, plus
-   Flatpak, AppImage, Windows and macOS) and started.
+   Flatpak, AppImage, both Windows installers and macOS) and started. The `.msi` is also
+   uninstalled again, to check it leaves nothing behind.
 
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.
