@@ -226,7 +226,7 @@ folder, out of the binary, and refuses a binary that still contains them.
 | AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
 | Windows | `cargo build --release -p captare`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
-| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then the `wix build` line at the top of `packaging\windows\captare.wxs` | Writes `target\Captare-<version>-x64.msi`; needs the [.NET SDK](https://dotnet.microsoft.com/download) |
+| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download) and a release build |
 | macOS | `packaging/macos/bundle.sh` | Writes `target/Captare.app` and `target/Captare.dmg` |
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built

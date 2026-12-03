@@ -142,8 +142,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      # Report every failing test, not just the first crate's (runs here take an hour).
-      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked -p captare
       - name: Installer (.exe)
         run: |
@@ -161,6 +159,9 @@ jobs:
           path: |
             target/Captare-*-setup.exe
             target/Captare-*-x64.msi
+      # After the installers, so a packaging problem shows up without waiting for the
+      # tests. Report every failing test, not just the first crate's.
+      - run: cargo test --workspace --locked --no-fail-fast
 
   macos:
     name: Package (macOS)

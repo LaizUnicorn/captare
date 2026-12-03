@@ -1,8 +1,8 @@
 <!--
-  Windows Installer (.msi) package, built with WiX Toolset 5 (https://wixtoolset.org):
-
-    dotnet tool install --global wix --version 5.0.2
-    wix build packaging\windows\captare.wxs -arch x64 -d Version=0.1.0 -d BinDir=target\release -o target\Captare-0.1.0-x64.msi
+  Windows Installer (.msi) package, built with WiX Toolset 5 (https://wixtoolset.org).
+  The commands are in docs/development.md (Building packages) and in the windows job of
+  .github/workflows/ci.yml. (XML comments can't contain two hyphens in a row, so they
+  aren't repeated here.)
 
   Installs like the Inno Setup installer (captare.iss): for the current user only, without
   administrator rights, into %LOCALAPPDATA%\Programs\Captare, with a Start menu shortcut
