@@ -280,6 +280,14 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
+          # The embedded resources (build.rs): file details, icon, DPI-aware manifest.
+          $info = (Get-Item $exe).VersionInfo
+          Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
+          if ($info.ProductName -ne 'Captare') { throw "no version resource in captare.exe" }
+          Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint n);'
+          if ([Win32.Shell]::ExtractIconEx($exe, -1, $null, $null, 0) -lt 1) { throw "no icon in captare.exe" }
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
+          if (-not $text.Contains('PerMonitorV2')) { throw "no DPI-aware manifest in captare.exe" }
 
   verify-windows-msi:
     name: Verify (Windows .msi)
@@ -304,6 +312,14 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
+          # The embedded resources (build.rs): file details, icon, DPI-aware manifest.
+          $info = (Get-Item $exe).VersionInfo
+          Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
+          if ($info.ProductName -ne 'Captare') { throw "no version resource in captare.exe" }
+          Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint n);'
+          if ([Win32.Shell]::ExtractIconEx($exe, -1, $null, $null, 0) -lt 1) { throw "no icon in captare.exe" }
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
+          if (-not $text.Contains('PerMonitorV2')) { throw "no DPI-aware manifest in captare.exe" }
           $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
           if (Test-Path $exe) { throw "still installed after uninstall: $exe" }

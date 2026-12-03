@@ -38,7 +38,8 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
 
     #[cfg(windows)]
     {
-        // Windows logical == physical virtual-screen pixels.
+        // gdigrab takes physical virtual-screen pixels.
+        let region = crate::win::to_screen_pixels(region);
         c.args(["-f", "gdigrab", "-framerate", &fps, "-draw_mouse", if opts.show_cursor { "1" } else { "0" }]);
         c.args(["-offset_x", &region.x.to_string(), "-offset_y", &region.y.to_string()]);
         c.args(["-video_size", &format!("{}x{}", even(region.w), even(region.h)), "-i", "desktop"]);

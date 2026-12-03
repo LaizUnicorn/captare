@@ -1,10 +1,12 @@
 //! Windows backend: GDI BitBlt capture per monitor at physical resolution with
 //! per-monitor-v2 DPI awareness.
 //!
-//! Coordinate convention on Windows: Captare's "logical" rectangles are virtual-screen
-//! physical pixels (what a per-monitor-v2 aware process sees), so `logical_to_physical`
-//! is the identity; `Monitor::scale` still carries each monitor's DPI factor
-//! (dpi / 96) for UI sizing.
+//! Coordinates: Windows reports physical pixels (the process is per-monitor-v2 DPI
+//! aware), while gpui places windows in logical units, each monitor's physical origin
+//! and size divided by its scale (dpi / 96). Captare's "logical" rectangles follow gpui
+//! so the overlay covers each monitor and window outlines line up at any display
+//! scaling: monitors and windows are converted here, and captures still grab the
+//! physical pixels.
 
 use std::path::Path;
 use std::sync::Once;
@@ -63,7 +65,59 @@ unsafe extern "system" fn monitor_cb(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, 
     BOOL(1)
 }
 
+/// A monitor with its rectangle in physical (virtual-screen) pixels.
+struct Mon {
+    monitor: Monitor,
+    physical: Rect,
+}
+
 fn monitors() -> Vec<Monitor> {
+    physical_monitors().into_iter().map(|m| m.monitor).collect()
+}
+
+/// gpui's logical rectangle for a monitor at physical `r` with `scale`.
+fn monitor_logical(r: Rect, scale: f64) -> Rect {
+    let f = |v: i32| (v as f64 / scale).round() as i32;
+    Rect::new(f(r.x), f(r.y), f(r.w), f(r.h))
+}
+
+/// The monitor holding most of physical rectangle `r` (else the nearest to its centre).
+fn monitor_for(mons: &[Mon], r: Rect) -> Option<&Mon> {
+    let best = mons.iter().filter_map(|m| m.physical.intersect(&r).map(|i| (i.area(), m))).max_by_key(|(a, _)| *a).map(|(_, m)| m);
+    best.or_else(|| {
+        let (cx, cy) = (r.x as i64 + r.w as i64 / 2, r.y as i64 + r.h as i64 / 2);
+        mons.iter().min_by_key(|m| {
+            let (mx, my) = (m.physical.x as i64 + m.physical.w as i64 / 2, m.physical.y as i64 + m.physical.h as i64 / 2);
+            (mx - cx).pow(2) + (my - cy).pow(2)
+        })
+    })
+}
+
+/// Physical rectangle `r` in Captare's logical coordinates, by the monitor it is on.
+fn to_logical(mons: &[Mon], r: Rect) -> Rect {
+    let Some(m) = monitor_for(mons, r) else { return r };
+    let s = m.monitor.scale.max(0.1);
+    let f = |v: i32| (v as f64 / s).round() as i32;
+    Rect::new(m.monitor.logical.x + f(r.x - m.physical.x), m.monitor.logical.y + f(r.y - m.physical.y), f(r.w), f(r.h))
+}
+
+/// Logical rectangle `r` in physical virtual-screen pixels (for gdigrab), by the
+/// monitor holding its centre.
+pub(crate) fn to_screen_pixels(r: Rect) -> Rect {
+    to_physical(&physical_monitors(), r)
+}
+
+fn to_physical(mons: &[Mon], r: Rect) -> Rect {
+    let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+    let Some(m) = mons.iter().find(|m| m.monitor.logical.contains(cx, cy)).or_else(|| mons.iter().find(|m| m.monitor.logical.intersect(&r).is_some())) else {
+        return r;
+    };
+    let s = m.monitor.scale;
+    let f = |v: i32| (v as f64 * s).round() as i32;
+    Rect::new(m.physical.x + f(r.x - m.monitor.logical.x), m.physical.y + f(r.y - m.monitor.logical.y), f(r.w), f(r.h))
+}
+
+fn physical_monitors() -> Vec<Mon> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     // SAFETY: callback only pushes into the Vec we pass by pointer.
     unsafe {
@@ -80,18 +134,20 @@ fn monitors() -> Vec<Monitor> {
             // SAFETY: valid monitor handle and out pointers.
             let _ = unsafe { GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
             let r = to_rect(&info.monitorInfo.rcMonitor);
+            let scale = if dx == 0 { 1.0 } else { dx as f64 / 96.0 };
             let name_len = info.szDevice.iter().position(|c| *c == 0).unwrap_or(info.szDevice.len());
             let name = String::from_utf16_lossy(&info.szDevice[..name_len]);
-            Some(Monitor {
+            let monitor = Monitor {
                 description: name.trim_start_matches(r"\\.\").to_string(),
                 name,
-                logical: r,
+                logical: monitor_logical(r, scale),
                 physical_width: r.w.max(0) as u32,
                 physical_height: r.h.max(0) as u32,
-                scale: dx as f64 / 96.0,
+                scale,
                 refresh_mhz: 0,
                 primary: info.monitorInfo.dwFlags & 1 != 0,
-            })
+            };
+            Some(Mon { monitor, physical: r })
         })
         .collect()
 }
@@ -171,6 +227,7 @@ fn process_name(pid: u32) -> String {
     }
 }
 
+/// A window's details, with `logical` still in physical pixels (see [`to_logical`]).
 fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
     // SAFETY: read-only window queries on a handle from EnumWindows/WindowFromPoint.
     unsafe {
@@ -215,14 +272,21 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, data: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-fn windows_list() -> Vec<WindowInfo> {
+fn windows_list(mons: &[Mon]) -> Vec<WindowInfo> {
     let mut hwnds: Vec<HWND> = Vec::new();
     // SAFETY: callback only pushes handles; EnumWindows enumerates top-down in z-order.
     unsafe {
         let _ = EnumWindows(Some(enum_cb), LPARAM(&mut hwnds as *mut _ as isize));
     }
     let active = unsafe { GetForegroundWindow() };
-    hwnds.into_iter().filter_map(|h| window_info(h, active)).collect()
+    hwnds
+        .into_iter()
+        .filter_map(|h| window_info(h, active))
+        .map(|mut w| {
+            w.logical = to_logical(mons, w.logical);
+            w
+        })
+        .collect()
 }
 
 impl Backend for WinBackend {
@@ -235,14 +299,13 @@ impl Backend for WinBackend {
     }
 
     fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
-        monitors().into_iter().map(|m| Ok(MonitorShot { image: grab(m.logical, show_cursor)?, monitor: m })).collect()
+        physical_monitors().into_iter().map(|m| Ok(MonitorShot { image: grab(m.physical, show_cursor)?, monitor: m.monitor })).collect()
     }
 
     fn capture_active_window(&self, show_cursor: bool, _decorations: bool) -> Result<WindowShot> {
         let active = unsafe { GetForegroundWindow() };
         let info = window_info(active, active).ok_or_else(|| anyhow!("no capturable foreground window"))?;
-        let scale = monitors().iter().find(|m| m.logical.intersect(&info.logical).is_some()).map(|m| m.scale).unwrap_or(1.0);
-        Ok(WindowShot { image: grab(info.logical, show_cursor)?, info: Some(info), scale })
+        window_shot(info, show_cursor)
     }
 
     fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
@@ -269,17 +332,64 @@ impl Backend for WinBackend {
         unsafe { GetCursorPos(&mut p) }.context("GetCursorPos")?;
         let hwnd = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
         let info = window_info(hwnd, hwnd).ok_or_else(|| anyhow!("no capturable window under the pointer"))?;
-        Ok(WindowShot { image: grab(info.logical, show_cursor)?, info: Some(info), scale: 1.0 })
+        window_shot(info, show_cursor)
     }
 
     fn windows(&self) -> Result<Vec<WindowInfo>> {
-        Ok(windows_list())
+        Ok(windows_list(&physical_monitors()))
     }
 
     fn cursor_position(&self) -> Option<(i32, i32)> {
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) }.ok()?;
-        Some((p.x, p.y))
+        let r = to_logical(&physical_monitors(), Rect::new(p.x, p.y, 1, 1));
+        Some((r.x, r.y))
+    }
+}
+
+/// Grab a window at its physical rectangle (`info.logical` as `window_info` returns it)
+/// and report it in logical coordinates.
+fn window_shot(mut info: WindowInfo, show_cursor: bool) -> Result<WindowShot> {
+    let mons = physical_monitors();
+    let physical = info.logical;
+    let scale = monitor_for(&mons, physical).map(|m| m.monitor.scale).unwrap_or(1.0);
+    let image = grab(physical, show_cursor)?;
+    info.logical = to_logical(&mons, physical);
+    Ok(WindowShot { image, info: Some(info), scale })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(name: &str, physical: Rect, scale: f64) -> Mon {
+        let monitor = Monitor {
+            name: name.into(),
+            description: name.into(),
+            logical: monitor_logical(physical, scale),
+            physical_width: physical.w as u32,
+            physical_height: physical.h as u32,
+            scale,
+            refresh_mhz: 0,
+            primary: physical.x == 0,
+        };
+        Mon { monitor, physical }
+    }
+
+    #[test]
+    fn rectangles_follow_gpui_logical_units() {
+        // 4K at 150 % with a 1080p monitor at 100 % to its right.
+        let mons = [mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)];
+        assert_eq!(mons[0].monitor.logical, Rect::new(0, 0, 2560, 1440));
+        assert_eq!(mons[0].monitor.scale_xy(), (1.5, 1.5));
+        assert_eq!(mons[1].monitor.logical, Rect::new(3840, 0, 1920, 1080));
+        // A window on A, and one on B.
+        assert_eq!(to_logical(&mons, Rect::new(300, 150, 1500, 900)), Rect::new(200, 100, 1000, 600));
+        assert_eq!(to_logical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
+        // Back to the screenshot's pixels.
+        assert_eq!(mons[0].monitor.logical_to_physical(&Rect::new(200, 100, 1000, 600)), Some(Rect::new(300, 150, 1500, 900)));
+        assert_eq!(to_physical(&mons, Rect::new(200, 100, 1000, 600)), Rect::new(300, 150, 1500, 900));
+        assert_eq!(to_physical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
     }
 }
 

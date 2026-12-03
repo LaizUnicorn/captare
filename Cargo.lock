@@ -1085,6 +1085,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "core-foundation 0.10.0",
+ "embed-resource",
  "emojis",
  "env_logger",
  "futures",

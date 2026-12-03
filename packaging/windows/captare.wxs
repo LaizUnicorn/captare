@@ -18,6 +18,9 @@
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/LaizUnicorn/captare" />
     <Property Id="ARPHELPLINK" Value="https://github.com/LaizUnicorn/captare/issues" />
+    <!-- The icon in Settings > Apps (the app's own windows take it from captare.exe). -->
+    <Icon Id="CaptareIcon" SourceFile="assets\icons\captare.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CaptareIcon" />
 
     <!-- %LOCALAPPDATA%\Programs\Captare, named explicitly: Scope="perUser" alone leaves
          ProgramFiles6432Folder in C:\Program Files, which needs administrator rights. -->

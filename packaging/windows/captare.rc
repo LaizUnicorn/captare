@@ -1,0 +1,34 @@
+// Windows resources of captare.exe, compiled by crates/captare/build.rs.
+// Icon 1 is the one gpui loads for every window (title bar, taskbar, Alt+Tab); Explorer
+// and the Start menu use the first icon too.
+1 ICON "../../assets/icons/captare.ico"
+// 24 = RT_MANIFEST
+1 24 "captare.exe.manifest"
+
+// File details (Explorer's Properties, Task Manager). VER_NUM and VER_STR come from
+// build.rs (the Cargo.toml version).
+1 VERSIONINFO
+FILEVERSION VER_NUM
+PRODUCTVERSION VER_NUM
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Captare contributors"
+      VALUE "FileDescription", "Captare"
+      VALUE "FileVersion", VER_STR
+      VALUE "InternalName", "captare"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "OriginalFilename", "captare.exe"
+      VALUE "ProductName", "Captare"
+      VALUE "ProductVersion", VER_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

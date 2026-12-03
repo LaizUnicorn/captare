@@ -50,8 +50,17 @@ fn main() {
     writeln!(out, "pub static TEMPLATE: &str = include_str!({:?});", template.display().to_string()).unwrap();
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("i18n.rs"), out).unwrap();
 
-    #[cfg(windows)]
-    {
-        // The Windows resource (icon + manifest) is added by the packaging script.
+    // Windows: the app icon (title bars, taskbar, Explorer, Start menu) and the manifest
+    // (per-monitor DPI awareness, Common Controls 6).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let rc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/windows/captare.rc");
+        for f in ["captare.rc", "captare.exe.manifest"] {
+            println!("cargo:rerun-if-changed={}", rc.with_file_name(f).display());
+        }
+        println!("cargo:rerun-if-changed={}", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/captare.ico").display());
+        let v = env!("CARGO_PKG_VERSION");
+        let n: Vec<u32> = v.split(['.', '-']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
+        let macros = [format!("VER_NUM={},{},{},0", n[0], n[1], n[2]), format!("VER_STR=\"{v}\"")];
+        embed_resource::compile_for(&rc, ["captare"], &macros).manifest_required().unwrap();
     }
 }

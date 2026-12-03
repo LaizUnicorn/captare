@@ -40,6 +40,9 @@ emojis = "0.9"
 clap_complete = "4.6"
 clap_mangen = "0.3"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile.workspace = true
 captare-upload = { workspace = true, features = ["test-util"] }

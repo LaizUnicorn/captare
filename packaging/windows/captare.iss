@@ -14,6 +14,8 @@ Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+SetupIconFile=..\..\assets\icons\captare.ico
+UninstallDisplayIcon={app}\captare.exe
 
 [Files]
 Source: "..\..\target\release\captare.exe"; DestDir: "{app}"; Flags: ignoreversion
