@@ -24,15 +24,16 @@
       <Directory Id="INSTALLFOLDER" Name="Captare" />
     </StandardDirectory>
 
-    <!-- Per-user components need a registry value as their key path. -->
-    <Component Id="App" Directory="INSTALLFOLDER" Guid="*">
+    <!-- Per-user components need a registry value as their key path, and such components
+         need fixed Guids: never change them. -->
+    <Component Id="App" Directory="INSTALLFOLDER" Guid="05CCCBE9-9529-486F-B785-0C5D85A5A029">
       <File Id="CaptareExe" Source="$(var.BinDir)\captare.exe" />
       <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="App" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenu" Guid="*">
+      <Component Id="StartMenu" Guid="2BC0C496-0951-4008-8A58-635909AAE229">
         <Shortcut Id="StartMenuShortcut" Name="Captare" Description="Screenshots, screen recording, annotation and sharing"
                   Target="[INSTALLFOLDER]captare.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
@@ -40,7 +41,7 @@
     </StandardDirectory>
 
     <!-- "Upload with Captare" in Explorer's context menu, for every file. -->
-    <Component Id="ContextMenu" Directory="INSTALLFOLDER" Guid="*">
+    <Component Id="ContextMenu" Directory="INSTALLFOLDER" Guid="6DEC9F5B-9D03-4E80-A71E-8AA1E0242B0C">
       <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\CaptareUpload" Type="string" Value="Upload with Captare" KeyPath="yes" />
       <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\CaptareUpload\command" Type="string"
                      Value="&quot;[INSTALLFOLDER]captare.exe&quot; upload &quot;%1&quot;" />
