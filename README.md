@@ -116,7 +116,7 @@ Download a package from the [Releases page](../../releases):
 | **Debian, Ubuntu, Mint** | `.deb` | `sudo apt install ./captare_*.deb` |
 | **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` |
 | Windows | `Captare-*-setup.exe` | Experimental, see [status](#status). |
-| macOS | `Captare.dmg` | Experimental, see [status](#status). |
+| macOS | `Captare.dmg` | Experimental, see [status](#status). Not in every release yet. |
 
 **Optional helpers**, used when installed: `ffmpeg` (GIF and video tools), GStreamer with
 PipeWire (screen recording on Wayland), `tesseract` (text recognition) and your desktop's
@@ -142,10 +142,9 @@ scripts/build-release.sh          # release build
 scripts/install.sh                # installs to ~/.local (or: sudo scripts/install.sh /usr)
 ```
 
-Package recipes live in [`packaging/`](packaging) (Arch, RPM, Flatpak, Windows, macOS);
-`scripts/build-appimage.sh` and `scripts/build-flatpak.sh` build the portable formats.
-Build anything you distribute with `scripts/build-release.sh`: it keeps the paths of your
-computer out of the binary.
+[docs/development.md](docs/development.md) has the full guide: the packages to install
+on each system (Linux, Windows, macOS), running a development copy next to your installed
+one, tests, debugging, and building every package format.
 
 ## Getting started
 
@@ -242,16 +241,19 @@ tested in nested sessions of every desktop listed above. Some features have unit
 haven't been exercised against real services yet, such as most upload hosts (tested
 against a local mock server).
 
-**Windows and macOS** have their own capture, tray and shortcut code, but haven't been
-built or run yet; consider them experimental until the first release says otherwise.
+**Windows and macOS** have their own capture, tray and shortcut code. Every change is
+built and tested on both, and the Windows installer is installed and started on a clean
+system, but neither has seen daily use yet: consider them experimental.
 
 Not there yet: audio in Windows recordings, and keeping pinned images above other windows
 on Wayland (a KWin window rule can do it on KDE).
 
 ## Contributing
 
-Bug reports, translations and pull requests are welcome. Please run `cargo test
---workspace` and `cargo clippy --workspace` before sending changes.
+Bug reports, translations and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+explains how to report a bug and what a pull request needs;
+[docs/development.md](docs/development.md) explains how to set up the tools and build
+Captare yourself.
 
 ## License
 

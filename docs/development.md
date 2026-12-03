@@ -1,0 +1,251 @@
+# Developing Captare
+
+This guide covers how to set up your computer, build and run Captare from source, test
+your changes, and build the same packages the releases ship. If you only want to install
+Captare, use a package from the [Releases page](../../../releases) instead.
+
+- [1. Get the code](#1-get-the-code)
+- [2. Install the tools](#2-install-the-tools)
+- [3. Build and run](#3-build-and-run)
+- [4. Run a development copy next to your installed one](#4-run-a-development-copy-next-to-your-installed-one)
+- [5. How the code is organised](#5-how-the-code-is-organised)
+- [6. Tests and checks](#6-tests-and-checks)
+- [7. Debugging](#7-debugging)
+- [8. Translations](#8-translations)
+- [9. Building packages](#9-building-packages)
+- [10. Continuous integration and releases](#10-continuous-integration-and-releases)
+
+## 1. Get the code
+
+```sh
+git clone https://github.com/LaizUnicorn/captare.git
+cd captare
+```
+
+## 2. Install the tools
+
+Every platform needs **Rust 1.95 or newer**, installed with [rustup](https://rustup.rs).
+Distribution packages of Rust are often too old.
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+rustup component add clippy
+```
+
+On Linux you also need a C compiler, `pkg-config` and the development files of a few
+system libraries. These are the exact lists CI uses:
+
+**Arch, CachyOS, Manjaro**
+
+```sh
+sudo pacman -S --needed base-devel clang libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2
+```
+
+**Debian, Ubuntu, Mint** (Ubuntu 22.04 or newer, Debian 12 or newer)
+
+```sh
+sudo apt install build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
+```
+
+**Fedora**
+
+```sh
+sudo dnf install gcc clang pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
+```
+
+**Windows:** install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+with the "Desktop development with C++" workload, then rustup. To build the installer,
+also install [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+**macOS:** install the Xcode command line tools (`xcode-select --install`), then rustup.
+To build the `.dmg` with its icon, also install `librsvg` (`brew install librsvg`).
+
+### Optional programs used at run time
+
+Captare runs without these, but some features need them. Install the ones you want to
+work on:
+
+| Feature | Programs |
+|---|---|
+| Screen recording on Wayland | GStreamer with its PipeWire plugin (`gst-plugin-pipewire` / `gstreamer1.0-pipewire`), plus `gst-plugins-base` |
+| GIF export, video tools | `ffmpeg` |
+| Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
+| Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
+
+[desktops.md](desktops.md) lists what each desktop needs.
+
+## 3. Build and run
+
+```sh
+cargo run -p captare                 # starts the app (tray icon and main window)
+cargo run -p captare -- --help       # the command line; anything after -- goes to Captare
+cargo run -p captare -- region       # one command, for example a region capture
+```
+
+The first build downloads and compiles all dependencies and takes several minutes. Later
+builds only recompile what changed. Dependencies are built with optimisations even in
+debug builds (see `[profile.dev.package."*"]` in `Cargo.toml`), so a debug build of
+Captare stays responsive enough to use.
+
+For a fast, optimised build:
+
+```sh
+scripts/build-release.sh             # writes target/release/captare
+scripts/install.sh                   # installs it to ~/.local (or: sudo scripts/install.sh /usr)
+```
+
+## 4. Run a development copy next to your installed one
+
+Captare allows one running copy per session: a second start hands its command to the
+copy that is already running. A development build would therefore talk to your installed
+Captare and share its settings and history.
+
+To keep them apart, give the development copy its own folders:
+
+```sh
+DEV=/tmp/captare-dev
+mkdir -p $DEV/config $DEV/data $DEV/cache $DEV/run && chmod 700 $DEV/run
+WL="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"     # Wayland only: the compositor's socket
+XDG_CONFIG_HOME=$DEV/config XDG_DATA_HOME=$DEV/data XDG_CACHE_HOME=$DEV/cache \
+XDG_RUNTIME_DIR=$DEV/run WAYLAND_DISPLAY="$WL" cargo run -p captare
+```
+
+- `XDG_RUNTIME_DIR` decides which running copy a start talks to, so a separate one makes
+  this a separate copy. Keep its path short: Captare puts a socket in it, and socket paths
+  can't be longer than about 100 characters.
+- `WAYLAND_DISPLAY` must become a full path, because the compositor's socket stays in
+  the original runtime folder. On X11, leave out the `WL=` line and
+  `WAYLAND_DISPLAY="$WL"`.
+
+To try Captare on other desktops without leaving yours, see
+[desktop-testing.md](desktop-testing.md): it runs compositors such as sway, Hyprland,
+GNOME and i3 nested in a window.
+
+## 5. How the code is organised
+
+```
+crates/
+  captare-core     settings, workflows, naming templates, history (SQLite), geometry
+  captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
+  captare-image    annotation document and renderer, effects, encoders, image tools
+  captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
+  captare-tools    OCR, QR, hashing, colors, ffmpeg tools, indexer, folder watcher
+  captare          the app: tray, overlay, editor, windows, command line
+assets/            icons, sounds, fonts and translations (assets/i18n/)
+data/              desktop file, AppStream metadata, KDE service menu
+packaging/         package recipes: Arch, RPM, Flatpak, Windows, macOS
+scripts/           build, install, packaging and translation helpers
+third_party/       a vendored copy of gpui's Linux backend with one fix (see its README)
+docs/              this guide, the command line reference and desktop notes
+```
+
+The lower crates have no user interface and are tested on their own. The `captare` crate
+builds the interface with [gpui](https://gpui-ce.github.io/): `src/ui/` holds the
+windows, `src/app.rs` the app state, `src/cli/` the command line and `src/pipeline.rs`
+what happens after a capture.
+
+## 6. Tests and checks
+
+Run these before sending a change. CI runs the same and fails on any clippy warning.
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+- **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
+  the whole project: it would rewrite thousands of unrelated lines. Match the style of
+  the code around your change.
+- **Translations:** if you add or change text in the interface, run
+  `scripts/update-i18n.sh` (see [Translations](#8-translations)).
+- **Uploads:** the tests never contact real services. Upload code is tested against a
+  local mock server (`captare_upload::mock`).
+- **One crate at a time** is faster while you work, for example
+  `cargo test -p captare-image`.
+
+## 7. Debugging
+
+**Logs.** Captare logs to standard error. `RUST_LOG` gives more detail:
+
+```sh
+RUST_LOG=debug cargo run -p captare
+RUST_LOG=captare=debug,captare_capture=debug cargo run -p captare   # only Captare's own messages
+```
+
+**Test hooks.** Debug builds read `CAPTARE_TEST_*` variables that open a window, page or
+menu in a given state, so you can check a screen without clicking through to it. Release
+builds ignore them. [`crates/captare/src/debug_hooks.rs`](../crates/captare/src/debug_hooks.rs)
+lists every hook with its values. For example:
+
+```sh
+CAPTARE_TEST_WINDOW=1200x800 CAPTARE_TEST_MENU=file-manager cargo run -p captare
+CAPTARE_TEST_HISTORY_WINDOW=grid:0-3 cargo run -p captare -- history
+```
+
+**Other switches:**
+
+| Variable | Effect |
+|---|---|
+| `CAPTARE_OVERLAY=fullscreen` or `layer-shell` | On Wayland, force how the capture overlay is shown |
+| `CAPTARE_CSD=client` | Draw window decorations inside the window, even where the desktop offers its own |
+
+**Examples.** Small programs for checking parts on their own:
+
+```sh
+# What Captare detects on this desktop, and a test capture:
+cargo run -p captare-capture --example smoke -- /tmp/smoke.png
+# Every annotation shape and image effect, rendered to files:
+cargo run -p captare-image --example demo --release
+```
+
+## 8. Translations
+
+Translations are TOML files in [`assets/i18n/`](../assets/i18n). To add a language,
+copy `template.toml` to the language's code (for example `nl.toml`) and translate the
+values.
+
+`scripts/update-i18n.sh` regenerates the template from the source code, then checks
+every translation for missing texts, placeholders and plural forms. Run it after you add
+or change interface text. To see which texts aren't translated yet, enable the
+pseudo-language in a debug build: start with `CAPTARE_TEST_PSEUDO_LANGUAGE=1` and choose
+it in Settings → Language.
+
+## 9. Building packages
+
+Always build packages with `scripts/build-release.sh`, never a plain
+`cargo build --release`. The script keeps the paths of your computer, such as your home
+folder, out of the binary, and refuses a binary that still contains them.
+
+| Package | Command | Notes |
+|---|---|---|
+| Arch | `scripts/build-release.sh && cd packaging/arch/local && makepkg -f` | `packaging/arch/PKGBUILD` builds from a release tarball instead |
+| Debian / Ubuntu | `cargo install cargo-deb`, then `scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build` | Writes `target/debian/*.deb` |
+| Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs a source tarball in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
+| AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
+| Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
+| Windows | `cargo build --release -p captare`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
+| macOS | `packaging/macos/bundle.sh` | Writes `target/Captare.app` and `target/Captare.dmg` |
+
+An AppImage only runs on systems whose glibc is at least as new as the one it was built
+on. Release AppImages are built on Ubuntu 22.04 (glibc 2.35), so one built on a newer
+distribution won't run on older ones.
+
+## 10. Continuous integration and releases
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull
+request:
+
+1. Tests and clippy on Linux; tests on Windows and macOS.
+2. Every package is built.
+3. Every package is installed on a clean system (Ubuntu, Debian, Fedora, Arch, plus
+   Flatpak, AppImage, Windows and macOS) and started.
+
+Each package is kept as a download on the run's page, so you can try a pull request's
+build without building it yourself.
+
+To publish a release, set the version in `Cargo.toml`, `packaging/rpm/captare.spec`
+(with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
+`packaging/windows/captare.iss` and `packaging/macos/Info.plist`, then push a tag such
+as `v0.2.0`. When every check passes, CI publishes all packages and a `SHA256SUMS.txt` on
+the Releases page. The macOS `.dmg` is optional: if no Mac runner is available, the
+release goes out without it, and re-running the failed macOS jobs later adds it.
