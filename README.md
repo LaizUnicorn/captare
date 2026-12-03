@@ -116,7 +116,6 @@ Download a package from the [Releases page](../../releases):
 | **Debian, Ubuntu, Mint** | `.deb` | `sudo apt install ./captare_*.deb` |
 | **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` |
 | Windows | `Captare-*-setup.exe` | Experimental, see [status](#status). |
-| macOS | `Captare.dmg` | Experimental, see [status](#status). Not in every release yet. |
 
 **Optional helpers**, used when installed: `ffmpeg` (GIF and video tools), GStreamer with
 PipeWire (screen recording on Wayland), `tesseract` (text recognition) and your desktop's
@@ -143,7 +142,7 @@ scripts/install.sh                # installs to ~/.local (or: sudo scripts/insta
 ```
 
 [docs/development.md](docs/development.md) has the full guide: the packages to install
-on each system (Linux, Windows, macOS), running a development copy next to your installed
+on each system (Linux, Windows), running a development copy next to your installed
 one, tests, debugging, and building every package format.
 
 ## Getting started
@@ -241,9 +240,9 @@ tested in nested sessions of every desktop listed above. Some features have unit
 haven't been exercised against real services yet, such as most upload hosts (tested
 against a local mock server).
 
-**Windows and macOS** have their own capture, tray and shortcut code. Every change is
-built and tested on both, and the Windows installer is installed and started on a clean
-system, but neither has seen daily use yet: consider them experimental.
+**Windows** has its own capture, tray and shortcut code. Every change is built and tested
+on it, and the installer is installed and started on a clean system, but it hasn't seen
+daily use yet: consider it experimental.
 
 Not there yet: audio in Windows recordings, and keeping pinned images above other windows
 on Wayland (a KWin window rule can do it on KDE).
