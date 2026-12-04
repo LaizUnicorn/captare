@@ -35,6 +35,7 @@ interprocess = "2"
 rand.workspace = true
 subtle = "2"
 ureq.workspace = true
+sha2.workspace = true
 kamadak-exif = "0.6"
 emojis = "0.9"
 clap_complete = "4.6"

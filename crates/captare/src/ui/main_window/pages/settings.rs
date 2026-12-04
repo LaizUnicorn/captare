@@ -10,6 +10,8 @@ impl MainWindow {
             (c.general.clone(), c.capture.clone(), c.region.clone(), c.recording.clone(), c.upload.clone(), c.ocr.clone(), c.history.clone())
         };
         let ocr_languages = ocr.languages.clone();
+        let update_time_ok = crate::updater::parse_check_time(&general.update_check_time).is_some();
+        let update_time = self.bound_text("update-time", general.update_check_time.clone(), "00:00", |c, v| c.general.update_check_time = v.trim().to_string(), window, cx);
         let ent = cx.entity();
         let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
         let r1 = refresh.clone();
@@ -113,6 +115,12 @@ impl MainWindow {
                         t,
                     ))
                     .child(row(
+                        tr("Close to Tray"),
+                        Some(tr("Closing the main window keeps Captare running in the tray; when off, it quits Captare")),
+                        self.toggle("close-tray", general.close_to_tray, |c| c.general.close_to_tray = !c.general.close_to_tray, t),
+                        t,
+                    ))
+                    .child(row(
                         tr("Start with the Desktop"),
                         Some(tr("Runs in the background after you log in")),
                         switch("autostart", autostart_on, t).on_click(move |_, _, cx| {
@@ -161,6 +169,49 @@ impl MainWindow {
                             },
                             t,
                         ),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Updates")), t)
+                    .child(row(
+                        tr("Check for Updates Automatically"),
+                        Some(tr("Once a day; Captare asks before downloading and installing anything")),
+                        self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
+                        t,
+                    ))
+                    .when(general.check_updates, |d| {
+                        d.child(row(tr("Check At"), Some(tr("24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs")), div().w(px(90.0)).child(update_time), t))
+                            .when(!update_time_ok, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not a valid time; checking at 00:00 instead."))))
+                    })
+                    .child(row(
+                        tr("Update Badge"),
+                        Some(tr("Show a \"!\" on the tray icon while an update is available")),
+                        switch("update-badge", general.update_badge, t).on_click(|_, _, cx| {
+                            AppState::update_config(cx, |c| c.general.update_badge = !c.general.update_badge);
+                            crate::updater::apply_badge(cx);
+                            cx.refresh_windows();
+                        }),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Check Now"),
+                        Some(&if crate::updater::update_available() {
+                            trf!("Installed: Captare {version}. A newer version is available.", version = crate::updater::current())
+                        } else {
+                            trf!("Installed: Captare {version}", version = crate::updater::current())
+                        }),
+                        button(
+                            "check-updates",
+                            if crate::updater::busy() { tr("Checking…") } else { tr("Check for Updates") },
+                            ButtonKind::Normal,
+                            t,
+                        )
+                        .on_click(|_, _, cx| {
+                            if !crate::updater::busy() {
+                                crate::updater::check_now(cx);
+                            }
+                        }),
                         t,
                     )),
             )

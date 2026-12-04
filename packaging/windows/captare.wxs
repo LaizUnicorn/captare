@@ -55,6 +55,14 @@
                      Value="&quot;[INSTALLFOLDER]captare.exe&quot; upload &quot;%1&quot;" />
     </Component>
 
+    <!-- Start Captare once installing finishes, with the normal or progress-only UI
+         (msiexec /passive, which Captare's updater uses); not in fully silent installs
+         (/qn) or when removing. -->
+    <CustomAction Id="LaunchCaptare" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]captare.exe&quot;" Execute="immediate" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchCaptare" After="InstallFinalize" Condition="UILevel &gt; 2 AND NOT REMOVE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main">
       <ComponentRef Id="App" />
       <ComponentRef Id="StartMenu" />

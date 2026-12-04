@@ -139,6 +139,13 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 focus: cx.focus_handle(),
             };
             mw.focus.focus(window, cx);
+            // "Close to Tray" off: closing the main window quits Captare.
+            crate::ui::csd::on_close(window, cx, |_, cx| {
+                if !AppState::config(cx).general.close_to_tray {
+                    cx.defer(crate::app::quit_app);
+                }
+                true
+            });
             #[cfg(debug_assertions)]
             mw.open_test_menu();
             // Debug hook: open the preview the way a click does (full screen per settings).

@@ -8,6 +8,8 @@
 
 use std::path::PathBuf;
 
+/// Updater: pretend to be this version (e.g. `0.1.0`, to be offered the latest release).
+pub const VERSION: &str = "CAPTARE_TEST_VERSION";
 /// Colon-separated files preloaded into tool windows.
 pub const FILES: &str = "CAPTARE_TEST_FILES";
 /// `WxH`: open the main window at this size.

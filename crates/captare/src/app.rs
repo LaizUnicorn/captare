@@ -16,7 +16,7 @@ use crate::state::AppState;
 use crate::theme::Theme;
 use crate::{pipeline, ui};
 
-struct TrayGlobal(Option<crate::tray::TrayHandle>);
+pub(crate) struct TrayGlobal(pub(crate) Option<crate::tray::TrayHandle>);
 impl Global for TrayGlobal {}
 
 fn workflow_names(w: &[captare_core::task::Workflow]) -> Vec<String> {
@@ -106,8 +106,16 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         // us, so keep looking for a while before telling the user how to get one.
         let wait_for_tray = show_tray && !has_tray;
         let nothing_to_show = background && initial.is_none();
+        // The first start after installing or updating opens the window, whatever
+        // "Start Minimized to Tray" says, so a new install doesn't seem to do nothing.
+        let first_run = crate::updater::first_run_of_this_version();
+        crate::updater::start(cx);
         match initial {
             Some(c) => commands.send(c),
+            None if first_run => {
+                crate::updater::mark_first_run_done();
+                commands.send(Command::ShowMain { page: None })
+            }
             // `--background` (autostart) opens no window while a tray icon can appear; if
             // none does, the window opens after all, or the app would be unreachable.
             None if background => {
@@ -619,6 +627,10 @@ fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx
 
 /// Quit: stop accepting commands first (a `captare` started meanwhile starts its own
 /// instance instead of handing its command to this one), stop a recording, then exit.
+pub(crate) fn quit_app(cx: &mut App) {
+    quit(cx)
+}
+
 fn quit(cx: &mut App) {
     crate::ipc::begin_shutdown();
     if let Ok(mut r) = AppState::get(cx).recorder.lock()

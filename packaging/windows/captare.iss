@@ -33,4 +33,12 @@ Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload\command"; ValueType: string; ValueData: """{app}\captare.exe"" upload ""%1"""
 
 [Run]
-Filename: "{app}\captare.exe"; Description: "Launch Captare"; Flags: nowait postinstall skipifsilent
+; Starts Captare when the installer finishes: a ticked box on the last page, and in silent
+; installs only when asked with /LAUNCH=1 (Captare's updater does).
+Filename: "{app}\captare.exe"; Description: "Launch Captare"; Flags: nowait postinstall; Check: ShouldLaunch
+
+[Code]
+function ShouldLaunch: Boolean;
+begin
+  Result := (not WizardSilent) or (ExpandConstant('{param:LAUNCH|0}') = '1');
+end;

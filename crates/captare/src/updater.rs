@@ -1,0 +1,728 @@
+//! Updates: once a day (when on in Settings) and on "Check Now", ask GitHub for the
+//! latest release; when it is newer, offer to download and install it.
+//!
+//! How it installs depends on how Captare was installed:
+//! * AppImage: the new AppImage replaces the running one, then Captare restarts.
+//! * Arch, Debian/Ubuntu, Fedora packages: the package manager installs the new package
+//!   through `pkexec` (the desktop asks for the password), then Captare restarts.
+//! * Windows: the matching installer (.exe or .msi) runs, which starts Captare again.
+//! * Flatpak, macOS and builds from source: the release page opens instead.
+//!
+//! Downloads are checked against the release's SHA256SUMS.txt before anything runs.
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use gpui::{App, AppContext as _, AsyncApp};
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::tr;
+use crate::state::AppState;
+
+const LATEST_API: &str = "https://api.github.com/repos/LaizUnicorn/captare/releases/latest";
+/// The running version (debug builds: `CAPTARE_TEST_VERSION` overrides it).
+pub fn current() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| crate::debug_hooks::value(crate::debug_hooks::VERSION).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()))
+}
+/// Largest download accepted (the packages are ~20 MB).
+const MAX_DOWNLOAD: u64 = 400 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------------------
+// Remembered state (data dir, updates.json)
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct UpdateState {
+    /// Unix time of the last automatic or manual check.
+    last_check: u64,
+    /// A version the user chose to skip (automatic checks don't offer it again).
+    skipped: String,
+    /// The version that ran last: a different one means a new install or an update.
+    last_run_version: String,
+    /// The newer version the last check found (empty: none), for the tray badge.
+    available: String,
+}
+
+fn state_file() -> PathBuf {
+    captare_core::paths::data_dir().join("updates.json")
+}
+
+fn load_state() -> UpdateState {
+    std::fs::read(state_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_state(s: &UpdateState) {
+    let path = state_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = serde_json::to_vec_pretty(s).map_err(anyhow::Error::from).and_then(|b| Ok(std::fs::write(&path, b)?)) {
+        log::warn!("cannot save {}: {e:#}", path.display());
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Whether this version hasn't opened its window yet (a new install or an update).
+pub fn first_run_of_this_version() -> bool {
+    load_state().last_run_version != current()
+}
+
+/// Record that this version opened its window.
+pub fn mark_first_run_done() {
+    let mut s = load_state();
+    if s.last_run_version == current() {
+        return;
+    }
+    log::info!("first run of Captare {} (last: {})", current(), if s.last_run_version.is_empty() { "none" } else { &s.last_run_version });
+    s.last_run_version = current().to_string();
+    save_state(&s);
+}
+
+// ---------------------------------------------------------------------------------------
+// Schedule
+
+/// `"HH:MM"` (24-hour; also `"H:MM"`, `"HH"`) → minutes after midnight.
+pub fn parse_check_time(s: &str) -> Option<u32> {
+    let s = s.trim();
+    let (h, m) = s.split_once(':').unwrap_or((s, "0"));
+    let (h, m): (u32, u32) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// The latest scheduled check time at or before `now` (local time): today at `minutes`
+/// after midnight once that has passed, else yesterday's.
+fn last_due(now: chrono::DateTime<chrono::Local>, minutes: u32) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::{Days, NaiveTime, TimeZone as _};
+    let at = NaiveTime::from_hms_opt(minutes / 60, minutes % 60, 0)?;
+    let today = chrono::Local.from_local_datetime(&now.date_naive().and_time(at)).earliest()?;
+    if today <= now { Some(today) } else { chrono::Local.from_local_datetime(&now.date_naive().checked_sub_days(Days::new(1))?.and_time(at)).earliest() }
+}
+
+/// Whether the daily check is due: its time today (or yesterday) has passed since the
+/// last check. A computer that was off or asleep then checks once it runs again.
+fn due(last_check: u64, now: chrono::DateTime<chrono::Local>, minutes: u32) -> bool {
+    last_due(now, minutes).is_some_and(|t| (last_check as i64) < t.timestamp())
+}
+
+// ---------------------------------------------------------------------------------------
+// Versions
+
+/// `"v1.2.3"` / `"1.2.3-1"` → `[1, 2, 3]`.
+fn parse_version(v: &str) -> Option<Vec<u64>> {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let core = v.split(['-', '+']).next()?;
+    let parts: Option<Vec<u64>> = core.split('.').map(|p| p.parse().ok()).collect();
+    parts.filter(|p| !p.is_empty())
+}
+
+/// Whether `candidate` is newer than `current`.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(mut a), Some(mut b)) => {
+            let n = a.len().max(b.len());
+            a.resize(n, 0);
+            b.resize(n, 0);
+            a > b
+        }
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// How Captare was installed
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallKind {
+    AppImage,
+    Arch,
+    Deb,
+    Rpm,
+    Flatpak,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    WindowsSetup,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    WindowsMsi,
+    /// macOS, a build from source, or anything else: the release page opens.
+    Manual,
+}
+
+impl InstallKind {
+    /// Whether Captare can install the update itself.
+    pub fn installs_itself(self) -> bool {
+        !matches!(self, InstallKind::Flatpak | InstallKind::Manual)
+    }
+
+    /// The release file for this kind.
+    fn matches_asset(self, name: &str) -> bool {
+        let n = name.to_ascii_lowercase();
+        match self {
+            InstallKind::AppImage => n.ends_with(".appimage") && n.contains(std::env::consts::ARCH),
+            InstallKind::Arch => n.ends_with(".pkg.tar.zst") && n.contains(std::env::consts::ARCH),
+            InstallKind::Deb => n.ends_with(".deb") && n.contains(if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }),
+            InstallKind::Rpm => n.ends_with(".rpm") && n.contains(std::env::consts::ARCH),
+            InstallKind::WindowsSetup => n.ends_with("-setup.exe"),
+            InstallKind::WindowsMsi => n.ends_with(".msi"),
+            InstallKind::Flatpak | InstallKind::Manual => false,
+        }
+    }
+}
+
+pub fn install_kind() -> InstallKind {
+    let exe = std::env::current_exe().ok();
+    detect_kind(exe.as_deref())
+}
+
+#[cfg(target_os = "linux")]
+fn detect_kind(exe: Option<&Path>) -> InstallKind {
+    if std::env::var_os("APPIMAGE").is_some_and(|p| Path::new(&p).is_file()) {
+        return InstallKind::AppImage;
+    }
+    if Path::new("/.flatpak-info").exists() {
+        return InstallKind::Flatpak;
+    }
+    let Some(exe) = exe.filter(|e| e.starts_with("/usr/")) else { return InstallKind::Manual };
+    let owns = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .arg(exe)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if owns("pacman", &["-Qqo"]) {
+        InstallKind::Arch
+    } else if owns("dpkg", &["-S"]) {
+        InstallKind::Deb
+    } else if owns("rpm", &["-qf"]) {
+        InstallKind::Rpm
+    } else {
+        InstallKind::Manual
+    }
+}
+
+#[cfg(windows)]
+fn detect_kind(exe: Option<&Path>) -> InstallKind {
+    let Some(dir) = exe.and_then(Path::parent) else { return InstallKind::Manual };
+    // Inno Setup leaves its uninstaller next to the program; the .msi installs into
+    // %LOCALAPPDATA%\Programs\Captare without one.
+    if dir.join("unins000.exe").is_file() {
+        return InstallKind::WindowsSetup;
+    }
+    let msi_dir = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Programs").join("Captare"));
+    if msi_dir.is_some_and(|d| same_dir(&d, dir)) {
+        return InstallKind::WindowsMsi;
+    }
+    InstallKind::Manual
+}
+
+#[cfg(windows)]
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn detect_kind(_exe: Option<&Path>) -> InstallKind {
+    InstallKind::Manual
+}
+
+// ---------------------------------------------------------------------------------------
+// GitHub
+
+#[derive(Debug, Clone, Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    html_url: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Release {
+    pub version: String,
+    pub page: String,
+    pub notes: String,
+    assets: Vec<GhAsset>,
+}
+
+fn agent(settings: &captare_core::config::UploadSettings, timeout: Duration) -> Result<ureq::Agent> {
+    // The user's proxy applies here too, like every other request.
+    let proxy = match settings.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => Some(ureq::Proxy::new(p).map_err(|e| anyhow!("invalid proxy: {e}"))?),
+        None => None,
+    };
+    Ok(ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .https_only(true)
+        .proxy(proxy)
+        .user_agent(captare_upload::http::USER_AGENT)
+        .build()
+        .into())
+}
+
+/// The latest published release.
+fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Release> {
+    let agent = agent(settings, Duration::from_secs(30))?;
+    let rel: GhRelease = agent
+        .get(LATEST_API)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .context("asking GitHub for the latest release")?
+        .body_mut()
+        .read_json()
+        .context("reading GitHub's answer")?;
+    if rel.draft || rel.prerelease {
+        bail!("the latest release is not final");
+    }
+    Ok(Release {
+        version: rel.tag_name.trim_start_matches(['v', 'V']).to_string(),
+        page: rel.html_url,
+        notes: rel.body.unwrap_or_default(),
+        assets: rel.assets,
+    })
+}
+
+/// Download `asset` into `dest`, checking its size and SHA-256.
+fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    if asset.size > MAX_DOWNLOAD {
+        bail!("{} is unexpectedly large", asset.name);
+    }
+    let mut resp = agent.get(&asset.browser_download_url).call().with_context(|| format!("downloading {}", asset.name))?;
+    let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
+    let mut file = std::fs::File::create(dest).with_context(|| format!("creating {}", dest.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf).with_context(|| format!("downloading {}", asset.name))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        std::io::Write::write_all(&mut file, &buf[..n])?;
+    }
+    file.sync_all()?;
+    let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if !got.eq_ignore_ascii_case(sha256) {
+        let _ = std::fs::remove_file(dest);
+        bail!("{} doesn't match its checksum; nothing was installed", asset.name);
+    }
+    Ok(())
+}
+
+/// The SHA-256 of `name` in a SHA256SUMS file (`<hash>  <name>` lines).
+fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (hash, file) = l.trim().split_once(char::is_whitespace)?;
+        let file = file.trim().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Checking
+
+/// Start the daily check (it does nothing while turned off in Settings), and show the
+/// badge for an update an earlier check found.
+pub fn start(cx: &mut App) {
+    let available = load_state().available;
+    set_available(is_newer(&available, current()), cx);
+    cx.spawn(async move |cx| {
+        // Let the app settle (and the network come up at login) first.
+        cx.background_executor().timer(Duration::from_secs(60)).await;
+        let mut last_check = load_state().last_check;
+        loop {
+            let (on, at) = cx.update(|cx| {
+                let g = &AppState::config(cx).general;
+                (g.check_updates, parse_check_time(&g.update_check_time).unwrap_or(0))
+            });
+            if on && due(last_check, chrono::Local::now(), at) {
+                check(false, cx).await;
+                last_check = load_state().last_check;
+            } else if !on {
+                last_check = load_state().last_check;
+            }
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+        }
+    })
+    .detach();
+}
+
+static AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a check found a newer version (not skipped).
+pub fn update_available() -> bool {
+    AVAILABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn set_available(on: bool, cx: &mut App) {
+    AVAILABLE.store(on, std::sync::atomic::Ordering::Relaxed);
+    apply_badge(cx);
+}
+
+/// Show or hide the tray badge from the state and the "Update Badge" setting.
+pub fn apply_badge(cx: &mut App) {
+    let on = update_available() && AppState::config(cx).general.update_badge;
+    if on != crate::icon::badge_on() {
+        crate::icon::set_badge(on);
+        if let Some(t) = cx.global::<crate::app::TrayGlobal>().0.as_ref() {
+            t.refresh_icon();
+        }
+    }
+}
+
+/// "Check Now" in Settings.
+pub fn check_now(cx: &mut App) {
+    cx.spawn(async move |cx| check(true, cx).await).detach();
+}
+
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a check or an update download is running (Settings disables "Check Now").
+pub fn busy() -> bool {
+    CHECKING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+struct Busy;
+impl Busy {
+    fn take() -> Option<Busy> {
+        (!CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Busy)
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+async fn check(manual: bool, cx: &mut AsyncApp) {
+    let Some(_busy) = Busy::take() else { return };
+    cx.update(|cx| cx.refresh_windows());
+    let settings = cx.update(|cx| AppState::config(cx).upload.clone());
+    let result = cx.background_spawn(async move { fetch_latest(&settings) }).await;
+    let mut state = load_state();
+    state.last_check = now();
+    if let Ok(rel) = &result {
+        state.available = if is_newer(&rel.version, current()) { rel.version.clone() } else { String::new() };
+        let show = !state.available.is_empty() && (manual || state.skipped != rel.version);
+        cx.update(|cx| set_available(show, cx));
+    }
+    save_state(&state);
+    match result {
+        Err(e) => {
+            log::warn!("update check failed: {e:#}");
+            if manual {
+                cx.update(|cx| crate::pipeline::error(tr("Cannot check for updates"), &e, cx));
+            }
+        }
+        Ok(rel) if !is_newer(&rel.version, current()) => {
+            log::info!("update check: {} is up to date (latest {})", current(), rel.version);
+            if manual {
+                cx.update(|cx| crate::ui::dialogs::show_message(tr("Captare Is Up to Date"), &trf!("You have the latest version, {version}.", version = current()), cx));
+            }
+        }
+        Ok(rel) if !manual && state.skipped == rel.version => log::info!("update check: {} is available but skipped", rel.version),
+        Ok(rel) => {
+            log::info!("update check: {} is available", rel.version);
+            drop(_busy);
+            cx.update(|cx| cx.refresh_windows());
+            offer(rel, manual, cx).await;
+        }
+    }
+    cx.update(|cx| cx.refresh_windows());
+}
+
+/// Ask whether to install `rel`, then do it.
+async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
+    let kind = install_kind();
+    let asset_ok = rel.assets.iter().any(|a| kind.matches_asset(&a.name));
+    let installs = kind.installs_itself() && asset_ok;
+    let details = note_lines(&rel.notes);
+    let spec = crate::ui::confirm::Confirm {
+        title: tr("Update").into(),
+        heading: trf!("Captare {version} Is Available", version = rel.version),
+        message: if installs {
+            trf!("You have {current}. Download and install the new version now? Captare restarts when it's done.", current = current())
+        } else {
+            trf!("You have {current}. Open the download page?", current = current())
+        },
+        details,
+        confirm: if installs { tr("Download and Install").into() } else { tr("Open Download Page").into() },
+        cancel: tr("Later").into(),
+        danger: false,
+        checkbox: (!manual).then(|| tr("Skip this version").into()),
+    };
+    let answer = crate::ui::confirm::ask(spec, cx).await;
+    if answer.checked {
+        let mut s = load_state();
+        s.skipped = rel.version.clone();
+        save_state(&s);
+        cx.update(|cx| set_available(false, cx));
+    }
+    if !answer.confirmed {
+        return;
+    }
+    if !installs {
+        if let Err(e) = captare_capture::portal::open_uri(&rel.page) {
+            cx.update(|cx| crate::pipeline::error(tr("Update"), &e, cx));
+        }
+        return;
+    }
+    let Some(_busy) = Busy::take() else { return };
+    cx.update(|cx| {
+        crate::pipeline::notify_text(trf!("Downloading Captare {version}…", version = rel.version), "", cx);
+        cx.refresh_windows();
+    });
+    let settings = cx.update(|cx| AppState::config(cx).upload.clone());
+    let version = rel.version.clone();
+    let prepared = cx.background_spawn(async move { prepare(&rel, kind, &settings) }).await;
+    match prepared {
+        Ok(file) => {
+            log::info!("installing Captare {version} from {}", file.display());
+            let installed = cx.background_spawn(async move { install(kind, &file) }).await;
+            match installed {
+                Ok(Restart::Now(exe)) => cx.update(|cx| restart(exe, cx)),
+                Ok(Restart::ByInstaller) => cx.update(|cx| crate::app::quit_app(cx)),
+                Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
+            }
+        }
+        Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
+    }
+    cx.update(|cx| cx.refresh_windows());
+}
+
+/// The first lines of the release notes as plain text (Markdown marks removed, the
+/// "Full Changelog" link left out).
+fn note_lines(notes: &str) -> Vec<String> {
+    notes
+        .lines()
+        .map(|l| {
+            let mut l = l.trim().trim_start_matches(['#', '*', '-', '>']).trim().replace("**", "").replace("__", "").replace('`', "");
+            // [text](url) → text
+            while let Some(open) = l.find('[') {
+                let Some(mid) = l[open..].find("](").map(|i| open + i) else { break };
+                let Some(close) = l[mid..].find(')').map(|i| mid + i) else { break };
+                l = format!("{}{}{}", &l[..open], &l[open + 1..mid], &l[close + 1..]);
+            }
+            l.trim().to_string()
+        })
+        .filter(|l| !l.is_empty() && !l.to_ascii_lowercase().starts_with("full changelog"))
+        .take(6)
+        .collect()
+}
+
+/// Download the release file for `kind` and verify it; returns where it is.
+fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::UploadSettings) -> Result<PathBuf> {
+    let asset = rel.assets.iter().find(|a| kind.matches_asset(&a.name)).ok_or_else(|| anyhow!("the release has no file for this kind of install"))?;
+    let sums_asset = rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt")).ok_or_else(|| anyhow!("the release has no SHA256SUMS.txt"))?;
+    let agent = agent(settings, Duration::from_secs(15 * 60))?;
+    let sums = agent.get(&sums_asset.browser_download_url).call().context("downloading SHA256SUMS.txt")?.body_mut().with_config().limit(64 * 1024).read_to_string()?;
+    let sha = checksum_for(&sums, &asset.name).ok_or_else(|| anyhow!("{} is not in SHA256SUMS.txt", asset.name))?;
+    // Only a plain file name may come from the release.
+    if asset.name.contains(['/', '\\']) || asset.name.starts_with('.') {
+        bail!("unexpected file name {:?}", asset.name);
+    }
+    let dest = match kind {
+        // Next to the AppImage, so the final rename stays on one filesystem.
+        InstallKind::AppImage => {
+            let current = PathBuf::from(std::env::var_os("APPIMAGE").ok_or_else(|| anyhow!("APPIMAGE is not set"))?);
+            let dir = current.parent().ok_or_else(|| anyhow!("no folder for {}", current.display()))?.to_path_buf();
+            dir.join(format!(".{}.update", asset.name))
+        }
+        _ => {
+            let dir = captare_core::paths::cache_dir().join("updates");
+            std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+            // Leftovers of earlier updates.
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+            dir.join(&asset.name)
+        }
+    };
+    download(&agent, asset, &sha, &dest)?;
+    Ok(dest)
+}
+
+enum Restart {
+    /// Start this program, then quit.
+    Now(PathBuf),
+    /// The installer starts Captare again once it has finished; quit now so it can
+    /// replace the program.
+    ByInstaller,
+}
+
+fn install(kind: InstallKind, file: &Path) -> Result<Restart> {
+    use std::process::Command;
+    let run = |c: &mut Command| -> Result<()> {
+        let st = c.status().with_context(|| format!("running {:?}", c.get_program()))?;
+        if !st.success() {
+            bail!("{:?} failed ({st}); the update was not installed", c.get_program());
+        }
+        Ok(())
+    };
+    match kind {
+        InstallKind::AppImage => {
+            let current = PathBuf::from(std::env::var_os("APPIMAGE").ok_or_else(|| anyhow!("APPIMAGE is not set"))?);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
+            }
+            std::fs::rename(file, &current).with_context(|| format!("replacing {}", current.display()))?;
+            Ok(Restart::Now(current))
+        }
+        InstallKind::Arch | InstallKind::Deb | InstallKind::Rpm => {
+            // The desktop's polkit agent asks for the password.
+            let mut c = Command::new("pkexec");
+            match kind {
+                InstallKind::Arch => c.args(["pacman", "-U", "--noconfirm"]),
+                InstallKind::Deb => c.args(["apt-get", "install", "-y"]),
+                _ if which("dnf") => c.args(["dnf", "install", "-y"]),
+                _ => c.args(["rpm", "-U"]),
+            };
+            c.arg(file);
+            run(&mut c).map_err(|e| if which("pkexec") { e } else { anyhow!("pkexec is missing, so the package can't be installed from Captare. Install {} yourself.", file.display()) })?;
+            let _ = std::fs::remove_file(file);
+            Ok(Restart::Now(std::env::current_exe()?))
+        }
+        InstallKind::WindowsSetup => {
+            // /LAUNCH=1: the installer starts Captare when it's done (captare.iss).
+            Command::new(file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/LAUNCH=1"]).spawn().context("starting the installer")?;
+            Ok(Restart::ByInstaller)
+        }
+        InstallKind::WindowsMsi => {
+            // /passive shows progress only; the package starts Captare when it's done.
+            Command::new("msiexec").arg("/i").arg(file).args(["/passive", "/norestart"]).spawn().context("starting msiexec")?;
+            Ok(Restart::ByInstaller)
+        }
+        InstallKind::Flatpak | InstallKind::Manual => bail!("Captare can't install updates for this kind of install"),
+    }
+}
+
+fn which(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+}
+
+/// Quit and start `exe` (the new version) in our place.
+fn restart(exe: PathBuf, cx: &mut App) {
+    // New `captare` processes stop handing their commands to this instance and wait
+    // for it to exit (see main.rs).
+    crate::ipc::begin_shutdown();
+    let mut c = std::process::Command::new(&exe);
+    // The AppImage runtime sets these for the old image; the new one sets its own.
+    for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        c.env_remove(v);
+    }
+    match c.spawn() {
+        Ok(_) => crate::app::quit_app(cx),
+        Err(e) => crate::pipeline::error(tr("Update installed"), &anyhow!("restart Captare to use the new version ({e})"), cx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_notes_become_plain_lines() {
+        let notes = "## What's new\r\n* **Windows:** the [overlay](https://x/1) fits the screen\r\n\r\n**Full Changelog**: https://github.com/a/b/compare/v1...v2";
+        assert_eq!(note_lines(notes), ["What's new", "Windows: the overlay fits the screen"]);
+        assert!(note_lines("**Full Changelog**: https://x").is_empty());
+    }
+
+    #[test]
+    fn check_times() {
+        assert_eq!(parse_check_time("00:00"), Some(0));
+        assert_eq!(parse_check_time("9:05"), Some(9 * 60 + 5));
+        assert_eq!(parse_check_time("23"), Some(23 * 60));
+        assert_eq!(parse_check_time("24:00"), None);
+        assert_eq!(parse_check_time("noon"), None);
+    }
+
+    #[test]
+    fn the_daily_check_is_due_once_its_time_passed() {
+        use chrono::TimeZone as _;
+        let at = |h, m| chrono::Local.with_ymd_and_hms(2026, 12, 3, h, m, 0).unwrap();
+        let ts = |d: chrono::DateTime<chrono::Local>| d.timestamp() as u64;
+        // Midnight: checked at 00:30 today, so not again until tomorrow.
+        assert!(!due(ts(at(0, 30)), at(15, 0), 0));
+        // Last checked yesterday evening: due today.
+        assert!(due(ts(at(0, 30)) - 3 * 3600, at(0, 31), 0));
+        // 18:00: not yet at 17:59 when it ran yesterday at 18:00; due at 18:00.
+        assert!(!due(ts(at(18, 0)) - 86400, at(17, 59), 18 * 60));
+        assert!(due(ts(at(18, 0)) - 86400, at(18, 0), 18 * 60));
+        // Never checked: due.
+        assert!(due(0, at(12, 0), 0));
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert!(is_newer("0.1.10", "0.1.9"));
+        assert!(is_newer("v0.2.0", "0.1.1"));
+        assert!(is_newer("1.0", "0.9.9"));
+        assert!(!is_newer("0.1.1", "0.1.1"));
+        assert!(!is_newer("0.1.1-2", "0.1.1"));
+        assert!(!is_newer("0.1.0", "0.1.1"));
+        assert!(!is_newer("garbage", "0.1.1"));
+    }
+
+    #[test]
+    fn picks_the_file_for_each_install() {
+        let names = [
+            "captare-0.1.2-1-x86_64.pkg.tar.zst",
+            "captare-0.1.2-1.fc45.x86_64.rpm",
+            "Captare-0.1.2-setup.exe",
+            "Captare-0.1.2-x64.msi",
+            "Captare-x86_64.AppImage",
+            "Captare.flatpak",
+            "captare_0.1.2-1_amd64.deb",
+            "SHA256SUMS.txt",
+        ];
+        let pick = |k: InstallKind| names.iter().filter(|n| k.matches_asset(n)).copied().collect::<Vec<_>>();
+        if cfg!(target_arch = "x86_64") {
+            assert_eq!(pick(InstallKind::AppImage), ["Captare-x86_64.AppImage"]);
+            assert_eq!(pick(InstallKind::Arch), ["captare-0.1.2-1-x86_64.pkg.tar.zst"]);
+            assert_eq!(pick(InstallKind::Deb), ["captare_0.1.2-1_amd64.deb"]);
+            assert_eq!(pick(InstallKind::Rpm), ["captare-0.1.2-1.fc45.x86_64.rpm"]);
+        }
+        assert_eq!(pick(InstallKind::WindowsSetup), ["Captare-0.1.2-setup.exe"]);
+        assert_eq!(pick(InstallKind::WindowsMsi), ["Captare-0.1.2-x64.msi"]);
+        assert!(pick(InstallKind::Flatpak).is_empty() && pick(InstallKind::Manual).is_empty());
+    }
+
+    #[test]
+    fn reads_checksums() {
+        let a = "a".repeat(64);
+        let b = "B".repeat(64);
+        let sums = format!("{a}  Captare-x86_64.AppImage\n{b} *captare_0.1.2-1_amd64.deb\nnot a line\n");
+        assert_eq!(checksum_for(&sums, "Captare-x86_64.AppImage"), Some(a));
+        assert_eq!(checksum_for(&sums, "captare_0.1.2-1_amd64.deb"), Some("b".repeat(64)));
+        assert_eq!(checksum_for(&sums, "Captare.flatpak"), None);
+    }
+}

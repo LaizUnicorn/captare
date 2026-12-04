@@ -28,6 +28,7 @@ const XEMBED_MAPPED: u32 = 1;
 enum Msg {
     Mono(Option<[u8; 3]>),
     Recording(bool),
+    Redraw,
 }
 
 /// A running XEmbed icon; dropping it removes the icon.
@@ -42,6 +43,10 @@ impl XEmbedTray {
 
     pub fn set_recording(&self, on: bool) {
         let _ = self.tx.send(Msg::Recording(on));
+    }
+
+    pub fn redraw(&self) {
+        let _ = self.tx.send(Msg::Redraw);
     }
 }
 
@@ -185,6 +190,7 @@ impl Icon {
                         self.recording = r;
                         self.draw()?;
                     }
+                    Ok(Msg::Redraw) => self.draw()?,
                     Err(mpsc::TryRecvError::Empty) => break,
                     // The handle was dropped: remove the icon.
                     Err(mpsc::TryRecvError::Disconnected) => {
@@ -243,10 +249,7 @@ impl Icon {
     fn draw(&self) -> Result<()> {
         let (w, h) = self.size;
         let side = u32::from(w.min(h)).clamp(8, 256);
-        let img = match self.mono {
-            Some(c) if !self.recording => crate::icon::draw_mono(side, c),
-            _ => crate::icon::draw(side, self.recording),
-        };
+        let img = crate::icon::tray_image(side, self.recording, self.mono);
         let (ox, oy) = ((u32::from(w) - side.min(u32::from(w))) / 2, (u32::from(h) - side.min(u32::from(h))) / 2);
         let setup = self.conn.setup();
         let bpp = setup.pixmap_formats.iter().find(|f| f.depth == self.depth).map(|f| f.bits_per_pixel).unwrap_or(0);

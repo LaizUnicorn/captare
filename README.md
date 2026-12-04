@@ -26,8 +26,9 @@ command line.
   screen comes out sharp.
 - **Light.** About 30 MB of memory in the tray, no CPU use while idle, and the overlay
   draws at your monitor's full refresh rate.
-- **Private by default.** No account, no telemetry, no update checks: nothing leaves your
-  computer unless you upload something. [More below](#privacy).
+- **Private by default.** No account and no telemetry: apart from a daily update check
+  (which you can turn off), nothing leaves your computer unless you upload something.
+  [More below](#privacy).
 - **Compatible with ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
 
 ## Features
@@ -162,8 +163,11 @@ From a terminal: `captare region`, `captare fullscreen`, `captare upload file.pn
 
 Captare doesn't collect anything, and has nothing to collect it with.
 
-- **No account, telemetry, analytics, crash reporting or update checks.** The app makes
-  no network requests on its own.
+- **No account, telemetry, analytics or crash reporting.** The only request the app
+  makes on its own is the update check: once a day (at midnight by default) it asks
+  GitHub for the latest release of Captare, sending nothing but Captare's version in
+  the User-Agent. Turn it off in Application Settings → Updates. Updates are downloaded
+  and installed only when you agree, and only after their SHA-256 checksums match.
 - **Network access only when you ask for it:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
   image with an AI model you configured yourself (with your own key, or a local model).

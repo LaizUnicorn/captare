@@ -2478,6 +2478,12 @@
 "Open no window on start while the tray icon is shown" = "Open no window on start while the tray icon is shown"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Close to Tray" = "Close to Tray"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Closing the main window keeps Captare running in the tray; when off, it quits Captare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "Start with the Desktop"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2512,6 +2518,45 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Off (Use Desktop Settings)" = "Off (Use Desktop Settings)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Updates" = "Updates"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check for Updates Automatically" = "Check for Updates Automatically"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day; Captare asks before downloading and installing anything" = "Once a day; Captare asks before downloading and installing anything"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check At" = "Check At"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not a valid time; checking at 00:00 instead." = "Not a valid time; checking at 00:00 instead."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Update Badge" = "Update Badge"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a \"!\" on the tray icon while an update is available" = "Show a \"!\" on the tray icon while an update is available"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check Now" = "Check Now"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Installed: Captare {version}. A newer version is available." = "Installed: Captare {version}. A newer version is available."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Installed: Captare {version}" = "Installed: Captare {version}"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Checking…" = "Checking…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check for Updates" = "Check for Updates"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "In use: {backend}" = "In use: {backend}"
@@ -4528,6 +4573,48 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "Custom Uploader Output"
+
+# crates/captare/src/updater.rs
+"Cannot check for updates" = "Cannot check for updates"
+
+# crates/captare/src/updater.rs
+"Captare Is Up to Date" = "Captare Is Up to Date"
+
+# crates/captare/src/updater.rs
+"You have the latest version, {version}." = "You have the latest version, {version}."
+
+# crates/captare/src/updater.rs
+"Update" = "Update"
+
+# crates/captare/src/updater.rs
+"Captare {version} Is Available" = "Captare {version} Is Available"
+
+# crates/captare/src/updater.rs
+"You have {current}. Download and install the new version now? Captare restarts when it's done." = "You have {current}. Download and install the new version now? Captare restarts when it's done."
+
+# crates/captare/src/updater.rs
+"You have {current}. Open the download page?" = "You have {current}. Open the download page?"
+
+# crates/captare/src/updater.rs
+"Download and Install" = "Download and Install"
+
+# crates/captare/src/updater.rs
+"Open Download Page" = "Open Download Page"
+
+# crates/captare/src/updater.rs
+"Later" = "Later"
+
+# crates/captare/src/updater.rs
+"Skip this version" = "Skip this version"
+
+# crates/captare/src/updater.rs
+"Downloading Captare {version}…" = "Downloading Captare {version}…"
+
+# crates/captare/src/updater.rs
+"Update failed" = "Update failed"
+
+# crates/captare/src/updater.rs
+"Update installed" = "Update installed"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Freehand Region" = "Capture Freehand Region"

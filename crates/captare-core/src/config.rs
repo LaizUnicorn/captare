@@ -94,6 +94,14 @@ pub struct General {
     /// with the logo on by default wrote is ignored.
     pub sidebar_logo: bool,
     pub start_minimized: bool,
+    /// Closing the main window keeps Captare running in the tray; off, it quits.
+    pub close_to_tray: bool,
+    /// Look for a new release once a day (the app offers to install it).
+    pub check_updates: bool,
+    /// Local time of the daily update check, `"HH:MM"` (24-hour).
+    pub update_check_time: String,
+    /// Show a "!" on the tray icon while an update is available.
+    pub update_badge: bool,
     pub autostart: bool,
     pub show_notifications: bool,
     pub play_sounds: bool,
@@ -107,7 +115,6 @@ pub struct General {
     pub tray_double_click_action: HotkeyAction,
     /// Action for a triple click on the tray icon.
     pub tray_triple_click_action: HotkeyAction,
-    /// Check for updates is intentionally absent: updates come from the package manager.
     /// UI language: "system" (the desktop's language) or a code such as "de" or "pt-BR".
     pub language: String,
     /// UI icons: "captare" (built-in), "system" (desktop icon theme) or an icon theme name.
@@ -166,6 +173,10 @@ impl Default for General {
             show_tray_icon: true,
             sidebar_logo: false,
             start_minimized: true,
+            close_to_tray: true,
+            check_updates: true,
+            update_check_time: "00:00".into(),
+            update_badge: true,
             autostart: false,
             show_notifications: true,
             play_sounds: true,

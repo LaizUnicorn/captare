@@ -245,6 +245,19 @@ impl TrayHandle {
         let _ = recording;
     }
 
+    /// Redraw the icon after the update badge changed (see [`crate::icon::set_badge`]).
+    pub fn refresh_icon(&self) {
+        #[cfg(target_os = "linux")]
+        match &self.imp {
+            LinuxTray::Sni(h) => {
+                h.update(|_| {});
+            }
+            LinuxTray::XEmbed(x) => x.redraw(),
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        self._icon.refresh_icon();
+    }
+
     /// Which protocol shows the icon (for logs and diagnostics).
     #[allow(dead_code)]
     pub fn kind(&self) -> &'static str {
@@ -469,6 +482,8 @@ fn remember_activation_token() {
             // `…-symbolic` name resolves to the colored icon until the next login.
             match (self.recording, self.mono) {
                 (true, _) => "media-record".into(),
+                // The badge is drawn into the pixmaps, which panels use without a name.
+                (false, _) if crate::icon::badge_on() => String::new(),
                 (false, Some(_)) => String::new(),
                 (false, None) => captare_core::APP_ID.into(),
             }
@@ -592,6 +607,18 @@ mod other {
                 }
             }));
             Ok(OtherTray { _icon: tray, checks })
+        }
+
+        pub fn refresh_icon(&self) {
+            let (rgba, w, h) = crate::icon::tray_rgba();
+            match tray_icon::Icon::from_rgba(rgba, w, h) {
+                Ok(i) => {
+                    if let Err(e) = self._icon.set_icon(Some(i)) {
+                        log::warn!("cannot update the tray icon: {e}");
+                    }
+                }
+                Err(e) => log::warn!("bad tray icon: {e}"),
+            }
         }
 
         pub fn set_after_capture(&self, tasks: Vec<AfterCaptureTask>) {

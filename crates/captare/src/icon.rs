@@ -51,6 +51,66 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
     img
 }
 
+/// Whether the tray icon shows the "update available" badge.
+static BADGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_badge(on: bool) {
+    BADGE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn badge_on() -> bool {
+    BADGE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The tray icon image: the colored mark, the monochrome glyph, or the recording icon,
+/// with the update badge when it is on.
+pub fn tray_image(size: u32, recording: bool, mono: Option<[u8; 3]>) -> RgbaImage {
+    let mut img = match mono {
+        Some(c) if !recording => draw_mono(size, c),
+        _ => draw(size, recording),
+    };
+    if badge_on() {
+        draw_badge(&mut img);
+    }
+    img
+}
+
+/// A red disc with a white "!" in the top-right corner ("an update is available").
+pub fn draw_badge(img: &mut RgbaImage) {
+    let s = img.width().min(img.height()) as f32;
+    let r = (s * 0.27).max(3.5);
+    let (cx, cy) = (s - r, r);
+    // Exclamation mark: a bar and a dot, centred in the disc.
+    let bw = (r * 0.36).max(1.0);
+    let (bar_top, bar_bottom) = (cy - r * 0.62, cy + r * 0.12);
+    let dot_c = cy + r * 0.5;
+    let dot_r = bw * 0.62;
+    for y in 0..img.height() {
+        for x in 0..img.width() {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+            let disc = (r + 0.5 - d).clamp(0.0, 1.0);
+            if disc <= 0.0 {
+                continue;
+            }
+            let in_bar = (fx - cx).abs() <= bw / 2.0 && fy >= bar_top && fy <= bar_bottom;
+            let dd = ((fx - cx).powi(2) + (fy - dot_c).powi(2)).sqrt();
+            let white = if in_bar { 1.0 } else { (dot_r + 0.5 - dd).clamp(0.0, 1.0) };
+            let red = [0xe5_u8, 0x39, 0x35];
+            let col: Vec<f32> = red.iter().map(|c| *c as f32 * (1.0 - white) + 255.0 * white).collect();
+            let p = img.get_pixel_mut(x, y);
+            // Over whatever is below (the icon, or transparency).
+            let a = disc;
+            let below_a = p[3] as f32 / 255.0;
+            let out_a = a + below_a * (1.0 - a);
+            for i in 0..3 {
+                p[i] = ((col[i] * a + p[i] as f32 * below_a * (1.0 - a)) / out_a.max(1e-6)).round() as u8;
+            }
+            p[3] = (out_a * 255.0).round() as u8;
+        }
+    }
+}
+
 /// Tray icon pixmaps at the common panel sizes (the host picks the closest), so the
 /// monochrome icon stays crisp without being scaled.
 #[cfg(target_os = "linux")]
@@ -60,10 +120,7 @@ pub fn tray_pixmaps(recording: bool, mono: Option<[u8; 3]>) -> Vec<ksni::Icon> {
 
 #[cfg(target_os = "linux")]
 fn tray_pixmap_sized(size: u32, recording: bool, mono: Option<[u8; 3]>) -> ksni::Icon {
-    let img = match mono {
-        Some(c) if !recording => draw_mono(size, c),
-        _ => draw(size, recording),
-    };
+    let img = tray_image(size, recording, mono);
     // SNI wants ARGB32 in network byte order.
     let mut data = Vec::with_capacity(img.as_raw().len());
     for p in img.pixels() {
@@ -74,7 +131,7 @@ fn tray_pixmap_sized(size: u32, recording: bool, mono: Option<[u8; 3]>) -> ksni:
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn tray_rgba() -> (Vec<u8>, u32, u32) {
-    let img = draw(64, false);
+    let img = tray_image(64, false, None);
     (img.into_raw(), 64, 64)
 }
 
@@ -113,3 +170,28 @@ pub fn draw_mono(size: u32, color: [u8; 3]) -> RgbaImage {
     }
     img
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn badge_is_red_with_a_white_mark_in_the_top_right() {
+        for size in [16, 22, 32, 64] {
+            let mut img = super::draw(size, false);
+            super::draw_badge(&mut img);
+            let s = size as f32;
+            let r = (s * 0.27).max(3.5);
+            // On the disc, beside the mark: red.
+            let p = img.get_pixel((s - r * 0.35) as u32, (r * 1.3) as u32);
+            assert!(p[0] > 180 && p[1] < 120 && p[2] < 120, "{size}: {p:?}");
+            // The bar of the "!": white.
+            let p = img.get_pixel((s - r) as u32, (r * 0.75) as u32);
+            assert!(p[0] > 200 && p[1] > 200 && p[2] > 200, "{size}: {p:?}");
+            // The bottom-left corner is untouched.
+            assert_eq!(img.get_pixel(size / 4, size * 3 / 4), super::draw(size, false).get_pixel(size / 4, size * 3 / 4));
+            if let Some(dir) = std::env::var_os("CAPTARE_BADGE_PNG_DIR") {
+                img.save(std::path::Path::new(&dir).join(format!("badge-{size}.png"))).unwrap();
+            }
+        }
+    }
+}
+

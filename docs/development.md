@@ -184,6 +184,12 @@ CAPTARE_TEST_WINDOW=1200x800 CAPTARE_TEST_MENU=file-manager cargo run -p captare
 CAPTARE_TEST_HISTORY_WINDOW=grid:0-3 cargo run -p captare -- history
 ```
 
+To try the updater, pretend to be an older version: `CAPTARE_TEST_VERSION=0.1.0`, then
+Application Settings → Updates → Check for Updates. A build from source can't install
+updates itself, so it offers the download page. Setting `APPIMAGE` to a file in a scratch
+folder makes it behave like an AppImage: it downloads the real release and replaces that
+file.
+
 **Other switches:**
 
 | Variable | Effect |
