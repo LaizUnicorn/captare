@@ -1,6 +1,6 @@
 # Maintainer: Captare contributors
 pkgname=captare
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64' 'aarch64')

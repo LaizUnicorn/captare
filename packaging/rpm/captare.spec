@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Fri Dec 04 2026 Captare contributors - 0.1.2-1
+- Updates: a daily check (at a time you choose) offers to download and install new versions
+- An update badge on the tray icon, Close to Tray setting, window opens after installing
+- Windows: app icon, overlay and window snapping at display scaling above 100 %
+
 * Thu Dec 03 2026 Captare contributors - 0.1.1-1
 - Fix a crash when clearing the history
 - Show which shortcut keys the desktop kept (KDE and other GlobalShortcuts portals)
