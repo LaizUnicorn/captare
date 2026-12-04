@@ -506,7 +506,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
             let installed = cx.background_spawn(async move { install(kind, &file) }).await;
             match installed {
                 Ok(Restart::Now(exe)) => cx.update(|cx| restart(exe, cx)),
-                Ok(Restart::ByInstaller) => cx.update(|cx| crate::app::quit_app(cx)),
+                Ok(Restart::ByInstaller) => cx.update(crate::app::quit_app),
                 Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
             }
         }
