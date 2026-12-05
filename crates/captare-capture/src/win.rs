@@ -24,12 +24,15 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_PAUSE, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SNAPSHOT,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, EnumWindows, GetAncestor, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING, DI_NORMAL,
-    GA_ROOT, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
+    RemovePropW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    DrawIconEx, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING,
+    DI_NORMAL, GA_ROOT, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 use crate::{Backend, MonitorShot, WindowInfo, WindowShot};
@@ -211,6 +214,25 @@ fn window_text(hwnd: HWND) -> String {
     }
 }
 
+fn class_name(hwnd: HWND) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: the buffer outlives the call, which writes at most its length.
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) }.max(0) as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// The taskbars (main and other monitors'): tool windows, yet worth snapping to, as in ShareX.
+fn is_taskbar(class: &str) -> bool {
+    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// Click-through windows: the pointer passes them to whatever is below, so they are not
+/// something to pick. Overlays (games, GPU tools, screen annotators, remote-control apps)
+/// stretch these over the whole screen; listed, they hid every window beneath them.
+fn is_click_through(ex_style: u32) -> bool {
+    ex_style & WS_EX_TRANSPARENT.0 != 0 && ex_style & WS_EX_LAYERED.0 != 0
+}
+
 fn process_name(pid: u32) -> String {
     // SAFETY: limited-information handle, closed before returning.
     unsafe {
@@ -234,7 +256,9 @@ fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return None;
         }
-        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let taskbar = is_taskbar(&class_name(hwnd));
+        if (ex & WS_EX_TOOLWINDOW.0 != 0 && !taskbar) || is_click_through(ex) {
             return None;
         }
         let mut cloaked: u32 = 0;
@@ -248,9 +272,12 @@ fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
         if r.is_empty() {
             return None;
         }
-        let title = window_text(hwnd);
+        let mut title = window_text(hwnd);
         if title.is_empty() {
-            return None;
+            if !taskbar {
+                return None;
+            }
+            title = "Taskbar".into();
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -358,38 +385,36 @@ fn window_shot(mut info: WindowInfo, show_cursor: bool) -> Result<WindowShot> {
     Ok(WindowShot { image, info: Some(info), scale })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn mon(name: &str, physical: Rect, scale: f64) -> Mon {
-        let monitor = Monitor {
-            name: name.into(),
-            description: name.into(),
-            logical: monitor_logical(physical, scale),
-            physical_width: physical.w as u32,
-            physical_height: physical.h as u32,
-            scale,
-            refresh_mhz: 0,
-            primary: physical.x == 0,
-        };
-        Mon { monitor, physical }
+/// A key gpui reports no events for on Windows (Print Screen, Pause, Scroll Lock) that is
+/// down right now, as an accelerator with the modifiers held: `"Ctrl+Print"`. Polled by
+/// the shortcut recorder, which would otherwise never see the most common capture key.
+pub fn pressed_special_key() -> Option<String> {
+    let down = |vk: u16| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+    // Print Screen often never shows as held (Windows sends it on release only), so also
+    // take "pressed since the last poll".
+    let hit = |vk: u16| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8001) != 0 };
+    let key = [(VK_SNAPSHOT, "Print"), (VK_PAUSE, "Pause"), (VK_SCROLL, "ScrollLock")].into_iter().find(|(vk, _)| hit(vk.0))?.1;
+    let mut parts = Vec::new();
+    for (on, name) in [(down(VK_CONTROL.0), "Ctrl"), (down(VK_MENU.0), "Alt"), (down(VK_SHIFT.0), "Shift"), (down(VK_LWIN.0) || down(VK_RWIN.0), "Meta")] {
+        if on {
+            parts.push(name);
+        }
     }
+    parts.push(key);
+    Some(parts.join("+"))
+}
 
-    #[test]
-    fn rectangles_follow_gpui_logical_units() {
-        // 4K at 150 % with a 1080p monitor at 100 % to its right.
-        let mons = [mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)];
-        assert_eq!(mons[0].monitor.logical, Rect::new(0, 0, 2560, 1440));
-        assert_eq!(mons[0].monitor.scale_xy(), (1.5, 1.5));
-        assert_eq!(mons[1].monitor.logical, Rect::new(3840, 0, 1920, 1080));
-        // A window on A, and one on B.
-        assert_eq!(to_logical(&mons, Rect::new(300, 150, 1500, 900)), Rect::new(200, 100, 1000, 600));
-        assert_eq!(to_logical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
-        // Back to the screenshot's pixels.
-        assert_eq!(mons[0].monitor.logical_to_physical(&Rect::new(200, 100, 1000, 600)), Some(Rect::new(300, 150, 1500, 900)));
-        assert_eq!(to_physical(&mons, Rect::new(200, 100, 1000, 600)), Rect::new(300, 150, 1500, 900));
-        assert_eq!(to_physical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
+/// Put a capture overlay window (`hwnd`, a raw window handle) above everything,
+/// including the taskbar and other always-on-top windows, as ShareX's does. gpui marks its
+/// windows "NonRudeHWND", which tells the taskbar to stay in front of a window covering
+/// the screen: the overlay must not have it.
+pub fn raise_overlay(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    let name = wide("NonRudeHWND");
+    // SAFETY: a valid window handle of this process and a NUL-terminated name.
+    unsafe {
+        let _ = RemovePropW(hwnd, PCWSTR(name.as_ptr()));
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 
@@ -414,4 +439,49 @@ pub(crate) fn reveal(path: &Path) -> Result<()> {
     arg.push(path.as_os_str());
     std::process::Command::new("explorer.exe").arg(arg).spawn().context("starting explorer")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(name: &str, physical: Rect, scale: f64) -> Mon {
+        let monitor = Monitor {
+            name: name.into(),
+            description: name.into(),
+            logical: monitor_logical(physical, scale),
+            physical_width: physical.w as u32,
+            physical_height: physical.h as u32,
+            scale,
+            refresh_mhz: 0,
+            primary: physical.x == 0,
+        };
+        Mon { monitor, physical }
+    }
+
+    #[test]
+    fn click_through_overlays_are_not_windows() {
+        // A full-screen click-through overlay (layered + transparent + topmost).
+        assert!(is_click_through(0x0828_0028));
+        // An ordinary window, and a layered one that still takes clicks.
+        assert!(!is_click_through(0x100));
+        assert!(!is_click_through(0x0008_0100));
+        assert!(is_taskbar("Shell_TrayWnd") && is_taskbar("Shell_SecondaryTrayWnd") && !is_taskbar("CabinetWClass"));
+    }
+
+    #[test]
+    fn rectangles_follow_gpui_logical_units() {
+        // 4K at 150 % with a 1080p monitor at 100 % to its right.
+        let mons = [mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)];
+        assert_eq!(mons[0].monitor.logical, Rect::new(0, 0, 2560, 1440));
+        assert_eq!(mons[0].monitor.scale_xy(), (1.5, 1.5));
+        assert_eq!(mons[1].monitor.logical, Rect::new(3840, 0, 1920, 1080));
+        // A window on A, and one on B.
+        assert_eq!(to_logical(&mons, Rect::new(300, 150, 1500, 900)), Rect::new(200, 100, 1000, 600));
+        assert_eq!(to_logical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
+        // Back to the screenshot's pixels.
+        assert_eq!(mons[0].monitor.logical_to_physical(&Rect::new(200, 100, 1000, 600)), Some(Rect::new(300, 150, 1500, 900)));
+        assert_eq!(to_physical(&mons, Rect::new(200, 100, 1000, 600)), Rect::new(300, 150, 1500, 900));
+        assert_eq!(to_physical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
+    }
 }

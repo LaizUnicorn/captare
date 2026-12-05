@@ -7,4 +7,4 @@ mod destinations;
 mod effects;
 mod settings;
 mod tasks;
-mod workflows;
+pub(super) mod workflows;

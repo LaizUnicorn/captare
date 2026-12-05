@@ -52,7 +52,8 @@ pub struct MainWindow {
     focus: gpui::FocusHandle,
     dest_kind: DataKind,
     configuring: Option<String>,
-    adding_workflow: bool,
+    /// Hotkey Settings: selected row, open task editor, hotkey being recorded.
+    hk: pages::workflows::HotkeyUi,
     save_pending: bool,
     /// The open sidebar flyout or history context menu.
     menu: MenuState<MenuKey>,
@@ -119,7 +120,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 history_scroll: gpui::UniformListScrollHandle::new(),
                 dest_kind: DataKind::Image,
                 configuring: None,
-                adding_workflow: false,
+                hk: Default::default(),
                 save_pending: false,
                 menu: MenuState::new(),
                 nav_scroll: ScrollHandle::new(),
@@ -159,6 +160,11 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         Ok(h) => {
             AppState::get_mut(cx).main_window = Some(AnyWindowHandle::from(h));
             cx.set_global(MainHandle(Some(h)));
+            // Windows only lets the foreground app put a new window in front: started by
+            // the installer, at login or from the tray, the window opened behind the
+            // others and Captare seemed not to start. gpui's activate gets around that.
+            #[cfg(windows)]
+            let _ = h.update(cx, |_, window, _| crate::ui::window::raise(window));
         }
         Err(e) => log::error!("cannot open main window: {e:#}"),
     }
@@ -239,6 +245,8 @@ enum MenuKey {
     Language,
     /// Settings → File Manager.
     FileManager,
+    /// Hotkey Settings: the task menu of a row, or of a new row (`None`).
+    HotkeyTask(Option<usize>),
 }
 
 #[derive(Clone)]
@@ -656,6 +664,7 @@ impl Render for MainWindow {
             },
             Some(MenuKey::Language) => Some((self.language_menu(cx), 0.0)),
             Some(MenuKey::FileManager) => Some((self.file_manager_menu(cx), 0.0)),
+            Some(MenuKey::HotkeyTask(i)) => Some((self.hotkey_task_menu(i, cx), 0.0)),
             None => None,
         };
         let ent = cx.entity();
@@ -681,6 +690,11 @@ impl Render for MainWindow {
             .id("main-root")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|mw, ev: &gpui::KeyDownEvent, _, cx| {
+                // Hotkey Settings is recording a hotkey: every key goes to it.
+                if mw.record_key(&ev.keystroke, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if mw.menu.is_open() {
                     if ev.keystroke.key == "escape" {
                         mw.menu.close();

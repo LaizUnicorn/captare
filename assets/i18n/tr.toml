@@ -2555,7 +2555,6 @@
 "Paused" = "Duraklatıldı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "ör. Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Başka bir iş akışı bu ada sahip: kısayollar ve `workflow:<name>` ilkini çalıştırır."
@@ -2573,7 +2572,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Tüm kısayolları kaldırmadan duraklat (tepsi menüsünde de)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "İş akışı ekle"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Kısayolları uygula"
@@ -2582,7 +2580,6 @@
 "Global shortcuts are off" = "Genel kısayollar kapalı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Ayarlar → Genel bölümünden açın."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Kısayollar güncellendi"

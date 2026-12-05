@@ -104,6 +104,9 @@ struct MacState {
 #[cfg(target_os = "macos")]
 unsafe impl Send for MacState {}
 
+/// Accelerators the last registration couldn't take (another program holds them).
+pub(crate) static UNAVAILABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 fn register(manager: &GlobalHotKeyManager, registered: &mut Vec<HotKey>, ids: &mut HashMap<u32, String>, bindings: &[Binding]) -> Result<()> {
     let _ = manager.unregister_all(registered);
     registered.clear();
@@ -116,9 +119,13 @@ fn register(manager: &GlobalHotKeyManager, registered: &mut Vec<HotKey>, ids: &m
                 ids.insert(hk.id(), b.id.clone());
                 registered.push(hk);
             }
-            Err(e) => errors.push(format!("{}: {e}", b.accelerator)),
+            Err(e) => errors.push((b.accelerator.clone(), e)),
         }
     }
+    if let Ok(mut u) = UNAVAILABLE.lock() {
+        *u = errors.iter().map(|(a, _)| a.clone()).collect();
+    }
+    let errors: Vec<String> = errors.into_iter().map(|(a, e)| format!("{a}: {e}")).collect();
     if !errors.is_empty() {
         log::warn!("some hotkeys could not be registered: {}", errors.join(", "));
     }
