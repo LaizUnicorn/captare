@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod capture_flash;
 pub mod confirm;
 pub mod csd;
 pub mod dialogs;

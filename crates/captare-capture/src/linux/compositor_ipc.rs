@@ -108,6 +108,7 @@ pub(crate) fn parse_hyprland(monitors: &Value, clients: &Value) -> Result<Vec<Wi
                     logical: Rect::new(as_i32(at.first()?)?, as_i32(at.get(1)?)?, as_i32(size.first()?)?, as_i32(size.get(1)?)?),
                     pid: c["pid"].as_i64().and_then(|p| u32::try_from(p).ok()),
                     active: focus == 0,
+                    part: false,
                 },
             ))
         })
@@ -174,6 +175,7 @@ fn walk_sway(node: &Value, out: &mut Vec<WindowInfo>) {
             logical: Rect::new(as_i32(&r["x"]).unwrap_or(0), as_i32(&r["y"]).unwrap_or(0), as_i32(&r["width"]).unwrap_or(0), as_i32(&r["height"]).unwrap_or(0)),
             pid: node["pid"].as_u64().and_then(|p| u32::try_from(p).ok()),
             active: node["focused"].as_bool().unwrap_or(false),
+            part: false,
         });
     }
 }
@@ -256,6 +258,7 @@ pub(crate) fn parse_niri(windows: &Value, workspaces: &Value, outputs: &Value) -
                     logical: rect,
                     pid: w["pid"].as_i64().and_then(|p| u32::try_from(p).ok()),
                     active: focused,
+                    part: false,
                 },
             )
         })
@@ -334,6 +337,7 @@ pub(crate) fn parse_wayfire(views: &Value, outputs: &Value) -> Vec<WindowInfo> {
             logical: rect,
             pid: v["pid"].as_i64().and_then(|p| u32::try_from(p).ok()),
             active: v["activated"].as_bool().unwrap_or(false) || v["focused"].as_bool().unwrap_or(false),
+            part: false,
         });
     }
     if let Some(i) = list.iter().position(|w| w.active) {

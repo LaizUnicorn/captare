@@ -99,6 +99,7 @@ fn window_list() -> Vec<(u32, WindowInfo)> {
                 logical: r,
                 pid: dict_num(&d, "kCGWindowOwnerPID").map(|p| p as u32),
                 active: first,
+                part: false,
             },
         ));
         first = false;

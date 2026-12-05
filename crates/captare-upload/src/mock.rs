@@ -99,7 +99,8 @@ pub fn serve(n: usize, handler: impl Fn(&Received) -> Reply + Send + 'static) ->
 }
 
 pub fn insecure_settings() -> UploadSettings {
-    UploadSettings { allow_insecure_http: true, timeout_secs: 10, ..UploadSettings::default() }
+    // Real file names, so tests can check them (uploads default to random names).
+    UploadSettings { allow_insecure_http: true, timeout_secs: 10, random_file_name: false, ..UploadSettings::default() }
 }
 
 pub struct Env {

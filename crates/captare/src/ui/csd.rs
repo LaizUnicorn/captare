@@ -8,6 +8,12 @@
 //! [`controls`] into their own top bar (main window, editor). With server-side decorations
 //! both return the root untouched, so KDE, wlroots compositors and X11 look as before.
 //!
+//! On Windows every decorated window draws its own title bar in the theme's colours (as
+//! ShareX does) instead of the system caption, which shows the Windows accent colour: the
+//! window is opened with gpui's hidden title bar and the bar marks gpui's window control
+//! areas, so dragging, double-click, the system menu, Snap Layouts on the maximize button
+//! and the resize borders all stay native. Windows draws the border and rounds the corners.
+//!
 //! Menus and popups all over the app are placed in window coordinates, so the content root
 //! keeps its origin at the window's top-left corner: no transparent shadow margin around the
 //! window (the border marks its edge), and the title bar overlays the root's top padding
@@ -20,7 +26,7 @@ use std::sync::RwLock;
 
 use gpui::{
     AnyElement, App, Bounds, Decorations, DispatchPhase, Div, ElementId, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ResizeEdge,
-    SharedString, Stateful, Styled, Tiling, Window, WindowDecorations, WindowId, canvas, div, img, point, prelude::*, px, size, svg, transparent_black,
+    SharedString, Stateful, Styled, Tiling, Window, WindowControlArea, WindowDecorations, WindowId, canvas, div, img, point, prelude::*, px, size, svg, transparent_black,
 };
 
 use crate::i18n::tr;
@@ -124,9 +130,21 @@ pub fn requested() -> WindowDecorations {
     if force { WindowDecorations::Client } else { WindowDecorations::Server }
 }
 
+/// Windows: Captare draws every decorated window's title bar (see the module docs).
+const WINDOWS_BAR: bool = cfg!(windows);
+
+/// Whether windows are opened with gpui's hidden system title bar (see
+/// [`crate::ui::window::app_window_options`]).
+pub fn hides_system_title_bar() -> bool {
+    WINDOWS_BAR
+}
+
 /// The window's tiled edges when Captare draws its decorations, `None` when the
-/// compositor does.
+/// compositor does. On Windows: always (maximized counts as tiled on every edge).
 pub fn client(window: &Window) -> Option<Tiling> {
+    if WINDOWS_BAR {
+        return Some(if window.is_maximized() { Tiling::tiled() } else { Tiling::default() });
+    }
     match window.window_decorations() {
         Decorations::Client { tiling } => {
             SEEN_CLIENT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -139,6 +157,10 @@ pub fn client(window: &Window) -> Option<Tiling> {
 /// Radius of the top-left and top-right corners (0 with server-side decorations or on a
 /// tiled edge), for a window's own top bar.
 pub fn top_radii(window: &Window) -> (Pixels, Pixels) {
+    if WINDOWS_BAR {
+        // Windows 11 rounds the window itself.
+        return (px(0.0), px(0.0));
+    }
     match client(window) {
         Some(t) => (px(if t.top || t.left { 0.0 } else { RADIUS }), px(if t.top || t.right { 0.0 } else { RADIUS })),
         None => (px(0.0), px(0.0)),
@@ -189,7 +211,12 @@ pub fn frame<E: IntoElement + Styled>(root: E, window: &mut Window, cx: &mut App
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
         )
         .children(controls(Side::Right, window, cx));
-    shell(root, &t, window).child(bar).child(border(tiling, &t, window)).child(resize_edges(tiling, window)).into_any_element()
+    let shell = shell(root, &t, window).child(bar);
+    if WINDOWS_BAR {
+        // Windows draws the border and does the resizing.
+        return shell.into_any_element();
+    }
+    shell.child(border(tiling, &t, window)).child(resize_edges(tiling, window)).into_any_element()
 }
 
 /// Border and resize edges only, for a window whose own top bar carries a
@@ -200,6 +227,9 @@ pub fn bare<E: IntoElement + Styled>(root: E, window: &mut Window, cx: &mut App)
     };
     probe_layout(cx);
     let t = Theme::get(cx).clone();
+    if WINDOWS_BAR {
+        return shell(root, &t, window).into_any_element();
+    }
     shell(root, &t, window).child(border(tiling, &t, window)).child(resize_edges(tiling, window)).into_any_element()
 }
 
@@ -251,7 +281,8 @@ fn below_bar<E: Styled>(mut root: E, window: &Window) -> E {
 /// earlier resize is overridden by the initial configure). Later windows open with room
 /// for the bar.
 fn grow_once(window: &mut Window, tiling: Tiling) {
-    if tiling.is_tiled() || with_info(window, |i| std::mem::replace(&mut i.grown, true)) {
+    // Windows: opened with room for the bar (`crate::ui::window::open`).
+    if WINDOWS_BAR || tiling.is_tiled() || with_info(window, |i| std::mem::replace(&mut i.grown, true)) {
         return;
     }
     window.on_next_frame(|window, _| {
@@ -329,6 +360,10 @@ fn resize_edges(tiling: Tiling, window: &Window) -> impl IntoElement {
 /// decorations.
 pub fn drag_area(id: impl Into<ElementId>, window: &Window) -> Stateful<Div> {
     let d = div().id(id);
+    if WINDOWS_BAR {
+        // A caption area for Windows: native drag, double-click, Aero Snap and system menu.
+        return d.window_control_area(WindowControlArea::Drag);
+    }
     if client(window).is_none() {
         return d;
     }
@@ -459,6 +494,9 @@ pub fn controls(side: Side, window: &Window, cx: &App) -> Option<Div> {
     }
     let t = Theme::get(cx);
     let maximized = window.is_maximized();
+    if WINDOWS_BAR {
+        return Some(windows_controls(&buttons, maximized, t));
+    }
     let mut row = div().flex_none().flex().items_center().gap_2().px_2();
     for b in buttons {
         let (id, icon, tip) = match b {
@@ -491,6 +529,47 @@ pub fn controls(side: Side, window: &Window, cx: &App) -> Option<Div> {
         );
     }
     Some(row)
+}
+
+/// Windows-style caption buttons: full-height 46 px cells, the close button turning red
+/// on hover. They are gpui window control areas, so Windows itself handles the clicks
+/// (closing goes through the window's close handler) and shows Snap Layouts over
+/// maximize.
+fn windows_controls(buttons: &[Button], maximized: bool, t: &Theme) -> Div {
+    let mut row = div().flex_none().flex().h_full().items_stretch();
+    for &b in buttons {
+        let (id, icon, area) = match b {
+            Button::Minimize => ("csd-minimize", "window-minimize", WindowControlArea::Min),
+            Button::Maximize if maximized => ("csd-maximize", "window-restore", WindowControlArea::Max),
+            Button::Maximize => ("csd-maximize", "window-maximize", WindowControlArea::Max),
+            Button::Close => ("csd-close", "window-close", WindowControlArea::Close),
+        };
+        let close = b == Button::Close;
+        let hover_bg = if close { gpui::rgb(0xc42b1c) } else { with_alpha(t.text, 0.09) };
+        let (text, white) = (t.text, gpui::white());
+        row = row.child(
+            div()
+                .id(id)
+                .group(id)
+                .w(px(46.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(area)
+                .hover(move |s| s.bg(hover_bg))
+                .active(|s| s.opacity(0.8))
+                .child(
+                    svg()
+                        .path(format!("icons/{icon}.svg"))
+                        .size(px(14.0))
+                        .flex_none()
+                        .text_color(text)
+                        .when(close, |s| s.group_hover(id, move |s| s.text_color(white))),
+                ),
+        );
+    }
+    row
 }
 
 #[cfg(test)]

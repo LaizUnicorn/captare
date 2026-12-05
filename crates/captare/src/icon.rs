@@ -4,12 +4,25 @@
 use image::{Rgba, RgbaImage};
 
 /// Draw the Captare mark: an accent rounded square with a white viewfinder and aperture dot.
+/// On Windows it is the edge-to-edge variant of `packaging/windows/icon.svg` (the one in
+/// captare.ico), so the tray icon is as large as the other tray and taskbar icons.
 pub fn draw(size: u32, recording: bool) -> RgbaImage {
     let mut img = RgbaImage::new(size, size);
     let s = size as f32;
     let (c1, c2) = if recording { ([0xef, 0x44, 0x44], [0xb9, 0x1c, 0x1c]) } else { ([0x3d, 0xae, 0xe9], [0x63, 0x66, 0xf1]) };
-    let r = s * 0.22;
-    let inset = s * 0.04;
+    // 64-unit grid: (corner radius, inset, outer edge of the corner arms, arm length,
+    // stroke, dot radius).
+    let (r64, inset64, edge64, len64, w64, dot64) = if cfg!(windows) {
+        // packaging/windows/icon.svg, with the bolder strokes scripts/make-ico.sh uses
+        // for small sizes; arms centred on 13 with square caps.
+        let (w, dot) = if size <= 24 { (7.5, 8.5) } else if size <= 40 { (6.5, 8.0) } else { (6.0, 7.5) };
+        (12.0, 0.0, 13.0 - w / 2.0, 13.0 + w, w, dot)
+    } else {
+        // assets/icons/captare.svg.
+        (14.08, 2.56, 15.2, 15.2, 4.8, 7.0)
+    };
+    let r = s * r64 / 64.0;
+    let inset = s * inset64 / 64.0;
     for y in 0..size {
         for x in 0..size {
             let fx = x as f32 + 0.5;
@@ -27,19 +40,17 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
             for i in 0..3 {
                 col[i] = c1[i] as f32 * (1.0 - t) + c2[i] as f32 * t;
             }
-            // Viewfinder corners.
-            // Same geometry as assets/icons/captare.svg (64-unit grid: arms span 15.2–30.4
-            // with square caps, 4.8 wide; dot radius 7).
-            let m = s * 15.2 / 64.0;
-            let len = s * 15.2 / 64.0;
-            let w = (s * 4.8 / 64.0).max(1.0);
+            // Viewfinder corners, measured from their outer edge.
+            let m = s * edge64 / 64.0;
+            let len = s * len64 / 64.0;
+            let w = (s * w64 / 64.0).max(1.0);
             let in_corner = |cx: f32, cy: f32, dx: f32, dy: f32| {
                 let hx = (fx - cx) * dx;
                 let hy = (fy - cy) * dy;
                 (hx >= 0.0 && hx <= len && hy >= 0.0 && hy <= w) || (hy >= 0.0 && hy <= len && hx >= 0.0 && hx <= w)
             };
             let white = in_corner(m, m, 1.0, 1.0) || in_corner(s - m, m, -1.0, 1.0) || in_corner(m, s - m, 1.0, -1.0) || in_corner(s - m, s - m, -1.0, -1.0);
-            let dot_d = ((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - s * 7.0 / 64.0;
+            let dot_d = ((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - s * dot64 / 64.0;
             let dot = (0.5 - dot_d).clamp(0.0, 1.0);
             let wmix = if white { 1.0 } else { dot };
             for c in &mut col {
@@ -131,8 +142,25 @@ fn tray_pixmap_sized(size: u32, recording: bool, mono: Option<[u8; 3]>) -> ksni:
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn tray_rgba() -> (Vec<u8>, u32, u32) {
-    let img = tray_image(64, false, None);
-    (img.into_raw(), 64, 64)
+    let size = tray_size();
+    let img = tray_image(size, false, None);
+    (img.into_raw(), size, size)
+}
+
+/// Pixel size the tray shows the icon at. Windows: the small-icon size at the display
+/// scaling (20 px at 125 %), drawn at exactly that size rather than scaled down from 64 px,
+/// which blurred the thin lines.
+#[cfg(any(windows, target_os = "macos"))]
+fn tray_size() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        let s = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        if (12..=256).contains(&s) {
+            return s as u32;
+        }
+    }
+    64
 }
 
 /// Window icon handed to the compositor (`xdg-toplevel-icon` on Wayland, `_NET_WM_ICON` on

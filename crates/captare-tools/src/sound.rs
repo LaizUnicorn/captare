@@ -104,7 +104,12 @@ mod imp {
 mod imp {
     use super::Sound;
     use windows::core::PCWSTR;
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_NODEFAULT, SND_SYNC};
+
+    /// One sound at a time, each to its end: an asynchronous PlaySound stops the sound
+    /// already playing, which cut the shutter off with the "completed" sound a few
+    /// milliseconds later. Each sound plays on a short-lived thread, in turn.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     pub fn play(s: Sound) {
         let alias = match s {
@@ -115,11 +120,14 @@ mod imp {
             Sound::RecordStop => "DeviceDisconnect",
         };
         let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call;
-        // SND_ALIAS makes PlaySoundW copy the alias before returning (async playback).
-        unsafe {
-            let _ = PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
-        }
+        let _ = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
+            let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the
+            // (synchronous) call.
+            unsafe {
+                let _ = PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT);
+            }
+        });
     }
 }
 

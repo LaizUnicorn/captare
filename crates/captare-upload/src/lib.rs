@@ -367,6 +367,18 @@ impl Registry {
 /// Upload `data` with the uploader `id`.
 pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
     let up = registry.get(id).ok_or_else(|| anyhow!("unknown uploader {id:?}"))?;
+    // "Allow insecure HTTP" is for destinations without credentials (old shorteners):
+    // a saved password, key or token never goes out over plain http to the internet
+    // (local hosts are always allowed, see `http::is_local_host`).
+    let strict;
+    let guarded;
+    let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
+        strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
+        guarded = UploadContext { settings: &strict, ..*ctx };
+        &guarded
+    } else {
+        ctx
+    };
     if !up.is_configured(ctx.options, ctx.secrets) {
         bail!("uploader \"{}\" is not configured – open its settings first", up.name());
     }
@@ -387,7 +399,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     } else {
         data
     };
-    let mut r = up.upload(ctx, data)?;
+    let mut r = up.upload(ctx, data).map_err(|e| hide_secrets(e, ctx.secrets, id))?;
     if r.host.is_empty() {
         r.host = up.name();
     }
@@ -402,6 +414,19 @@ pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) ->
     http::validate_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
     r.short_url.or(r.url).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("shortener returned no URL"))
+}
+
+/// Some servers echo the request (tokens, passwords, form fields) in their error bodies,
+/// which end up in notifications and logs: blank out the destination's own secrets.
+fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error {
+    let msg = format!("{e:#}");
+    let mut out = msg.clone();
+    for (k, v) in &secrets.values {
+        if v.len() >= 4 && k.strip_prefix(id).is_some_and(|rest| rest.starts_with('.')) {
+            out = out.replace(v.as_str(), "[hidden]");
+        }
+    }
+    if out == msg { e } else { anyhow!(out) }
 }
 
 /// Returned URLs end up in the clipboard and the browser: only http(s), no control chars.
@@ -522,5 +547,16 @@ mod tests {
                 assert!(u.fields().iter().any(|f| f.kind == FieldKind::OAuthSignIn), "{} lacks a sign-in field", u.id());
             }
         }
+    }
+
+    #[test]
+    fn errors_hide_the_destinations_secrets() {
+        let mut secrets = Secrets::default();
+        secrets.set("imgur.token", "tok-123456");
+        secrets.set("other.token", "zzz-999999");
+        let e = super::hide_secrets(anyhow::anyhow!("HTTP 400: {{\"token\":\"tok-123456\",\"x\":\"zzz-999999\"}}"), &secrets, "imgur");
+        let m = e.to_string();
+        assert!(!m.contains("tok-123456") && m.contains("[hidden]"), "{m}");
+        assert!(m.contains("zzz-999999"), "only this destination's secrets are known to be in the request");
     }
 }

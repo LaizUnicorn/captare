@@ -168,12 +168,12 @@ mod tests {
             MonitorShot { monitor: mon("A", 0, 1000, 1.0), image: RgbaImage::new(1000, 1000) },
             MonitorShot { monitor: mon("B", 1000, 800, 1.5), image: RgbaImage::new(1200, 1500) },
         ];
-        let w = WindowInfo { id: "1".into(), title: "t".into(), app_id: "a".into(), logical: Rect::new(900, 100, 200, 100), pid: None, active: true };
+        let w = WindowInfo { id: "1".into(), title: "t".into(), app_id: "a".into(), logical: Rect::new(900, 100, 200, 100), pid: None, active: true, part: false };
         let shot = crop_window(&shots, w);
         assert_eq!(shot.scale, 1.5);
         assert_eq!((shot.image.width(), shot.image.height()), (300, 150));
         // Partly off-screen windows are clamped to the desktop.
-        let w = WindowInfo { id: "2".into(), title: String::new(), app_id: String::new(), logical: Rect::new(-50, -50, 100, 100), pid: None, active: true };
+        let w = WindowInfo { id: "2".into(), title: String::new(), app_id: String::new(), logical: Rect::new(-50, -50, 100, 100), pid: None, active: true, part: false };
         let shot = crop_window(&shots, w);
         assert_eq!((shot.image.width(), shot.image.height()), (50, 50));
     }

@@ -118,7 +118,9 @@ pub fn describe_image(settings: &AiSettings, api_key: &str, http_settings: &Uplo
         (req, false)
     };
 
-    let http = Http::new(http_settings)?;
+    // The API key goes with every request: never over plain http to the internet, even
+    // with "Allow insecure HTTP" on (a local server such as Ollama still works).
+    let http = Http::new(&UploadSettings { allow_insecure_http: false, ..http_settings.clone() })?;
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let resp = http.send(req, &Monitor { progress: &noop, cancel: &cancel })?;

@@ -40,6 +40,13 @@ fn main() -> anyhow::Result<()> {
         }
         Err(e) => println!("windows error: {e:#}"),
     }
+    // What the region overlay snaps to: windows plus the client areas listed before them.
+    if let Ok(t) = c.snap_targets() {
+        println!("{} snap targets, {} of them client areas", t.len(), t.iter().filter(|w| w.part).count());
+        for w in t.iter().take(12) {
+            println!("  {} {:?} {:?}", if w.part { "client" } else { "window" }, w.app_id, w.logical);
+        }
+    }
     match c.active_window() {
         Ok(w) => println!("active window: {:?}", w.map(|w| (w.app_id, w.logical))),
         Err(e) => println!("active window error: {e:#}"),

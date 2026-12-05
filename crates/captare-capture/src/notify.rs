@@ -76,6 +76,36 @@ pub fn cached_available() -> Option<bool> {
 }
 
 /// Show a notification. `on_action` is called at most once with the invoked action key.
+/// Windows shows notifications only from an app ID it knows; Captare's was never
+/// registered, so every notification (captures, uploads, errors) was dropped silently.
+/// Registers it for the current user, as a per-user `AppUserModelId` key with the name
+/// and icon Windows shows on the notifications (no shortcut or admin rights needed).
+/// Cheap and idempotent; call once at start.
+#[cfg(windows)]
+pub fn register_app_id(icon: Option<&std::path::Path>) -> Result<()> {
+    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW};
+    use windows::core::HSTRING;
+    let path = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{}", captare_core::APP_ID));
+    let mut key = HKEY::default();
+    // SAFETY: a key under HKCU created/opened for writing and closed below; values are
+    // NUL-terminated UTF-16 buffers that outlive the calls.
+    unsafe {
+        RegCreateKeyW(HKEY_CURRENT_USER, &path, &mut key).ok()?;
+        let set = |name: &str, value: &str| {
+            let v: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
+            RegSetValueExW(key, &HSTRING::from(name), None, REG_SZ, Some(bytes)).ok()
+        };
+        let mut r = set("DisplayName", captare_core::APP_NAME);
+        if let (Ok(()), Some(icon)) = (&r, icon) {
+            r = set("IconUri", &icon.to_string_lossy());
+        }
+        let _ = RegCloseKey(key);
+        r?;
+    }
+    Ok(())
+}
+
 pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) -> Result<()> {
     #[cfg(target_os = "linux")]
     {

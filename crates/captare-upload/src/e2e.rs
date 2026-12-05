@@ -87,7 +87,8 @@ fn rejects_http_when_disallowed() {
     let mut env = Env::new();
     env.settings.allow_insecure_http = false;
     let http = Http::new(&env.settings).unwrap();
-    let err = http.send(Request::get("http://127.0.0.1:1/"), &mon(&env)).unwrap_err().to_string();
+    // A public host: plain http to loopback and LAN addresses is allowed on purpose.
+    let err = http.send(Request::get("http://example.com:1/"), &mon(&env)).unwrap_err().to_string();
     assert!(err.contains("insecure"), "{err}");
 }
 

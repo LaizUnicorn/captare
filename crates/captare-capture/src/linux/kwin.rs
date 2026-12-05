@@ -399,6 +399,7 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
                     logical: Rect::new(w.x.round() as i32, w.y.round() as i32, w.w.round() as i32, w.h.round() as i32),
                     pid: w.pid.and_then(|p| u32::try_from(p).ok()),
                     active: w.active,
+                    part: false,
                 })
                 .collect(),
             cursor: raw.cursor.map(|c| (c[0].round() as i32, c[1].round() as i32)),

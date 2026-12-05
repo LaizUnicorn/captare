@@ -189,8 +189,9 @@ impl<R: Read> Read for Progress<'_, R> {
 }
 
 fn tls_config(accept_invalid: bool) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().expect("ring supports TLS 1.2/1.3");
+    // Post-quantum key exchange first, like every other connection (http::tls_provider).
+    let provider = crate::http::tls_provider();
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().expect("aws-lc-rs supports TLS 1.2/1.3");
     let cfg = if accept_invalid {
         builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider))).with_no_client_auth()
     } else {

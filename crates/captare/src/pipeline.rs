@@ -145,7 +145,7 @@ pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: b
             let (shots, windows) = std::thread::scope(|scope| {
                 let windows = want_windows.then(|| {
                     scope.spawn(|| {
-                        c.windows().unwrap_or_else(|e| {
+                        c.snap_targets().unwrap_or_else(|e| {
                             log::warn!("window list unavailable (no window snapping): {e:#}");
                             vec![]
                         })
@@ -284,7 +284,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) ->
             AppState::with_capturer(&cap2, backend, |c| {
                 let layout = c.layout()?;
                 let shots: Vec<MonitorShot> = layout.monitors.into_iter().map(|monitor| MonitorShot { monitor, image: RgbaImage::new(1, 1) }).collect();
-                let windows = if snap { c.windows().unwrap_or_default() } else { vec![] };
+                let windows = if snap { c.snap_targets().unwrap_or_default() } else { vec![] };
                 Ok((Arc::new(shots), windows))
             })
         })
@@ -379,7 +379,8 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) ->
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
-async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) -> anyhow::Result<Option<RgbaImage>> {
+/// The stored region's image and its (checked) global rectangle.
+async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) -> anyhow::Result<Option<(RgbaImage, Rect)>> {
     let rect = cx.update(|cx| {
         let c = &AppState::config(cx).capture;
         if kind == CaptureKind::LastRegion { c.last_region } else { c.custom_region }
@@ -393,7 +394,7 @@ async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) ->
         let what = if kind == CaptureKind::LastRegion { "The last region" } else { "The custom region" };
         anyhow!("{what} ({}, {}, {}×{}) is not on any monitor", rect.x, rect.y, rect.w, rect.h)
     })?;
-    Ok(Some(cx.background_spawn(async move { captare_capture::stitch(&shots, rect) }).await))
+    Ok(Some((cx.background_spawn(async move { captare_capture::stitch(&shots, rect) }).await, rect)))
 }
 
 async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSettings, cursor: Option<bool>, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
@@ -410,12 +411,16 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
             quick_action(sel.action, sel.image, sel.meta, task, cx).await
         }
         CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await? {
-            Some(img) => process_image(img, meta, task, cx).await,
+            Some((img, rect)) => {
+                captured(&[rect], cx);
+                process_image(img, meta, task, cx).await
+            }
             // Nothing stored yet: fall back to an interactive region.
             None => Box::pin(capture_inner(CaptureKind::Region, workflow, task, cursor, cx)).await,
         },
         CaptureKind::Fullscreen => {
             let (shots, _) = grab_with(cx, false, false, Some(cursor_on)).await?;
+            captured(&shots.iter().map(|s| s.monitor.logical).collect::<Vec<_>>(), cx);
             let img = cx.background_spawn(async move { captare_capture::stitch_all(&shots) }).await;
             process_image(img, meta, task, cx).await
         }
@@ -439,10 +444,13 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                             }
                         };
                         // Only this monitor is waited for (another one may be frozen).
-                        Ok(c.capture_monitor(idx, cursor_on)?.image)
+                        let shot = c.capture_monitor(idx, cursor_on)?;
+                        Ok((shot.image, shot.monitor.logical))
                     })
                 })
                 .await?;
+            let (image, area) = image;
+            captured(&[area], cx);
             process_image(image, meta, task, cx).await
         }
         CaptureKind::ActiveWindow => {
@@ -455,10 +463,23 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                     })
                 })
                 .await?;
+            captured(&shot.info.iter().map(|w| w.logical).collect::<Vec<_>>(), cx);
             let meta = CaptureMeta { window: shot.info.clone() };
             process_image(shot.image, meta, task, cx).await
         }
     }
+}
+
+/// A screenshot was just taken: the shutter sound and the "screenshot taken" animation
+/// over `areas` (each when turned on). Only real captures get them, not images from the
+/// editor, pins, tools or watch folders that also go through [`process_image`].
+fn captured(areas: &[Rect], cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        if AppState::config(cx).capture.play_shutter_sound {
+            play(captare_tools::sound::Sound::Shutter, cx);
+        }
+        crate::ui::capture_flash::show(areas, cx);
+    });
 }
 
 /// `captare capture region -o …`: let the user select, then hand the image to the CLI
@@ -475,7 +496,7 @@ pub fn select(kind: CaptureKind, ov: CaptureOverrides, reply: Responder, cx: &mu
         let cursor_on = ov.cursor.unwrap_or(show_cursor);
         let selected = match kind {
             CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await {
-                Ok(Some(image)) => Ok(Some(image)),
+                Ok(Some((image, _))) => Ok(Some(image)),
                 Ok(None) => select_region(CaptureKind::Region, cursor_on, cx).await.map(|s| s.map(|s| s.image)),
                 Err(e) => Err(e),
             },
@@ -599,6 +620,8 @@ const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(150
 
 async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     use AfterCaptureTask as T;
+    // The overlay flashes the selection itself while closing.
+    captured(&[], cx);
     match action {
         QuickAction::Default => {}
         QuickAction::Copy => task.after_capture = vec![T::CopyImageToClipboard],
@@ -637,11 +660,6 @@ pub fn upload_image(image: RgbaImage, cx: &mut App) {
 /// Run the after-capture tasks on an image.
 pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     use AfterCaptureTask as T;
-    cx.update(|cx| {
-        if AppState::config(cx).capture.play_shutter_sound {
-            play(captare_tools::sound::Sound::Shutter, cx);
-        }
-    });
     let mut image = image;
     let mut task = task;
 
@@ -1012,8 +1030,13 @@ pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettin
             });
         }
     }
+    // The completed sound only for a result (ShareX): not after a failed upload (the error
+    // sound played) or when nothing was kept, copied or uploaded (Save As cancelled).
+    let done = upload_error.is_none() && ((saved.is_some() && !temporary) || has(T::CopyImageToClipboard) || uploaded.is_some());
     cx.update(|cx| {
-        play(captare_tools::sound::Sound::TaskCompleted, cx);
+        if done {
+            play(captare_tools::sound::Sound::TaskCompleted, cx);
+        }
         crate::ui::main_window::refresh_history(cx);
     });
     let mut out = Outcome {

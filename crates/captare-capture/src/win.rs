@@ -8,6 +8,7 @@
 //! scaling: monitors and windows are converted here, and captures still grab the
 //! physical pixels.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Once;
 
@@ -19,7 +20,7 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits,
-    GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
+    ClientToScreen, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
     HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
 };
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -33,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING,
     DI_NORMAL, GA_ROOT, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    GetClientRect, GetWindowRect, WS_EX_NOACTIVATE,
 };
 
 use crate::{Backend, MonitorShot, WindowInfo, WindowShot};
@@ -249,16 +251,25 @@ fn process_name(pid: u32) -> String {
     }
 }
 
+/// Window classes never offered (ShareX's list): the NVIDIA GeForce overlay.
+const IGNORED_CLASSES: &[&str] = &["CEF-OSC-WIDGET"];
+
 /// A window's details, with `logical` still in physical pixels (see [`to_logical`]).
-fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
+/// The rules follow ShareX (`WindowsRectangleList`): visible, not cloaked, not a
+/// non-activatable tool window (tiling-manager overlays, system helpers); untitled windows
+/// (menus, popups, games) count too. Captare also skips click-through overlays, which
+/// are never what the pointer means to pick.
+fn window_info(hwnd: HWND, active: HWND, names: &mut HashMap<u32, String>) -> Option<WindowInfo> {
     // SAFETY: read-only window queries on a handle from EnumWindows/WindowFromPoint.
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return None;
         }
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        let taskbar = is_taskbar(&class_name(hwnd));
-        if (ex & WS_EX_TOOLWINDOW.0 != 0 && !taskbar) || is_click_through(ex) {
+        let class = class_name(hwnd);
+        let taskbar = is_taskbar(&class);
+        let tool = ex & WS_EX_TOOLWINDOW.0 != 0 && ex & WS_EX_NOACTIVATE.0 != 0;
+        if (tool && !taskbar) || is_click_through(ex) || IGNORED_CLASSES.iter().any(|c| class.eq_ignore_ascii_case(c)) {
             return None;
         }
         let mut cloaked: u32 = 0;
@@ -266,30 +277,54 @@ fn window_info(hwnd: HWND, active: HWND) -> Option<WindowInfo> {
         if cloaked != 0 {
             return None;
         }
+        // The visible frame (without the invisible resize borders); the window rectangle
+        // where DWM doesn't say.
         let mut rc = RECT::default();
-        DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rc as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).ok()?;
+        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rc as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(hwnd, &mut rc).ok()?;
+        }
         let r = to_rect(&rc);
         if r.is_empty() {
             return None;
         }
-        let mut title = window_text(hwnd);
-        if title.is_empty() {
-            if !taskbar {
-                return None;
-            }
-            title = "Taskbar".into();
-        }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let app = names.entry(pid).or_insert_with(|| process_name(pid)).clone();
+        let mut title = window_text(hwnd);
+        if title.is_empty() {
+            title = if taskbar { "Taskbar".into() } else { app.clone() };
+        }
         Some(WindowInfo {
             id: format!("{:#x}", hwnd.0 as usize),
             title,
-            app_id: process_name(pid),
+            app_id: app,
             logical: r,
             pid: (pid != 0).then_some(pid),
             active: hwnd == active,
+            part: false,
         })
     }
+}
+
+/// The window's client area (without its title bar and borders) in physical pixels,
+/// when it differs from the window by more than a thin border, as ShareX offers it.
+fn client_area(hwnd: HWND, window: Rect) -> Option<Rect> {
+    // SAFETY: read-only queries on a live top-level window handle.
+    let r = unsafe {
+        let mut rc = RECT::default();
+        GetClientRect(hwnd, &mut rc).ok()?;
+        let mut p = POINT { x: 0, y: 0 };
+        if !ClientToScreen(hwnd, &mut p).as_bool() {
+            return None;
+        }
+        Rect::new(p.x, p.y, rc.right - rc.left, rc.bottom - rc.top)
+    };
+    let r = r.intersect(&window)?;
+    // Up to 8 px is a border (1 px at up to 400 %), not a title bar: windows that draw
+    // their own title bar would otherwise always snap to the client area.
+    const TOL: i32 = 8;
+    let same = r.x - window.x <= TOL && r.y - window.y <= TOL && (window.x + window.w) - (r.x + r.w) <= TOL && (window.y + window.h) - (r.y + r.h) <= TOL;
+    (!r.is_empty() && !same).then_some(r)
 }
 
 unsafe extern "system" fn enum_cb(hwnd: HWND, data: LPARAM) -> BOOL {
@@ -299,6 +334,9 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, data: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// Windows top-down in z-order, each preceded by its client area (`part`) where that
+/// differs, so the overlay snaps to the content first and to the whole window over the
+/// title bar. A client area hidden whole by a window above it is left out.
 fn windows_list(mons: &[Mon]) -> Vec<WindowInfo> {
     let mut hwnds: Vec<HWND> = Vec::new();
     // SAFETY: callback only pushes handles; EnumWindows enumerates top-down in z-order.
@@ -306,14 +344,21 @@ fn windows_list(mons: &[Mon]) -> Vec<WindowInfo> {
         let _ = EnumWindows(Some(enum_cb), LPARAM(&mut hwnds as *mut _ as isize));
     }
     let active = unsafe { GetForegroundWindow() };
-    hwnds
-        .into_iter()
-        .filter_map(|h| window_info(h, active))
-        .map(|mut w| {
-            w.logical = to_logical(mons, w.logical);
-            w
-        })
-        .collect()
+    let mut names = HashMap::new();
+    let mut out: Vec<WindowInfo> = Vec::new();
+    for h in hwnds {
+        let Some(w) = window_info(h, active, &mut names) else { continue };
+        if let Some(c) = client_area(h, w.logical)
+            && !out.iter().any(|o| !o.part && o.logical.intersect(&c) == Some(c))
+        {
+            out.push(WindowInfo { logical: c, part: true, ..w.clone() });
+        }
+        out.push(w);
+    }
+    for w in &mut out {
+        w.logical = to_logical(mons, w.logical);
+    }
+    out
 }
 
 impl Backend for WinBackend {
@@ -331,7 +376,7 @@ impl Backend for WinBackend {
 
     fn capture_active_window(&self, show_cursor: bool, _decorations: bool) -> Result<WindowShot> {
         let active = unsafe { GetForegroundWindow() };
-        let info = window_info(active, active).ok_or_else(|| anyhow!("no capturable foreground window"))?;
+        let info = window_info(active, active, &mut HashMap::new()).ok_or_else(|| anyhow!("no capturable foreground window"))?;
         window_shot(info, show_cursor)
     }
 
@@ -358,7 +403,7 @@ impl Backend for WinBackend {
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) }.context("GetCursorPos")?;
         let hwnd = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
-        let info = window_info(hwnd, hwnd).ok_or_else(|| anyhow!("no capturable window under the pointer"))?;
+        let info = window_info(hwnd, hwnd, &mut HashMap::new()).ok_or_else(|| anyhow!("no capturable window under the pointer"))?;
         window_shot(info, show_cursor)
     }
 
@@ -372,6 +417,14 @@ impl Backend for WinBackend {
         let r = to_logical(&physical_monitors(), Rect::new(p.x, p.y, 1, 1));
         Some((r.x, r.y))
     }
+}
+
+/// The pointer in Captare's logical coordinates (no capturer needed; cheap).
+pub fn cursor_logical() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    let r = to_logical(&physical_monitors(), Rect::new(p.x, p.y, 1, 1));
+    Some((r.x, r.y))
 }
 
 /// Grab a window at its physical rectangle (`info.logical` as `window_info` returns it)
@@ -408,13 +461,60 @@ pub fn pressed_special_key() -> Option<String> {
 /// including the taskbar and other always-on-top windows, as ShareX's does. gpui marks its
 /// windows "NonRudeHWND", which tells the taskbar to stay in front of a window covering
 /// the screen: the overlay must not have it.
+///
+/// It also lines the window's drawing area up with its monitor: gpui gives pop-up
+/// windows an implicit frame and places them so the drawing area starts a few pixels
+/// above the monitor (4 px at 100 %), which shifted the frozen screen up, left the bottom
+/// rows unselectable and offset selections.
 pub fn raise_overlay(hwnd: isize) {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
     let hwnd = HWND(hwnd as *mut _);
     let name = wide("NonRudeHWND");
-    // SAFETY: a valid window handle of this process and a NUL-terminated name.
+    // SAFETY: a valid window handle of this process, a NUL-terminated name and
+    // out-structs that live for the calls.
     unsafe {
         let _ = RemovePropW(hwnd, PCWSTR(name.as_ptr()));
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
+        let (mut x, mut y) = (0, 0);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut win, mut origin) = (RECT::default(), POINT::default());
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(mon, &mut mi).as_bool() && GetWindowRect(hwnd, &mut win).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool() {
+            x = win.left + mi.rcMonitor.left - origin.x;
+            y = win.top + mi.rcMonitor.top - origin.y;
+        } else {
+            flags |= SWP_NOMOVE;
+        }
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
+        // Windows 11 draws a 1 px border over the top row of such windows and rounds their
+        // corners: neither belongs on a screen overlay. (Earlier versions ignore both.)
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+        const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
+        const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
+        let (do_not_round, no_color) = (1u32, 0xFFFF_FFFEu32);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &do_not_round as *const u32 as *const _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &no_color as *const u32 as *const _, 4);
+    }
+}
+
+/// Make a window (`hwnd`, a raw window handle) a passive overlay for the capture
+/// animation: above everything ([`raise_overlay`]), click-through, never activated, and
+/// (with `hide_from_capture`) left out of every screenshot and recording, so a capture
+/// taken while it fades doesn't contain it.
+pub fn passive_overlay(hwnd: isize, hide_from_capture: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongW, LWA_ALPHA, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE};
+    raise_overlay(hwnd);
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: style and attribute changes on a valid window handle of this process.
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0) as i32);
+        // A layered window stays invisible until it has attributes: fully opaque (the
+        // content's own alpha does the fading).
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        if hide_from_capture {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        }
     }
 }
 
@@ -467,6 +567,25 @@ mod tests {
         assert!(!is_click_through(0x100));
         assert!(!is_click_through(0x0008_0100));
         assert!(is_taskbar("Shell_TrayWnd") && is_taskbar("Shell_SecondaryTrayWnd") && !is_taskbar("CabinetWClass"));
+    }
+
+    #[test]
+    fn client_area_of_a_captioned_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+        // A hidden standard window (title bar and borders): nothing appears on screen.
+        // SAFETY: a window of this thread, destroyed below.
+        let hwnd = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("probe"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, None, None)
+        }
+        .expect("window");
+        let mut rc = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rc) }.unwrap();
+        let window = to_rect(&rc);
+        let client = client_area(hwnd, window).expect("a captioned window has a separate client area");
+        // Below the title bar, inside the window.
+        assert!(client.y - window.y >= 20, "{client:?} in {window:?}");
+        assert!(window.intersect(&client) == Some(client));
+        unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 
     #[test]
