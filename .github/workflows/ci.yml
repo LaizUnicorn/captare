@@ -365,6 +365,50 @@ jobs:
         run: rm -f dist/Captare.dmg
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && ls -la
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: |
+            packaging/update-signing.pub
+            packaging/update-signing-mldsa.pub
+            tools/release-sign
+          sparse-checkout-cone-mode: false
+      # Captare's updater installs only releases whose SHA256SUMS.txt is signed with this
+      # key (Ed25519; the app has the public half, packaging/update-signing.pub). Without
+      # the secret nothing is published: an unsigned release would be refused anyway.
+      - name: Sign checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::error::the UPDATE_SIGNING_KEY secret is missing"; exit 1; fi
+          umask 077
+          key="$RUNNER_TEMP/update-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
+          if [ "$pub" != "$(tr -d ' \n' < src/packaging/update-signing.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY doesn't match packaging/update-signing.pub"; exit 1; fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
+          od -An -tx1 -v "$RUNNER_TEMP/sums.sig" | tr -d ' \n' > dist/SHA256SUMS.txt.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey <(openssl pkey -in "$key" -pubout) -in dist/SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sums.sig"
+      # The post-quantum half: ML-DSA-65 over the same file. The updater requires both
+      # signatures (packaging/update-signing-mldsa.pub). The runner's openssl has no ML-DSA,
+      # so tools/release-sign (aws-lc, never shipped) signs.
+      - name: Sign checksums (post-quantum)
+        env:
+          UPDATE_SIGNING_KEY_MLDSA: ${{ secrets.UPDATE_SIGNING_KEY_MLDSA }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_SIGNING_KEY_MLDSA" ]; then echo "::error::the UPDATE_SIGNING_KEY_MLDSA secret is missing"; exit 1; fi
+          cargo build --release --locked --manifest-path src/tools/release-sign/Cargo.toml --target-dir "$RUNNER_TEMP/release-sign"
+          sign="$RUNNER_TEMP/release-sign/release/release-sign"
+          umask 077
+          seed="$RUNNER_TEMP/update-signing-mldsa.seed"
+          trap 'rm -f "$seed"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY_MLDSA" > "$seed"
+          if [ "$("$sign" public "$seed")" != "$(tr -d ' \r\n' < src/packaging/update-signing-mldsa.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY_MLDSA doesn't match packaging/update-signing-mldsa.pub"; exit 1; fi
+          "$sign" sign "$seed" dist/SHA256SUMS.txt > dist/SHA256SUMS.txt.mldsa.sig
+          "$sign" verify src/packaging/update-signing-mldsa.pub dist/SHA256SUMS.txt dist/SHA256SUMS.txt.mldsa.sig
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

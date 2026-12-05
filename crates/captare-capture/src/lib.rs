@@ -41,7 +41,7 @@ mod win;
 
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
 #[cfg(windows)]
-pub use win::{pressed_special_key, raise_overlay};
+pub use win::{cursor_logical, passive_overlay, pressed_special_key, raise_overlay};
 
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok()
@@ -126,6 +126,10 @@ pub fn relevant_backends() -> Vec<CaptureBackend> {
 /// One-line facts about the session for diagnostics (`captare` About page, logs).
 pub fn diagnostics() -> Vec<(&'static str, String)> {
     let session = session_kind();
+    // Desktop, screenshot chain and window list only mean something on Linux.
+    if !cfg!(target_os = "linux") {
+        return vec![("Session", format!("{session:?}")), ("Overlay", format!("{:?}", overlay_surface()))];
+    }
     let mut v = vec![("Session", format!("{session:?}")), ("Desktop", desktop().name().to_string())];
     if session == SessionKind::Wayland {
         let g = wayland_globals();
@@ -190,6 +194,10 @@ pub struct WindowInfo {
     pub logical: Rect,
     pub pid: Option<u32>,
     pub active: bool,
+    /// An area inside the window listed just before it (its client area, without the
+    /// title bar), offered by the region overlay for snapping only, as ShareX does; never
+    /// a window of its own (window menus and `captare capture window` skip these).
+    pub part: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -221,13 +229,14 @@ pub(crate) trait Backend: Send + Sync {
     fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot>;
     /// Include the window's drop shadow in window captures (KWin only).
     fn set_window_shadow(&self, _on: bool) {}
-    /// Every window the backend knows, topmost first; rectangles may be empty.
+    /// Every window the backend knows, topmost first; rectangles may be empty. May hold
+    /// [`WindowInfo::part`] entries (snapping only).
     fn windows(&self) -> Result<Vec<WindowInfo>> {
         Ok(Vec::new())
     }
     /// The focused window, possibly without a rectangle.
     fn active_window(&self) -> Result<Option<WindowInfo>> {
-        Ok(self.windows()?.into_iter().find(|w| w.active))
+        Ok(self.windows()?.into_iter().find(|w| w.active && !w.part))
     }
     fn cursor_position(&self) -> Option<(i32, i32)> {
         None
@@ -303,6 +312,12 @@ impl Capturer {
     /// Visible windows in stacking order (topmost first), logical coordinates. Empty when
     /// the desktop does not tell where windows are (GNOME, COSMIC).
     pub fn windows(&self) -> Result<Vec<WindowInfo>> {
+        Ok(self.snap_targets()?.into_iter().filter(|w| !w.part).collect())
+    }
+
+    /// [`Self::windows`] plus the areas inside them the region overlay snaps to
+    /// ([`WindowInfo::part`], listed just before their window).
+    pub fn snap_targets(&self) -> Result<Vec<WindowInfo>> {
         Ok(self.inner.windows()?.into_iter().filter(|w| !w.logical.is_empty()).collect())
     }
 

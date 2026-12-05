@@ -244,7 +244,7 @@ impl X11Backend {
         }
         let app_id = wm_class_name(&self.prop_bytes(win, self.atoms.WM_CLASS, xproto::AtomEnum::STRING)).unwrap_or_default();
         let pid = self.prop_u32s(win, self.atoms._NET_WM_PID, xproto::AtomEnum::CARDINAL).first().copied();
-        Some((WindowInfo { id: win.to_string(), title, app_id, logical: self.to_logical(phys), pid, active: win == active }, phys))
+        Some((WindowInfo { id: win.to_string(), title, app_id, logical: self.to_logical(phys), pid, active: win == active, part: false }, phys))
     }
 
     /// Client windows, topmost first. Uses `_NET_CLIENT_LIST_STACKING`, else

@@ -21,6 +21,20 @@ use crate::multipart::Multipart;
 
 pub const MAX_REDIRECTS: u32 = 5;
 pub const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
+/// The TLS crypto for every connection Captare makes (uploads, AI, updates, downloads,
+/// FTPS, SMTP): aws-lc-rs, which offers the hybrid post-quantum key exchange
+/// X25519MLKEM768 first and falls back to X25519 when a server can't do it yet. One
+/// shared instance, so ureq reuses its TLS setup.
+pub fn tls_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: std::sync::OnceLock<std::sync::Arc<rustls::crypto::CryptoProvider>> = std::sync::OnceLock::new();
+    PROVIDER.get_or_init(|| std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())).clone()
+}
+
+/// ureq's TLS settings using [`tls_provider`]; every agent must use this.
+pub fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::Rustls).unversioned_rustls_crypto_provider(tls_provider()).build()
+}
+
 pub const USER_AGENT: &str = concat!("Captare/", env!("CARGO_PKG_VERSION"), " (+https://github.com/LaizUnicorn/captare)");
 
 /// Headers whose values must never appear in logs or errors.
@@ -48,12 +62,30 @@ fn is_cross_origin_safe_header(name: &str) -> bool {
     CROSS_ORIGIN_HEADERS.contains(&n.as_str())
 }
 
+/// Whether `url` points at this machine or the local network (loopback, private and
+/// link-local addresses, `localhost`): plain http there never crosses the internet, so
+/// it needs no "Allow insecure HTTP" (local AI servers, LAN self-hosting).
+pub fn is_local_host(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        Some(url::Host::Ipv6(a)) => {
+            let s0 = a.segments()[0];
+            a.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+        }
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
 /// Validate and parse a URL for outgoing requests.
 pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     let url = Url::parse(raw.trim()).map_err(|e| anyhow!("invalid URL {}: {e}", redact_url(raw)))?;
     match url.scheme() {
         "https" => {}
-        "http" if allow_insecure => {}
+        "http" if allow_insecure || is_local_host(&url) => {}
         "http" => bail!(
             "refusing insecure http:// URL {} (enable \"Allow insecure HTTP\" to permit it)",
             redact_url(raw)
@@ -220,7 +252,10 @@ impl Http {
             // WebDAV needs MKCOL / PROPFIND.
             .allow_non_standard_methods(true)
             .user_agent(USER_AGENT)
-            .https_only(!settings.allow_insecure_http);
+            .tls_config(tls_config())
+            // Not `https_only`: every URL and redirect hop goes through `validate_url`
+            // (redirects are followed by hand), which also allows http to local hosts.
+            .https_only(false);
         if let Some(p) = settings.proxy.as_deref().filter(|p| !p.trim().is_empty()) {
             let proxy = ureq::Proxy::new(p.trim()).map_err(|e| anyhow!("invalid proxy: {e}"))?;
             b = b.proxy(Some(proxy));
@@ -469,9 +504,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tls_offers_post_quantum_first() {
+        let groups: Vec<_> = tls_provider().kx_groups.iter().map(|g| g.name()).collect();
+        assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768), "{groups:?}");
+        assert!(groups.contains(&rustls::NamedGroup::X25519), "classic fallback kept: {groups:?}");
+    }
+
+    /// Network: a real handshake with a server that supports it settles on the hybrid
+    /// post-quantum group. `cargo test -p captare-upload -- --ignored post_quantum`
+    #[test]
+    #[ignore]
+    fn post_quantum_handshake() {
+        use std::io::Write as _;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let cfg = rustls::ClientConfig::builder_with_provider(tls_provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        for host in ["cloudflare.com", "www.google.com"] {
+            let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(cfg.clone()), host.to_string().try_into().unwrap()).unwrap();
+            let mut tcp = std::net::TcpStream::connect((host, 443)).unwrap();
+            let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+            tls.write_all(format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+            let group = conn.negotiated_key_exchange_group().map(|g| g.name());
+            eprintln!("{host}: {group:?}");
+            assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768), "{host}");
+        }
+    }
+
+    #[test]
     fn url_validation() {
         assert!(validate_url("https://example.com/x", false).is_ok());
         assert!(validate_url("http://example.com/x", false).is_err());
+        // Local hosts need no opt-in; look-alikes do.
+        for ok in ["http://127.0.0.1:11434/v1", "http://localhost:8080", "http://192.168.1.20/dav", "http://10.0.0.2", "http://[::1]:80", "http://[fd00::1]/"] {
+            assert!(validate_url(ok, false).is_ok(), "{ok}");
+        }
+        for bad in ["http://localhost.evil.example", "http://8.8.8.8", "http://193.168.1.1", "http://example.localhost.com"] {
+            assert!(validate_url(bad, false).is_err(), "{bad}");
+        }
         assert!(validate_url("http://127.0.0.1:8080/x", true).is_ok());
         assert!(validate_url("file:///etc/passwd", true).is_err());
         assert!(validate_url("ftp://example.com", true).is_err());

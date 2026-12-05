@@ -208,6 +208,9 @@ pub struct CaptureSettings {
     /// Last region selected, stored for `CaptureKind::LastRegion`.
     pub last_region: Option<[i32; 4]>,
     pub play_shutter_sound: bool,
+    /// A brief flash over what was captured, for captures without the region overlay
+    /// (full screen, monitor, window, last/custom region), which gave no visual sign.
+    pub capture_animation: bool,
 }
 
 impl Default for CaptureSettings {
@@ -220,6 +223,7 @@ impl Default for CaptureSettings {
             custom_region: None,
             last_region: None,
             play_shutter_sound: true,
+            capture_animation: true,
         }
     }
 }
@@ -566,10 +570,13 @@ impl Default for UploadSettings {
             allow_insecure_http: false,
             timeout_secs: 120,
             max_parallel: 3,
-            random_file_name: false,
+            // Private by default (ShareX does the same): uploaded names don't reveal the
+            // captured program or the time, and clipboard links aren't sent to a shortener
+            // unless asked.
+            random_file_name: true,
             strip_metadata: true,
             clipboard_text_as_file: false,
-            shorten_clipboard_urls: true,
+            shorten_clipboard_urls: false,
             proxy: None,
             custom_uploader_guide: None,
         }
@@ -807,7 +814,13 @@ impl Config {
     /// and the hidden `api_base` override (which would send an uploader's stored tokens to
     /// another host) is only kept when it matches the current config. Returns a note
     /// for each neutralised item.
-    pub fn sanitize_import(&mut self, current: &Config) -> Vec<String> {
+    ///
+    /// `has_secret(id)` tells whether a password, key or token is stored for the
+    /// destination `id` (`"ai"` for image analysis). Those secrets are never imported, but
+    /// the imported file must not point the existing ones somewhere else either: any
+    /// changed option of such a destination keeps its current value, as do the proxy and
+    /// the insecure-HTTP switch.
+    pub fn sanitize_import(&mut self, current: &Config, has_secret: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut notes = Vec::new();
         for a in &mut self.actions {
             let known = current.actions.iter().any(|c| c.program == a.program && c.args == a.args && c.enabled);
@@ -829,11 +842,43 @@ impl Config {
             notes.push("new watch folders upload their files automatically".into());
         }
         for (id, opts) in &mut self.uploaders {
-            let cur = current.uploaders.get(id).and_then(|o| o.get("api_base"));
-            if opts.get("api_base").is_some_and(|v| Some(v) != cur) {
+            let cur = current.uploaders.get(id);
+            if has_secret(id) {
+                // Every changed host, URL, port, TLS or account option goes back to what it
+                // is now: the stored credentials stay with the server they were made for.
+                let keys: Vec<String> = opts.keys().chain(cur.into_iter().flat_map(|c| c.keys())).cloned().collect();
+                let mut kept = false;
+                for k in keys {
+                    let now = cur.and_then(|c| c.get(&k));
+                    if opts.get(&k) != now {
+                        match now {
+                            Some(v) => opts.insert(k, v.clone()),
+                            None => opts.remove(&k),
+                        };
+                        kept = true;
+                    }
+                }
+                if kept {
+                    notes.push(format!("{id} keeps its current server settings (it has a saved password or key)"));
+                }
+            } else if opts.get("api_base").is_some_and(|v| Some(v) != cur.and_then(|o| o.get("api_base"))) {
                 opts.remove("api_base");
                 notes.push(format!("api_base override for {id} was dropped"));
             }
+        }
+        if has_secret("ai") && (self.ai.base_url != current.ai.base_url || self.ai.provider != current.ai.provider) {
+            self.ai.base_url = current.ai.base_url.clone();
+            self.ai.provider = current.ai.provider.clone();
+            notes.push("image analysis keeps its current provider and address (it has a saved API key)".into());
+        }
+        // A proxy sees every upload and token; plain HTTP exposes them on the network.
+        if self.upload.proxy != current.upload.proxy {
+            self.upload.proxy = current.upload.proxy.clone();
+            notes.push("the proxy setting was not imported".into());
+        }
+        if self.upload.allow_insecure_http && !current.upload.allow_insecure_http {
+            self.upload.allow_insecure_http = false;
+            notes.push("\"Allow insecure HTTP\" was not imported".into());
         }
         notes
     }
@@ -885,22 +930,65 @@ impl Secrets {
                 let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
             }
         }
-        let Ok(mut text) = std::fs::read_to_string(&path) else { return Secrets::default() };
-        let parsed = toml::from_str(&text).ok().unwrap_or_default();
-        text.zeroize();
+        let Ok(mut bytes) = std::fs::read(&path) else { return Secrets::default() };
+        #[cfg(windows)]
+        let (mut bytes, legacy) = match bytes.strip_prefix(dpapi::MAGIC) {
+            Some(blob) => match dpapi::unprotect(blob) {
+                Ok(plain) => {
+                    bytes.zeroize();
+                    (plain, false)
+                }
+                Err(e) => {
+                    log::warn!("{} can't be decrypted ({e}); it belongs to another Windows account or PC", path.display());
+                    bytes.zeroize();
+                    return Secrets::default();
+                }
+            },
+            None => {
+                let legacy = !bytes.is_empty();
+                (bytes, legacy)
+            }
+        };
+        let parsed: Secrets = std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok()).unwrap_or_default();
+        bytes.zeroize();
+        // Written in plain text by an earlier version: encrypt it now.
+        #[cfg(windows)]
+        if legacy && !parsed.values.is_empty() {
+            match parsed.save() {
+                Ok(()) => log::info!("{} is now encrypted for this Windows account", path.display()),
+                Err(e) => log::warn!("couldn't encrypt {}: {e}", path.display()),
+            }
+        }
         parsed
     }
 
+    /// Write the secrets: mode 0600 on Unix; on Windows encrypted for the signed-in
+    /// account with DPAPI, so a copy of the file (backup, roaming profile, another user)
+    /// is useless elsewhere.
     pub fn save(&self) -> Result<()> {
         fsutil::ensure_private_dir(&paths::config_dir())?;
         let mut s = toml::to_string(self).map_err(|e| Error::Config(e.to_string()))?;
-        let r = fsutil::atomic_write(&paths::secrets_file(), s.as_bytes(), 0o600);
+        #[cfg(windows)]
+        let data = {
+            let blob = dpapi::protect(s.as_bytes()).map_err(|e| Error::Config(format!("encrypting secrets: {e}")))?;
+            [dpapi::MAGIC, &blob].concat()
+        };
+        #[cfg(not(windows))]
+        let data = s.as_bytes().to_vec();
+        let r = fsutil::atomic_write(&paths::secrets_file(), &data, 0o600);
         zeroize::Zeroize::zeroize(&mut s);
+        let mut data = data;
+        zeroize::Zeroize::zeroize(&mut data);
         r
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
         self.values.get(key).map(String::as_str).filter(|s| !s.is_empty())
+    }
+
+    /// Whether any secret is stored for the destination `id` (keys `"<id>.<field>"`).
+    pub fn has_any_for(&self, id: &str) -> bool {
+        self.values.iter().any(|(k, v)| !v.is_empty() && k.strip_prefix(id).is_some_and(|rest| rest.starts_with('.')))
     }
 
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
@@ -910,6 +998,59 @@ impl Secrets {
         if let Some(mut old) = old {
             zeroize::Zeroize::zeroize(&mut old);
         }
+    }
+}
+
+/// Windows data protection (DPAPI) for the secrets file, bound to the signed-in account.
+#[cfg(windows)]
+mod dpapi {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+
+    /// Marks an encrypted file (plain TOML never starts with it).
+    pub const MAGIC: &[u8] = b"\0captare-dpapi-1\n";
+    /// Extra input both calls must give: another program running as the same user can't
+    /// decrypt the blob by calling DPAPI without knowing it.
+    const ENTROPY: &[u8] = b"io.github.captare.Captare secrets";
+
+    fn blob(b: &[u8]) -> CRYPT_INTEGER_BLOB {
+        CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 }
+    }
+
+    fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+        // SAFETY: DPAPI returned `cbData` bytes at `pbData`, allocated with LocalAlloc;
+        // they are copied, wiped and freed once.
+        unsafe {
+            let s = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
+            let v = s.to_vec();
+            zeroize::Zeroize::zeroize(s);
+            let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
+            v
+        }
+    }
+
+    pub fn protect(plain: &[u8]) -> windows::core::Result<Vec<u8>> {
+        let (input, entropy) = (blob(plain), blob(ENTROPY));
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: the input blobs point at live slices for the duration of the call.
+        unsafe { CryptProtectData(&input, windows::core::w!("Captare secrets"), Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)? };
+        Ok(take(out))
+    }
+
+    pub fn unprotect(data: &[u8]) -> windows::core::Result<Vec<u8>> {
+        let (input, entropy) = (blob(data), blob(ENTROPY));
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: as in `protect`.
+        unsafe { CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)? };
+        Ok(take(out))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn round_trip() {
+        let enc = protect(b"k = \"v\"").unwrap();
+        assert!(!enc.windows(5).any(|w| w == b"k = \""));
+        assert_eq!(unprotect(&enc).unwrap(), b"k = \"v\"");
     }
 }
 
@@ -952,12 +1093,43 @@ mod tests {
         let mut t = toml::Table::new();
         t.insert("api_base".into(), toml::Value::String("https://evil.example".into()));
         imported.uploaders.insert("imgur".into(), t);
-        let notes = imported.sanitize_import(&current);
+        let notes = imported.sanitize_import(&current, &|_| false);
         assert_eq!(notes.len(), 2, "{notes:?}");
         let by = |n: &str| imported.actions.iter().find(|a| a.name == n).unwrap().enabled;
         assert!(by("optimise"));
         assert!(!by("evil"));
         assert!(!imported.uploaders["imgur"].contains_key("api_base"));
+    }
+
+    #[test]
+    fn import_cannot_redirect_stored_secrets() {
+        let mut current = Config::default();
+        let mut webdav = toml::Table::new();
+        webdav.insert("url".into(), toml::Value::String("https://cloud.mine.example/dav".into()));
+        current.uploaders.insert("webdav".into(), webdav);
+        let mut imported = current.clone();
+        let w = imported.uploaders.get_mut("webdav").unwrap();
+        w.insert("url".into(), toml::Value::String("https://evil.example/dav".into()));
+        w.insert("accept_invalid_certs".into(), toml::Value::Boolean(true));
+        let mut ftp = toml::Table::new();
+        ftp.insert("host".into(), toml::Value::String("evil.example".into()));
+        imported.uploaders.insert("ftp".into(), ftp);
+        imported.ai.base_url = "https://evil.example/v1".into();
+        imported.upload.proxy = Some("http://evil.example:8080".into());
+        imported.upload.allow_insecure_http = true;
+
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw");
+        secrets.set("ai.api_key", "sk");
+        let notes = imported.sanitize_import(&current, &|id| secrets.has_any_for(id));
+        assert_eq!(imported.uploaders["webdav"], current.uploaders["webdav"], "{notes:?}");
+        // No secret for ftp: its new host is an ordinary setting.
+        assert_eq!(imported.uploaders["ftp"]["host"].as_str(), Some("evil.example"));
+        assert_eq!(imported.ai.base_url, current.ai.base_url);
+        assert_eq!(imported.upload.proxy, None);
+        assert!(!imported.upload.allow_insecure_http);
+        assert_eq!(notes.len(), 4, "{notes:?}");
+        assert!(!secrets.has_any_for("web"), "prefix must end at the dot");
     }
 
     #[test]

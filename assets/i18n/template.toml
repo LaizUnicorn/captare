@@ -2583,6 +2583,12 @@
 "Play a camera sound after each capture (when Sounds is on)" = "Play a camera sound after each capture (when Sounds is on)"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Capture Animation" = "Capture Animation"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "Briefly flash what was captured (full screen, monitor and window captures)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Crosshair"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

@@ -394,7 +394,14 @@ struct ToolbarState {
 pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, settings: RegionSettings, cx: &mut App) -> oneshot::Receiver<Option<OverlayResult>> {
     let (tx, rx) = oneshot::channel();
     let layout = Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
-    let cursor = layout.primary().map(|m| (m.logical.x as f32 + m.logical.w as f32 / 2.0, m.logical.y as f32 + m.logical.h as f32 / 2.0)).unwrap_or_default();
+    // Start at the real pointer, so the hovered window, magnifier and hints show on the
+    // monitor the mouse is on before it first moves (ShareX does the same); the primary
+    // monitor's centre where the position isn't known.
+    let centre = || layout.primary().map(|m| (m.logical.x as f32 + m.logical.w as f32 / 2.0, m.logical.y as f32 + m.logical.h as f32 / 2.0)).unwrap_or_default();
+    #[cfg(windows)]
+    let cursor = captare_capture::cursor_logical().map(|(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).unwrap_or_else(centre);
+    #[cfg(not(windows))]
+    let cursor = centre();
     let placeholder = image::RgbaImage::new(1, 1);
     let layers = shots
         .iter()
@@ -478,7 +485,7 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
                         s.freehand = (0..64).map(|i| (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos()).map(|(sn, cs)| (300.0 + 150.0 * cs, 250.0 + 150.0 * sn)).collect();
                     } else if s.mode == OverlayMode::Window && !s.windows.is_empty() {
                         // The topmost window, as if hovered and clicked.
-                        s.hovered_window = Some(0);
+                        s.hovered_window = s.windows.iter().position(|w| !w.part);
                     } else if s.selection.is_none() {
                         s.selection = Some(RectF { x: 100.0, y: 100.0, w: 400.0, h: 300.0 });
                     }
@@ -529,15 +536,23 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
             Ok(h) => {
                 // Above the taskbar and other always-on-top windows, with the keyboard.
                 #[cfg(windows)]
-                let _ = h.update(cx, |_, window, _| {
-                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                    if let Ok(RawWindowHandle::Win32(w)) = window.window_handle().map(|h| h.as_raw()) {
-                        captare_capture::raise_overlay(w.hwnd.get());
+                {
+                    let hwnd = h
+                        .update(cx, |_, window, _| {
+                            if index == 0 {
+                                crate::ui::window::raise(window);
+                            }
+                            win32_handle(window)
+                        })
+                        .ok()
+                        .flatten();
+                    // Outside the window update: it moves the window, and gpui handling
+                    // that move while the window is borrowed failed ("RefCell already
+                    // borrowed") and left the overlay unable to report its result.
+                    if let Some(hwnd) = hwnd {
+                        cx.spawn(async move |_| captare_capture::raise_overlay(hwnd)).detach();
                     }
-                    if index == 0 {
-                        crate::ui::window::raise(window);
-                    }
-                });
+                }
                 // A desktop-issued activation token (shortcut press, launcher) lets the
                 // fullscreen overlay take the keyboard on Mutter, which refuses focus
                 // to new windows of a background app otherwise.
@@ -596,6 +611,16 @@ pub(crate) fn match_display(displays: &[std::rc::Rc<dyn gpui::PlatformDisplay>],
 /// a layer-shell surface on the overlay layer where the compositor offers layer-shell
 /// (KDE, wlroots compositors, niri, COSMIC), a fullscreen toplevel on the monitor's output
 /// where it doesn't (GNOME), and an override-redirect popup that takes the keyboard on X11.
+/// The raw Win32 handle of a gpui window.
+#[cfg(windows)]
+pub(crate) fn win32_handle(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(w)) => Some(w.hwnd.get()),
+        _ => None,
+    }
+}
+
 pub fn overlay_window_options(bounds: Bounds<Pixels>, display_id: Option<gpui::DisplayId>) -> WindowOptions {
     #[cfg(target_os = "linux")]
     let surface = captare_capture::overlay_surface();

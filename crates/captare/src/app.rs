@@ -81,6 +81,17 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         crate::theme::probe(cx);
         // Learn early whether a notification server runs (Settings warns when none does).
         cx.background_spawn(async { captare_capture::notify::supports_actions() }).detach();
+        // Windows drops notifications from an unregistered app ID: register Captare's
+        // (per user), with the icon its notifications show.
+        #[cfg(windows)]
+        cx.background_spawn(async {
+            let icon = captare_core::paths::data_dir().join("notification-icon.png");
+            let icon = (icon.exists() || std::fs::create_dir_all(captare_core::paths::data_dir()).is_ok() && crate::icon::draw(256, false).save(&icon).is_ok()).then_some(icon);
+            if let Err(e) = captare_capture::notify::register_app_id(icon.as_deref()) {
+                log::warn!("cannot register for Windows notifications: {e:#}");
+            }
+        })
+        .detach();
 
         if let Err(e) = crate::ipc::serve(commands.clone(), replace) {
             log::error!("IPC unavailable, `captare <action>` will start new instances: {e:#}");

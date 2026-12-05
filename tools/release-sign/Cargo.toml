@@ -1,0 +1,14 @@
+[package]
+name = "release-sign"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Signs a release's SHA256SUMS.txt with Captare's ML-DSA-65 release key (CI only; never shipped)"
+
+# Not part of the Captare workspace: built only by the release job.
+[workspace]
+
+[dependencies]
+aws-lc-rs = { version = "1.19", features = ["prebuilt-nasm"] }
+hex = "0.4"

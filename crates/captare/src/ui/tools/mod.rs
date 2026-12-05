@@ -406,9 +406,11 @@ fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyho
         .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(settings.timeout_secs.max(10))))
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
-        .https_only(!settings.allow_insecure_http)
+        // Every hop is checked by validate_url / check_redirect (also allows local http).
+        .https_only(false)
         .proxy(proxy)
         .user_agent(captare_upload::http::USER_AGENT)
+        .tls_config(captare_upload::http::tls_config())
         .build()
         .into();
     for _ in 0..6 {
@@ -436,9 +438,22 @@ fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyho
         }
         let dir = captare_core::paths::runtime_dir().join("downloads");
         captare_core::fsutil::ensure_private_dir(&dir)?;
+        remove_old_downloads(&dir);
         return Ok(captare_core::fsutil::write_unique(&dir.join(name), &bytes)?);
     }
     anyhow::bail!("too many redirects")
+}
+
+/// Downloads are only kept until their upload is done; on Windows and macOS the folder
+/// isn't cleared at logout, so earlier ones (over an hour old) are removed here.
+fn remove_old_downloads(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age.as_secs() > 3600);
+        if old && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// `s` with zero-width spaces after path separators and inside long unbroken runs, so

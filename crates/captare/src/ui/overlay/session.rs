@@ -21,8 +21,12 @@ impl Session {
     }
 
     pub(super) fn window_at(&self, x: f32, y: f32) -> Option<usize> {
-        // `windows` is in stacking order, topmost first.
-        self.windows.iter().position(|w| w.logical.contains(x as i32, y as i32) && !w.logical.is_empty())
+        // `windows` is in stacking order, topmost first, each window preceded by its
+        // client area (`part`); picking a window takes whole windows only. Floored, not
+        // truncated: left of the primary monitor coordinates are negative.
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        let whole_only = self.mode == OverlayMode::Window;
+        self.windows.iter().position(|w| w.logical.contains(x, y) && !w.logical.is_empty() && !(whole_only && w.part))
     }
 
     pub(super) fn handle_at(&self, p: (f32, f32)) -> Option<Handle> {

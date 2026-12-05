@@ -271,8 +271,17 @@ impl Render for OverlayView {
                                 }
                             }
                             if !closing {
+                                // Just outside the area, but kept 2 px inside this monitor:
+                                // a maximized window or a whole screen has its edges on
+                                // the monitor's edges, and a border drawn past them was
+                                // off-screen, so the hovered area showed no border at all
+                                // (ShareX draws it inside the area for the same reason).
+                                let inner = bounds.dilate(px(-2.0));
                                 for r in &clear {
-                                    paint_marching_ants(window, r.dilate(px(1.0)), ants_phase, accent);
+                                    let a = r.dilate(px(1.0)).intersect(&inner);
+                                    if a.size.width > px(0.0) && a.size.height > px(0.0) {
+                                        paint_marching_ants(window, a, ants_phase, accent);
+                                    }
                                 }
                             }
                             if let (Some(s), true, false) = (sel_local, region_handles, closing) {

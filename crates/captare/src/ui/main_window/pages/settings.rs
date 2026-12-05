@@ -271,6 +271,12 @@ impl MainWindow {
                         self.toggle("shutter", capture.play_shutter_sound, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
                         t,
                     ))
+                    .child(row(
+                        tr("Capture Animation"),
+                        Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
+                        self.toggle("capture-anim", capture.capture_animation, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
+                        t,
+                    ))
                     .child(row(tr("Crosshair"), None, self.toggle("cross", region.show_crosshair, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
                     .child(row(
                         tr("Magnifier Shape"),
@@ -890,7 +896,8 @@ impl MainWindow {
                                     Ok(Some(mut c)) => {
                                         // Imported files may come from someone else: never let them
                                         // enable programs or redirect stored tokens on their own.
-                                        let notes = c.sanitize_import(AppState::config(cx));
+                                        let st = AppState::get(cx);
+                                        let notes = c.sanitize_import(&st.config, &|id| st.secrets.has_any_for(id));
                                         AppState::update_config(cx, |cfg| *cfg = c);
                                         crate::app::apply_config(cx);
                                         let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };

@@ -832,8 +832,12 @@ fn email_over_local_relay() {
     assert!(cmds.iter().any(|c| c.starts_with("AUTH")));
     assert!(cmds.iter().any(|c| c == "RCPT TO:<b@example.com>"), "{cmds:?}");
     assert!(data.contains("Subject: Shot") && data.contains("filename=\"shot.png\"") && data.contains("image/png"), "{data}");
-    // Without the insecure opt-in, plain SMTP is refused before connecting.
+    // To a relay on the internet, plain SMTP is refused before connecting: without the
+    // opt-in, and also with it, since a password is saved for this destination.
+    env.options.insert("server".into(), toml::Value::String("smtp.example.com".into()));
     env.settings.allow_insecure_http = false;
+    assert!(run("email", &env, &png()).unwrap_err().to_string().contains("unencrypted"));
+    env.settings.allow_insecure_http = true;
     assert!(run("email", &env, &png()).unwrap_err().to_string().contains("unencrypted"));
 }
 

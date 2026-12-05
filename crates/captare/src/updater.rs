@@ -8,7 +8,13 @@
 //! * Windows: the matching installer (.exe or .msi) runs, which starts Captare again.
 //! * Flatpak, macOS and builds from source: the release page opens instead.
 //!
-//! Downloads are checked against the release's SHA256SUMS.txt before anything runs.
+//! Before anything runs, the release's SHA256SUMS.txt must carry two valid signatures from
+//! Captare's release keys, a classical and a post-quantum one: SHA256SUMS.txt.sig
+//! (Ed25519) and SHA256SUMS.txt.mldsa.sig (ML-DSA-65, FIPS 204). Both public keys are
+//! built in (packaging/update-signing.pub, packaging/update-signing-mldsa.pub), both must
+//! verify, so forging an update needs both schemes broken. The download must then match
+//! its checksum there. A release published without the keys (a stolen GitHub token, a
+//! compromised CI run) is refused, not only a damaged download.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -29,6 +35,11 @@ pub fn current() -> &'static str {
 }
 /// Largest download accepted (the packages are ~20 MB).
 const MAX_DOWNLOAD: u64 = 400 * 1024 * 1024;
+/// Captare's release key: SHA256SUMS.txt of every release is signed with its private half
+/// (kept out of the repository, a CI secret). Hex, from packaging/update-signing.pub.
+const RELEASE_KEY: &str = include_str!("../../../packaging/update-signing.pub");
+/// The post-quantum half of the release key (ML-DSA-65), hex; signs the same file.
+const RELEASE_KEY_MLDSA: &str = include_str!("../../../packaging/update-signing-mldsa.pub");
 
 // ---------------------------------------------------------------------------------------
 // Remembered state (data dir, updates.json)
@@ -280,6 +291,7 @@ fn agent(settings: &captare_core::config::UploadSettings, timeout: Duration) -> 
         .https_only(true)
         .proxy(proxy)
         .user_agent(captare_upload::http::USER_AGENT)
+        .tls_config(captare_upload::http::tls_config())
         .build()
         .into())
 }
@@ -314,7 +326,9 @@ fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> 
     }
     let mut resp = agent.get(&asset.browser_download_url).call().with_context(|| format!("downloading {}", asset.name))?;
     let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
-    let mut file = std::fs::File::create(dest).with_context(|| format!("creating {}", dest.display()))?;
+    // A fresh file: never written through an existing file or a link put in its place.
+    let _ = std::fs::remove_file(dest);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dest).with_context(|| format!("creating {}", dest.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -332,6 +346,31 @@ fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> 
         bail!("{} doesn't match its checksum; nothing was installed", asset.name);
     }
     Ok(())
+}
+
+/// Whether `sig_hex` is the release key's signature of `sums`.
+fn verify_signature(sums: &[u8], sig_hex: &str, mldsa_hex: &str) -> Result<()> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let unsigned = || anyhow!("the release isn't signed with Captare's release keys; nothing was installed");
+    let key: [u8; 32] = hex::decode(RELEASE_KEY.trim()).ok().and_then(|k| k.try_into().ok()).ok_or_else(|| anyhow!("bad built-in release key"))?;
+    let key = VerifyingKey::from_bytes(&key).map_err(|_| anyhow!("bad built-in release key"))?;
+    let sig: [u8; 64] = hex::decode(sig_hex.trim()).ok().and_then(|s| s.try_into().ok()).ok_or_else(|| anyhow!("SHA256SUMS.txt.sig is not a signature"))?;
+    key.verify_strict(sums, &Signature::from_bytes(&sig)).map_err(|_| unsigned())?;
+    // Post-quantum: ML-DSA-65 over the same bytes, also required.
+    use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
+    let pq_key = hex::decode(RELEASE_KEY_MLDSA.trim()).map_err(|_| anyhow!("bad built-in release key"))?;
+    let pq_sig = hex::decode(mldsa_hex.trim()).map_err(|_| anyhow!("SHA256SUMS.txt.mldsa.sig is not a signature"))?;
+    UnparsedPublicKey::new(&ML_DSA_65, pq_key).verify(sums, &pq_sig).map_err(|_| unsigned())
+}
+
+/// SHA-256 of a file, as lowercase hex.
+fn file_sha256(f: &mut std::fs::File) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Seek as _;
+    f.seek(std::io::SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(f, &mut hasher)?;
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The SHA-256 of `name` in a SHA256SUMS file (`<hash>  <name>` lines).
@@ -501,9 +540,9 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     let version = rel.version.clone();
     let prepared = cx.background_spawn(async move { prepare(&rel, kind, &settings) }).await;
     match prepared {
-        Ok(file) => {
+        Ok((file, sha)) => {
             log::info!("installing Captare {version} from {}", file.display());
-            let installed = cx.background_spawn(async move { install(kind, &file) }).await;
+            let installed = cx.background_spawn(async move { install(kind, &file, &sha) }).await;
             match installed {
                 Ok(Restart::Now(exe)) => cx.update(|cx| restart(exe, cx)),
                 Ok(Restart::ByInstaller) => cx.update(crate::app::quit_app),
@@ -535,12 +574,18 @@ fn note_lines(notes: &str) -> Vec<String> {
         .collect()
 }
 
-/// Download the release file for `kind` and verify it; returns where it is.
-fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::UploadSettings) -> Result<PathBuf> {
+/// Download the release file for `kind` and verify it; returns where it is and its
+/// SHA-256 (checked again right before it runs).
+fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::UploadSettings) -> Result<(PathBuf, String)> {
     let asset = rel.assets.iter().find(|a| kind.matches_asset(&a.name)).ok_or_else(|| anyhow!("the release has no file for this kind of install"))?;
-    let sums_asset = rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt")).ok_or_else(|| anyhow!("the release has no SHA256SUMS.txt"))?;
+    let named = |n: &str| rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| anyhow!("the release has no {n}"));
+    let (sums_asset, sig_asset) = (named("SHA256SUMS.txt")?, named("SHA256SUMS.txt.sig").context("it isn't signed; nothing was installed")?);
+    let pq_asset = named("SHA256SUMS.txt.mldsa.sig").context("it has no post-quantum signature; nothing was installed")?;
     let agent = agent(settings, Duration::from_secs(15 * 60))?;
     let sums = agent.get(&sums_asset.browser_download_url).call().context("downloading SHA256SUMS.txt")?.body_mut().with_config().limit(64 * 1024).read_to_string()?;
+    let sig = agent.get(&sig_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.sig")?.body_mut().with_config().limit(1024).read_to_string()?;
+    let pq_sig = agent.get(&pq_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.mldsa.sig")?.body_mut().with_config().limit(16 * 1024).read_to_string()?;
+    verify_signature(sums.as_bytes(), &sig, &pq_sig)?;
     let sha = checksum_for(&sums, &asset.name).ok_or_else(|| anyhow!("{} is not in SHA256SUMS.txt", asset.name))?;
     // Only a plain file name may come from the release.
     if asset.name.contains(['/', '\\']) || asset.name.starts_with('.') {
@@ -566,7 +611,7 @@ fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::Up
         }
     };
     download(&agent, asset, &sha, &dest)?;
-    Ok(dest)
+    Ok((dest, sha))
 }
 
 enum Restart {
@@ -577,7 +622,11 @@ enum Restart {
     ByInstaller,
 }
 
-fn install(kind: InstallKind, file: &Path) -> Result<Restart> {
+/// Install the verified `file` (SHA-256 `sha`). Between the check and the install another
+/// program of the same user could swap the file, so it is checked again where that
+/// can't happen any more: on Linux as root in a private copy, on Windows while the file
+/// is locked against changes.
+fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
     use std::process::Command;
     let run = |c: &mut Command| -> Result<()> {
         let st = c.status().with_context(|| format!("running {:?}", c.get_program()))?;
@@ -598,31 +647,70 @@ fn install(kind: InstallKind, file: &Path) -> Result<Restart> {
             Ok(Restart::Now(current))
         }
         InstallKind::Arch | InstallKind::Deb | InstallKind::Rpm => {
-            // The desktop's polkit agent asks for the password.
+            // The desktop's polkit agent asks for the password. As root: copy the package
+            // into a new folder only root can reach, check that copy, install it.
             let mut c = Command::new("pkexec");
+            c.args(["/bin/sh", "-c", ROOT_INSTALL, "captare-update"]).arg(file).arg(sha);
             match kind {
                 InstallKind::Arch => c.args(["pacman", "-U", "--noconfirm"]),
                 InstallKind::Deb => c.args(["apt-get", "install", "-y"]),
                 _ if which("dnf") => c.args(["dnf", "install", "-y"]),
                 _ => c.args(["rpm", "-U"]),
             };
-            c.arg(file);
             run(&mut c).map_err(|e| if which("pkexec") { e } else { anyhow!("pkexec is missing, so the package can't be installed from Captare. Install {} yourself.", file.display()) })?;
             let _ = std::fs::remove_file(file);
             Ok(Restart::Now(std::env::current_exe()?))
         }
         InstallKind::WindowsSetup => {
+            lock_and_check(file, sha)?;
             // /LAUNCH=1: the installer starts Captare when it's done (captare.iss).
             Command::new(file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/LAUNCH=1"]).spawn().context("starting the installer")?;
             Ok(Restart::ByInstaller)
         }
         InstallKind::WindowsMsi => {
+            lock_and_check(file, sha)?;
             // /passive shows progress only; the package starts Captare when it's done.
             Command::new("msiexec").arg("/i").arg(file).args(["/passive", "/norestart"]).spawn().context("starting msiexec")?;
             Ok(Restart::ByInstaller)
         }
         InstallKind::Flatpak | InstallKind::Manual => bail!("Captare can't install updates for this kind of install"),
     }
+}
+
+/// Run by `pkexec /bin/sh -c` with: the package, its SHA-256, then the package manager
+/// command. The package is copied into a fresh root-only folder and checked there, so it
+/// can't be swapped any more between the check and the install.
+const ROOT_INSTALL: &str = r#"set -eu
+src=$1; sum=$2; shift 2
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+pkg="$dir/$(basename "$src")"
+cp -- "$src" "$pkg"
+echo "$sum  $pkg" | sha256sum -c --quiet -
+"$@" "$pkg"
+"#;
+
+/// Windows: open the installer so nothing can change or delete it, check it again, and
+/// keep it that way until Captare exits (the installer reads it after we quit).
+#[cfg(windows)]
+fn lock_and_check(file: &Path, sha: &str) -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_SHARE_READ: u32 = 1;
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(file).with_context(|| format!("opening {}", file.display()))?;
+    if !file_sha256(&mut f)?.eq_ignore_ascii_case(sha) {
+        bail!("{} changed after it was checked; nothing was installed", file.display());
+    }
+    std::mem::forget(f);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn lock_and_check(file: &Path, sha: &str) -> Result<()> {
+    let mut f = std::fs::File::open(file)?;
+    if !file_sha256(&mut f)?.eq_ignore_ascii_case(sha) {
+        bail!("{} changed after it was checked; nothing was installed", file.display());
+    }
+    Ok(())
 }
 
 fn which(cmd: &str) -> bool {
@@ -714,6 +802,28 @@ mod tests {
         assert_eq!(pick(InstallKind::WindowsSetup), ["Captare-0.1.2-setup.exe"]);
         assert_eq!(pick(InstallKind::WindowsMsi), ["Captare-0.1.2-x64.msi"]);
         assert!(pick(InstallKind::Flatpak).is_empty() && pick(InstallKind::Manual).is_empty());
+    }
+
+    #[test]
+    fn only_the_release_key_signs_updates() {
+        // Signed with the release key (openssl pkeyutl -sign -rawin).
+        let sums = b"abc123  Captare-Setup.exe\n";
+        let sig = "70f642a5147cba881de88a3048a49a791ee24d44f6025e971606436eb2e350223519c047fe83ed83aac805545f5348bdfb9a771bc244dadf781e480153aaac04";
+        // The ML-DSA-65 half (tools/release-sign sign) of the same bytes.
+        let pq = include_str!("updater_test.mldsa.sig");
+        super::verify_signature(sums, sig, pq).unwrap();
+        super::verify_signature(sums, &format!("{sig}\n"), pq).unwrap();
+        assert!(super::verify_signature(b"abc124  Captare-Setup.exe\n", sig, pq).is_err(), "changed checksums");
+        let mut bad = sig.to_string();
+        bad.replace_range(0..2, "71");
+        assert!(super::verify_signature(sums, &bad, pq).is_err(), "changed signature");
+        assert!(super::verify_signature(sums, "zz", pq).is_err());
+        // Ed25519 alone is not enough: the post-quantum signature must verify too.
+        let mut bad_pq = pq.trim().to_string();
+        let flipped = if bad_pq.starts_with('0') { "1" } else { "0" };
+        bad_pq.replace_range(0..1, flipped);
+        assert!(super::verify_signature(sums, sig, &bad_pq).is_err(), "changed post-quantum signature");
+        assert!(super::verify_signature(sums, sig, "").is_err(), "missing post-quantum signature");
     }
 
     #[test]

@@ -207,6 +207,7 @@ fn to_windows(toplevels: &[Toplevel], origins: &[(i32, i32)]) -> Vec<WindowInfo>
             logical: global_rect(&t.geometry, origins),
             pid: None,
             active: t.active,
+            part: false,
         })
         .collect();
     // The active window first, like every other window list.

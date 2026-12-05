@@ -256,6 +256,13 @@ build without building it yourself.
 To publish a release, set the version in `Cargo.toml`, `packaging/rpm/captare.spec`
 (with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
 `packaging/windows/captare.iss` and `packaging/macos/Info.plist`, then push a tag such
-as `v0.2.0`. When every check passes, CI publishes all packages and a `SHA256SUMS.txt` on
-the Releases page. The macOS `.dmg` is optional: if no Mac runner is available, the
+as `v0.2.0`. When every check passes, CI publishes all packages, a `SHA256SUMS.txt` and
+two signatures of it on the Releases page: `SHA256SUMS.txt.sig` (Ed25519, from the
+`UPDATE_SIGNING_KEY` repository secret, a PEM private key) and `SHA256SUMS.txt.mldsa.sig`
+(ML-DSA-65, post-quantum, from the `UPDATE_SIGNING_KEY_MLDSA` secret, a hex seed, signed
+by `tools/release-sign`, which is never shipped). Their public halves,
+`packaging/update-signing.pub` and `packaging/update-signing-mldsa.pub`, are built into
+the updater, which installs nothing unless both signatures are valid. CI refuses to
+publish when a secret is missing or doesn't match its file. Keep backups of both private
+keys: without them, installed copies can only be updated by hand. The macOS `.dmg` is optional: if no Mac runner is available, the
 release goes out without it, and re-running the failed macOS jobs later adds it.

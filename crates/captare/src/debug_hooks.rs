@@ -90,6 +90,16 @@ pub const OVERLAY_FRAMES: &str = "CAPTARE_TEST_OVERLAY_FRAMES";
 /// inside the app (with [`OVERLAY_FRAMES`], measures frame pacing without input).
 pub const OVERLAY_GLIDE: &str = "CAPTARE_TEST_OVERLAY_GLIDE";
 
+/// Set to leave the capture animation visible to screen capture (so a test can grab it);
+/// a number also sets its length in milliseconds.
+pub const FLASH_VISIBLE: &str = "CAPTARE_TEST_FLASH_VISIBLE";
+
+/// Whether the capture animation should stay visible to screen capture (debug builds only).
+#[cfg(windows)]
+pub fn flash_visible_to_capture() -> bool {
+    flag(FLASH_VISIBLE)
+}
+
 /// The hook's value (debug builds only).
 pub fn value(name: &str) -> Option<String> {
     if cfg!(debug_assertions) { std::env::var(name).ok() } else { None }

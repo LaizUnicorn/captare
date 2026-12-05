@@ -67,7 +67,8 @@ pub fn centered_bounds(w: f32, h: f32, fallback: (f32, f32), cx: &App) -> Bounds
 pub fn app_window_options(title: impl Into<SharedString>, bounds: Bounds<Pixels>, min: (f32, f32)) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        // Windows: no system caption; Captare draws the title bar (see `csd`).
+        titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), appears_transparent: crate::ui::csd::hides_system_title_bar(), ..Default::default() }),
         app_id: Some(captare_core::APP_ID.to_string()),
         icon: crate::icon::window_icon(),
         window_min_size: Some(size(px(min.0), px(min.1))),
@@ -113,7 +114,7 @@ fn open_with<V: 'static + gpui::Render>(
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
     let title = opts.titlebar.as_ref().and_then(|t| t.title.clone()).unwrap_or_default();
     // Room for the title bar Captare draws where the compositor draws none.
-    let grown = title_bar && crate::ui::csd::seen_client();
+    let grown = title_bar && (crate::ui::csd::seen_client() || crate::ui::csd::hides_system_title_bar());
     if grown && let Some(WindowBounds::Windowed(b)) = &mut opts.window_bounds {
         b.size.height += px(crate::ui::csd::BAR_H);
     }

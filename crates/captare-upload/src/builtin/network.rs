@@ -221,8 +221,10 @@ impl Uploader for Email {
         let mut t = if security.eq_ignore_ascii_case("TLS") {
             SmtpTransport::relay(server.trim())?
         } else if security.eq_ignore_ascii_case("None") {
-            // Same opt-in as plain-HTTP uploads: the message (and password) travel unencrypted.
-            if !ctx.settings.allow_insecure_http {
+            // Same rule as plain-HTTP uploads: the message (and password) travel
+            // unencrypted, so only to a local relay or with the explicit opt-in.
+            let local = url::Url::parse(&format!("http://{}/", server.trim())).is_ok_and(|u| crate::http::is_local_host(&u));
+            if !ctx.settings.allow_insecure_http && !local {
                 bail!("unencrypted SMTP needs \"Allow insecure HTTP\" in the upload settings");
             }
             SmtpTransport::builder_dangerous(server.trim()).port(25)

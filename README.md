@@ -167,14 +167,23 @@ Captare doesn't collect anything, and has nothing to collect it with.
   makes on its own is the update check: once a day (at midnight by default) it asks
   GitHub for the latest release of Captare, sending nothing but Captare's version in
   the User-Agent. Turn it off in Application Settings → Updates. Updates are downloaded
-  and installed only when you agree, and only after their SHA-256 checksums match.
+  and installed only when you agree, and only when the release's checksums carry both
+  of Captare's signatures (Ed25519 and post-quantum ML-DSA) and the download matches them.
+- **Post-quantum encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
+  offers the hybrid post-quantum key exchange X25519MLKEM768 first, and SFTP offers
+  mlkem768x25519; servers that don't support it yet fall back to X25519.
 - **Network access only when you ask for it:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
   image with an AI model you configured yourself (with your own key, or a local model).
 - **Your data stays on your computer:** settings in `~/.config/captare/config.toml`,
-  passwords and API keys in a separate `secrets.toml` that only you can read (the
-  command line never prints them), and the history in a local database you can turn
-  off, prune or clear.
+  passwords and API keys in a separate `secrets.toml` that only you can read (encrypted
+  for your account on Windows; the command line never prints them), and the history in
+  a local database you can turn off, prune or clear. Uploaded files get random names by
+  default, so they don't reveal the program or the time of a capture.
+- **Saved passwords stay with their server:** with "Allow insecure HTTP" on, a destination
+  with a saved password or key still only uses https (plain http only to your own
+  computer or local network), and an imported settings file can't point saved
+  passwords at another server or proxy.
 - **Image metadata:** when you bring in a photo with location, camera or date
   information, Captare asks whether to remove it before uploading (or always removes or
   keeps it, as you choose).
