@@ -155,7 +155,53 @@ mod lock {
     }
 }
 
-#[cfg(not(unix))]
+/// Windows: an exclusive `LockFileEx` lock (std's `File::try_lock`) on `ipc.lock`, which
+/// Windows releases when the holder exits. A locked file can't be read, so the holder's
+/// pid goes in `ipc.pid` beside it.
+#[cfg(windows)]
+mod lock {
+    use std::fs::{File, OpenOptions, TryLockError};
+    use std::path::{Path, PathBuf};
+
+    fn open(path: &Path) -> std::io::Result<File> {
+        OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+    }
+
+    fn pid_path(path: &Path) -> PathBuf {
+        path.with_extension("pid")
+    }
+
+    /// Take the instance lock. `Ok(None)` when another process holds it. The returned
+    /// file must stay open for as long as the lock should be held.
+    pub fn acquire(path: &Path) -> std::io::Result<Option<File>> {
+        let f = open(path)?;
+        match f.try_lock() {
+            Ok(()) => {
+                let _ = std::fs::write(pid_path(path), std::process::id().to_string());
+                Ok(Some(f))
+            }
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    /// Pid of the process holding the lock, if any (`None` when free or never created;
+    /// `Some(0)` when it is held but the pid file is missing).
+    pub fn holder(path: &Path) -> Option<u32> {
+        if !std::fs::symlink_metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let f = open(path).ok()?;
+        match f.try_lock() {
+            // Free: dropping `f` releases the lock taken just now.
+            Ok(()) => None,
+            Err(TryLockError::WouldBlock) => Some(std::fs::read_to_string(pid_path(path)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)),
+            Err(TryLockError::Error(_)) => None,
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod lock {
     use std::fs::File;
     use std::path::Path;
@@ -503,6 +549,22 @@ mod tests {
             assert!(!s.contains('\n'));
             assert_eq!(serde_json::from_str::<Reply>(&s).unwrap(), r);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_is_exclusive_until_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("ipc.lock");
+        assert_eq!(lock::holder(&p), None);
+        let held = lock::acquire(&p).unwrap().expect("free lock");
+        // Windows locks belong to the handle, so a second handle sees it held, as
+        // another instance would.
+        assert_eq!(lock::holder(&p), Some(std::process::id()));
+        assert!(lock::acquire(&p).unwrap().is_none(), "lock is held elsewhere");
+        drop(held);
+        assert_eq!(lock::holder(&p), None);
+        assert!(lock::acquire(&p).unwrap().is_some());
     }
 
     #[cfg(unix)]

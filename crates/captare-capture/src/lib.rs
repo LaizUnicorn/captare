@@ -40,6 +40,8 @@ mod macos;
 mod win;
 
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
+#[cfg(windows)]
+pub use win::{pressed_special_key, raise_overlay};
 
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok()

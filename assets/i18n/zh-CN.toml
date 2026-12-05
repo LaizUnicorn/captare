@@ -2571,7 +2571,6 @@
 "Paused" = "已暂停"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "例如 Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "另一个工作流也使用此名称：快捷键和 `workflow:<name>` 会运行第一个。"
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "暂停所有快捷键但不移除它们（托盘菜单中也可操作）"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "添加工作流"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "应用快捷键"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "全局快捷键已关闭"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "请在“设置 → 常规”中开启。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "快捷键已更新"

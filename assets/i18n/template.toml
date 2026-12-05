@@ -251,10 +251,10 @@
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "Capture"
 
-# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
+# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
-# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Tools" = "Tools"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/menus.rs
@@ -449,7 +449,7 @@
 # crates/captare/src/ui/editor/menus.rs
 "Cut Shapes" = "Cut Shapes"
 
-# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs
+# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Duplicate" = "Duplicate"
 
 # crates/captare/src/ui/editor/menus.rs
@@ -848,7 +848,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Both" = "Both"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/widgets.rs
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/widgets.rs
 "None" = "None"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -1049,10 +1049,10 @@
 # crates/captare/src/ui/effects.rs
 "No effects yet. Add one below." = "No effects yet. Add one below."
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Move Up" = "Move Up"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Move Down" = "Move Down"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ui.rs
@@ -1817,7 +1817,7 @@
 # crates/captare/src/ui/main_window/mod.rs
 "URL Shorteners" = "URL Shorteners"
 
-# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Other" = "Other"
 
 # crates/captare/src/ui/main_window/pages/about.rs
@@ -2940,13 +2940,16 @@
 "Service opened by the \"Share URL\" task" = "Service opened by the \"Share URL\" task"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "Screen Capture"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "Screen Record"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "Off (turn them on in Settings → General)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Paused" = "Paused"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "e.g. Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…"
@@ -2955,13 +2958,46 @@
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "Turned off"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "No hotkey"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Another workflow has this name: shortcuts and `workflow:<name>` run the first one."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Hotkeys & Workflows" = "Hotkeys & Workflows"
+"Another program (ShareX, for example) already uses this hotkey." = "Another program (ShareX, for example) already uses this hotkey."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts are off" = "Global shortcuts are off"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "Hotkeys are paused"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "Not applied yet"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "Edit task…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "No hotkeys yet. Add one, or Reset to get the default ones back."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "TASK"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "HOTKEY"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys & Workflows" = "Hotkeys & Workflows"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "Enable Hotkeys"
@@ -2970,16 +3006,7 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Pause all shortcuts without removing them (also in the tray menu)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "Add Workflow"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Apply Shortcuts"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Global shortcuts are off" = "Global shortcuts are off"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Turn them on in Settings → General."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Shortcuts updated"
@@ -2992,6 +3019,30 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcut changes are not applied yet" = "Shortcut changes are not applied yet"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "Click Again to Reset"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "Reset…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs, captare-core: image effect parameter (Image Effects)
+"Add" = "Add"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "Edit Task…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "Replace every hotkey with the default ones"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "Press a key…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "Click, then press the keys. Esc cancels, Backspace removes the hotkey."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "Enabled"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{desktop} doesn't let apps register global shortcuts. Add the lines below to your {desktop} configuration." = "{desktop} doesn't let apps register global shortcuts. Add the lines below to your {desktop} configuration."
@@ -3055,6 +3106,9 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "After upload"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "Registered"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12."
@@ -5113,9 +5167,6 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Multiply" = "Multiply"
-
-# captare-core: image effect parameter (Image Effects)
-"Add" = "Add"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "Amount"

@@ -2571,7 +2571,6 @@
 "Paused" = "Приостановлено"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "например, Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Другой сценарий уже носит это имя: комбинации клавиш и `workflow:<name>` запускают первый."
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Приостановить все комбинации, не удаляя их (также в меню трея)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "Добавить сценарий"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Применить комбинации"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "Глобальные комбинации клавиш отключены"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Включите их в Настройки → Общие."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Комбинации клавиш обновлены"

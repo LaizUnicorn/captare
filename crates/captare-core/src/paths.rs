@@ -4,12 +4,26 @@ use std::path::PathBuf;
 
 use directories::{ProjectDirs, UserDirs};
 
+/// Debug builds only: `CAPTARE_TEST_HOME=DIR` gives a development copy its own config,
+/// data, cache and runtime folders under DIR, so it runs next to an installed copy. Linux
+/// can do this with the XDG variables; Windows and macOS have nothing to redirect.
+fn test_home() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(d) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    None
+}
+
 fn project() -> Option<ProjectDirs> {
     ProjectDirs::from("io.github", "captare", "captare")
 }
 
 /// `$XDG_CONFIG_HOME/captare`
 pub fn config_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("config");
+    }
     project()
         .map(|p| p.config_dir().to_path_buf())
         .unwrap_or_else(|| home().join(".config/captare"))
@@ -17,6 +31,9 @@ pub fn config_dir() -> PathBuf {
 
 /// `$XDG_DATA_HOME/captare` (history database, thumbnails)
 pub fn data_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("data");
+    }
     project()
         .map(|p| p.data_dir().to_path_buf())
         .unwrap_or_else(|| home().join(".local/share/captare"))
@@ -24,6 +41,9 @@ pub fn data_dir() -> PathBuf {
 
 /// `$XDG_CACHE_HOME/captare` (temporary captures, thumbnails)
 pub fn cache_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("cache");
+    }
     project()
         .map(|p| p.cache_dir().to_path_buf())
         .unwrap_or_else(|| home().join(".cache/captare"))

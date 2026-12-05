@@ -2571,7 +2571,6 @@
 "Paused" = "En pausa"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "p. ej. Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Otro flujo de trabajo tiene este nombre: los atajos y `workflow:<name>` ejecutan el primero."
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Pausar todos los atajos sin quitarlos (también en el menú de la bandeja)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "Añadir flujo de trabajo"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Aplicar atajos"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "Los atajos globales están desactivados"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Actívelos en Configuración → General."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Atajos actualizados"

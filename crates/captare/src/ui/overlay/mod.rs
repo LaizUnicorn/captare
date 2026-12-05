@@ -527,6 +527,17 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
             })
         }) {
             Ok(h) => {
+                // Above the taskbar and other always-on-top windows, with the keyboard.
+                #[cfg(windows)]
+                let _ = h.update(cx, |_, window, _| {
+                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    if let Ok(RawWindowHandle::Win32(w)) = window.window_handle().map(|h| h.as_raw()) {
+                        captare_capture::raise_overlay(w.hwnd.get());
+                    }
+                    if index == 0 {
+                        crate::ui::window::raise(window);
+                    }
+                });
                 // A desktop-issued activation token (shortcut press, launcher) lets the
                 // fullscreen overlay take the keyboard on Mutter, which refuses focus
                 // to new windows of a background app otherwise.

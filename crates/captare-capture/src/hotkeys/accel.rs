@@ -124,6 +124,57 @@ impl Accelerator {
         out
     }
 
+    /// The spelling saved in the settings: modifiers in a fixed order, letters upper-case
+    /// (`"Ctrl+Shift+Z"`, `"Alt+Print"`); it parses back to the same accelerator.
+    pub fn to_config(&self) -> String {
+        let mut parts: Vec<String> = self.mod_names(["Ctrl", "Alt", "Shift", "Meta"]).into_iter().map(String::from).collect();
+        // "Page_Up" and the like are written without the underscore, the way they parse.
+        parts.push(if self.key.chars().count() == 1 { self.key.to_uppercase() } else { self.key.replace('_', "") });
+        parts.join("+")
+    }
+
+    /// For people, as ShareX shows it: `"Ctrl + Shift + Z"`, `"Print Screen"`, the Windows
+    /// key as "Win" on Windows and "Cmd" on macOS.
+    pub fn display(&self) -> String {
+        let meta = if cfg!(windows) {
+            "Win"
+        } else if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Meta"
+        };
+        let mut parts: Vec<String> = self.mod_names(["Ctrl", "Alt", "Shift", meta]).into_iter().map(String::from).collect();
+        let key = match self.key.as_str() {
+            "Print" => "Print Screen",
+            "Page_Up" => "Page Up",
+            "Page_Down" => "Page Down",
+            "Scroll_Lock" => "Scroll Lock",
+            "BackSpace" => "Backspace",
+            "Return" => "Enter",
+            "space" => "Space",
+            "minus" => "-",
+            "equal" => "=",
+            "plus" => "+",
+            "comma" => ",",
+            "period" => ".",
+            "slash" => "/",
+            "backslash" => "\\",
+            "semicolon" => ";",
+            "apostrophe" => "'",
+            "grave" => "`",
+            "bracketleft" => "[",
+            "bracketright" => "]",
+            k if k.chars().count() == 1 => return parts.into_iter().chain([k.to_uppercase()]).collect::<Vec<_>>().join(" + "),
+            k => k,
+        };
+        parts.push(key.to_string());
+        parts.join(" + ")
+    }
+
+    fn mod_names(&self, names: [&'static str; 4]) -> Vec<&'static str> {
+        [self.mods.ctrl, self.mods.alt, self.mods.shift, self.mods.meta].into_iter().zip(names).filter(|(on, _)| *on).map(|(_, n)| n).collect()
+    }
+
     /// X11 keysym value.
     pub fn keysym(&self) -> Option<u32> {
         keysym(&self.key)
@@ -203,6 +254,21 @@ pub fn keysym(key: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_and_display_spellings() {
+        let a = Accelerator::parse("shift+ctrl+z").unwrap();
+        assert_eq!(a.to_config(), "Ctrl+Shift+Z");
+        assert_eq!(Accelerator::parse(&a.to_config()).unwrap(), a);
+        assert_eq!(a.display(), "Ctrl + Shift + Z");
+        let p = Accelerator::parse("Alt+printscreen").unwrap();
+        assert_eq!((p.to_config().as_str(), p.display().as_str()), ("Alt+Print", "Alt + Print Screen"));
+        assert_eq!(Accelerator::parse("ScrollLock").unwrap().display(), "Scroll Lock");
+        let pg = Accelerator::parse("ctrl+pageup").unwrap();
+        assert_eq!(pg.to_config(), "Ctrl+PageUp");
+        assert_eq!(Accelerator::parse(&pg.to_config()).unwrap(), pg);
+        assert_eq!(pg.display(), "Ctrl + Page Up");
+    }
 
     #[test]
     fn parse_and_convert() {

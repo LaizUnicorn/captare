@@ -2571,7 +2571,6 @@
 "Paused" = "Gepauzeerd"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "bijv. Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Een andere werkstroom heeft deze naam: sneltoetsen en `workflow:<name>` voeren de eerste uit."
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Alle sneltoetsen pauzeren zonder ze te verwijderen (ook in het systeemvakmenu)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "Werkstroom toevoegen"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Sneltoetsen toepassen"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "Globale sneltoetsen staan uit"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Zet ze aan in Instellingen → Algemeen."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Sneltoetsen bijgewerkt"

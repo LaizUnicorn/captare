@@ -1,6 +1,155 @@
-//! Workflows page: hotkey bindings and their task overrides.
+//! Hotkey Settings (ShareX's hotkey list): one row per workflow with its task, an edit
+//! button, the hotkey (click, then press the keys) and whether it is registered; a
+//! toolbar adds, removes, edits, duplicates, reorders and resets them.
 
 use crate::ui::main_window::*;
+use gpui::{Div, Rgba, Stateful};
+
+/// The page's own state: the selected row, the row whose task settings are open and the
+/// row whose hotkey is being recorded.
+#[derive(Default)]
+pub(in crate::ui::main_window) struct HotkeyUi {
+    pub selected: Option<usize>,
+    pub editing: Option<usize>,
+    pub recording: Option<usize>,
+    /// "Reset…" was clicked once and asks for a second click.
+    pub reset_confirm: bool,
+}
+
+/// The groups of ShareX's task menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Group {
+    Upload,
+    ScreenCapture,
+    ScreenRecord,
+    Tools,
+    Other,
+}
+
+impl Group {
+    const ALL: [Group; 5] = [Group::Upload, Group::ScreenCapture, Group::ScreenRecord, Group::Tools, Group::Other];
+
+    fn of(a: &HotkeyAction) -> Group {
+        use HotkeyAction as A;
+        match a {
+            A::Capture(_) | A::StartAutoCapture | A::StopAutoCapture | A::AutoCapture | A::ScrollingCapture => Group::ScreenCapture,
+            A::ScreenRecord
+            | A::ScreenRecordGif
+            | A::ScreenRecordActiveWindow
+            | A::ScreenRecordFullscreen
+            | A::StopRecording
+            | A::ScreenRecordCustomRegion
+            | A::ScreenRecordGifCustomRegion
+            | A::ScreenRecordGifActiveWindow
+            | A::StartScreenRecordLastRegion
+            | A::AbortRecording => Group::ScreenRecord,
+            A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::StopUploads | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl => Group::Upload,
+            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
+            _ => Group::Tools,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Group::Upload => tr("Upload"),
+            Group::ScreenCapture => tr("Screen Capture"),
+            Group::ScreenRecord => tr("Screen Record"),
+            Group::Tools => tr("Tools"),
+            Group::Other => tr("Other"),
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Group::Upload => "upload",
+            Group::ScreenCapture => "region",
+            Group::ScreenRecord => "record",
+            Group::Tools => "tools",
+            Group::Other => "more",
+        }
+    }
+}
+
+/// The icon of a task (the same ones as the sidebar's menus).
+pub(in crate::ui::main_window) fn action_icon(a: &HotkeyAction) -> &'static str {
+    use CaptureKind as C;
+    use HotkeyAction as A;
+    match a {
+        A::Capture(C::Fullscreen) => "fullscreen",
+        A::Capture(C::ActiveMonitor | C::Monitor(_)) => "monitor",
+        A::Capture(C::ActiveWindow | C::WindowPick) => "window",
+        A::Capture(C::LastRegion) => "last",
+        A::Capture(_) => "region",
+        A::StartAutoCapture | A::StopAutoCapture | A::AutoCapture => "timer",
+        A::ScrollingCapture => "scroll",
+        A::Ocr => "ocr",
+        A::ScreenRecordGif | A::ScreenRecordGifCustomRegion | A::ScreenRecordGifActiveWindow => "gif",
+        A::StopRecording | A::AbortRecording | A::StopUploads => "stop",
+        A::ScreenRecord | A::ScreenRecordActiveWindow | A::ScreenRecordFullscreen | A::ScreenRecordCustomRegion | A::StartScreenRecordLastRegion => "record",
+        A::UploadClipboard | A::UploadClipboardWithViewer | A::ClipboardViewer | A::PinToScreenFromClipboard => "clipboard",
+        A::UploadText => "text",
+        A::UploadUrl | A::ShortenUrl => "link",
+        A::UploadFolder | A::DirectoryIndexer | A::OpenScreenshotsFolder => "folder",
+        A::UploadFile | A::DragDropUpload => "upload",
+        A::ColorPicker | A::PhotoEditor => "palette",
+        A::ScreenColorPicker => "color",
+        A::Ruler | A::ClassicRuler => "ruler",
+        A::PinToScreen | A::PinToScreenFromFile => "pin",
+        A::PinToScreenCloseAll => "close",
+        A::MouseHighlighter => "cursor",
+        A::ImageEditor => "edit",
+        A::ImageEffects | A::ImageBeautifier => "effects",
+        A::ImageCombiner => "combine",
+        A::ImageSplitter | A::ImageComparer => "split",
+        A::ImageResizer => "fit",
+        A::ImageWatermark => "text",
+        A::ImageMetadata => "info",
+        A::StripMetadata => "clear",
+        A::BackgroundRemover => "eraser",
+        A::PixelEditor => "pixelate",
+        A::AnimatedGifTrimmer | A::AnimatedGifMaker => "gif",
+        A::VideoPlayer | A::VideoConverter | A::VideoThumbnailer | A::VideoTrimmer => "video",
+        A::AnalyzeImage | A::InspectWindow => "search",
+        A::RemoteStorageBrowser => "cloud",
+        A::BorderlessWindow => "window",
+        A::ImageThumbnailer => "grid",
+        A::QrCode | A::QrCodeScanRegion | A::QrCodeScanScreen => "qr",
+        A::HashChecker => "hash",
+        A::MonitorTest => "test",
+        A::OpenMainWindow => "home",
+        A::OpenHistory | A::OpenImageHistory => "history",
+        A::OpenSettings => "settings",
+        A::ToggleHotkeys => "keyboard",
+        A::RunWorkflow(_) => "workflow",
+        A::Exit => "window-close",
+        _ => "image",
+    }
+}
+
+/// How a row's hotkey stands, for the icon at its end.
+#[derive(Debug, PartialEq)]
+enum Status {
+    /// Registered and working.
+    Active,
+    /// No hotkey, or the row is turned off.
+    Unset(&'static str),
+    /// Set but not working; why.
+    Problem(String),
+    /// Set and fine, but not registered right now (paused, off, not applied yet).
+    Idle(&'static str),
+}
+
+/// Apply the workflows' shortcuts after an edit, as ShareX does. Through the desktop's
+/// portal (Wayland) every registration can show a dialog, so there the page keeps its
+/// Apply button instead.
+fn shortcuts_changed(cx: &mut App) {
+    let _ = AppState::config(cx).save();
+    let portal = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name()) == Some("portal");
+    if !portal {
+        crate::app::start_hotkeys(cx);
+    }
+    cx.refresh_windows();
+}
 
 impl MainWindow {
     pub(in crate::ui::main_window) fn page_workflows(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -14,43 +163,30 @@ impl MainWindow {
             None if general.hotkeys_enabled => tr("Not active").into(),
             None => tr("Paused").into(),
         };
+        let portal = active == Some("portal");
         let pending = crate::app::hotkeys_pending(cx);
         // Through the portal the desktop owns the keys: it takes Captare's only as a
         // suggestion the first time, so say where it kept a different one.
-        let kept = if active == Some("portal") && !pending { captare_capture::hotkeys::kept_keys(&crate::app::hotkey_bindings(&workflows)) } else { Vec::new() };
+        let kept = if portal && !pending { captare_capture::hotkeys::kept_keys(&crate::app::hotkey_bindings(&workflows)) } else { Vec::new() };
+        let taken = if active.is_some() { captare_capture::hotkeys::unavailable_keys() } else { Vec::new() };
         let desktop_name = captare_capture::services::current().name();
-        let global_task = AppState::config(cx).task.clone();
-        // Field state is keyed by position: include the count so removing a workflow
-        // can't leave its text in the next one's fields (and write it back).
         let n = workflows.len();
-        let mut list = div().flex().flex_col().gap_2();
+        if self.hk.selected.is_some_and(|i| i >= n) {
+            self.hk.selected = n.checked_sub(1);
+        }
+        if self.hk.editing.is_some_and(|i| i >= n) {
+            self.hk.editing = None;
+        }
+        let sel = self.hk.selected;
+        // Renamed rows change the registered ids: re-apply as soon as the page sees it
+        // (not through the portal, where it may show a dialog, and not while recording).
+        if pending && !portal && active.is_some() && self.hk.recording.is_none() {
+            cx.defer(crate::app::start_hotkeys);
+        }
+
+        let mut list = div().flex().flex_col().gap_1();
         for (i, w) in workflows.iter().enumerate() {
             let duplicate = workflows.iter().filter(|o| o.name == w.name).count() > 1;
-            let shortcut = self.bound_text(
-                &format!("wf-key-{n}-{i}-{}", w.name),
-                w.shortcut.clone().unwrap_or_default(),
-                tr("e.g. Ctrl+Shift+4"),
-                move |c, v| {
-                    if let Some(w) = c.workflows.get_mut(i) {
-                        w.shortcut = (!v.trim().is_empty()).then(|| v.trim().to_string());
-                    }
-                },
-                window,
-                cx,
-            );
-            let name = self.bound_text(
-                &format!("wf-name-{n}-{i}"),
-                w.name.clone(),
-                tr("Name"),
-                move |c, v| {
-                    if let Some(w) = c.workflows.get_mut(i) {
-                        w.name = v;
-                    }
-                },
-                window,
-                cx,
-            );
-            let overrides = self.workflow_overrides(i, w, &global_task, t);
             let problem = shortcut_problem(i, &workflows);
             let kept_note = kept.iter().find(|k| k.id == w.name).map(|k| {
                 if k.assigned.is_empty() {
@@ -59,70 +195,100 @@ impl MainWindow {
                     trf!("{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…", desktop = desktop_name, key = k.assigned.clone())
                 }
             });
-            list = list.child(
-                card(None, t).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_3()
-                        .child(div().w(px(180.0)).flex_none().child(name))
-                        .child(div().flex_1().min_w(px(120.0)).truncate().text_sm().text_color(t.text_muted).child(crate::i18n::action_label(&w.action)))
-                        .child(div().w(px(170.0)).flex_none().child(shortcut))
-                        .child(self.toggle(
-                            &format!("wf-en-{i}"),
-                            w.enabled,
-                            move |c| {
-                                if let Some(w) = c.workflows.get_mut(i) {
-                                    w.enabled = !w.enabled;
-                                }
-                            },
-                            t,
-                        ))
-                        .child(icon_button("trash", tr("Remove"), t).on_click(move |_, _, cx| {
-                            AppState::update_config(cx, |c| {
-                                if i < c.workflows.len() {
-                                    c.workflows.remove(i);
-                                }
-                            });
-                            cx.refresh_windows();
+            let shortcut = w.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let status = if !w.enabled {
+                Status::Unset(tr("Turned off"))
+            } else if shortcut.is_none() {
+                Status::Unset(tr("No hotkey"))
+            } else if let Some(p) = problem.clone() {
+                Status::Problem(p)
+            } else if duplicate {
+                Status::Problem(tr("Another workflow has this name: shortcuts and `workflow:<name>` run the first one.").to_string())
+            } else if shortcut.is_some_and(|s| taken.iter().any(|k| k == s)) {
+                Status::Problem(tr("Another program (ShareX, for example) already uses this hotkey.").to_string())
+            } else if kept.iter().any(|k| k.id == w.name && k.assigned.is_empty()) {
+                Status::Problem(kept_note.clone().unwrap_or_default())
+            } else if off {
+                Status::Idle(tr("Global shortcuts are off"))
+            } else if !general.hotkeys_enabled {
+                Status::Idle(tr("Hotkeys are paused"))
+            } else if pending {
+                Status::Idle(tr("Not applied yet"))
+            } else if active.is_none() {
+                Status::Idle(tr("Not active"))
+            } else {
+                Status::Active
+            };
+            let selected = sel == Some(i);
+            let editing = self.hk.editing == Some(i);
+            let row = div()
+                .id(ElementId::Name(format!("hk-row-{i}").into()))
+                .flex()
+                .items_center()
+                .gap_2()
+                .p_1()
+                .rounded(px(t.radius))
+                .when(selected, |d| d.bg(t.selection_bg()))
+                .when(!selected, |d| d.hover(|s| s.bg(t.surface_hover)))
+                .on_click(cx.listener(move |mw, _, _, cx| {
+                    mw.hk.selected = Some(i);
+                    mw.hk.reset_confirm = false;
+                    cx.notify();
+                }))
+                .child(self.task_button(i, w, t, cx))
+                .child(
+                    bare_icon_button("edit", ElementId::Name(format!("hk-edit-{i}").into()), t)
+                        .when(editing, |b| b.bg(t.selection_bg()))
+                        .tooltip(tooltip_text(tr("Edit task…")))
+                        .on_click(cx.listener(move |mw, _, _, cx| {
+                            mw.hk.selected = Some(i);
+                            mw.hk.editing = if mw.hk.editing == Some(i) { None } else { Some(i) };
+                            cx.notify();
                         })),
                 )
-                .when(duplicate, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Another workflow has this name: shortcuts and `workflow:<name>` run the first one."))))
-                .children(problem.map(|p| div().min_w_0().text_xs().text_color(t.danger).child(p)))
-                .children(kept_note.map(|n| div().min_w_0().text_xs().text_color(t.warning).child(n)))
-                .child(overrides),
-            );
-        }
-        let mut add = div().flex().flex_wrap().gap_2();
-        if self.adding_workflow {
-            for a in HotkeyAction::all() {
-                let a2 = a.clone();
-                add = add.child(button(ElementId::Name(format!("add-{}", a.id()).into()), crate::i18n::action_label(&a), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
-                    let a = a2.clone();
-                    AppState::update_config(cx, |c| {
-                        let mut w = Workflow::new(a, None);
-                        w.name = unique_name(&w.name, c.workflows.iter().map(|w| w.name.as_str()));
-                        c.workflows.push(w)
-                    });
-                    mw.adding_workflow = false;
-                    cx.notify();
-                })));
+                .child(self.hotkey_button(i, shortcut, t, cx))
+                .child(status_icon(i, &status, t));
+            list = list.child(row);
+            if editing {
+                list = list.child(self.task_editor(i, w, n, duplicate, problem, kept_note, t, window, cx));
             }
         }
+        if workflows.is_empty() {
+            list = list.child(div().p_4().text_sm().text_color(t.text_muted).child(tr("No hotkeys yet. Add one, or Reset to get the default ones back.")));
+        }
+
+        let table = card(None, t)
+            .child(self.hotkey_toolbar(sel, n, t, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.text_muted)
+                    .child(div().flex_1().child(tr("TASK")))
+                    .child(div().w(px(HOTKEY_W + 36.0 + 8.0 + 8.0)).child(tr("HOTKEY"))),
+            )
+            .child(list);
+
+        let intro = if cfg!(target_os = "linux") {
+            trf!(
+                "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`.",
+                backend
+            )
+        } else {
+            trf!("Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`.", backend)
+        };
         div()
             .flex()
             .flex_col()
             .gap_3()
             .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
             .child(heading(tr("Hotkeys & Workflows"), t))
-            .child(muted(
-                trf!(
-                    "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`.",
-                    backend
-                ),
-                t,
-            ))
+            .child(muted(intro, t))
             .when(!off, |d| {
                 d.child(
                     card(None, t).child(row(
@@ -137,30 +303,22 @@ impl MainWindow {
                     )),
                 )
             })
-            .child(list)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(icon_text_button("add-wf", "plus", tr("Add Workflow"), ButtonKind::Normal, t).on_click(cx.listener(|mw, _, _, cx| {
-                        mw.adding_workflow = !mw.adding_workflow;
-                        cx.notify();
-                    })))
-                    .child(button("apply-hk", tr("Apply Shortcuts"), if pending { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| {
-                        let _ = AppState::config(cx).save();
-                        let g = &AppState::config(cx).general;
-                        if g.hotkey_backend == captare_core::config::HotkeyBackend::None {
-                            crate::pipeline::notify_text(tr("Global shortcuts are off"), tr("Turn them on in Settings → General."), cx);
-                        } else {
+            .child(table)
+            // Through the portal each registration may show a dialog: applied on request.
+            .when(portal, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(button("apply-hk", tr("Apply Shortcuts"), if pending { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| {
+                            let _ = AppState::config(cx).save();
                             crate::app::start_hotkeys(cx);
                             crate::pipeline::notify_text(tr("Shortcuts updated"), "", cx);
-                        }
-                        cx.refresh_windows();
-                    }))
-                    .when(active == Some("portal"), |d| {
-                        d.child(button("configure-hk", tr("Desktop Shortcut Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                            cx.refresh_windows();
+                        }))
+                        .child(button("configure-hk", tr("Desktop Shortcut Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
                             let Some(h) = AppState::get(cx).hotkeys.clone() else { return };
                             cx.spawn(async move |cx| {
                                 if let Err(e) = cx.background_spawn(async move { h.configure() }).await {
@@ -169,11 +327,373 @@ impl MainWindow {
                             })
                             .detach();
                         }))
-                    })
-                    .when(pending, |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("Shortcut changes are not applied yet")))),
+                        .when(pending, |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("Shortcut changes are not applied yet")))),
+                )
+            })
+            // Binding the keys in the desktop's own config is a Linux matter.
+            .when(cfg!(target_os = "linux"), |d| d.child(self.shortcut_helper(t, cx)))
+    }
+
+    /// Add · Remove · Edit task… · Duplicate · ↑ · ↓ … Reset…
+    fn hotkey_toolbar(&self, sel: Option<usize>, n: usize, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let tool = |id: &'static str, icon_name: &'static str, label: &'static str, enabled: bool| {
+            icon_text_button(id, icon_name, label, ButtonKind::Normal, t).when(!enabled, |b| b.opacity(0.4).cursor_default())
+        };
+        let icon_tool = |id: &'static str, icon_name: &'static str, tip: &'static str, enabled: bool| {
+            bare_icon_button(icon_name, ElementId::Name(id.into()), t).tooltip(tooltip_text(tip)).when(!enabled, |b| b.opacity(0.4).cursor_default())
+        };
+        let has = sel.is_some();
+        let up = sel.is_some_and(|i| i > 0);
+        let down = sel.is_some_and(|i| i + 1 < n);
+        let reset_label = if self.hk.reset_confirm { tr("Click Again to Reset") } else { tr("Reset…") };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(tool("hk-add", "plus", tr("Add"), true).on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                mw.hk.reset_confirm = false;
+                mw.menu.show(MenuKey::HotkeyTask(None), Anchor::Point(ev.position()));
+                mw.focus.focus(window, cx);
+                cx.notify();
+            })))
+            .child(tool("hk-remove", "trash", tr("Remove"), has).when(has, |b| {
+                b.on_click(cx.listener(move |mw, _, _, cx| {
+                    let Some(i) = mw.hk.selected else { return };
+                    AppState::update_config(cx, |c| {
+                        if i < c.workflows.len() {
+                            c.workflows.remove(i);
+                        }
+                    });
+                    mw.hk.editing = None;
+                    mw.hk.selected = if n > 1 { Some(i.min(n - 2)) } else { None };
+                    shortcuts_changed(cx);
+                }))
+            }))
+            .child(tool("hk-edit", "settings", tr("Edit Task…"), has).when(has, |b| {
+                b.on_click(cx.listener(|mw, _, _, cx| {
+                    mw.hk.editing = if mw.hk.editing == mw.hk.selected { None } else { mw.hk.selected };
+                    cx.notify();
+                }))
+            }))
+            .child(tool("hk-duplicate", "copy", tr("Duplicate"), has).when(has, |b| {
+                b.on_click(cx.listener(|mw, _, _, cx| {
+                    let Some(i) = mw.hk.selected else { return };
+                    AppState::update_config(cx, |c| {
+                        if let Some(w) = c.workflows.get(i).cloned() {
+                            let mut copy = w;
+                            copy.name = unique_name(&copy.name, c.workflows.iter().map(|w| w.name.as_str()));
+                            // Two rows with the same keys would fight over them.
+                            copy.shortcut = None;
+                            c.workflows.insert(i + 1, copy);
+                        }
+                    });
+                    mw.hk.selected = Some(i + 1);
+                    mw.hk.editing = None;
+                    shortcuts_changed(cx);
+                }))
+            }))
+            .child(icon_tool("hk-up", "chevron-up", tr("Move Up"), up).when(up, |b| {
+                b.on_click(cx.listener(|mw, _, _, cx| {
+                    let Some(i) = mw.hk.selected.filter(|&i| i > 0) else { return };
+                    AppState::update_config(cx, |c| c.workflows.swap(i - 1, i));
+                    mw.hk.selected = Some(i - 1);
+                    mw.hk.editing = mw.hk.editing.map(|e| if e == i { i - 1 } else if e == i - 1 { i } else { e });
+                    shortcuts_changed(cx);
+                }))
+            }))
+            .child(icon_tool("hk-down", "chevron-down", tr("Move Down"), down).when(down, |b| {
+                b.on_click(cx.listener(|mw, _, _, cx| {
+                    let Some(i) = mw.hk.selected else { return };
+                    AppState::update_config(cx, |c| {
+                        if i + 1 < c.workflows.len() {
+                            c.workflows.swap(i, i + 1)
+                        }
+                    });
+                    mw.hk.selected = Some(i + 1);
+                    mw.hk.editing = mw.hk.editing.map(|e| if e == i { i + 1 } else if e == i + 1 { i } else { e });
+                    shortcuts_changed(cx);
+                }))
+            }))
+            .child(div().flex_1())
+            .child(
+                icon_text_button("hk-reset", "undo", reset_label, if self.hk.reset_confirm { ButtonKind::Danger } else { ButtonKind::Normal }, t)
+                    .tooltip(tooltip_text(tr("Replace every hotkey with the default ones")))
+                    .on_click(cx.listener(|mw, _, _, cx| {
+                        if !mw.hk.reset_confirm {
+                            mw.hk.reset_confirm = true;
+                            cx.notify();
+                            return;
+                        }
+                        mw.hk = HotkeyUi::default();
+                        AppState::update_config(cx, |c| c.workflows = Config::default().workflows);
+                        shortcuts_changed(cx);
+                    })),
             )
-            .child(add)
-            .child(self.shortcut_helper(t, cx))
+    }
+
+    /// The row's task: its icon and name, opening the task menu.
+    fn task_button(&self, i: usize, w: &Workflow, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self.menu.open == Some(MenuKey::HotkeyTask(Some(i)));
+        // The workflow's own name when it has one, else the task's.
+        let task = crate::i18n::action_label(&w.action);
+        let label = if w.name.trim().is_empty() || w.name == w.action.label() { task.clone() } else { w.name.clone() };
+        button(ElementId::Name(format!("hk-task-{i}").into()), "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .flex_1()
+            .min_w_0()
+            .justify_start()
+            .gap_2()
+            .child(icon(action_icon(&w.action), if open { t.accent_text } else { t.text_muted }, 18.0))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .when(w.name != w.action.label() && !w.name.trim().is_empty(), |b| b.child(div().flex_none().max_w(px(220.0)).truncate().text_xs().text_color(if open { t.accent_text } else { t.text_muted }).child(task)))
+            .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
+            .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
+                mw.hk.selected = Some(i);
+                mw.hk.reset_confirm = false;
+                if mw.menu.open == Some(MenuKey::HotkeyTask(Some(i))) {
+                    mw.menu.close();
+                } else {
+                    mw.menu.show(MenuKey::HotkeyTask(Some(i)), Anchor::Point(ev.position()));
+                    mw.focus.focus(window, cx);
+                }
+                cx.notify();
+            }))
+    }
+
+    /// The task menu (ShareX's): Upload, Screen capture, Screen record, Tools, Other.
+    /// `target`: the row to change, or `None` to add a new one.
+    pub(in crate::ui::main_window) fn hotkey_task_menu(&self, target: Option<usize>, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let current = target.and_then(|i| AppState::config(cx).workflows.get(i)).map(|w| w.action.clone());
+        let ent = cx.entity();
+        let all = HotkeyAction::all();
+        Group::ALL
+            .into_iter()
+            .map(|g| {
+                let items = all
+                    .iter()
+                    .filter(|a| Group::of(a) == g)
+                    .map(|a| {
+                        let (a2, ent) = (a.clone(), ent.clone());
+                        let mut item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| {
+                            let a = a2.clone();
+                            ent.update(cx, |mw, cx| mw.set_task(target, a, cx));
+                        })
+                        .icon(action_icon(a));
+                        if current.as_ref() == Some(a) {
+                            item = item.checked(true);
+                        }
+                        item
+                    })
+                    .collect();
+                let mut sub = MenuItem::submenu(g.label(), items).icon(g.icon());
+                if current.as_ref().is_some_and(|c| Group::of(c) == g) {
+                    sub = sub.checked(true);
+                }
+                sub
+            })
+            .collect()
+    }
+
+    /// Give row `target` (or a new row) the task `action`.
+    fn set_task(&mut self, target: Option<usize>, action: HotkeyAction, cx: &mut Context<Self>) {
+        let mut added = None;
+        AppState::update_config(cx, |c| match target.and_then(|i| c.workflows.get_mut(i)) {
+            Some(w) => {
+                // A name that just said what the task was follows the new task.
+                if w.name.trim().is_empty() || w.name == w.action.label() {
+                    w.name = action.label();
+                }
+                w.action = action;
+            }
+            None => {
+                let mut w = Workflow::new(action, None);
+                w.name = unique_name(&w.name, c.workflows.iter().map(|w| w.name.as_str()));
+                c.workflows.push(w);
+                added = Some(c.workflows.len() - 1);
+            }
+        });
+        // Renaming may have made two rows share a name: number the later one.
+        if let Some(i) = target {
+            AppState::update_config(cx, |c| {
+                let name = c.workflows[i].name.clone();
+                if c.workflows.iter().enumerate().any(|(j, w)| j != i && w.name == name) {
+                    let others: Vec<String> = c.workflows.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, w)| w.name.clone()).collect();
+                    c.workflows[i].name = unique_name(&name, others.iter().map(String::as_str));
+                }
+            });
+        }
+        if added.is_some() {
+            self.hk.selected = added;
+        }
+        self.menu.close();
+        shortcuts_changed(cx);
+    }
+
+    /// The row's hotkey: its keys, or "None"; click to record new ones.
+    fn hotkey_button(&self, i: usize, shortcut: Option<&str>, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let recording = self.hk.recording == Some(i);
+        let label: String = if recording {
+            tr("Press a key…").into()
+        } else {
+            match shortcut {
+                Some(s) => captare_capture::hotkeys::Accelerator::parse(s).map(|a| a.display()).unwrap_or_else(|_| s.to_string()),
+                None => tr("None").into(),
+            }
+        };
+        button(ElementId::Name(format!("hk-key-{i}").into()), "", if recording { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .w(px(HOTKEY_W))
+            .flex_none()
+            .justify_center()
+            .child(div().min_w_0().truncate().when(shortcut.is_none() && !recording, |d| d.text_color(t.text_muted)).child(label))
+            .tooltip(tooltip_text(tr("Click, then press the keys. Esc cancels, Backspace removes the hotkey.")))
+            .on_click(cx.listener(move |mw, _, window, cx| {
+                if mw.hk.recording == Some(i) {
+                    mw.finish_recording(None, cx);
+                } else {
+                    mw.start_recording(i, window, cx);
+                }
+            }))
+    }
+
+    /// Listen for the next key combination for row `i`. Captare's own hotkeys are paused
+    /// meanwhile, so pressing one records it instead of running it.
+    fn start_recording(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hk.recording.is_some() {
+            self.finish_recording(None, cx);
+        }
+        self.hk.recording = Some(i);
+        self.hk.selected = Some(i);
+        self.hk.reset_confirm = false;
+        self.menu.close();
+        self.focus.focus(window, cx);
+        if let Some(h) = &AppState::get(cx).hotkeys {
+            h.set_enabled(false);
+        }
+        // Windows tells gpui nothing about Print Screen, Pause or Scroll Lock: watch them.
+        #[cfg(windows)]
+        {
+            let _ = captare_capture::pressed_special_key();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+                    let go_on = this.update(cx, |mw, cx| {
+                        if mw.hk.recording != Some(i) {
+                            return false;
+                        }
+                        if let Some(keys) = captare_capture::pressed_special_key() {
+                            mw.finish_recording(Some(Some(keys)), cx);
+                            return false;
+                        }
+                        true
+                    });
+                    if !matches!(go_on, Ok(true)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Stop recording: `None` cancels, `Some(None)` removes the hotkey, `Some(Some(keys))`
+    /// sets it.
+    fn finish_recording(&mut self, result: Option<Option<String>>, cx: &mut Context<Self>) {
+        let Some(i) = self.hk.recording.take() else { return };
+        let enabled = AppState::config(cx).general.hotkeys_enabled;
+        if let Some(h) = &AppState::get(cx).hotkeys {
+            h.set_enabled(enabled);
+        }
+        if let Some(keys) = result {
+            AppState::update_config(cx, |c| {
+                if let Some(w) = c.workflows.get_mut(i) {
+                    w.shortcut = keys;
+                }
+            });
+            shortcuts_changed(cx);
+        }
+        cx.notify();
+    }
+
+    /// A key pressed while a hotkey is being recorded. `true` when it was used.
+    pub(in crate::ui::main_window) fn record_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.hk.recording.is_none() {
+            return false;
+        }
+        let m = &ks.modifiers;
+        let plain = !(m.control || m.alt || m.shift || m.platform);
+        match ks.key.as_str() {
+            "escape" if plain => self.finish_recording(None, cx),
+            "backspace" | "delete" if plain => self.finish_recording(Some(None), cx),
+            // A modifier on its own: wait for the key that goes with it.
+            "shift" | "control" | "alt" | "platform" | "cmd" | "super" | "win" | "fn" | "function" | "capslock" => {}
+            key => {
+                let mut parts: Vec<&str> = Vec::new();
+                for (on, name) in [(m.control, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.platform, "Meta")] {
+                    if on {
+                        parts.push(name);
+                    }
+                }
+                parts.push(key);
+                if let Ok(acc) = captare_capture::hotkeys::Accelerator::parse(&parts.join("+")) {
+                    self.finish_recording(Some(Some(acc.to_config())), cx);
+                }
+            }
+        }
+        true
+    }
+
+    /// The row's details under it (Edit task…): name, on/off and its own task settings.
+    #[allow(clippy::too_many_arguments)]
+    fn task_editor(&mut self, i: usize, w: &Workflow, n: usize, duplicate: bool, problem: Option<String>, kept_note: Option<String>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let global_task = AppState::config(cx).task.clone();
+        // Field state is keyed by position: include the count so removing a workflow
+        // can't leave its text in the next one's fields (and write it back).
+        let name = self.bound_text(
+            &format!("wf-name-{n}-{i}"),
+            w.name.clone(),
+            tr("Name"),
+            move |c, v| {
+                if let Some(w) = c.workflows.get_mut(i) {
+                    w.name = v;
+                }
+            },
+            window,
+            cx,
+        );
+        let overrides = self.workflow_overrides(i, w, &global_task, t);
+        div()
+            .ml(px(12.0))
+            .mb_2()
+            .pl_3()
+            .border_l_2()
+            .border_color(t.accent)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_sm().child(tr("Name")))
+                    .child(div().w(px(260.0)).child(name))
+                    .child(div().flex_1())
+                    .child(div().text_sm().child(tr("Enabled")))
+                    .child(switch(ElementId::Name(format!("wf-en-{i}").into()), w.enabled, t).on_click(move |_, _, cx| {
+                        AppState::update_config(cx, |c| {
+                            if let Some(w) = c.workflows.get_mut(i) {
+                                w.enabled = !w.enabled;
+                            }
+                        });
+                        shortcuts_changed(cx);
+                    })),
+            )
+            .when(duplicate, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Another workflow has this name: shortcuts and `workflow:<name>` run the first one."))))
+            .children(problem.map(|p| div().min_w_0().text_xs().text_color(t.danger).child(p)))
+            .children(kept_note.map(|n| div().min_w_0().text_xs().text_color(t.warning).child(n)))
+            .child(overrides)
     }
 
     /// "Set up shortcuts in your desktop": the lines that bind the workflows' keys to
@@ -336,6 +856,27 @@ impl MainWindow {
             .child(div().min_w_0().text_xs().text_color(t.text_muted).child(crate::ui::tools::breakable(&dest)));
         d
     }
+}
+
+/// Width of the hotkey buttons.
+const HOTKEY_W: f32 = 200.0;
+
+/// The icon at a row's end: a green check when the hotkey works, a dashed circle when
+/// there is none, a red cross when it can't work, a grey check when it is fine but not
+/// registered right now. The tooltip says which.
+fn status_icon(i: usize, status: &Status, t: &Theme) -> Stateful<Div> {
+    let (color, mark, tip): (Rgba, Option<&'static str>, String) = match status {
+        Status::Active => (t.success, Some("check"), tr("Registered").to_string()),
+        Status::Unset(why) => (t.text_muted, None, (*why).to_string()),
+        Status::Problem(why) => (t.danger, Some("close"), why.clone()),
+        Status::Idle(why) => (t.text_muted, Some("check"), (*why).to_string()),
+    };
+    let circle = div().size(px(22.0)).rounded_full().border_2().border_color(color).flex().items_center().justify_center();
+    let circle = match mark {
+        Some(m) => circle.child(icon(m, color, 13.0)),
+        None => circle.border_dashed(),
+    };
+    div().id(ElementId::Name(format!("hk-status-{i}").into())).flex_none().w(px(28.0)).flex().justify_center().child(circle).tooltip(text_tooltip(tip))
 }
 
 /// The helper's picked format (`None`: the detected one) and whether it is expanded

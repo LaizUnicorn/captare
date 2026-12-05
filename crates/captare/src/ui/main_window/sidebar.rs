@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Windows draws the sidebar's text larger and heavier (Segoe UI), so the icons beside it
+/// looked a size too small there.
+const NAV_ICON_EXTRA: f32 = if cfg!(windows) { 2.0 } else { 0.0 };
+
 impl MainWindow {
     pub(super) fn sidebar(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // Client-side decorations: the logo row moves the window, and window buttons the
@@ -47,7 +51,7 @@ impl MainWindow {
                 .text_color(if light && !sel { t.text_muted } else { t.text })
                 .when(sel, |d| d.bg(t.selection_bg()))
                 .when(!sel, |d| d.hover(move |s| s.bg(hover)))
-                .child(icon(ic, if sel { t.accent } else { t.text_muted }, if light { 16.0 } else { 18.0 }))
+                .child(icon(ic, if sel { t.accent } else { t.text_muted }, if light { 16.0 } else { 18.0 } + NAV_ICON_EXTRA))
                 .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().line_height(gpui::relative(1.15)).child(label))
                 // Full name on hover for long (translated) page names; flyout rows open a
                 // menu on hover instead.

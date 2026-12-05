@@ -225,14 +225,19 @@ impl std::fmt::Display for NoShortcutPortal {
 
 impl std::error::Error for NoShortcutPortal {}
 
-/// Shortcuts the X11 backend couldn't grab at the last (re)bind because another
-/// program holds them (e.g. the desktop's own Print binding).
+/// Shortcuts the X11 backend (or the Windows / macOS one) couldn't grab at the last
+/// (re)bind because another program holds them (e.g. the desktop's own Print binding,
+/// or ShareX running beside Captare).
 pub fn unavailable_keys() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         x11::unavailable_keys()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        native::UNAVAILABLE.lock().map(|u| u.clone()).unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     Vec::new()
 }
 

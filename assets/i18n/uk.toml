@@ -2571,7 +2571,6 @@
 "Paused" = "Призупинено"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "наприклад, Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Інший сценарій має таку саму назву: скорочення і `workflow:<name>` запускають перший."
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "Призупинити всі скорочення, не вилучаючи їх (також у меню лотка)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "Додати сценарій"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Застосувати скорочення"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "Глобальні клавіатурні скорочення вимкнено"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "Увімкніть їх у Налаштування → Загальні."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Скорочення оновлено"

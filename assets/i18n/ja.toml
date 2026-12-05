@@ -2571,7 +2571,6 @@
 "Paused" = "一時停止中"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"e.g. Ctrl+Shift+4" = "例: Ctrl+Shift+4"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "同じ名前のワークフローが他にもあります: ショートカットと `workflow:<name>` は最初のものを実行します。"
@@ -2589,7 +2588,6 @@
 "Pause all shortcuts without removing them (also in the tray menu)" = "ショートカットを削除せずにすべて一時停止します (トレイメニューからも可能)"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Add Workflow" = "ワークフローを追加"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "ショートカットを適用"
@@ -2598,7 +2596,6 @@
 "Global shortcuts are off" = "グローバルショートカットはオフです"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Turn them on in Settings → General." = "「設定 → 全般」でオンにしてください。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "ショートカットを更新しました"
