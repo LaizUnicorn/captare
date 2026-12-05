@@ -6,6 +6,7 @@ use super::*;
 impl Editor {
     pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
         self.rerender(cx);
     }
 
@@ -401,13 +402,22 @@ impl Editor {
             }
             return;
         }
-        let flat = self.doc.render();
+        // One whole-image operation at a time: a second one started meanwhile would
+        // work from the same old image and replace the first one's result.
+        if self.op_busy {
+            return;
+        }
+        self.op_busy = true;
+        let revision = self.revision;
+        // Flatten in the background too (big images stall the UI otherwise).
+        let doc = self.doc.clone();
         let presets = AppState::config(cx).effect_presets.clone();
         let stroke = self.prefs.styles[Group::Shapes.index()].stroke;
         cx.spawn(async move |this, cx| {
             let out = cx
                 .background_spawn(async move {
                     use captare_image::ops;
+                    let flat = doc.render();
                     let fx = captare_image::effects::apply_one;
                     match op {
                         ImageOp::RotateLeft => ops::rotate_90_ccw(&flat),
@@ -441,7 +451,16 @@ impl Editor {
                     }
                 })
                 .await;
-            let _ = this.update(cx, |e, cx| e.replace_base(out, cx));
+            let _ = this.update(cx, |e, cx| {
+                e.op_busy = false;
+                // Shapes drawn (or undo used) while it ran: keep that work rather than
+                // replace it with a result made from the older image.
+                if e.revision == revision {
+                    e.replace_base(out, cx);
+                } else {
+                    crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+                }
+            });
         })
         .detach();
     }

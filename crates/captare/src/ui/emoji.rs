@@ -5,6 +5,10 @@
 //! Apple Color Emoji on macOS) instead of relying on UI text fallback, which can pick
 //! a monochrome symbol font. Glyphs are rendered once per process and cached.
 //! The list is the complete Unicode emoji set (via the `emojis` crate).
+//!
+//! What the user picks is remembered across sessions (how often and when, in
+//! `emoji-usage.json` in the data folder): the most used ones head the picker, and the
+//! "Recently Used" tab lists the latest.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -42,6 +46,10 @@ fn group_emoji(tab: usize) -> Vec<&'static str> {
 /// Index of the "Recent" tab (shown before the categories).
 const RECENT: usize = usize::MAX;
 const MAX_RECENT: usize = 30;
+/// The "Most Used" row at the top: one row of the grid.
+const MOST_USED: usize = COLUMNS;
+/// How many different emoji the usage file keeps.
+const MAX_TRACKED: usize = 200;
 const COLUMNS: usize = 10;
 const CELL: f32 = 34.0;
 /// Rendered size of each glyph; drawn at `GLYPH` logical px, so this stays sharp at 2× scale.
@@ -53,7 +61,55 @@ static TAB: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static CACHE: RefCell<HashMap<&'static str, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
-    static RECENTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    /// `(emoji, times picked, when last picked in ms)`; loaded from disk on first use.
+    static USAGE: RefCell<Option<Vec<(&'static str, u32, u64)>>> = const { RefCell::new(None) };
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct UsageFile {
+    entries: Vec<UsageEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct UsageEntry {
+    emoji: String,
+    count: u32,
+    last: u64,
+}
+
+fn usage_file() -> std::path::PathBuf {
+    captare_core::paths::data_dir().join("emoji-usage.json")
+}
+
+/// The saved usage; entries that are not emoji (a hand-edited file) are dropped.
+fn load_usage() -> Vec<(&'static str, u32, u64)> {
+    #[cfg(test)]
+    let file = UsageFile::default();
+    #[cfg(not(test))]
+    let file: UsageFile = std::fs::read(usage_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    file.entries.into_iter().filter_map(|u| emojis::get(&u.emoji).map(|e| (e.as_str(), u.count, u.last))).take(MAX_TRACKED).collect()
+}
+
+/// Write the usage off the UI thread (tests write nothing).
+fn save_usage(entries: Vec<(&'static str, u32, u64)>) {
+    if cfg!(test) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let file = UsageFile { entries: entries.into_iter().map(|(e, count, last)| UsageEntry { emoji: e.to_string(), count, last }).collect() };
+        let path = usage_file();
+        let r = serde_json::to_vec(&file)
+            .map_err(anyhow::Error::from)
+            .and_then(|b| captare_core::fsutil::ensure_private_dir(&captare_core::paths::data_dir()).map_err(anyhow::Error::from).map(|_| b))
+            .and_then(|b| captare_core::fsutil::atomic_write(&path, &b, 0o600).map_err(anyhow::Error::from));
+        if let Err(e) = r {
+            log::warn!("cannot save {}: {e:#}", path.display());
+        }
+    });
+}
+
+fn with_usage<R>(f: impl FnOnce(&mut Vec<(&'static str, u32, u64)>) -> R) -> R {
+    USAGE.with(|u| f(u.borrow_mut().get_or_insert_with(load_usage)))
 }
 
 fn glyph(e: &'static str) -> Option<Arc<RenderImage>> {
@@ -61,16 +117,44 @@ fn glyph(e: &'static str) -> Option<Arc<RenderImage>> {
 }
 
 fn remember(e: &'static str) {
-    RECENTS.with(|r| {
-        let mut r = r.borrow_mut();
-        r.retain(|x| *x != e);
-        r.insert(0, e);
-        r.truncate(MAX_RECENT);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
+    let snapshot = with_usage(|u| {
+        // Strictly increasing, so two picks in the same millisecond keep their order.
+        let now = u.iter().map(|x| x.2 + 1).max().unwrap_or(0).max(now);
+        match u.iter_mut().find(|x| x.0 == e) {
+            Some(x) => {
+                x.1 = x.1.saturating_add(1);
+                x.2 = now;
+            }
+            None => u.push((e, 1, now)),
+        }
+        if u.len() > MAX_TRACKED {
+            // Forget the least used (the oldest of those).
+            if let Some(i) = u.iter().enumerate().min_by_key(|(_, x)| (x.1, x.2)).map(|(i, _)| i) {
+                u.remove(i);
+            }
+        }
+        u.clone()
     });
+    save_usage(snapshot);
 }
 
+/// Latest first.
 fn recents() -> Vec<&'static str> {
-    RECENTS.with(|r| r.borrow().clone())
+    with_usage(|u| {
+        let mut v = u.clone();
+        v.sort_by(|a, b| b.2.cmp(&a.2));
+        v.into_iter().take(MAX_RECENT).map(|x| x.0).collect()
+    })
+}
+
+/// Most picked first (the more recent one first on a tie).
+fn most_used() -> Vec<&'static str> {
+    with_usage(|u| {
+        let mut v = u.clone();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+        v.into_iter().take(MOST_USED).map(|x| x.0).collect()
+    })
 }
 
 /// Width of the picker's content (without the popover padding).
@@ -98,6 +182,21 @@ pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &m
     let mut tab = TAB.load(Ordering::Relaxed);
     if tab == RECENT && recent.is_empty() || tab != RECENT && tab >= GROUPS.len() {
         tab = 0;
+    }
+
+    // The most used emoji, always on top whatever the tab.
+    let top = most_used();
+    let mut most = None;
+    if !top.is_empty() {
+        let mut row = div().flex().flex_wrap().gap_0p5();
+        for (i, e) in top.into_iter().enumerate() {
+            let on_pick = on_pick.clone();
+            row = row.child(cell(format!("{id}-most-{i}"), e, GLYPH, false, theme).on_click(move |_, window, cx| {
+                remember(e);
+                on_pick(e, window, cx);
+            }));
+        }
+        most = Some(div().flex().flex_col().gap_0p5().pb_1().border_b_1().border_color(theme.border).child(div().text_xs().text_color(theme.text_muted).child(tr("Most Used"))).child(row));
     }
 
     let mut tabs = div().flex().gap_0p5().pb_1().border_b_1().border_color(theme.border);
@@ -129,6 +228,7 @@ pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &m
         .flex()
         .flex_col()
         .gap_1()
+        .children(most)
         .child(tabs)
         .child(div().text_xs().text_color(theme.text_muted).child(name))
         .child(div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(CELL * 8.0 + 12.0)).overflow_y_scroll().child(grid))
@@ -146,6 +246,20 @@ mod tests {
         for (name, icon, group) in GROUPS {
             assert!(group.emojis().any(|e| e.as_str() == *icon), "{name}: tab icon {icon} belongs to its group");
         }
+    }
+
+    #[test]
+    fn most_used_counts_picks() {
+        let faces: Vec<&'static str> = emojis::Group::AnimalsAndNature.emojis().map(|e| e.as_str()).collect();
+        for _ in 0..3 {
+            remember(faces[2]);
+        }
+        remember(faces[1]);
+        remember(faces[1]);
+        let top = most_used();
+        let pos = |e: &str| top.iter().position(|x| *x == e);
+        assert!(pos(faces[2]) < pos(faces[1]), "three picks rank above two");
+        assert!(top.len() <= MOST_USED);
     }
 
     #[test]

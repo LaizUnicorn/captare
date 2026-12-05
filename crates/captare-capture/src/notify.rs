@@ -120,19 +120,26 @@ pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) ->
         if let Some(img) = &n.image {
             nr.image_path(&img.to_string_lossy());
         }
-        for (k, l) in &n.actions {
+        // "default" is the click on the notification itself, not a button.
+        for (k, l) in n.actions.iter().filter(|(k, _)| k != "default") {
             nr.action(k, l);
         }
         let handle = nr.show()?;
-        #[cfg(windows)]
-        {
-            let _ = (handle, on_action);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = handle;
-            let _ = on_action;
-        }
+        // Wait for a click (body or button) on a thread of its own: the handle blocks
+        // until the notification is clicked or dismissed.
+        std::thread::Builder::new().name("captare-notification".into()).spawn(move || {
+            #[cfg(windows)]
+            let _ = handle.wait_for_response(move |r: &notify_rust::NotificationResponse| match r {
+                notify_rust::NotificationResponse::Default => on_action("default".into()),
+                notify_rust::NotificationResponse::Action(key) => on_action(key.clone()),
+                _ => {}
+            });
+            #[cfg(target_os = "macos")]
+            handle.wait_for_action(move |key| match key {
+                "__closed" => {}
+                k => on_action(k.to_string()),
+            });
+        })?;
         Ok(())
     }
 }

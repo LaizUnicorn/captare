@@ -212,7 +212,7 @@ impl MainWindow {
 
     pub(super) fn destinations_menu(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let cur = AppState::config(cx).share_service.clone();
-        let services = captare_upload::share::services();
+        let services = AppState::get(cx).registry.share_targets();
         let cur_name = services.iter().find(|s| s.id == cur).map(|s| s.name.to_string()).unwrap_or_else(|| cur.clone());
         let shares = services
             .iter()

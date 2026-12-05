@@ -1328,7 +1328,13 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
                 actions.push((Command::OpenUrl { url: u.clone() }, tr("Open")));
                 actions.push((Command::CopyText { text: u.clone() }, tr("Copy Link")));
             }
-            notify(trf!("Uploaded to {host}", host = r.host), best.clone().unwrap_or_else(|| tr("Upload finished").into()), entry.file_path.clone().filter(|p| p.exists()), actions, cx);
+            // The picture on the notification: an image itself, a video's thumbnail.
+            let picture = if entry.file_path.as_deref().is_some_and(headless::is_video) {
+                Some(thumbnail_path(entry.id)).filter(|t| entry.id > 0 && t.exists())
+            } else {
+                entry.file_path.clone().filter(|p| p.exists())
+            };
+            notify(trf!("Uploaded to {host}", host = r.host), best.clone().unwrap_or_else(|| tr("Upload finished").into()), picture, actions, cx);
         }
         crate::ui::main_window::refresh_history(cx);
     });
@@ -1351,6 +1357,25 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         let device = opts.get("device_iden").and_then(|v| v.as_str()).map(str::to_string);
         (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device)
     });
+    if svc.starts_with("custom:") {
+        // A custom uploader's URL sharing service: the request is the share.
+        let (registry, options, secrets, settings) = cx.update(|cx| {
+            let st = AppState::get(cx);
+            (st.registry.clone(), st.config.uploader_options(&svc), st.secrets.clone(), st.config.upload.clone())
+        });
+        let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
+        let name = registry.get(&svc).map(|u| u.name()).unwrap_or_else(|| svc.clone());
+        cx.background_spawn(async move {
+            let cancel = CancelFlag::register();
+            let progress = |_: u64, _: u64| {};
+            let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
+            let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
+            captare_upload::share_custom(&registry, &svc, &ctx, &url)
+        })
+        .await?;
+        cx.update(|cx| notify_text(trf!("Shared with {service}", service = name), "", cx));
+        return Ok(());
+    }
     if svc == "pushbullet" {
         let token = token.ok_or_else(|| anyhow!("Pushbullet needs an access token: set it up under Destinations → Pushbullet"))?;
         return cx.background_spawn(async move { captare_upload::share::pushbullet_link(&settings, &token, &url, device.as_deref()) }).await;
@@ -1378,8 +1403,32 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
 
 /// Upload arbitrary files (CLI, drag & drop, watch folders, file dialog). Images with
 /// private metadata go through [`crate::import::prepare`] first (ask / strip / keep).
+/// Folders among `paths` (dropped, pasted, picked) upload the files in them, at most
+/// [`headless::FOLDER_UPLOAD_LIMIT`]; a bigger batch says what was left out.
 pub fn upload_files(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App) {
-    crate::import::prepare(paths, cx, move |files, cx| upload_prepared(files, workflow, cx));
+    if !paths.iter().any(|p| p.is_dir()) {
+        crate::import::prepare(paths, cx, move |files, cx| upload_prepared(files, workflow, cx));
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let limit = headless::FOLDER_UPLOAD_LIMIT;
+        let (files, total) = cx.background_spawn(async move { headless::expand_folders(&paths, limit) }).await;
+        cx.update(|cx| {
+            if files.is_empty() {
+                notify_text(tr("Nothing to upload"), tr("The folder has no files."), cx);
+                return;
+            }
+            if total > files.len() {
+                notify_text(
+                    trf!("Uploading the first {count} files", count = files.len()),
+                    trf!("{total} files were found; the rest were left out.", total = if total >= 100_000 { "100 000+".to_string() } else { total.to_string() }),
+                    cx,
+                );
+            }
+            crate::import::prepare(files, cx, move |files, cx| upload_prepared(files, workflow, cx));
+        });
+    })
+    .detach();
 }
 
 fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, cx: &mut App) {
@@ -1570,10 +1619,12 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
         show_in_file_manager(path.clone(), cx).await;
     }
     cx.update(|cx| {
+        // The video's thumbnail (made when it entered the history) on the notification.
+        let thumb = out.history_id.map(thumbnail_path).filter(|t| t.exists());
         notify(
             tr("Recording saved"),
             path.display().to_string(),
-            None,
+            thumb,
             vec![(Command::OpenPath { path: path.clone() }, tr("Open")), (Command::RevealPath { path: path.clone() }, tr("Show in Folder"))],
             cx,
         );

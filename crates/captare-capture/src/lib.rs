@@ -41,7 +41,7 @@ mod win;
 
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
 #[cfg(windows)]
-pub use win::{cursor_logical, passive_overlay, pressed_special_key, raise_overlay};
+pub use win::{cursor_logical, exclude_from_capture, force_foreground, foreground_window, passive_overlay, pressed_special_key, print_file, raise_overlay, user_busy};
 
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok()

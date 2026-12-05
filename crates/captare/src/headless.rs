@@ -93,6 +93,16 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
         }
         id
     };
+    // Videos (recordings, uploaded videos) get a frame from their middle as thumbnail.
+    let frame;
+    let image = match image {
+        Some(i) => Some(i),
+        None if settings.keep_thumbnails => {
+            frame = entry.file_path.as_deref().filter(|p| is_video(p)).and_then(video_frame);
+            frame.as_ref()
+        }
+        None => None,
+    };
     if let Some(img) = image.filter(|_| settings.keep_thumbnails) {
         let dir = paths::thumbnails_dir();
         if fsutil::ensure_private_dir(&dir).is_ok() {
@@ -103,6 +113,25 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
         }
     }
     Some(id)
+}
+
+/// Video files that get a frame as their history thumbnail.
+pub fn is_video(p: &Path) -> bool {
+    const EXT: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "ts", "mpg", "mpeg", "3gp"];
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXT.iter().any(|x| x.eq_ignore_ascii_case(e))) && p.is_file()
+}
+
+/// One frame from the middle of a video (ffmpeg), or `None` without ffmpeg or a
+/// readable video stream.
+fn video_frame(p: &Path) -> Option<RgbaImage> {
+    let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
+    match captare_tools::video::extract_frames(p, &opts) {
+        Ok(mut frames) => frames.pop().map(|(_, img)| img),
+        Err(e) => {
+            log::debug!("no thumbnail for {}: {e:#}", p.display());
+            None
+        }
+    }
 }
 
 /// The task's destination for a kind of data.
@@ -120,6 +149,47 @@ pub struct FileUpload {
     pub kind: DataKind,
     pub entry: HistoryEntry,
     pub data: UploadData,
+}
+
+/// The most files one upload batch takes from folders (a dropped home folder must not
+/// start ten thousand uploads).
+pub const FOLDER_UPLOAD_LIMIT: usize = 1000;
+
+/// Files to upload from `paths`, with folders replaced by the files in them (all levels;
+/// links are not followed). Sorted per folder, so a batch cut at `limit` is predictable.
+/// Returns the files and how many there were in all (counting stops at 100 000).
+pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::path::PathBuf>, usize) {
+    const COUNT_CAP: usize = 100_000;
+    let mut out = Vec::new();
+    let mut total = 0usize;
+    // Depth first, in name order: a stack popped from the end gets reversed listings.
+    let mut stack: Vec<std::path::PathBuf> = paths.iter().rev().cloned().collect();
+    while let Some(p) = stack.pop() {
+        if total >= COUNT_CAP {
+            break;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            // Kept, so the upload reports it as missing.
+            total += 1;
+            if out.len() < limit {
+                out.push(p);
+            }
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                let mut children: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+                children.sort();
+                stack.extend(children.into_iter().rev());
+            }
+        } else if meta.is_file() || meta.file_type().is_symlink() && paths.contains(&p) {
+            total += 1;
+            if out.len() < limit {
+                out.push(p);
+            }
+        }
+    }
+    (out, total)
 }
 
 /// Classify a file for upload: images go to the image host, small text files to the

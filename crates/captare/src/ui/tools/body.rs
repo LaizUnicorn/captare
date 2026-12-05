@@ -16,7 +16,7 @@ impl ToolView {
                 .child(div().flex().gap_2().justify_end().child(button("up", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
                     let text = v.text_of(&v.text, cx);
                     if !text.trim().is_empty() {
-                        pipeline::upload_text(text, None, cx);
+                        pipeline::upload_text(text, v.workflow.clone(), cx);
                         w.remove_window();
                     }
                 }))))
@@ -55,7 +55,10 @@ impl ToolView {
                                     AppState::get(cx).commands.send(crate::command::Command::OpenUrl { url: u.clone() });
                                 }))
                             })
-                            .child(icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), None, cx)))
+                            .child({
+                                let workflow = self.workflow.clone();
+                                icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), workflow.clone(), cx))
+                            })
                             .child(icon_text_button("cp", "copy", tr("Copy"), ButtonKind::Primary, &t).on_click(move |_, _, cx| {
                                 let s = text.clone();
                                 cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
@@ -115,8 +118,8 @@ impl ToolView {
                     let a = t.accent;
                     move |s, _, _, _| s.bg(with_alpha(a, 0.18))
                 })
-                .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
-                    pipeline::upload_files(paths.paths().to_vec(), None, cx);
+                .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| {
+                    pipeline::upload_files(paths.paths().to_vec(), v.workflow.clone(), cx);
                 }))
                 .child(icon("drop", t.accent, 40.0))
                 .child(div().text_color(t.text).child(tr("Drop files here to upload")))
@@ -361,7 +364,7 @@ impl ToolView {
                             .child(muted(self.s.status.clone(), &t))
                             .child(div().flex_1())
                             .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
-                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).on_click(|_, _, cx| pipeline::upload_clipboard(None, cx))),
+                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| pipeline::upload_clipboard(v.workflow.clone(), cx)))),
                     )
                     .child(match img {
                         Some(img) => canvas(
@@ -621,7 +624,7 @@ impl ToolView {
     pub(super) fn shorten(&mut self, url: String, cx: &mut Context<Self>) {
         self.s.busy = true;
         self.s.status = tr("Shortening…").into();
-        let task = AppState::config(cx).task.clone();
+        let task = AppState::config(cx).task_for(self.workflow.as_deref());
         cx.spawn(async move |this, cx| {
             let r = pipeline::shorten(url, &task, cx).await;
             let _ = this.update(cx, |v, cx| {
@@ -647,7 +650,7 @@ impl ToolView {
             move |_| download(&url, &settings),
             |v, path, cx| {
                 v.s.status = tr("Downloaded, uploading…").into();
-                pipeline::upload_files(vec![path], None, cx);
+                pipeline::upload_files(vec![path], v.workflow.clone(), cx);
             },
         );
     }

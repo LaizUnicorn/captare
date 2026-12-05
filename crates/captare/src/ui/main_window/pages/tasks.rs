@@ -156,8 +156,8 @@ impl MainWindow {
             ));
         }
         let mut shares = div().flex().flex_wrap().gap_1();
-        for svc in captare_upload::share::services() {
-            let id = svc.id.to_string();
+        for svc in AppState::get(cx).registry.share_targets() {
+            let id = svc.id.clone();
             let sel = share_service == id;
             shares = shares.child(choice_button(ElementId::Name(format!("svc-{id}").into()), svc.name, sel, t).on_click(
                 move |_, _, cx| {

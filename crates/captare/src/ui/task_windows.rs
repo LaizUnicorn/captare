@@ -371,7 +371,7 @@ impl AfterUploadView {
         let best = r.short_url.clone().or(r.url.clone());
         let mut share = div().flex().flex_wrap().gap_1();
         if let Some(u) = best.clone() {
-            for svc in captare_upload::share::services() {
+            for svc in AppState::get(cx).registry.share_targets() {
                 let u = u.clone();
                 let id = svc.id;
                 share = share.child(button(ElementId::Name(format!("share-{id}").into()), svc.name, ButtonKind::Normal, &t).on_click(move |_, _, cx| {
@@ -448,7 +448,18 @@ pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mu
     }
 }
 
-/// Send a file to the default printer with CUPS `lp` (argv only, no shell).
+/// Print a file: on Windows through the system print dialog (the app registered for
+/// printing the file type); elsewhere to the default printer with CUPS `lp` (argv only,
+/// no shell). Windows: the printing app reads the file afterwards, so callers must not
+/// delete it right away.
+#[cfg(windows)]
+pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
+    captare_capture::print_file(path)
+}
+
+/// Print a file to the default printer with CUPS `lp` (argv only, no shell). `lp` has
+/// handed the file to the spooler when it returns.
+#[cfg(not(windows))]
 pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
     let lp = captare_tools::proc::find_executable("lp").ok_or_else(|| anyhow::anyhow!("printing needs CUPS (`lp`), which was not found"))?;
     let out = std::process::Command::new(lp).arg("--").arg(path).stdin(std::process::Stdio::null()).output()?;

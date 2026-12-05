@@ -86,7 +86,7 @@ fn value(tok: &str, ctx: &NameContext, now: &DateTime<Local>, rng: &mut impl Rng
         "%ra" => (ALNUM[rng.random_range(0..ALNUM.len())] as char).to_string(),
         "%rx" => format!("{:x}", rng.random_range(0..16u8)),
         "%guid" => uuid::Uuid::new_v4().to_string(),
-        "%un" => one_segment(&std::env::var("USER").unwrap_or_default()),
+        "%un" => one_segment(&user_name()),
         "%cn" => one_segment(&hostname()),
         // Window titles are controlled by whatever app is focused (e.g. a web page):
         // they must never add directories or escape when used in a folder template.
@@ -129,15 +129,41 @@ fn one_segment(v: &str) -> String {
     if s.trim_matches('.').is_empty() { s.replace('.', "_") } else { s }
 }
 
+/// The signed-in user's name (ShareX's `Environment.UserName`): `USERNAME` on Windows,
+/// `USER` (or `LOGNAME`) elsewhere.
+fn user_name() -> String {
+    let vars: &[&str] = if cfg!(windows) { &["USERNAME", "USER"] } else { &["USER", "LOGNAME"] };
+    vars.iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default()
+}
+
+/// The computer's name (ShareX's `Environment.MachineName`).
 fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    }
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: gethostname writes at most `buf.len()` bytes into the buffer.
+        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+        if !ok {
+            return String::new();
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).trim().to_string()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_and_computer_names_are_filled() {
+        assert!(!user_name().is_empty(), "user name");
+        assert!(!hostname().is_empty(), "computer name");
+    }
     use chrono::TimeZone;
 
     #[test]

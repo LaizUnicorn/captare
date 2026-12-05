@@ -84,6 +84,13 @@ pub fn first_run_of_this_version() -> bool {
     load_state().last_run_version != current()
 }
 
+/// The version that ran before this one, when this is the first start after an update
+/// (`None` on a new install or when this version has run before).
+pub fn updated_from() -> Option<String> {
+    let last = load_state().last_run_version;
+    (!last.is_empty() && last != current()).then_some(last)
+}
+
 /// Record that this version opened its window.
 pub fn mark_first_run_done() {
     let mut s = load_state();
@@ -407,6 +414,22 @@ pub fn start(cx: &mut App) {
             }
             cx.background_executor().timer(Duration::from_secs(60)).await;
         }
+    })
+    .detach();
+}
+
+/// The user opened Captare (started it, or opened its window from the tray): check for
+/// a newer version now instead of waiting for the daily time, and offer it if there is
+/// one (a skipped version stays quiet). At most once every 10 minutes; off with "Check
+/// for Updates".
+pub fn check_on_open(cx: &mut App) {
+    if !AppState::config(cx).general.check_updates || now().saturating_sub(load_state().last_check) < 10 * 60 {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        // After the window's first frame, so opening stays instant.
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        check(false, cx).await;
     })
     .detach();
 }

@@ -124,8 +124,28 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         match initial {
             Some(c) => commands.send(c),
             None if first_run => {
+                // After an update the window comes to the front, unless the user is busy
+                // in another app: then it opens behind it and a notification says so.
+                let updated = crate::updater::updated_from().is_some();
                 crate::updater::mark_first_run_done();
-                commands.send(Command::ShowMain { page: None })
+                #[cfg(windows)]
+                let busy = updated && captare_capture::user_busy(30);
+                #[cfg(not(windows))]
+                let busy = false;
+                if busy {
+                    ui::main_window::open_next_behind();
+                    #[cfg(windows)]
+                    ui::main_window::keep_behind(captare_capture::foreground_window(), cx);
+                    pipeline::notify_text(
+                        trf!("Captare was updated to {version}", version = crate::updater::current()),
+                        tr("Its window is open behind your work."),
+                        cx,
+                    );
+                }
+                commands.send(Command::ShowMain { page: None });
+                if !busy {
+                    ui::main_window::bring_to_front_when_open(cx);
+                }
             }
             // `--background` (autostart) opens no window while a tray icon can appear; if
             // none does, the window opens after all, or the app would be unreachable.
@@ -713,8 +733,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
                     .await;
                 match picked {
                     Ok(paths) if !paths.is_empty() => cx.update(|cx| {
-                        let files = if folder { collect_files(&paths) } else { paths };
-                        pipeline::upload_files(files, workflow, cx)
+                        pipeline::upload_files(paths, workflow, cx)
                     }),
                     Ok(_) => {}
                     Err(e) => cx.update(|cx| pipeline::error(tr("File dialog failed"), &e, cx)),
@@ -723,15 +742,15 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
             .detach();
         }
         A::UploadClipboard => pipeline::upload_clipboard(workflow, cx),
-        A::UploadClipboardWithViewer => ui::tools::open(ui::tools::Tool::ClipboardViewer, cx),
+        A::UploadClipboardWithViewer => ui::tools::open_for(ui::tools::Tool::ClipboardViewer, workflow, cx),
         A::StopUploads => {
             pipeline::cancel_uploads();
             pipeline::notify_text(tr("Uploads stopped"), "", cx);
         }
-        A::UploadText => ui::tools::open(ui::tools::Tool::UploadText, cx),
-        A::UploadUrl => ui::tools::open(ui::tools::Tool::UploadUrl, cx),
-        A::DragDropUpload => ui::tools::open(ui::tools::Tool::DropZone, cx),
-        A::ShortenUrl => ui::tools::open(ui::tools::Tool::ShortenUrl, cx),
+        A::UploadText => ui::tools::open_for(ui::tools::Tool::UploadText, workflow, cx),
+        A::UploadUrl => ui::tools::open_for(ui::tools::Tool::UploadUrl, workflow, cx),
+        A::DragDropUpload => ui::tools::open_for(ui::tools::Tool::DropZone, workflow, cx),
+        A::ShortenUrl => ui::tools::open_for(ui::tools::Tool::ShortenUrl, workflow, cx),
         A::ColorPicker => ui::tools::open(ui::tools::Tool::ColorPicker, cx),
         A::ScreenColorPicker => ui::tools::screen_color_picker(cx),
         A::Ruler => ui::tools::region_then(ui::tools::RegionUse::Ruler, workflow, cx),
@@ -822,27 +841,6 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
 }
 
 /// Recursively list regular files (no symlinks) under the given folders, capped.
-fn collect_files(roots: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let mut stack: Vec<_> = roots.to_vec();
-    while let Some(p) = stack.pop() {
-        if out.len() >= 1000 {
-            break;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                stack.extend(rd.filter_map(|e| e.ok()).map(|e| e.path()));
-            }
-        } else if meta.is_file() {
-            out.push(p);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::hotkey_bindings;
