@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.3
+Version:        0.1.4
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,12 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 05 2026 Captare contributors - 0.1.4-1
+- Capture animation (flash and outline, can be turned off); overlay follows the monitor under the mouse
+- Windows: themed title bar, working notifications, larger icon, fixed overlay offset
+- Updates signed with Ed25519 and ML-DSA-65; post-quantum TLS key exchange (X25519MLKEM768)
+- Secrets encrypted on Windows; settings import can't redirect saved secrets; safer defaults
+
 * Sat Dec 05 2026 Captare contributors - 0.1.3-1
 - Hotkeys page redone after ShareX: task menu, click-to-record hotkeys, per-row status
 - Windows: overlay finds windows under click-through overlays, sits above the taskbar
