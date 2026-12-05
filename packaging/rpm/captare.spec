@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 05 2026 Captare contributors - 0.1.3-1
+- Hotkeys page redone after ShareX: task menu, click-to-record hotkeys, per-row status
+- Windows: overlay finds windows under click-through overlays, sits above the taskbar
+- Windows: only one instance runs; the window opens in front after installing
+
 * Fri Dec 04 2026 Captare contributors - 0.1.2-1
 - Updates: a daily check (at a time you choose) offers to download and install new versions
 - An update badge on the tray icon, Close to Tray setting, window opens after installing

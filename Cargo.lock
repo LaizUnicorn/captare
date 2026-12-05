@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "captare"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "captare-capture",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "captare-capture"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "captare-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "directories",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "captare-image"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "captare-tools"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "captare-upload"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
