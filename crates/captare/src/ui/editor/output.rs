@@ -24,9 +24,10 @@ impl Editor {
         window.remove_window();
     }
 
-    /// Esc with nothing selected: cancel the task / close the window.
-    pub(super) fn cancel(&mut self, window: &mut Window) {
-        self.close(None, window);
+    /// Esc with nothing selected: cancel the task / close the window, the same way as
+    /// the close button (asking first when there are unsaved edits).
+    pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.defer(cx, crate::ui::csd::request_close);
     }
 
     /// ShareX "Auto close editor on task": close after copy/save/upload/print.
@@ -159,11 +160,30 @@ impl Editor {
         cx.spawn(async move |_, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let dir = std::env::temp_dir().join(format!("captare-print-{}", std::process::id()));
-                    std::fs::create_dir_all(&dir)?;
-                    let path = dir.join("print.png");
-                    std::fs::write(&path, captare_image::encode::encode_png(&img)?)?;
-                    crate::ui::task_windows::print_file(&path)
+                    // The app's private runtime folder (never the shared temp folder: the
+                    // image is the user's screenshot), a fresh name each time, removed
+                    // once printing no longer needs it.
+                    let dir = captare_core::paths::runtime_dir();
+                    captare_core::fsutil::ensure_private_dir(&dir)?;
+                    remove_old_prints(&dir);
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+                    let path = dir.join(format!("print-{}-{stamp}.png", std::process::id()));
+                    captare_core::fsutil::atomic_write(&path, &captare_image::encode::encode_png(&img)?, 0o600)?;
+                    let r = crate::ui::task_windows::print_file(&path);
+                    // Windows: the print dialog's app opens the file after the call
+                    // returns, so it goes a little later (and leftovers on the next print).
+                    #[cfg(windows)]
+                    if r.is_ok() {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(PRINT_FILE_LIFETIME);
+                            let _ = std::fs::remove_file(&path);
+                        });
+                    } else {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = std::fs::remove_file(&path);
+                    r
                 })
                 .await;
             cx.update(|cx| match res {
@@ -201,4 +221,24 @@ fn copy_image(img: RgbaImage) {
             log::error!("copy failed: {e:#}");
         }
     });
+}
+
+/// How long a file handed to the Windows print dialog is kept.
+#[cfg(windows)]
+const PRINT_FILE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Remove print files left behind (the app quit before removing them).
+fn remove_old_prints(dir: &std::path::Path) {
+    #[cfg(windows)]
+    let keep = PRINT_FILE_LIFETIME;
+    #[cfg(not(windows))]
+    let keep = std::time::Duration::ZERO;
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("print-") && name.ends_with(".png") && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= keep)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }

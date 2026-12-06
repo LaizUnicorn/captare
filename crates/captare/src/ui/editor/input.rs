@@ -316,7 +316,7 @@ impl Editor {
             "space" if pipeline => self.action_done(window, cx),
             "escape" => {
                 if self.sel.is_empty() {
-                    self.cancel(window);
+                    self.cancel(window, cx);
                 } else {
                     self.sel.clear();
                 }

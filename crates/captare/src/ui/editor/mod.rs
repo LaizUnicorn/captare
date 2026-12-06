@@ -304,7 +304,16 @@ pub struct Editor {
     focus: FocusHandle,
     canvas: Bounds<Pixels>,
     next_id: u64,
+    /// Edits not yet saved, copied or handed back: closing asks first (ShareX's
+    /// "unsaved changes" prompt).
     dirty: bool,
+    /// Bumped on every document change, so a whole-image operation running in the
+    /// background can tell the image changed under it.
+    revision: u64,
+    /// A whole-image operation (rotate, flip, effect) is running in the background.
+    op_busy: bool,
+    /// The "discard changes?" prompt is open.
+    asking_discard: bool,
     /// Pointer position in image coordinates (status bar).
     hover: Option<IPoint>,
     /// Recent frame times for the FPS readout.
@@ -351,6 +360,9 @@ impl Editor {
             canvas: Bounds::default(),
             next_id: 1,
             dirty: false,
+            revision: 0,
+            op_busy: false,
+            asking_discard: false,
             hover: None,
             frames: Default::default(),
             fonts: None,
@@ -567,6 +579,10 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         // Closing the window without "Done" cancels.
         let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |window, cx| {
+            if v2.read(cx).dirty {
+                ask_discard(&v2, window, cx);
+                return false;
+            }
             v2.update(cx, |e, _| {
                 e.remember_bounds(window);
                 e.save_prefs();
@@ -582,6 +598,38 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         log::error!("cannot open editor: {e:#}");
     }
     rx
+}
+
+/// Unsaved edits and the window is closing: ask first; "Discard" closes it.
+fn ask_discard(view: &Entity<Editor>, window: &mut Window, cx: &mut App) {
+    if view.read(cx).asking_discard {
+        return;
+    }
+    view.update(cx, |e, _| e.asking_discard = true);
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        tr("Discard your changes?"),
+        Some(tr("The edits to this image have not been saved, copied or uploaded.")),
+        &[tr("Discard"), tr("Cancel")],
+        cx,
+    );
+    let view = view.clone();
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let answer = answer.await.ok();
+        cx.update(|cx| {
+            view.update(cx, |e, _| {
+                e.asking_discard = false;
+                if answer == Some(0) {
+                    e.dirty = false;
+                }
+            });
+            if answer == Some(0) {
+                let _ = handle.update(cx, |_, window, cx| crate::ui::csd::request_close(window, cx));
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn open_file(path: PathBuf, cx: &mut App) {

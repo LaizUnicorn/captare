@@ -719,7 +719,7 @@ pub struct RecordTargetArgs {
     /// Select a region (the default)
     #[arg(long)]
     pub region: bool,
-    /// Record every monitor
+    /// Record every monitor (macOS: the main display)
     #[arg(long)]
     pub fullscreen: bool,
     /// Record the focused window

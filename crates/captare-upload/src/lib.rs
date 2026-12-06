@@ -320,6 +320,22 @@ pub trait Uploader: Send + Sync {
     fn oauth(&self) -> Option<oauth::Flow> {
         None
     }
+    /// A share target for links (a custom uploader's `URLSharingService`).
+    fn is_url_sharing(&self) -> bool {
+        false
+    }
+    /// Send `url` to this share target; returns the server's answer (no link).
+    fn share(&self, _ctx: &UploadContext, _url: &str) -> Result<String> {
+        bail!("\"{}\" is not a URL sharing service", self.name())
+    }
+}
+
+/// A share target: a built-in service ([`share::services`]) or a custom uploader's
+/// URL sharing service (id `custom:<name>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareTarget {
+    pub id: String,
+    pub name: String,
 }
 
 /// Helper for `is_configured`: every listed field is present (secret or option).
@@ -353,6 +369,13 @@ impl Registry {
 
     pub fn get(&self, id: &str) -> Option<Arc<dyn Uploader>> {
         self.uploaders.iter().find(|u| u.id() == id).cloned()
+    }
+
+    /// Every share target: the built-in services, then custom URL sharing services.
+    pub fn share_targets(&self) -> Vec<ShareTarget> {
+        let mut v: Vec<ShareTarget> = share::services().into_iter().map(|s| ShareTarget { id: s.id.to_string(), name: s.name.to_string() }).collect();
+        v.extend(self.uploaders.iter().filter(|u| u.is_url_sharing()).map(|u| ShareTarget { id: u.id(), name: u.name() }));
+        v
     }
 
     pub fn list(&self, kind: DataKind) -> Vec<Arc<dyn Uploader>> {
@@ -410,6 +433,26 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
 }
 
 /// Shorten `url` with the shortener `id`, returning the short URL.
+/// Share `url` with the custom URL sharing service `id`. Returns the server's answer.
+pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
+    http::validate_url(url, true).map_err(|e| anyhow!("cannot share: {e}"))?;
+    let up = registry.get(id).filter(|u| u.is_url_sharing()).ok_or_else(|| anyhow!("unknown share service {id:?}"))?;
+    // Same rule as uploads: saved credentials never go out over plain http.
+    let strict;
+    let guarded;
+    let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
+        strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
+        guarded = UploadContext { settings: &strict, ..*ctx };
+        &guarded
+    } else {
+        ctx
+    };
+    if !up.is_configured(ctx.options, ctx.secrets) {
+        bail!("share service \"{}\" is not configured – open its settings first", up.name());
+    }
+    up.share(ctx, url).map_err(|e| hide_secrets(e, ctx.secrets, id))
+}
+
 pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
     http::validate_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;

@@ -234,6 +234,18 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
             inputs.push(Input::Stdin(p));
         } else {
             let p = std::path::absolute(f)?;
+            if p.is_dir() {
+                // A folder uploads the files in it, like the app's Upload Folder.
+                let (files, total) = headless::expand_folders(std::slice::from_ref(&p), headless::FOLDER_UPLOAD_LIMIT);
+                if files.is_empty() {
+                    bail!("{} has no files", f.display());
+                }
+                if total > files.len() {
+                    eprintln!("captare: {}: uploading the first {} of {total} files", f.display(), files.len());
+                }
+                inputs.extend(files.into_iter().map(Input::File));
+                continue;
+            }
             if !std::fs::metadata(&p).is_ok_and(|m| m.is_file()) {
                 bail!("{} is not a file", f.display());
             }

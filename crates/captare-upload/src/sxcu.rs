@@ -164,13 +164,21 @@ impl CustomUploader {
                 "ImageUploader" => DataKind::Image,
                 "TextUploader" => DataKind::Text,
                 "FileUploader" => DataKind::File,
-                _ => DataKind::Url,
+                "URLShortener" => DataKind::Url,
+                // A URL sharing service sends a link somewhere and returns none: it is
+                // listed with the share services, never used as a shortener.
+                _ => continue,
             };
             if !v.contains(&k) {
                 v.push(k);
             }
         }
         v
+    }
+
+    /// ShareX's `URLSharingService`: a share target for links (see [`crate::share_custom`]).
+    pub fn is_sharing_service(&self) -> bool {
+        self.destination_names().contains(&"URLSharingService")
     }
 
     fn is_legacy(&self) -> bool {
@@ -283,7 +291,7 @@ impl CustomUploader {
         if !(req.starts_with("https://") || req.starts_with("http://") || req.starts_with('{')) {
             bail!("RequestURL must be an http(s) URL");
         }
-        if self.destination_kinds().is_empty() {
+        if self.destination_kinds().is_empty() && !self.is_sharing_service() {
             bail!("DestinationType is missing or unknown");
         }
         Ok(self)
@@ -501,7 +509,7 @@ pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(Cus
     if u.name.trim().is_empty() {
         bail!("the uploader needs a \"Name\"");
     }
-    if u.destination_kinds().is_empty() {
+    if u.destination_kinds().is_empty() && !u.is_sharing_service() {
         bail!("\"DestinationType\" must name at least one of ImageUploader, TextUploader, FileUploader, URLShortener or URLSharingService");
     }
     if u.request_url.trim().is_empty() {
@@ -614,6 +622,22 @@ impl Uploader for CustomUploader {
     }
 
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+        self.request(ctx, data, false)
+    }
+
+    fn is_url_sharing(&self) -> bool {
+        self.is_sharing_service()
+    }
+
+    fn share(&self, ctx: &UploadContext, url: &str) -> Result<String> {
+        self.request(ctx, &UploadData::Url(url.to_string()), true).map(|r| r.response)
+    }
+}
+
+impl CustomUploader {
+    /// Send the request. `sharing`: a URL sharing service, where a successful answer is
+    /// the result and no link is expected back (ShareX's `IsURLExpected = false`).
+    fn request(&self, ctx: &UploadContext, data: &UploadData, sharing: bool) -> Result<UploadResult> {
         let filename = data.name().to_string();
         let input: Option<String> = match data {
             UploadData::Text { text, .. } => Some(text.clone()),
@@ -686,6 +710,9 @@ impl Uploader for CustomUploader {
                 syntax::eval(&self.error_message, &post).ok().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or_else(|| h::snippet(&resp.body))
             };
             bail!("{} returned HTTP {}: {}", self.name, resp.status, msg);
+        }
+        if sharing {
+            return Ok(UploadResult { host: self.name.clone(), response: crate::truncate(&resp.body, 4096), ..Default::default() });
         }
         // Some services answer 200 with an error document: surface `ErrorMessage` then.
         let server_error = || -> Option<String> {
@@ -926,7 +953,7 @@ pub(crate) mod tests {
             let u = parse(&json).unwrap_or_else(|e| panic!("{t:?}: {e:#}"));
             assert_eq!(export(&u), json, "{t:?} round-trips");
             assert!(sharex_issues(&u).is_empty(), "{t:?}");
-            assert!(!u.destination_kinds().is_empty());
+            assert!(!u.destination_kinds().is_empty() || u.is_sharing_service());
         }
         assert!(template("x").contains("\"FileFormName\": \"file\""));
     }

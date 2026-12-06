@@ -302,6 +302,12 @@ fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
         (None, Some(b)) => (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0),
         _ => (100.0, 12.0),
     };
+    // A region filling the monitor's height has no room above or below it: keep the bar
+    // on the monitor (inside the region, which is fine: the bar is left out of capture).
+    let y = match disp {
+        Some(b) => y.clamp(f32::from(b.origin.y) + 4.0, (f32::from(b.origin.y) + f32::from(b.size.height) - h - 4.0).max(f32::from(b.origin.y) + 4.0)),
+        None => y,
+    };
     // On Wayland compositors without layer-shell (GNOME) the bar is a plain undecorated
     // window placed by the compositor; on X11 an override-redirect popup at (x, y).
     #[allow(unused_mut)]
@@ -353,7 +359,15 @@ fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
             Bar { started }
         })
     }) {
-        Ok(h) => Some(h.into()),
+        Ok(h) => {
+            // Keep the bar out of the video (full-screen and window recordings, or a
+            // region it overlaps).
+            #[cfg(windows)]
+            if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
+                captare_capture::exclude_from_capture(hwnd);
+            }
+            Some(h.into())
+        }
         Err(e) => {
             log::warn!("recording bar unavailable: {e:#}");
             None

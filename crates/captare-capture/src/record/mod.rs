@@ -4,7 +4,8 @@
 //!   AAC in MPEG-TS) piped into `ffmpeg` for muxing/transcoding. The portal restore token
 //!   is persisted so the permission dialog only appears once per source.
 //! * X11: `ffmpeg -f x11grab` (+ PulseAudio/PipeWire-pulse audio).
-//! * Windows: `ffmpeg -f gdigrab`. macOS: `ffmpeg -f avfoundation`.
+//! * Windows: `ffmpeg -f gdigrab`, sound through WASAPI muxed in at the end. macOS:
+//!   `ffmpeg -f avfoundation`.
 //!
 //! GIF, APNG and animated WebP are produced from a near-lossless intermediate with a
 //! two-pass palette conversion when the recording stops.
@@ -21,6 +22,8 @@ use captare_core::Rect;
 mod linux;
 #[cfg(any(windows, target_os = "macos"))]
 mod native;
+#[cfg(windows)]
+mod wasapi;
 
 #[derive(Debug, Clone)]
 pub struct RecordingOptions {
@@ -80,6 +83,9 @@ pub struct Recorder {
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     /// How to request a graceful stop of `procs[0]`.
     stop_mode: StopMode,
+    /// Windows: sound recorded beside the video, muxed in when it stops.
+    #[cfg(windows)]
+    audio: Option<wasapi::AudioMux>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -121,7 +127,17 @@ impl Recorder {
         keepalive: Option<Box<dyn std::any::Any + Send>>,
         stop_mode: StopMode,
     ) -> Recorder {
-        Recorder { procs, started: Instant::now(), opts, intermediate, stopping: false, keepalive, stop_mode }
+        Recorder {
+            procs,
+            started: Instant::now(),
+            opts,
+            intermediate,
+            stopping: false,
+            keepalive,
+            stop_mode,
+            #[cfg(windows)]
+            audio: None,
+        }
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -195,11 +211,20 @@ impl Recorder {
             }
         }
         drop(self.keepalive.take());
+        #[cfg(windows)]
+        let audio = self.audio.take();
+        #[cfg(windows)]
+        let produced = self.intermediate.clone().or_else(|| audio.as_ref().map(|a| a.video.clone())).unwrap_or_else(|| self.opts.output.clone());
+        #[cfg(not(windows))]
         let produced = self.intermediate.clone().unwrap_or_else(|| self.opts.output.clone());
         let ok = std::fs::metadata(&produced).map(|m| m.len() > 0).unwrap_or(false);
         if !ok {
             if let Some(i) = &self.intermediate {
                 let _ = std::fs::remove_file(i);
+            }
+            #[cfg(windows)]
+            if let Some(a) = audio {
+                a.discard();
             }
             return Err(anyhow!("recording failed{}", failed.map(|s| format!(" ({s})")).unwrap_or_default()));
         }
@@ -207,6 +232,10 @@ impl Recorder {
             let r = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps);
             let _ = std::fs::remove_file(&tmp);
             r?;
+        }
+        #[cfg(windows)]
+        if let Some(a) = audio {
+            a.finish(&self.opts.output, self.opts.format)?;
         }
         Ok(self.opts.output.clone())
     }
@@ -220,6 +249,10 @@ impl Recorder {
         drop(self.keepalive.take());
         if let Some(i) = &self.intermediate {
             let _ = std::fs::remove_file(i);
+        }
+        #[cfg(windows)]
+        if let Some(a) = self.audio.take() {
+            a.discard();
         }
         let _ = std::fs::remove_file(&self.opts.output);
     }

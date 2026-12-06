@@ -108,10 +108,18 @@ pub struct ToolView {
     tool: Tool,
     s: S,
     text: Entity<EditableTextState>,
+    /// The workflow whose task settings (destinations, after-upload tasks) the window's
+    /// uploads and links use: the one of the hotkey that opened it, if any.
+    workflow: Option<String>,
 }
 
 pub fn open(tool: Tool, cx: &mut App) {
     open_with(tool, |_| {}, cx);
+}
+
+/// Open an upload tool for a workflow's hotkey: its uploads use that workflow.
+pub fn open_for(tool: Tool, workflow: Option<String>, cx: &mut App) {
+    open_with(tool, move |v| v.workflow = workflow, cx);
 }
 
 fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut App) {
@@ -124,6 +132,7 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
                 tool,
                 s: S { rows: 2, cols: 2, count: 12, width: 256, hsv: (210.0, 0.7, 0.9), ..Default::default() },
                 text: cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)),
+                workflow: None,
             };
             if tool == Tool::QrCode {
                 cx.observe(&v.text, |v: &mut ToolView, _, cx| v.update_qr(cx)).detach();

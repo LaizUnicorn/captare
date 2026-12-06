@@ -76,6 +76,68 @@ pub struct MainWindow {
 struct MainHandle(Option<gpui::WindowHandle<MainWindow>>);
 impl Global for MainHandle {}
 
+/// The next main window to open does not take the focus (see [`open_next_behind`]).
+static OPEN_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Open the next main window without taking the focus from the app the user is in.
+pub fn open_next_behind() {
+    OPEN_BEHIND.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Bring the main window to the front once it is open, even though no click opened it
+/// (the start after installing or updating, launched by the installer): Windows would
+/// otherwise only flash its taskbar button.
+pub fn bring_to_front_when_open(cx: &mut App) {
+    when_open(cx, |hwnd| {
+        #[cfg(windows)]
+        captare_capture::force_foreground(hwnd);
+        #[cfg(not(windows))]
+        let _ = hwnd;
+    });
+}
+
+/// Once the main window is open, give the focus back to `previous` (the window the user
+/// was working in) if the new window took it.
+#[cfg(windows)]
+pub fn keep_behind(previous: isize, cx: &mut App) {
+    if previous == 0 {
+        return;
+    }
+    when_open(cx, move |hwnd| {
+        if captare_capture::foreground_window() == hwnd {
+            captare_capture::force_foreground(previous);
+        }
+    });
+}
+
+/// Run `f` with the main window's handle (Windows; 0 elsewhere) once it has opened.
+fn when_open(cx: &mut App, f: impl FnOnce(isize) + 'static) {
+    let mut f = Some(f);
+    cx.spawn(async move |cx| {
+        for _ in 0..20 {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            let done = cx.update(|cx| {
+                let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return false };
+                #[cfg(windows)]
+                let hwnd = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten();
+                #[cfg(not(windows))]
+                let hwnd = h.update(cx, |_, window, _| crate::ui::window::raise(window)).ok().map(|_| 0);
+                match (hwnd, f.take()) {
+                    (Some(hwnd), Some(f)) => {
+                        f(hwnd);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            if done {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn show(page: Option<Page>, cx: &mut App) {
     if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
         let ok = h
@@ -101,7 +163,12 @@ pub fn show(page: Option<Page>, cx: &mut App) {
     // Debug builds: CAPTARE_TEST_WINDOW=760x480 opens the window at that size.
     let (w, h) = crate::debug_hooks::window_size().unwrap_or((1020.0, 700.0));
     let bounds = crate::ui::window::centered_bounds(w, h, (100.0, 100.0), cx);
-    let opts = crate::ui::window::app_window_options("Captare", bounds, (760.0, 480.0));
+    let mut opts = crate::ui::window::app_window_options("Captare", bounds, (760.0, 480.0));
+    if OPEN_BEHIND.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        opts.focus = false;
+    }
+    // Opening Captare is a good moment to say a new version is out.
+    crate::updater::check_on_open(cx);
     match crate::ui::window::open_bare(cx, opts, |window, cx| {
         crate::ui::window::trace_first_frame("Main window", window);
         crate::theme::Theme::refresh(window, cx);

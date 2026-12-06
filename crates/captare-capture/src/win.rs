@@ -497,6 +497,83 @@ pub fn raise_overlay(hwnd: isize) {
     }
 }
 
+/// Whether the user is busy in another app right now: keyboard or mouse input in the
+/// last `idle_secs` seconds, or a full-screen app (a game, a presentation, a video) in
+/// front. A window that opens by itself then should not take the focus.
+pub fn user_busy(idle_secs: u32) -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
+    // SAFETY: out-structs that live for the calls; window handles are only queried.
+    unsafe {
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut li).as_bool() && GetTickCount().wrapping_sub(li.dwTime) < idle_secs.saturating_mul(1000) {
+            return true;
+        }
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == GetShellWindow() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        // The desktop itself fills the screen too.
+        if class == "Progman" || class == "WorkerW" {
+            return false;
+        }
+        let mut r = RECT::default();
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(fg, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
+        GetWindowRect(fg, &mut r).is_ok()
+            && GetMonitorInfoW(mon, &mut mi).as_bool()
+            && r.left <= mi.rcMonitor.left
+            && r.top <= mi.rcMonitor.top
+            && r.right >= mi.rcMonitor.right
+            && r.bottom >= mi.rcMonitor.bottom
+    }
+}
+
+/// The window in front now (a raw handle; 0 for none).
+pub fn foreground_window() -> isize {
+    // SAFETY: no arguments; only reads which window is in front.
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// Bring a window of this process to the front and give it the focus, even when it
+/// opened without user input (after an update), where Windows would only flash its
+/// taskbar button.
+pub fn force_foreground(hwnd: isize) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: a valid window of this process; the input queues are attached only for
+    // the calls and detached again.
+    unsafe {
+        let fg = GetForegroundWindow();
+        let fg_thread = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let me = GetCurrentThreadId();
+        let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+        let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(me, fg_thread, false);
+        }
+    }
+}
+
+/// Leave a window (`hwnd`, a raw window handle) out of every screenshot and recording;
+/// it stays visible and usable on screen (the recording bar).
+pub fn exclude_from_capture(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
+    // SAFETY: an attribute change on a valid window handle of this process.
+    unsafe {
+        if let Err(e) = SetWindowDisplayAffinity(HWND(hwnd as *mut _), WDA_EXCLUDEFROMCAPTURE) {
+            log::warn!("cannot hide a window from capture: {e}");
+        }
+    }
+}
+
 /// Make a window (`hwnd`, a raw window handle) a passive overlay for the capture
 /// animation: above everything ([`raise_overlay`]), click-through, never activated, and
 /// (with `hide_from_capture`) left out of every screenshot and recording, so a capture
@@ -531,6 +608,21 @@ pub(crate) fn shell_open(uri: &str) -> Result<()> {
         bail!("ShellExecuteW failed ({})", r.0 as isize);
     }
     Ok(())
+}
+
+/// Print a file with the app Windows uses for printing its type (ShellExecuteW
+/// "print": for images the Windows print dialog). The app reads the file after this
+/// returns, so the file must stay for a while.
+pub fn print_file(path: &Path) -> Result<()> {
+    let (verb, target) = (wide("print"), wide(&path.to_string_lossy()));
+    // SAFETY: NUL-terminated wide strings that outlive the call.
+    let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    match r.0 as isize {
+        n if n > 32 => Ok(()),
+        // SE_ERR_NOASSOC / SE_ERR_ASSOCINCOMPLETE
+        31 | 27 => bail!("no app on this PC prints {} files", path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()),
+        n => bail!("printing failed (ShellExecuteW {n})"),
+    }
 }
 
 /// Reveal a file in Explorer with it selected.

@@ -274,7 +274,7 @@ fn destination_type_variants() {
         ("ImageUploader", vec![DataKind::Image]),
         ("TextUploader|FileUploader", vec![DataKind::Text, DataKind::File]),
         (" imageuploader ,URLShortener ", vec![DataKind::Image, DataKind::Url]),
-        ("URLSharingService", vec![DataKind::Url]),
+        ("URLSharingService", vec![]),
     ] {
         let u = sxcu::parse(&format!(r#"{{"Version":"15.0.0","Name":"x","DestinationType":"{dt}","RequestURL":"https://a.example"}}"#)).unwrap();
         assert_eq!(u.destination_kinds(), kinds, "{dt}");
@@ -600,7 +600,8 @@ fn real_world_files_parse_as_expected() {
     let get = |n: &str| sxcu::parse(REAL_WORLD.iter().find(|(k, _)| *k == n).unwrap().1).unwrap();
     assert_eq!(get("isgd").name, "is.gd", "a missing name falls back to the host, like ShareX");
     assert_eq!(get("catbox").url, "");
-    assert_eq!(get("sharing").destination_kinds(), vec![DataKind::Url]);
+    assert_eq!(get("sharing").destination_kinds(), vec![], "a sharing service is not a shortener");
+    assert!(get("sharing").is_sharing_service());
     assert_eq!(get("sharing").method(), Method::DELETE);
     assert_eq!(get("xml-host").body_type(), BodyType::Xml);
     let d = sxcu::parse(SHAREX_DOCS_EXAMPLE).unwrap();
