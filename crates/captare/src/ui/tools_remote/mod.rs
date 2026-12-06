@@ -73,7 +73,7 @@ fn host_of(url: &str) -> String {
 }
 
 /// Persist secrets changed by uploads/browsing (refreshed tokens, pinned host keys).
-fn save_secrets(updated: Vec<(String, String)>, cx: &mut App) {
+pub(crate) fn save_secrets(updated: Vec<(String, String)>, cx: &mut App) {
     if updated.is_empty() {
         return;
     }

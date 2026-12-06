@@ -57,6 +57,9 @@ pub struct HistoryEntry {
     pub tags: Option<String>,
     #[serde(default)]
     pub favorite: bool,
+    /// Name on the destination, kept for uploads without a link (see `UploadResult`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
 }
 
 impl HistoryEntry {
@@ -77,6 +80,7 @@ impl HistoryEntry {
             size: None,
             tags: None,
             favorite: false,
+            remote_name: None,
         }
     }
 
@@ -137,6 +141,8 @@ pub struct HistoryStats {
     pub by_host: Vec<(String, u64)>,
     /// Entries per local calendar day, oldest first (only days with entries).
     pub by_day: Vec<(NaiveDate, u64)>,
+    /// Entries per file extension (lower case, without the dot), most first.
+    pub by_extension: Vec<(String, u64)>,
 }
 
 impl History {
@@ -179,7 +185,20 @@ impl History {
                 size INTEGER,
                 tags TEXT
              );
-             CREATE INDEX IF NOT EXISTS history_created ON history(created DESC);",
+             CREATE INDEX IF NOT EXISTS history_created ON history(created DESC);
+             CREATE TABLE IF NOT EXISTS archive_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                archive TEXT NOT NULL,
+                member TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                history_id INTEGER,
+                dest TEXT,
+                remote TEXT
+             );
+             CREATE INDEX IF NOT EXISTS archive_files_archive ON archive_files(archive);
+             CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);",
         )?;
         // Migrations for databases created by older versions.
         let has_favorite = {
@@ -196,14 +215,30 @@ impl History {
         if !has_favorite {
             conn.execute_batch("ALTER TABLE history ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;")?;
         }
+        let archive_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(archive_files)")?;
+            let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+            cols.collect::<std::result::Result<_, _>>()?
+        };
+        let history_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(history)")?;
+            let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+            cols.collect::<std::result::Result<_, _>>()?
+        };
+        if !history_cols.iter().any(|c| c == "remote_name") {
+            conn.execute_batch("ALTER TABLE history ADD COLUMN remote_name TEXT;")?;
+        }
+        if !archive_cols.iter().any(|c| c == "dest") {
+            conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
+        }
         Ok(History { conn })
     }
 
     pub fn add(&self, e: &HistoryEntry) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO history (kind, created, file_path, file_name, url, thumbnail_url,
-                deletion_url, short_url, host, width, height, size, tags, favorite)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 e.kind.as_str(),
                 e.created.timestamp_millis(),
@@ -219,6 +254,7 @@ impl History {
                 e.size.map(|s| s as i64),
                 e.tags,
                 e.favorite,
+                e.remote_name,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -228,7 +264,7 @@ impl History {
     pub fn update_urls(&self, e: &HistoryEntry) -> Result<()> {
         self.conn.execute(
             "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, host=?6,
-                file_path=?7 WHERE id=?1",
+                file_path=?7, remote_name=?8 WHERE id=?1",
             params![
                 e.id,
                 e.url,
@@ -236,7 +272,8 @@ impl History {
                 e.deletion_url,
                 e.short_url,
                 e.host,
-                e.file_path.as_ref().map(|p| p.to_string_lossy().into_owned())
+                e.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                e.remote_name
             ],
         )?;
         Ok(())
@@ -253,6 +290,13 @@ impl History {
         Ok(())
     }
 
+    /// The entry's local file was renamed or moved to `path`.
+    pub fn set_file_path(&self, id: i64, path: &Path) -> Result<()> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.conn.execute("UPDATE history SET file_path=?2, file_name=?3 WHERE id=?1", params![id, path.to_string_lossy().into_owned(), name])?;
+        Ok(())
+    }
+
     /// Forget an entry's local file (it was deleted, e.g. after uploading).
     pub fn clear_file_path(&self, id: i64) -> Result<()> {
         self.conn.execute("UPDATE history SET file_path=NULL WHERE id=?1", params![id])?;
@@ -261,6 +305,7 @@ impl History {
 
     pub fn delete(&self, id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
+        self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
         Ok(())
     }
 
@@ -269,6 +314,7 @@ impl History {
     /// removes the thumbnails.
     pub fn clear(&self) -> Result<()> {
         self.conn.execute("DELETE FROM history", [])?;
+        self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(())
     }
@@ -280,6 +326,10 @@ impl History {
             "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY created DESC LIMIT ?1) RETURNING id",
         )?;
         let ids = stmt.query_map(params![max], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        if !ids.is_empty() {
+            self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id NOT IN (SELECT id FROM history)", [])?;
+        }
         Ok(ids)
     }
 
@@ -368,7 +418,120 @@ impl History {
             }
             st.by_day = days.into_iter().collect();
         }
+        {
+            let mut stmt = self.conn.prepare("SELECT file_name FROM history")?;
+            let rows = stmt.query_map([], |r| r.get::<_, Option<String>>(0))?;
+            let mut exts = std::collections::HashMap::<String, u64>::new();
+            for r in rows {
+                let ext = r?.as_deref().and_then(|n| Path::new(n).extension()).map(|e| e.to_string_lossy().to_lowercase()).filter(|e| !e.is_empty() && e.len() <= 10);
+                if let Some(e) = ext {
+                    *exts.entry(e).or_default() += 1;
+                }
+            }
+            let mut v: Vec<_> = exts.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            st.by_extension = v;
+        }
         Ok(st)
+    }
+
+    /// Ids of the entries whose local file is `path`.
+    pub fn ids_for_file(&self, path: &Path) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM history WHERE file_path=?1")?;
+        let rows = stmt.query_map(params![path.to_string_lossy()], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Uploaded entries by the file name their link ends with (decoded), for finding the
+    /// entries of files on a destination.
+    pub fn uploaded_names(&self) -> Result<std::collections::HashMap<String, Vec<i64>>> {
+        let mut stmt = self.conn.prepare("SELECT id, url FROM history WHERE url IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+        for row in rows {
+            let (id, url) = row?;
+            let last = url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("");
+            if !last.is_empty() {
+                out.entry(percent_decode(last)).or_default().push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Uploads to `host` that have no link, by the name they were stored under.
+    pub fn unlinked_names(&self, host: &str) -> Result<std::collections::HashMap<String, Vec<i64>>> {
+        let mut stmt = self.conn.prepare("SELECT id, remote_name FROM history WHERE url IS NULL AND remote_name IS NOT NULL AND host = ?1")?;
+        let rows = stmt.query_map([host], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+        for row in rows {
+            let (id, name) = row?;
+            out.entry(name).or_default().push(id);
+        }
+        Ok(out)
+    }
+
+    /// Every uploaded entry's link.
+    pub fn uploaded_urls(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare("SELECT id, url FROM history WHERE url IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Record the files that went into an archive, in one transaction.
+    pub fn add_archived(&self, files: &[ArchivedFile]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO archive_files (archive, member, kind, size, modified, history_id, dest, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for f in files {
+                stmt.execute(params![
+                    f.archive.to_string_lossy(),
+                    f.member,
+                    f.kind.as_str(),
+                    f.size as i64,
+                    f.modified.timestamp_millis(),
+                    f.history_id,
+                    f.remote.as_ref().map(|r| r.dest.as_str()),
+                    f.remote.as_ref().map(|r| r.path.as_str())
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Where an entry's file went when it was archived.
+    pub fn archived_for(&self, history_id: i64) -> Result<Option<ArchivedFile>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ARCHIVE_COLS} FROM archive_files WHERE history_id=?1 ORDER BY id DESC LIMIT 1"),
+                params![history_id],
+                row_to_archived,
+            )
+            .optional()?)
+    }
+
+    /// Archived files, newest first; `search` matches the file name or the archive name.
+    pub fn archived_files(&self, search: Option<&str>) -> Result<Vec<ArchivedFile>> {
+        let mut sql = format!("SELECT {ARCHIVE_COLS} FROM archive_files");
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
+            let pat = format!("%{}%", s.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+            sql.push_str(" WHERE member LIKE ? ESCAPE '\\' OR archive LIKE ? ESCAPE '\\'");
+            args.extend([pat.clone().into(), pat.into()]);
+        }
+        sql.push_str(" ORDER BY modified DESC, id DESC");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), row_to_archived)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Forget an archive's files (the archive was deleted or moved away).
+    pub fn forget_archive(&self, archive: &Path) -> Result<()> {
+        self.conn.execute("DELETE FROM archive_files WHERE archive=?1", params![archive.to_string_lossy()])?;
+        Ok(())
     }
 
     pub fn hosts(&self) -> Result<Vec<String>> {
@@ -378,7 +541,79 @@ impl History {
     }
 }
 
-const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite";
+const ARCHIVE_COLS: &str = "id, archive, member, kind, size, modified, history_id, dest, remote";
+
+/// Where an archive kept on a destination (not on this computer) is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RemoteArchive {
+    /// The destination's id (`s3`, `google_drive`, …).
+    pub dest: String,
+    /// The archive's path on it (an ID for Google Drive).
+    pub path: String,
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A file kept inside an archive of old captures.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArchivedFile {
+    pub id: i64,
+    pub archive: PathBuf,
+    /// Path inside the archive, with `/` separators.
+    pub member: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub modified: DateTime<Local>,
+    pub history_id: Option<i64>,
+    /// Set when the archive is on a destination; `archive` is then a name for display.
+    pub remote: Option<RemoteArchive>,
+}
+
+impl ArchivedFile {
+    /// The file name, without the folders inside the archive.
+    pub fn file_name(&self) -> &str {
+        self.member.rsplit('/').next().unwrap_or(&self.member)
+    }
+}
+
+fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
+    let archive: String = r.get(1)?;
+    let kind: String = r.get(3)?;
+    let size: i64 = r.get(4)?;
+    let modified: i64 = r.get(5)?;
+    Ok(ArchivedFile {
+        id: r.get(0)?,
+        archive: PathBuf::from(archive),
+        member: r.get(2)?,
+        kind: EntryKind::parse(&kind),
+        size: size.max(0) as u64,
+        modified: Local.timestamp_millis_opt(modified).single().unwrap_or_else(Local::now),
+        history_id: r.get(6)?,
+        remote: match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?) {
+            (Some(dest), Some(path)) => Some(RemoteArchive { dest, path }),
+            _ => None,
+        },
+    })
+}
+
+const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name";
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let kind: String = r.get(1)?;
@@ -401,12 +636,88 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
         size: size.map(|s| s as u64),
         tags: r.get(13)?,
         favorite: r.get::<_, Option<bool>>(14)?.unwrap_or(false),
+        remote_name: r.get(15)?,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archived_files_point_back_to_history() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "a_b.png");
+        e.file_path = Some(PathBuf::from("/shots/2026-01/a_b.png"));
+        let id = h.add(&e).unwrap();
+        assert_eq!(h.ids_for_file(Path::new("/shots/2026-01/a_b.png")).unwrap(), vec![id]);
+        let f = ArchivedFile {
+            id: 0,
+            archive: PathBuf::from("/shots/2026-01.7z"),
+            member: "a_b.png".into(),
+            kind: EntryKind::Image,
+            size: 10,
+            modified: Local.timestamp_millis_opt(1_700_000_000_000).unwrap(),
+            history_id: Some(id),
+            remote: None,
+        };
+        h.add_archived(std::slice::from_ref(&f)).unwrap();
+        let got = h.archived_for(id).unwrap().unwrap();
+        assert_eq!((got.archive.clone(), got.member.as_str(), got.size), (f.archive.clone(), "a_b.png", 10));
+        // `_` is literal in the search, not a wildcard.
+        assert_eq!(h.archived_files(Some("a_b")).unwrap().len(), 1);
+        assert_eq!(h.archived_files(Some("x_y")).unwrap().len(), 0);
+        h.delete(id).unwrap();
+        assert_eq!(h.archived_files(None).unwrap()[0].history_id, None);
+        h.forget_archive(&f.archive).unwrap();
+        assert!(h.archived_files(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn uploaded_names_and_remote_archives() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "local.png");
+        e.url = Some("https://bucket.example/shots/a%20b_1.png?x=1".into());
+        let id = h.add(&e).unwrap();
+        let names = h.uploaded_names().unwrap();
+        assert_eq!(names.get("a b_1.png"), Some(&vec![id]));
+        assert!(!names.contains_key("b_1.png"));
+        let f = ArchivedFile {
+            id: 0,
+            archive: PathBuf::from("Amazon S3/shots/2026-01.7z"),
+            member: "a b_1.png".into(),
+            kind: EntryKind::Image,
+            size: 1,
+            modified: Local::now(),
+            history_id: Some(id),
+            remote: Some(RemoteArchive { dest: "s3".into(), path: "shots/2026-01.7z".into() }),
+        };
+        h.add_archived(std::slice::from_ref(&f)).unwrap();
+        assert_eq!(h.archived_for(id).unwrap().unwrap().remote, f.remote);
+    }
+
+    #[test]
+    fn unlinked_uploads_are_found_by_name_on_their_host() {
+        let h = History::open_in_memory().unwrap();
+        let mut a = HistoryEntry::new(EntryKind::File, "a.txt");
+        a.host = Some("FTP (Work)".into());
+        a.remote_name = Some("a.txt".into());
+        let a = h.add(&a).unwrap();
+        // Another destination, and an upload with a link: neither counts.
+        let mut b = HistoryEntry::new(EntryKind::File, "b.txt");
+        b.host = Some("FTP".into());
+        b.remote_name = Some("b.txt".into());
+        h.add(&b).unwrap();
+        let mut c = HistoryEntry::new(EntryKind::File, "c.txt");
+        c.host = Some("FTP (Work)".into());
+        c.remote_name = Some("c.txt".into());
+        c.url = Some("https://x.example/c.txt".into());
+        h.add(&c).unwrap();
+        let names = h.unlinked_names("FTP (Work)").unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names.get("a.txt"), Some(&vec![a]));
+        assert_eq!(h.get(a).unwrap().unwrap().remote_name.as_deref(), Some("a.txt"));
+    }
 
     #[test]
     fn add_query_trim() {

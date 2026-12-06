@@ -51,7 +51,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             })
             .expect("in-memory sqlite");
         std::thread::spawn(crate::import::cleanup_old);
-        let registry = Arc::new(captare_upload::Registry::load_default());
+        let registry = Arc::new(captare_upload::Registry::load(&config));
 
         let accent_default = captare_core::config::General::default().accent;
         let accent = (config.general.accent != accent_default).then(|| crate::theme::from_core(config.general.accent));
@@ -92,6 +92,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             }
         })
         .detach();
+        crate::shell_integration::repair(cx);
 
         if let Err(e) = crate::ipc::serve(commands.clone(), replace) {
             log::error!("IPC unavailable, `captare <action>` will start new instances: {e:#}");
@@ -121,6 +122,19 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         // "Start Minimized to Tray" says, so a new install doesn't seem to do nothing.
         let first_run = crate::updater::first_run_of_this_version();
         crate::updater::start(cx);
+        ui::recording::warm_up(cx);
+        crate::archiving::start(cx);
+    #[cfg(debug_assertions)]
+    if let Some((x, y)) = crate::debug_hooks::value(crate::debug_hooks::TRAY_MENU).and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?))
+    }) {
+        #[cfg(windows)]
+        let (x, y) = crate::tray::to_logical(x, y);
+        #[cfg(not(windows))]
+        let (x, y) = (x as i32, y as i32);
+        AppState::get(cx).commands.send(Command::TrayMenu { x, y });
+    }
         match initial {
             Some(c) => commands.send(c),
             None if first_run => {
@@ -554,6 +568,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::Run { action, workflow } => run_action(action, workflow, cx),
         Command::UploadPaths { paths } => pipeline::upload_files(paths, None, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
+        Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         Command::PinImage { path } => match captare_image::encode::open(&path) {
             Ok(img) => ui::pin::open(img, Some(path), cx),
             Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
@@ -572,6 +587,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         }
         Command::ShowMain { page } => ui::main_window::show(page, cx),
         Command::ShowStats => ui::history_window::open_stats(cx),
+        Command::ShowArchive => ui::archive_window::open(cx),
         Command::ReloadConfig => {
             AppState::get_mut(cx).config = Config::load();
             apply_config(cx);
@@ -586,6 +602,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         }
         Command::TrayMenu { x, y } => ui::tray_menu::open(x, y, cx),
         Command::ShowMessage { heading, message } => ui::dialogs::show_message(&heading, &message, cx),
+        Command::Toast { spec } => ui::toast::show(*spec, cx),
         Command::SetTrayStyle { style } => {
             AppState::update_config(cx, |c| c.general.tray_icon_style = style);
             if let Some(t) = &cx.global::<TrayGlobal>().0 {
@@ -639,6 +656,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             ui::recording::start_with(gif, t, workflow, reply, false, cx);
         }
         Command::RecordStop { abort } => ui::recording::stop_with(abort, reply, cx),
+        Command::RecordPause { pause } => ui::recording::pause_with(pause, reply, cx),
         Command::PickColor => ui::tools::pick_color_reply(reply, cx),
         Command::WaitForOverlay => pipeline::reply_when_overlay_gone(reply, cx),
     }
@@ -728,6 +746,8 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::StartScreenRecordLastRegion => ui::recording::start(false, ui::recording::Target::LastRegion, workflow, cx),
         A::StopRecording => ui::recording::stop(false, cx),
         A::AbortRecording => ui::recording::stop(true, cx),
+        A::PauseRecording => ui::recording::pause_with(None, None, cx),
+        A::ScreenRecordGifLastRegion => ui::recording::start(true, ui::recording::Target::LastRegion, workflow, cx),
         A::UploadFile | A::UploadFolder => {
             let folder = action == A::UploadFolder;
             cx.spawn(async move |cx| {

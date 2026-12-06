@@ -334,6 +334,8 @@ pub fn before_upload_window(image: Option<&RgbaImage>, name: String, kind: DataK
 pub struct AfterUploadView {
     result: UploadResult,
     image: Option<Arc<RenderImage>>,
+    /// The uploaded image file, when it was one.
+    file: Option<PathBuf>,
     copied: Option<&'static str>,
 }
 
@@ -385,6 +387,38 @@ impl AfterUploadView {
                 }));
             }
         }
+        // Copy the link in another format: the ready-made ones that apply, then the user's.
+        let vars = captare_core::result_format::ResultVars {
+            url: r.url.clone(),
+            short_url: r.short_url.clone(),
+            thumbnail_url: r.thumbnail_url.clone(),
+            deletion_url: r.deletion_url.clone(),
+            file: self.file.clone(),
+            file_name: None,
+            upload_time: None,
+        };
+        let is_image = self.file.is_some();
+        let mut formats: Vec<(String, String)> = {
+            use captare_core::result_format::LinkFormat as L;
+            [L::MarkdownLink, L::MarkdownImage, L::MarkdownLinkedThumbnail, L::HtmlLink, L::HtmlImage, L::HtmlLinkedThumbnail, L::ForumLink, L::ForumImage, L::ForumLinkedThumbnail, L::WikiImage, L::WikiLinkedThumbnail, L::LocalPath]
+                .into_iter()
+                .filter_map(|f| f.render(&vars, is_image).map(|s| (tr(f.label()).to_string(), s)))
+                .collect()
+        };
+        for f in AppState::config(cx).upload.copy_formats.iter().take(32) {
+            let s = captare_core::result_format::expand(&f.format, &vars);
+            if !s.is_empty() {
+                formats.push((if f.name.trim().is_empty() { f.format.clone() } else { f.name.clone() }, s));
+            }
+        }
+        let mut copy_as = div().flex().flex_wrap().gap_1();
+        for (i, (label, text)) in formats.into_iter().enumerate() {
+            copy_as = copy_as.child(button(ElementId::Name(format!("au-fmt-{i}").into()), label, ButtonKind::Normal, &t).on_click(cx.listener(move |view, _, _, cx| {
+                AppState::get(cx).commands.send(Command::CopyText { text: text.clone() });
+                view.copied = Some("format");
+                cx.notify();
+            })));
+        }
         let qr_url = best.clone();
         div()
             .size_full()
@@ -411,6 +445,7 @@ impl AfterUploadView {
                         .children(self.copied.map(|_| badge(tr("Copied to clipboard"), t.success))),
                 ),
             )
+            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("COPY AS"))).child(copy_as))
             .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("SHARE"))).child(share))
             .child(div().flex_1())
             .child(
@@ -427,8 +462,9 @@ impl AfterUploadView {
 }
 
 pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mut App) {
-    let opts = options(tr("Upload finished"), 680.0, 420.0, cx);
-    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, copied: None })) {
+    let opts = options(tr("Upload finished"), 680.0, 500.0, cx);
+    let file = image.clone();
+    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, copied: None })) {
         // The preview is decoded in the background and appears when ready.
         Ok(h) => {
             if let Some(p) = image {

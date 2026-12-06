@@ -1,6 +1,12 @@
 # Captare user-interface translation: tr
 # Translated from template.toml; see its header for the rules.
 
+# crates/captare/src/app.rs
+"Captare was updated to {version}" = "Captare {version} sürümüne güncellendi"
+
+# crates/captare/src/app.rs
+"Its window is open behind your work." = "Penceresi, çalıştığınız pencerelerin arkasında açık."
+
 "Cannot open image" = "Görüntü açılamıyor"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -38,6 +44,42 @@
 
 # crates/captare/src/app.rs
 "Check the name in Workflows." = "İş akışları bölümünde adı kontrol edin."
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a password; set one in Settings → Archive" = "Arşiv şifrelemesi için parola gerekiyor; Ayarlar → Arşiv bölümünden bir parola belirleyin"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a public key; add or create one in Settings → Archive" = "Arşiv şifrelemesi için ortak anahtar gerekiyor; Ayarlar → Arşiv bölümünden bir anahtar ekleyin veya oluşturun"
+
+# crates/captare/src/archiving.rs
+"Archiving is already running" = "Arşivleme zaten çalışıyor"
+
+# crates/captare/src/archiving.rs
+"Archiving is running in another Captare" = "Arşivleme başka bir Captare örneğinde çalışıyor"
+
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+"Cancelled" = "İptal edildi"
+
+# crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive" = "Arşiv"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "{files} dosya, {archives} arşive: {before} → {after}"
+
+# crates/captare/src/archiving.rs
+"{count} files changed since they were packed and were kept" = "Paketlendikten sonra değişen {count} dosya korundu"
+
+# crates/captare/src/archiving.rs
+"Locked with classic keys: no post-quantum key is set" = "Klasik anahtarlarla kilitlendi: kuantum sonrası anahtar ayarlanmamış"
+
+# crates/captare/src/archiving.rs
+"Old captures archived" = "Eski yakalamalar arşivlendi"
+
+# crates/captare/src/archiving.rs
+"Nothing is old enough to archive" = "Arşivlenecek kadar eski bir şey yok"
+
+# crates/captare/src/headless.rs
+"{error} (the fallback destinations failed too: {names})" = "{error} (yedek hedefler de başarısız oldu: {names})"
 
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "Bu görüntüden meta veriler kaldırılsın mı?"
@@ -191,6 +233,12 @@
 "Cannot open the file manager" = "Dosya yöneticisi açılamıyor"
 
 # crates/captare/src/pipeline.rs
+"failed {n} times" = "{n} kez başarısız oldu"
+
+# crates/captare/src/pipeline.rs
+"The link rewrite rule is not a valid regular expression" = "Bağlantı yeniden yazma kuralı geçerli bir düzenli ifade değil"
+
+# crates/captare/src/pipeline.rs
 "URL shortening failed" = "URL kısaltma başarısız oldu"
 
 # crates/captare/src/pipeline.rs
@@ -207,6 +255,33 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "Şuraya yüklendi: {host}"
+
+# crates/captare/src/pipeline.rs
+"Shared with {service}" = "{service} ile paylaşıldı"
+
+# crates/captare/src/pipeline.rs
+"Nothing to upload" = "Yüklenecek bir şey yok"
+
+# crates/captare/src/pipeline.rs
+"The folder has no files." = "Klasörde dosya yok."
+
+# crates/captare/src/pipeline.rs
+"Uploading the first {count} files" = "İlk {count} dosya yükleniyor"
+
+# crates/captare/src/pipeline.rs
+"{total} files were found; the rest were left out." = "{total} dosya bulundu; geri kalanlar dahil edilmedi."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} file?" = { other = "{n} dosya yüklensin mi?" }
+
+# crates/captare/src/pipeline.rs
+"That is more than {limit} files at once. The limit can be changed in Settings." = "Bu, aynı anda {limit} dosyadan fazla. Sınır Ayarlar'dan değiştirilebilir."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} large file?" = { other = "{n} büyük dosya yüklensin mi?" }
+
+# crates/captare/src/pipeline.rs
+"Larger than {limit} MB. The limit can be changed in Settings." = "{limit} MB'tan büyük. Sınır Ayarlar'dan değiştirilebilir."
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Upload finished" = "Yükleme tamamlandı"
@@ -228,6 +303,12 @@
 
 # crates/captare/src/pipeline.rs
 "Recording saved" = "Kayıt kaydedildi"
+
+# crates/captare/src/shell_integration.rs
+"Upload with Captare" = "Captare ile yükle"
+
+# crates/captare/src/shell_integration.rs
+"Edit with Captare" = "Captare ile düzenle"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "Yakala"
@@ -264,6 +345,15 @@
 
 # crates/captare/src/tray.rs
 "Click to capture a region" = "Bir bölge yakalamak için tıklayın"
+
+# crates/captare/src/tray.rs
+"Captare: recording" = "Captare: kaydediliyor"
+
+# crates/captare/src/ui/archive_window.rs
+"Taking {name} out of the archive…" = "{name} arşivden çıkarılıyor…"
+
+# crates/captare/src/ui/archive_window.rs
+"Extracting {name}…" = "{name} ayıklanıyor…"
 
 # crates/captare/src/ui/csd.rs
 "Minimize" = "Küçült"
@@ -361,6 +451,15 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
 "Cannot insert image" = "Görüntü eklenemiyor"
 
+# crates/captare/src/ui/editor/edit.rs
+"Image operation not applied" = "Görüntü işlemi uygulanmadı"
+
+# crates/captare/src/ui/editor/edit.rs
+"The image was edited while it ran. Run it again." = "Görüntü, işlem çalışırken düzenlendi. İşlemi yeniden çalıştırın."
+
+# crates/captare/src/ui/editor/edit.rs
+"image in the editor" = "düzenleyicideki görüntü"
+
 # crates/captare/src/ui/editor/menus.rs
 "Undo" = "Geri al"
 
@@ -427,6 +526,21 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
 "Size" = "Boyut"
 
+# crates/captare/src/ui/archive_window.rs
+"Show More" = "Daha fazla göster"
+
+# crates/captare/src/ui/archive_window.rs
+"Opening…" = "Açılıyor…"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: enter its password above" = "Kilitli: parolasını yukarıya girin"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: choose your private key file above" = "Kilitli: özel anahtar dosyanızı yukarıda seçin"
+
+# crates/captare/src/ui/archive_window.rs
+"No preview for this kind of file" = "Bu tür dosya için önizleme yok"
+
 # crates/captare/src/ui/editor/menus.rs
 "Image Size…" = "Görüntü boyutu…"
 
@@ -474,6 +588,15 @@
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gradient Background" = "Degrade arka plan"
+
+# crates/captare/src/ui/editor/menus.rs
+"macOS Window Frame" = "macOS pencere çerçevesi"
+
+# crates/captare/src/ui/editor/menus.rs
+"Windows 11 Window Frame" = "Windows 11 pencere çerçevesi"
+
+# crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
+"Inner Shadow" = "İç gölge"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Grayscale" = "Gri tonlama"
@@ -525,6 +648,12 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Izgara"
+
+# crates/captare/src/ui/archive_window.rs
+"{count} files" = "{count} dosya"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a password" = "{name} parolayla kilitli"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
 "Show Grid" = "Izgarayı göster"
@@ -657,6 +786,12 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "Kesip çıkar (X)"
+
+# crates/captare/src/ui/editor/mod.rs
+"Discard your changes?" = "Değişiklikleriniz atılsın mı?"
+
+# crates/captare/src/ui/editor/mod.rs
+"The edits to this image have not been saved, copied or uploaded." = "Bu görüntüdeki düzenlemeler kaydedilmedi, kopyalanmadı veya yüklenmedi."
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "Ok"
@@ -1064,6 +1199,9 @@
 "Flags" = "Bayraklar"
 
 # crates/captare/src/ui/emoji.rs
+"Most Used" = "En çok kullanılanlar"
+
+# crates/captare/src/ui/emoji.rs
 "Recently Used" = "Son kullanılanlar"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -1090,8 +1228,29 @@
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "Dosya silinemiyor: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file" = "Dosya yeniden adlandırılamıyor"
+
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file: {error}" = "Dosya yeniden adlandırılamıyor: {error}"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Kapat"
+
+# crates/captare/src/ui/archive_window.rs
+"Nothing has been archived yet" = "Henüz hiçbir şey arşivlenmedi"
+
+# crates/captare/src/ui/archive_window.rs
+"Files older than {days} days (as set in Settings → Archive) are packed here" = "{days} günden eski dosyalar (Ayarlar → Arşiv'de belirlendiği gibi) burada paketlenir"
+
+# crates/captare/src/ui/archive_window.rs
+"All Archives" = "Tüm arşivler"
+
+# crates/captare/src/ui/archive_window.rs
+"Missing: moved or deleted" = "Eksik: taşınmış veya silinmiş"
+
+# crates/captare/src/ui/archive_window.rs
+"Right-click to forget this archive" = "Bu arşivi unutmak için sağ tıklayın"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
@@ -1111,6 +1270,9 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "Yeniden yükle"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Open from Archive" = "Arşivden aç"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "URL'yi aç"
 
@@ -1124,6 +1286,9 @@
 "Edit Tags" = "Etiketleri düzenle"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Rename File" = "Dosyayı yeniden adlandır"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Remove from History (Delete)" = "Geçmişten kaldır (Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -1134,6 +1299,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Dosyayı sil"
+
+# crates/captare/src/ui/history_window/preview.rs
+"File name" = "Dosya adı"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "Virgülle ayrılmış etiketler"
@@ -1199,13 +1367,28 @@
 "Copy BBCode Link" = "BBCode bağlantısı kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Copy Markdown Linked Thumbnail" = "Bağlantılı Markdown küçük resmi kopyala"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy HTML Linked Thumbnail" = "Bağlantılı HTML küçük resmi kopyala"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy BBCode Linked Thumbnail" = "Bağlantılı BBCode küçük resmi kopyala"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Copy File Path" = "Dosya yolunu kopyala"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy File URI" = "Dosya URI'sini kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Copy File Name" = "Dosya adını kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Etiketleri düzenle…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Rename File…" = "Dosyayı yeniden adlandır…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open Deletion URL" = "Silme URL'sini aç"
@@ -1215,6 +1398,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Dosyayı diskten sil…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy {name}" = "{name} kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Tüm sunucular"
@@ -1227,6 +1413,15 @@
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Files" = "Dosyalar"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving…" = "Arşivleniyor…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Now" = "Şimdi arşivle"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving files older than the set age…" = "Ayarlanan yaştan eski dosyalar arşivleniyor…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "URLs" = "URL'ler"
@@ -1245,6 +1440,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "This Year" = "Bu yıl"
+
+# crates/captare/src/ui/history_window/views.rs
+"Dates…" = "Tarihler…"
 
 # crates/captare/src/ui/history_window/views.rs
 "List" = "Liste"
@@ -1311,6 +1509,12 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "No uploads yet." = "Henüz yükleme yok."
+
+# crates/captare/src/ui/history_window/views.rs
+"By File Type" = "Dosya türüne göre"
+
+# crates/captare/src/ui/history_window/views.rs
+"No files yet." = "Henüz dosya yok."
 
 # crates/captare/src/ui/history_window/views.rs
 "Entries" = "Kayıtlar"
@@ -1703,6 +1907,9 @@
 "Stats…" = "İstatistikler…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Archive…" = "Arşiv…"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "Hakkında…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -1882,6 +2089,27 @@
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Ekran"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Old Captures" = "Eski yakalamaları arşivle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer" = "Günde bir kez, aşağıdaki yaştan eski ekran görüntülerini ve kayıtları klasör düzeninize uyan arşivlere paketler (ay, hafta veya yıl klasörü başına bir tane). Orijinaller ancak her dosya arşivden geri okunup eşleştikten sonra kaldırılır. Ayrıca Arşiv görüntüleyicisini ekler"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Older Than" = "Şundan eski"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"60 Days" = "60 gün"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"90 Days" = "90 gün"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"180 Days" = "180 gün"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"1 Year" = "1 yıl"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Response" = "Yanıt"
 
@@ -1920,6 +2148,9 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX custom uploader" = "ShareX özel yükleyicisi"
+
+# crates/captare/src/shell_integration.rs
+"Cannot change the Explorer integration" = "Dosya Gezgini tümleştirmesi değiştirilemiyor"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { other = "{n} özel yükleyici içe aktarıldı" }
@@ -1975,6 +2206,24 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Invalid" = "Geçersiz"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"not used with this choice" = "bu seçimle kullanılmaz"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"No key yet: create a key pair or paste a public key" = "Henüz anahtar yok: bir anahtar çifti oluşturun veya bir ortak anahtar yapıştırın"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Public Keys" = "Ortak anahtarlar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archives are locked to these keys. Captare keeps only public keys" = "Arşivler bu anahtarlarla kilitlenir. Captare yalnızca ortak anahtarları saklar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Add a Public Key" = "Ortak anahtar ekle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "Bir age ortak anahtarı yapıştırın (age1pq1… kuantum sonrası veya age1… klasik)"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Özel yükleyiciyi düzenle"
 
@@ -2015,10 +2264,28 @@
 "Where to Get Credentials" = "Kimlik bilgileri nereden alınır"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"Add Account" = "Hesap ekle"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Cannot add the account" = "Hesap eklenemiyor"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Accounts" = "Hesaplar"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Add another account of this service: it gets its own settings and is listed as a destination of its own." = "Bu hizmetin başka bir hesabını ekleyin: kendi ayarları olur ve ayrı bir hedef olarak listelenir."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Remove Account “{name}”" = "“{name}” hesabını kaldır"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Secrets are stored separately in secrets.toml (mode 0600), never in config.toml." = "Gizli bilgiler ayrı olarak secrets.toml dosyasında (mod 0600) saklanır, asla config.toml dosyasında saklanmaz."
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged." = "Yüklemelerin gideceği yer. ShareX özel yükleyicileri (.sxcu) değişiklik yapmadan çalışır."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"When an upload fails, Captare tries these in order: {names}" = "Bir yükleme başarısız olduğunda Captare bunları sırayla dener: {names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Import Custom Uploader" = "Özel yükleyici içe aktar"
@@ -2028,6 +2295,15 @@
 
 # crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import failed" = "İçe aktarma başarısız oldu"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Fallback {n}" = "Yedek {n}"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Stop Using as Fallback" = "Yedek olarak kullanmayı bırak"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Use as Fallback When an Upload Fails" = "Yükleme başarısız olursa yedek olarak kullan"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "Oturum açılıyor…"
@@ -2212,6 +2488,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Play a camera sound after each capture (when Sounds is on)" = "Her yakalamadan sonra kamera sesi çal (Sesler açıkken)"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Capture Animation" = "Yakalama animasyonu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "Yakalananı kısa süreliğine göster (tam ekran, monitör ve pencere yakalamaları)"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Artı imleci"
 
@@ -2264,10 +2546,31 @@
 "Encoder" = "Kodlayıcı"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Video Codec" = "Video kodeği"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265 daha küçük dosyalar oluşturur; bazı oynatıcılar ve siteler bunu oynatamaz"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quality" = "Kalite"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "Düşük değer daha iyidir ve daha büyük dosyalar oluşturur (0-51, varsayılan 23)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "Yazılım"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Frame Rate" = "Kare hızı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Animated Frame Rate" = "Animasyon kare hızı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Countdown" = "Geri sayım"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before recording starts; the bar can cancel it" = "Kayıt başlamadan önceki saniye; çubuktan iptal edilebilir"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Audio" = "Sistem sesi"
@@ -2331,6 +2634,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "15 min" = "15 dk"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Retry Failed Uploads" = "Başarısız yüklemeleri yeniden dene"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Try again after a short pause before reporting a failure" = "Bir hatayı bildirmeden önce kısa bir aradan sonra yeniden dene"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Many Files" = "Çok sayıda dosya yüklemeden önce sor"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When more files than this are uploaded at once" = "Aynı anda bundan fazla dosya yüklendiğinde"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Never" = "Asla"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Large Files" = "Büyük dosyaları yüklemeden önce sor"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When a file is larger than this" = "Bir dosya bundan büyük olduğunda"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Allow Insecure HTTP" = "Güvensiz HTTP'ye izin ver"
@@ -2441,6 +2765,9 @@
 "Left Click" = "Sol tıklama"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Right Click" = "Sağ tık"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "Çift tıklama"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2448,6 +2775,21 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "Orta tıklama"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quiet During Full Screen" = "Tam ekranda sessiz"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "Bir oyun, video veya sunum ekranı kaplarken bildirim gösterilmez (hatalar yine görünür)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a Test Notification" = "Test bildirimi göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Test notification" = "Test bildirimi"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This is how Captare's notifications look." = "Captare'ın bildirimleri böyle görünür."
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Color Picker" = "Ekran renk seçici"
@@ -2498,6 +2840,24 @@
 "Secrets (API keys, tokens) are never exported." = "Gizli bilgiler (API anahtarları, belirteçler) asla dışa aktarılmaz."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Recognizer" = "Tanıyıcı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR yerleşiktir; Tesseract'ın yüklenmesi gerekir ve daha fazla dil bilir"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages" = "Dillerim"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Dillerim: Windows profilinizdeki diller. Daha fazlası: Ayarlar > Saat ve dil > Dil ve bölge"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows Integration" = "Windows tümleştirmesi"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({language})" = "Sistem ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -2517,6 +2877,75 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "Biçim"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "Tüm biçimler kayıpsızdır. 7z (Windows'ta varsayılan) küçüktür ve 7-Zip ile Windows 11'de açılır; tar.zst (diğer sistemlerde varsayılan) hızlıdır; Zip her yerde açılır; tar.xz en küçük ve en yavaş olandır"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Compression" = "Sıkıştırma"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Higher is smaller and slower; nothing is lost at any level" = "Yüksek seviye daha küçük ve daha yavaştır; hiçbir seviyede veri kaybolmaz"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Fast" = "Hızlı"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Normal" = "Normal"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Best" = "En iyi"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Screenshots" = "Ekran görüntüleri"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the screenshots folder" = "Ekran görüntüleri klasörünü arşivle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Recordings" = "Kayıtlar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the recordings folder" = "Kayıtlar klasörünü arşivle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the old files Captare uploaded there, in place. Their links stop working; the files stay in the Archive viewer" = "Captare'nin oraya yüklediği eski dosyaları yerinde arşivle. Bağlantıları çalışmayı durdurur; dosyalar Arşiv görüntüleyicisinde kalır"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Encrypt Archives" = "Arşivleri şifrele"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock new archives so only you can open them" = "Yeni arşivleri yalnızca sizin açabileceğiniz şekilde kilitle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock With" = "Kilitleme yöntemi"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Hibrit kuantum sonrası anahtar (ML-KEM-768 + X25519). Arşivler age dosyalarıdır: Captare, age 1.3+ ve rage bunları özel anahtarla açar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "Kuantum sonrası desteği olmayan age araçları için klasik X25519 anahtarı. Gelecekteki kuantum bilgisayarlara karşı güvenli değildir"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"AES-256 inside 7z and Zip; tar archives are wrapped in age with the password" = "7z ve Zip içinde AES-256; tar arşivleri parolayla age içine sarılır"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum Key" = "Kuantum sonrası anahtar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic Key" = "Klasik anahtar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Kept encrypted with your other secrets; needed to open the archives" = "Diğer gizli bilgilerinizle birlikte şifreli saklanır; arşivleri açmak için gereklidir"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Open Archive Viewer" = "Arşiv görüntüleyicisini aç"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum" = "Kuantum sonrası"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic" = "Klasik"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "Görüntü efektleri ekle"
@@ -2548,6 +2977,72 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "\"URL'yi paylaş\" görevinin açtığı hizmet"
 
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Over {n} characters" = "{n} karakterden uzun"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "Bağlantı biçimi"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result kısa bağlantıdır; yoksa bağlantı, o da yoksa dosya. Ayrıca: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, dosya adlarının tarih kodları ve yeni satır için %n."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Copied to the Clipboard" = "Panoya kopyalanan"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Copy URL to clipboard\" task" = "\"URL'yi panoya kopyala\" görevi tarafından"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Opened" = "Açılan"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Open URL\" task" = "\"URL'yi aç\" görevi tarafından"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "Bildirim metni"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "Eşleşen bağlantıları yeniden yaz"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"A regular expression; leave empty to keep links as they are" = "Bir düzenli ifade; bağlantıları olduğu gibi bırakmak için boş bırakın"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Not a valid regular expression: {e}" = "Geçerli bir düzenli ifade değil: {e}"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Replace With" = "Şununla değiştir"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$1, $2… put back what the groups matched" = "$1, $2… grupların eşleştirdiğini geri koyar"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "HTTPS'yi zorla"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Turn http:// links into https://" = "http:// bağlantılarını https:// yap"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "Uzun bağlantıları kısalt"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "\"URL'yi kısalt\" görevi olmasa bile bundan uzun bağlantıları kısalt"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "Kopyalama biçimleriniz"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Geçmiş ve Yüklemeden sonra penceresinde aynı değişkenlerle ek \"Kopyala\" seçenekleri."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Add Format" = "Biçim ekle"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "Ekran yakalama"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "Ekran kaydı"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "Kapalı (Ayarlar → Genel'den açın)"
 
@@ -2555,9 +3050,10 @@
 "Paused" = "Duraklatıldı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Başka bir iş akışı bu ada sahip: kısayollar ve `workflow:<name>` ilkini çalıştırır."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Başka bir iş akışı bu ada sahip: kısayollar ve `workflow:<name>` ilkini çalıştırır."
+"Another program (ShareX, for example) already uses this hotkey." = "Başka bir program (örneğin ShareX) bu kısayol tuşunu zaten kullanıyor."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Hotkeys & Workflows" = "Kısayol tuşları ve iş akışları"
@@ -2566,12 +3062,13 @@
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "Genel kısayollar: {backend}. Wayland'de kısayollar masaüstüne aittir: Captare bunları GlobalShortcuts portalı üzerinden kaydeder ve bunları masaüstünüzün kısayol ayarlarından değiştirebilirsiniz. Her iş akışı `captare workflow:<name>` olarak da çalıştırılabilir."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "Genel kısayollar: {backend}. Bir kısayol tuşuna tıklayın, ardından tuşlara basın; Esc iptal eder, Backspace kaldırır. Her iş akışı `captare workflow:<name>` olarak da çalıştırılabilir."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "Kısayol tuşlarını etkinleştir"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Pause all shortcuts without removing them (also in the tray menu)" = "Tüm kısayolları kaldırmadan duraklat (tepsi menüsünde de)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Kısayolları uygula"
@@ -2580,6 +3077,22 @@
 "Global shortcuts are off" = "Genel kısayollar kapalı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "Kısayol tuşları duraklatıldı"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "Henüz uygulanmadı"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "Görevi düzenle…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "Henüz kısayol tuşu yok. Bir tane ekleyin veya varsayılanları geri getirmek için Sıfırla'yı kullanın."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "GÖREV"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "KISAYOL TUŞU"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Kısayollar güncellendi"
@@ -2594,6 +3107,12 @@
 "Shortcut changes are not applied yet" = "Kısayol değişiklikleri henüz uygulanmadı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "Sıfırlamak için yeniden tıklayın"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "Sıfırla…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Custom Task Settings" = "Özel görev ayarları"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2606,13 +3125,22 @@
 "No delay" = "Gecikme yok"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Destinations: image {image} · text {text} · file {file} (copied from the global settings when enabled)" = "Hedefler: görüntü {image} · metin {text} · dosya {file} (etkinleştirildiğinde genel ayarlardan kopyalanır)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "After capture" = "Yakalamadan sonra"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "Yüklemeden sonra"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Fallbacks When an Upload Fails" = "Yükleme başarısız olursa yedekler"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own Screenshots Folder" = "Kendi ekran görüntüleri klasörü"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own settings" = "Kendi ayarları"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Same as the global settings" = "Genel ayarlarla aynı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Geçerli bir kısayol değil: {error}. Ctrl+Shift+4, Alt+Print veya Meta+F12 gibi yazın."
@@ -2756,9 +3284,6 @@
 "Cannot start recording" = "Kayıt başlatılamıyor"
 
 # crates/captare/src/ui/recording.rs
-"Recording starts in {n} s" = "Kayıt {n} sn içinde başlıyor"
-
-# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Kayıt atıldı"
 
 # crates/captare/src/ui/recording.rs
@@ -2766,6 +3291,18 @@
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Kayıt başarısız oldu"
+
+# crates/captare/src/ui/recording.rs
+"Cannot pause the recording" = "Kayıt duraklatılamıyor"
+
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "Başlıyor: {n}"
+
+# crates/captare/src/ui/recording.rs
+"Resume" = "Devam et"
+
+# crates/captare/src/ui/recording.rs
+"Pause" = "Duraklat"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Durdur ve kaydet"
@@ -2784,6 +3321,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Cannot open the Scrolling Capture window" = "Kaydırmalı yakalama penceresi açılamıyor"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "Hızlı görevler"
@@ -2816,10 +3356,19 @@
 "Copied to clipboard" = "Panoya kopyalandı"
 
 # crates/captare/src/ui/task_windows.rs
+"COPY AS" = "KOPYALAMA BİÇİMİ"
+
+# crates/captare/src/ui/task_windows.rs
 "SHARE" = "PAYLAŞ"
 
 # crates/captare/src/ui/task_windows.rs
 "Cannot open the After Upload window" = "Yüklemeden sonra penceresi açılamıyor"
+
+# crates/captare/src/ui/toast.rs
+"Top Center" = "Üst orta"
+
+# crates/captare/src/ui/toast.rs
+"Bottom Center" = "Alt orta"
 
 # crates/captare/src/ui/tools/actions.rs
 "Copied {color}" = "Kopyalandı: {color}"
@@ -2847,6 +3396,18 @@
 
 # crates/captare/src/ui/tools/actions.rs
 "Scroll the content slowly. Capture finishes when it stops moving." = "İçeriği yavaşça kaydırın. Hareket durduğunda yakalama tamamlanır."
+
+# crates/captare/src/ui/scroll_capture.rs
+"This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Bu pencere kendi kendine kaymıyor. Yavaşça kaydırın; hareket durduğunda yakalama tamamlanır."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Finishing…" = "Tamamlanıyor…"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture: {n} frames" = "Kaydırmalı yakalama: {n} kare"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Stop and Keep" = "Durdur ve sakla"
 
 # crates/captare/src/ui/tools/body.rs
 "Paste or Type Text to Upload" = "Yüklenecek metni yapıştırın veya yazın"
@@ -2980,6 +3541,42 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "Kaydedildi: {path}"
 
+# crates/captare/src/ui/archive_window.rs
+"Extracted {count} files to {path}" = "{count} dosya şuraya ayıklandı: {path}"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract To" = "Şuraya ayıkla"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To" = "Şuraya kaydet"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Choose Your Private Key File" = "Özel anahtar dosyanızı seçin"
+
+# crates/captare/src/ui/archive_window.rs
+"View" = "Görüntüle"
+
+# crates/captare/src/ui/archive_window.rs
+"Open With Default App" = "Varsayılan uygulamayla aç"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To…" = "Şuraya kaydet…"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive in Folder" = "Arşivi klasörde göster"
+
+# crates/captare/src/ui/archive_window.rs
+"Copy Name" = "Adı kopyala"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract All To…" = "Tümünü şuraya ayıkla…"
+
+# crates/captare/src/ui/archive_window.rs
+"Forget This Archive" = "Bu arşivi unut"
+
+# crates/captare/src/ui/archive_window.rs
+"Search file and archive names" = "Dosya ve arşiv adlarında ara"
+
 # crates/captare/src/ui/tools/body.rs
 "Contact sheet {width} × {height}" = "Kontak tabaka {width} × {height}"
 
@@ -2994,6 +3591,15 @@
 
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "Temizle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save Your Private Key" = "Özel anahtarınızı kaydedin"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Key File" = "Anahtar dosyası"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private key saved to {path}. Keep a copy somewhere safe" = "Özel anahtar şuraya kaydedildi: {path}. Bir kopyasını güvenli bir yerde saklayın"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Kısaltılıyor…"
@@ -3096,6 +3702,9 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Sonraki"
+
+# crates/captare/src/ui/archive_window.rs
+"Play" = "Oynat"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "Denetimleri gizle (H)"
@@ -3211,6 +3820,12 @@
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "Değiştirilme"
 
+# crates/captare/src/ui/archive_window.rs
+"The archive was moved or deleted" = "Arşiv taşınmış veya silinmiş"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive" = "Arşivi göster"
+
 # crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "Boyutlar"
 
@@ -3243,6 +3858,27 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Position" = "Konum"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Main Screen" = "Ana ekran"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Screen with the Pointer" = "İşaretçinin bulunduğu ekran"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Close by Itself" = "Kendiliğinden kapan"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Off: it stays until clicked" = "Kapalı: tıklanana kadar kalır"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Shown For" = "Gösterim süresi"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before it fades; it stays while the pointer is over it" = "Solmadan önceki saniye; işaretçi üzerindeyken kalır"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Fade Out" = "Solarak kaybol"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Apply to All" = "Tümüne uygula"
@@ -3378,6 +4014,30 @@
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "JPEG Quality" = "JPEG kalitesi"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Remove Private Metadata" = "Özel meta verileri kaldır"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Window Borders" = "Pencere kenarlıkları"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Clipboard Text as a File" = "Dosya olarak pano metni"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Notifications and Sounds" = "Bildirimler ve sesler"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (not set up)" = "{name} (ayarlanmamış)"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (fallback {n})" = "{name} (yedek {n})"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No Fallbacks" = "Yedek yok"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "Kaydedildi"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "Dosyalar <name>_resized.<ext> olarak kaydedilir; orijinaller asla değiştirilmez."
@@ -3850,6 +4510,12 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Off" = "Kapalı"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Time Limit" = "Süre sınırı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Stop and save after this long; the bar counts down" = "Bu süreden sonra durdur ve kaydet; çubuk geri sayar"
+
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "×2 ölçekle (en yakın)"
 
@@ -3882,6 +4548,12 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Preview" = "Önizleme"
+
+# crates/captare/src/ui/archive_window.rs
+"Select a file to see it here; double-click to view it full size" = "Burada görmek için bir dosya seçin; tam boyutta görüntülemek için çift tıklayın"
+
+# crates/captare/src/ui/archive_window.rs
+"Inside the Archive" = "Arşivin içi"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Export Scale" = "Dışa aktarma ölçeği"
@@ -4153,6 +4825,57 @@
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Kaydırmalı yakalama"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Automatically" = "Otomatik kaydır"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare alanı kaydırır; kapalı: siz kaydırırsınız, yakalama takip eder"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not available on this system: you scroll the area and the capture follows" = "Bu sistemde kullanılamaz: alanı siz kaydırırsınız, yakalama takip eder"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Start at the Top" = "En üstten başla"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Amount" = "Kaydırma miktarı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mouse wheel steps between frames" = "Kareler arasındaki fare tekerleği adımları"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Wait Between Frames" = "Kareler arasında bekleme"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Give slow pages longer to settle" = "Yavaş sayfalara oturmaları için daha fazla zaman tanır"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Use the Real Mouse Wheel" = "Gerçek fare tekerleğini kullan"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "Dışarıdan kaydırmayı yok sayan programlar için; çalışırken işaretçi alanın üzerine gider"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Most Frames" = "En fazla kare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show the Result First" = "Önce sonucu göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check the stitched image before the after-capture tasks" = "Yakalamadan sonraki görevlerden önce birleştirilmiş görüntüyü kontrol et"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "Stil"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "Bu masaüstü Captare'ın açılır pencerelerini yerleştiremiyor, bu yüzden kendi bildirimleri kullanılıyor"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare'ın açılır penceresi önizleme gösterir ve tıklamalara yanıt verir; sistemin bildirimi masaüstünüze uyar"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare" = "Captare"
+
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "Metin yakalama (OCR)"
 
@@ -4173,6 +4896,12 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Abort Recording" = "Kaydı iptal et"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Pause or Resume Recording" = "Kaydı duraklat veya sürdür"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Record Last Region (GIF)" = "Son bölgeyi kaydet (GIF)"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Clipboard (Preview First)" = "Panoyu yükle (önce önizleme)"
@@ -4455,6 +5184,15 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Unsharp Mask" = "Keskinleştirme maskesi"
 
+# captare-core: ImageEffect::name (Image Effects)
+"Window Frame" = "Pencere çerçevesi"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Feather Edges" = "Kenarları yumuşat"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Overlay" = "Degrade kaplama"
+
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "Genişlik (0 = oranı koru)"
 
@@ -4619,6 +5357,45 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Add" = "Ekle"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Post-Quantum Key…" = "Kuantum sonrası anahtar oluştur…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Classic Key…" = "Klasik anahtar oluştur…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Key Pair" = "Anahtar çifti oluştur"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Makes a new key: the private key is saved only where you choose, the public key is added here. Keep the private key safe: without it, archives locked to this key can't be opened" = "Yeni bir anahtar oluşturur: özel anahtar yalnızca seçtiğiniz yere kaydedilir, ortak anahtar buraya eklenir. Özel anahtarı güvende tutun: o olmadan bu anahtarla kilitlenen arşivler açılamaz"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Asked for when needed" = "Gerektiğinde sorulur"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private Key for Opening" = "Açmak için özel anahtar"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Used by the Archive viewer to open locked archives (optional)" = "Arşiv görüntüleyicisi kilitli arşivleri açmak için kullanır (isteğe bağlı)"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Choose…" = "Seç…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "Görevi düzenle…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "Tüm kısayol tuşlarını varsayılanlarla değiştir"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "Bir tuşa basın…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "Tıklayın, ardından tuşlara basın. Esc iptal eder, Backspace kısayol tuşunu kaldırır."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "Etkin"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "Miktar"
@@ -4842,6 +5619,9 @@
 # captare-core: image effect option (Image Effects)
 "Alpha" = "Alfa"
 
+# captare-core: image effect option (Image Effects)
+"Mac" = "Mac"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "Düz renk"
 
@@ -4947,6 +5727,15 @@
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "Parola"
 
+# crates/captare/src/ui/archive_window.rs
+"Unlock" = "Kilidi aç"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a key: choose your private key file" = "{name} bir anahtarla kilitli: özel anahtar dosyanızı seçin"
+
+# crates/captare/src/ui/archive_window.rs
+"Choose Key File…" = "Anahtar dosyası seç…"
+
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "Herkese açık"
 
@@ -5045,6 +5834,9 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Region" = "Bölge"
+
+# crates/captare/src/ui/tray_menu.rs
+"Record" = "Kayıt"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "Kova"
@@ -5854,6 +6646,9 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Date, random and computer name tokens, filled in in parameters, headers, arguments and Data." = "Parametrelerde, başlıklarda, argümanlarda ve Data'da doldurulan tarih, rastgele değer ve bilgisayar adı kodları."
 
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+"Custom uploaders" = "Özel yükleyiciler"
+
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Organize Folders" = "Klasörleri düzenle"
 
@@ -5911,6 +6706,12 @@
 # Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} bu kısayola bir tuş atamadı (tuş kullanımda olabilir). “Masaüstü kısayol ayarları…” bölümünden bir tuş atayın."
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} bu kısayol için {key} kullanıyor. Değiştirmek için “Masaüstü kısayol ayarları…” bölümünü kullanın."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "Kapatıldı"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "Kısayol tuşu yok"
 
 # Updates, Close to Tray
 "Close to Tray" = "Tepsiye kapat"

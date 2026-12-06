@@ -16,6 +16,12 @@
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
 
+# crates/captare/src/app.rs
+"Captare was updated to {version}" = "Captare 已更新到 {version}"
+
+# crates/captare/src/app.rs
+"Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
+
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "无法打开图像"
 
@@ -54,6 +60,42 @@
 
 # crates/captare/src/app.rs
 "Check the name in Workflows." = "请在“工作流”中检查名称。"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a password; set one in Settings → Archive" = "归档加密需要密码；请在“设置 → 归档”中设置"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a public key; add or create one in Settings → Archive" = "归档加密需要公钥；请在“设置 → 归档”中添加或创建"
+
+# crates/captare/src/archiving.rs
+"Archiving is already running" = "归档已在进行中"
+
+# crates/captare/src/archiving.rs
+"Archiving is running in another Captare" = "另一个 Captare 正在进行归档"
+
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+"Cancelled" = "已取消"
+
+# crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive" = "归档"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "{files} 个文件归入 {archives} 个归档文件：{before} → {after}"
+
+# crates/captare/src/archiving.rs
+"{count} files changed since they were packed and were kept" = "{count} 个文件在打包后发生了更改，已保留"
+
+# crates/captare/src/archiving.rs
+"Locked with classic keys: no post-quantum key is set" = "已使用传统密钥锁定：未设置后量子密钥"
+
+# crates/captare/src/archiving.rs
+"Old captures archived" = "旧的捕获内容已归档"
+
+# crates/captare/src/archiving.rs
+"Nothing is old enough to archive" = "没有足够旧的文件需要归档"
+
+# crates/captare/src/headless.rs
+"{error} (the fallback destinations failed too: {names})" = "{error}（备用目标也都失败了：{names}）"
 
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "移除此图像的元数据？"
@@ -207,6 +249,12 @@
 "Cannot open the file manager" = "无法打开文件管理器"
 
 # crates/captare/src/pipeline.rs
+"failed {n} times" = "失败 {n} 次"
+
+# crates/captare/src/pipeline.rs
+"The link rewrite rule is not a valid regular expression" = "链接改写规则不是有效的正则表达式"
+
+# crates/captare/src/pipeline.rs
 "URL shortening failed" = "URL 缩短失败"
 
 # crates/captare/src/pipeline.rs
@@ -223,6 +271,33 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "已上传到 {host}"
+
+# crates/captare/src/pipeline.rs
+"Shared with {service}" = "已通过 {service} 分享"
+
+# crates/captare/src/pipeline.rs
+"Nothing to upload" = "没有可上传的内容"
+
+# crates/captare/src/pipeline.rs
+"The folder has no files." = "该文件夹中没有文件。"
+
+# crates/captare/src/pipeline.rs
+"Uploading the first {count} files" = "正在上传前 {count} 个文件"
+
+# crates/captare/src/pipeline.rs
+"{total} files were found; the rest were left out." = "共找到 {total} 个文件；其余的已略过。"
+
+# crates/captare/src/pipeline.rs
+"Upload {n} file?" = { other = "要上传 {n} 个文件吗？" }
+
+# crates/captare/src/pipeline.rs
+"That is more than {limit} files at once. The limit can be changed in Settings." = "一次超过 {limit} 个文件。可在设置中更改此限制。"
+
+# crates/captare/src/pipeline.rs
+"Upload {n} large file?" = { other = "要上传 {n} 个大文件吗？" }
+
+# crates/captare/src/pipeline.rs
+"Larger than {limit} MB. The limit can be changed in Settings." = "大于 {limit} MB。可在设置中更改此限制。"
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Upload finished" = "上传完成"
@@ -244,6 +319,12 @@
 
 # crates/captare/src/pipeline.rs
 "Recording saved" = "录制已保存"
+
+# crates/captare/src/shell_integration.rs
+"Upload with Captare" = "使用 Captare 上传"
+
+# crates/captare/src/shell_integration.rs
+"Edit with Captare" = "使用 Captare 编辑"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "捕获"
@@ -280,6 +361,15 @@
 
 # crates/captare/src/tray.rs
 "Click to capture a region" = "点击以捕获区域"
+
+# crates/captare/src/tray.rs
+"Captare: recording" = "Captare：正在录制"
+
+# crates/captare/src/ui/archive_window.rs
+"Taking {name} out of the archive…" = "正在从归档中取出 {name}…"
+
+# crates/captare/src/ui/archive_window.rs
+"Extracting {name}…" = "正在解压 {name}…"
 
 # crates/captare/src/ui/csd.rs
 "Minimize" = "最小化"
@@ -377,6 +467,15 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
 "Cannot insert image" = "无法插入图像"
 
+# crates/captare/src/ui/editor/edit.rs
+"Image operation not applied" = "图像操作未应用"
+
+# crates/captare/src/ui/editor/edit.rs
+"The image was edited while it ran. Run it again." = "运行期间图像被编辑过。请重新运行。"
+
+# crates/captare/src/ui/editor/edit.rs
+"image in the editor" = "编辑器中的图像"
+
 # crates/captare/src/ui/editor/menus.rs
 "Undo" = "撤销"
 
@@ -443,6 +542,21 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
 "Size" = "大小"
 
+# crates/captare/src/ui/archive_window.rs
+"Show More" = "显示更多"
+
+# crates/captare/src/ui/archive_window.rs
+"Opening…" = "正在打开…"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: enter its password above" = "已锁定：请在上方输入密码"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: choose your private key file above" = "已锁定：请在上方选择你的私钥文件"
+
+# crates/captare/src/ui/archive_window.rs
+"No preview for this kind of file" = "此类文件无法预览"
+
 # crates/captare/src/ui/editor/menus.rs
 "Image Size…" = "图像大小…"
 
@@ -490,6 +604,15 @@
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gradient Background" = "渐变背景"
+
+# crates/captare/src/ui/editor/menus.rs
+"macOS Window Frame" = "macOS 窗口框架"
+
+# crates/captare/src/ui/editor/menus.rs
+"Windows 11 Window Frame" = "Windows 11 窗口框架"
+
+# crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
+"Inner Shadow" = "内阴影"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Grayscale" = "灰度"
@@ -541,6 +664,12 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "网格"
+
+# crates/captare/src/ui/archive_window.rs
+"{count} files" = "{count} 个文件"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a password" = "{name} 已使用密码锁定"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
 "Show Grid" = "显示网格"
@@ -673,6 +802,12 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "剪除 (X)"
+
+# crates/captare/src/ui/editor/mod.rs
+"Discard your changes?" = "要放弃更改吗？"
+
+# crates/captare/src/ui/editor/mod.rs
+"The edits to this image have not been saved, copied or uploaded." = "对此图像的编辑尚未保存、复制或上传。"
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "箭头"
@@ -1080,6 +1215,9 @@
 "Flags" = "旗帜"
 
 # crates/captare/src/ui/emoji.rs
+"Most Used" = "常用"
+
+# crates/captare/src/ui/emoji.rs
 "Recently Used" = "最近使用"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -1106,8 +1244,29 @@
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "无法删除文件：{error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file" = "无法重命名文件"
+
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file: {error}" = "无法重命名文件：{error}"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "忽略"
+
+# crates/captare/src/ui/archive_window.rs
+"Nothing has been archived yet" = "尚未归档任何内容"
+
+# crates/captare/src/ui/archive_window.rs
+"Files older than {days} days (as set in Settings → Archive) are packed here" = "早于 {days} 天的文件（在“设置 → 归档”中设置）会打包到这里"
+
+# crates/captare/src/ui/archive_window.rs
+"All Archives" = "所有归档文件"
+
+# crates/captare/src/ui/archive_window.rs
+"Missing: moved or deleted" = "缺失：已移动或删除"
+
+# crates/captare/src/ui/archive_window.rs
+"Right-click to forget this archive" = "右键单击可从列表中移除此归档文件"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
@@ -1127,6 +1286,9 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "重新上传"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Open from Archive" = "从归档中打开"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "打开 URL"
 
@@ -1140,6 +1302,9 @@
 "Edit Tags" = "编辑标签"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Rename File" = "重命名文件"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Remove from History (Delete)" = "从历史记录中移除 (Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -1150,6 +1315,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "删除文件"
+
+# crates/captare/src/ui/history_window/preview.rs
+"File name" = "文件名"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "标签，以逗号分隔"
@@ -1215,13 +1383,28 @@
 "Copy BBCode Link" = "复制 BBCode 链接"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Copy Markdown Linked Thumbnail" = "复制 Markdown 带链接缩略图"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy HTML Linked Thumbnail" = "复制 HTML 带链接缩略图"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy BBCode Linked Thumbnail" = "复制 BBCode 带链接缩略图"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Copy File Path" = "复制文件路径"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy File URI" = "复制文件 URI"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Copy File Name" = "复制文件名"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "编辑标签…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Rename File…" = "重命名文件…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open Deletion URL" = "打开删除 URL"
@@ -1231,6 +1414,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "从磁盘删除文件…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy {name}" = "复制 {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "所有主机"
@@ -1243,6 +1429,15 @@
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Files" = "文件"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving…" = "正在归档…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Now" = "立即归档"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving files older than the set age…" = "正在归档早于设定期限的文件…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "URLs" = "URL"
@@ -1261,6 +1456,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "This Year" = "今年"
+
+# crates/captare/src/ui/history_window/views.rs
+"Dates…" = "日期…"
 
 # crates/captare/src/ui/history_window/views.rs
 "List" = "列表"
@@ -1327,6 +1525,12 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "No uploads yet." = "还没有上传。"
+
+# crates/captare/src/ui/history_window/views.rs
+"By File Type" = "按文件类型"
+
+# crates/captare/src/ui/history_window/views.rs
+"No files yet." = "还没有文件。"
 
 # crates/captare/src/ui/history_window/views.rs
 "Entries" = "条目"
@@ -1719,6 +1923,9 @@
 "Stats…" = "统计…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Archive…" = "归档…"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "关于…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -1898,6 +2105,27 @@
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "屏幕"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Old Captures" = "归档旧的捕获内容"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer" = "每天一次，将早于下方期限的截图和录屏打包成与你的文件夹结构一致的归档文件（每个月、周或年文件夹一个）。只有在每个文件都从归档中读回并核对一致后，才会删除原文件。同时会添加归档查看器"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Older Than" = "早于"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"60 Days" = "60 天"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"90 Days" = "90 天"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"180 Days" = "180 天"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"1 Year" = "1 年"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Response" = "响应"
 
@@ -1936,6 +2164,9 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX custom uploader" = "ShareX 自定义上传器"
+
+# crates/captare/src/shell_integration.rs
+"Cannot change the Explorer integration" = "无法更改资源管理器集成"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { other = "已导入 {n} 个自定义上传器" }
@@ -1991,6 +2222,24 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Invalid" = "无效"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"not used with this choice" = "此选项下不使用"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"No key yet: create a key pair or paste a public key" = "尚无密钥：请创建密钥对或粘贴公钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Public Keys" = "公钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archives are locked to these keys. Captare keeps only public keys" = "归档文件将使用这些密钥锁定。Captare 只保存公钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Add a Public Key" = "添加公钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "粘贴 age 公钥（age1pq1… 为后量子，age1… 为传统）"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "编辑自定义上传器"
 
@@ -2031,10 +2280,28 @@
 "Where to Get Credentials" = "在哪里获取凭据"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"Add Account" = "添加账户"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Cannot add the account" = "无法添加账户"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Accounts" = "账户"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Add another account of this service: it gets its own settings and is listed as a destination of its own." = "添加此服务的另一个账户：它有自己的设置，并作为单独的目标列出。"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Remove Account “{name}”" = "移除账户“{name}”"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Secrets are stored separately in secrets.toml (mode 0600), never in config.toml." = "密钥单独存储在 secrets.toml（权限 0600）中，绝不会存入 config.toml。"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged." = "上传内容的去向。ShareX 的自定义上传器（.sxcu）可直接使用。"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"When an upload fails, Captare tries these in order: {names}" = "上传失败时，Captare 会按顺序尝试这些目标：{names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Import Custom Uploader" = "导入自定义上传器"
@@ -2044,6 +2311,15 @@
 
 # crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import failed" = "导入失败"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Fallback {n}" = "备用 {n}"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Stop Using as Fallback" = "停止用作备用"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Use as Fallback When an Upload Fails" = "上传失败时用作备用"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "正在登录…"
@@ -2228,6 +2504,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Play a camera sound after each capture (when Sounds is on)" = "每次捕获后播放相机快门声（需开启“声音”）"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Capture Animation" = "捕获动画"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "短暂闪现所捕获的内容（全屏、显示器和窗口捕获）"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "十字准线"
 
@@ -2280,10 +2562,31 @@
 "Encoder" = "编码器"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Video Codec" = "视频编解码器"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265 生成的文件更小；部分播放器和网站无法播放"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quality" = "质量"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "数值越低质量越好，文件也越大（0-51，默认 23）"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "软件"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Frame Rate" = "帧率"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Animated Frame Rate" = "动画帧率"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Countdown" = "倒计时"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before recording starts; the bar can cancel it" = "开始录制前的秒数；可在控制栏中取消"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Audio" = "系统音频"
@@ -2347,6 +2650,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "15 min" = "15 分钟"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Retry Failed Uploads" = "重试失败的上传"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Try again after a short pause before reporting a failure" = "报告失败前，稍等片刻后再试一次"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Many Files" = "上传大量文件前询问"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When more files than this are uploaded at once" = "一次上传的文件多于此数量时"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Never" = "从不"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Large Files" = "上传大文件前询问"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When a file is larger than this" = "文件大于此大小时"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Allow Insecure HTTP" = "允许不安全的 HTTP"
@@ -2457,6 +2781,9 @@
 "Left Click" = "左键单击"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Right Click" = "右键单击"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "双击"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2464,6 +2791,21 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "中键单击"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quiet During Full Screen" = "全屏时保持安静"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "游戏、视频或演示文稿全屏时不显示通知（错误仍会显示）"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a Test Notification" = "显示测试通知"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Test notification" = "测试通知"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This is how Captare's notifications look." = "这就是 Captare 通知的样子。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Color Picker" = "屏幕取色器"
@@ -2514,6 +2856,24 @@
 "Secrets (API keys, tokens) are never exported." = "密钥（API 密钥、令牌）永远不会被导出。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Recognizer" = "识别引擎"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR 为内置；Tesseract 需要安装，但支持更多语言"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages" = "我的语言"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "我的语言：你的 Windows 配置文件中的语言。添加更多：设置 > 时间和语言 > 语言和区域"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows Integration" = "Windows 集成"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({language})" = "系统（{language}）"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -2533,6 +2893,75 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "格式"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "所有格式均为无损。7z（Windows 上的默认格式）体积小，可用 7-Zip 和 Windows 11 打开；tar.zst（其他系统上的默认格式）速度快；Zip 随处可打开；tar.xz 体积最小但速度最慢"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Compression" = "压缩"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Higher is smaller and slower; nothing is lost at any level" = "级别越高体积越小、速度越慢；任何级别都不会有损失"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Fast" = "快速"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Normal" = "标准"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Best" = "最佳"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Screenshots" = "截图"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the screenshots folder" = "归档截图文件夹"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Recordings" = "录屏"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the recordings folder" = "归档录屏文件夹"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the old files Captare uploaded there, in place. Their links stop working; the files stay in the Archive viewer" = "就地归档 Captare 上传到该处的旧文件。其链接将失效；文件仍保留在归档查看器中"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Encrypt Archives" = "加密归档文件"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock new archives so only you can open them" = "锁定新的归档文件，只有你能打开"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock With" = "锁定方式"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "混合后量子密钥（ML-KEM-768 + X25519）。归档文件为 age 文件：Captare、age 1.3+ 和 rage 可使用私钥打开"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "传统 X25519 密钥，适用于不支持后量子的 age 工具。无法抵御未来的量子计算机"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"AES-256 inside 7z and Zip; tar archives are wrapped in age with the password" = "7z 和 Zip 内部使用 AES-256；tar 归档文件会用该密码以 age 封装"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum Key" = "后量子密钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic Key" = "传统密钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Kept encrypted with your other secrets; needed to open the archives" = "与你的其他密钥一起加密保存；打开归档文件时需要"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Open Archive Viewer" = "打开归档查看器"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum" = "后量子"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic" = "传统"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "添加图像效果"
@@ -2564,6 +2993,72 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "“分享 URL”任务打开的服务"
 
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Over {n} characters" = "超过 {n} 个字符"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "链接格式"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result 为短链接，没有则为链接，再没有则为文件。另有：$url、$shorturl、$thumbnailurl、$deletionurl、$filepath、$filename、$filenamenoext、$folderpath、$foldername、$uploadtime、文件名中的日期代码，以及表示换行的 %n。"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Copied to the Clipboard" = "复制到剪贴板"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Copy URL to clipboard\" task" = "由“复制 URL 到剪贴板”任务使用"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Opened" = "打开"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Open URL\" task" = "由“打开 URL”任务使用"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "通知文本"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "改写匹配的链接"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"A regular expression; leave empty to keep links as they are" = "正则表达式；留空则保持链接不变"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Not a valid regular expression: {e}" = "不是有效的正则表达式：{e}"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Replace With" = "替换为"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$1, $2… put back what the groups matched" = "$1、$2… 会填回各分组匹配到的内容"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "强制使用 HTTPS"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Turn http:// links into https://" = "将 http:// 链接转为 https://"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "缩短长链接"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "即使没有“缩短 URL”任务，也缩短长于此长度的链接"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "自定义复制格式"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "在历史记录和“上传后”窗口中额外提供的“复制”选项，可使用相同的变量。"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Add Format" = "添加格式"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "屏幕截图"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "屏幕录制"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "关闭（在“设置 → 常规”中开启）"
 
@@ -2571,9 +3066,10 @@
 "Paused" = "已暂停"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "另一个工作流也使用此名称：快捷键和 `workflow:<name>` 会运行第一个。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "另一个工作流也使用此名称：快捷键和 `workflow:<name>` 会运行第一个。"
+"Another program (ShareX, for example) already uses this hotkey." = "另一个程序（例如 ShareX）已在使用此热键。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Hotkeys & Workflows" = "热键和工作流"
@@ -2582,12 +3078,13 @@
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "全局快捷键：{backend}。在 Wayland 上，快捷键由桌面管理：Captare 通过 GlobalShortcuts 门户注册它们，你可以在桌面的快捷键设置中更改。每个工作流也可以通过 `captare workflow:<name>` 运行。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "全局快捷键：{backend}。点击一个热键，然后按下按键；Esc 取消，Backspace 删除。每个工作流也可以通过 `captare workflow:<name>` 运行。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "启用热键"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Pause all shortcuts without removing them (also in the tray menu)" = "暂停所有快捷键但不移除它们（托盘菜单中也可操作）"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "应用快捷键"
@@ -2596,6 +3093,22 @@
 "Global shortcuts are off" = "全局快捷键已关闭"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "热键已暂停"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "尚未应用"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "编辑任务…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "还没有热键。请添加一个，或点击“重置”恢复默认热键。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "任务"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "热键"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "快捷键已更新"
@@ -2610,6 +3123,12 @@
 "Shortcut changes are not applied yet" = "快捷键更改尚未应用"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "再次点击以重置"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "重置…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Custom Task Settings" = "自定义任务设置"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2622,13 +3141,22 @@
 "No delay" = "无延迟"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Destinations: image {image} · text {text} · file {file} (copied from the global settings when enabled)" = "目标：图像 {image} · 文本 {text} · 文件 {file}（启用时从全局设置复制）"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "After capture" = "捕获后"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "上传后"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Fallbacks When an Upload Fails" = "上传失败时的备用"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own Screenshots Folder" = "单独的截图文件夹"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own settings" = "单独设置"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Same as the global settings" = "与全局设置相同"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "不是有效的快捷键：{error}。请写成 Ctrl+Shift+4、Alt+Print 或 Meta+F12 这样的形式。"
@@ -2772,9 +3300,6 @@
 "Cannot start recording" = "无法开始录制"
 
 # crates/captare/src/ui/recording.rs
-"Recording starts in {n} s" = "{n} 秒后开始录制"
-
-# crates/captare/src/ui/recording.rs
 "Recording discarded" = "录制已丢弃"
 
 # crates/captare/src/ui/recording.rs
@@ -2782,6 +3307,18 @@
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "录制失败"
+
+# crates/captare/src/ui/recording.rs
+"Cannot pause the recording" = "无法暂停录制"
+
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "{n} 后开始"
+
+# crates/captare/src/ui/recording.rs
+"Resume" = "继续"
+
+# crates/captare/src/ui/recording.rs
+"Pause" = "暂停"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止并保存"
@@ -2800,6 +3337,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Cannot open the Scrolling Capture window" = "无法打开滚动截图窗口"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "快捷任务"
@@ -2832,10 +3372,19 @@
 "Copied to clipboard" = "已复制到剪贴板"
 
 # crates/captare/src/ui/task_windows.rs
+"COPY AS" = "复制为"
+
+# crates/captare/src/ui/task_windows.rs
 "SHARE" = "分享"
 
 # crates/captare/src/ui/task_windows.rs
 "Cannot open the After Upload window" = "无法打开“上传后”窗口"
+
+# crates/captare/src/ui/toast.rs
+"Top Center" = "顶部居中"
+
+# crates/captare/src/ui/toast.rs
+"Bottom Center" = "底部居中"
 
 # crates/captare/src/ui/tools/actions.rs
 "Copied {color}" = "已复制 {color}"
@@ -2863,6 +3412,18 @@
 
 # crates/captare/src/ui/tools/actions.rs
 "Scroll the content slowly. Capture finishes when it stops moving." = "请缓慢滚动内容。内容停止移动时捕获结束。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "此窗口不会自行滚动。请慢慢滚动；停止移动后捕获即结束。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Finishing…" = "正在完成…"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture: {n} frames" = "滚动截图：{n} 帧"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Stop and Keep" = "停止并保留"
 
 # crates/captare/src/ui/tools/body.rs
 "Paste or Type Text to Upload" = "粘贴或输入要上传的文本"
@@ -2996,6 +3557,42 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "已保存 {path}"
 
+# crates/captare/src/ui/archive_window.rs
+"Extracted {count} files to {path}" = "已将 {count} 个文件解压到 {path}"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract To" = "解压到"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To" = "保存到"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Choose Your Private Key File" = "选择私钥文件"
+
+# crates/captare/src/ui/archive_window.rs
+"View" = "查看"
+
+# crates/captare/src/ui/archive_window.rs
+"Open With Default App" = "使用默认应用打开"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To…" = "保存到…"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive in Folder" = "在文件夹中显示归档文件"
+
+# crates/captare/src/ui/archive_window.rs
+"Copy Name" = "复制名称"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract All To…" = "全部解压到…"
+
+# crates/captare/src/ui/archive_window.rs
+"Forget This Archive" = "从列表中移除此归档文件"
+
+# crates/captare/src/ui/archive_window.rs
+"Search file and archive names" = "搜索文件名和归档文件名"
+
 # crates/captare/src/ui/tools/body.rs
 "Contact sheet {width} × {height}" = "缩略图总览 {width} × {height}"
 
@@ -3010,6 +3607,15 @@
 
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "清除"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save Your Private Key" = "保存私钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Key File" = "密钥文件"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private key saved to {path}. Keep a copy somewhere safe" = "私钥已保存到 {path}。请在安全的地方保留一份副本"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "正在缩短…"
@@ -3112,6 +3718,9 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "下一个"
+
+# crates/captare/src/ui/archive_window.rs
+"Play" = "播放"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "隐藏控件 (H)"
@@ -3227,6 +3836,12 @@
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "修改时间"
 
+# crates/captare/src/ui/archive_window.rs
+"The archive was moved or deleted" = "归档文件已被移动或删除"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive" = "显示归档文件"
+
 # crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "尺寸"
 
@@ -3259,6 +3874,27 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Position" = "位置"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Main Screen" = "主屏幕"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Screen with the Pointer" = "指针所在的屏幕"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Close by Itself" = "自动关闭"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Off: it stays until clicked" = "关闭时：保持显示直到被点击"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Shown For" = "显示时长"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before it fades; it stays while the pointer is over it" = "淡出前的秒数；指针悬停其上时保持显示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Fade Out" = "淡出"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Apply to All" = "应用到全部"
@@ -3394,6 +4030,30 @@
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "JPEG Quality" = "JPEG 质量"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Remove Private Metadata" = "移除隐私元数据"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Window Borders" = "窗口边框"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Clipboard Text as a File" = "将剪贴板文本作为文件"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Notifications and Sounds" = "通知和声音"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (not set up)" = "{name}（未设置）"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (fallback {n})" = "{name}（备用 {n}）"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No Fallbacks" = "无备用"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "已注册"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "文件保存为 <name>_resized.<ext>；原始文件不会被替换。"
@@ -3866,6 +4526,12 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Off" = "关闭"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Time Limit" = "时间限制"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Stop and save after this long; the bar counts down" = "达到此时长后停止并保存；控制栏会显示倒计时"
+
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "缩放 ×2（最近邻）"
 
@@ -3898,6 +4564,12 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Preview" = "预览"
+
+# crates/captare/src/ui/archive_window.rs
+"Select a file to see it here; double-click to view it full size" = "选择文件即可在此查看；双击可查看完整尺寸"
+
+# crates/captare/src/ui/archive_window.rs
+"Inside the Archive" = "归档内容"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Export Scale" = "导出缩放"
@@ -4169,6 +4841,57 @@
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "滚动截图"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Automatically" = "自动滚动"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "由 Captare 滚动该区域；关闭时：由你滚动，捕获随之进行"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not available on this system: you scroll the area and the capture follows" = "此系统上不可用：由你滚动该区域，捕获随之进行"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Start at the Top" = "从顶部开始"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Amount" = "滚动量"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mouse wheel steps between frames" = "每帧之间的鼠标滚轮格数"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Wait Between Frames" = "帧间等待时间"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Give slow pages longer to settle" = "给加载较慢的页面更多时间稳定下来"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Use the Real Mouse Wheel" = "使用真实鼠标滚轮"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "适用于忽略外部滚动的程序；运行期间指针会移到该区域上方"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Most Frames" = "最大帧数"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show the Result First" = "先显示结果"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check the stitched image before the after-capture tasks" = "在执行捕获后任务之前检查拼接好的图像"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "样式"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "此桌面无法放置 Captare 的弹出窗口，因此改用其自身的通知"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare 的弹出窗口会显示预览并响应点击；系统通知则遵循你的桌面设置"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare" = "Captare"
+
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "文字捕获（OCR）"
 
@@ -4189,6 +4912,12 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Abort Recording" = "中止录制"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Pause or Resume Recording" = "暂停或继续录制"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Record Last Region (GIF)" = "录制上次的区域（GIF）"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Clipboard (Preview First)" = "上传剪贴板（先预览）"
@@ -4471,6 +5200,15 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Unsharp Mask" = "USM 锐化"
 
+# captare-core: ImageEffect::name (Image Effects)
+"Window Frame" = "窗口框架"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Feather Edges" = "边缘羽化"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Overlay" = "渐变叠加"
+
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "宽度（0 = 保持比例）"
 
@@ -4635,6 +5373,45 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Add" = "相加"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Post-Quantum Key…" = "创建后量子密钥…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Classic Key…" = "创建传统密钥…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Key Pair" = "创建密钥对"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Makes a new key: the private key is saved only where you choose, the public key is added here. Keep the private key safe: without it, archives locked to this key can't be opened" = "生成新密钥：私钥只保存到你选择的位置，公钥会添加到这里。请妥善保管私钥：没有它，用此密钥锁定的归档文件将无法打开"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Asked for when needed" = "需要时询问"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private Key for Opening" = "用于打开的私钥"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Used by the Archive viewer to open locked archives (optional)" = "归档查看器用它打开已锁定的归档文件（可选）"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Choose…" = "选择…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "编辑任务…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "将所有热键替换为默认热键"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "请按键…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "点击后按下按键。Esc 取消，Backspace 删除该热键。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "启用"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "数量"
@@ -4858,6 +5635,9 @@
 # captare-core: image effect option (Image Effects)
 "Alpha" = "Alpha"
 
+# captare-core: image effect option (Image Effects)
+"Mac" = "Mac"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "纯色"
 
@@ -4963,6 +5743,15 @@
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "密码"
 
+# crates/captare/src/ui/archive_window.rs
+"Unlock" = "解锁"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a key: choose your private key file" = "{name} 已使用密钥锁定：请选择你的私钥文件"
+
+# crates/captare/src/ui/archive_window.rs
+"Choose Key File…" = "选择密钥文件…"
+
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "公开"
 
@@ -5061,6 +5850,9 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Region" = "区域"
+
+# crates/captare/src/ui/tray_menu.rs
+"Record" = "录制"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "存储桶"
@@ -5870,6 +6662,9 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Date, random and computer name tokens, filled in in parameters, headers, arguments and Data." = "日期、随机值和计算机名代码，会在参数、请求头、参数字段和 Data 中填入。"
 
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+"Custom uploaders" = "自定义上传器"
+
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Organize Folders" = "整理文件夹"
 
@@ -5927,6 +6722,12 @@
 # Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} 没有为此快捷键分配按键（可能已被占用）。请在“桌面快捷键设置…”中设置。"
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} 对此快捷键使用 {key}。要更改，请使用“桌面快捷键设置…”。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "已关闭"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "无热键"
 
 # Updates, Close to Tray
 "Close to Tray" = "关闭时最小化到托盘"

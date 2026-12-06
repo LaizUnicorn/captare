@@ -319,6 +319,7 @@ impl Uploader for LocalFolder {
             .join("/");
         let url_base = ctx.opt("url_base");
         let mut r = UploadResult { host: self.name.into(), response: format!("Saved to {}", written.display()), ..Default::default() };
+        r.remote_name = written.file_name().map(|n| n.to_string_lossy().into_owned());
         if !url_base.trim().is_empty() {
             r.url = Some(format!("{}/{rel_url}", base(&url_base)));
         }

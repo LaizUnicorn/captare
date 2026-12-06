@@ -17,6 +17,11 @@ impl Editor {
             self.history.remove(0);
         }
         self.future.clear();
+        // Snapshots share the image until a whole-image change makes a new one: keep the
+        // images the history holds under the memory limit, dropping the oldest steps.
+        while self.history.len() > 1 && undo_bytes(&self.doc, &self.history) > UNDO_MEMORY_LIMIT {
+            self.history.remove(0);
+        }
     }
 
     /// Like [`Editor::push_undo`], but repeated edits with the same `tag` in quick
@@ -394,6 +399,23 @@ impl Editor {
     pub(super) fn apply_image_op(&mut self, op: ImageOp, cx: &mut Context<Self>) {
         use captare_core::effects::{ImageEffect as E, Rgba as R};
         self.finish_text(cx);
+        if op == ImageOp::EffectsWindow {
+            let flat = self.doc.render();
+            let revision = self.revision;
+            let this = cx.entity().downgrade();
+            let apply: crate::ui::effects::ApplyFn = std::rc::Rc::new(move |img, cx: &mut App| {
+                let _ = this.update(cx, |e, cx| {
+                    // Drawn on (or undone) while the window was open: keep that work.
+                    if e.revision != revision {
+                        crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+                        return;
+                    }
+                    e.replace_base(img, cx);
+                });
+            });
+            crate::ui::effects::open_on_image(flat, tr("image in the editor").to_string(), apply, cx);
+            return;
+        }
         if op == ImageOp::ClearCrop {
             if self.doc.crop.is_some() {
                 self.push_undo();
@@ -409,6 +431,53 @@ impl Editor {
         }
         self.op_busy = true;
         let revision = self.revision;
+        // Rotations, flips and color effects change the image under the shapes, which
+        // stay editable; the framing effects reshape the canvas and flatten them.
+        let kept = match op {
+            ImageOp::RotateLeft => Some(Kept::Turn(Turn::Ccw)),
+            ImageOp::RotateRight => Some(Kept::Turn(Turn::Cw)),
+            ImageOp::Rotate180 => Some(Kept::Turn(Turn::Half)),
+            ImageOp::FlipH => Some(Kept::Turn(Turn::FlipH)),
+            ImageOp::FlipV => Some(Kept::Turn(Turn::FlipV)),
+            ImageOp::Grayscale => Some(Kept::Effect(E::Grayscale)),
+            ImageOp::Invert => Some(Kept::Effect(E::Invert)),
+            ImageOp::Sharpen => Some(Kept::Effect(E::Sharpen)),
+            ImageOp::InnerShadow => Some(Kept::Effect(E::InnerShadow { size: 24, color: captare_core::effects::Rgba([0, 0, 0, 140]) })),
+            _ => None,
+        };
+        if let Some(kept) = kept {
+            let base = self.doc.base.clone();
+            cx.spawn(async move |this, cx| {
+                let k2 = kept.clone();
+                let out = cx
+                    .background_spawn(async move {
+                        match k2 {
+                            Kept::Turn(t) => t.image(&base),
+                            Kept::Effect(e) => captare_image::effects::apply_one(base.as_ref().clone(), &e),
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |e, cx| {
+                    e.op_busy = false;
+                    if e.revision != revision {
+                        crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+                        return;
+                    }
+                    e.push_undo();
+                    match kept {
+                        Kept::Turn(t) => {
+                            e.doc.turn(t, out);
+                            e.fit = true;
+                            e.pan = (0.0, 0.0);
+                        }
+                        Kept::Effect(_) => e.doc.set_base(out),
+                    }
+                    e.commit(cx);
+                });
+            })
+            .detach();
+            return;
+        }
         // Flatten in the background too (big images stall the UI otherwise).
         let doc = self.doc.clone();
         let presets = AppState::config(cx).effect_presets.clone();
@@ -428,6 +497,7 @@ impl Editor {
                         ImageOp::AutoCrop => ops::auto_crop(&flat, 8),
                         ImageOp::Border => fx(flat, &E::Border { width: 4, color: stroke }),
                         ImageOp::RoundedCorners => fx(flat, &E::RoundedCorners { radius: 16 }),
+                        ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false }),
                         ImageOp::Shadow => fx(flat, &E::Shadow { radius: 18.0, offset_x: 0, offset_y: 8, color: R([0, 0, 0, 120]) }),
                         ImageOp::Showcase => match presets.iter().find(|p| p.name == "Showcase") {
                             Some(p) => captare_image::effects::apply(flat, &p.effects),
@@ -447,7 +517,8 @@ impl Editor {
                         ImageOp::Grayscale => fx(flat, &E::Grayscale),
                         ImageOp::Invert => fx(flat, &E::Invert),
                         ImageOp::Sharpen => fx(flat, &E::Sharpen),
-                        ImageOp::ClearCrop => flat,
+                        ImageOp::InnerShadow => fx(flat, &E::InnerShadow { size: 24, color: R([0, 0, 0, 140]) }),
+                        ImageOp::ClearCrop | ImageOp::EffectsWindow => flat,
                     }
                 })
                 .await;
@@ -463,5 +534,44 @@ impl Editor {
             });
         })
         .detach();
+    }
+}
+
+/// A whole-image operation that keeps the shapes editable.
+#[derive(Clone)]
+enum Kept {
+    Turn(Turn),
+    Effect(captare_core::effects::ImageEffect),
+}
+
+/// How much image memory the undo history may hold (ShareX's editor keeps a similar
+/// limit): about four 4K screenshots' worth of whole-image changes beyond the current one.
+const UNDO_MEMORY_LIMIT: usize = 512 * 1024 * 1024;
+
+/// Bytes of the distinct base images held by `history`, not counting `doc`'s own image.
+fn undo_bytes(doc: &Document, history: &[Document]) -> usize {
+    let mut seen: Vec<*const RgbaImage> = vec![Arc::as_ptr(&doc.base)];
+    let mut total = 0usize;
+    for d in history {
+        let p = Arc::as_ptr(&d.base);
+        if !seen.contains(&p) {
+            seen.push(p);
+            total += d.base.as_raw().len();
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod undo_memory_tests {
+    use super::*;
+
+    #[test]
+    fn shared_images_count_once_and_the_current_one_not_at_all() {
+        let doc = Document::new(RgbaImage::new(100, 100));
+        let same = doc.clone();
+        let other = Document::new(RgbaImage::new(10, 10));
+        assert_eq!(undo_bytes(&doc, &[same.clone(), same]), 0);
+        assert_eq!(undo_bytes(&doc, &[other.clone(), other, doc.clone()]), 400);
     }
 }

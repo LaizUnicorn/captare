@@ -83,10 +83,12 @@ impl Env {
     pub fn load(workflow: Option<&str>) -> anyhow::Result<Env> {
         let config = load_config()?;
         let task = task_for(&config, workflow)?;
+        // The workflow's own upload settings, where it has them.
+        let config = config.with_task(&task);
         Ok(Env {
             task,
             secrets: Secrets::load(),
-            registry: Registry::load_default(),
+            registry: Registry::load(&config),
             history: std::sync::Mutex::new(History::open_default().context("opening the history")?),
             config,
         })
@@ -118,10 +120,17 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 let plan = headless::plan_file(&f.path, &f.original)?;
                 (plan.kind, plan.entry, plan.data)
             };
+            // An explicit --destination is used alone; the workflow's own gets its fallbacks.
+            let explicit = opts.destination.is_some();
             let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
             res.destination = dest.clone();
             out.info(format!("Uploading {input} to {dest}…"));
-            let mut r = ups.upload(&dest, &data)?;
+            let mut r = if explicit {
+                ups.upload(&dest, &data)?
+            } else {
+                let chain = headless::upload_chain(&env.registry, &env.config, &env.secrets, &env.task, kind, &dest);
+                headless::upload_through(&chain, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| ups.upload(d, &data))?
+            };
             persist_secrets(&r)?;
             if opts.shorten
                 && r.short_url.is_none()
@@ -381,7 +390,7 @@ pub fn destinations(cli: &Cli, cmd: &DestinationsCmd, out: Out) -> anyhow::Resul
     let config = load_config()?;
     let task = task_for(&config, cli.workflow.as_deref())?;
     let secrets = Secrets::load();
-    let registry = Registry::load_default();
+    let registry = Registry::load(&config);
     let list: Vec<DestinationOut> = registry
         .all()
         .iter()

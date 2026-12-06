@@ -15,6 +15,12 @@
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
 
+# crates/captare/src/app.rs
+"Captare was updated to {version}" = "Captare a été mis à jour vers la version {version}"
+
+# crates/captare/src/app.rs
+"Its window is open behind your work." = "Sa fenêtre est ouverte derrière vos autres fenêtres."
+
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "Impossible d'ouvrir l'image"
 
@@ -53,6 +59,42 @@
 
 # crates/captare/src/app.rs
 "Check the name in Workflows." = "Vérifiez le nom dans Flux de travail."
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a password; set one in Settings → Archive" = "Le chiffrement des archives nécessite un mot de passe ; définissez-en un dans Paramètres → Archive"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a public key; add or create one in Settings → Archive" = "Le chiffrement des archives nécessite une clé publique ; ajoutez-en ou créez-en une dans Paramètres → Archive"
+
+# crates/captare/src/archiving.rs
+"Archiving is already running" = "L'archivage est déjà en cours"
+
+# crates/captare/src/archiving.rs
+"Archiving is running in another Captare" = "L'archivage est en cours dans une autre instance de Captare"
+
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+"Cancelled" = "Annulé"
+
+# crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive" = "Archive"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "{files} fichiers dans {archives} archives : {before} → {after}"
+
+# crates/captare/src/archiving.rs
+"{count} files changed since they were packed and were kept" = "{count} fichiers ont changé depuis leur compression et ont été conservés"
+
+# crates/captare/src/archiving.rs
+"Locked with classic keys: no post-quantum key is set" = "Verrouillé avec des clés classiques : aucune clé post-quantique n'est définie"
+
+# crates/captare/src/archiving.rs
+"Old captures archived" = "Anciennes captures archivées"
+
+# crates/captare/src/archiving.rs
+"Nothing is old enough to archive" = "Rien n'est assez ancien pour être archivé"
+
+# crates/captare/src/headless.rs
+"{error} (the fallback destinations failed too: {names})" = "{error} (les destinations de secours ont également échoué : {names})"
 
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "Supprimer les métadonnées de cette image ?"
@@ -206,6 +248,12 @@
 "Cannot open the file manager" = "Impossible d'ouvrir le gestionnaire de fichiers"
 
 # crates/captare/src/pipeline.rs
+"failed {n} times" = "a échoué {n} fois"
+
+# crates/captare/src/pipeline.rs
+"The link rewrite rule is not a valid regular expression" = "La règle de réécriture des liens n'est pas une expression régulière valide"
+
+# crates/captare/src/pipeline.rs
 "URL shortening failed" = "Échec du raccourcissement de l'URL"
 
 # crates/captare/src/pipeline.rs
@@ -222,6 +270,33 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "Envoyé sur {host}"
+
+# crates/captare/src/pipeline.rs
+"Shared with {service}" = "Partagé avec {service}"
+
+# crates/captare/src/pipeline.rs
+"Nothing to upload" = "Rien à envoyer"
+
+# crates/captare/src/pipeline.rs
+"The folder has no files." = "Le dossier ne contient aucun fichier."
+
+# crates/captare/src/pipeline.rs
+"Uploading the first {count} files" = "Envoi des {count} premiers fichiers"
+
+# crates/captare/src/pipeline.rs
+"{total} files were found; the rest were left out." = "{total} fichiers trouvés ; les autres ont été ignorés."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} file?" = { one = "Envoyer {n} fichier ?", other = "Envoyer {n} fichiers ?" }
+
+# crates/captare/src/pipeline.rs
+"That is more than {limit} files at once. The limit can be changed in Settings." = "Cela fait plus de {limit} fichiers à la fois. La limite peut être modifiée dans les Paramètres."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} large file?" = { one = "Envoyer {n} fichier volumineux ?", other = "Envoyer {n} fichiers volumineux ?" }
+
+# crates/captare/src/pipeline.rs
+"Larger than {limit} MB. The limit can be changed in Settings." = "Plus de {limit} MB. La limite peut être modifiée dans les Paramètres."
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Upload finished" = "Envoi terminé"
@@ -243,6 +318,12 @@
 
 # crates/captare/src/pipeline.rs
 "Recording saved" = "Enregistrement sauvegardé"
+
+# crates/captare/src/shell_integration.rs
+"Upload with Captare" = "Envoyer avec Captare"
+
+# crates/captare/src/shell_integration.rs
+"Edit with Captare" = "Modifier avec Captare"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "Capture"
@@ -279,6 +360,15 @@
 
 # crates/captare/src/tray.rs
 "Click to capture a region" = "Cliquez pour capturer une région"
+
+# crates/captare/src/tray.rs
+"Captare: recording" = "Captare : enregistrement"
+
+# crates/captare/src/ui/archive_window.rs
+"Taking {name} out of the archive…" = "Extraction de {name} de l'archive…"
+
+# crates/captare/src/ui/archive_window.rs
+"Extracting {name}…" = "Extraction de {name}…"
 
 # crates/captare/src/ui/csd.rs
 "Minimize" = "Réduire"
@@ -376,6 +466,15 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
 "Cannot insert image" = "Impossible d'insérer l'image"
 
+# crates/captare/src/ui/editor/edit.rs
+"Image operation not applied" = "Opération sur l'image non appliquée"
+
+# crates/captare/src/ui/editor/edit.rs
+"The image was edited while it ran. Run it again." = "L'image a été modifiée pendant l'opération. Relancez-la."
+
+# crates/captare/src/ui/editor/edit.rs
+"image in the editor" = "image dans l'éditeur"
+
 # crates/captare/src/ui/editor/menus.rs
 "Undo" = "Annuler"
 
@@ -442,6 +541,21 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
 "Size" = "Taille"
 
+# crates/captare/src/ui/archive_window.rs
+"Show More" = "Afficher plus"
+
+# crates/captare/src/ui/archive_window.rs
+"Opening…" = "Ouverture…"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: enter its password above" = "Verrouillé : saisissez son mot de passe ci-dessus"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: choose your private key file above" = "Verrouillé : choisissez votre fichier de clé privée ci-dessus"
+
+# crates/captare/src/ui/archive_window.rs
+"No preview for this kind of file" = "Aucun aperçu pour ce type de fichier"
+
 # crates/captare/src/ui/editor/menus.rs
 "Image Size…" = "Taille de l'image…"
 
@@ -489,6 +603,15 @@
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gradient Background" = "Arrière-plan en dégradé"
+
+# crates/captare/src/ui/editor/menus.rs
+"macOS Window Frame" = "Cadre de fenêtre macOS"
+
+# crates/captare/src/ui/editor/menus.rs
+"Windows 11 Window Frame" = "Cadre de fenêtre Windows 11"
+
+# crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
+"Inner Shadow" = "Ombre intérieure"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Grayscale" = "Niveaux de gris"
@@ -540,6 +663,12 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Grille"
+
+# crates/captare/src/ui/archive_window.rs
+"{count} files" = "{count} fichiers"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a password" = "{name} est verrouillé par un mot de passe"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
 "Show Grid" = "Afficher la grille"
@@ -672,6 +801,12 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "Découper (X)"
+
+# crates/captare/src/ui/editor/mod.rs
+"Discard your changes?" = "Abandonner vos modifications ?"
+
+# crates/captare/src/ui/editor/mod.rs
+"The edits to this image have not been saved, copied or uploaded." = "Les modifications de cette image n'ont été ni enregistrées, ni copiées, ni envoyées."
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "Flèche"
@@ -1079,6 +1214,9 @@
 "Flags" = "Drapeaux"
 
 # crates/captare/src/ui/emoji.rs
+"Most Used" = "Les plus utilisés"
+
+# crates/captare/src/ui/emoji.rs
 "Recently Used" = "Utilisés récemment"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -1105,8 +1243,29 @@
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "Impossible de supprimer le fichier : {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file" = "Impossible de renommer le fichier"
+
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file: {error}" = "Impossible de renommer le fichier : {error}"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Ignorer"
+
+# crates/captare/src/ui/archive_window.rs
+"Nothing has been archived yet" = "Rien n'a encore été archivé"
+
+# crates/captare/src/ui/archive_window.rs
+"Files older than {days} days (as set in Settings → Archive) are packed here" = "Les fichiers de plus de {days} jours (selon Paramètres → Archive) sont regroupés ici"
+
+# crates/captare/src/ui/archive_window.rs
+"All Archives" = "Toutes les archives"
+
+# crates/captare/src/ui/archive_window.rs
+"Missing: moved or deleted" = "Manquante : déplacée ou supprimée"
+
+# crates/captare/src/ui/archive_window.rs
+"Right-click to forget this archive" = "Clic droit pour oublier cette archive"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
@@ -1126,6 +1285,9 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "Envoyer à nouveau"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Open from Archive" = "Ouvrir depuis l'archive"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "Ouvrir l'URL"
 
@@ -1139,6 +1301,9 @@
 "Edit Tags" = "Modifier les étiquettes"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Rename File" = "Renommer le fichier"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Remove from History (Delete)" = "Retirer de l'historique (Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -1149,6 +1314,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Supprimer le fichier"
+
+# crates/captare/src/ui/history_window/preview.rs
+"File name" = "Nom du fichier"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "Étiquettes, séparées par des virgules"
@@ -1214,13 +1382,28 @@
 "Copy BBCode Link" = "Copier le lien BBCode"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Copy Markdown Linked Thumbnail" = "Copier la miniature liée Markdown"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy HTML Linked Thumbnail" = "Copier la miniature liée HTML"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy BBCode Linked Thumbnail" = "Copier la miniature liée BBCode"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Copy File Path" = "Copier le chemin du fichier"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy File URI" = "Copier l'URI du fichier"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Copy File Name" = "Copier le nom du fichier"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Modifier les étiquettes…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Rename File…" = "Renommer le fichier…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open Deletion URL" = "Ouvrir l'URL de suppression"
@@ -1230,6 +1413,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Supprimer le fichier du disque…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy {name}" = "Copier {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Tous les hébergeurs"
@@ -1242,6 +1428,15 @@
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Files" = "Fichiers"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving…" = "Archivage en cours…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Now" = "Archiver maintenant"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving files older than the set age…" = "Archivage des fichiers plus anciens que l'âge défini…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "URLs" = "URL"
@@ -1260,6 +1455,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "This Year" = "Cette année"
+
+# crates/captare/src/ui/history_window/views.rs
+"Dates…" = "Dates…"
 
 # crates/captare/src/ui/history_window/views.rs
 "List" = "Liste"
@@ -1326,6 +1524,12 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "No uploads yet." = "Aucun envoi pour l'instant."
+
+# crates/captare/src/ui/history_window/views.rs
+"By File Type" = "Par type de fichier"
+
+# crates/captare/src/ui/history_window/views.rs
+"No files yet." = "Aucun fichier pour l'instant."
 
 # crates/captare/src/ui/history_window/views.rs
 "Entries" = "Entrées"
@@ -1718,6 +1922,9 @@
 "Stats…" = "Statistiques…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Archive…" = "Archive…"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "À propos…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -1897,6 +2104,27 @@
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Écran"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Old Captures" = "Archiver les anciennes captures"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer" = "Une fois par jour, regroupe les captures d'écran et enregistrements plus anciens que l'âge ci-dessous dans des archives qui suivent votre organisation de dossiers (une par dossier de mois, de semaine ou d'année). Les originaux ne sont supprimés qu'une fois chaque fichier relu depuis l'archive et vérifié identique. Ajoute aussi la visionneuse d'archives"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Older Than" = "Plus ancien que"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"60 Days" = "60 jours"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"90 Days" = "90 jours"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"180 Days" = "180 jours"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"1 Year" = "1 an"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Response" = "Réponse"
 
@@ -1935,6 +2163,9 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX custom uploader" = "Service d'envoi personnalisé ShareX"
+
+# crates/captare/src/shell_integration.rs
+"Cannot change the Explorer integration" = "Impossible de modifier l'intégration à l'Explorateur"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { one = "{n} service d'envoi personnalisé importé", other = "{n} services d'envoi personnalisés importés" }
@@ -1990,6 +2221,24 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Invalid" = "Non valide"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"not used with this choice" = "non utilisée avec ce choix"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"No key yet: create a key pair or paste a public key" = "Pas encore de clé : créez une paire de clés ou collez une clé publique"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Public Keys" = "Clés publiques"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archives are locked to these keys. Captare keeps only public keys" = "Les archives sont verrouillées avec ces clés. Captare ne conserve que les clés publiques"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Add a Public Key" = "Ajouter une clé publique"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "Collez une clé publique age (age1pq1… post-quantique, ou age1… classique)"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Modifier le service d'envoi personnalisé"
 
@@ -2030,10 +2279,28 @@
 "Where to Get Credentials" = "Où obtenir les identifiants"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"Add Account" = "Ajouter un compte"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Cannot add the account" = "Impossible d'ajouter le compte"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Accounts" = "Comptes"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Add another account of this service: it gets its own settings and is listed as a destination of its own." = "Ajoutez un autre compte de ce service : il a ses propres paramètres et apparaît comme une destination à part entière."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Remove Account “{name}”" = "Supprimer le compte « {name} »"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Secrets are stored separately in secrets.toml (mode 0600), never in config.toml." = "Les secrets sont stockés séparément dans secrets.toml (mode 0600), jamais dans config.toml."
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged." = "Où vont les envois. Les services d'envoi personnalisés (.sxcu) de ShareX fonctionnent tels quels."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"When an upload fails, Captare tries these in order: {names}" = "En cas d'échec d'un envoi, Captare essaie celles-ci dans l'ordre : {names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Import Custom Uploader" = "Importer un service d'envoi personnalisé"
@@ -2043,6 +2310,15 @@
 
 # crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import failed" = "Échec de l'importation"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Fallback {n}" = "Secours {n}"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Stop Using as Fallback" = "Ne plus utiliser comme secours"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Use as Fallback When an Upload Fails" = "Utiliser comme secours en cas d'échec d'un envoi"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "Connexion…"
@@ -2227,6 +2503,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Play a camera sound after each capture (when Sounds is on)" = "Jouer un son d'appareil photo après chaque capture (si Sons est activé)"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Capture Animation" = "Animation de capture"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "Faire clignoter brièvement ce qui a été capturé (captures plein écran, d'écran et de fenêtre)"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Réticule"
 
@@ -2279,10 +2561,31 @@
 "Encoder" = "Encodeur"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Video Codec" = "Codec vidéo"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265 produit des fichiers plus petits ; certains lecteurs et sites ne peuvent pas le lire"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quality" = "Qualité"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "Plus la valeur est basse, meilleure est la qualité et plus les fichiers sont gros (0-51, 23 par défaut)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "Logiciel"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Frame Rate" = "Fréquence d'images"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Animated Frame Rate" = "Fréquence d'images des animations"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Countdown" = "Compte à rebours"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before recording starts; the bar can cancel it" = "Secondes avant le début de l'enregistrement ; la barre permet de l'annuler"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Audio" = "Audio du système"
@@ -2346,6 +2649,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "15 min" = "15 min"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Retry Failed Uploads" = "Réessayer les envois échoués"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Try again after a short pause before reporting a failure" = "Réessayer après une courte pause avant de signaler un échec"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Many Files" = "Demander avant d'envoyer beaucoup de fichiers"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When more files than this are uploaded at once" = "Quand plus de fichiers que ce nombre sont envoyés à la fois"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Never" = "Jamais"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Large Files" = "Demander avant d'envoyer des fichiers volumineux"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When a file is larger than this" = "Quand un fichier dépasse cette taille"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Allow Insecure HTTP" = "Autoriser le HTTP non sécurisé"
@@ -2456,6 +2780,9 @@
 "Left Click" = "Clic gauche"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Right Click" = "Clic droit"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "Double-clic"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2463,6 +2790,21 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "Clic milieu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quiet During Full Screen" = "Silencieux en plein écran"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "Aucune notification pendant qu'un jeu, une vidéo ou une présentation occupe tout l'écran (les erreurs s'affichent toujours)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a Test Notification" = "Afficher une notification de test"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Test notification" = "Notification de test"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This is how Captare's notifications look." = "Voici à quoi ressemblent les notifications de Captare."
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Color Picker" = "Pipette d'écran"
@@ -2513,6 +2855,24 @@
 "Secrets (API keys, tokens) are never exported." = "Les secrets (clés d'API, jetons) ne sont jamais exportés."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Recognizer" = "Moteur de reconnaissance"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "L'OCR de Windows est intégré ; Tesseract doit être installé et connaît plus de langues"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages" = "Mes langues"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Mes langues : celles de votre profil Windows. Plus : Paramètres > Heure et langue > Langue et région"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows Integration" = "Intégration à Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({language})" = "Système ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -2532,6 +2892,75 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "Format"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "Tous les formats sont sans perte. 7z (par défaut sous Windows) est compact et s'ouvre dans 7-Zip et Windows 11 ; tar.zst (par défaut ailleurs) est rapide ; Zip s'ouvre partout ; tar.xz est le plus compact et le plus lent"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Compression" = "Compression"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Higher is smaller and slower; nothing is lost at any level" = "Plus élevé = plus compact et plus lent ; rien n'est perdu, quel que soit le niveau"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Fast" = "Rapide"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Normal" = "Normale"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Best" = "Maximale"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Screenshots" = "Captures d'écran"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the screenshots folder" = "Archiver le dossier des captures d'écran"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Recordings" = "Enregistrements"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the recordings folder" = "Archiver le dossier des enregistrements"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the old files Captare uploaded there, in place. Their links stop working; the files stay in the Archive viewer" = "Archiver sur place les anciens fichiers que Captare y a envoyés. Leurs liens cessent de fonctionner ; les fichiers restent dans la visionneuse d'archives"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Encrypt Archives" = "Chiffrer les archives"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock new archives so only you can open them" = "Verrouiller les nouvelles archives pour que vous seul puissiez les ouvrir"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock With" = "Verrouiller avec"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Clé post-quantique hybride (ML-KEM-768 + X25519). Les archives sont des fichiers age : Captare, age 1.3+ et rage les ouvrent avec la clé privée"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "Clé X25519 classique, pour les outils age sans prise en charge post-quantique. Non sûre face aux futurs ordinateurs quantiques"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"AES-256 inside 7z and Zip; tar archives are wrapped in age with the password" = "AES-256 dans 7z et Zip ; les archives tar sont enveloppées dans age avec le mot de passe"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum Key" = "Clé post-quantique"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic Key" = "Clé classique"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Kept encrypted with your other secrets; needed to open the archives" = "Conservé chiffré avec vos autres secrets ; nécessaire pour ouvrir les archives"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Open Archive Viewer" = "Ouvrir la visionneuse d'archives"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum" = "Post-quantique"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic" = "Classique"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "Ajouter des effets d'image"
@@ -2563,6 +2992,72 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "Service ouvert par la tâche « Partager l'URL »"
 
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Over {n} characters" = "Plus de {n} caractères"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "Format du lien"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result est le lien court, sinon le lien, sinon le fichier. Aussi : $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, les codes de date des noms de fichiers et %n pour un saut de ligne."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Copied to the Clipboard" = "Copié dans le presse-papiers"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Copy URL to clipboard\" task" = "Par la tâche « Copier l'URL dans le presse-papiers »"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Opened" = "Ouvert"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Open URL\" task" = "Par la tâche « Ouvrir l'URL »"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "Texte de la notification"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "Réécrire les liens correspondant à"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"A regular expression; leave empty to keep links as they are" = "Une expression régulière ; laissez vide pour garder les liens tels quels"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Not a valid regular expression: {e}" = "Expression régulière non valide : {e}"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Replace With" = "Remplacer par"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$1, $2… put back what the groups matched" = "$1, $2… réinsèrent ce que les groupes ont trouvé"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "Forcer HTTPS"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Turn http:// links into https://" = "Transformer les liens http:// en https://"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "Raccourcir les liens longs"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "Raccourcir les liens plus longs que cela, même sans la tâche « Raccourcir l'URL »"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "Vos formats de copie"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Choix « Copier » supplémentaires dans l'Historique et la fenêtre Après l'envoi, avec les mêmes variables."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Add Format" = "Ajouter un format"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "Capture d'écran"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "Enregistrement d'écran"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "Désactivés (activez-les dans Paramètres → Général)"
 
@@ -2570,9 +3065,10 @@
 "Paused" = "En pause"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Un autre flux de travail porte ce nom : les raccourcis et `workflow:<name>` exécutent le premier."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Un autre flux de travail porte ce nom : les raccourcis et `workflow:<name>` exécutent le premier."
+"Another program (ShareX, for example) already uses this hotkey." = "Un autre programme (ShareX, par exemple) utilise déjà ce raccourci."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Hotkeys & Workflows" = "Raccourcis et flux de travail"
@@ -2581,12 +3077,13 @@
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "Raccourcis globaux : {backend}. Sous Wayland, le bureau gère les raccourcis : Captare les enregistre via le portail GlobalShortcuts, et vous pouvez les modifier dans les paramètres de raccourcis de votre bureau. Chaque flux de travail peut aussi être lancé avec `captare workflow:<name>`."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "Raccourcis globaux : {backend}. Cliquez sur un raccourci, puis appuyez sur les touches ; Esc annule et Backspace le supprime. Chaque flux de travail peut aussi être lancé avec `captare workflow:<name>`."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "Activer les raccourcis"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Pause all shortcuts without removing them (also in the tray menu)" = "Suspendre tous les raccourcis sans les supprimer (aussi dans le menu de la zone de notification)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "Appliquer les raccourcis"
@@ -2595,6 +3092,22 @@
 "Global shortcuts are off" = "Les raccourcis globaux sont désactivés"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "Les raccourcis sont en pause"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "Pas encore appliqué"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "Modifier la tâche…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "Aucun raccourci pour l'instant. Ajoutez-en un, ou utilisez Réinitialiser pour retrouver ceux par défaut."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "TÂCHE"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "RACCOURCI"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "Raccourcis mis à jour"
@@ -2609,6 +3122,12 @@
 "Shortcut changes are not applied yet" = "Les modifications des raccourcis ne sont pas encore appliquées"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "Cliquez à nouveau pour réinitialiser"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "Réinitialiser…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Custom Task Settings" = "Paramètres de tâches personnalisés"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2621,13 +3140,22 @@
 "No delay" = "Aucun délai"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Destinations: image {image} · text {text} · file {file} (copied from the global settings when enabled)" = "Destinations : image {image} · texte {text} · fichier {file} (copiées depuis les paramètres globaux à l'activation)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "After capture" = "Après la capture"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "Après l'envoi"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Fallbacks When an Upload Fails" = "Secours en cas d'échec d'un envoi"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own Screenshots Folder" = "Dossier des captures d'écran propre"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own settings" = "Paramètres propres"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Same as the global settings" = "Identiques aux paramètres globaux"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Raccourci non valide : {error}. Écrivez-le comme Ctrl+Shift+4, Alt+Print ou Meta+F12."
@@ -2771,9 +3299,6 @@
 "Cannot start recording" = "Impossible de démarrer l'enregistrement"
 
 # crates/captare/src/ui/recording.rs
-"Recording starts in {n} s" = "L'enregistrement commence dans {n} s"
-
-# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Enregistrement abandonné"
 
 # crates/captare/src/ui/recording.rs
@@ -2781,6 +3306,18 @@
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Échec de l'enregistrement"
+
+# crates/captare/src/ui/recording.rs
+"Cannot pause the recording" = "Impossible de mettre l'enregistrement en pause"
+
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "Début dans {n}"
+
+# crates/captare/src/ui/recording.rs
+"Resume" = "Reprendre"
+
+# crates/captare/src/ui/recording.rs
+"Pause" = "Pause"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Arrêter et enregistrer"
@@ -2799,6 +3336,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Cannot open the Scrolling Capture window" = "Impossible d'ouvrir la fenêtre Capture avec défilement"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "Tâches rapides"
@@ -2831,10 +3371,19 @@
 "Copied to clipboard" = "Copié dans le presse-papiers"
 
 # crates/captare/src/ui/task_windows.rs
+"COPY AS" = "COPIER EN TANT QUE"
+
+# crates/captare/src/ui/task_windows.rs
 "SHARE" = "PARTAGER"
 
 # crates/captare/src/ui/task_windows.rs
 "Cannot open the After Upload window" = "Impossible d'ouvrir la fenêtre Après l'envoi"
+
+# crates/captare/src/ui/toast.rs
+"Top Center" = "En haut au centre"
+
+# crates/captare/src/ui/toast.rs
+"Bottom Center" = "En bas au centre"
 
 # crates/captare/src/ui/tools/actions.rs
 "Copied {color}" = "{color} copié"
@@ -2862,6 +3411,18 @@
 
 # crates/captare/src/ui/tools/actions.rs
 "Scroll the content slowly. Capture finishes when it stops moving." = "Faites défiler le contenu lentement. La capture se termine quand il ne bouge plus."
+
+# crates/captare/src/ui/scroll_capture.rs
+"This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Cette fenêtre ne défile pas toute seule. Faites-la défiler lentement ; la capture se termine quand elle ne bouge plus."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Finishing…" = "Finalisation…"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture: {n} frames" = "Capture avec défilement : {n} images"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Stop and Keep" = "Arrêter et conserver"
 
 # crates/captare/src/ui/tools/body.rs
 "Paste or Type Text to Upload" = "Collez ou saisissez le texte à envoyer"
@@ -2995,6 +3556,42 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "{path} enregistré"
 
+# crates/captare/src/ui/archive_window.rs
+"Extracted {count} files to {path}" = "{count} fichiers extraits dans {path}"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract To" = "Extraire vers"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To" = "Enregistrer dans"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Choose Your Private Key File" = "Choisissez votre fichier de clé privée"
+
+# crates/captare/src/ui/archive_window.rs
+"View" = "Afficher"
+
+# crates/captare/src/ui/archive_window.rs
+"Open With Default App" = "Ouvrir avec l'application par défaut"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To…" = "Enregistrer dans…"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive in Folder" = "Afficher l'archive dans le dossier"
+
+# crates/captare/src/ui/archive_window.rs
+"Copy Name" = "Copier le nom"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract All To…" = "Tout extraire vers…"
+
+# crates/captare/src/ui/archive_window.rs
+"Forget This Archive" = "Oublier cette archive"
+
+# crates/captare/src/ui/archive_window.rs
+"Search file and archive names" = "Rechercher noms de fichiers et d'archives"
+
 # crates/captare/src/ui/tools/body.rs
 "Contact sheet {width} × {height}" = "Planche contact {width} × {height}"
 
@@ -3009,6 +3606,15 @@
 
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "Effacer"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save Your Private Key" = "Enregistrer votre clé privée"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Key File" = "Fichier de clé"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private key saved to {path}. Keep a copy somewhere safe" = "Clé privée enregistrée dans {path}. Conservez-en une copie en lieu sûr"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Raccourcissement…"
@@ -3111,6 +3717,9 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Suivant"
+
+# crates/captare/src/ui/archive_window.rs
+"Play" = "Lire"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "Masquer les commandes (H)"
@@ -3226,6 +3835,12 @@
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "Modifié"
 
+# crates/captare/src/ui/archive_window.rs
+"The archive was moved or deleted" = "L'archive a été déplacée ou supprimée"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive" = "Afficher l'archive"
+
 # crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "Dimensions"
 
@@ -3258,6 +3873,27 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Position" = "Position"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Main Screen" = "Écran principal"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Screen with the Pointer" = "Écran avec le pointeur"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Close by Itself" = "Se fermer automatiquement"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Off: it stays until clicked" = "Désactivé : elle reste jusqu'à un clic"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Shown For" = "Durée d'affichage"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before it fades; it stays while the pointer is over it" = "Secondes avant qu'elle ne s'estompe ; elle reste tant que le pointeur est dessus"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Fade Out" = "Fondu de sortie"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Apply to All" = "Appliquer à toutes"
@@ -3393,6 +4029,30 @@
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "JPEG Quality" = "Qualité JPEG"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Remove Private Metadata" = "Supprimer les métadonnées privées"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Window Borders" = "Bordures de fenêtre"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Clipboard Text as a File" = "Texte du presse-papiers en fichier"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Notifications and Sounds" = "Notifications et sons"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (not set up)" = "{name} (non configuré)"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (fallback {n})" = "{name} (secours {n})"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No Fallbacks" = "Aucun secours"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "Enregistré"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "Les fichiers sont enregistrés sous <name>_resized.<ext> ; les originaux ne sont jamais remplacés."
@@ -3865,6 +4525,12 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Off" = "Désactivé"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Time Limit" = "Durée maximale"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Stop and save after this long; the bar counts down" = "Arrêter et enregistrer après cette durée ; la barre affiche le décompte"
+
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "Échelle ×2 (plus proche voisin)"
 
@@ -3897,6 +4563,12 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Preview" = "Aperçu"
+
+# crates/captare/src/ui/archive_window.rs
+"Select a file to see it here; double-click to view it full size" = "Sélectionnez un fichier pour le voir ici ; double-cliquez pour l'afficher en taille réelle"
+
+# crates/captare/src/ui/archive_window.rs
+"Inside the Archive" = "Dans l'archive"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Export Scale" = "Échelle d'exportation"
@@ -4168,6 +4840,57 @@
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Capture avec défilement"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Automatically" = "Défiler automatiquement"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare fait défiler la zone ; désactivé : vous la faites défiler et la capture suit"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not available on this system: you scroll the area and the capture follows" = "Non disponible sur ce système : vous faites défiler la zone et la capture suit"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Start at the Top" = "Commencer en haut"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Amount" = "Pas de défilement"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mouse wheel steps between frames" = "Crans de molette entre les images"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Wait Between Frames" = "Attente entre les images"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Give slow pages longer to settle" = "Laisser plus de temps aux pages lentes pour se stabiliser"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Use the Real Mouse Wheel" = "Utiliser la vraie molette de la souris"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "Pour les programmes qui ignorent le défilement venu de l'extérieur ; le pointeur se déplace sur la zone pendant l'opération"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Most Frames" = "Nombre maximal d'images"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show the Result First" = "Afficher d'abord le résultat"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check the stitched image before the after-capture tasks" = "Vérifier l'image assemblée avant les tâches après la capture"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "Style"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "Ce bureau ne peut pas positionner les fenêtres contextuelles de Captare ; ses propres notifications sont donc utilisées"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "La fenêtre contextuelle de Captare affiche un aperçu et réagit aux clics ; celle du système suit votre bureau"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare" = "Captare"
+
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "Capture de texte (OCR)"
 
@@ -4188,6 +4911,12 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Abort Recording" = "Abandonner l'enregistrement"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Pause or Resume Recording" = "Mettre en pause ou reprendre l'enregistrement"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Record Last Region (GIF)" = "Enregistrer la dernière région (GIF)"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Clipboard (Preview First)" = "Envoyer le presse-papiers (avec aperçu)"
@@ -4470,6 +5199,15 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Unsharp Mask" = "Masque flou"
 
+# captare-core: ImageEffect::name (Image Effects)
+"Window Frame" = "Cadre de fenêtre"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Feather Edges" = "Adoucir les bords"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Overlay" = "Superposition de dégradé"
+
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "Largeur (0 = proportionnelle)"
 
@@ -4634,6 +5372,45 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Add" = "Ajouter"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Post-Quantum Key…" = "Créer une clé post-quantique…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Classic Key…" = "Créer une clé classique…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Key Pair" = "Créer une paire de clés"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Makes a new key: the private key is saved only where you choose, the public key is added here. Keep the private key safe: without it, archives locked to this key can't be opened" = "Crée une nouvelle clé : la clé privée est enregistrée uniquement à l'endroit que vous choisissez, la clé publique est ajoutée ici. Conservez la clé privée en lieu sûr : sans elle, les archives verrouillées avec cette clé ne peuvent pas être ouvertes"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Asked for when needed" = "Demandée si nécessaire"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private Key for Opening" = "Clé privée pour l'ouverture"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Used by the Archive viewer to open locked archives (optional)" = "Utilisée par la visionneuse d'archives pour ouvrir les archives verrouillées (facultatif)"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Choose…" = "Choisir…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "Modifier la tâche…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "Remplacer tous les raccourcis par ceux par défaut"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "Appuyez sur une touche…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "Cliquez, puis appuyez sur les touches. Esc annule, Backspace supprime le raccourci."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "Activé"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "Quantité"
@@ -4857,6 +5634,9 @@
 # captare-core: image effect option (Image Effects)
 "Alpha" = "Alpha"
 
+# captare-core: image effect option (Image Effects)
+"Mac" = "Mac"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "Couleur unie"
 
@@ -4962,6 +5742,15 @@
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "Mot de passe"
 
+# crates/captare/src/ui/archive_window.rs
+"Unlock" = "Déverrouiller"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a key: choose your private key file" = "{name} est verrouillé par une clé : choisissez votre fichier de clé privée"
+
+# crates/captare/src/ui/archive_window.rs
+"Choose Key File…" = "Choisir le fichier de clé…"
+
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "Public"
 
@@ -5060,6 +5849,9 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Region" = "Région"
+
+# crates/captare/src/ui/tray_menu.rs
+"Record" = "Enregistrer"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "Bucket"
@@ -5869,6 +6661,9 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Date, random and computer name tokens, filled in in parameters, headers, arguments and Data." = "Codes de date, aléatoires et du nom de l'ordinateur, remplacés dans les paramètres, en-têtes, arguments et Data."
 
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+"Custom uploaders" = "Services d'envoi personnalisés"
+
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Organize Folders" = "Organiser les dossiers"
 
@@ -5926,6 +6721,12 @@
 # Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} n'a attribué aucune touche à ce raccourci (elle est peut-être déjà prise). Choisissez-en une dans « Paramètres des raccourcis du bureau… »."
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} utilise {key} pour ce raccourci. Pour le changer, utilisez « Paramètres des raccourcis du bureau… »."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "Désactivé"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "Aucun raccourci"
 
 # Updates, Close to Tray
 "Close to Tray" = "Fermer dans la zone de notification"

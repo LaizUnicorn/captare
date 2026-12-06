@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use crate::command::{Command, Page};
 
+mod archive;
 mod capture;
 pub mod clipboard;
 mod config;
@@ -146,6 +147,8 @@ pub enum Cmd {
     Ocr(OcrArgs),
     /// Compute or check file checksums
     Hash(HashArgs),
+    /// Pack old screenshots and recordings into archives, as set in Settings → Archive
+    Archive(ArchiveArgs),
     /// Show or remove private metadata (GPS, camera, dates) in images
     Metadata {
         #[command(subcommand)]
@@ -590,6 +593,16 @@ impl AlgorithmArg {
 }
 
 #[derive(Args, Debug)]
+pub struct ArchiveArgs {
+    /// Only list what would be archived
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Archive files older than this many days (default: the setting, 90 unless changed)
+    #[arg(long, value_name = "DAYS")]
+    pub older_than: Option<u32>,
+}
+
+#[derive(Args, Debug)]
 pub struct HashArgs {
     /// Files to hash
     #[arg(required = true, value_name = "FILE")]
@@ -711,6 +724,10 @@ pub enum RecordCmd {
     Stop,
     /// Stop recording and discard it
     Abort,
+    /// Pause the recording (Windows and macOS)
+    Pause,
+    /// Resume a paused recording
+    Resume,
 }
 
 #[derive(Args, Debug, Default)]
@@ -769,6 +786,8 @@ pub enum OpenTarget {
     About,
     /// History statistics
     Stats,
+    /// The Archive viewer (files packed away by archiving)
+    Archive,
     /// Old name of `history`
     #[value(hide = true)]
     HistoryWindow,
@@ -798,6 +817,7 @@ impl OpenTarget {
             OpenTarget::Settings => page(Page::Settings),
             OpenTarget::About => page(Page::About),
             OpenTarget::Stats => Command::ShowStats,
+            OpenTarget::Archive => Command::ShowArchive,
             OpenTarget::ScreenshotsFolder => Command::run(A::OpenScreenshotsFolder),
         }
     }

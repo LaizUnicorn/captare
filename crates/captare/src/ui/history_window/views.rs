@@ -32,7 +32,7 @@ impl HistoryWindow {
             (Some(EntryKind::Text), tr("Text")),
             (Some(EntryKind::Url), tr("URLs")),
         ];
-        let ranges = [(Range::Any, tr("Any Time")), (Range::Today, tr("Today")), (Range::Week, tr("7 Days")), (Range::Month, tr("30 Days")), (Range::Year, tr("This Year"))];
+        let ranges = [(Range::Any, tr("Any Time")), (Range::Today, tr("Today")), (Range::Week, tr("7 Days")), (Range::Month, tr("30 Days")), (Range::Year, tr("This Year")), (Range::Custom, tr("Dates…"))];
         let views = [(View::List, tr("List")), (View::Grid, tr("Grid")), (View::Stats, tr("Stats"))];
         let host_label = self.host.clone().unwrap_or_else(|| tr("All Hosts").into());
         let fav = self.favorites_only;
@@ -96,12 +96,16 @@ impl HistoryWindow {
                 },
                 t,
             ))
+            .when(self.range == Range::Custom, |d| d.child(self.date_fields(t, cx)))
             .child(dropdown_button("hw-host", "cloud", host_label, Dropdown::Host, cx))
             .child(dropdown_button("hw-sort", "sort", sort_label(self.sort).to_string(), Dropdown::Sort, cx))
             .child(tool_button("star", tr("Favorites Only"), fav, t).on_click(cx.listener(move |hw, _, _, cx| {
                 hw.favorites_only = !fav;
                 hw.reload(cx);
             })));
+        if self.view == View::List {
+            row2 = row2.child(dropdown_button("hw-cols", "grid", tr("Columns").to_string(), Dropdown::Columns, cx));
+        }
         if self.view == View::Grid {
             row2 = row2.child(segmented(
                 "hw-thumb",
@@ -162,10 +166,44 @@ impl HistoryWindow {
             .into_any_element()
     }
 
+    /// From / To fields of the custom date range; a field turns red while its date is
+    /// not valid.
+    fn date_fields(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let field = |id: &'static str, state: &Entity<EditableTextState>, placeholder: &'static str, cx: &mut Context<Self>| {
+            let text = state.read(cx).as_str().trim().to_string();
+            let bad = !text.is_empty() && super::parse_date(&text).is_none();
+            text_input(id)
+                .state(state.downgrade())
+                .placeholder(placeholder)
+                .placeholder_color(t.text_muted)
+                .caret_color(hsla(t.accent))
+                .w(px(108.0))
+                .whitespace_nowrap()
+                .overflow_x_scroll()
+                .px_2()
+                .py(px(5.0))
+                .rounded(px(t.radius))
+                .border_1()
+                .border_color(if bad { t.danger } else { t.border })
+                .bg(t.surface)
+                .text_sm()
+                .text_color(t.text)
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(field("hw-from", &self.from_date.clone(), tr("From"), cx))
+            .child(div().text_sm().text_color(t.text_muted).child("–"))
+            .child(field("hw-to", &self.to_date.clone(), tr("To"), cx))
+    }
+
     pub(super) fn list(&self, t: &Theme, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let show_url = width >= 1050.0;
-        let show_host = width >= 900.0;
-        let show_size = width >= 780.0;
+        // Each optional column shows when switched on and there is room for it.
+        let on = |c: &str| !self.hidden_columns.iter().any(|h| h == c);
+        let show_url = on("url") && width >= 1050.0;
+        let show_host = on("host") && width >= 900.0;
+        let show_size = on("size") && width >= 780.0;
         let sort = self.sort;
         // Column headers sort the list (Date toggles newest/oldest first).
         let header_cell = |id: &'static str, w: Option<f32>, label: String, by: Option<HistorySort>, cx: &mut Context<Self>| {
@@ -443,6 +481,14 @@ impl HistoryWindow {
         for (h, n) in st.by_host.iter().take(12) {
             hosts = hosts.child(bar_row(h.clone(), *n, max_host));
         }
+        let max_ext = st.by_extension.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        let mut exts = card(Some(tr("By File Type")), t);
+        if st.by_extension.is_empty() {
+            exts = exts.child(muted(tr("No files yet."), t));
+        }
+        for (e, n) in st.by_extension.iter().take(12) {
+            exts = exts.child(bar_row(format!(".{e}"), *n, max_ext));
+        }
         // Last 30 days as a column chart.
         let today = Local::now().date_naive();
         let days: Vec<(chrono::NaiveDate, u64)> = (0..30)
@@ -496,7 +542,7 @@ impl HistoryWindow {
                         .child(tr("Today")),
                 ),
             )
-            .child(div().flex().flex_wrap().gap_3().items_start().child(div().flex_1().min_w(px(280.0)).child(kinds)).child(div().flex_1().min_w(px(280.0)).child(hosts)))
+            .child(div().flex().flex_wrap().gap_3().items_start().child(div().flex_1().min_w(px(280.0)).child(kinds)).child(div().flex_1().min_w(px(280.0)).child(hosts)).child(div().flex_1().min_w(px(280.0)).child(exts)))
             .into_any_element()
     }
 }

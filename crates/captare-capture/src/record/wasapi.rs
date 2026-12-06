@@ -33,19 +33,22 @@ pub(crate) struct Track {
     path: PathBuf,
     format: RawFormat,
     stop: Arc<AtomicBool>,
+    /// While set, the sound is dropped (the video is paused too).
+    paused: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<Result<()>>>,
 }
 
 impl Track {
     fn start(loopback: bool, path: PathBuf) -> Result<Track> {
         let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let (p, s) = (path.clone(), stop.clone());
+        let (p, s, ps) = (path.clone(), stop.clone(), paused.clone());
         let thread = std::thread::Builder::new()
             .name(if loopback { "captare-audio-system" } else { "captare-audio-mic" }.into())
-            .spawn(move || capture(loopback, &p, &s, tx))?;
+            .spawn(move || capture(loopback, &p, &s, &ps, tx))?;
         match rx.recv() {
-            Ok(Ok(format)) => Ok(Track { path, format, stop, thread: Some(thread) }),
+            Ok(Ok(format)) => Ok(Track { path, format, stop, paused, thread: Some(thread) }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 let _ = std::fs::remove_file(&path);
@@ -118,6 +121,13 @@ pub(crate) struct AudioMux {
 }
 
 impl AudioMux {
+    /// Pause or resume every source.
+    pub fn set_paused(&self, paused: bool) {
+        for t in &self.tracks {
+            t.paused.store(paused, Ordering::SeqCst);
+        }
+    }
+
     /// Stop the sound, mux it with the finished video into `output`, and remove the
     /// temporary files. When there is no usable sound (or muxing fails) the video is
     /// kept without it rather than lost.
@@ -205,7 +215,7 @@ fn raw_format(f: *const WAVEFORMATEX) -> Result<RawFormat> {
 
 /// The capture thread: set up WASAPI, report the format through `ready`, then copy
 /// packets to `path` until `stop`.
-fn capture(loopback: bool, path: &Path, stop: &AtomicBool, ready: std::sync::mpsc::SyncSender<Result<RawFormat>>) -> Result<()> {
+fn capture(loopback: bool, path: &Path, stop: &AtomicBool, paused: &AtomicBool, ready: std::sync::mpsc::SyncSender<Result<RawFormat>>) -> Result<()> {
     // SAFETY: COM is initialised for this thread only and uninitialised on return.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     struct ComGuard;
@@ -245,13 +255,21 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, ready: std::sync::mps
     // SAFETY: starting the stream initialised above.
     unsafe { client.Start()? };
     let _ = ready.send(Ok(format.clone()));
-    let started = Instant::now();
+    // Time recorded so far, without the time spent paused.
+    let mut active = Duration::ZERO;
+    let mut last = Instant::now();
     let rate = format.rate as u64;
     let mut written: u64 = 0;
     let zeros = vec![0u8; block * 4800];
     let mut result = Ok(());
     'run: while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
+        let now = Instant::now();
+        let is_paused = paused.load(Ordering::SeqCst);
+        if !is_paused {
+            active += now - last;
+        }
+        last = now;
         loop {
             // SAFETY: the capture client's buffer is valid between GetBuffer and
             // ReleaseBuffer, and holds `frames * block` bytes.
@@ -270,13 +288,15 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, ready: std::sync::mps
                     break 'run;
                 }
                 let bytes = frames as usize * block;
-                let w = if data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                let w = if is_paused {
+                    Ok(())
+                } else if data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                     write_zeros(&mut out, &zeros, bytes)
                 } else {
                     out.write_all(std::slice::from_raw_parts(data, bytes))
                 };
                 let _ = cap.ReleaseBuffer(frames);
-                w.map(|_| frames)
+                w.map(|_| if is_paused { 0 } else { frames })
             };
             match packet {
                 Ok(frames) => written += frames as u64,
@@ -288,7 +308,7 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, ready: std::sync::mps
         }
         // The loopback stream sends nothing while nothing plays: fill the gap with
         // silence so the sound stays in step with the video.
-        let expected = (started.elapsed().as_secs_f64() * rate as f64) as u64;
+        let expected = (active.as_secs_f64() * rate as f64) as u64;
         if expected > written + rate / 10 {
             let pad = expected - written - rate / 50;
             if let Err(e) = write_zeros(&mut out, &zeros, pad as usize * block) {

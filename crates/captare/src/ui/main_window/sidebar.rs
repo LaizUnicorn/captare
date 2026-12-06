@@ -19,7 +19,11 @@ impl MainWindow {
         let mut nav = div().id("nav").flex_1().min_h_0().flex().flex_col().gap_0p5().px_2().pb_2().overflow_y_scroll().track_scroll(&self.nav_scroll);
         let mut light = false;
         let mut seen: Vec<Page> = Vec::new();
+        let archive_shown = crate::ui::archive_window::available(cx);
         for (i, (n, ic, label)) in nav_items().into_iter().enumerate() {
+            if matches!(n, Nav::Call(_)) && ic == "archive" && !archive_shown {
+                continue;
+            }
             if matches!(n, Nav::Sep) {
                 light = true;
                 nav = nav.child(div().h(px(9.0)).flex_none().flex().items_center().px_3().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))));

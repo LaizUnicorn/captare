@@ -9,6 +9,8 @@
 #[macro_use]
 mod i18n;
 mod app;
+mod archiving;
+mod archiving_remote;
 mod cli;
 mod command;
 mod debug_hooks;
@@ -19,6 +21,7 @@ mod images;
 mod import;
 mod ipc;
 mod pipeline;
+mod shell_integration;
 mod state;
 mod theme;
 mod tray;

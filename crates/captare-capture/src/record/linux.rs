@@ -213,6 +213,8 @@ fn gst_encoder(enc: VideoEncoder, quality: u32, fps: u32, lossless: bool) -> Res
             return Ok(format!("vah264enc rate-control=cqp qpi=1 qpp=1 qpb=1 key-int-max={gop}"));
         }
     }
+    // AMF and Quick Sync are Windows names: here they mean the hardware choice of Auto.
+    let enc = if matches!(enc, VideoEncoder::Amf | VideoEncoder::Qsv) { VideoEncoder::Auto } else { enc };
     let choice = match enc {
         VideoEncoder::Vaapi if va() => "va",
         VideoEncoder::Vaapi => bail!("VA-API H.264 encoder (vah264enc) not available"),
@@ -224,6 +226,7 @@ fn gst_encoder(enc: VideoEncoder, quality: u32, fps: u32, lossless: bool) -> Res
         VideoEncoder::Auto if gst_has("nvh264enc") => "nv",
         VideoEncoder::Auto if x264() => "x264",
         VideoEncoder::Auto => "openh264",
+        VideoEncoder::Amf | VideoEncoder::Qsv => unreachable!("mapped to Auto above"),
     };
     Ok(match choice {
         "va" => format!("vah264enc rate-control=cqp qpi={q} qpp={q} qpb={q} key-int-max={gop}"),
@@ -469,7 +472,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
     };
 
     let want_vaapi = matches!(opts.encoder, VideoEncoder::Vaapi)
-        || (matches!(opts.encoder, VideoEncoder::Auto) && std::path::Path::new("/dev/dri/renderD128").exists() && opts.format != VideoFormat::Webm);
+        || (matches!(opts.encoder, VideoEncoder::Auto | VideoEncoder::Amf | VideoEncoder::Qsv) && std::path::Path::new("/dev/dri/renderD128").exists() && opts.format != VideoFormat::Webm);
     let mut child = build(want_vaapi)?.spawn().context("starting ffmpeg")?;
     std::thread::sleep(std::time::Duration::from_millis(500));
     if !matches!(child.try_wait(), Ok(None)) && want_vaapi {

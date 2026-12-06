@@ -1,0 +1,425 @@
+//! Scrolling capture (ShareX's "Scrolling capture"): select an area, then Captare scrolls
+//! it (or follows the user's scrolling where it cannot), grabs a frame after each step and
+//! stitches them into one tall image. A small bar shows the frame count with Stop and
+//! Cancel; the result can be checked before it goes through the after-capture tasks.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use captare_core::Rect;
+use futures::channel::oneshot;
+use gpui::{App, AsyncApp, Bounds, Context, FocusHandle, KeyDownEvent, RenderImage, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, size};
+use image::RgbaImage;
+
+use crate::i18n::tr;
+use crate::pipeline;
+use crate::state::AppState;
+use crate::theme::{Theme, with_alpha};
+use crate::ui::overlay::OverlayMode;
+use crate::ui::widgets::*;
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static FRAMES: AtomicU32 = AtomicU32::new(0);
+
+/// Start a scrolling capture; while one runs, the same command stops it.
+pub fn start(workflow: Option<String>, cx: &mut App) {
+    if RUNNING.load(Ordering::SeqCst) {
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
+    if AppState::get(cx).overlay_open {
+        return;
+    }
+    RUNNING.store(true, Ordering::SeqCst);
+    STOP.store(false, Ordering::SeqCst);
+    CANCEL.store(false, Ordering::SeqCst);
+    FRAMES.store(0, Ordering::SeqCst);
+    cx.spawn(async move |cx| {
+        run(workflow, cx).await;
+        RUNNING.store(false, Ordering::SeqCst);
+    })
+    .detach();
+}
+
+async fn run(workflow: Option<String>, cx: &mut AsyncApp) {
+    let test_region = crate::debug_hooks::value(crate::debug_hooks::SCROLL_REGION).and_then(|v| {
+        let n: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        (n.len() == 4).then(|| Rect::new(n[0], n[1], n[2].max(1), n[3].max(1)))
+    });
+    let region = match test_region {
+        Some(r) => r,
+        None => {
+            let (shots, windows) = match pipeline::grab(cx, true).await {
+                Ok(v) => v,
+                Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
+            };
+            let Some(res) = pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
+                return;
+            };
+            res.region
+        }
+    };
+    let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+    let s = cx.update(|cx| AppState::config(cx).with_task(&task).scrolling.clone());
+    let mut auto = s.auto_scroll && captare_capture::can_auto_scroll();
+    let bar = cx.update(|cx| open_bar(region, cx));
+    if !auto {
+        cx.update(|cx| pipeline::notify_text(tr("Scrolling capture"), tr("Scroll the content slowly. Capture finishes when it stops moving."), cx));
+    }
+    // Let the overlay go away before the first frame.
+    cx.background_executor().timer(Duration::from_millis(250)).await;
+
+    let delay = Duration::from_millis(s.scroll_delay_ms.clamp(50, 5000) as u64);
+    let max_frames = s.max_frames.clamp(2, 500) as usize;
+    let mut frames: Vec<RgbaImage> = Vec::new();
+    let mut failed = None;
+
+    if auto && s.scroll_to_top {
+        // Up until the content stops moving (a long page needs several big steps).
+        let mut last = None;
+        for _ in 0..30 {
+            if CANCEL.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
+                break;
+            }
+            if let Err(e) = captare_capture::scroll_area(region, -25, s.real_wheel) {
+                log::info!("scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                auto = false;
+                break;
+            }
+            cx.background_executor().timer(delay).await;
+            match frame(region, cx).await {
+                Ok(f) => {
+                    if last.as_ref().is_some_and(|l: &RgbaImage| l.as_raw() == f.as_raw()) {
+                        break;
+                    }
+                    last = Some(f);
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut unchanged = 0;
+    while failed.is_none() && frames.len() < max_frames {
+        if CANCEL.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        if !auto {
+            cx.background_executor().timer(Duration::from_millis(450)).await;
+        }
+        let f = match frame(region, cx).await {
+            Ok(f) => f,
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        };
+        if frames.last().is_some_and(|l| l.as_raw() == f.as_raw()) {
+            unchanged += 1;
+            if auto {
+                // The end of the content: a step that changed nothing, twice over.
+                if unchanged >= 2 {
+                    if frames.len() == 1 {
+                        // Nothing moved at all: this window ignores scrolling from
+                        // outside. Let the user scroll it instead.
+                        auto = false;
+                        unchanged = 0;
+                        cx.update(|cx| {
+                            pipeline::notify_text(tr("Scrolling capture"), tr("This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving."), cx)
+                        });
+                        continue;
+                    }
+                    break;
+                }
+            } else if (unchanged >= 4 && frames.len() > 1) || unchanged >= 12 {
+                // Done once the user stopped scrolling, or when nothing moved for ~5 s.
+                break;
+            }
+        } else {
+            unchanged = 0;
+            frames.push(f);
+            FRAMES.store(frames.len() as u32, Ordering::SeqCst);
+        }
+        if auto {
+            if let Err(e) = captare_capture::scroll_area(region, s.scroll_amount.clamp(1, 20) as i32, s.real_wheel) {
+                log::info!("scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                auto = false;
+                continue;
+            }
+            cx.background_executor().timer(delay).await;
+        }
+    }
+
+    if let Some(bar) = bar {
+        let _ = bar.update(cx, |_, window, _| window.remove_window());
+    }
+    if let Some(e) = failed {
+        return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx));
+    }
+    if CANCEL.load(Ordering::SeqCst) || frames.is_empty() {
+        return;
+    }
+    let img = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
+    let img = if s.show_result {
+        match cx.update(|cx| result_window(img, cx)).await {
+            Ok(Choice::Use(img)) => img,
+            Ok(Choice::Edit(img)) => match cx.update(|cx| crate::ui::editor::open(img, crate::ui::editor::EditorMode::Pipeline, cx)).await {
+                Ok(Some(img)) => img,
+                _ => return,
+            },
+            _ => return,
+        }
+    } else {
+        img
+    };
+    if let Err(e) = pipeline::process_image(img, Default::default(), task, cx).await {
+        cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
+    }
+}
+
+/// One frame of the area. Never with the cursor: a pointer over the area would make every
+/// frame differ and end up in the stitched image.
+async fn frame(region: Rect, cx: &mut AsyncApp) -> anyhow::Result<RgbaImage> {
+    let (shots, _) = pipeline::grab_with(cx, false, false, Some(false)).await?;
+    Ok(cx.background_spawn(async move { captare_capture::stitch(&shots, region) }).await)
+}
+
+// ---------------------------------------------------------------------------------------
+// The bar
+
+struct Bar;
+
+impl Render for Bar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx).clone();
+        let n = FRAMES.load(Ordering::SeqCst);
+        let stopping = STOP.load(Ordering::SeqCst) || CANCEL.load(Ordering::SeqCst);
+        let label = if stopping { tr("Finishing…").to_string() } else { trf!("Scrolling capture: {n} frames", n) };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded_full()
+            .bg(with_alpha(t.bg, 0.96))
+            .border_1()
+            .border_color(t.border)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(div().flex_none().size(px(10.0)).rounded_full().bg(t.accent))
+            .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
+            .child(div().flex_1())
+            .child(icon_button("stop", tr("Stop and Keep"), &t).on_click(|_, _, _| STOP.store(true, Ordering::SeqCst)))
+            .child(icon_button("close", tr("Cancel"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
+    }
+}
+
+/// The bar sits just above the area (below it when there is no room), on its monitor,
+/// and is left out of the frames.
+fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
+    let (w, h) = (300.0, 44.0);
+    let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(region.x + region.w / 2, region.y + region.h / 2).cloned());
+    let disp = match &monitor {
+        Some(m) => Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32)))),
+        None => crate::ui::window::primary_area(cx),
+    };
+    let display_id = monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
+    let x = region.x as f32 + (region.w as f32 - w) / 2.0;
+    let y = if region.y > 60 { region.y as f32 - h - 12.0 } else { region.bottom() as f32 + 12.0 };
+    let (x, y) = match disp {
+        Some(b) => {
+            let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+            (x.clamp(bx + 4.0, (bx + bw - w - 4.0).max(bx + 4.0)), y.clamp(by + 4.0, (by + bh - h - 4.0).max(by + 4.0)))
+        }
+        None => (x, y),
+    };
+    #[allow(unused_mut)]
+    let mut kind = WindowKind::PopUp;
+    #[cfg(target_os = "linux")]
+    if captare_capture::has_layer_shell() {
+        use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+        let ox = disp.map(|b| f32::from(b.origin.x)).unwrap_or(0.0);
+        let oy = disp.map(|b| f32::from(b.origin.y)).unwrap_or(0.0);
+        kind = WindowKind::LayerShell(LayerShellOptions {
+            namespace: "captare-scrolling".into(),
+            layer: Layer::Overlay,
+            anchor: Anchor::TOP | Anchor::LEFT,
+            exclusive_zone: None,
+            exclusive_edge: None,
+            margin: Some((px((y - oy).max(0.0)), px(0.0), px(0.0), px((x - ox).max(0.0)))),
+            keyboard_interactivity: KeyboardInteractivity::None,
+        });
+    }
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))),
+        titlebar: None,
+        kind,
+        focus: false,
+        show: true,
+        is_movable: true,
+        is_resizable: false,
+        is_minimizable: false,
+        app_id: Some(format!("{}.Scrolling", captare_core::APP_ID)),
+        display_id,
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        #[cfg(target_os = "linux")]
+        linux_window_background: gpui::LinuxWindowBackground::Transparent,
+        ..Default::default()
+    };
+    match cx.open_window(opts, |_, cx| {
+        cx.new(|cx| {
+            // Repaint four times a second for the frame count.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Bar
+        })
+    }) {
+        Ok(h) => {
+            #[cfg(windows)]
+            if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
+                captare_capture::exclude_from_capture(hwnd);
+            }
+            Some(h)
+        }
+        Err(e) => {
+            log::warn!("scrolling capture bar unavailable: {e:#}");
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The result window
+
+enum Choice {
+    Use(RgbaImage),
+    Edit(RgbaImage),
+}
+
+struct ResultView {
+    image: Option<RgbaImage>,
+    render: Arc<RenderImage>,
+    done: Option<oneshot::Sender<Choice>>,
+    focus: FocusHandle,
+}
+
+impl ResultView {
+    fn finish(&mut self, edit: Option<bool>, window: &mut Window) {
+        if let (Some(tx), Some(img), Some(edit)) = (self.done.take(), self.image.take(), edit) {
+            let _ = tx.send(if edit { Choice::Edit(img) } else { Choice::Use(img) });
+        }
+        // Dropping the sender (Cancel) resolves the receiver with an error.
+        self.done = None;
+        window.remove_window();
+    }
+}
+
+impl Render for ResultView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx).clone();
+        let s = self.render.size(0);
+        let (w, h) = (s.width.0, s.height.0);
+        let img = self.render.clone();
+        let root = div()
+            .id("scroll-result")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                "escape" => v.finish(None, w),
+                "enter" => v.finish(Some(false), w),
+                _ => {}
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(
+                // Tall results scroll: shown at the window's width, never enlarged.
+                div().id("scroll-result-view").flex_1().min_h_0().overflow_y_scroll().p_3().child(
+                    canvas(
+                        |_, _, _| {},
+                        move |b, _, w, _| {
+                            let s = img.size(0);
+                            let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
+                            if iw <= 0.0 || ih <= 0.0 {
+                                return;
+                            }
+                            let sc = (f32::from(b.size.width) / iw).min(1.0);
+                            let r = Bounds::new(point(b.origin.x + (b.size.width - px(iw * sc)) / 2.0, b.origin.y), size(px(iw * sc), px(ih * sc)));
+                            let _ = w.paint_image(b, r, Default::default(), 0.0, img.clone(), 0, false);
+                        },
+                    )
+                    .w_full()
+                    .h(px(self.shown_height(window))),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(muted(trf!("{w} × {h} px", w, h), &t))
+                    .child(div().flex_1())
+                    .child(button("sr-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))))
+                    .child(button("sr-edit", tr("Open in Editor"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(Some(true), w))))
+                    .child(button("sr-done", tr("Continue"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, _| v.finish(Some(false), w)))),
+            );
+        crate::ui::csd::frame(root, window, cx)
+    }
+}
+
+impl ResultView {
+    /// Height of the preview at the window's content width (24 px of padding).
+    fn shown_height(&self, window: &Window) -> f32 {
+        let s = self.render.size(0);
+        let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
+        if iw <= 0.0 {
+            return 0.0;
+        }
+        let avail = (f32::from(window.viewport_size().width) - 24.0).max(1.0);
+        ih * (avail / iw).min(1.0)
+    }
+}
+
+/// Show the stitched image; resolves with what to do with it, or an error when cancelled.
+fn result_window(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Choice> {
+    let (tx, rx) = oneshot::channel();
+    // Within the largest texture the GPU takes (a long page can be tens of thousands of
+    // pixels tall); the full image goes on unchanged.
+    let render = crate::images::to_render(&captare_image::encode::thumbnail(&image, 1600, 16000));
+    let opts = crate::ui::window::tool_window_options(tr("Scrolling Capture"), 720.0, 640.0, (420.0, 300.0), cx);
+    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+        let view = cx.new(|cx| ResultView { image: Some(image), render, done: Some(tx), focus: cx.focus_handle() });
+        let fh = view.read(cx).focus.clone();
+        fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |_, cx| {
+            v2.update(cx, |v, _| v.done = None);
+            true
+        });
+        view
+    });
+    if let Err(e) = res {
+        crate::pipeline::error(tr("Cannot open the Scrolling Capture window"), &e, cx);
+    }
+    rx
+}

@@ -5,11 +5,13 @@
 //! timeouts and capped output; see [`proc`].
 
 pub mod actions;
+pub mod archive;
 pub mod color;
 pub mod hash;
 pub mod indexer;
 pub mod monitor_test;
 pub mod ocr;
+pub mod ocr_windows;
 pub mod proc;
 pub mod qr;
 pub mod sound;

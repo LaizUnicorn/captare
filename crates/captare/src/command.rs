@@ -41,6 +41,10 @@ pub enum Command {
     PinImage {
         path: PathBuf,
     },
+    /// Import ShareX custom uploader files (`captare FILE.sxcu`, opening one in Explorer).
+    ImportUploaders {
+        paths: Vec<PathBuf>,
+    },
     OpenUrl {
         url: String,
     },
@@ -58,13 +62,15 @@ pub enum Command {
     },
     /// The history window's statistics view.
     ShowStats,
+    /// Open the Archive viewer.
+    ShowArchive,
     ReloadConfig,
     /// Tray icon primary click: runs the configured tray action.
     TrayClick,
     /// Tray icon middle click.
     TrayMiddleClick,
-    /// Right click on the XEmbed tray icon: open the tray menu at this screen position
-    /// (X11 root coordinates). Never sent by the command line.
+    /// Right click on the tray icon (XEmbed on X11, and Windows): open Captare's tray
+    /// menu at this screen position (logical pixels). Never sent by the command line.
     #[serde(skip)]
     TrayMenu {
         x: i32,
@@ -76,6 +82,11 @@ pub enum Command {
     ShowMessage {
         heading: String,
         message: String,
+    },
+    /// Show Captare's notification pop-up. Never sent by the command line.
+    #[serde(skip)]
+    Toast {
+        spec: Box<crate::ui::toast::Spec>,
     },
     SetAfterCapture {
         tasks: Vec<captare_core::AfterCaptureTask>,
@@ -118,6 +129,11 @@ pub enum Command {
     /// Stop (or abort) the recording; replies once the file has been processed.
     RecordStop {
         abort: bool,
+    },
+    /// Pause (`Some(true)`), resume (`Some(false)`) or toggle (`None`) the recording;
+    /// replies with whether it is paused.
+    RecordPause {
+        pause: Option<bool>,
     },
     /// Pick a color on screen; replies with it (nothing is copied).
     PickColor,

@@ -166,6 +166,11 @@ impl ImageEffect {
             MotionBlur { distance: 12, angle: 0.0 },
             MedianFilter { radius: 2 },
             UnsharpMask { radius: 2.0, amount: 1.0, threshold: 0 },
+            // Framing
+            WindowFrame { style: FrameStyle::Mac, dark: false },
+            InnerShadow { size: 24, color: Rgba([0, 0, 0, 140]) },
+            EdgeFeather { size: 24 },
+            GradientOverlay { from: Rgba([0x63, 0x66, 0xf1, 70]), to: Rgba([0xec, 0x48, 0x99, 70]), angle: 135.0 },
         ]
     }
 

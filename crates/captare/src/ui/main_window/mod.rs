@@ -8,7 +8,7 @@ use gpui::AppContext as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use captare_core::config::{CaptureBackend, HotkeyBackend, ImageFormat, ImportMetadata, MagnifierShape, Theme as ThemePref, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureBackend, HotkeyBackend, ImageFormat, ImportMetadata, MagnifierShape, Theme as ThemePref, VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::history::{EntryKind, HistoryEntry, HistoryQuery};
 use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, HotkeyAction, Workflow};
 use captare_upload::{DataKind, FieldKind};
@@ -25,6 +25,8 @@ mod fullscreen;
 mod history;
 mod menus;
 mod pages;
+pub use pages::custom_uploaders::import_paths as import_uploaders;
+pub(crate) use pages::workflows::action_icon;
 mod sidebar;
 mod zoom;
 
@@ -68,6 +70,9 @@ pub struct MainWindow {
     notice: Option<(Page, String, bool)>,
     /// The custom uploader settings page.
     custom: pages::custom_uploaders::CustomState,
+    /// Settings → Archive: a public key being pasted, and why it was refused.
+    archive_key_draft: String,
+    archive_key_error: Option<String>,
     /// Debug builds: open this submenu index once the test menu is shown.
     #[cfg(debug_assertions)]
     test_menu: Option<(String, Option<usize>)>,
@@ -195,6 +200,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 effects_rename: None,
                 notice: None,
                 custom: Default::default(),
+                archive_key_draft: String::new(),
+                archive_key_error: None,
                 #[cfg(debug_assertions)]
                 test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
                     Some((n, i)) => (n.to_string(), i.parse().ok()),
@@ -314,6 +321,23 @@ enum MenuKey {
     FileManager,
     /// Hotkey Settings: the task menu of a row, or of a new row (`None`).
     HotkeyTask(Option<usize>),
+    /// A drop-down choice in Settings.
+    Choice(ChoiceMenu),
+}
+
+/// Settings drop-downs that pick one value from a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChoiceMenu {
+    /// Where notification pop-ups appear.
+    Placement,
+    /// The notification pop-up's click action: 0 left, 1 right, 2 middle button.
+    Click(u8),
+    /// A workflow's destination: workflow index, 0 image, 1 text, 2 file, 3 URL shortener.
+    WorkflowDest(u16, u8),
+    /// A workflow's fallback destinations for a kind (same numbering): ticks add or remove.
+    WorkflowFallback(u16, u8),
+    /// A workflow's image effects preset.
+    WorkflowEffects(u16),
 }
 
 #[derive(Clone)]
@@ -349,6 +373,8 @@ fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
         (Nav::Run(A::OpenScreenshotsFolder), "folder", tr("Screenshots Folder…")),
         (Nav::Run(A::OpenHistory), "history", tr("History…")),
         (Nav::Call(crate::ui::history_window::open_stats), "grid", tr("Stats…")),
+        // Shown only while archiving is on or something was archived.
+        (Nav::Call(crate::ui::archive_window::open), "archive", tr("Archive…")),
         (Nav::Page(Page::About), "info", tr("About…")),
     ]
 }
@@ -688,7 +714,7 @@ impl Render for MainWindow {
             Page::History => self.page_history(&t, window, cx),
             Page::Workflows => self.page_workflows(&t, window, cx),
             Page::Tasks => self.page_tasks(&t, window, cx),
-            Page::AfterUpload => self.page_after_upload(&t, cx),
+            Page::AfterUpload => self.page_after_upload(&t, window, cx),
             Page::Destinations => self.page_destinations(&t, window, cx),
             Page::CustomUploaders => self.page_custom_uploaders(&t, window, cx),
             Page::Effects => self.page_effects(&t, window, cx),
@@ -732,6 +758,7 @@ impl Render for MainWindow {
             Some(MenuKey::Language) => Some((self.language_menu(cx), 0.0)),
             Some(MenuKey::FileManager) => Some((self.file_manager_menu(cx), 0.0)),
             Some(MenuKey::HotkeyTask(i)) => Some((self.hotkey_task_menu(i, cx), 0.0)),
+            Some(MenuKey::Choice(which)) => Some((self.choice_menu(which, cx), 0.0)),
             None => None,
         };
         let ent = cx.entity();

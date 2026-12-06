@@ -129,7 +129,9 @@ impl MainWindow {
         )
     }
 
-    pub(in crate::ui::main_window) fn page_after_upload(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(in crate::ui::main_window) fn page_after_upload(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let formats = self.link_format_card(t, window, cx);
+        let own = self.copy_formats_card(t, window, cx);
         let (after_upload, share_service, url_shortener) = {
             let c = AppState::config(cx);
             (c.task.after_upload.clone(), c.share_service.clone(), c.task.url_shortener.clone())
@@ -193,6 +195,93 @@ impl MainWindow {
                     .child(card(Some(tr("Share URL")), t).child(muted(tr("Service opened by the \"Share URL\" task"), t)).child(shares)),
             ),
         )
+        .child(div().flex().flex_wrap().gap_3().items_start().child(div().flex_1().min_w(px(320.0)).child(formats)).child(div().flex_1().min_w(px(320.0)).child(own)))
+    }
+
+    /// A labelled text field across the card's width.
+    fn wide_field(label: &'static str, help: Option<&'static str>, field: gpui::AnyElement, t: &Theme) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .py_1()
+            .child(div().text_sm().child(label))
+            .child(field)
+            .children(help.map(|h| div().text_xs().text_color(t.text_muted).child(h)))
+    }
+
+    /// What is copied, opened and shown after an upload, and the link rules.
+    fn link_format_card(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let o = AppState::config(cx).task.output.clone();
+        let copy = self.bound_text("lf-copy", o.clipboard_format.clone(), "$result", |c, v| c.task.output.clipboard_format = v, window, cx);
+        let open = self.bound_text("lf-open", o.open_url_format.clone(), "$result", |c, v| c.task.output.open_url_format = v, window, cx);
+        let note = self.bound_text("lf-note", o.notification_format.clone(), "$result", |c, v| c.task.output.notification_format = v, window, cx);
+        let pattern = self.bound_text("lf-re", o.url_replace_pattern.clone(), "^https://bucket\\.example\\.com/", |c, v| c.task.output.url_replace_pattern = v, window, cx);
+        let with = self.bound_text("lf-with", o.url_replace_with.clone(), "https://cdn.example.com/", |c, v| c.task.output.url_replace_with = v, window, cx);
+        let bad = (!o.url_replace_pattern.trim().is_empty()).then(|| o.apply_rules("https://a.invalid/").err()).flatten();
+        let auto = if o.auto_shorten_length == 0 { tr("Off").to_string() } else { trf!("Over {n} characters", n = o.auto_shorten_length) };
+        card(Some(tr("Link Format")), t)
+            .child(muted(tr("$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line."), t))
+            .child(Self::wide_field(tr("Copied to the Clipboard"), Some(tr("By the \"Copy URL to clipboard\" task")), copy, t))
+            .child(Self::wide_field(tr("Opened"), Some(tr("By the \"Open URL\" task")), open, t))
+            .child(Self::wide_field(tr("Notification Text"), None, note, t))
+            .child(Self::wide_field(tr("Rewrite Links Matching"), Some(tr("A regular expression; leave empty to keep links as they are")), pattern, t))
+            .children(bad.map(|e| div().text_xs().text_color(t.danger).child(trf!("Not a valid regular expression: {e}", e = e.lines().last().unwrap_or_default().to_string()))))
+            .child(Self::wide_field(tr("Replace With"), Some(tr("$1, $2… put back what the groups matched")), with, t))
+            .child(row(tr("Force HTTPS"), Some(tr("Turn http:// links into https://")), self.toggle("lf-https", o.force_https, |c| c.task.output.force_https = !c.task.output.force_https, t), t))
+            .child(row(
+                tr("Shorten Long Links"),
+                Some(tr("Shorten links longer than this even without the \"Shorten URL\" task")),
+                stepper("lf-auto", auto, 150.0, false, t, cx, |_, dir, shift, cx| {
+                    AppState::update_config(cx, |c| {
+                        let step = if shift { 100 } else { 10 };
+                        c.task.output.auto_shorten_length = (c.task.output.auto_shorten_length as i64 + dir * step).clamp(0, 2000) as u32;
+                    });
+                    cx.notify();
+                }),
+                t,
+            ))
+    }
+
+    /// The user's own copy formats, offered in History and the After Upload window.
+    fn copy_formats_card(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let list = AppState::config(cx).upload.copy_formats.clone();
+        let mut c = card(Some(tr("Your Copy Formats")), t).child(muted(tr("Extra \"Copy\" choices in History and the After Upload window, with the same variables."), t));
+        for (i, f) in list.iter().enumerate() {
+            let name = self.bound_text(&format!("cf-name-{i}"), f.name.clone(), "Name", move |c, v| {
+                if let Some(f) = c.upload.copy_formats.get_mut(i) {
+                    f.name = v;
+                }
+            }, window, cx);
+            let fmt = self.bound_text(&format!("cf-fmt-{i}"), f.format.clone(), "[$filename]($url)", move |c, v| {
+                if let Some(f) = c.upload.copy_formats.get_mut(i) {
+                    f.format = v;
+                }
+            }, window, cx);
+            c = c.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(div().w(px(140.0)).flex_none().child(name))
+                    .child(div().flex_1().min_w_0().child(fmt))
+                    .child(icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("cf-del-{i}").into())).on_click(move |_, _, cx| {
+                        AppState::update_config(cx, |c| {
+                            if i < c.upload.copy_formats.len() {
+                                c.upload.copy_formats.remove(i);
+                            }
+                        });
+                        cx.refresh_windows();
+                    })),
+            );
+        }
+        c.when(list.len() < 32, |c| {
+            c.child(div().pt_1().child(button("cf-add", tr("Add Format"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                AppState::update_config(cx, |c| c.upload.copy_formats.push(captare_core::result_format::CopyFormat { name: String::new(), format: "$url".into() }));
+                cx.refresh_windows();
+            })))
+        })
     }
 }
 

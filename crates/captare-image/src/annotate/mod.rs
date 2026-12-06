@@ -25,6 +25,7 @@ mod document;
 mod image_cache;
 mod render;
 mod shape;
+mod turn;
 mod undo;
 #[cfg(test)]
 mod parity_tests;
@@ -32,6 +33,7 @@ mod parity_tests;
 pub use document::{Document, Patch};
 /// Re-exported for UIs that keep rendered layers ([`Document::render_pixmap_without`]).
 pub use tiny_skia::Pixmap;
+pub use turn::Turn;
 pub use undo::UndoStack;
 use render::*;
 
@@ -366,6 +368,8 @@ pub enum Handle {
     Center,
     /// Speech balloon or step pointer tip.
     Tail,
+    /// Turns the shape around its center ([`Shape::rotate_handle`]).
+    Rotate,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

@@ -35,6 +35,37 @@ pub fn valid_languages(s: &str) -> bool {
         })
 }
 
+/// The recognizer `choice` stands for here: Auto takes Windows OCR when it has a
+/// language, else Tesseract.
+pub fn resolve(choice: captare_core::config::OcrEngine) -> captare_core::config::OcrEngine {
+    use captare_core::config::OcrEngine as E;
+    match choice {
+        E::Auto if crate::ocr_windows::available() => E::Windows,
+        E::Auto => E::Tesseract,
+        e => e,
+    }
+}
+
+/// Whether the recognizer `choice` stands for can run.
+pub fn engine_available(choice: captare_core::config::OcrEngine) -> bool {
+    match resolve(choice) {
+        captare_core::config::OcrEngine::Windows => crate::ocr_windows::available(),
+        _ => is_available(),
+    }
+}
+
+/// Recognise text in `img` with the configured recognizer.
+pub fn recognize(img: &image::RgbaImage, settings: &captare_core::config::OcrSettings, languages: &str, single_line: bool) -> Result<String> {
+    match resolve(settings.engine) {
+        captare_core::config::OcrEngine::Windows => crate::ocr_windows::recognize(img, &settings.windows_language, single_line),
+        _ => {
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(img.clone()).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+            recognize_png(&png, languages, single_line)
+        }
+    }
+}
+
 /// Recognise text in a PNG. The image is piped through stdin, nothing touches disk.
 pub fn recognize_png(png: &[u8], languages: &str, single_line: bool) -> Result<String> {
     if !valid_languages(languages) {

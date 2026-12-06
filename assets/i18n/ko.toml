@@ -1,6 +1,12 @@
 # Captare user-interface translation: ko (Korean)
 # Translated from template.toml; see its header for the rules.
 
+# crates/captare/src/app.rs
+"Captare was updated to {version}" = "Captare가 {version}(으)로 업데이트되었습니다"
+
+# crates/captare/src/app.rs
+"Its window is open behind your work." = "창이 작업 중인 화면 뒤에 열려 있습니다."
+
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "이미지를 열 수 없음"
 
@@ -39,6 +45,42 @@
 
 # crates/captare/src/app.rs
 "Check the name in Workflows." = "워크플로에서 이름을 확인하세요."
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a password; set one in Settings → Archive" = "아카이브 암호화에는 비밀번호가 필요합니다. 설정 → 아카이브에서 설정하세요"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a public key; add or create one in Settings → Archive" = "아카이브 암호화에는 공개 키가 필요합니다. 설정 → 아카이브에서 추가하거나 만드세요"
+
+# crates/captare/src/archiving.rs
+"Archiving is already running" = "아카이브 작업이 이미 실행 중입니다"
+
+# crates/captare/src/archiving.rs
+"Archiving is running in another Captare" = "다른 Captare에서 아카이브 작업이 실행 중입니다"
+
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+"Cancelled" = "취소됨"
+
+# crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive" = "아카이브"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "파일 {files}개를 아카이브 {archives}개로: {before} → {after}"
+
+# crates/captare/src/archiving.rs
+"{count} files changed since they were packed and were kept" = "파일 {count}개는 압축된 후 변경되어 그대로 두었습니다"
+
+# crates/captare/src/archiving.rs
+"Locked with classic keys: no post-quantum key is set" = "기존 키로 잠김: 양자 내성 키가 설정되지 않았습니다"
+
+# crates/captare/src/archiving.rs
+"Old captures archived" = "오래된 캡처를 아카이브했습니다"
+
+# crates/captare/src/archiving.rs
+"Nothing is old enough to archive" = "아카이브할 만큼 오래된 항목이 없습니다"
+
+# crates/captare/src/headless.rs
+"{error} (the fallback destinations failed too: {names})" = "{error} (대체 대상도 모두 실패했습니다: {names})"
 
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "이 이미지에서 메타데이터를 제거할까요?"
@@ -192,6 +234,12 @@
 "Cannot open the file manager" = "파일 관리자를 열 수 없음"
 
 # crates/captare/src/pipeline.rs
+"failed {n} times" = "{n}번 실패함"
+
+# crates/captare/src/pipeline.rs
+"The link rewrite rule is not a valid regular expression" = "링크 다시 쓰기 규칙이 올바른 정규식이 아닙니다"
+
+# crates/captare/src/pipeline.rs
 "URL shortening failed" = "URL 단축 실패"
 
 # crates/captare/src/pipeline.rs
@@ -208,6 +256,33 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "{host}에 업로드됨"
+
+# crates/captare/src/pipeline.rs
+"Shared with {service}" = "{service}(으)로 공유함"
+
+# crates/captare/src/pipeline.rs
+"Nothing to upload" = "업로드할 항목이 없음"
+
+# crates/captare/src/pipeline.rs
+"The folder has no files." = "폴더에 파일이 없습니다."
+
+# crates/captare/src/pipeline.rs
+"Uploading the first {count} files" = "처음 {count}개 파일 업로드 중"
+
+# crates/captare/src/pipeline.rs
+"{total} files were found; the rest were left out." = "파일 {total}개를 찾았습니다. 나머지는 제외되었습니다."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} file?" = { other = "파일 {n}개를 업로드할까요?" }
+
+# crates/captare/src/pipeline.rs
+"That is more than {limit} files at once. The limit can be changed in Settings." = "한 번에 {limit}개가 넘는 파일입니다. 이 한도는 설정에서 바꿀 수 있습니다."
+
+# crates/captare/src/pipeline.rs
+"Upload {n} large file?" = { other = "큰 파일 {n}개를 업로드할까요?" }
+
+# crates/captare/src/pipeline.rs
+"Larger than {limit} MB. The limit can be changed in Settings." = "{limit} MB보다 큽니다. 이 한도는 설정에서 바꿀 수 있습니다."
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Upload finished" = "업로드 완료"
@@ -229,6 +304,12 @@
 
 # crates/captare/src/pipeline.rs
 "Recording saved" = "녹화 저장됨"
+
+# crates/captare/src/shell_integration.rs
+"Upload with Captare" = "Captare로 업로드"
+
+# crates/captare/src/shell_integration.rs
+"Edit with Captare" = "Captare로 편집"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "캡처"
@@ -265,6 +346,15 @@
 
 # crates/captare/src/tray.rs
 "Click to capture a region" = "클릭하여 영역 캡처"
+
+# crates/captare/src/tray.rs
+"Captare: recording" = "Captare: 녹화 중"
+
+# crates/captare/src/ui/archive_window.rs
+"Taking {name} out of the archive…" = "아카이브에서 {name} 꺼내는 중…"
+
+# crates/captare/src/ui/archive_window.rs
+"Extracting {name}…" = "{name} 압축 푸는 중…"
 
 # crates/captare/src/ui/csd.rs
 "Minimize" = "최소화"
@@ -362,6 +452,15 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
 "Cannot insert image" = "이미지를 삽입할 수 없음"
 
+# crates/captare/src/ui/editor/edit.rs
+"Image operation not applied" = "이미지 작업이 적용되지 않음"
+
+# crates/captare/src/ui/editor/edit.rs
+"The image was edited while it ran. Run it again." = "실행 중에 이미지가 편집되었습니다. 다시 실행하세요."
+
+# crates/captare/src/ui/editor/edit.rs
+"image in the editor" = "편집기의 이미지"
+
 # crates/captare/src/ui/editor/menus.rs
 "Undo" = "실행 취소"
 
@@ -428,6 +527,21 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
 "Size" = "크기"
 
+# crates/captare/src/ui/archive_window.rs
+"Show More" = "더 보기"
+
+# crates/captare/src/ui/archive_window.rs
+"Opening…" = "여는 중…"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: enter its password above" = "잠김: 위에 비밀번호를 입력하세요"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: choose your private key file above" = "잠김: 위에서 개인 키 파일을 선택하세요"
+
+# crates/captare/src/ui/archive_window.rs
+"No preview for this kind of file" = "이 유형의 파일은 미리 볼 수 없습니다"
+
 # crates/captare/src/ui/editor/menus.rs
 "Image Size…" = "이미지 크기…"
 
@@ -475,6 +589,15 @@
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gradient Background" = "그라데이션 배경"
+
+# crates/captare/src/ui/editor/menus.rs
+"macOS Window Frame" = "macOS 창 프레임"
+
+# crates/captare/src/ui/editor/menus.rs
+"Windows 11 Window Frame" = "Windows 11 창 프레임"
+
+# crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
+"Inner Shadow" = "안쪽 그림자"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Grayscale" = "회색조"
@@ -526,6 +649,12 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "격자"
+
+# crates/captare/src/ui/archive_window.rs
+"{count} files" = "파일 {count}개"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a password" = "{name}은(는) 비밀번호로 잠겨 있습니다"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
 "Show Grid" = "격자 표시"
@@ -658,6 +787,12 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "잘라내기 (X)"
+
+# crates/captare/src/ui/editor/mod.rs
+"Discard your changes?" = "변경 내용을 버릴까요?"
+
+# crates/captare/src/ui/editor/mod.rs
+"The edits to this image have not been saved, copied or uploaded." = "이 이미지의 편집 내용은 저장, 복사 또는 업로드되지 않았습니다."
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "화살표"
@@ -1065,6 +1200,9 @@
 "Flags" = "깃발"
 
 # crates/captare/src/ui/emoji.rs
+"Most Used" = "자주 사용"
+
+# crates/captare/src/ui/emoji.rs
 "Recently Used" = "최근 사용"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -1091,8 +1229,29 @@
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "파일을 삭제할 수 없습니다: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file" = "파일 이름을 바꿀 수 없음"
+
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file: {error}" = "파일 이름을 바꿀 수 없음: {error}"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "닫기"
+
+# crates/captare/src/ui/archive_window.rs
+"Nothing has been archived yet" = "아직 아카이브된 항목이 없습니다"
+
+# crates/captare/src/ui/archive_window.rs
+"Files older than {days} days (as set in Settings → Archive) are packed here" = "{days}일보다 오래된 파일(설정 → 아카이브에서 설정)이 여기에 압축됩니다"
+
+# crates/captare/src/ui/archive_window.rs
+"All Archives" = "모든 아카이브"
+
+# crates/captare/src/ui/archive_window.rs
+"Missing: moved or deleted" = "없음: 이동되었거나 삭제됨"
+
+# crates/captare/src/ui/archive_window.rs
+"Right-click to forget this archive" = "마우스 오른쪽 버튼을 클릭하여 목록에서 이 아카이브 제거"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
@@ -1112,6 +1271,9 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "다시 업로드"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Open from Archive" = "아카이브에서 열기"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "URL 열기"
 
@@ -1125,6 +1287,9 @@
 "Edit Tags" = "태그 편집"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Rename File" = "파일 이름 바꾸기"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Remove from History (Delete)" = "기록에서 제거 (Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -1135,6 +1300,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "파일 삭제"
+
+# crates/captare/src/ui/history_window/preview.rs
+"File name" = "파일 이름"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "태그 (쉼표로 구분)"
@@ -1200,13 +1368,28 @@
 "Copy BBCode Link" = "BBCode 링크 복사"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Copy Markdown Linked Thumbnail" = "Markdown 링크 섬네일 복사"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy HTML Linked Thumbnail" = "HTML 링크 섬네일 복사"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy BBCode Linked Thumbnail" = "BBCode 링크 섬네일 복사"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Copy File Path" = "파일 경로 복사"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy File URI" = "파일 URI 복사"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Copy File Name" = "파일 이름 복사"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "태그 편집…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Rename File…" = "파일 이름 바꾸기…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open Deletion URL" = "삭제 URL 열기"
@@ -1216,6 +1399,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "디스크에서 파일 삭제…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy {name}" = "{name} 복사"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "모든 호스트"
@@ -1228,6 +1414,15 @@
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Files" = "파일"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving…" = "아카이브하는 중…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Now" = "지금 아카이브"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving files older than the set age…" = "설정한 기간보다 오래된 파일을 아카이브하는 중…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "URLs" = "URL"
@@ -1246,6 +1441,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "This Year" = "올해"
+
+# crates/captare/src/ui/history_window/views.rs
+"Dates…" = "날짜…"
 
 # crates/captare/src/ui/history_window/views.rs
 "List" = "목록"
@@ -1312,6 +1510,12 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "No uploads yet." = "아직 업로드가 없습니다."
+
+# crates/captare/src/ui/history_window/views.rs
+"By File Type" = "파일 형식별"
+
+# crates/captare/src/ui/history_window/views.rs
+"No files yet." = "아직 파일이 없습니다."
 
 # crates/captare/src/ui/history_window/views.rs
 "Entries" = "항목"
@@ -1704,6 +1908,9 @@
 "Stats…" = "통계…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Archive…" = "아카이브…"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "정보…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -1883,6 +2090,27 @@
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "화면"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Old Captures" = "오래된 캡처 아카이브"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer" = "하루에 한 번, 아래 기간보다 오래된 스크린샷과 녹화를 폴더 구조에 맞춘 아카이브(월, 주 또는 연도 폴더마다 하나)로 압축합니다. 원본은 모든 파일을 아카이브에서 다시 읽어 일치하는지 확인한 후에만 제거됩니다. 아카이브 뷰어도 추가됩니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Older Than" = "기준 기간"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"60 Days" = "60일"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"90 Days" = "90일"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"180 Days" = "180일"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"1 Year" = "1년"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Response" = "응답"
 
@@ -1921,6 +2149,9 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX custom uploader" = "ShareX 사용자 지정 업로더"
+
+# crates/captare/src/shell_integration.rs
+"Cannot change the Explorer integration" = "탐색기 통합을 변경할 수 없음"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { other = "사용자 지정 업로더 {n}개를 가져왔습니다" }
@@ -1976,6 +2207,24 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Invalid" = "잘못됨"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"not used with this choice" = "이 선택에서는 사용되지 않음"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"No key yet: create a key pair or paste a public key" = "아직 키가 없습니다: 키 쌍을 만들거나 공개 키를 붙여 넣으세요"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Public Keys" = "공개 키"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archives are locked to these keys. Captare keeps only public keys" = "아카이브는 이 키로 잠깁니다. Captare는 공개 키만 보관합니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Add a Public Key" = "공개 키 추가"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "age 공개 키를 붙여 넣으세요(양자 내성은 age1pq1…, 기존은 age1…)"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "사용자 지정 업로더 편집"
 
@@ -2016,10 +2265,28 @@
 "Where to Get Credentials" = "자격 증명을 얻는 곳"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"Add Account" = "계정 추가"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Cannot add the account" = "계정을 추가할 수 없음"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Accounts" = "계정"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Add another account of this service: it gets its own settings and is listed as a destination of its own." = "이 서비스의 다른 계정을 추가합니다. 자체 설정을 가지며 별도의 대상으로 표시됩니다."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Remove Account “{name}”" = "계정 “{name}” 제거"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Secrets are stored separately in secrets.toml (mode 0600), never in config.toml." = "비밀 정보는 config.toml이 아닌 secrets.toml(모드 0600)에 별도로 저장됩니다."
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged." = "업로드할 위치입니다. ShareX의 사용자 지정 업로더(.sxcu)를 그대로 사용할 수 있습니다."
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"When an upload fails, Captare tries these in order: {names}" = "업로드에 실패하면 Captare가 다음 순서로 시도합니다: {names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Import Custom Uploader" = "사용자 지정 업로더 가져오기"
@@ -2029,6 +2296,15 @@
 
 # crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import failed" = "가져오기 실패"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Fallback {n}" = "대체 {n}"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Stop Using as Fallback" = "대체로 사용 안 함"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Use as Fallback When an Upload Fails" = "업로드 실패 시 대체로 사용"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "로그인 중…"
@@ -2213,6 +2489,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Play a camera sound after each capture (when Sounds is on)" = "캡처할 때마다 카메라 소리 재생 (소리가 켜져 있을 때)"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Capture Animation" = "캡처 애니메이션"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "캡처한 내용을 잠깐 깜박여 표시 (전체 화면, 모니터, 창 캡처)"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "십자선"
 
@@ -2265,10 +2547,31 @@
 "Encoder" = "인코더"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Video Codec" = "동영상 코덱"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265는 파일이 더 작지만 일부 플레이어와 사이트에서는 재생할 수 없습니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quality" = "품질"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "낮을수록 품질이 좋고 파일이 커집니다 (0-51, 기본값 23)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "소프트웨어"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Frame Rate" = "프레임 속도"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Animated Frame Rate" = "애니메이션 프레임 속도"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Countdown" = "카운트다운"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before recording starts; the bar can cancel it" = "녹화 시작 전 대기 시간(초). 막대에서 취소할 수 있습니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Audio" = "시스템 오디오"
@@ -2332,6 +2635,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "15 min" = "15분"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Retry Failed Uploads" = "실패한 업로드 다시 시도"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Try again after a short pause before reporting a failure" = "실패를 알리기 전에 잠시 기다렸다가 다시 시도합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Many Files" = "많은 파일을 업로드하기 전에 확인"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When more files than this are uploaded at once" = "한 번에 이보다 많은 파일을 업로드할 때"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Never" = "안 함"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Large Files" = "큰 파일을 업로드하기 전에 확인"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When a file is larger than this" = "파일이 이보다 클 때"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Allow Insecure HTTP" = "안전하지 않은 HTTP 허용"
@@ -2442,6 +2766,9 @@
 "Left Click" = "왼쪽 클릭"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Right Click" = "마우스 오른쪽 클릭"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "더블 클릭"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2449,6 +2776,21 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "가운데 클릭"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quiet During Full Screen" = "전체 화면일 때 조용히"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "게임, 동영상, 프레젠테이션이 화면을 채우는 동안 알림을 표시하지 않음 (오류는 계속 표시)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a Test Notification" = "테스트 알림 표시"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Test notification" = "테스트 알림"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This is how Captare's notifications look." = "Captare 알림은 이렇게 표시됩니다."
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Color Picker" = "화면 색상 선택기"
@@ -2499,6 +2841,24 @@
 "Secrets (API keys, tokens) are never exported." = "비밀 정보(API 키, 토큰)는 내보내지 않습니다."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Recognizer" = "인식 엔진"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR은 기본 제공됩니다. Tesseract는 설치가 필요하지만 더 많은 언어를 지원합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages" = "내 언어"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "내 언어: Windows 프로필의 언어입니다. 추가: 설정 > 시간 및 언어 > 언어 및 지역"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows Integration" = "Windows 통합"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({language})" = "시스템 ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -2518,6 +2878,75 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "형식"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "모든 형식은 무손실입니다. 7z(Windows 기본값)는 크기가 작고 7-Zip과 Windows 11에서 열립니다. tar.zst(그 외 기본값)는 빠릅니다. Zip은 어디서나 열립니다. tar.xz는 가장 작고 가장 느립니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Compression" = "압축"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Higher is smaller and slower; nothing is lost at any level" = "높을수록 더 작고 느려집니다. 어떤 수준에서도 손실은 없습니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Fast" = "빠름"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Normal" = "보통"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Best" = "최고"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Screenshots" = "스크린샷"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the screenshots folder" = "스크린샷 폴더 아카이브"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Recordings" = "녹화"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the recordings folder" = "녹화 폴더 아카이브"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the old files Captare uploaded there, in place. Their links stop working; the files stay in the Archive viewer" = "Captare가 그곳에 업로드한 오래된 파일을 그 자리에서 아카이브합니다. 링크는 더 이상 작동하지 않지만 파일은 아카이브 뷰어에 남습니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Encrypt Archives" = "아카이브 암호화"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock new archives so only you can open them" = "새 아카이브를 잠가 본인만 열 수 있게 합니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock With" = "잠금 방식"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "하이브리드 양자 내성 키(ML-KEM-768 + X25519). 아카이브는 age 파일이며 Captare, age 1.3 이상, rage에서 개인 키로 열 수 있습니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "기존 X25519 키로, 양자 내성을 지원하지 않는 age 도구용입니다. 미래의 양자 컴퓨터에 대해서는 안전하지 않습니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"AES-256 inside 7z and Zip; tar archives are wrapped in age with the password" = "7z와 Zip은 내부에서 AES-256을 사용합니다. tar 아카이브는 비밀번호와 함께 age로 감쌉니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum Key" = "양자 내성 키"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic Key" = "기존 키"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Kept encrypted with your other secrets; needed to open the archives" = "다른 비밀 정보와 함께 암호화되어 보관됩니다. 아카이브를 여는 데 필요합니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Open Archive Viewer" = "아카이브 뷰어 열기"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum" = "양자 내성"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic" = "기존"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "이미지 효과 추가"
@@ -2549,6 +2978,72 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "\"URL 공유\" 작업에서 여는 서비스"
 
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Over {n} characters" = "{n}자 초과"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "링크 형식"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result는 단축 링크, 없으면 링크, 그것도 없으면 파일입니다. 그 밖에: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, 파일 이름의 날짜 코드, 줄 바꿈을 나타내는 %n."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Copied to the Clipboard" = "클립보드에 복사"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Copy URL to clipboard\" task" = "\"URL을 클립보드에 복사\" 작업에서 사용"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Opened" = "열기"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Open URL\" task" = "\"URL 열기\" 작업에서 사용"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "알림 텍스트"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "일치하는 링크 다시 쓰기"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"A regular expression; leave empty to keep links as they are" = "정규식. 비워 두면 링크를 그대로 둡니다"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Not a valid regular expression: {e}" = "올바른 정규식이 아님: {e}"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Replace With" = "바꿀 내용"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$1, $2… put back what the groups matched" = "$1, $2…는 그룹과 일치한 내용을 다시 넣습니다"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "HTTPS 강제 사용"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Turn http:// links into https://" = "http:// 링크를 https://로 바꿉니다"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "긴 링크 단축"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "\"URL 단축\" 작업이 없어도 이보다 긴 링크를 단축합니다"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "내 복사 형식"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "기록 및 업로드 후 창에 추가되는 \"복사\" 항목입니다. 같은 변수를 사용합니다."
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Add Format" = "형식 추가"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "화면 캡처"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "화면 녹화"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "꺼짐 (설정 → 일반에서 켜기)"
 
@@ -2556,9 +3051,10 @@
 "Paused" = "일시 중지됨"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "같은 이름의 다른 워크플로가 있습니다. 단축키와 `workflow:<name>`은 첫 번째 워크플로를 실행합니다."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "같은 이름의 다른 워크플로가 있습니다. 단축키와 `workflow:<name>`은 첫 번째 워크플로를 실행합니다."
+"Another program (ShareX, for example) already uses this hotkey." = "다른 프로그램(예: ShareX)이 이미 이 단축키를 사용하고 있습니다."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Hotkeys & Workflows" = "단축키 및 워크플로"
@@ -2567,12 +3063,13 @@
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "전역 단축키: {backend}. Wayland에서는 데스크톱이 단축키를 관리합니다. Captare는 GlobalShortcuts 포털을 통해 단축키를 등록하며, 데스크톱의 단축키 설정에서 변경할 수 있습니다. 각 워크플로는 `captare workflow:<name>`으로도 실행할 수 있습니다."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "전역 단축키: {backend}. 단축키를 클릭한 다음 키를 누르세요. Esc는 취소, Backspace는 제거입니다. 각 워크플로는 `captare workflow:<name>`(으)로도 실행할 수 있습니다."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "단축키 사용"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Pause all shortcuts without removing them (also in the tray menu)" = "단축키를 제거하지 않고 모두 일시 중지 (트레이 메뉴에도 있음)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "단축키 적용"
@@ -2581,6 +3078,22 @@
 "Global shortcuts are off" = "전역 단축키가 꺼져 있음"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "단축키가 일시 중지됨"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "아직 적용되지 않음"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "작업 편집…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "아직 단축키가 없습니다. 추가하거나 초기화로 기본 단축키를 되돌리세요."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "작업"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "단축키"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "단축키 업데이트됨"
@@ -2595,6 +3108,12 @@
 "Shortcut changes are not applied yet" = "단축키 변경 사항이 아직 적용되지 않음"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "다시 클릭하여 초기화"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "초기화…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Custom Task Settings" = "사용자 지정 작업 설정"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2607,13 +3126,22 @@
 "No delay" = "지연 없음"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Destinations: image {image} · text {text} · file {file} (copied from the global settings when enabled)" = "대상: 이미지 {image} · 텍스트 {text} · 파일 {file} (활성화하면 전역 설정에서 복사됨)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "After capture" = "캡처 후"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "업로드 후"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Fallbacks When an Upload Fails" = "업로드 실패 시 대체"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own Screenshots Folder" = "별도의 스크린샷 폴더"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own settings" = "별도 설정"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Same as the global settings" = "전역 설정과 동일"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "올바른 단축키가 아닙니다: {error}. Ctrl+Shift+4, Alt+Print, Meta+F12 형식으로 입력하세요."
@@ -2757,9 +3285,6 @@
 "Cannot start recording" = "녹화를 시작할 수 없음"
 
 # crates/captare/src/ui/recording.rs
-"Recording starts in {n} s" = "{n}초 후 녹화 시작"
-
-# crates/captare/src/ui/recording.rs
 "Recording discarded" = "녹화 취소됨"
 
 # crates/captare/src/ui/recording.rs
@@ -2767,6 +3292,18 @@
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "녹화 실패"
+
+# crates/captare/src/ui/recording.rs
+"Cannot pause the recording" = "녹화를 일시 중지할 수 없음"
+
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "{n} 후 시작"
+
+# crates/captare/src/ui/recording.rs
+"Resume" = "다시 시작"
+
+# crates/captare/src/ui/recording.rs
+"Pause" = "일시 중지"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "중지 및 저장"
@@ -2785,6 +3322,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Cannot open the Scrolling Capture window" = "스크롤 캡처 창을 열 수 없음"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "빠른 작업"
@@ -2817,10 +3357,19 @@
 "Copied to clipboard" = "클립보드에 복사됨"
 
 # crates/captare/src/ui/task_windows.rs
+"COPY AS" = "복사 형식"
+
+# crates/captare/src/ui/task_windows.rs
 "SHARE" = "공유"
 
 # crates/captare/src/ui/task_windows.rs
 "Cannot open the After Upload window" = "업로드 후 창을 열 수 없음"
+
+# crates/captare/src/ui/toast.rs
+"Top Center" = "가운데 위"
+
+# crates/captare/src/ui/toast.rs
+"Bottom Center" = "가운데 아래"
 
 # crates/captare/src/ui/tools/actions.rs
 "Copied {color}" = "{color} 복사됨"
@@ -2848,6 +3397,18 @@
 
 # crates/captare/src/ui/tools/actions.rs
 "Scroll the content slowly. Capture finishes when it stops moving." = "내용을 천천히 스크롤하세요. 움직임이 멈추면 캡처가 끝납니다."
+
+# crates/captare/src/ui/scroll_capture.rs
+"This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "이 창은 자동으로 스크롤되지 않습니다. 천천히 스크롤하세요. 움직임이 멈추면 캡처가 끝납니다."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Finishing…" = "마무리하는 중…"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture: {n} frames" = "스크롤 캡처: {n}프레임"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Stop and Keep" = "중지하고 유지"
 
 # crates/captare/src/ui/tools/body.rs
 "Paste or Type Text to Upload" = "업로드할 텍스트를 붙여 넣거나 입력하세요"
@@ -2981,6 +3542,42 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "저장됨: {path}"
 
+# crates/captare/src/ui/archive_window.rs
+"Extracted {count} files to {path}" = "파일 {count}개를 {path}에 풀었습니다"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract To" = "압축 풀 위치"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To" = "저장 위치"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Choose Your Private Key File" = "개인 키 파일 선택"
+
+# crates/captare/src/ui/archive_window.rs
+"View" = "보기"
+
+# crates/captare/src/ui/archive_window.rs
+"Open With Default App" = "기본 앱으로 열기"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To…" = "저장 위치 선택…"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive in Folder" = "폴더에서 아카이브 보기"
+
+# crates/captare/src/ui/archive_window.rs
+"Copy Name" = "이름 복사"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract All To…" = "모두 압축 풀기…"
+
+# crates/captare/src/ui/archive_window.rs
+"Forget This Archive" = "목록에서 이 아카이브 제거"
+
+# crates/captare/src/ui/archive_window.rs
+"Search file and archive names" = "파일 및 아카이브 이름 검색"
+
 # crates/captare/src/ui/tools/body.rs
 "Contact sheet {width} × {height}" = "콘택트 시트 {width} × {height}"
 
@@ -2995,6 +3592,15 @@
 
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "지우기"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save Your Private Key" = "개인 키 저장"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Key File" = "키 파일"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private key saved to {path}. Keep a copy somewhere safe" = "개인 키를 {path}에 저장했습니다. 사본을 안전한 곳에 보관하세요"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "단축 중…"
@@ -3097,6 +3703,9 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "다음"
+
+# crates/captare/src/ui/archive_window.rs
+"Play" = "재생"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "컨트롤 숨기기 (H)"
@@ -3212,6 +3821,12 @@
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "수정됨"
 
+# crates/captare/src/ui/archive_window.rs
+"The archive was moved or deleted" = "아카이브가 이동되었거나 삭제되었습니다"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive" = "아카이브 보기"
+
 # crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "크기"
 
@@ -3244,6 +3859,27 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Position" = "위치"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Main Screen" = "기본 화면"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Screen with the Pointer" = "포인터가 있는 화면"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Close by Itself" = "자동으로 닫기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Off: it stays until clicked" = "끄면: 클릭할 때까지 계속 표시됩니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Shown For" = "표시 시간"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before it fades; it stays while the pointer is over it" = "사라지기 전까지의 시간(초). 포인터가 위에 있는 동안은 계속 표시됩니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Fade Out" = "페이드 아웃"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Apply to All" = "모두에 적용"
@@ -3379,6 +4015,30 @@
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "JPEG Quality" = "JPEG 품질"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Remove Private Metadata" = "개인 메타데이터 제거"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Window Borders" = "창 테두리"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Clipboard Text as a File" = "클립보드 텍스트를 파일로"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Notifications and Sounds" = "알림 및 소리"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (not set up)" = "{name} (설정 안 됨)"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (fallback {n})" = "{name} (대체 {n})"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No Fallbacks" = "대체 없음"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "등록됨"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "파일은 <name>_resized.<ext>로 저장되며 원본은 바뀌지 않습니다."
@@ -3851,6 +4511,12 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Off" = "끄기"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Time Limit" = "시간 제한"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Stop and save after this long; the bar counts down" = "이 시간이 지나면 중지하고 저장합니다. 막대에 남은 시간이 표시됩니다"
+
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "2배 확대 (최근접)"
 
@@ -3883,6 +4549,12 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Preview" = "미리 보기"
+
+# crates/captare/src/ui/archive_window.rs
+"Select a file to see it here; double-click to view it full size" = "파일을 선택하면 여기에 표시됩니다. 두 번 클릭하면 전체 크기로 봅니다"
+
+# crates/captare/src/ui/archive_window.rs
+"Inside the Archive" = "아카이브 내용"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Export Scale" = "내보내기 배율"
@@ -4154,6 +4826,57 @@
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "스크롤 캡처"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Automatically" = "자동으로 스크롤"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare가 영역을 스크롤합니다. 끄면: 직접 스크롤하고 캡처가 따라갑니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not available on this system: you scroll the area and the capture follows" = "이 시스템에서는 사용할 수 없음: 직접 영역을 스크롤하면 캡처가 따라갑니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Start at the Top" = "맨 위에서 시작"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Amount" = "스크롤 양"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mouse wheel steps between frames" = "프레임 사이의 마우스 휠 단계 수"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Wait Between Frames" = "프레임 사이 대기 시간"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Give slow pages longer to settle" = "느린 페이지가 안정될 때까지 더 오래 기다립니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Use the Real Mouse Wheel" = "실제 마우스 휠 사용"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "외부 스크롤을 무시하는 프로그램용. 실행 중에는 포인터가 영역 위로 이동합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Most Frames" = "최대 프레임 수"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show the Result First" = "결과 먼저 보기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check the stitched image before the after-capture tasks" = "캡처 후 작업 전에 이어 붙인 이미지를 확인합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "스타일"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "이 데스크톱은 Captare 팝업을 배치할 수 없어 자체 알림을 사용합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare 팝업은 미리 보기를 보여 주고 클릭에 반응합니다. 시스템 알림은 데스크톱 설정을 따릅니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare" = "Captare"
+
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "텍스트 캡처 (OCR)"
 
@@ -4174,6 +4897,12 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Abort Recording" = "녹화 중단"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Pause or Resume Recording" = "녹화 일시 중지/다시 시작"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Record Last Region (GIF)" = "마지막 영역 녹화 (GIF)"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Clipboard (Preview First)" = "클립보드 업로드 (먼저 미리 보기)"
@@ -4456,6 +5185,15 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Unsharp Mask" = "언샤프 마스크"
 
+# captare-core: ImageEffect::name (Image Effects)
+"Window Frame" = "창 프레임"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Feather Edges" = "가장자리 페더"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Overlay" = "그라데이션 오버레이"
+
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "너비 (0 = 비율 유지)"
 
@@ -4620,6 +5358,45 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Add" = "더하기"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Post-Quantum Key…" = "양자 내성 키 만들기…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Classic Key…" = "기존 키 만들기…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Key Pair" = "키 쌍 만들기"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Makes a new key: the private key is saved only where you choose, the public key is added here. Keep the private key safe: without it, archives locked to this key can't be opened" = "새 키를 만듭니다. 개인 키는 선택한 위치에만 저장되고 공개 키는 여기에 추가됩니다. 개인 키를 안전하게 보관하세요. 개인 키가 없으면 이 키로 잠긴 아카이브를 열 수 없습니다"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Asked for when needed" = "필요할 때 묻기"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private Key for Opening" = "열기용 개인 키"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Used by the Archive viewer to open locked archives (optional)" = "아카이브 뷰어에서 잠긴 아카이브를 열 때 사용 (선택 사항)"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Choose…" = "선택…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "작업 편집…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "모든 단축키를 기본값으로 바꿉니다"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "키를 누르세요…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "클릭한 다음 키를 누르세요. Esc는 취소, Backspace는 단축키를 제거합니다."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "사용"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "양"
@@ -4843,6 +5620,9 @@
 # captare-core: image effect option (Image Effects)
 "Alpha" = "알파"
 
+# captare-core: image effect option (Image Effects)
+"Mac" = "Mac"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "단색"
 
@@ -4948,6 +5728,15 @@
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "비밀번호"
 
+# crates/captare/src/ui/archive_window.rs
+"Unlock" = "잠금 해제"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a key: choose your private key file" = "{name}은(는) 키로 잠겨 있습니다: 개인 키 파일을 선택하세요"
+
+# crates/captare/src/ui/archive_window.rs
+"Choose Key File…" = "키 파일 선택…"
+
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "공개"
 
@@ -5046,6 +5835,9 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Region" = "리전"
+
+# crates/captare/src/ui/tray_menu.rs
+"Record" = "녹화"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "버킷"
@@ -5855,6 +6647,9 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Date, random and computer name tokens, filled in in parameters, headers, arguments and Data." = "날짜, 무작위 값, 컴퓨터 이름 코드. 매개변수, 헤더, 인수, Data에 채워집니다."
 
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+"Custom uploaders" = "사용자 지정 업로더"
+
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Organize Folders" = "폴더 정리"
 
@@ -5912,6 +6707,12 @@
 # Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop}이(가) 이 단축키에 키를 할당하지 않았습니다(이미 사용 중일 수 있습니다). '데스크톱 단축키 설정…'에서 지정하세요."
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop}은(는) 이 단축키에 {key}을(를) 사용합니다. 바꾸려면 '데스크톱 단축키 설정…'을 사용하세요."
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "꺼짐"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "단축키 없음"
 
 # Updates, Close to Tray
 "Close to Tray" = "닫으면 트레이로"
