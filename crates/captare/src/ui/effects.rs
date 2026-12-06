@@ -36,7 +36,13 @@ pub struct EffectsView {
     error: Option<String>,
     /// Text fields: the value each one last showed, to tell outside changes from typing.
     synced: std::collections::HashMap<String, String>,
+    /// Opened from the editor: "Apply" hands the result back instead of running the
+    /// after-capture tasks.
+    on_apply: Option<ApplyFn>,
 }
+
+/// Receives the processed image when "Apply" is clicked.
+pub type ApplyFn = std::rc::Rc<dyn Fn(RgbaImage, &mut App)>;
 
 /// Open editor windows, so a preset is edited in one window at a time and renames or
 /// deletions on the Image Effects page reach them.
@@ -639,6 +645,15 @@ impl EffectsView {
                                 d.child(button("apply", tr("Apply"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
                                     let Some((src, _)) = v.image.clone() else { return };
                                     let effects = v.preset.effects.clone();
+                                    if let Some(f) = v.on_apply.clone() {
+                                        cx.spawn(async move |_, cx| {
+                                            let img = cx.background_spawn(async move { captare_image::effects::apply((*src).clone(), &effects) }).await;
+                                            cx.update(|cx| f(img, cx));
+                                        })
+                                        .detach();
+                                        w.remove_window();
+                                        return;
+                                    }
                                     let task = AppState::config(cx).task.clone();
                                     cx.spawn(async move |_, cx| {
                                         let img = cx.background_spawn(async move { captare_image::effects::apply((*src).clone(), &effects) }).await;
@@ -658,6 +673,17 @@ impl EffectsView {
 }
 
 fn open_window(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset: EffectPreset, cx: &mut App) {
+    open_window_with(image, apply_to_image, preset, None, cx)
+}
+
+/// The effect browser on an image held elsewhere (the editor): the catalogue, settings
+/// and live preview of a preset; "Apply" gives the result to `on_apply`.
+pub fn open_on_image(image: RgbaImage, label: String, on_apply: ApplyFn, cx: &mut App) {
+    let preset = AppState::config(cx).effect_presets.first().cloned().unwrap_or(EffectPreset { name: "Default".into(), effects: vec![] });
+    open_window_with(Some((image, label)), true, preset, Some(on_apply), cx)
+}
+
+fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset: EffectPreset, on_apply: Option<ApplyFn>, cx: &mut App) {
     let bounds = crate::ui::window::centered_bounds(1180.0, 760.0, (80.0, 80.0), cx);
     let opts = crate::ui::window::app_window_options(crate::ui::window::title(&trf!("Image Effects: {name}", name = preset.name)), bounds, (760.0, 480.0));
     let want_last_capture = image.is_none();
@@ -675,6 +701,7 @@ fn open_window(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset:
                 save_pending: false,
                 error: None,
                 synced: Default::default(),
+                on_apply,
             };
             #[cfg(debug_assertions)]
             match crate::debug_hooks::value(crate::debug_hooks::EFFECTS).as_deref() {

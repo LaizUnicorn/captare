@@ -189,49 +189,7 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
     .detach();
 }
 
-/// Scrolling capture: select a region, then keep grabbing it while the user scrolls;
-/// stops when the content stops changing for 2 s (or after 60 frames) and stitches.
+/// Scrolling capture (see `ui::scroll_capture`).
 pub fn scrolling_capture(workflow: Option<String>, cx: &mut App) {
-    if AppState::get(cx).overlay_open {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        let (shots, windows) = match pipeline::grab(cx, true).await {
-            Ok(v) => v,
-            Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
-        };
-        let Some(res) = pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
-            return;
-        };
-        let region = res.region;
-        cx.update(|cx| pipeline::notify_text(tr("Scrolling capture"), tr("Scroll the content slowly. Capture finishes when it stops moving."), cx));
-        let mut frames: Vec<RgbaImage> = Vec::new();
-        let mut unchanged = 0;
-        for _ in 0..60 {
-            cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
-            // Never with the cursor: a moving pointer would make every frame differ and
-            // end up in the stitched image.
-            let shots = match pipeline::grab_with(cx, false, false, Some(false)).await {
-                Ok((s, _)) => s,
-                Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
-            };
-            let f = cx.background_spawn(async move { captare_capture::stitch(&shots, region) }).await;
-            if frames.last().is_some_and(|l| l.as_raw() == f.as_raw()) {
-                unchanged += 1;
-                // Done once scrolling stopped, or when nothing scrolled for ~5 s.
-                if (unchanged >= 4 && frames.len() > 1) || unchanged >= 12 {
-                    break;
-                }
-                continue;
-            }
-            unchanged = 0;
-            frames.push(f);
-        }
-        let img = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
-        let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
-        if let Err(e) = pipeline::process_image(img, Default::default(), task, cx).await {
-            cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
-        }
-    })
-    .detach();
+    crate::ui::scroll_capture::start(workflow, cx);
 }

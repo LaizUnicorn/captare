@@ -117,8 +117,8 @@ fn grab_screen() -> anyhow::Result<Vec<captare_capture::MonitorShot>> {
 
 pub fn ocr(a: &OcrArgs, out: Out) -> anyhow::Result<()> {
     let config = load_config()?;
-    if !captare_tools::ocr::is_available() {
-        bail!("tesseract is not installed (needed for text recognition)");
+    if !captare_tools::ocr::engine_available(config.ocr.engine) {
+        bail!("no text recognizer: install tesseract, or on Windows add an OCR language (Settings > Time & language)");
     }
     let img = match (&a.file, a.screen) {
         (Some(f), _) => read_image(f)?,
@@ -129,10 +129,11 @@ pub fn ocr(a: &OcrArgs, out: Out) -> anyhow::Result<()> {
     if !captare_tools::ocr::valid_languages(&langs) {
         return Err(usage(format!("invalid language list `{langs}` (e.g. eng or eng+deu)")));
     }
-    let png = captare_image::encode::encode_png(&img)?;
-    let text = captare_tools::ocr::recognize_png(&png, &langs, a.single_line || config.ocr.single_line)?;
+    let text = captare_tools::ocr::recognize(&img, &config.ocr, &langs, a.single_line || config.ocr.single_line)?;
     if out.json {
-        out.json(&json!({ "text": text, "languages": langs }));
+        let windows = captare_tools::ocr::resolve(config.ocr.engine) == captare_core::config::OcrEngine::Windows;
+        let (engine, languages) = if windows { ("windows", config.ocr.windows_language.clone()) } else { ("tesseract", langs) };
+        out.json(&json!({ "text": text, "engine": engine, "languages": languages }));
     } else if !text.is_empty() {
         out.line(text);
     }

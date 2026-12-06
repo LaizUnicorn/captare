@@ -40,6 +40,23 @@ enum Range {
     Week,
     Month,
     Year,
+    /// From and to the dates typed in the toolbar (either may be empty).
+    Custom,
+}
+
+/// A date typed in the toolbar: `YYYY-MM-DD` (also `YYYY/MM/DD` or `YYYY.MM.DD`).
+fn parse_date(s: &str) -> Option<chrono::NaiveDate> {
+    let s = s.trim().replace(['/', '.'], "-");
+    chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok()
+}
+
+fn local_midnight(d: chrono::NaiveDate) -> Option<chrono::DateTime<Local>> {
+    Local.from_local_datetime(&d.and_hms_opt(0, 0, 0)?).earliest()
+}
+
+/// The time span of a custom range: from the start of `from` to the end of `to`.
+fn custom_bounds(from: &str, to: &str) -> (Option<chrono::DateTime<Local>>, Option<chrono::DateTime<Local>>) {
+    (parse_date(from).and_then(local_midnight), parse_date(to).and_then(|d| d.succ_opt()).and_then(local_midnight))
 }
 
 impl Range {
@@ -52,6 +69,7 @@ impl Range {
             Range::Week => Some(now - chrono::Duration::days(7)),
             Range::Month => Some(now - chrono::Duration::days(30)),
             Range::Year => midnight(chrono::NaiveDate::from_ymd_opt(now.year(), 1, 1)?),
+            Range::Custom => None,
         }
     }
 }
@@ -61,7 +79,11 @@ impl Range {
 enum Dropdown {
     Host,
     Sort,
+    Columns,
 }
+
+/// The list's optional columns: config name and header label.
+const COLUMNS: [(&str, &str); 3] = [("host", n_("Host")), ("size", n_("Size")), ("url", n_("URL"))];
 
 fn sort_label(s: HistorySort) -> &'static str {
     match s {
@@ -83,6 +105,11 @@ enum Copy {
     Markdown,
     Html,
     BbCode,
+    /// A thumbnail linking to the file: 0 Markdown, 1 HTML, 2 forum code.
+    LinkedThumbnail(u8),
+    FileUri,
+    /// One of the user's own formats (Settings → After Upload), by index.
+    Custom(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +123,7 @@ enum Action {
     Reupload,
     ToggleFavorite,
     EditTags,
+    Rename,
     Remove,
     DeleteFile,
     OpenDeletionUrl,
@@ -147,6 +175,14 @@ pub struct HistoryWindow {
     dropdown: Option<(Dropdown, Point<Pixels>)>,
     confirm_delete: bool,
     editing_tags: bool,
+    /// The tags field is renaming the selected entry's file instead.
+    renaming: bool,
+    from_date: Entity<EditableTextState>,
+    to_date: Entity<EditableTextState>,
+    /// What the date fields hold (kept for the saved view options).
+    custom_dates: (String, String),
+    /// List columns switched off (see [`COLUMNS`]).
+    hidden_columns: Vec<String>,
     search: Entity<EditableTextState>,
     tags: Entity<EditableTextState>,
     stats: Option<Result<HistoryStats, String>>,
@@ -209,8 +245,12 @@ fn open_view(stats: bool, cx: &mut App) {
         cx.new(|cx| {
             let search = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let tags = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+            let from_date = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+            let to_date = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let subs = vec![
                 cx.subscribe(&search, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.reload(cx)),
+                cx.subscribe(&from_date, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.dates_changed(cx)),
+                cx.subscribe(&to_date, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.dates_changed(cx)),
                 cx.observe_window_activation(window, |hw: &mut HistoryWindow, window, cx| {
                     // Pick up changes made elsewhere without losing the place.
                     if window.is_window_active() {
@@ -245,6 +285,11 @@ fn open_view(stats: bool, cx: &mut App) {
                 dropdown: None,
                 confirm_delete: false,
                 editing_tags: false,
+                renaming: false,
+                from_date,
+                to_date,
+                custom_dates: Default::default(),
+                hidden_columns: Vec::new(),
                 search,
                 tags,
                 stats: None,
@@ -253,6 +298,9 @@ fn open_view(stats: bool, cx: &mut App) {
                 _subs: subs,
             };
             hw.load_prefs(stats, cx);
+            let (from, to) = hw.custom_dates.clone();
+            hw.from_date.update(cx, |s, cx| s.emplace(&from, cx));
+            hw.to_date.update(cx, |s, cx| s.emplace(&to, cx));
             hw.reload(cx);
             hw
         })
@@ -270,8 +318,8 @@ impl HistoryWindow {
             kind: self.kind,
             host: self.host.clone(),
             favorites_only: self.favorites_only,
-            since: self.range.since(),
-            until: None,
+            since: if self.range == Range::Custom { custom_bounds(&self.custom_dates.0, &self.custom_dates.1).0 } else { self.range.since() },
+            until: if self.range == Range::Custom { custom_bounds(&self.custom_dates.0, &self.custom_dates.1).1 } else { None },
             limit,
             offset,
             sort: self.sort,
@@ -279,6 +327,21 @@ impl HistoryWindow {
     }
 
     /// Reload from the first page (filters changed).
+    /// A date field changed: filter again once both fields hold a date or nothing.
+    fn dates_changed(&mut self, cx: &mut Context<Self>) {
+        let from = self.from_date.read(cx).as_str().trim().to_string();
+        let to = self.to_date.read(cx).as_str().trim().to_string();
+        let ok = |s: &str| s.is_empty() || parse_date(s).is_some();
+        if (from.clone(), to.clone()) == self.custom_dates || !ok(&from) || !ok(&to) {
+            cx.notify();
+            return;
+        }
+        self.custom_dates = (from, to);
+        if self.range == Range::Custom {
+            self.reload(cx);
+        }
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.list_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         self.grid_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -376,6 +439,7 @@ impl HistoryWindow {
         if self.selected != Some(id) || self.marked.len() > 1 {
             self.confirm_delete = false;
             self.editing_tags = false;
+            self.renaming = false;
         }
         self.selected = Some(id);
         self.anchor = Some(id);
@@ -393,6 +457,7 @@ impl HistoryWindow {
         self.marked.clear();
         self.confirm_delete = false;
         self.editing_tags = false;
+        self.renaming = false;
         cx.notify();
     }
 
@@ -409,6 +474,7 @@ impl HistoryWindow {
         if self.marked.is_empty() {
             self.confirm_delete = false;
             self.editing_tags = false;
+            self.renaming = false;
         }
     }
 
@@ -432,6 +498,7 @@ impl HistoryWindow {
             self.anchor = self.selected;
             self.confirm_delete = false;
             self.editing_tags = false;
+            self.renaming = false;
         } else if self.marked == [id] {
             self.clear_selection(cx);
             return;
@@ -460,6 +527,7 @@ impl HistoryWindow {
         self.selected = Some(to);
         self.confirm_delete = false;
         self.editing_tags = false;
+        self.renaming = false;
     }
 
     /// The selected entries, in list order.
@@ -562,6 +630,11 @@ impl HistoryWindow {
     /// Open the entry's file, else its link (double click, Enter).
     fn open_entry(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let has_file = self.entries.iter().find(|e| e.id == id).and_then(|e| e.file_path.as_ref()).is_some_and(|p| p.exists());
+        // The file was packed into an archive: take it out there.
+        if !has_file && crate::ui::archive_window::is_archived(id, cx) {
+            crate::ui::archive_window::open_history_entry(id, cx);
+            return;
+        }
         self.run(id, if has_file { Action::OpenFile } else { Action::OpenUrl }, window, cx);
     }
 
@@ -577,6 +650,8 @@ impl HistoryWindow {
             Action::OpenFile => {
                 if let Some(p) = file {
                     commands.send(Command::OpenPath { path: p });
+                } else if crate::ui::archive_window::is_archived(id, cx) {
+                    crate::ui::archive_window::open_history_entry(id, cx);
                 }
             }
             Action::OpenUrl => {
@@ -600,6 +675,17 @@ impl HistoryWindow {
                     Copy::FilePath => e.file_path.as_ref().map(|p| p.display().to_string()),
                     Copy::FileName => Some(e.file_name.clone()),
                     Copy::Markdown | Copy::Html | Copy::BbCode => main.map(|u| link_markup(what, image, &e.file_name, &u)),
+                    Copy::LinkedThumbnail(k) => {
+                        use captare_core::result_format::LinkFormat as L;
+                        [L::MarkdownLinkedThumbnail, L::HtmlLinkedThumbnail, L::ForumLinkedThumbnail][k.min(2) as usize].render(&result_vars(&e), image)
+                    }
+                    Copy::FileUri => e.file_path.as_deref().map(captare_core::result_format::file_uri),
+                    Copy::Custom(i) => AppState::config(cx)
+                        .upload
+                        .copy_formats
+                        .get(i as usize)
+                        .map(|f| captare_core::result_format::expand(&f.format, &result_vars(&e)))
+                        .filter(|s| !s.is_empty()),
                 };
                 if let Some(t) = text {
                     commands.send(Command::CopyText { text: t });
@@ -636,8 +722,18 @@ impl HistoryWindow {
                     self.drop_missing();
                 }
             }
+            Action::Rename => {
+                self.select(id, cx);
+                self.editing_tags = false;
+                self.renaming = true;
+                let name = e.file_path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| e.file_name.clone());
+                self.tags.update(cx, |s, cx| s.emplace(&name, cx));
+                let fh = self.tags.read(cx).focus_handle(cx);
+                fh.focus(window, cx);
+            }
             Action::EditTags => {
                 self.select(id, cx);
+                self.renaming = false;
                 self.editing_tags = true;
                 let t = e.tags.clone().unwrap_or_default();
                 self.tags.update(cx, |s, cx| s.emplace(&t, cx));
@@ -678,6 +774,47 @@ impl HistoryWindow {
         cx.notify();
     }
 
+    /// Rename the selected entry's file in its folder. A name without an extension keeps
+    /// the old one; an existing file is never replaced.
+    fn save_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else { return };
+        let Some(old) = self.entries.iter().find(|x| x.id == id).and_then(|x| x.file_path.clone()) else { return };
+        let typed = self.tags.read(cx).as_str().trim().to_string();
+        self.renaming = false;
+        let mut name = captare_core::fsutil::sanitize_file_name(&typed);
+        if name.is_empty() || old.file_name().is_some_and(|n| n.to_string_lossy() == name) {
+            cx.notify();
+            return;
+        }
+        if std::path::Path::new(&name).extension().is_none()
+            && let Some(ext) = old.extension()
+        {
+            name = format!("{name}.{}", ext.to_string_lossy());
+        }
+        let new = old.with_file_name(&name);
+        let r = if new.exists() {
+            Err(anyhow::anyhow!("{} already exists", new.display()))
+        } else {
+            std::fs::rename(&old, &new).map_err(|e| anyhow::anyhow!("{}: {e}", old.display()))
+        };
+        match r {
+            Ok(()) => {
+                let p = new.clone();
+                self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
+                if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
+                    x.file_name = name;
+                    x.file_path = Some(new);
+                }
+                crate::ui::main_window::refresh_home(cx);
+            }
+            Err(e) => {
+                crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
+                self.notice = Some(trf!("Cannot rename the file: {error}", error = e));
+            }
+        }
+        cx.notify();
+    }
+
     fn save_tags(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
         let t = self.tags.read(cx).as_str().trim().to_string();
@@ -688,6 +825,7 @@ impl HistoryWindow {
             x.tags = tags;
         }
         self.editing_tags = false;
+        self.renaming = false;
         cx.notify();
     }
 
@@ -718,6 +856,7 @@ impl HistoryWindow {
             let closed = self.menu.take().is_some() | self.dropdown.take().is_some();
             if self.editing_tags {
                 self.editing_tags = false;
+                self.renaming = false;
                 self.focus.focus(window, cx);
             } else if self.confirm_delete {
                 self.confirm_delete = false;
@@ -750,6 +889,7 @@ impl HistoryWindow {
             }
             self.confirm_delete = false;
             self.editing_tags = false;
+            self.renaming = false;
             cx.notify();
             return;
         }
@@ -857,6 +997,19 @@ impl HistoryWindow {
             }
         }
         cx.notify();
+    }
+}
+
+/// A history entry's values for the link formats.
+fn result_vars(e: &HistoryEntry) -> captare_core::result_format::ResultVars {
+    captare_core::result_format::ResultVars {
+        url: e.url.clone(),
+        short_url: e.short_url.clone(),
+        thumbnail_url: e.thumbnail_url.clone(),
+        deletion_url: e.deletion_url.clone(),
+        file: e.file_path.clone(),
+        file_name: Some(e.file_name.clone()).filter(|n| !n.is_empty()),
+        upload_time: Some(e.created),
     }
 }
 
@@ -997,15 +1150,16 @@ impl HistoryWindow {
             kind: self.kind.map(|k| k.as_str().to_string()).unwrap_or_default(),
             host: self.host.clone(),
             range: match self.range {
-                Range::Any => "any",
-                Range::Today => "today",
-                Range::Week => "week",
-                Range::Month => "month",
-                Range::Year => "year",
-            }
-            .into(),
+                Range::Any => "any".into(),
+                Range::Today => "today".into(),
+                Range::Week => "week".into(),
+                Range::Month => "month".into(),
+                Range::Year => "year".into(),
+                Range::Custom => format!("custom:{}..{}", self.custom_dates.0, self.custom_dates.1),
+            },
             favorites_only: self.favorites_only,
             thumb: self.thumb,
+            hidden_columns: self.hidden_columns.clone(),
         }
     }
 
@@ -1033,9 +1187,15 @@ impl HistoryWindow {
             "week" => Range::Week,
             "month" => Range::Month,
             "year" => Range::Year,
+            r if r.starts_with("custom:") => {
+                let (from, to) = r["custom:".len()..].split_once("..").unwrap_or_default();
+                self.custom_dates = (from.to_string(), to.to_string());
+                Range::Custom
+            }
             _ => Range::Any,
         };
         self.favorites_only = p.favorites_only;
+        self.hidden_columns = p.hidden_columns.clone();
         if p.thumb > 0 {
             self.thumb = p.thumb;
         }
@@ -1077,5 +1237,15 @@ mod tests {
         for r in [Range::Today, Range::Week, Range::Month, Range::Year] {
             assert!(r.since().unwrap() <= now, "{r:?}");
         }
+    }
+
+    #[test]
+    fn custom_range_covers_whole_days() {
+        assert_eq!(parse_date("2026/11/05"), chrono::NaiveDate::from_ymd_opt(2026, 11, 5));
+        assert!(parse_date("11/05/2026").is_none());
+        let (from, to) = custom_bounds("2026-11-01", "2026-11-30");
+        assert_eq!(from.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+        assert_eq!(to.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        assert_eq!(custom_bounds("", "x"), (None, None));
     }
 }

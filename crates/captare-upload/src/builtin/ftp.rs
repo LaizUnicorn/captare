@@ -228,6 +228,7 @@ impl Target {
 /// Connect, secure (FTPS), set the transfer mode, log in and switch to binary.
 pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
     use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
+    crate::http::guard_test_host(host)?;
     let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.next().ok_or_else(|| anyhow!("cannot resolve {host}"))?;
     let tls = RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false)));
     let mut ftp = match proto {
@@ -355,6 +356,7 @@ pub(crate) async fn sftp_connect(
     user: &str,
     seen: Arc<std::sync::Mutex<Option<String>>>,
 ) -> Result<SftpConn> {
+    crate::http::guard_test_host(host)?;
     let handler = HostKeyCheck { expected: pinned_host_key(ctx), seen };
     let password = ctx.secret("ftp", "password").map(str::to_string);
     let key_path = ctx.opt("key_path");

@@ -143,6 +143,10 @@ impl ImageEffect {
             MotionBlur { .. } => "Motion Blur",
             MedianFilter { .. } => "Median",
             UnsharpMask { .. } => "Unsharp Mask",
+            WindowFrame { .. } => "Window Frame",
+            InnerShadow { .. } => "Inner Shadow",
+            EdgeFeather { .. } => "Feather Edges",
+            GradientOverlay { .. } => "Gradient Overlay",
         }
     }
 
@@ -154,7 +158,8 @@ impl ImageEffect {
             | RoundedCorners { .. } | Canvas { .. } | ForceProportions { .. } | Skew { .. } => "Manipulations",
             Border { .. } | Padding { .. } | DrawBorder { .. } | Background { .. } | BackgroundGradient { .. }
             | DrawBackgroundImage { .. } | DrawCheckerboard { .. } | Watermark { .. } | WatermarkImage { .. }
-            | DrawImage { .. } | DrawText { .. } | DrawTextEx { .. } | DrawParticles { .. } => "Drawings",
+            | DrawImage { .. } | DrawText { .. } | DrawTextEx { .. } | DrawParticles { .. } | WindowFrame { .. } | InnerShadow { .. }
+            | EdgeFeather { .. } | GradientOverlay { .. } => "Drawings",
             Alpha { .. } | BlackWhite | Brightness { .. } | Colorize { .. } | Contrast { .. } | Gamma { .. } | Grayscale
             | Hue { .. } | Invert | MatrixColor { .. } | Polaroid | ReplaceColor { .. } | Saturation { .. }
             | SelectiveColor { .. } | Sepia | AutoContrast | Exposure { .. } | Levels { .. } | Posterize { .. }
@@ -421,6 +426,10 @@ impl ImageEffect {
             MotionBlur { .. } => vec![int("distance", "Distance", 1, 500), float("angle", "Angle", 0.0, 360.0, 5.0)],
             MedianFilter { .. } => vec![int("radius", "Radius", 1, 10)],
             UnsharpMask { .. } => vec![float("radius", "Radius", 0.5, 100.0, 0.5), float("amount", "Amount", 0.0, 5.0, 0.1), int("threshold", "Threshold", 0, 255)],
+            WindowFrame { .. } => vec![choice("style", "Style", &["mac", "windows"]), boolean("dark", "Dark")],
+            InnerShadow { .. } => vec![int("size", "Size", 1, 500), color("color", "Color")],
+            EdgeFeather { .. } => vec![int("size", "Size", 1, 500)],
+            GradientOverlay { .. } => vec![color("from", "From"), color("to", "To"), float("angle", "Angle", 0.0, 360.0, 5.0)],
         }
     }
 

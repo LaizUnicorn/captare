@@ -80,6 +80,21 @@ pub fn is_local_host(url: &Url) -> bool {
     }
 }
 
+/// Whether `host` (name or address, IPv6 with or without brackets) is this machine.
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
+    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
+/// Test copies (debug build + `CAPTARE_TEST_HOME`) connect only to this machine; anything
+/// else is refused unless `CAPTARE_TEST_ALLOW_NET=1` says the test means it.
+pub fn guard_test_host(host: &str) -> Result<()> {
+    if captare_core::paths::is_test_copy() && !is_loopback_host(host) && std::env::var("CAPTARE_TEST_ALLOW_NET").as_deref() != Ok("1") {
+        bail!("test copy: refusing to connect to {host} (only this machine; set CAPTARE_TEST_ALLOW_NET=1 to allow)");
+    }
+    Ok(())
+}
+
 /// Validate and parse a URL for outgoing requests.
 pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     let url = Url::parse(raw.trim()).map_err(|e| anyhow!("invalid URL {}: {e}", redact_url(raw)))?;
@@ -95,6 +110,7 @@ pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     if url.host_str().is_none_or(str::is_empty) {
         bail!("URL has no host");
     }
+    guard_test_host(url.host_str().unwrap_or_default())?;
     if !url.username().is_empty() || url.password().is_some() {
         bail!("credentials embedded in URLs are not allowed; use the uploader's auth settings");
     }
@@ -502,6 +518,16 @@ pub fn pct(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_hosts() {
+        for h in ["localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.8.8.8", "::1", "[::1]"] {
+            assert!(is_loopback_host(h), "{h}");
+        }
+        for h in ["paste.rs", "192.168.1.2", "10.0.0.1", "localhost.example.com", "", "::2"] {
+            assert!(!is_loopback_host(h), "{h}");
+        }
+    }
 
     #[test]
     fn tls_offers_post_quantum_first() {

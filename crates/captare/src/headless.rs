@@ -123,7 +123,7 @@ pub fn is_video(p: &Path) -> bool {
 
 /// One frame from the middle of a video (ffmpeg), or `None` without ffmpeg or a
 /// readable video stream.
-fn video_frame(p: &Path) -> Option<RgbaImage> {
+pub fn video_frame(p: &Path) -> Option<RgbaImage> {
     let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
     match captare_tools::video::extract_frames(p, &opts) {
         Ok(mut frames) => frames.pop().map(|(_, img)| img),
@@ -141,6 +141,73 @@ pub fn destination(task: &TaskSettings, kind: DataKind) -> String {
         DataKind::Text => task.text_destination.clone(),
         DataKind::File => task.file_destination.clone(),
         DataKind::Url => task.url_shortener.clone(),
+    }
+}
+
+/// The fallback list for `kind`.
+pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
+    match kind {
+        DataKind::Image => &task.fallbacks.image,
+        DataKind::Text => &task.fallbacks.text,
+        DataKind::File => &task.fallbacks.file,
+        DataKind::Url => &task.fallbacks.url,
+    }
+}
+
+/// `dest` with its options, then each fallback for `kind` that exists, is set up and
+/// is not already in the list.
+pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, task: &TaskSettings, kind: DataKind, dest: &str) -> Vec<(String, toml::Table)> {
+    let mut chain = vec![(dest.to_string(), config.uploader_options(dest))];
+    for f in fallbacks(task, kind) {
+        if chain.iter().any(|(d, _)| d == f) {
+            continue;
+        }
+        let opts = config.uploader_options(f);
+        if registry.get(f).is_some_and(|u| u.is_configured(&opts, secrets)) {
+            chain.push((f.clone(), opts));
+        }
+    }
+    chain
+}
+
+/// Upload through `chain` in order until one destination succeeds; `one` uploads to a
+/// single destination (with its own retries). `stopped` ends the chain ("Stop all
+/// uploads"). The error is the main destination's, naming the fallbacks that failed.
+pub fn upload_through(
+    chain: &[(String, toml::Table)],
+    stopped: &dyn Fn() -> bool,
+    one: &mut dyn FnMut(&str, &toml::Table) -> anyhow::Result<UploadResult>,
+) -> anyhow::Result<UploadResult> {
+    let mut first: Option<anyhow::Error> = None;
+    let mut failed = Vec::new();
+    for (i, (dest, opts)) in chain.iter().enumerate() {
+        if i > 0 {
+            if stopped() {
+                break;
+            }
+            log::warn!("trying fallback destination {dest}");
+        }
+        match one(dest, opts) {
+            Ok(r) => {
+                if i > 0 {
+                    log::info!("uploaded to fallback destination {dest}");
+                }
+                return Ok(r);
+            }
+            Err(e) => {
+                if i > 0 {
+                    log::warn!("fallback {dest} failed: {e:#}");
+                    failed.push(dest.clone());
+                }
+                first.get_or_insert(e);
+            }
+        }
+    }
+    let e = first.unwrap_or_else(|| anyhow::anyhow!("nothing to upload to"));
+    if failed.is_empty() {
+        Err(e)
+    } else {
+        Err(anyhow::anyhow!(trf!("{error} (the fallback destinations failed too: {names})", error = format!("{e:#}"), names = failed.join(", "))))
     }
 }
 
@@ -248,6 +315,7 @@ pub fn fill_urls(entry: &mut HistoryEntry, r: &UploadResult) {
     entry.deletion_url = r.deletion_url.clone();
     entry.short_url = r.short_url.clone();
     entry.host = Some(r.host.clone());
+    entry.remote_name = r.remote_name.clone();
 }
 
 /// The user's uploaders, options and secrets, as needed to upload outside the app.
@@ -300,6 +368,40 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallbacks_are_tried_in_order() {
+        let chain: Vec<(String, toml::Table)> = ["a", "b", "c"].iter().map(|d| (d.to_string(), toml::Table::new())).collect();
+        let mut calls = Vec::new();
+        let r = upload_through(&chain, &|| false, &mut |d, _| {
+            calls.push(d.to_string());
+            if d == "c" { Ok(UploadResult::with_url(d, "https://x/1", "")) } else { anyhow::bail!("{d} down") }
+        })
+        .unwrap();
+        assert_eq!((calls, r.host.as_str()), (vec!["a".to_string(), "b".into(), "c".into()], "c"));
+
+        let e = upload_through(&chain, &|| false, &mut |d, _| anyhow::bail!("{d} down")).unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("a down") && msg.contains("b, c"), "{msg}");
+
+        let mut n = 0;
+        let e = upload_through(&chain, &|| true, &mut |d, _| {
+            n += 1;
+            anyhow::bail!("{d} down")
+        })
+        .unwrap_err();
+        assert_eq!((n, format!("{e:#}")), (1, "a down".to_string()), "stopped: no fallbacks");
+    }
+
+    #[test]
+    fn upload_chain_skips_unknown_and_duplicates() {
+        let registry = Registry::new(vec![]);
+        let mut task = TaskSettings::default();
+        task.fallbacks.text = vec!["paste_rs".into(), "nosuch".into(), "dpaste".into(), "dpaste".into()];
+        let chain = upload_chain(&registry, &Config::default(), &Secrets::default(), &task, DataKind::Text, "paste_rs");
+        let ids: Vec<&str> = chain.iter().map(|(d, _)| d.as_str()).collect();
+        assert_eq!(ids, vec!["paste_rs", "dpaste"]);
+    }
 
     #[test]
     fn plans_files_by_type() {

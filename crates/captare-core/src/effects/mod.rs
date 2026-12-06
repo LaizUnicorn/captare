@@ -560,6 +560,35 @@ pub enum ImageEffect {
         amount: f32,
         threshold: u8,
     },
+    /// The image as a window under a title bar (screenshot framing).
+    WindowFrame {
+        style: FrameStyle,
+        dark: bool,
+    },
+    /// A shadow falling inward from the edges.
+    InnerShadow {
+        size: u32,
+        color: Rgba,
+    },
+    /// Edges fading to transparent.
+    EdgeFeather {
+        size: u32,
+    },
+    /// A linear gradient over the image; the colours' alpha sets its strength.
+    GradientOverlay {
+        from: Rgba,
+        to: Rgba,
+        angle: f32,
+    },
+}
+
+/// Title bar look of [`ImageEffect::WindowFrame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameStyle {
+    #[default]
+    Mac,
+    Windows,
 }
 
 /// A named, ordered list of effects.

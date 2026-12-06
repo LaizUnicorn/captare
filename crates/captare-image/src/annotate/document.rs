@@ -39,7 +39,7 @@ pub struct Document {
     /// Extra canvas around the (cropped) image, image pixels.
     pub canvas_padding: u32,
     pub canvas_color: Rgba,
-    base_cache: BaseCache,
+    pub(super) base_cache: BaseCache,
 }
 
 impl Clone for Document {

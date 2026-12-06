@@ -15,6 +15,12 @@ fn test_home() -> Option<PathBuf> {
     None
 }
 
+/// A development copy running with `CAPTARE_TEST_HOME` (debug builds only). Such a copy
+/// uploads only to this machine, so a test can never reach a public service by mistake.
+pub fn is_test_copy() -> bool {
+    test_home().is_some()
+}
+
 fn project() -> Option<ProjectDirs> {
     ProjectDirs::from("io.github", "captare", "captare")
 }

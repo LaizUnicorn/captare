@@ -1,6 +1,6 @@
 name: CI
 
-# Every push and pull request is built and tested on Linux, Windows and macOS, and each
+# Every push and pull request is built and tested on Linux and Windows, and each
 # job keeps its package as a workflow artifact. Pushing a tag `vX.Y.Z` also publishes
 # all packages on a GitHub Release.
 
@@ -163,20 +163,6 @@ jobs:
       # tests. Report every failing test, not just the first crate's.
       - run: cargo test --workspace --locked --no-fail-fast
 
-  macos:
-    name: Package (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --locked --no-fail-fast
-      - run: brew install librsvg
-      - run: packaging/macos/bundle.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-macos
-          path: target/Captare.dmg
-
   # ---- Install each package on a clean system and start it ----
 
   verify-linux:
@@ -326,23 +312,7 @@ jobs:
           if (Test-Path $lnk) { throw "Start menu shortcut left after uninstall" }
           Write-Output 'installed, started and uninstalled cleanly'
 
-  verify-macos:
-    name: Verify (macOS .dmg)
-    needs: [macos]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: package-macos
-      - run: |
-          hdiutil attach Captare.dmg -mountpoint /Volumes/Captare -nobrowse
-          /Volumes/Captare/Captare.app/Contents/MacOS/captare --version
-          /Volumes/Captare/Captare.app/Contents/MacOS/captare man | head -n 3
-          hdiutil detach /Volumes/Captare
-
-  # Every Linux and Windows package must pass its install check. macOS is optional:
-  # GitHub's Mac runners are sometimes unavailable, so the .dmg is published only when
-  # its own check passed. Re-running the failed macOS jobs later adds it to the release.
+  # Every package must pass its install check.
   release:
     name: Publish release
     if: >-
@@ -350,7 +320,7 @@ jobs:
       needs.test.result == 'success' && needs.verify-linux.result == 'success' &&
       needs.verify-appimage.result == 'success' && needs.verify-flatpak.result == 'success' &&
       needs.verify-windows.result == 'success' && needs.verify-windows-msi.result == 'success'
-    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi, verify-macos]
+    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -360,9 +330,6 @@ jobs:
           pattern: package-*
           path: dist
           merge-multiple: true
-      - name: Leave out an unchecked .dmg
-        if: needs.verify-macos.result != 'success'
-        run: rm -f dist/Captare.dmg
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && ls -la
       - uses: actions/checkout@v4

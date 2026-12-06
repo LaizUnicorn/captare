@@ -55,6 +55,9 @@ pub enum HotkeyAction {
     ScreenRecordGifActiveWindow,
     StartScreenRecordLastRegion,
     AbortRecording,
+    /// Pause the recording, or resume it when paused.
+    PauseRecording,
+    ScreenRecordGifLastRegion,
     // ---- Upload
     UploadFile,
     UploadFolder,
@@ -213,6 +216,8 @@ impl HotkeyAction {
             ScreenRecordGifCustomRegion => "Record Custom Region (GIF)",
             ScreenRecordGifActiveWindow => "Record Active Window (GIF)",
             StartScreenRecordLastRegion => "Record Last Region",
+            PauseRecording => "Pause or Resume Recording",
+            ScreenRecordGifLastRegion => "Record Last Region (GIF)",
             UploadFile => "Upload File",
             UploadFolder => "Upload Folder",
             UploadClipboard => "Upload from Clipboard",
@@ -310,6 +315,8 @@ impl HotkeyAction {
             ScreenRecordGifActiveWindow,
             StartScreenRecordLastRegion,
             AbortRecording,
+            PauseRecording,
+            ScreenRecordGifLastRegion,
             UploadFile,
             UploadFolder,
             UploadClipboardWithViewer,
@@ -523,6 +530,10 @@ pub struct TaskSettings {
     pub text_destination: String,
     pub file_destination: String,
     pub url_shortener: String,
+    /// Destinations tried in order when the upload to the main one fails (ShareX's
+    /// secondary uploaders).
+    #[serde(skip_serializing_if = "Fallbacks::is_empty")]
+    pub fallbacks: Fallbacks,
     /// Delay before capturing, seconds.
     pub capture_delay: f32,
     pub show_cursor: bool,
@@ -531,6 +542,113 @@ pub struct TaskSettings {
     /// Subfolder template (relative to the output directory), e.g. `"%y-%mo"`.
     pub subfolder_template: String,
     pub filename_template: String,
+    /// What is copied, opened and shown after an upload, and the link rules.
+    pub output: crate::result_format::ResultOutput,
+    /// A workflow's own screenshots folder (`None`: the global one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshots_dir: Option<std::path::PathBuf>,
+    /// A workflow's own image file settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageOverride>,
+    /// A workflow's own capture settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureOverride>,
+    /// A workflow's own upload settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload: Option<UploadOverride>,
+    /// A workflow's own notification and sound switches (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub general: Option<GeneralOverride>,
+}
+
+/// Image file settings a workflow can set for itself (ShareX's per-workflow "Image"
+/// settings).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageOverride {
+    pub format: crate::config::ImageFormat,
+    pub jpeg_quality: u8,
+    pub large_image_threshold_kib: u32,
+    pub large_image_format: crate::config::ImageFormat,
+    pub png_compression: crate::config::PngCompression,
+    pub strip_metadata: bool,
+}
+
+impl Default for ImageOverride {
+    fn default() -> Self {
+        Self::from(&crate::config::OutputSettings::default())
+    }
+}
+
+impl From<&crate::config::OutputSettings> for ImageOverride {
+    fn from(o: &crate::config::OutputSettings) -> Self {
+        Self {
+            format: o.format,
+            jpeg_quality: o.jpeg_quality,
+            large_image_threshold_kib: o.large_image_threshold_kib,
+            large_image_format: o.large_image_format,
+            png_compression: o.png_compression,
+            strip_metadata: o.strip_metadata,
+        }
+    }
+}
+
+/// Capture settings a workflow can set for itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptureOverride {
+    pub window_decorations: bool,
+    pub window_shadow: bool,
+    pub play_shutter_sound: bool,
+    pub capture_animation: bool,
+}
+
+impl Default for CaptureOverride {
+    fn default() -> Self {
+        Self::from(&crate::config::CaptureSettings::default())
+    }
+}
+
+impl From<&crate::config::CaptureSettings> for CaptureOverride {
+    fn from(c: &crate::config::CaptureSettings) -> Self {
+        Self { window_decorations: c.window_decorations, window_shadow: c.window_shadow, play_shutter_sound: c.play_shutter_sound, capture_animation: c.capture_animation }
+    }
+}
+
+/// Upload settings a workflow can set for itself. The proxy, plain-http permission and
+/// time-outs stay global: they protect every destination's stored keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UploadOverride {
+    pub random_file_name: bool,
+    pub clipboard_text_as_file: bool,
+    pub shorten_clipboard_urls: bool,
+}
+
+impl Default for UploadOverride {
+    fn default() -> Self {
+        Self::from(&crate::config::UploadSettings::default())
+    }
+}
+
+impl From<&crate::config::UploadSettings> for UploadOverride {
+    fn from(u: &crate::config::UploadSettings) -> Self {
+        Self { random_file_name: u.random_file_name, clipboard_text_as_file: u.clipboard_text_as_file, shorten_clipboard_urls: u.shorten_clipboard_urls }
+    }
+}
+
+/// Notification and sound switches a workflow can set for itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralOverride {
+    pub show_notifications: bool,
+    pub play_sounds: bool,
+}
+
+impl Default for GeneralOverride {
+    fn default() -> Self {
+        Self { show_notifications: true, play_sounds: true }
+    }
 }
 
 impl Default for TaskSettings {
@@ -550,6 +668,13 @@ impl Default for TaskSettings {
             effects_preset: None,
             subfolder_template: "%y-%mo".into(),
             filename_template: DEFAULT_FILENAME_TEMPLATE.into(),
+            output: Default::default(),
+            fallbacks: Default::default(),
+            screenshots_dir: None,
+            image: None,
+            capture: None,
+            upload: None,
+            general: None,
         }
     }
 }
@@ -607,6 +732,29 @@ impl Workflow {
             enabled: true,
             task: None,
         }
+    }
+}
+
+
+/// Fallback destinations per kind of upload, tried in order after the main destination
+/// failed (and used up its retries).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fallbacks {
+    pub image: Vec<String>,
+    pub text: Vec<String>,
+    pub file: Vec<String>,
+    pub url: Vec<String>,
+}
+
+impl Fallbacks {
+    pub fn is_empty(&self) -> bool {
+        self.image.is_empty() && self.text.is_empty() && self.file.is_empty() && self.url.is_empty()
+    }
+
+    /// Every list, for edits that apply to all of them.
+    pub fn lists_mut(&mut self) -> [&mut Vec<String>; 4] {
+        [&mut self.image, &mut self.text, &mut self.file, &mut self.url]
     }
 }
 

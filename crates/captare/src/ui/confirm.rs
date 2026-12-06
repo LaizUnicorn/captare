@@ -75,7 +75,8 @@ impl ConfirmView {
         if !s.details.is_empty() {
             let mut list = div().id("confirm-details").flex().flex_col().gap_0p5().p_2().rounded_md().bg(t.bg_alt).text_sm().max_h(px(110.0)).overflow_y_scroll();
             for d in &s.details {
-                list = list.child(div().truncate().child(SharedString::from(d.clone())));
+                // Never squeezed by the height limit: the list scrolls instead.
+                list = list.child(div().flex_none().truncate().child(SharedString::from(d.clone())));
             }
             body = body.child(list);
         }

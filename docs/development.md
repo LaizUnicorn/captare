@@ -59,8 +59,8 @@ installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php); for t
 [.NET SDK](https://dotnet.microsoft.com/download) and the WiX Toolset (see
 [Building packages](#9-building-packages)).
 
-**macOS:** install the Xcode command line tools (`xcode-select --install`), then rustup.
-To build the `.dmg` with its icon, also install `librsvg` (`brew install librsvg`).
+**macOS** isn't supported for now: the code and `packaging/macos` are kept, but CI doesn't
+build or test them and releases have no macOS package.
 
 ### Optional programs used at run time
 
@@ -233,7 +233,6 @@ folder, out of the binary, and refuses a binary that still contains them.
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
 | Windows | `cargo build --release -p captare`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
 | Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download) and a release build |
-| macOS | `packaging/macos/bundle.sh` | Writes `target/Captare.app` and `target/Captare.dmg` |
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built
 on. Release AppImages are built on Ubuntu 22.04 (glibc 2.35), so one built on a newer
@@ -244,10 +243,10 @@ distribution won't run on older ones.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull
 request:
 
-1. Tests and clippy on Linux; tests on Windows and macOS.
+1. Tests and clippy on Linux; tests on Windows.
 2. Every package is built.
 3. Every package is installed on a clean system (Ubuntu, Debian, Fedora, Arch, plus
-   Flatpak, AppImage, both Windows installers and macOS) and started. The `.msi` is also
+   Flatpak, AppImage and both Windows installers) and started. The `.msi` is also
    uninstalled again, to check it leaves nothing behind.
 
 Each package is kept as a download on the run's page, so you can try a pull request's
@@ -255,7 +254,7 @@ build without building it yourself.
 
 To publish a release, set the version in `Cargo.toml`, `packaging/rpm/captare.spec`
 (with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
-`packaging/windows/captare.iss` and `packaging/macos/Info.plist`, then push a tag such
+and `packaging/windows/captare.iss`, then push a tag such
 as `v0.2.0`. When every check passes, CI publishes all packages, a `SHA256SUMS.txt` and
 two signatures of it on the Releases page: `SHA256SUMS.txt.sig` (Ed25519, from the
 `UPDATE_SIGNING_KEY` repository secret, a PEM private key) and `SHA256SUMS.txt.mldsa.sig`
@@ -264,5 +263,4 @@ by `tools/release-sign`, which is never shipped). Their public halves,
 `packaging/update-signing.pub` and `packaging/update-signing-mldsa.pub`, are built into
 the updater, which installs nothing unless both signatures are valid. CI refuses to
 publish when a secret is missing or doesn't match its file. Keep backups of both private
-keys: without them, installed copies can only be updated by hand. The macOS `.dmg` is optional: if no Mac runner is available, the
-release goes out without it, and re-running the failed macOS jobs later adds it.
+keys: without them, installed copies can only be updated by hand.

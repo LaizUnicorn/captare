@@ -1,0 +1,112 @@
+//! Text recognition with the OCR engine built into Windows 10 and 11
+//! (`Windows.Media.Ocr`, what ShareX uses): nothing to install, languages follow the
+//! Windows language packs. Other systems: [`available`] is false.
+
+use anyhow::Result;
+use image::RgbaImage;
+
+/// Installed recognizer languages as (BCP-47 tag, display name).
+pub fn languages() -> Vec<(String, String)> {
+    #[cfg(windows)]
+    {
+        imp::languages().unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Whether Windows OCR can run here (Windows with at least one OCR language).
+pub fn available() -> bool {
+    !languages().is_empty()
+}
+
+/// Recognize text in `img` with `language` (a tag from [`languages`]; empty: the
+/// languages of the user's profile). Lines are joined with newlines, or spaces for
+/// `single_line`.
+pub fn recognize(img: &RgbaImage, language: &str, single_line: bool) -> Result<String> {
+    #[cfg(windows)]
+    {
+        imp::recognize(img, language, single_line)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (img, language, single_line);
+        anyhow::bail!("Windows OCR is only available on Windows")
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use anyhow::{Context, Result, bail};
+    use image::RgbaImage;
+    use windows::Globalization::Language;
+    use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::DataWriter;
+    use windows::core::HSTRING;
+
+    /// WinRT needs the calling thread in an apartment; background threads may not be.
+    fn init() {
+        use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+        // SAFETY: initialising this thread's apartment; "already initialised" is fine.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    }
+
+    pub fn languages() -> Result<Vec<(String, String)>> {
+        init();
+        let mut out = Vec::new();
+        for l in OcrEngine::AvailableRecognizerLanguages()? {
+            out.push((l.LanguageTag()?.to_string(), l.DisplayName()?.to_string()));
+        }
+        Ok(out)
+    }
+
+    pub fn recognize(img: &RgbaImage, language: &str, single_line: bool) -> Result<String> {
+        init();
+        let engine = if language.is_empty() {
+            OcrEngine::TryCreateFromUserProfileLanguages().context("no Windows OCR language for your profile languages (add one in Settings > Time & language)")?
+        } else {
+            let lang = Language::CreateLanguage(&HSTRING::from(language)).with_context(|| format!("unknown language {language}"))?;
+            if !OcrEngine::IsLanguageSupported(&lang)? {
+                bail!("Windows OCR has no {language} language pack installed");
+            }
+            OcrEngine::TryCreateFromLanguage(&lang)?
+        };
+        // The engine refuses images larger than its limit: scale down to fit.
+        let max = OcrEngine::MaxImageDimension()?.max(1);
+        let img = if img.width() > max || img.height() > max {
+            let s = max as f32 / img.width().max(img.height()) as f32;
+            let (w, h) = (((img.width() as f32 * s) as u32).max(1), ((img.height() as f32 * s) as u32).max(1));
+            image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle)
+        } else {
+            img.clone()
+        };
+        if img.width() == 0 || img.height() == 0 {
+            return Ok(String::new());
+        }
+        let (w, h) = img.dimensions();
+        let mut bgra = img.into_raw();
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        run(&engine, &bgra, w, h, single_line)
+    }
+
+    fn run(engine: &OcrEngine, bgra: &[u8], w: u32, h: u32, single_line: bool) -> Result<String> {
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(bgra)?;
+        let buffer = writer.DetachBuffer()?;
+        let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32, BitmapAlphaMode::Premultiplied)?;
+        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        let mut lines = Vec::new();
+        for line in result.Lines()? {
+            let t = line.Text()?.to_string();
+            if !t.trim().is_empty() {
+                lines.push(t);
+            }
+        }
+        Ok(lines.join(if single_line { " " } else { "\n" }))
+    }
+}

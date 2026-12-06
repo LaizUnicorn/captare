@@ -74,6 +74,8 @@ unsafe extern "system" fn monitor_cb(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, 
 struct Mon {
     monitor: Monitor,
     physical: Rect,
+    /// The part the taskbar and docked bars leave free, physical.
+    work: Rect,
 }
 
 fn monitors() -> Vec<Monitor> {
@@ -152,7 +154,7 @@ fn physical_monitors() -> Vec<Mon> {
                 refresh_mhz: 0,
                 primary: info.monitorInfo.dwFlags & 1 != 0,
             };
-            Some(Mon { monitor, physical: r })
+            Some(Mon { monitor, physical: r, work: to_rect(&info.monitorInfo.rcWork) })
         })
         .collect()
 }
@@ -419,6 +421,41 @@ impl Backend for WinBackend {
     }
 }
 
+/// Scroll the window under the middle of `area` (logical) by `notches` wheel steps
+/// (positive: down). Without `real_wheel` the wheel messages are posted to that window
+/// and the pointer stays where it is; with it, the pointer moves over the area, the
+/// system wheel is turned and the pointer goes back.
+pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetCursorPos, WM_MOUSEWHEEL};
+    let c = to_physical(&physical_monitors(), Rect::new(area.x + area.w / 2, area.y + area.h / 2, 1, 1));
+    let p = POINT { x: c.x, y: c.y };
+    let delta = -120 * notches.clamp(-50, 50);
+    if real_wheel {
+        let mut old = POINT::default();
+        unsafe { GetCursorPos(&mut old) }.context("GetCursorPos")?;
+        unsafe { SetCursorPos(p.x, p.y) }.context("SetCursorPos")?;
+        let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: delta as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() } } };
+        // SAFETY: one well-formed INPUT.
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let _ = unsafe { SetCursorPos(old.x, old.y) };
+        if sent != 1 {
+            bail!("the system refused the mouse wheel input");
+        }
+        return Ok(());
+    }
+    // SAFETY: a point query and a posted message with plain integer parameters.
+    let hwnd = unsafe { WindowFromPoint(p) };
+    if hwnd.0.is_null() {
+        bail!("no window under the area");
+    }
+    let wparam = windows::Win32::Foundation::WPARAM((delta as i16 as u16 as usize) << 16);
+    let lparam = LPARAM(((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize));
+    unsafe { PostMessageW(Some(hwnd), WM_MOUSEWHEEL, wparam, lparam) }.context("posting the wheel message")?;
+    Ok(())
+}
+
 /// The pointer in Captare's logical coordinates (no capturer needed; cheap).
 pub fn cursor_logical() -> Option<(i32, i32)> {
     let mut p = POINT::default();
@@ -533,6 +570,38 @@ pub fn user_busy(idle_secs: u32) -> bool {
     }
 }
 
+/// Each monitor's work area (without the taskbar), logical, with whether it is the
+/// primary monitor.
+pub fn work_areas() -> Vec<(Rect, bool)> {
+    physical_monitors()
+        .iter()
+        .map(|m| {
+            let s = m.monitor.scale.max(0.1);
+            let f = |v: i32| (v as f64 / s).round() as i32;
+            let w = m.work;
+            (Rect::new(m.monitor.logical.x + f(w.x - m.physical.x), m.monitor.logical.y + f(w.y - m.physical.y), f(w.w), f(w.h)), m.monitor.primary)
+        })
+        .collect()
+}
+
+/// Make a window a notification pop-up: above other windows, never taking the focus
+/// (clicks still reach it), and out of the taskbar.
+pub fn toast_window(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::SetWindowLongW;
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: style changes on a valid window handle of this process.
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as i32);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// A full-screen program (game, video, presentation) is in front.
+pub fn fullscreen_in_front() -> bool {
+    user_busy(0)
+}
+
 /// The window in front now (a raw handle; 0 for none).
 pub fn foreground_window() -> isize {
     // SAFETY: no arguments; only reads which window is in front.
@@ -564,6 +633,30 @@ pub fn force_foreground(hwnd: isize) {
 
 /// Leave a window (`hwnd`, a raw window handle) out of every screenshot and recording;
 /// it stays visible and usable on screen (the recording bar).
+/// The desktop rectangles (physical virtual-screen pixels) of the outputs of the first
+/// graphics adapter, in DXGI order: ffmpeg's `ddagrab` numbers its `output_idx` this
+/// way on the default device.
+pub(crate) fn dxgi_outputs() -> Vec<Rect> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    let mut v = Vec::new();
+    // SAFETY: plain DXGI enumeration; every interface is released when dropped.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return v };
+        let Ok(adapter) = factory.EnumAdapters1(0) else { return v };
+        let mut i = 0;
+        while let Ok(output) = adapter.EnumOutputs(i) {
+            i += 1;
+            let Ok(d) = output.GetDesc() else {
+                v.push(Rect::new(0, 0, 0, 0));
+                continue;
+            };
+            let r = d.DesktopCoordinates;
+            v.push(if d.AttachedToDesktop.as_bool() { Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top) } else { Rect::new(0, 0, 0, 0) });
+        }
+    }
+    v
+}
+
 pub fn exclude_from_capture(hwnd: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
     // SAFETY: an attribute change on a valid window handle of this process.
@@ -648,7 +741,7 @@ mod tests {
             refresh_mhz: 0,
             primary: physical.x == 0,
         };
-        Mon { monitor, physical }
+        Mon { monitor, physical, work: physical }
     }
 
     #[test]

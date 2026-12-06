@@ -322,10 +322,55 @@ impl Shape {
         v
     }
 
+    /// Whether the shape gets a rotation handle: boxes, text and pictures. Areas that
+    /// filter what is under them (blur, pixelate, magnify, highlight…) stay upright.
+    pub fn can_rotate(&self) -> bool {
+        self.rotatable()
+            && matches!(
+                self.kind,
+                ShapeKind::Rectangle | ShapeKind::Ellipse | ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. } | ShapeKind::Image { .. } | ShapeKind::Emoji { .. }
+            )
+    }
+
+    /// The box rotation turns around.
+    fn rotation_box(&self) -> FRect {
+        let r = if matches!(self.kind, ShapeKind::Text { .. }) { self.text_box() } else { self.frect() };
+        FRect { x0: r.x0.min(r.x1), y0: r.y0.min(r.y1), x1: r.x0.max(r.x1), y1: r.y0.max(r.y1) }
+    }
+
+    /// Where the rotation handle sits: `gap` image pixels above the middle of the top
+    /// edge, turned with the shape. `None` when the shape doesn't rotate.
+    pub fn rotate_handle(&self, gap: f32) -> Option<Point> {
+        if !self.can_rotate() {
+            return None;
+        }
+        let r = self.rotation_box();
+        let c = r.center();
+        Some(Point::new(c.x, r.y0 - gap.max(0.0)).rotate_around(c, self.rot()))
+    }
+
+    /// Turn the shape so its top faces `to` (15° steps with `snap`).
+    pub fn rotate_to(&mut self, to: Point, snap: bool) {
+        let c = self.rotation_box().center();
+        let v = to.sub(c);
+        if v.len() < 1e-3 {
+            return;
+        }
+        let mut deg = v.y.atan2(v.x).to_degrees() + 90.0;
+        if snap {
+            deg = (deg / 15.0).round() * 15.0;
+        }
+        self.rotation = super::turn::wrap_degrees(deg);
+    }
+
     /// Move handle `h` to `to`. `keep_ratio` keeps the aspect ratio for corner handles
     /// and snaps lines to 15° increments.
     pub fn drag_handle(&mut self, h: Handle, to: Point, keep_ratio: bool) {
         match h {
+            Handle::Rotate => {
+                self.rotate_to(to, keep_ratio);
+                return;
+            }
             Handle::Start | Handle::End => {
                 let (fixed, moving) = if h == Handle::Start { (self.end, &mut self.start) } else { (self.start, &mut self.end) };
                 let mut t = to;

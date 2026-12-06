@@ -30,6 +30,7 @@ pub mod notify;
 pub mod portal;
 pub mod record;
 pub mod services;
+pub mod shell;
 mod util;
 
 #[cfg(target_os = "linux")]
@@ -41,7 +42,21 @@ mod win;
 
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
 #[cfg(windows)]
-pub use win::{cursor_logical, exclude_from_capture, force_foreground, foreground_window, passive_overlay, pressed_special_key, print_file, raise_overlay, user_busy};
+pub use win::{
+    cursor_logical, exclude_from_capture, force_foreground, foreground_window, fullscreen_in_front, passive_overlay, pressed_special_key, print_file, raise_overlay, scroll_area, toast_window,
+    user_busy, work_areas,
+};
+
+/// Whether [`scroll_area`] can scroll other programs here (Windows only for now: the
+/// scrolling capture otherwise waits for the user to scroll).
+pub fn can_auto_scroll() -> bool {
+    cfg!(windows)
+}
+
+#[cfg(not(windows))]
+pub fn scroll_area(_area: captare_core::Rect, _notches: i32, _real_wheel: bool) -> anyhow::Result<()> {
+    anyhow::bail!("automatic scrolling is not available on this system")
+}
 
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok()

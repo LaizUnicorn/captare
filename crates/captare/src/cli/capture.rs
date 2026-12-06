@@ -42,6 +42,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
 
     let config = load_config()?;
     let task = task_for(&config, cli.workflow.as_deref())?;
+    let config = config.with_task(&task);
     let cursor = o.cursor().unwrap_or(config.capture.show_cursor || task.show_cursor);
     let (image, window) = acquire(kind, o.geometry, o.delay, cursor, &config)?;
 
@@ -164,7 +165,7 @@ struct DirectResult {
 
 fn upload_image(config: &Config, dest: &str, data: &UploadData) -> anyhow::Result<captare_upload::UploadResult> {
     let secrets = Secrets::load();
-    let registry = captare_upload::Registry::load_default();
+    let registry = captare_upload::Registry::load(config);
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let ups = headless::Uploads { registry: &registry, config, secrets: &secrets, settings: &config.upload, progress: &noop, cancel: &cancel };

@@ -43,9 +43,16 @@ pub const KWIN_TOGGLE: &str = "CAPTARE_TEST_KWIN_TOGGLE";
 /// Mouse highlighter: switch the click effect on and back off.
 pub const MOUSE_TOGGLE: &str = "CAPTARE_TEST_MOUSE_TOGGLE";
 
+/// Scrolling capture: `x,y,w,h` (logical) instead of selecting an area on the overlay.
+pub const SCROLL_REGION: &str = "CAPTARE_TEST_SCROLL_REGION";
+
 /// Tool windows: run the main action (Combine, Compute, Convert…) once the files from
 /// [`FILES`] are preloaded.
 pub const RUN: &str = "CAPTARE_TEST_RUN";
+
+/// `X,Y` (screen pixels): open the tray menu there on start, as a right-click on the
+/// tray icon at that point does.
+pub const TRAY_MENU: &str = "CAPTARE_TEST_TRAY_MENU";
 
 /// Tool windows: index of the option to preselect (hash algorithm, video preset,
 /// index format).

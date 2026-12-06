@@ -2,6 +2,16 @@
 
 use crate::ui::main_window::*;
 
+/// The video encoders offered here (each system has its own).
+fn encoders() -> Vec<(VideoEncoder, &'static str)> {
+    let mut v = vec![(VideoEncoder::Auto, tr("Auto")), (VideoEncoder::Software, tr("Software"))];
+    #[cfg(windows)]
+    v.extend([(VideoEncoder::Nvenc, "NVIDIA"), (VideoEncoder::Amf, "AMD"), (VideoEncoder::Qsv, "Intel")]);
+    #[cfg(target_os = "linux")]
+    v.extend([(VideoEncoder::Vaapi, "VA-API"), (VideoEncoder::Nvenc, "NVENC")]);
+    v
+}
+
 impl MainWindow {
     pub(in crate::ui::main_window) fn page_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         // Copy only the sections shown here; the closures below need `cx` mutably.
@@ -10,6 +20,7 @@ impl MainWindow {
             (c.general.clone(), c.capture.clone(), c.region.clone(), c.recording.clone(), c.upload.clone(), c.ocr.clone(), c.history.clone())
         };
         let ocr_languages = ocr.languages.clone();
+        let scrolling = AppState::config(cx).scrolling.clone();
         let update_time_ok = crate::updater::parse_check_time(&general.update_check_time).is_some();
         let update_time = self.bound_text("update-time", general.update_check_time.clone(), "00:00", |c, v| c.general.update_check_time = v.trim().to_string(), window, cx);
         let ent = cx.entity();
@@ -149,6 +160,7 @@ impl MainWindow {
                     .when(captare_capture::notify::cached_available() == Some(false), |d| {
                         d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none.")))
                     })
+                    .when(general.show_notifications, |d| d.child(self.notification_settings(t, cx)))
                     .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", general.play_sounds, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
                     .child(row(
                         tr("Global Shortcuts"),
@@ -329,6 +341,7 @@ impl MainWindow {
                         t,
                     )),
             )
+            .child(self.scrolling_settings(&scrolling, t, cx))
             .child(
                 card(Some(tr("Screen Recording")), t)
                     .child(row(
@@ -366,14 +379,40 @@ impl MainWindow {
                         None,
                         segmented(
                             "enc",
-                            &[(VideoEncoder::Auto, tr("Auto")), (VideoEncoder::Software, tr("Software")), (VideoEncoder::Vaapi, "VA-API"), (VideoEncoder::Nvenc, "NVENC")],
+                            &encoders(),
                             &recording.encoder,
                             move |v, cx| {
                                 AppState::update_config(cx, |c| c.recording.encoder = v);
+                                crate::ui::recording::warm_up(cx);
                                 r5(cx);
                             },
                             t,
                         ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Video Codec"),
+                        Some(tr("H.265 makes smaller files; some players and sites cannot play it")),
+                        segmented(
+                            "codec",
+                            &[(VideoCodec::H264, "H.264"), (VideoCodec::Hevc, "H.265")],
+                            &recording.codec,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.codec = v);
+                                crate::ui::recording::warm_up(cx);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Quality"),
+                        Some(tr("Lower is better and makes bigger files (0-51, 23 by default)")),
+                        stepper("rq", recording.quality.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
+                            AppState::update_config(cx, |c| c.recording.quality = (c.recording.quality as i64 + d * if shift { 5 } else { 1 }).clamp(0, 51) as u32);
+                            cx.notify();
+                        }),
                         t,
                     ))
                     .child(row(
@@ -388,6 +427,47 @@ impl MainWindow {
                                 r6(cx);
                             },
                             t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Animated Frame Rate"),
+                        None,
+                        segmented(
+                            "gfps",
+                            &[(10u32, "10"), (15, "15"), (20, "20"), (25, "25"), (30, "30")],
+                            &recording.gif_fps,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.recording.gif_fps = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Countdown"),
+                        Some(tr("Seconds before recording starts; the bar can cancel it")),
+                        stepper("rcount", if recording.countdown == 0 { tr("Off").to_string() } else { format!("{} s", recording.countdown) }, 44.0, false, t, cx, |_, d, _, cx| {
+                            AppState::update_config(cx, |c| c.recording.countdown = (c.recording.countdown as i64 + d).clamp(0, 30) as u32);
+                            cx.notify();
+                        }),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Time Limit"),
+                        Some(tr("Stop and save after this long; the bar counts down")),
+                        stepper(
+                            "rlimit",
+                            if recording.max_duration == 0 { tr("Off").to_string() } else { format!("{}:{:02}", recording.max_duration / 60, recording.max_duration % 60) },
+                            52.0,
+                            false,
+                            t,
+                            cx,
+                            |_, d, shift, cx| {
+                                AppState::update_config(cx, |c| c.recording.max_duration = (c.recording.max_duration as i64 + d * if shift { 60 } else { 5 }).clamp(0, 6 * 3600) as u32);
+                                cx.notify();
+                            },
                         ),
                         t,
                     ))
@@ -490,6 +570,51 @@ impl MainWindow {
                         t,
                     ))
                     .child(row(
+                        tr("Retry Failed Uploads"),
+                        Some(tr("Try again after a short pause before reporting a failure")),
+                        segmented(
+                            "retries",
+                            &[(0u32, tr("Off")), (1, "1×"), (2, "2×"), (3, "3×")],
+                            &upload.retries,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.upload.retries = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Ask Before Uploading Many Files"),
+                        Some(tr("When more files than this are uploaded at once")),
+                        segmented(
+                            "confirm-count",
+                            &[(0u32, tr("Never")), (5, "5"), (10, "10"), (20, "20"), (50, "50")],
+                            &upload.confirm_file_count,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.upload.confirm_file_count = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Ask Before Uploading Large Files"),
+                        Some(tr("When a file is larger than this")),
+                        segmented(
+                            "confirm-size",
+                            &[(0u32, tr("Never")), (10, "10 MB"), (50, "50 MB"), (100, "100 MB"), (500, "500 MB")],
+                            &upload.confirm_file_size_mb,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.upload.confirm_file_size_mb = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                    .child(row(
                         tr("Allow Insecure HTTP"),
                         Some(tr("Not recommended: credentials and files travel unencrypted")),
                         self.toggle("http", upload.allow_insecure_http, |c| c.upload.allow_insecure_http = !c.upload.allow_insecure_http, t),
@@ -561,9 +686,11 @@ impl MainWindow {
                         t,
                     )),
             )
+            .child(self.archive_settings(t, window, cx))
             .child(
                 card(Some(tr("Text Recognition")), t)
-                    .child(row(
+                    .when(!windows_ocr_languages().is_empty(), |d| d.child(ocr_engine_rows(&ocr, t)))
+                    .when(captare_tools::ocr::resolve(ocr.engine) == captare_core::config::OcrEngine::Tesseract, |d| d.child(row(
                         tr("OCR Languages"),
                         Some(if !captare_tools::ocr::is_available() {
                             tr("Tesseract is not installed")
@@ -574,7 +701,7 @@ impl MainWindow {
                         }),
                         div().w(px(300.0)).max_w_full().child(langs),
                         t,
-                    ))
+                    )))
                     .child(row(
                         tr("Copy Text to Clipboard"),
                         None,
@@ -595,6 +722,7 @@ impl MainWindow {
                     )),
             )
             .child(self.extra_settings(t, window, cx))
+            .when(captare_capture::shell::supported(), |d| d.child(shell_settings(t)))
             .child(
                 card(Some(tr("Files")), t).child(
                     div()
@@ -609,6 +737,219 @@ impl MainWindow {
                         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.text_muted).child(captare_core::paths::config_file().display().to_string())),
                 ),
             )
+    }
+
+    /// The notification pop-up's settings (under the Notifications switch).
+    fn scrolling_settings(&self, s: &captare_core::config::ScrollingSettings, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let auto_ok = captare_capture::can_auto_scroll();
+        let mut c = card(Some(tr("Scrolling Capture")), t).child(row(
+            tr("Scroll Automatically"),
+            Some(if auto_ok { tr("Captare scrolls the area; off: you scroll it and the capture follows") } else { tr("Not available on this system: you scroll the area and the capture follows") }),
+            self.toggle("sc-auto", s.auto_scroll, |c| c.scrolling.auto_scroll = !c.scrolling.auto_scroll, t),
+            t,
+        ));
+        if s.auto_scroll && auto_ok {
+            c = c
+                .child(row(tr("Start at the Top"), None, self.toggle("sc-top", s.scroll_to_top, |c| c.scrolling.scroll_to_top = !c.scrolling.scroll_to_top, t), t))
+                .child(row(
+                    tr("Scroll Amount"),
+                    Some(tr("Mouse wheel steps between frames")),
+                    stepper("sc-amount", s.scroll_amount.to_string(), 36.0, false, t, cx, |_, d, _, cx| {
+                        AppState::update_config(cx, |c| c.scrolling.scroll_amount = (c.scrolling.scroll_amount as i64 + d).clamp(1, 20) as u32);
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Wait Between Frames"),
+                    Some(tr("Give slow pages longer to settle")),
+                    stepper("sc-delay", format!("{} ms", s.scroll_delay_ms), 64.0, false, t, cx, |_, d, shift, cx| {
+                        AppState::update_config(cx, |c| c.scrolling.scroll_delay_ms = (c.scrolling.scroll_delay_ms as i64 + d * if shift { 500 } else { 50 }).clamp(50, 5000) as u32);
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Use the Real Mouse Wheel"),
+                    Some(tr("For programs that ignore scrolling from outside; the pointer moves over the area while it runs")),
+                    self.toggle("sc-real", s.real_wheel, |c| c.scrolling.real_wheel = !c.scrolling.real_wheel, t),
+                    t,
+                ));
+        }
+        c.child(row(
+            tr("Most Frames"),
+            None,
+            stepper("sc-max", s.max_frames.to_string(), 44.0, false, t, cx, |_, d, shift, cx| {
+                AppState::update_config(cx, |c| c.scrolling.max_frames = (c.scrolling.max_frames as i64 + d * if shift { 10 } else { 1 }).clamp(2, 500) as u32);
+            }),
+            t,
+        ))
+        .child(row(
+            tr("Show the Result First"),
+            Some(tr("Check the stitched image before the after-capture tasks")),
+            self.toggle("sc-show", s.show_result, |c| c.scrolling.show_result = !c.scrolling.show_result, t),
+            t,
+        ))
+    }
+
+    fn notification_settings(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        use captare_core::config::{NotificationStyle, ToastScreen};
+        let n = AppState::config(cx).notifications.clone();
+        let own = n.style == NotificationStyle::Captare;
+        let mut d = div().flex().flex_col().pl_4().border_l_2().border_color(t.border).mb_2().child(row(
+            tr("Style"),
+            Some(if own && !crate::ui::toast::available() {
+                tr("This desktop cannot place Captare's pop-ups, so its own notifications are used")
+            } else {
+                tr("Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop")
+            }),
+            segmented(
+                "notif-style",
+                &[(NotificationStyle::Captare, tr("Captare")), (NotificationStyle::System, tr("System"))],
+                &n.style,
+                |v, cx| {
+                    AppState::update_config(cx, |c| c.notifications.style = v);
+                    cx.refresh_windows();
+                },
+                t,
+            ),
+            t,
+        ));
+        if own {
+            d = d
+                .child(row(tr("Position"), None, self.choice_picker(ChoiceMenu::Placement, crate::ui::toast::placement_label(n.placement), t, cx), t))
+                .child(row(
+                    tr("Screen"),
+                    None,
+                    segmented(
+                        "notif-screen",
+                        &[(ToastScreen::Primary, tr("Main Screen")), (ToastScreen::Pointer, tr("Screen with the Pointer"))],
+                        &n.screen,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.notifications.screen = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Close by Itself"),
+                    Some(tr("Off: it stays until clicked")),
+                    self.toggle("notif-autohide", n.auto_hide, |c| c.notifications.auto_hide = !c.notifications.auto_hide, t),
+                    t,
+                ))
+                .when(n.auto_hide, |d| {
+                    d.child(row(
+                        tr("Shown For"),
+                        Some(tr("Seconds before it fades; it stays while the pointer is over it")),
+                        stepper("notif-dur", format!("{:.1} s", n.duration), 52.0, false, t, cx, |_, dir, shift, cx| {
+                            AppState::update_config(cx, |c| c.notifications.duration = ((c.notifications.duration + dir as f32 * if shift { 5.0 } else { 0.5 }) * 2.0).round().clamp(1.0, 240.0) / 2.0);
+                            cx.notify();
+                        }),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Fade Out"),
+                        None,
+                        stepper("notif-fade", format!("{:.1} s", n.fade), 52.0, false, t, cx, |_, dir, _, cx| {
+                            AppState::update_config(cx, |c| c.notifications.fade = ((c.notifications.fade + dir as f32 * 0.5) * 2.0).round().clamp(0.0, 20.0) / 2.0);
+                            cx.notify();
+                        }),
+                        t,
+                    ))
+                })
+                .child(row(
+                    tr("Width"),
+                    None,
+                    stepper("notif-width", format!("{} px", n.width), 64.0, false, t, cx, |_, dir, _, cx| {
+                        AppState::update_config(cx, |c| c.notifications.width = (c.notifications.width as i64 + dir * 20).clamp(260, 720) as u32);
+                        cx.notify();
+                    }),
+                    t,
+                ))
+                .child(row(tr("Left Click"), None, self.choice_picker(ChoiceMenu::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
+                .child(row(tr("Right Click"), None, self.choice_picker(ChoiceMenu::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
+                .child(row(tr("Middle Click"), None, self.choice_picker(ChoiceMenu::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t));
+        }
+        d.when(cfg!(windows), |d| {
+            d.child(row(
+                tr("Quiet During Full Screen"),
+                Some(tr("No notifications while a game, video or presentation fills the screen (errors still show)")),
+                self.toggle("notif-quiet", n.quiet_when_fullscreen, |c| c.notifications.quiet_when_fullscreen = !c.notifications.quiet_when_fullscreen, t),
+                t,
+            ))
+        })
+        .child(div().pt_1().child(button("notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+            let path = captare_core::paths::config_file();
+            crate::pipeline::notify(
+                tr("Test notification"),
+                tr("This is how Captare's notifications look."),
+                None,
+                vec![(Command::RevealPath { path }, tr("Show in Folder"))],
+                cx,
+            );
+        })))
+    }
+
+    /// A drop-down button for one of the [`ChoiceMenu`] settings.
+    pub(in crate::ui::main_window) fn choice_picker(&self, which: ChoiceMenu, label: impl Into<SharedString>, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = label.into();
+        let open = self.menu.open == Some(MenuKey::Choice(which));
+        button(ElementId::Name(format!("choice-{which:?}").into()), "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .max_w(px(280.0))
+            .child(div().min_w_0().truncate().child(label))
+            .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
+            .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
+                if mw.menu.open == Some(MenuKey::Choice(which)) {
+                    mw.menu.close();
+                } else {
+                    mw.menu.show(MenuKey::Choice(which), Anchor::Point(ev.position()));
+                    mw.focus.focus(window, cx);
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Items of a [`ChoiceMenu`] drop-down.
+    pub(in crate::ui::main_window) fn choice_menu(&self, which: ChoiceMenu, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        use captare_core::config::{ToastClickAction, ToastPlacement};
+        let n = AppState::config(cx).notifications.clone();
+        match which {
+            ChoiceMenu::Placement => [
+                ToastPlacement::TopLeft,
+                ToastPlacement::TopCenter,
+                ToastPlacement::TopRight,
+                ToastPlacement::BottomLeft,
+                ToastPlacement::BottomCenter,
+                ToastPlacement::BottomRight,
+            ]
+            .into_iter()
+            .map(|p| {
+                MenuItem::action(crate::ui::toast::placement_label(p), move |_, cx| {
+                    AppState::update_config(cx, |c| c.notifications.placement = p);
+                    cx.refresh_windows();
+                })
+                .checked(n.placement == p)
+            })
+            .collect(),
+            ChoiceMenu::WorkflowDest(..) | ChoiceMenu::WorkflowFallback(..) | ChoiceMenu::WorkflowEffects(_) => self.workflow_choice_menu(which, cx),
+            ChoiceMenu::Click(button) => {
+                let current = [n.left_click, n.right_click, n.middle_click][button.min(2) as usize];
+                ToastClickAction::ALL
+                    .into_iter()
+                    .map(|a| {
+                        MenuItem::action(crate::ui::toast::action_label(a), move |_, cx| {
+                            AppState::update_config(cx, |c| match button {
+                                0 => c.notifications.left_click = a,
+                                1 => c.notifications.right_click = a,
+                                _ => c.notifications.middle_click = a,
+                            });
+                            cx.refresh_windows();
+                        })
+                        .checked(current == a)
+                    })
+                    .collect()
+            }
+        }
     }
 
     /// Settings → Language: a drop-down button.
@@ -919,6 +1260,69 @@ impl MainWindow {
 const SNAP_PRESETS: &[[u32; 2]] = &[[640, 480], [800, 600], [1024, 768], [1280, 720], [1366, 768], [1600, 900], [1920, 1080], [2560, 1440], [1080, 1080], [1080, 1920]];
 
 /// Toggle chips for the snap sizes: the presets plus any custom sizes from the config.
+/// Windows OCR languages (tag, name), read once: they change only when language packs do.
+fn windows_ocr_languages() -> &'static [(String, String)] {
+    static L: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    L.get_or_init(captare_tools::ocr_windows::languages)
+}
+
+/// Recognizer choice and, for Windows OCR, its language (shown where Windows OCR exists).
+fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> gpui::Div {
+    use captare_core::config::OcrEngine as E;
+    let mut d = div().flex().flex_col().child(row(
+        tr("Recognizer"),
+        Some(tr("Windows OCR is built in; Tesseract must be installed and knows more languages")),
+        segmented(
+            "ocr-engine",
+            &[(E::Auto, tr("Automatic")), (E::Windows, tr("Windows")), (E::Tesseract, "Tesseract")],
+            &ocr.engine,
+            |v, cx| {
+                AppState::update_config(cx, |c| c.ocr.engine = v);
+                cx.refresh_windows();
+            },
+            t,
+        ),
+        t,
+    ));
+    if captare_tools::ocr::resolve(ocr.engine) == E::Windows {
+        // The names live as long as the cached list, so they can label the buttons.
+        let mut opts: Vec<(String, &'static str)> = vec![(String::new(), tr("My Languages"))];
+        opts.extend(windows_ocr_languages().iter().take(7).map(|(k, v)| (k.clone(), v.as_str())));
+        d = d.child(row(
+            tr("Language"),
+            Some(tr("My Languages: those of your Windows profile. More: Settings > Time & language > Language & region")),
+            segmented(
+                "ocr-win-lang",
+                &opts,
+                &ocr.windows_language,
+                |v, cx| {
+                    AppState::update_config(cx, |c| c.ocr.windows_language = v);
+                    cx.refresh_windows();
+                },
+                t,
+            ),
+            t,
+        ));
+    }
+    d
+}
+
+/// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
+fn shell_settings(t: &Theme) -> gpui::Div {
+    use captare_capture::shell::Integration as I;
+    let rows: [(I, &'static str, &'static str, &'static str); 3] = [
+        (I::ContextMenu, "shell-menu", "Show in Explorer's Right-Click Menu", "\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)"),
+        (I::SendTo, "shell-sendto", "Show in the Send To Menu", "Uploads the files sent to Captare"),
+        (I::Sxcu, "shell-sxcu", "Open Custom Uploader Files (.sxcu)", "Double-clicking a ShareX custom uploader file adds it to Captare"),
+    ];
+    let mut c = card(Some(tr("Windows Integration")), t);
+    for (which, id, label, help) in rows {
+        let on = crate::shell_integration::is_on(which);
+        c = c.child(row(tr(label), Some(tr(help)), switch(ElementId::Name(id.into()), on, t).on_click(move |_, _, cx| crate::shell_integration::set(which, !on, cx)), t));
+    }
+    c
+}
+
 fn snap_chips(current: &[[u32; 2]], t: &Theme) -> gpui::Div {
     let mut all: Vec<[u32; 2]> = SNAP_PRESETS.to_vec();
     all.extend(current.iter().filter(|s| !SNAP_PRESETS.contains(s)).copied());

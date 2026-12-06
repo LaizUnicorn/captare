@@ -49,6 +49,7 @@ pub fn menu_model() -> Vec<Entry> {
                 Action(A::ScreenRecordFullscreen),
                 Action(A::StartScreenRecordLastRegion),
                 Action(A::StopRecording),
+                Action(A::PauseRecording),
                 Action(A::AbortRecording),
                 Separator,
                 Action(A::ScrollingCapture),
@@ -242,7 +243,7 @@ impl TrayHandle {
             LinuxTray::XEmbed(x) => x.set_recording(recording),
         }
         #[cfg(any(windows, target_os = "macos"))]
-        let _ = recording;
+        self._icon.set_recording(recording);
     }
 
     /// Redraw the icon after the update badge changed (see [`crate::icon::set_badge`]).
@@ -388,6 +389,7 @@ fn remember_activation_token() {
             A::Capture(_) => "window",
             A::ScreenRecord | A::ScreenRecordGif | A::ScreenRecordActiveWindow | A::ScreenRecordFullscreen => "media-record",
             A::StopRecording | A::AbortRecording => "media-playback-stop",
+            A::PauseRecording => "media-playback-pause",
             A::Ocr => "edit-select-text",
             A::UploadFile | A::UploadFolder | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload => "cloud-upload",
             A::ShortenUrl => "insert-link",
@@ -413,7 +415,7 @@ fn remember_activation_token() {
                     Entry::Separator => MenuItem::Separator,
                     Entry::Action(a) => {
                         let enabled = match a {
-                            HotkeyAction::StopRecording => self.recording,
+                            HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording => self.recording,
                             _ => true,
                         };
                         let label = crate::i18n::action_label(&a);
@@ -524,6 +526,30 @@ fn remember_activation_token() {
     }
 }
 
+/// A physical screen point (from the tray) in logical pixels, by its monitor's scale,
+/// moved off the taskbar (into the monitor's work area) so a menu anchored there shows whole.
+#[cfg(windows)]
+pub fn to_logical(x: f64, y: f64) -> (i32, i32) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut dx, mut dy) = (96u32, 96u32);
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: plain Win32 queries with valid out pointers.
+    let (x, y) = unsafe {
+        let m = MonitorFromPoint(POINT { x: x as i32, y: y as i32 }, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        if GetMonitorInfoW(m, &mut info).as_bool() {
+            let w = info.rcWork;
+            (x.clamp(f64::from(w.left), f64::from(w.right)), y.clamp(f64::from(w.top), f64::from(w.bottom)))
+        } else {
+            (x, y)
+        }
+    };
+    let s = f64::from(dx.max(48)) / 96.0;
+    ((x / s).round() as i32, (y / s).round() as i32)
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 mod other {
     use std::collections::HashMap;
@@ -537,6 +563,8 @@ mod other {
     pub struct OtherTray {
         _icon: TrayIcon,
         checks: HashMap<AfterCaptureTask, CheckMenuItem>,
+        /// Showing the recording icon.
+        recording: std::sync::atomic::AtomicBool,
     }
 
     enum Target {
@@ -587,9 +615,16 @@ mod other {
                 Ok(())
             }
             add(menu_model(), &mut |i| Ok(menu.append(i)?), &mut targets, &mut checks, &after_capture)?;
-            let icon = crate::icon::tray_rgba();
+            let icon = crate::icon::tray_rgba(false);
             let icon = tray_icon::Icon::from_rgba(icon.0, icon.1, icon.2)?;
-            let tray = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false).build()?;
+            // Windows: right-click opens Captare's own themed menu (ui::tray_menu) instead of
+            // the plain system one.
+            let builder = TrayIconBuilder::new().with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false);
+            #[cfg(not(windows))]
+            let builder = builder.with_menu(Box::new(menu));
+            #[cfg(windows)]
+            drop(menu);
+            let tray = builder.build()?;
             let after = Arc::new(Mutex::new(after_capture));
             let c2 = commands.clone();
             MenuEvent::set_event_handler(Some(move |ev: MenuEvent| match targets.get(&ev.id.0) {
@@ -601,16 +636,28 @@ mod other {
                 }
                 None => {}
             }));
-            TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
-                if let TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } = ev {
-                    commands.send(Command::TrayClick);
+            TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| match ev {
+                TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } => commands.send(Command::TrayClick),
+                #[cfg(windows)]
+                TrayIconEvent::Click { button: tray_icon::MouseButton::Right, button_state: tray_icon::MouseButtonState::Up, position, .. } => {
+                    let (x, y) = to_logical(position.x, position.y);
+                    commands.send(Command::TrayMenu { x, y });
                 }
+                _ => {}
             }));
-            Ok(OtherTray { _icon: tray, checks })
+            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false) })
+        }
+
+        /// Show (or stop showing) that a recording runs: the icon and its tooltip.
+        pub fn set_recording(&self, recording: bool) {
+            self.recording.store(recording, std::sync::atomic::Ordering::Relaxed);
+            self.refresh_icon();
+            let tip = if recording { tr("Captare: recording") } else { "Captare" };
+            let _ = self._icon.set_tooltip(Some(tip.to_string()));
         }
 
         pub fn refresh_icon(&self) {
-            let (rgba, w, h) = crate::icon::tray_rgba();
+            let (rgba, w, h) = crate::icon::tray_rgba(self.recording.load(std::sync::atomic::Ordering::Relaxed));
             match tray_icon::Icon::from_rgba(rgba, w, h) {
                 Ok(i) => {
                     if let Err(e) = self._icon.set_icon(Some(i)) {

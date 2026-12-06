@@ -12,6 +12,7 @@ toml.workspace = true
 thiserror.workspace = true
 log.workspace = true
 chrono.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 directories.workspace = true
 rand.workspace = true

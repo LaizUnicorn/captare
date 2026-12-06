@@ -1,9 +1,11 @@
-//! The tray menu as a small popup window, for the XEmbed tray icon (X11 trays have no
-//! menu protocol). Same entries as the StatusNotifierItem menu ([`crate::tray::menu_model`]);
-//! submenus open in place with a back row, so the window never needs room beside it.
+//! The tray menu as a small popup window in Captare's own look: on Windows (instead of the
+//! plain system menu) and for the XEmbed tray icon (X11 trays have no menu protocol).
+//! Same entries as the other tray menus ([`crate::tray::menu_model`]), with icons, a
+//! header with quick capture buttons, and submenus that open in place with a back row,
+//! so the window never needs room beside it.
 //!
-//! The popup is an override-redirect window (no focus), so it closes when the pointer
-//! has left it for a moment, after an item ran, or when the icon is clicked again.
+//! It closes after an item ran, on Esc, when the icon is clicked again, when another
+//! window is clicked (Windows), or when the pointer has left it for a moment.
 
 use std::time::{Duration, Instant};
 
@@ -18,17 +20,37 @@ use crate::theme::{Theme, with_alpha};
 use crate::tray::Entry;
 use crate::ui::widgets::*;
 
-const WIDTH: f32 = 290.0;
-const ROW: f32 = 28.0;
+const WIDTH: f32 = 300.0;
+const ROW: f32 = 32.0;
 const SEP: f32 = 9.0;
-const MAX_H: f32 = 560.0;
+/// The header: title row and quick capture buttons.
+const HEADER: f32 = 104.0;
+const MAX_H: f32 = 640.0;
 
 /// A menu row resolved against the current config.
 enum Row {
-    Run { label: SharedString, enabled: bool, cmd: Command },
+    Run { label: SharedString, icon: &'static str, enabled: bool, cmd: Command },
     Toggle { label: SharedString, checked: bool, task: AfterCaptureTask },
-    Sub { label: SharedString, items: Vec<Row> },
+    Sub { label: SharedString, icon: &'static str, items: Vec<Row> },
     Sep,
+}
+
+fn cmd_icon(cmd: &Command) -> &'static str {
+    match cmd {
+        Command::ShowMain { page: Some(_) } => "settings",
+        Command::ShowMain { page: None } => "home",
+        _ => "image",
+    }
+}
+
+/// A submenu's icon: the icon of what it opens with (a group of groups: tools).
+fn sub_icon(items: &[Entry]) -> &'static str {
+    match items.first() {
+        Some(Entry::Action(a)) => crate::ui::main_window::action_icon(a),
+        Some(Entry::Sub(..)) => "tools",
+        Some(Entry::Toggle(_)) => "check",
+        _ => "more",
+    }
 }
 
 fn rows(entries: Vec<Entry>, cx: &App) -> Vec<Row> {
@@ -40,23 +62,23 @@ fn rows(entries: Vec<Entry>, cx: &App) -> Vec<Row> {
             Some(match e {
                 Entry::Separator => Row::Sep,
                 Entry::Action(a) => {
-                    let enabled = !matches!(a, HotkeyAction::StopRecording) || recording;
-                    Row::Run { label: crate::i18n::action_label(&a).into(), enabled, cmd: Command::run(a) }
+                    let enabled = !matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || recording;
+                    Row::Run { label: crate::i18n::action_label(&a).into(), icon: crate::ui::main_window::action_icon(&a), enabled, cmd: Command::run(a) }
                 }
-                Entry::Cmd(label, cmd) => Row::Run { label: label.into(), enabled: true, cmd },
+                Entry::Cmd(label, cmd) => Row::Run { label: label.into(), icon: cmd_icon(&cmd), enabled: true, cmd },
                 Entry::Toggle(task) => Row::Toggle { label: tr(task.label()).into(), checked: cfg.task.after_capture.contains(&task), task },
-                Entry::Sub(label, items) => Row::Sub { label: label.into(), items: rows(items, cx) },
+                Entry::Sub(label, items) => Row::Sub { label: label.into(), icon: sub_icon(&items), items: rows(items, cx) },
                 Entry::Workflows => {
                     let items: Vec<Row> = cfg
                         .workflows
                         .iter()
                         .filter(|w| w.enabled)
-                        .map(|w| Row::Run { label: w.name.clone().into(), enabled: true, cmd: Command::run(HotkeyAction::RunWorkflow(w.name.clone())) })
+                        .map(|w| Row::Run { label: w.name.clone().into(), icon: "workflow", enabled: true, cmd: Command::run(HotkeyAction::RunWorkflow(w.name.clone())) })
                         .collect();
                     if items.is_empty() {
                         return None;
                     }
-                    Row::Sub { label: tr("Workflows").into(), items }
+                    Row::Sub { label: tr("Workflows").into(), icon: "workflow", items }
                 }
             })
         })
@@ -64,10 +86,24 @@ fn rows(entries: Vec<Entry>, cx: &App) -> Vec<Row> {
 }
 
 fn height(items: &[Row]) -> f32 {
-    items.iter().map(|r| if matches!(r, Row::Sep) { SEP } else { ROW }).sum::<f32>() + 10.0
+    items.iter().map(|r| if matches!(r, Row::Sep) { SEP } else { ROW }).sum::<f32>() + 12.0
+}
+
+/// Height of the level at `path` (the top level has the header, others a back row).
+#[cfg(windows)]
+fn level_height(all: &[Row], path: &[usize]) -> f32 {
+    let mut level = all;
+    for &i in path {
+        match level.get(i) {
+            Some(Row::Sub { items, .. }) => level = items,
+            _ => break,
+        }
+    }
+    height(level) + if path.is_empty() { HEADER } else { ROW }
 }
 
 /// The tallest level, so the window fits every submenu without resizing.
+#[cfg_attr(windows, allow(dead_code))]
 fn max_height(items: &[Row], depth: usize) -> f32 {
     let own = height(items) + if depth > 0 { ROW } else { 0.0 };
     items.iter().filter_map(|r| if let Row::Sub { items, .. } = r { Some(max_height(items, depth + 1)) } else { None }).fold(own, f32::max)
@@ -78,12 +114,55 @@ pub struct TrayMenu {
     path: Vec<usize>,
     opened: Instant,
     last_hover: Option<Instant>,
+    /// The popup has had the focus (it closes when it loses it).
+    was_active: bool,
+    focus: gpui::FocusHandle,
+    /// Opened above the click (taskbar at the bottom): resizing keeps the bottom edge.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    upward: bool,
 }
 
 impl TrayMenu {
     fn close(window: &mut Window) {
         window.remove_window();
     }
+
+    /// Move into or out of a submenu.
+    fn go(&mut self, path: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.path = path;
+        self.fit(window, cx);
+        cx.notify();
+    }
+
+    /// Windows: size the popup to the shown level (other systems size it once for the
+    /// tallest level).
+    #[cfg(windows)]
+    fn fit(&self, window: &mut Window, cx: &App) {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+        let h = level_height(&rows(crate::tray::menu_model(), cx), &self.path).min(MAX_H);
+        let Some(hwnd) = crate::ui::overlay::win32_handle(window) else { return };
+        let s = window.scale_factor();
+        let hwnd = HWND(hwnd as *mut _);
+        let mut r = RECT::default();
+        // SAFETY: the handle is this live window's; the rectangle is a valid out pointer.
+        if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+            return;
+        }
+        // gpui resizes (keeping the top left corner) so it draws at the new size; a menu
+        // above the taskbar then moves up to keep its bottom edge.
+        window.resize(gpui::size(px(WIDTH), px(h)));
+        if self.upward {
+            let new_h = (h * s).round() as i32;
+            // SAFETY: as above.
+            unsafe {
+                let _ = SetWindowPos(hwnd, None, r.left, r.bottom - new_h, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn fit(&self, _: &mut Window, _: &App) {}
 }
 
 impl Render for TrayMenu {
@@ -95,7 +174,7 @@ impl Render for TrayMenu {
         let mut title: Option<SharedString> = None;
         for &i in &self.path {
             match level.get(i) {
-                Some(Row::Sub { label, items }) => {
+                Some(Row::Sub { label, items, .. }) => {
                     title = Some(label.clone());
                     level = items;
                 }
@@ -105,25 +184,26 @@ impl Render for TrayMenu {
         if window.is_window_hovered() {
             self.last_hover = Some(Instant::now());
         }
-        let mut list = div().id("tray-menu-list").flex().flex_col().p(px(4.0)).overflow_y_scroll().flex_1().min_h_0();
+        let mut list = div().id("tray-menu-list").flex().flex_col().p(px(6.0)).overflow_y_scroll().flex_1().min_h_0();
         if let Some(title) = title {
             list = list.child(
                 row_base("tray-back".into(), &t)
-                    .child(icon("chevron-left", t.text_muted, 14.0))
+                    .child(icon("chevron-left", t.text_muted, 16.0))
                     .child(div().flex_1().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.path.pop();
-                        cx.notify();
+                    .on_click(cx.listener(|v, _, window, cx| {
+                        let mut p = v.path.clone();
+                        p.pop();
+                        v.go(p, window, cx);
                     })),
             );
         }
         for (i, r) in level.iter().enumerate() {
             let id: ElementId = ElementId::Name(format!("tray-{}-{i}", self.path.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(".")).into());
             list = list.child(match r {
-                Row::Sep => div().h(px(SEP)).flex_none().flex().items_center().px_1().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
-                Row::Run { label, enabled, cmd } => {
+                Row::Sep => div().h(px(SEP)).flex_none().flex().items_center().px_2().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
+                Row::Run { label, icon: ic, enabled, cmd } => {
                     let cmd = cmd.clone();
-                    let d = row_base(id, &t).child(div().w(px(14.0))).child(div().flex_1().truncate().child(label.clone()));
+                    let d = row_base(id, &t).child(icon(ic, t.text_muted, 16.0)).child(div().flex_1().truncate().child(label.clone()));
                     if *enabled {
                         d.on_click(move |_, window, cx| {
                             AppState::get(cx).commands.send(cmd.clone());
@@ -137,8 +217,9 @@ impl Render for TrayMenu {
                 Row::Toggle { label, checked, task } => {
                     let task = *task;
                     row_base(id, &t)
-                        .child(div().w(px(14.0)).when(*checked, |d| d.child(icon("check", t.accent, 14.0))))
+                        .child(div().w(px(16.0)).when(*checked, |d| d.child(icon("check", t.accent, 16.0))))
                         .child(div().flex_1().truncate().child(label.clone()))
+                        .child(mini_switch(*checked, &t))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let mut tasks = AppState::config(cx).task.after_capture.clone();
                             crate::tray::toggle_task(&mut tasks, task);
@@ -147,24 +228,120 @@ impl Render for TrayMenu {
                         }))
                         .into_any_element()
                 }
-                Row::Sub { label, .. } => row_base(id, &t)
-                    .child(div().w(px(14.0)))
+                Row::Sub { label, icon: ic, .. } => row_base(id, &t)
+                    .child(icon(ic, t.text_muted, 16.0))
                     .child(div().flex_1().truncate().child(label.clone()))
                     .child(icon("chevron-right", t.text_muted, 14.0))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.path.push(i);
-                        cx.notify();
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        let mut p = v.path.clone();
+                        p.push(i);
+                        v.go(p, window, cx);
                     }))
                     .into_any_element(),
             });
         }
-        window_root(&t).border_1().border_color(t.border).text_sm().on_mouse_down(MouseButton::Right, |_, w, _| TrayMenu::close(w)).child(list)
+        window_root(&t)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
+                "escape" if !v.path.is_empty() => {
+                    let mut p = v.path.clone();
+                    p.pop();
+                    v.go(p, window, cx);
+                }
+                "escape" => TrayMenu::close(window),
+                _ => {}
+            }))
+            .border_1()
+            .border_color(t.border)
+            .text_sm()
+            .on_mouse_down(MouseButton::Right, |_, w, _| TrayMenu::close(w))
+            .when(self.path.is_empty(), |d| d.child(header(&t, cx)))
+            .child(list)
     }
 }
 
+/// The app's name and the most used actions as big buttons, like the main window's home.
+fn header(t: &Theme, cx: &App) -> gpui::Div {
+    use captare_core::CaptureKind as C;
+    let recording = crate::ui::recording::is_recording(cx);
+    let record = if recording { HotkeyAction::StopRecording } else { HotkeyAction::ScreenRecord };
+    let tiles = [HotkeyAction::Capture(C::Region), HotkeyAction::Capture(C::Fullscreen), record, HotkeyAction::OpenHistory];
+    let mut row = div().flex().gap_1p5();
+    for (i, a) in tiles.into_iter().enumerate() {
+        let hover = t.surface_hover;
+        let label: SharedString = match &a {
+            HotkeyAction::Capture(C::Region) => tr("Region").into(),
+            HotkeyAction::Capture(C::Fullscreen) => tr("Screen").into(),
+            HotkeyAction::StopRecording => tr("Stop").into(),
+            HotkeyAction::ScreenRecord => tr("Record").into(),
+            _ => tr("History").into(),
+        };
+        let color = if matches!(a, HotkeyAction::StopRecording) { t.danger } else { t.accent };
+        let cmd = Command::run(a.clone());
+        row = row.child(
+            div()
+                .id(ElementId::Name(format!("tray-tile-{i}").into()))
+                .flex_1()
+                .h(px(54.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .rounded(px(t.radius + 2.0))
+                .bg(t.surface)
+                .border_1()
+                .border_color(with_alpha(t.border, 0.6))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(crate::ui::main_window::action_icon(&a), color, 18.0))
+                .child(div().text_xs().text_color(t.text_muted).child(label))
+                .on_click(move |_, window, cx| {
+                    AppState::get(cx).commands.send(cmd.clone());
+                    TrayMenu::close(window);
+                }),
+        );
+    }
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(10.0))
+        .pt(px(10.0))
+        .pb(px(8.0))
+        .border_b_1()
+        .border_color(t.border)
+        .bg(t.bg_alt)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(crate::ui::csd::app_icon(18.0))
+                .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Captare"))
+                .when(recording, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Recording")))),
+        )
+        .child(row)
+}
+
+/// A small read-only switch for toggle rows (the row itself toggles).
+fn mini_switch(on: bool, t: &Theme) -> gpui::Div {
+    div()
+        .w(px(26.0))
+        .h(px(14.0))
+        .flex_none()
+        .rounded_full()
+        .p(px(2.0))
+        .flex()
+        .when(on, |d| d.justify_end())
+        .bg(if on { t.accent } else { with_alpha(t.text_muted, 0.35) })
+        .child(div().size(px(10.0)).rounded_full().bg(gpui::rgba(0xffffffff)))
+}
+
 fn row_base(id: ElementId, t: &Theme) -> gpui::Stateful<gpui::Div> {
-    let hover = t.surface_hover;
-    div().id(id).h(px(ROW)).flex_none().flex().items_center().gap_2().px_2().rounded(px(t.radius)).cursor_pointer().hover(move |s| s.bg(hover))
+    let hover = with_alpha(t.accent, 0.14);
+    div().id(id).h(px(ROW)).flex_none().flex().items_center().gap_2p5().px_2p5().rounded(px(t.radius)).cursor_pointer().hover(move |s| s.bg(hover))
 }
 
 struct OpenMenu(Option<WindowHandle<TrayMenu>>);
@@ -183,7 +360,11 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
     if close(cx) {
         return;
     }
-    let h = max_height(&rows(crate::tray::menu_model(), cx), 0).min(MAX_H);
+    let all = rows(crate::tray::menu_model(), cx);
+    #[cfg(windows)]
+    let h = level_height(&all, &[]).min(MAX_H);
+    #[cfg(not(windows))]
+    let h = (max_height(&all, 0) + HEADER).min(MAX_H);
     let (x, y) = (x as f32, y as f32);
     let display = cx.displays().into_iter().find(|d| {
         let b = d.bounds();
@@ -199,7 +380,8 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
     let left = if x + WIDTH > dr { x - WIDTH } else { x }.clamp(dl, (dr - WIDTH).max(dl));
-    let top = if y + h > db { y - h } else { y }.clamp(dt, (db - h).max(dt));
+    let upward = y + h > db;
+    let top = if upward { y - h } else { y }.clamp(dt, (db - h).max(dt));
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(left), px(top)), size(px(WIDTH), px(h))))),
         titlebar: None,
@@ -213,7 +395,13 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
         app_id: Some(format!("{}.TrayMenu", captare_core::APP_ID)),
         ..Default::default()
     };
-    let res = cx.open_window(opts, |_, cx| cx.new(|_| TrayMenu { path: Vec::new(), opened: Instant::now(), last_hover: None }));
+    let res = cx.open_window(opts, |window, cx| {
+        cx.new(|cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            TrayMenu { path: Vec::new(), opened: Instant::now(), last_hover: None, was_active: false, focus, upward }
+        })
+    });
     match res {
         Ok(handle) => {
             cx.set_global(OpenMenu(Some(handle)));
@@ -224,6 +412,12 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
                     let keep = handle.update(cx, |v, w, _| {
                         if w.is_window_hovered() {
                             v.last_hover = Some(Instant::now());
+                        }
+                        // Clicking anywhere else takes the focus away: close, like a menu.
+                        if w.is_window_active() {
+                            v.was_active = true;
+                        } else if v.was_active {
+                            return false;
                         }
                         match v.last_hover {
                             Some(t) => t.elapsed() < Duration::from_millis(1200),

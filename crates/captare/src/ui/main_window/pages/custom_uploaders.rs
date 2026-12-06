@@ -64,8 +64,9 @@ fn dir() -> PathBuf {
 
 /// Reload the uploader registry after a change on disk, and repoint destinations that
 /// used a renamed or deleted uploader.
-fn reload_registry(renamed: Option<(String, Option<String>)>, cx: &mut App) {
-    AppState::get_mut(cx).registry = Arc::new(captare_upload::Registry::load_default());
+pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Option<String>)>, cx: &mut App) {
+    let registry = captare_upload::Registry::load(AppState::config(cx));
+    AppState::get_mut(cx).registry = Arc::new(registry);
     if let Some((old, new)) = renamed.filter(|(o, n)| Some(o) != n.as_ref()) {
         let defaults = captare_core::TaskSettings::default();
         let fix = |dest: &mut String, fallback: &str| {
@@ -73,7 +74,23 @@ fn reload_registry(renamed: Option<(String, Option<String>)>, cx: &mut App) {
                 *dest = new.clone().unwrap_or_else(|| fallback.to_string());
             }
         };
+        // Fallback lists and the archive's destinations follow a rename and drop a deleted uploader.
+        let fix_list = |l: &mut Vec<String>| {
+            match &new {
+                Some(n) => l.iter_mut().filter(|d| **d == old).for_each(|d| *d = n.clone()),
+                None => l.retain(|d| *d != old),
+            }
+            let mut seen = std::collections::HashSet::new();
+            l.retain(|d| seen.insert(d.clone()));
+        };
         AppState::update_config(cx, |c| {
+            c.task.fallbacks.lists_mut().into_iter().for_each(fix_list);
+            fix_list(&mut c.archive.destinations);
+            for w in c.workflows.iter_mut() {
+                if let Some(t) = &mut w.task {
+                    t.fallbacks.lists_mut().into_iter().for_each(fix_list);
+                }
+            }
             fix(&mut c.task.image_destination, &defaults.image_destination);
             fix(&mut c.task.text_destination, &defaults.text_destination);
             fix(&mut c.task.file_destination, &defaults.file_destination);
@@ -875,4 +892,26 @@ fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Conte
         .child(list)
         .child(note("\\{  \\}  \\|  \\\\", tr("A backslash makes the next brace, pipe or backslash literal. In .sxcu JSON a backslash itself is written \\\\.")))
         .child(note("%y %mo %d %h %mi %s %rn %ra %guid", tr("Date, random and computer name tokens, filled in in parameters, headers, arguments and Data.")))
+}
+
+/// Import custom uploader files opened from outside (Explorer, `captare FILE.sxcu`), then
+/// show them on the Custom Uploaders page. They are added, never made the destination.
+pub fn import_paths(paths: Vec<PathBuf>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let results = cx
+            .background_spawn(async move { paths.into_iter().map(|f| sxcu::import_file(&f).map_err(|e| e.context(f.display().to_string()))).collect::<Vec<_>>() })
+            .await;
+        cx.update(|cx| {
+            let n = results.iter().filter(|r| r.is_ok()).count();
+            if n > 0 {
+                reload_registry(None, cx);
+                crate::pipeline::notify_text(tr("Custom uploaders"), trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n), cx);
+            }
+            for e in results.into_iter().filter_map(Result::err) {
+                crate::pipeline::error(tr("Import failed"), &e, cx);
+            }
+            super::super::show(Some(crate::command::Page::CustomUploaders), cx);
+        });
+    })
+    .detach();
 }
