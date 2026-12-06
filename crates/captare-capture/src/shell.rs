@@ -47,12 +47,19 @@ pub fn supported() -> bool {
     cfg!(windows)
 }
 
+// Only the Windows code writes these.
+#[cfg(windows)]
 const UPLOAD_KEY: &str = "*\\shell\\Captare.Upload";
 /// Folders (`*` covers files only); the upload expands the folder's files.
+#[cfg(windows)]
 const FOLDER_KEY: &str = "Directory\\shell\\Captare.Upload";
+#[cfg(windows)]
 const EDIT_KEY: &str = "SystemFileAssociations\\image\\shell\\Captare.Edit";
+#[cfg(windows)]
 const SXCU_EXT: &str = ".sxcu";
+#[cfg(windows)]
 const SXCU_CLASS: &str = "Captare.sxcu";
+#[cfg(windows)]
 const LINK_NAME: &str = "Captare.lnk";
 
 fn quoted(exe: &Path) -> String {
