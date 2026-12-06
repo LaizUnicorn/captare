@@ -27,7 +27,7 @@ impl Editor {
     /// Esc with nothing selected: cancel the task / close the window, the same way as
     /// the close button (asking first when there are unsaved edits).
     pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.defer(cx, |window, cx| crate::ui::csd::request_close(window, cx));
+        window.defer(cx, crate::ui::csd::request_close);
     }
 
     /// ShareX "Auto close editor on task": close after copy/save/upload/print.

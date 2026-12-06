@@ -617,7 +617,7 @@ fn ask_discard(view: &Entity<Editor>, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         let answer = answer.await.ok();
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             view.update(cx, |e, _| {
                 e.asking_discard = false;
                 if answer == Some(0) {

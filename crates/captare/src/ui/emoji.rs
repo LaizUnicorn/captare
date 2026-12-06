@@ -59,10 +59,13 @@ const GLYPH: f32 = 26.0;
 /// The tab the picker opens on; remembered for the rest of the session.
 static TAB: AtomicUsize = AtomicUsize::new(0);
 
+/// `(emoji, times picked, when last picked in ms)` for each picked emoji.
+type Usage = Vec<(&'static str, u32, u64)>;
+
 thread_local! {
     static CACHE: RefCell<HashMap<&'static str, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
     /// `(emoji, times picked, when last picked in ms)`; loaded from disk on first use.
-    static USAGE: RefCell<Option<Vec<(&'static str, u32, u64)>>> = const { RefCell::new(None) };
+    static USAGE: RefCell<Option<Usage>> = const { RefCell::new(None) };
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -143,7 +146,7 @@ fn remember(e: &'static str) {
 fn recents() -> Vec<&'static str> {
     with_usage(|u| {
         let mut v = u.clone();
-        v.sort_by(|a, b| b.2.cmp(&a.2));
+        v.sort_by_key(|x| std::cmp::Reverse(x.2));
         v.into_iter().take(MAX_RECENT).map(|x| x.0).collect()
     })
 }

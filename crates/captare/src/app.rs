@@ -131,7 +131,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                 #[cfg(windows)]
                 let busy = updated && captare_capture::user_busy(30);
                 #[cfg(not(windows))]
-                let busy = false;
+                let busy = {
+                    let _ = updated;
+                    false
+                };
                 if busy {
                     ui::main_window::open_next_behind();
                     #[cfg(windows)]
