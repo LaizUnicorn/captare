@@ -1,5 +1,5 @@
 ; Inno Setup script — build with: iscc packaging\windows\captare.iss
-#define AppVersion "0.1.4"
+#define AppVersion "0.1.5"
 [Setup]
 AppId={{6E2C8C0B-6B9B-4E0C-9F3B-0C6A3D9F2A11}
 AppName=Captare

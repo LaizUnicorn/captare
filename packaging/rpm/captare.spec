@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.4
+Version:        0.1.5
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sun Dec 06 2026 Captare contributors - 0.1.5-1
+- Archive old captures, in local folders and on upload destinations, with a viewer
+- Several accounts per upload destination; fallback destinations per workflow
+- Scrolling capture, new notifications and more image effects
+- Windows: Explorer integration and built-in text recognition
+- Fixes from the ShareX comparison; macOS packages are discontinued for now
+
 * Sat Dec 05 2026 Captare contributors - 0.1.4-1
 - Capture animation (flash and outline, can be turned off); overlay follows the monitor under the mouse
 - Windows: themed title bar, working notifications, larger icon, fixed overlay offset
