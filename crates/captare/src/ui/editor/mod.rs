@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use captare_core::effects::Rgba as CRgba;
-use captare_image::annotate::{ArrowHead, BorderStyle, CursorType, Document, Handle, ImageFilter, Point as IPoint, Shape, ShapeKind, StepStyle, Style, TextAlign, VAlign};
+use captare_image::annotate::{ArrowHead, BorderStyle, CursorType, Document, Handle, ImageFilter, Point as IPoint, Shape, ShapeKind, StepStyle, Style, TextAlign, Turn, VAlign};
 use futures::channel::oneshot;
 use gpui::Focusable as _;
 use gpui::{
@@ -209,7 +209,8 @@ enum ColorTarget {
     Outline,
 }
 
-/// Whole-image operations that flatten the annotations into the image.
+/// Whole-image operations. Rotations, flips and color effects keep the annotations
+/// editable; framing effects (border, shadow, presets, auto crop) flatten them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ImageOp {
     RotateLeft,
@@ -225,6 +226,11 @@ enum ImageOp {
     Grayscale,
     Invert,
     Sharpen,
+    /// A window title bar around the image.
+    Frame(captare_core::effects::FrameStyle),
+    InnerShadow,
+    /// The effect browser (catalogue, settings, live preview) on the flattened image.
+    EffectsWindow,
     ClearCrop,
     /// Apply the effect preset at this index of the app's effect presets.
     Preset(usize),
@@ -323,6 +329,9 @@ pub struct Editor {
     dialog_keep_ratio: bool,
     dialog_color: CRgba,
 }
+
+/// Distance of a selected shape's rotation handle above its top edge, screen px.
+const ROTATE_GAP: f32 = 26.0;
 
 const PALETTE: &[u32] = &[0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x06b6d4, 0x3b82f6, 0x8b5cf6, 0xec4899, 0xffffff, 0x9ca3af, 0x374151, 0x000000];
 

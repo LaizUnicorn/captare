@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use captare_core::Rect;
 use gpui::{App, Bounds, Context, IntoElement, Pixels, Render, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, size};
 
-use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
 
 /// Whole animation.
@@ -66,9 +65,10 @@ impl Render for FlashView {
     }
 }
 
-/// Play the animation over `areas` (global logical rectangles), when it is turned on.
-pub fn show(areas: &[Rect], cx: &mut App) {
-    if !AppState::config(cx).capture.capture_animation || areas.is_empty() {
+/// Play the animation over `areas` (global logical rectangles), when it is turned on
+/// (`on`: the capture animation setting, the workflow's own when it has one).
+pub fn show(areas: &[Rect], on: bool, cx: &mut App) {
+    if !on || areas.is_empty() {
         return;
     }
     #[cfg(target_os = "linux")]

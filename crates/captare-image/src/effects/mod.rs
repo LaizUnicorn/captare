@@ -23,6 +23,7 @@ mod blur;
 mod color;
 mod draw;
 mod filters;
+mod frames;
 mod geometry;
 
 pub use blur::{blur, pixelate};
@@ -32,6 +33,7 @@ use blur::*;
 use color::*;
 use draw::*;
 use filters::*;
+use frames::*;
 use geometry::*;
 
 /// Apply effects in order.
@@ -297,6 +299,10 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
             img
         }
         MotionBlur { distance, angle } => motion_blur(&img, *distance, finite(*angle, 0.0)),
+        WindowFrame { style, dark } => window_frame(img, *style, *dark),
+        InnerShadow { size, color } => inner_shadow(img, (*size).min(5000) as f32, *color),
+        EdgeFeather { size } => edge_feather(img, (*size).min(5000) as f32),
+        GradientOverlay { from, to, angle } => gradient_overlay(img, *from, *to, finite(*angle, 0.0)),
         MedianFilter { radius } => median(&img, (*radius).clamp(1, 10)),
         UnsharpMask { radius, amount, threshold } => {
             let blurred = blur(&img, finite(*radius, 2.0).clamp(0.5, 200.0));

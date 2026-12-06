@@ -19,6 +19,7 @@ pub struct Config {
     pub capture: CaptureSettings,
     pub region: RegionSettings,
     pub recording: RecordingSettings,
+    pub scrolling: ScrollingSettings,
     pub output: OutputSettings,
     /// Default task settings used by every action unless a workflow overrides them.
     pub task: TaskSettings,
@@ -40,6 +41,143 @@ pub struct Config {
     pub uploaders: BTreeMap<String, toml::Table>,
     /// Opt-in AI image analysis ("Analyze image"). Nothing is sent unless an API key is set.
     pub ai: AiSettings,
+    /// How notifications look and what clicking them does.
+    pub notifications: NotificationSettings,
+    /// Archiving of old captures (off by default).
+    pub archive: ArchiveSettings,
+}
+
+/// Who draws the notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationStyle {
+    /// Captare's own pop-up (ShareX's toast): preview, placement, click actions. Where it
+    /// cannot be placed (Wayland without layer-shell) the system's is used.
+    #[default]
+    Captare,
+    /// The desktop's notifications.
+    System,
+}
+
+/// Where Captare's notification pop-up appears on its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastPlacement {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+/// Which screen shows the pop-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastScreen {
+    #[default]
+    Primary,
+    /// The screen the mouse pointer is on.
+    Pointer,
+}
+
+/// What a click on the pop-up does (ShareX's toast click actions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastClickAction {
+    /// Close the pop-up.
+    #[default]
+    Close,
+    /// The link when there is one, else the file.
+    OpenUrl,
+    OpenFile,
+    OpenFolder,
+    /// The link when there is one, else the file's path.
+    CopyUrl,
+    CopyFile,
+    CopyFilePath,
+    CopyImage,
+    Annotate,
+    Upload,
+    PinToScreen,
+    /// Do nothing (the pop-up stays).
+    Nothing,
+}
+
+impl ToastClickAction {
+    pub const ALL: [ToastClickAction; 12] = [
+        ToastClickAction::Close,
+        ToastClickAction::OpenUrl,
+        ToastClickAction::OpenFile,
+        ToastClickAction::OpenFolder,
+        ToastClickAction::CopyUrl,
+        ToastClickAction::CopyFile,
+        ToastClickAction::CopyFilePath,
+        ToastClickAction::CopyImage,
+        ToastClickAction::Annotate,
+        ToastClickAction::Upload,
+        ToastClickAction::PinToScreen,
+        ToastClickAction::Nothing,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ToastClickAction::Close => "Close",
+            ToastClickAction::OpenUrl => "Open Link",
+            ToastClickAction::OpenFile => "Open File",
+            ToastClickAction::OpenFolder => "Show in Folder",
+            ToastClickAction::CopyUrl => "Copy Link",
+            ToastClickAction::CopyFile => "Copy File",
+            ToastClickAction::CopyFilePath => "Copy File Path",
+            ToastClickAction::CopyImage => "Copy Image",
+            ToastClickAction::Annotate => "Annotate",
+            ToastClickAction::Upload => "Upload",
+            ToastClickAction::PinToScreen => "Pin to Screen",
+            ToastClickAction::Nothing => "Nothing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationSettings {
+    pub style: NotificationStyle,
+    pub placement: ToastPlacement,
+    pub screen: ToastScreen,
+    /// Seconds the pop-up stays before it fades.
+    pub duration: f32,
+    /// Seconds of fading out.
+    pub fade: f32,
+    /// Pop-up width in logical pixels.
+    pub width: u32,
+    /// Close by itself after `duration` (else it stays until clicked).
+    pub auto_hide: bool,
+    /// Show nothing while a full-screen program (a game, a video, a presentation) is in
+    /// front. Errors still show.
+    pub quiet_when_fullscreen: bool,
+    pub left_click: ToastClickAction,
+    pub right_click: ToastClickAction,
+    pub middle_click: ToastClickAction,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        // ShareX's defaults.
+        Self {
+            style: NotificationStyle::Captare,
+            placement: ToastPlacement::BottomRight,
+            screen: ToastScreen::Primary,
+            duration: 3.0,
+            fade: 1.0,
+            width: 380,
+            auto_hide: true,
+            quiet_when_fullscreen: false,
+            left_click: ToastClickAction::OpenUrl,
+            right_click: ToastClickAction::Close,
+            middle_click: ToastClickAction::Annotate,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -315,12 +453,55 @@ impl VideoFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoEncoder {
-    /// Use VA-API hardware encoding when available, else software.
+    /// The first hardware encoder that works on this computer (NVIDIA, AMD or Intel on
+    /// Windows, VA-API or NVIDIA on Linux, VideoToolbox on macOS), else software.
     #[default]
     Auto,
     Software,
     Vaapi,
     Nvenc,
+    /// AMD AMF (Windows).
+    Amf,
+    /// Intel Quick Sync (Windows).
+    Qsv,
+}
+
+/// The video codec of MP4 and MKV recordings (WebM is always VP9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    /// H.265: smaller files, less widely played.
+    Hevc,
+}
+
+/// Scrolling capture (ShareX's "Scrolling capture" options).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScrollingSettings {
+    /// Scroll the content automatically (where the system allows it); off: the user
+    /// scrolls and the capture follows.
+    pub auto_scroll: bool,
+    /// Go to the top of the content first.
+    pub scroll_to_top: bool,
+    /// Mouse wheel notches per step.
+    pub scroll_amount: u32,
+    /// Wait after each step before grabbing, milliseconds (slow pages need longer).
+    pub scroll_delay_ms: u32,
+    /// Stop after this many frames.
+    pub max_frames: u32,
+    /// Scroll with the real mouse wheel: the pointer moves over the area while it runs.
+    /// Off: wheel messages go to the window, which most programs accept.
+    pub real_wheel: bool,
+    /// Show the result before it goes through the after-capture tasks.
+    pub show_result: bool,
+}
+
+impl Default for ScrollingSettings {
+    fn default() -> Self {
+        Self { auto_scroll: true, scroll_to_top: true, scroll_amount: 2, scroll_delay_ms: 450, max_frames: 60, real_wheel: false, show_result: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -329,6 +510,7 @@ pub struct RecordingSettings {
     pub format: VideoFormat,
     pub gif_format: VideoFormat,
     pub encoder: VideoEncoder,
+    pub codec: VideoCodec,
     pub fps: u32,
     pub gif_fps: u32,
     /// x264/x265 CRF-like quality, lower is better (0–51).
@@ -349,6 +531,7 @@ impl Default for RecordingSettings {
             format: VideoFormat::Mp4,
             gif_format: VideoFormat::Gif,
             encoder: VideoEncoder::Auto,
+            codec: VideoCodec::H264,
             fps: 30,
             gif_fps: 15,
             quality: 23,
@@ -509,6 +692,9 @@ pub struct HistoryViewPrefs {
     /// Grid thumbnail size in pixels (0 = default).
     #[serde(skip_serializing_if = "is_zero")]
     pub thumb: u32,
+    /// List columns switched off (`"host"`, `"size"`, `"url"`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_columns: Vec<String>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -532,12 +718,29 @@ pub struct OcrSettings {
     pub show_result_window: bool,
     /// Join lines into paragraphs.
     pub single_line: bool,
+    /// Which recognizer runs.
+    pub engine: OcrEngine,
+    /// Windows OCR language tag (`"en-US"`); empty: the languages of the user's profile.
+    pub windows_language: String,
 }
 
 impl Default for OcrSettings {
     fn default() -> Self {
-        Self { languages: "eng".into(), copy_to_clipboard: true, show_result_window: true, single_line: false }
+        Self { languages: "eng".into(), copy_to_clipboard: true, show_result_window: true, single_line: false, engine: OcrEngine::Auto, windows_language: String::new() }
     }
+}
+
+/// The text recognizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrEngine {
+    /// The one built into Windows when it has a language, otherwise Tesseract.
+    #[default]
+    Auto,
+    /// Windows' own OCR (Windows 10 and 11, no install).
+    Windows,
+    /// The `tesseract` program.
+    Tesseract,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -562,6 +765,14 @@ pub struct UploadSettings {
     /// expanded. Unset: expanded while there are no custom uploaders.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_uploader_guide: Option<bool>,
+    /// The user's own copy formats, offered beside the ready-made link formats.
+    pub copy_formats: Vec<crate::result_format::CopyFormat>,
+    /// Try a failed upload again this many times (ShareX's upload retry count).
+    pub retries: u32,
+    /// Ask before uploading more files than this at once (0 = never ask).
+    pub confirm_file_count: u32,
+    /// Ask before uploading a file larger than this many MB (0 = never ask).
+    pub confirm_file_size_mb: u32,
 }
 
 impl Default for UploadSettings {
@@ -579,6 +790,10 @@ impl Default for UploadSettings {
             shorten_clipboard_urls: false,
             proxy: None,
             custom_uploader_guide: None,
+            copy_formats: Vec::new(),
+            retries: 1,
+            confirm_file_count: 10,
+            confirm_file_size_mb: 0,
         }
     }
 }
@@ -642,6 +857,7 @@ impl Default for Config {
             capture: CaptureSettings::default(),
             region: RegionSettings::default(),
             recording: RecordingSettings::default(),
+            scrolling: ScrollingSettings::default(),
             output: OutputSettings::default(),
             task: TaskSettings::default(),
             workflows: vec![
@@ -687,6 +903,122 @@ impl Default for Config {
             share_service: "email".into(),
             uploaders: BTreeMap::new(),
             ai: AiSettings::default(),
+            notifications: NotificationSettings::default(),
+            archive: ArchiveSettings::default(),
+        }
+    }
+}
+
+/// Archive format for old captures. The default is 7z on Windows and tar.zst elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveFormat {
+    /// 7-Zip, LZMA2 (opens in 7-Zip, Windows 11 Explorer, NanaZip, PeaZip…).
+    #[serde(rename = "7z")]
+    SevenZ,
+    /// Zip, Deflate (opens everywhere).
+    Zip,
+    /// tar + Zstandard (fast, the usual choice on Linux and macOS).
+    TarZst,
+    /// tar + xz (smallest, slowest).
+    TarXz,
+}
+
+impl Default for ArchiveFormat {
+    fn default() -> Self {
+        if cfg!(windows) { Self::SevenZ } else { Self::TarZst }
+    }
+}
+
+impl ArchiveFormat {
+    pub const ALL: [ArchiveFormat; 4] = [Self::SevenZ, Self::Zip, Self::TarZst, Self::TarXz];
+
+    /// File extension without the leading dot (`7z`, `tar.zst`…).
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::SevenZ => "7z",
+            Self::Zip => "zip",
+            Self::TarZst => "tar.zst",
+            Self::TarXz => "tar.xz",
+        }
+    }
+
+    /// The format of an archive file, from its name (an `.age` suffix is ignored).
+    pub fn from_file_name(name: &str) -> Option<Self> {
+        let n = name.to_ascii_lowercase();
+        let n = n.strip_suffix(".age").unwrap_or(&n);
+        Self::ALL.into_iter().find(|f| n.ends_with(&format!(".{}", f.extension())))
+    }
+}
+
+/// How hard to compress. Every level is lossless; higher levels are smaller and slower.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveLevel {
+    Fast,
+    #[default]
+    Normal,
+    Best,
+}
+
+/// How an encrypted archive is locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveEncryption {
+    /// Hybrid post-quantum public key (ML-KEM-768 + X25519, age `mlkem768x25519`).
+    #[default]
+    PostQuantum,
+    /// Classic X25519 public key (age `age1…`), for tools without post-quantum support.
+    Classic,
+    /// A password: AES-256 inside 7z and zip, age scrypt for tar archives.
+    Password,
+}
+
+/// Archiving of old screenshots and recordings into compressed archives that follow the
+/// folder layout (one archive per month, week or year folder).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchiveSettings {
+    /// Archive automatically once a day, and show the archive viewer.
+    pub enabled: bool,
+    /// Files older than this many days are archived.
+    pub older_than_days: u32,
+    pub format: ArchiveFormat,
+    pub level: ArchiveLevel,
+    pub include_screenshots: bool,
+    pub include_recordings: bool,
+    /// Destinations (uploader ids) whose old files Captare uploaded are archived there too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<String>,
+    pub encrypt: bool,
+    pub encryption: ArchiveEncryption,
+    /// Public keys archives are encrypted to (`age1pq1…` post-quantum, `age1…` classic).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub public_keys: Vec<String>,
+    /// Private key file used to open key-encrypted archives in the viewer (optional; the
+    /// viewer asks for one when this is empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<PathBuf>,
+    /// Day of the last automatic run (`YYYY-MM-DD`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_run: String,
+}
+
+impl Default for ArchiveSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            older_than_days: 90,
+            format: ArchiveFormat::default(),
+            level: ArchiveLevel::default(),
+            include_screenshots: true,
+            include_recordings: true,
+            destinations: Vec::new(),
+            encrypt: false,
+            encryption: ArchiveEncryption::default(),
+            public_keys: Vec::new(),
+            key_file: None,
+            last_run: String::new(),
         }
     }
 }
@@ -795,6 +1127,41 @@ impl Config {
         fsutil::ensure_private_dir(&dir)?;
         let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
         fsutil::atomic_write(&paths::config_file(), s.as_bytes(), 0o600)
+    }
+
+    /// This configuration with a task's own settings in place of the global ones (a
+    /// workflow's screenshots folder, image, capture, upload and notification settings).
+    pub fn with_task(&self, task: &TaskSettings) -> Config {
+        let mut c = self.clone();
+        if let Some(d) = task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()) {
+            c.output.screenshots_dir = d.clone();
+        }
+        if let Some(i) = &task.image {
+            let o = &mut c.output;
+            o.format = i.format;
+            o.jpeg_quality = i.jpeg_quality.clamp(1, 100);
+            o.large_image_threshold_kib = i.large_image_threshold_kib;
+            o.large_image_format = i.large_image_format;
+            o.png_compression = i.png_compression;
+            o.strip_metadata = i.strip_metadata;
+        }
+        if let Some(k) = &task.capture {
+            let s = &mut c.capture;
+            s.window_decorations = k.window_decorations;
+            s.window_shadow = k.window_shadow;
+            s.play_shutter_sound = k.play_shutter_sound;
+            s.capture_animation = k.capture_animation;
+        }
+        if let Some(u) = &task.upload {
+            c.upload.random_file_name = u.random_file_name;
+            c.upload.clipboard_text_as_file = u.clipboard_text_as_file;
+            c.upload.shorten_clipboard_urls = u.shorten_clipboard_urls;
+        }
+        if let Some(g) = &task.general {
+            c.general.show_notifications = g.show_notifications;
+            c.general.play_sounds = g.play_sounds;
+        }
+        c
     }
 
     /// Effective task settings for an action, honouring workflow overrides.
@@ -1057,6 +1424,44 @@ mod dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_overrides_replace_only_their_groups() {
+        let mut c = Config::default();
+        c.upload.proxy = Some("http://127.0.0.1:9".into());
+        c.upload.allow_insecure_http = false;
+        let wf = r#"
+            [[workflows]]
+            name = "Shop"
+            action = { action = "capture", arg = "region" }
+            [workflows.task]
+            screenshots_dir = "/tmp/shop"
+            [workflows.task.image]
+            format = "jpeg"
+            jpeg_quality = 70
+            [workflows.task.upload]
+            random_file_name = false
+            [workflows.task.general]
+            show_notifications = false
+        "#;
+        let parsed = Config::parse(wf).unwrap();
+        c.workflows = parsed.workflows;
+        let task = c.task_for(Some("Shop"));
+        let e = c.with_task(&task);
+        assert_eq!(e.output.screenshots_dir, std::path::PathBuf::from("/tmp/shop"));
+        assert_eq!(e.output.format, ImageFormat::Jpeg);
+        assert_eq!(e.output.jpeg_quality, 70);
+        assert!(!e.upload.random_file_name);
+        assert!(!e.general.show_notifications);
+        // Not overridden: the global values.
+        assert_eq!(e.capture, c.capture);
+        assert_eq!(e.general.play_sounds, c.general.play_sounds);
+        // Never per workflow.
+        assert_eq!(e.upload.proxy, c.upload.proxy);
+        assert!(!e.upload.allow_insecure_http);
+        // A task without overrides changes nothing.
+        assert_eq!(c.with_task(&c.task), c);
+    }
 
     #[test]
     fn secrets_debug_is_redacted() {

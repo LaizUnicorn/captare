@@ -82,6 +82,7 @@ impl Uploader for Smb {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let (host, port, share, base_path) = parse_smb(&ctx.opt("address"))?;
+        crate::http::guard_test_host(&host)?;
         let mut segs = base_path;
         segs.extend(remote_segments(&ctx.opt_explicit("subfolder", "%y-%mo"), &host));
         let file = captare_core::fsutil::sanitize_file_name(data.name());
@@ -217,6 +218,7 @@ impl Uploader for Email {
                 .singlepart(Attachment::new(data.name().to_string()).body(bytes, ct)),
         )?;
         let server = ctx.opt("server");
+        crate::http::guard_test_host(server.trim().split(':').next().unwrap_or_default())?;
         let security = ctx.opt_or("security", "STARTTLS");
         let mut t = if security.eq_ignore_ascii_case("TLS") {
             SmtpTransport::relay(server.trim())?

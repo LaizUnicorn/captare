@@ -111,6 +111,12 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         }
         files.iter().map(|f| Ok(std::path::absolute(f)?)).collect()
     };
+    // A custom uploader file on its own (Explorer opens `.sxcu` files this way).
+    if action.to_ascii_lowercase().ends_with(".sxcu") {
+        let mut files = vec![PathBuf::from(action)];
+        files.extend(a.files.iter().cloned());
+        return Ok((Some(Command::ImportUploaders { paths: abs(&files)? }), true));
+    }
     let cmd = match action {
         "upload" => Command::UploadPaths { paths: abs(&a.files)? },
         "edit" => Command::EditImage { path: abs(&a.files)?.remove(0) },
@@ -144,7 +150,7 @@ pub fn only_for_running(cmd: &Command) -> bool {
     match cmd {
         Command::Quit => true,
         Command::Run { action, .. } => {
-            matches!(action, A::Exit | A::StopRecording | A::AbortRecording | A::StopUploads | A::StopAutoCapture | A::PinToScreenCloseAll | A::ToggleHotkeys)
+            matches!(action, A::Exit | A::StopRecording | A::AbortRecording | A::PauseRecording | A::StopUploads | A::StopAutoCapture | A::PinToScreenCloseAll | A::ToggleHotkeys)
         }
         _ => false,
     }

@@ -16,6 +16,12 @@
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
 
+# crates/captare/src/app.rs
+"Captare was updated to {version}" = "Captare が {version} に更新されました"
+
+# crates/captare/src/app.rs
+"Its window is open behind your work." = "ウィンドウは作業中の画面の後ろに開いています。"
+
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "画像を開けません"
 
@@ -54,6 +60,42 @@
 
 # crates/captare/src/app.rs
 "Check the name in Workflows." = "「ワークフロー」で名前を確認してください。"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a password; set one in Settings → Archive" = "アーカイブの暗号化にはパスワードが必要です。「設定 → アーカイブ」で設定してください"
+
+# crates/captare/src/archiving.rs
+"Archive encryption needs a public key; add or create one in Settings → Archive" = "アーカイブの暗号化には公開鍵が必要です。「設定 → アーカイブ」で追加または作成してください"
+
+# crates/captare/src/archiving.rs
+"Archiving is already running" = "アーカイブ処理は既に実行中です"
+
+# crates/captare/src/archiving.rs
+"Archiving is running in another Captare" = "別の Captare でアーカイブ処理が実行中です"
+
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+"Cancelled" = "キャンセルしました"
+
+# crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive" = "アーカイブ"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "{files} 個のファイルを {archives} 個のアーカイブに: {before} → {after}"
+
+# crates/captare/src/archiving.rs
+"{count} files changed since they were packed and were kept" = "{count} 個のファイルは圧縮後に変更されたため、残しました"
+
+# crates/captare/src/archiving.rs
+"Locked with classic keys: no post-quantum key is set" = "従来型の鍵でロック: 耐量子鍵が設定されていません"
+
+# crates/captare/src/archiving.rs
+"Old captures archived" = "古いキャプチャをアーカイブしました"
+
+# crates/captare/src/archiving.rs
+"Nothing is old enough to archive" = "アーカイブ対象となる古いファイルはありません"
+
+# crates/captare/src/headless.rs
+"{error} (the fallback destinations failed too: {names})" = "{error} (代替のアップロード先もすべて失敗しました: {names})"
 
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "この画像のメタデータを削除しますか?"
@@ -207,6 +249,12 @@
 "Cannot open the file manager" = "ファイルマネージャーを開けません"
 
 # crates/captare/src/pipeline.rs
+"failed {n} times" = "{n} 回失敗しました"
+
+# crates/captare/src/pipeline.rs
+"The link rewrite rule is not a valid regular expression" = "リンクの書き換えルールが有効な正規表現ではありません"
+
+# crates/captare/src/pipeline.rs
 "URL shortening failed" = "URL の短縮に失敗しました"
 
 # crates/captare/src/pipeline.rs
@@ -223,6 +271,33 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "{host} にアップロードしました"
+
+# crates/captare/src/pipeline.rs
+"Shared with {service}" = "{service} で共有しました"
+
+# crates/captare/src/pipeline.rs
+"Nothing to upload" = "アップロードするものがありません"
+
+# crates/captare/src/pipeline.rs
+"The folder has no files." = "フォルダーにファイルがありません。"
+
+# crates/captare/src/pipeline.rs
+"Uploading the first {count} files" = "最初の {count} 個のファイルをアップロードしています"
+
+# crates/captare/src/pipeline.rs
+"{total} files were found; the rest were left out." = "{total} 個のファイルが見つかりました。残りは除外されました。"
+
+# crates/captare/src/pipeline.rs
+"Upload {n} file?" = { other = "{n} 個のファイルをアップロードしますか?" }
+
+# crates/captare/src/pipeline.rs
+"That is more than {limit} files at once. The limit can be changed in Settings." = "一度に {limit} 個を超えるファイルです。この上限は設定で変更できます。"
+
+# crates/captare/src/pipeline.rs
+"Upload {n} large file?" = { other = "{n} 個の大きなファイルをアップロードしますか?" }
+
+# crates/captare/src/pipeline.rs
+"Larger than {limit} MB. The limit can be changed in Settings." = "{limit} MB を超えています。この上限は設定で変更できます。"
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Upload finished" = "アップロードが完了しました"
@@ -244,6 +319,12 @@
 
 # crates/captare/src/pipeline.rs
 "Recording saved" = "録画を保存しました"
+
+# crates/captare/src/shell_integration.rs
+"Upload with Captare" = "Captare でアップロード"
+
+# crates/captare/src/shell_integration.rs
+"Edit with Captare" = "Captare で編集"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture" = "キャプチャ"
@@ -280,6 +361,15 @@
 
 # crates/captare/src/tray.rs
 "Click to capture a region" = "クリックして領域をキャプチャ"
+
+# crates/captare/src/tray.rs
+"Captare: recording" = "Captare: 録画中"
+
+# crates/captare/src/ui/archive_window.rs
+"Taking {name} out of the archive…" = "{name} をアーカイブから取り出しています…"
+
+# crates/captare/src/ui/archive_window.rs
+"Extracting {name}…" = "{name} を展開しています…"
 
 # crates/captare/src/ui/csd.rs
 "Minimize" = "最小化"
@@ -377,6 +467,15 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
 "Cannot insert image" = "画像を挿入できません"
 
+# crates/captare/src/ui/editor/edit.rs
+"Image operation not applied" = "画像の操作は適用されませんでした"
+
+# crates/captare/src/ui/editor/edit.rs
+"The image was edited while it ran. Run it again." = "実行中に画像が編集されました。もう一度実行してください。"
+
+# crates/captare/src/ui/editor/edit.rs
+"image in the editor" = "エディターの画像"
+
 # crates/captare/src/ui/editor/menus.rs
 "Undo" = "元に戻す"
 
@@ -443,6 +542,21 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
 "Size" = "サイズ"
 
+# crates/captare/src/ui/archive_window.rs
+"Show More" = "さらに表示"
+
+# crates/captare/src/ui/archive_window.rs
+"Opening…" = "開いています…"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: enter its password above" = "ロック中: 上でパスワードを入力してください"
+
+# crates/captare/src/ui/archive_window.rs
+"Locked: choose your private key file above" = "ロック中: 上で秘密鍵ファイルを選択してください"
+
+# crates/captare/src/ui/archive_window.rs
+"No preview for this kind of file" = "この種類のファイルはプレビューできません"
+
 # crates/captare/src/ui/editor/menus.rs
 "Image Size…" = "画像サイズ…"
 
@@ -490,6 +604,15 @@
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gradient Background" = "グラデーション背景"
+
+# crates/captare/src/ui/editor/menus.rs
+"macOS Window Frame" = "macOS ウィンドウフレーム"
+
+# crates/captare/src/ui/editor/menus.rs
+"Windows 11 Window Frame" = "Windows 11 ウィンドウフレーム"
+
+# crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
+"Inner Shadow" = "内側の影"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Grayscale" = "グレースケール"
@@ -541,6 +664,12 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "グリッド"
+
+# crates/captare/src/ui/archive_window.rs
+"{count} files" = "{count} 個のファイル"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a password" = "{name} はパスワードでロックされています"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
 "Show Grid" = "グリッドを表示"
@@ -673,6 +802,12 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "切り取り (X)"
+
+# crates/captare/src/ui/editor/mod.rs
+"Discard your changes?" = "変更を破棄しますか?"
+
+# crates/captare/src/ui/editor/mod.rs
+"The edits to this image have not been saved, copied or uploaded." = "この画像の編集内容は、保存、コピー、アップロードのいずれもされていません。"
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "矢印"
@@ -1080,6 +1215,9 @@
 "Flags" = "旗"
 
 # crates/captare/src/ui/emoji.rs
+"Most Used" = "よく使う項目"
+
+# crates/captare/src/ui/emoji.rs
 "Recently Used" = "最近使用したもの"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -1106,8 +1244,29 @@
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "ファイルを削除できません: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file" = "ファイル名を変更できません"
+
+# crates/captare/src/ui/history_window/mod.rs
+"Cannot rename the file: {error}" = "ファイル名を変更できません: {error}"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "閉じる"
+
+# crates/captare/src/ui/archive_window.rs
+"Nothing has been archived yet" = "まだ何もアーカイブされていません"
+
+# crates/captare/src/ui/archive_window.rs
+"Files older than {days} days (as set in Settings → Archive) are packed here" = "{days} 日より古いファイル (「設定 → アーカイブ」で設定) がここにまとめられます"
+
+# crates/captare/src/ui/archive_window.rs
+"All Archives" = "すべてのアーカイブ"
+
+# crates/captare/src/ui/archive_window.rs
+"Missing: moved or deleted" = "見つかりません: 移動または削除されました"
+
+# crates/captare/src/ui/archive_window.rs
+"Right-click to forget this archive" = "右クリックでこのアーカイブを一覧から外せます"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
@@ -1127,6 +1286,9 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "再アップロード"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Open from Archive" = "アーカイブから開く"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "URL を開く"
 
@@ -1140,6 +1302,9 @@
 "Edit Tags" = "タグを編集"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Rename File" = "ファイル名の変更"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Remove from History (Delete)" = "履歴から削除 (Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -1150,6 +1315,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "ファイルを削除"
+
+# crates/captare/src/ui/history_window/preview.rs
+"File name" = "ファイル名"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "タグ (カンマ区切り)"
@@ -1215,13 +1383,28 @@
 "Copy BBCode Link" = "BBCode リンクをコピー"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Copy Markdown Linked Thumbnail" = "Markdown リンク付きサムネイルをコピー"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy HTML Linked Thumbnail" = "HTML リンク付きサムネイルをコピー"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy BBCode Linked Thumbnail" = "BBCode リンク付きサムネイルをコピー"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Copy File Path" = "ファイルパスをコピー"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy File URI" = "ファイル URI をコピー"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Copy File Name" = "ファイル名をコピー"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "タグを編集…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Rename File…" = "ファイル名の変更…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open Deletion URL" = "削除用 URL を開く"
@@ -1231,6 +1414,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "ディスクからファイルを削除…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Copy {name}" = "{name} をコピー"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "すべてのホスト"
@@ -1243,6 +1429,15 @@
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Files" = "ファイル"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving…" = "アーカイブ中…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Now" = "今すぐアーカイブ"
+
+# crates/captare/src/ui/archive_window.rs
+"Archiving files older than the set age…" = "設定した期間より古いファイルをアーカイブしています…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "URLs" = "URL"
@@ -1261,6 +1456,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "This Year" = "今年"
+
+# crates/captare/src/ui/history_window/views.rs
+"Dates…" = "日付…"
 
 # crates/captare/src/ui/history_window/views.rs
 "List" = "リスト"
@@ -1327,6 +1525,12 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "No uploads yet." = "アップロードはまだありません。"
+
+# crates/captare/src/ui/history_window/views.rs
+"By File Type" = "ファイルの種類別"
+
+# crates/captare/src/ui/history_window/views.rs
+"No files yet." = "まだファイルがありません。"
 
 # crates/captare/src/ui/history_window/views.rs
 "Entries" = "項目"
@@ -1719,6 +1923,9 @@
 "Stats…" = "統計…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Archive…" = "アーカイブ…"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "バージョン情報…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -1898,6 +2105,27 @@
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "画面"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive Old Captures" = "古いキャプチャをアーカイブ"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer" = "1 日に 1 回、下の期間より古いスクリーンショットと録画を、フォルダー構成に沿ったアーカイブ (月、週、年のフォルダーごとに 1 つ) にまとめます。元のファイルは、すべてのファイルをアーカイブから読み戻して一致を確認した後にのみ削除されます。アーカイブビューアーも追加されます"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Older Than" = "経過期間"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"60 Days" = "60 日"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"90 Days" = "90 日"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"180 Days" = "180 日"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"1 Year" = "1 年"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Response" = "レスポンス"
 
@@ -1936,6 +2164,9 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX custom uploader" = "ShareX カスタムアップローダー"
+
+# crates/captare/src/shell_integration.rs
+"Cannot change the Explorer integration" = "エクスプローラーとの統合を変更できません"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { other = "{n} 個のカスタムアップローダーをインポートしました" }
@@ -1991,6 +2222,24 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Invalid" = "無効"
 
+# crates/captare/src/ui/main_window/pages/archive.rs
+"not used with this choice" = "この選択では使用されません"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"No key yet: create a key pair or paste a public key" = "鍵がまだありません: 鍵ペアを作成するか、公開鍵を貼り付けてください"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Public Keys" = "公開鍵"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archives are locked to these keys. Captare keeps only public keys" = "アーカイブはこれらの鍵でロックされます。Captare は公開鍵のみを保持します"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Add a Public Key" = "公開鍵を追加"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "age の公開鍵を貼り付け (耐量子は age1pq1…、従来型は age1…)"
+
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "カスタムアップローダーを編集"
 
@@ -2031,10 +2280,28 @@
 "Where to Get Credentials" = "資格情報の入手先"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"Add Account" = "アカウントを追加"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Cannot add the account" = "アカウントを追加できません"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Accounts" = "アカウント"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Add another account of this service: it gets its own settings and is listed as a destination of its own." = "このサービスの別のアカウントを追加します。独自の設定を持ち、個別のアップロード先として表示されます。"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Remove Account “{name}”" = "アカウント「{name}」を削除"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Secrets are stored separately in secrets.toml (mode 0600), never in config.toml." = "シークレットは config.toml ではなく、secrets.toml (モード 0600) に別途保存されます。"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged." = "アップロード先を設定します。ShareX のカスタムアップローダー (.sxcu) はそのまま使えます。"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"When an upload fails, Captare tries these in order: {names}" = "アップロードに失敗すると、Captare は次の順に試します: {names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Import Custom Uploader" = "カスタムアップローダーをインポート"
@@ -2044,6 +2311,15 @@
 
 # crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import failed" = "インポートに失敗しました"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Fallback {n}" = "代替 {n}"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Stop Using as Fallback" = "代替として使用しない"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
+"Use as Fallback When an Upload Fails" = "アップロード失敗時の代替として使用"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "サインイン中…"
@@ -2228,6 +2504,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Play a camera sound after each capture (when Sounds is on)" = "キャプチャのたびにカメラの音を鳴らします (「サウンド」がオンの場合)"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Capture Animation" = "キャプチャのアニメーション"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "キャプチャした内容を一瞬点滅させます (全画面、モニター、ウィンドウのキャプチャ)"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "十字線"
 
@@ -2280,10 +2562,31 @@
 "Encoder" = "エンコーダー"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Video Codec" = "ビデオコーデック"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265 はファイルが小さくなりますが、一部のプレーヤーやサイトでは再生できません"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quality" = "品質"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "低いほど高画質でファイルが大きくなります (0-51、既定値は 23)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "ソフトウェア"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Frame Rate" = "フレームレート"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Animated Frame Rate" = "アニメーションのフレームレート"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Countdown" = "カウントダウン"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before recording starts; the bar can cancel it" = "録画開始までの秒数。バーから取り消せます"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Audio" = "システムオーディオ"
@@ -2347,6 +2650,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "15 min" = "15 分"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Retry Failed Uploads" = "失敗したアップロードを再試行"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Try again after a short pause before reporting a failure" = "失敗を報告する前に、少し待ってからもう一度試します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Many Files" = "多数のファイルをアップロードする前に確認"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When more files than this are uploaded at once" = "一度にこれより多くのファイルをアップロードするとき"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Never" = "しない"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Ask Before Uploading Large Files" = "大きなファイルをアップロードする前に確認"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"When a file is larger than this" = "ファイルがこれより大きいとき"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Allow Insecure HTTP" = "安全でない HTTP を許可"
@@ -2457,6 +2781,9 @@
 "Left Click" = "左クリック"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Right Click" = "右クリック"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "ダブルクリック"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2464,6 +2791,21 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "中クリック"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Quiet During Full Screen" = "全画面表示中は通知しない"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "ゲーム、ビデオ、プレゼンテーションが画面全体に表示されている間は通知しません (エラーは表示されます)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show a Test Notification" = "テスト通知を表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Test notification" = "テスト通知"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This is how Captare's notifications look." = "Captare の通知はこのように表示されます。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Color Picker" = "画面カラーピッカー"
@@ -2514,6 +2856,24 @@
 "Secrets (API keys, tokens) are never exported." = "シークレット (API キー、トークン) はエクスポートされません。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Recognizer" = "認識エンジン"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR は組み込みです。Tesseract はインストールが必要ですが、より多くの言語に対応しています"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages" = "自分の言語"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "自分の言語: Windows プロファイルの言語です。追加: 設定 > 時刻と言語 > 言語と地域"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Windows Integration" = "Windows との統合"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({language})" = "システム ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -2533,6 +2893,75 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "形式"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "どの形式も無劣化です。7z (Windows の既定) はサイズが小さく、7-Zip と Windows 11 で開けます。tar.zst (その他の既定) は高速です。Zip はどこでも開けます。tar.xz は最も小さく、最も低速です"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Compression" = "圧縮"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Higher is smaller and slower; nothing is lost at any level" = "高いほどサイズが小さく、低速になります。どのレベルでも劣化はありません"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Fast" = "高速"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Normal" = "標準"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Best" = "最高"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Screenshots" = "スクリーンショット"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the screenshots folder" = "スクリーンショットフォルダーをアーカイブ"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Recordings" = "録画"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the recordings folder" = "録画フォルダーをアーカイブ"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Archive the old files Captare uploaded there, in place. Their links stop working; the files stay in the Archive viewer" = "Captare がそこにアップロードした古いファイルを、その場でアーカイブします。リンクは機能しなくなりますが、ファイルはアーカイブビューアーに残ります"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Encrypt Archives" = "アーカイブを暗号化"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock new archives so only you can open them" = "新しいアーカイブをロックし、自分だけが開けるようにします"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Lock With" = "ロック方法"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "ハイブリッド耐量子鍵 (ML-KEM-768 + X25519)。アーカイブは age ファイルで、Captare、age 1.3 以降、rage で秘密鍵を使って開けます"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "従来型の X25519 鍵。耐量子に対応していない age ツール向けです。将来の量子コンピューターに対しては安全ではありません"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"AES-256 inside 7z and Zip; tar archives are wrapped in age with the password" = "7z と Zip では内部で AES-256 を使用します。tar アーカイブはパスワード付きの age で包まれます"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum Key" = "耐量子鍵"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic Key" = "従来型の鍵"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Kept encrypted with your other secrets; needed to open the archives" = "他のシークレットと一緒に暗号化して保存されます。アーカイブを開くのに必要です"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Open Archive Viewer" = "アーカイブビューアーを開く"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Post-Quantum" = "耐量子"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Classic" = "従来型"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "画像効果を追加"
@@ -2564,6 +2993,72 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "「URL を共有」タスクで開くサービス"
 
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Over {n} characters" = "{n} 文字を超える場合"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "リンクの形式"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result は短縮リンク、なければリンク、それもなければファイルです。ほかに: $url、$shorturl、$thumbnailurl、$deletionurl、$filepath、$filename、$filenamenoext、$folderpath、$foldername、$uploadtime、ファイル名の日付コード、改行を表す %n。"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Copied to the Clipboard" = "クリップボードへのコピー"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Copy URL to clipboard\" task" = "「URL をクリップボードにコピー」タスクで使用"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Opened" = "開く"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"By the \"Open URL\" task" = "「URL を開く」タスクで使用"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "通知のテキスト"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "一致するリンクを書き換え"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"A regular expression; leave empty to keep links as they are" = "正規表現。空のままにするとリンクは変更されません"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Not a valid regular expression: {e}" = "有効な正規表現ではありません: {e}"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Replace With" = "置換後の文字列"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"$1, $2… put back what the groups matched" = "$1、$2… でグループに一致した部分を戻します"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "HTTPS を強制"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Turn http:// links into https://" = "http:// のリンクを https:// に変換します"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "長いリンクを短縮"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "「URL を短縮」タスクがなくても、これより長いリンクを短縮します"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "独自のコピー形式"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "履歴と「アップロード後」ウィンドウに追加される「コピー」の選択肢です。同じ変数を使えます。"
+
+# crates/captare/src/ui/main_window/pages/tasks.rs
+"Add Format" = "形式を追加"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Capture" = "画面キャプチャ"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Screen Record" = "画面録画"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "オフ (「設定 → 全般」でオンにします)"
 
@@ -2571,9 +3066,10 @@
 "Paused" = "一時停止中"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "同じ名前のワークフローが他にもあります: ショートカットと `workflow:<name>` は最初のものを実行します。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "同じ名前のワークフローが他にもあります: ショートカットと `workflow:<name>` は最初のものを実行します。"
+"Another program (ShareX, for example) already uses this hotkey." = "別のプログラム (ShareX など) がこのホットキーを既に使用しています。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Hotkeys & Workflows" = "ホットキーとワークフロー"
@@ -2582,12 +3078,13 @@
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "グローバルショートカット: {backend}。Wayland ではショートカットはデスクトップが管理します。Captare は GlobalShortcuts ポータルを通じて登録し、デスクトップのショートカット設定で変更できます。各ワークフローは `captare workflow:<name>` としても実行できます。"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Click a hotkey, then press the keys; Esc cancels and Backspace removes it. Each workflow can also run as `captare workflow:<name>`." = "グローバルショートカット: {backend}。ホットキーをクリックしてからキーを押します。Esc で取り消し、Backspace で削除します。各ワークフローは `captare workflow:<name>` としても実行できます。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "ホットキーを有効にする"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Pause all shortcuts without removing them (also in the tray menu)" = "ショートカットを削除せずにすべて一時停止します (トレイメニューからも可能)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Apply Shortcuts" = "ショートカットを適用"
@@ -2596,6 +3093,22 @@
 "Global shortcuts are off" = "グローバルショートカットはオフです"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Hotkeys are paused" = "ホットキーは一時停止中です"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Not applied yet" = "まだ適用されていません"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit task…" = "タスクを編集…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkeys yet. Add one, or Reset to get the default ones back." = "ホットキーはまだありません。追加するか、「リセット」で既定のホットキーに戻してください。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"TASK" = "タスク"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"HOTKEY" = "ホットキー"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Shortcuts updated" = "ショートカットを更新しました"
@@ -2610,6 +3123,12 @@
 "Shortcut changes are not applied yet" = "ショートカットの変更はまだ適用されていません"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
+"Click Again to Reset" = "もう一度クリックしてリセット"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Reset…" = "リセット…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
 "Custom Task Settings" = "カスタムタスク設定"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2622,13 +3141,22 @@
 "No delay" = "遅延なし"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Destinations: image {image} · text {text} · file {file} (copied from the global settings when enabled)" = "アップロード先: 画像 {image} · テキスト {text} · ファイル {file} (有効にするとグローバル設定からコピーされます)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "After capture" = "キャプチャ後"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "After upload" = "アップロード後"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Fallbacks When an Upload Fails" = "アップロード失敗時の代替"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own Screenshots Folder" = "専用のスクリーンショットフォルダー"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Own settings" = "独自の設定"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Same as the global settings" = "全体の設定と同じ"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "有効なショートカットではありません: {error}。Ctrl+Shift+4、Alt+Print、Meta+F12 のように入力してください。"
@@ -2772,9 +3300,6 @@
 "Cannot start recording" = "録画を開始できません"
 
 # crates/captare/src/ui/recording.rs
-"Recording starts in {n} s" = "{n} 秒後に録画を開始します"
-
-# crates/captare/src/ui/recording.rs
 "Recording discarded" = "録画を破棄しました"
 
 # crates/captare/src/ui/recording.rs
@@ -2782,6 +3307,18 @@
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "録画に失敗しました"
+
+# crates/captare/src/ui/recording.rs
+"Cannot pause the recording" = "録画を一時停止できません"
+
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "開始まで {n}"
+
+# crates/captare/src/ui/recording.rs
+"Resume" = "再開"
+
+# crates/captare/src/ui/recording.rs
+"Pause" = "一時停止"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止して保存"
@@ -2800,6 +3337,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Cannot open the Scrolling Capture window" = "スクロールキャプチャのウィンドウを開けません"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "クイックタスク"
@@ -2832,10 +3372,19 @@
 "Copied to clipboard" = "クリップボードにコピーしました"
 
 # crates/captare/src/ui/task_windows.rs
+"COPY AS" = "コピー形式"
+
+# crates/captare/src/ui/task_windows.rs
 "SHARE" = "共有"
 
 # crates/captare/src/ui/task_windows.rs
 "Cannot open the After Upload window" = "「アップロード後」ウィンドウを開けません"
+
+# crates/captare/src/ui/toast.rs
+"Top Center" = "中央上"
+
+# crates/captare/src/ui/toast.rs
+"Bottom Center" = "中央下"
 
 # crates/captare/src/ui/tools/actions.rs
 "Copied {color}" = "{color} をコピーしました"
@@ -2863,6 +3412,18 @@
 
 # crates/captare/src/ui/tools/actions.rs
 "Scroll the content slowly. Capture finishes when it stops moving." = "コンテンツをゆっくりスクロールしてください。動きが止まるとキャプチャが終了します。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "このウィンドウは自動でスクロールしません。ゆっくりスクロールしてください。動きが止まるとキャプチャが終了します。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Finishing…" = "仕上げています…"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture: {n} frames" = "スクロールキャプチャ: {n} フレーム"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Stop and Keep" = "停止して保持"
 
 # crates/captare/src/ui/tools/body.rs
 "Paste or Type Text to Upload" = "アップロードするテキストを貼り付けまたは入力"
@@ -2996,6 +3557,42 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "{path} を保存しました"
 
+# crates/captare/src/ui/archive_window.rs
+"Extracted {count} files to {path}" = "{count} 個のファイルを {path} に展開しました"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract To" = "展開先"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To" = "保存先"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+"Choose Your Private Key File" = "秘密鍵ファイルを選択"
+
+# crates/captare/src/ui/archive_window.rs
+"View" = "表示"
+
+# crates/captare/src/ui/archive_window.rs
+"Open With Default App" = "既定のアプリで開く"
+
+# crates/captare/src/ui/archive_window.rs
+"Save To…" = "保存先を選択…"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive in Folder" = "アーカイブをフォルダーに表示"
+
+# crates/captare/src/ui/archive_window.rs
+"Copy Name" = "名前をコピー"
+
+# crates/captare/src/ui/archive_window.rs
+"Extract All To…" = "すべて展開…"
+
+# crates/captare/src/ui/archive_window.rs
+"Forget This Archive" = "このアーカイブを一覧から外す"
+
+# crates/captare/src/ui/archive_window.rs
+"Search file and archive names" = "ファイル名とアーカイブ名を検索"
+
 # crates/captare/src/ui/tools/body.rs
 "Contact sheet {width} × {height}" = "コンタクトシート {width} × {height}"
 
@@ -3010,6 +3607,15 @@
 
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "クリア"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save Your Private Key" = "秘密鍵を保存"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Key File" = "鍵ファイル"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private key saved to {path}. Keep a copy somewhere safe" = "秘密鍵を {path} に保存しました。コピーを安全な場所に保管してください"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "短縮中…"
@@ -3112,6 +3718,9 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "次へ"
+
+# crates/captare/src/ui/archive_window.rs
+"Play" = "再生"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "コントロールを隠す (H)"
@@ -3227,6 +3836,12 @@
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "更新日時"
 
+# crates/captare/src/ui/archive_window.rs
+"The archive was moved or deleted" = "アーカイブが移動または削除されました"
+
+# crates/captare/src/ui/archive_window.rs
+"Show Archive" = "アーカイブを表示"
+
 # crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "寸法"
 
@@ -3259,6 +3874,27 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Position" = "位置"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Main Screen" = "メイン画面"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Screen with the Pointer" = "ポインターのある画面"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Close by Itself" = "自動で閉じる"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Off: it stays until clicked" = "オフ: クリックするまで表示されたままです"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Shown For" = "表示時間"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Seconds before it fades; it stays while the pointer is over it" = "消えるまでの秒数。ポインターが重なっている間は表示されたままです"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Fade Out" = "フェードアウト"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Apply to All" = "すべてに適用"
@@ -3394,6 +4030,30 @@
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "JPEG Quality" = "JPEG 品質"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Remove Private Metadata" = "個人的なメタデータを削除"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Window Borders" = "ウィンドウの枠"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Clipboard Text as a File" = "クリップボードのテキストをファイルとして"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Notifications and Sounds" = "通知とサウンド"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (not set up)" = "{name} (未設定)"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"{name} (fallback {n})" = "{name}（代替 {n}）"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No Fallbacks" = "代替なし"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Registered" = "登録済み"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "ファイルは <name>_resized.<ext> として保存されます。元のファイルは置き換えられません。"
@@ -3866,6 +4526,12 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Off" = "オフ"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Time Limit" = "制限時間"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Stop and save after this long; the bar counts down" = "この時間が経つと停止して保存します。バーに残り時間が表示されます"
+
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "拡大 ×2 (ニアレストネイバー)"
 
@@ -3898,6 +4564,12 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Preview" = "プレビュー"
+
+# crates/captare/src/ui/archive_window.rs
+"Select a file to see it here; double-click to view it full size" = "ファイルを選択するとここに表示されます。ダブルクリックで原寸表示します"
+
+# crates/captare/src/ui/archive_window.rs
+"Inside the Archive" = "アーカイブの内容"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Export Scale" = "エクスポートの倍率"
@@ -4169,6 +4841,57 @@
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "スクロールキャプチャ"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Automatically" = "自動でスクロール"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare が領域をスクロールします。オフ: 自分でスクロールし、キャプチャがそれに従います"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Not available on this system: you scroll the area and the capture follows" = "このシステムでは使用できません: 自分で領域をスクロールし、キャプチャがそれに従います"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Start at the Top" = "先頭から開始"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Scroll Amount" = "スクロール量"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mouse wheel steps between frames" = "フレーム間のマウスホイールの回転数"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Wait Between Frames" = "フレーム間の待機時間"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Give slow pages longer to settle" = "表示の遅いページが落ち着くまで長めに待ちます"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Use the Real Mouse Wheel" = "実際のマウスホイールを使用"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "外部からのスクロールを無視するプログラム向けです。実行中はポインターが領域の上に移動します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Most Frames" = "最大フレーム数"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show the Result First" = "先に結果を表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check the stitched image before the after-capture tasks" = "キャプチャ後のタスクの前に、つなぎ合わせた画像を確認します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "スタイル"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "このデスクトップでは Captare のポップアップを配置できないため、デスクトップ独自の通知を使用します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare のポップアップはプレビューを表示し、クリックで操作できます。システムの通知はデスクトップの設定に従います"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Captare" = "Captare"
+
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "テキストキャプチャ (OCR)"
 
@@ -4189,6 +4912,12 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Abort Recording" = "録画を中止"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Pause or Resume Recording" = "録画の一時停止/再開"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Record Last Region (GIF)" = "前回の領域を録画 (GIF)"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Clipboard (Preview First)" = "クリップボードをアップロード (先にプレビュー)"
@@ -4471,6 +5200,15 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Unsharp Mask" = "アンシャープマスク"
 
+# captare-core: ImageEffect::name (Image Effects)
+"Window Frame" = "ウィンドウフレーム"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Feather Edges" = "境界をぼかす"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Overlay" = "グラデーションオーバーレイ"
+
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "幅 (0 = 縦横比を保持)"
 
@@ -4635,6 +5373,45 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Add" = "加算"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Post-Quantum Key…" = "耐量子鍵を作成…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Classic Key…" = "従来型の鍵を作成…"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Create a Key Pair" = "鍵ペアを作成"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Makes a new key: the private key is saved only where you choose, the public key is added here. Keep the private key safe: without it, archives locked to this key can't be opened" = "新しい鍵を作成します。秘密鍵は指定した場所にのみ保存され、公開鍵はここに追加されます。秘密鍵は安全に保管してください。秘密鍵がないと、この鍵でロックされたアーカイブは開けません"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Asked for when needed" = "必要なときに確認します"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Private Key for Opening" = "開くための秘密鍵"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Used by the Archive viewer to open locked archives (optional)" = "アーカイブビューアーでロックされたアーカイブを開くときに使用します (任意)"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Choose…" = "選択…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Edit Task…" = "タスクを編集…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Replace every hotkey with the default ones" = "すべてのホットキーを既定のものに置き換えます"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Press a key…" = "キーを押してください…"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Click, then press the keys. Esc cancels, Backspace removes the hotkey." = "クリックしてからキーを押します。Esc で取り消し、Backspace でホットキーを削除します。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Enabled" = "有効"
 
 # captare-core: image effect parameter (Image Effects)
 "Amount" = "量"
@@ -4858,6 +5635,9 @@
 # captare-core: image effect option (Image Effects)
 "Alpha" = "アルファ"
 
+# captare-core: image effect option (Image Effects)
+"Mac" = "Mac"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "単色"
 
@@ -4963,6 +5743,15 @@
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "パスワード"
 
+# crates/captare/src/ui/archive_window.rs
+"Unlock" = "ロック解除"
+
+# crates/captare/src/ui/archive_window.rs
+"{name} is locked with a key: choose your private key file" = "{name} は鍵でロックされています: 秘密鍵ファイルを選択してください"
+
+# crates/captare/src/ui/archive_window.rs
+"Choose Key File…" = "鍵ファイルを選択…"
+
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "公開"
 
@@ -5061,6 +5850,9 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Region" = "リージョン"
+
+# crates/captare/src/ui/tray_menu.rs
+"Record" = "録画"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "バケット"
@@ -5870,6 +6662,9 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Date, random and computer name tokens, filled in in parameters, headers, arguments and Data." = "日付、ランダム値、コンピューター名のコード。パラメーター、ヘッダー、引数、Data で埋め込まれます。"
 
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+"Custom uploaders" = "カスタムアップローダー"
+
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Organize Folders" = "フォルダーの整理"
 
@@ -5927,6 +6722,12 @@
 # Hotkey Settings: keys the desktop kept (GlobalShortcuts portal)
 "{desktop} assigned no key to this shortcut (it may be taken). Set one in Desktop Shortcut Settings…" = "{desktop} はこのショートカットにキーを割り当てませんでした（使用中の可能性があります）。「デスクトップのショートカット設定…」で設定してください。"
 "{desktop} uses {key} for this shortcut. To change it, use Desktop Shortcut Settings…" = "{desktop} はこのショートカットに {key} を使っています。変更するには「デスクトップのショートカット設定…」を使ってください。"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Turned off" = "オフ"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"No hotkey" = "ホットキーなし"
 
 # Updates, Close to Tray
 "Close to Tray" = "閉じるとトレイに常駐"

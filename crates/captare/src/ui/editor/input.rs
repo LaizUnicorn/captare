@@ -40,7 +40,13 @@ impl Editor {
         // Handles of a single selected shape take priority in every tool.
         if let (Some(i), 1) = (self.primary(), self.sel.len()) {
             let tol = 8.0 / zoom;
-            if let Some((h, _)) = self.doc.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - raw.x).abs() <= tol && (hp.y - raw.y).abs() <= tol)) {
+            let rotate = self.doc.shapes.get(i).and_then(|s| s.rotate_handle(ROTATE_GAP / zoom)).map(|p| (Handle::Rotate, p));
+            if let Some((h, _)) = self
+                .doc
+                .shapes
+                .get(i)
+                .and_then(|s| rotate.into_iter().chain(s.handles()).find(|(_, hp)| (hp.x - raw.x).abs() <= tol && (hp.y - raw.y).abs() <= tol))
+            {
                 self.push_undo();
                 self.drag = Some(Drag::Handle { index: i, handle: h });
                 self.begin_live(vec![i], window, cx);
@@ -173,7 +179,8 @@ impl Editor {
             Some(Drag::Handle { index, handle }) => {
                 let h = *handle;
                 if let Some(s) = self.doc.shapes.get_mut(*index) {
-                    s.drag_handle(h, p, shift);
+                    // Rotation follows the pointer itself, not the grid.
+                    s.drag_handle(h, if h == Handle::Rotate { raw } else { p }, shift);
                 }
                 shapes_changed = true;
             }

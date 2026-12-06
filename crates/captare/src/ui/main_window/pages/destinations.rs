@@ -16,7 +16,7 @@ impl MainWindow {
             }
         }
         // Copy only the destination and uploader options; the closures below need `cx` mutably.
-        let (current, uploader_options) = {
+        let (current, uploader_options, fallbacks) = {
             let c = AppState::config(cx);
             let current = match self.dest_kind {
                 DataKind::Image => &c.task.image_destination,
@@ -24,7 +24,7 @@ impl MainWindow {
                 DataKind::File => &c.task.file_destination,
                 DataKind::Url => &c.task.url_shortener,
             };
-            (current.clone(), c.uploaders.clone())
+            (current.clone(), c.uploaders.clone(), crate::headless::fallbacks(&c.task, self.dest_kind).to_vec())
         };
         let opts_of = |id: &str| uploader_options.get(id).cloned().unwrap_or_default();
         let registry = AppState::get(cx).registry.clone();
@@ -49,6 +49,8 @@ impl MainWindow {
             let id3 = id.clone();
             let has_fields = !u.fields().is_empty();
             let hover = t.surface_hover;
+            let fb_pos = fallbacks.iter().position(|f| *f == id);
+            let id4 = id.clone();
             list = list.child(
                 div()
                     .id(ElementId::Name(format!("dest-{id}").into()))
@@ -74,6 +76,28 @@ impl MainWindow {
                     .child(div().size(px(8.0)).rounded_full().bg(if sel { t.accent } else { with_alpha(t.border, 0.0) }))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(u.name()))
                     .when(!configured, |d| d.child(badge(tr("Needs setup"), t.warning)))
+                    .when_some(fb_pos, |d, i| d.child(badge(trf!("Fallback {n}", n = i + 1), t.accent)))
+                    .when(!sel && (configured || fb_pos.is_some()), |d| {
+                        let tip = if fb_pos.is_some() { tr("Stop Using as Fallback") } else { tr("Use as Fallback When an Upload Fails") };
+                        d.child(icon_button("cloud", tip, t).id(ElementId::Name(format!("fb-{id}").into())).on_click(move |_, _, cx| {
+                            let id = id4.clone();
+                            AppState::update_config(cx, |c| {
+                                let l = match kind {
+                                    DataKind::Image => &mut c.task.fallbacks.image,
+                                    DataKind::Text => &mut c.task.fallbacks.text,
+                                    DataKind::File => &mut c.task.fallbacks.file,
+                                    DataKind::Url => &mut c.task.fallbacks.url,
+                                };
+                                if l.contains(&id) {
+                                    l.retain(|d| *d != id);
+                                } else {
+                                    l.push(id);
+                                }
+                            });
+                            cx.stop_propagation();
+                            cx.refresh_windows();
+                        }))
+                    })
                     .when(has_fields, |d| {
                         d.child(icon_button("settings", tr("Configure"), t).on_click(cx.listener(move |mw, _, _, cx| {
                             mw.configuring = Some(id3.clone());
@@ -211,7 +235,89 @@ impl MainWindow {
                 icon_text_button(ElementId::Name(format!("help-{id}").into()), "open", tr("Where to Get Credentials"), ButtonKind::Ghost, t)
                     .on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: url.clone() }))
             });
-            panel.children(help).child(div().text_xs().text_color(t.text_muted).child(tr("Secrets are stored separately in secrets.toml (mode 0600), never in config.toml.")))
+            // Extra accounts of this service (ShareX keeps lists of them): each one has its own
+            // settings and secrets and is a destination of its own.
+            let (base_id, acct_name) = match u.account() {
+                Some((b, n)) => (b, Some(n)),
+                None => (id.clone(), None),
+            };
+            let n_acc = registry.accounts_of(&base_id).len();
+            // The key changes with the count, so the field empties after an account is added.
+            let (name_state, name_el) = text_field(ElementId::Name(format!("acct-new-{base_id}-{n_acc}").into()), String::new(), "", window, cx);
+            let base2 = base_id.clone();
+            let add = icon_text_button(ElementId::Name(format!("acct-add-{base_id}").into()), "plus", tr("Add Account"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                let name = name_state.read(cx).as_str().trim().to_string();
+                let new_id = captare_upload::accounts::id(&base2, &name);
+                let check = captare_upload::accounts::check_name(&name).and_then(|_| {
+                    if AppState::config(cx).uploaders.contains_key(&new_id) || AppState::get(cx).registry.get(&new_id).is_some() {
+                        anyhow::bail!("there is already an account with this name")
+                    }
+                    Ok(())
+                });
+                if let Err(e) = check {
+                    crate::pipeline::error(tr("Cannot add the account"), &e, cx);
+                    return;
+                }
+                AppState::update_config(cx, |c| {
+                    c.uploaders.insert(new_id.clone(), toml::Table::new());
+                });
+                super::custom_uploaders::reload_registry(None, cx);
+                mw.configuring = Some(new_id);
+                cx.notify();
+                cx.refresh_windows();
+            }));
+            let mut accounts = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .mt_2()
+                .pt_3()
+                .border_t_1()
+                .border_color(t.border)
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Accounts")))
+                .child(muted(tr("Add another account of this service: it gets its own settings and is listed as a destination of its own."), t))
+                .child(div().flex().gap_2().items_center().child(div().flex_1().min_w_0().child(name_el)).child(add));
+            if let Some(name) = acct_name {
+                let (acct_id, base3) = (id.clone(), base_id.clone());
+                accounts = accounts.child(
+                    icon_text_button(ElementId::Name(format!("acct-rm-{id}").into()), "trash", trf!("Remove Account “{name}”", name = name), ButtonKind::Normal, t).on_click(cx.listener(
+                        move |mw, _, _, cx| {
+                            let prefix = format!("{acct_id}.");
+                            AppState::update_config(cx, |c| {
+                                c.uploaders.remove(&acct_id);
+                                // Fallbacks are chosen one by one: drop the account rather than
+                                // put the service's first account in its place.
+                                let drop = |l: &mut Vec<String>| l.retain(|d| *d != acct_id);
+                                c.task.fallbacks.lists_mut().into_iter().for_each(drop);
+                                // Nor is it archived any more.
+                                drop(&mut c.archive.destinations);
+                                for w in c.workflows.iter_mut() {
+                                    if let Some(t) = &mut w.task {
+                                        t.fallbacks.lists_mut().into_iter().for_each(drop);
+                                    }
+                                }
+                            });
+                            let st = AppState::get_mut(cx);
+                            let keys: Vec<String> = st.secrets.values.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+                            for k in keys {
+                                st.secrets.set(k, "");
+                            }
+                            if let Err(e) = st.secrets.save() {
+                                log::error!("saving secrets: {e}");
+                            }
+                            // Destinations that used the account go back to the service's first account.
+                            super::custom_uploaders::reload_registry(Some((acct_id.clone(), Some(base3.clone()))), cx);
+                            mw.configuring = Some(base3.clone());
+                            cx.notify();
+                            cx.refresh_windows();
+                        },
+                    )),
+                );
+            }
+            panel
+                .children(help)
+                .child(div().text_xs().text_color(t.text_muted).child(tr("Secrets are stored separately in secrets.toml (mode 0600), never in config.toml.")))
+                .child(accounts)
         });
         div()
             .flex()
@@ -219,6 +325,10 @@ impl MainWindow {
             .gap_3()
             .child(heading(tr("Destinations"), t))
             .child(muted(tr("Where uploads go. Custom uploaders (.sxcu) from ShareX work unchanged."), t))
+            .when(!fallbacks.is_empty(), |d| {
+                let names: Vec<String> = fallbacks.iter().map(|f| registry.get(f).map(|u| u.name()).unwrap_or_else(|| f.clone())).collect();
+                d.child(muted(trf!("When an upload fails, Captare tries these in order: {names}", names = names.join(", ")), t))
+            })
             .child(
                 div()
                     .flex()
@@ -255,7 +365,8 @@ impl MainWindow {
                             cx.update(|cx| match r {
                                 Ok(0) => {}
                                 Ok(n) => {
-                                    AppState::get_mut(cx).registry = std::sync::Arc::new(captare_upload::Registry::load_default());
+                                    let registry = captare_upload::Registry::load(AppState::config(cx));
+                                    AppState::get_mut(cx).registry = std::sync::Arc::new(registry);
                                     // The Custom Uploaders page caches its file list.
                                     let _ = this.update(cx, |mw, _| mw.custom.invalidate());
                                     crate::pipeline::notify_text(trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n), "", cx);

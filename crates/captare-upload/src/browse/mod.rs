@@ -59,9 +59,29 @@ pub struct RemoteEntry {
 const BROWSABLE: &[&str] =
     &["s3", "ftp", "webdav", "shared_folder", "localhost", "gcs", "azure", "b2", "dropbox", "google_drive", "onedrive"];
 
-/// Whether the destination `id` can be browsed.
+/// Whether the destination `id` can be browsed (extra accounts of a browsable service too).
 pub fn supports_browse(id: &str) -> bool {
-    BROWSABLE.contains(&id)
+    BROWSABLE.contains(&id) || account_base(id).is_some()
+}
+
+/// The browsable service an extra account (`ftp@Work`) belongs to.
+fn account_base(id: &str) -> Option<&str> {
+    crate::accounts::split(id).map(|(b, _)| b).filter(|b| BROWSABLE.contains(b))
+}
+
+/// Run `f` for the base service with the account's secrets; secrets it changes are
+/// remembered under the account's keys.
+fn via_account<R>(acct: &str, base: &str, ctx: &UploadContext, f: impl FnOnce(&UploadContext) -> Result<R>) -> Result<R> {
+    let secrets = crate::accounts::view(ctx.secrets, base, acct);
+    let inner = UploadContext { secrets: &secrets, ..*ctx };
+    let start = UPDATED.lock().map(|u| u.len()).unwrap_or(0);
+    let r = f(&inner);
+    if let Ok(mut u) = UPDATED.lock() {
+        let from = start.min(u.len());
+        let tail: Vec<_> = u.drain(from..).collect();
+        u.extend(crate::accounts::unmap(tail, base, acct));
+    }
+    r
 }
 
 static UPDATED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -84,7 +104,7 @@ pub fn take_updated_secrets() -> Vec<(String, String)> {
 /// with a target folder option). `None` = upload normally.
 pub fn upload_options(id: &str, options: &toml::Table, dir: &str) -> Option<toml::Table> {
     let mut o = options.clone();
-    let (key, value) = match id {
+    let (key, value) = match account_base(id).unwrap_or(id) {
         "s3" | "webdav" | "shared_folder" | "localhost" | "gcs" | "azure" | "b2" | "onedrive" => ("path", dir.to_string()),
         "dropbox" => ("path", format!("/{dir}")),
         "ftp" => ("subfolder", dir.to_string()),
@@ -176,6 +196,9 @@ fn check(registry: &Registry, id: &str, ctx: &UploadContext) -> Result<()> {
 
 /// List the folder `dir` (folders first, then by name).
 pub fn list(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
+    if let Some(base) = account_base(id) {
+        return via_account(id, base, ctx, |c| list(registry, base, c, dir));
+    }
     check(registry, id, ctx)?;
     let dir = if id == "google_drive" { dir.trim().to_string() } else { clean(dir)? };
     let mut v = match id {
@@ -198,6 +221,9 @@ pub fn list(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Re
 
 /// Delete the file at `path` (folders are refused).
 pub fn delete(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) -> Result<()> {
+    if let Some(base) = account_base(id) {
+        return via_account(id, base, ctx, |c| delete(registry, base, c, path));
+    }
     check(registry, id, ctx)?;
     let path = if id == "google_drive" { gdrive_id(path)? } else { clean(path)? };
     if path.is_empty() {
@@ -220,6 +246,9 @@ pub fn delete(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) ->
 
 /// Download the file at `path` into `dest` (streamed, capped at [`MAX_DOWNLOAD`]).
 pub fn download(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
+    if let Some(base) = account_base(id) {
+        return via_account(id, base, ctx, |c| download(registry, base, c, path, dest));
+    }
     check(registry, id, ctx)?;
     let path = if id == "google_drive" { gdrive_id(path)? } else { clean(path)? };
     if path.is_empty() {
@@ -446,6 +475,13 @@ mod tests {
         assert_eq!(v[1].public_url.as_deref(), Some("https://i.example/a.png"));
         let sub = list(&r, "shared_folder", &env.ctx(), "sub").unwrap();
         assert_eq!(sub[0].path, "sub/b.txt");
+        // An extra account browses its own folder (the options passed are the account's).
+        let mut ra = reg();
+        ra.add_accounts(["shared_folder@Two"]);
+        assert!(supports_browse("shared_folder@Two") && !supports_browse("imgur@Two"));
+        let via = list(&ra, "shared_folder@Two", &env.ctx(), "sub").unwrap();
+        assert_eq!(via[0].path, "sub/b.txt");
+        assert_eq!(upload_options("ftp@Two", &toml::Table::new(), "x").unwrap()["subfolder"].as_str(), Some("x"));
 
         assert!(list(&r, "shared_folder", &env.ctx(), "..").is_err());
         assert!(list(&r, "shared_folder", &env.ctx(), "escape").is_err());

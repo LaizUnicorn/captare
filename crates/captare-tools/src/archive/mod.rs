@@ -1,0 +1,496 @@
+//! Archiving of old captures.
+//!
+//! Files older than a set age are packed into archives that follow the folder layout: a
+//! month, week or year folder whose files are all old becomes `2026-11.7z` (or
+//! `Week 48.7z`, `2026.7z`) beside it; loose files are packed per month once the whole
+//! month is old. Compression is lossless. An archive is written under a temporary name,
+//! read back and compared file by file (BLAKE3) with what went in, and only then given
+//! its real name; originals are removed afterwards by [`remove_originals`], and only
+//! when they are unchanged since they were packed.
+//!
+//! Encryption is optional: 7z and zip use their own AES-256 with a password; tar archives
+//! with a password, and every archive locked to public keys, are wrapped in age
+//! (`.age`): hybrid post-quantum `mlkem768x25519` keys by default, classic X25519 keys
+//! when chosen, scrypt for passwords.
+
+mod formats;
+pub mod keys;
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime};
+
+use anyhow::{anyhow, bail, Context, Result};
+use captare_core::config::{ArchiveFormat, ArchiveLevel};
+use chrono::{Datelike, Local, TimeZone};
+
+pub use age::secrecy::{ExposeSecret, SecretString};
+pub use keys::KeyKind;
+
+/// Error text when an archive needs a password that wasn't given.
+pub const NEEDS_PASSWORD: &str = "this archive is locked with a password";
+/// Error text when the password doesn't open an archive.
+pub const WRONG_PASSWORD: &str = "the password doesn't open this archive";
+/// Error text when an archive needs a private key that wasn't given.
+pub const NEEDS_KEY: &str = "this archive is locked with a key; choose your private key file";
+
+/// Files that are never archived and don't keep a folder alive.
+const JUNK: [&str; 3] = ["desktop.ini", "thumbs.db", ".ds_store"];
+/// Folders deeper than this are not looked at.
+const MAX_DEPTH: usize = 16;
+
+/// A file to put in an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub path: PathBuf,
+    /// Name inside the archive.
+    pub name: String,
+    pub size: u64,
+    pub modified: SystemTime,
+}
+
+/// One archive to make: a whole period folder, or a month of loose files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// Folder the archive is written to.
+    pub dir: PathBuf,
+    /// Archive name without the extension (`2026-11`, `Week 48`).
+    pub stem: String,
+    pub members: Vec<Member>,
+    /// The period folder packed whole, removed once its files are gone.
+    pub folder: Option<PathBuf>,
+}
+
+impl Group {
+    pub fn bytes(&self) -> u64 {
+        self.members.iter().map(|m| m.size).sum()
+    }
+}
+
+/// What can go into an archive: not hidden, not junk, not an archive or a partial one.
+fn is_candidate(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !(name.starts_with('.')
+        || JUNK.contains(&lower.as_str())
+        || lower.ends_with(".partial")
+        || lower.ends_with(".age")
+        || ArchiveFormat::from_file_name(&lower).is_some())
+}
+
+/// The archives to make for files older than `older_than_days` under `roots`.
+pub fn plan(roots: &[PathBuf], older_than_days: u32) -> Vec<Group> {
+    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(u64::from(older_than_days) * 86_400)).unwrap_or(SystemTime::UNIX_EPOCH);
+    plan_before(roots, cutoff)
+}
+
+/// The archives to make for files last changed before `cutoff`.
+pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime) -> Vec<Group> {
+    // A root inside another root (recordings inside screenshots) is walked once. The
+    // canonical paths only decide that: files keep the paths History knows them by
+    // (canonical Windows paths start with `\\?\`).
+    let mut canon: Vec<(PathBuf, PathBuf)> = roots.iter().filter(|r| r.is_dir()).filter_map(|r| fs::canonicalize(r).ok().map(|c| (c, r.clone()))).collect();
+    canon.sort_by_key(|(c, _)| c.components().count());
+    canon.dedup_by(|a, b| a.0 == b.0);
+    let mut picked: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for r in canon {
+        if !picked.iter().any(|(c, _)| r.0.starts_with(c)) {
+            picked.push(r);
+        }
+    }
+    let mut out = Vec::new();
+    for (_, root) in picked {
+        visit(&root, true, cutoff, &mut out, 0);
+    }
+    out
+}
+
+fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut subdirs = Vec::new();
+    let mut files = Vec::new();
+    for e in rd.flatten() {
+        // Links are never followed: their targets aren't ours to pack or remove.
+        let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
+        let name = e.file_name().to_string_lossy().into_owned();
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            subdirs.push(e.path());
+        } else if meta.is_file() && is_candidate(&name) {
+            files.push(Member { path: e.path(), name, size: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) });
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    subdirs.sort();
+    if !is_root && subdirs.is_empty() && !files.is_empty() && files.iter().all(|f| f.modified < cutoff) {
+        if let (Some(parent), Some(stem)) = (dir.parent(), dir.file_name()) {
+            out.push(Group { dir: parent.to_path_buf(), stem: stem.to_string_lossy().into_owned(), members: files, folder: Some(dir.to_path_buf()) });
+        }
+        return;
+    }
+    // Loose files: one archive per month, once the whole month is old.
+    let mut months: BTreeMap<(i32, u32), Vec<Member>> = BTreeMap::new();
+    for f in files {
+        let d: chrono::DateTime<Local> = f.modified.into();
+        months.entry((d.year(), d.month())).or_default().push(f);
+    }
+    for ((y, m), members) in months {
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        let month_end = Local.with_ymd_and_hms(ny, nm, 1, 0, 0, 0).earliest().map(SystemTime::from);
+        if month_end.is_some_and(|end| end <= cutoff) {
+            out.push(Group { dir: dir.to_path_buf(), stem: format!("{y}-{m:02}"), members, folder: None });
+        }
+    }
+    for s in subdirs {
+        visit(&s, false, cutoff, out, depth + 1);
+    }
+}
+
+/// How an archive is locked.
+pub enum Lock {
+    None,
+    Password(SecretString),
+    /// Public keys; `preferred` is used when keys of both kinds are set.
+    Keys { keys: Vec<String>, preferred: KeyKind },
+}
+
+pub struct Options {
+    pub format: ArchiveFormat,
+    pub level: ArchiveLevel,
+    pub lock: Lock,
+}
+
+/// A finished, verified archive.
+#[derive(Debug, Clone)]
+pub struct Archived {
+    pub path: PathBuf,
+    pub size: u64,
+    /// The kind of key it was locked to, if any.
+    pub key_kind: Option<KeyKind>,
+}
+
+/// Removes temporary files unless disarmed.
+struct Cleanup(Vec<PathBuf>);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// A free archive name: `stem.ext`, else `stem (2).ext`, …
+fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let mut n = 1;
+    loop {
+        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") };
+        let p = dir.join(captare_core::fsutil::sanitize_file_name(&name));
+        if fs::symlink_metadata(&p).is_err() && fs::symlink_metadata(with_suffix(&p, ".partial")).is_err() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+/// The extension archives get with these options (`7z`, `tar.zst.age`, …).
+pub fn extension(opts: &Options) -> String {
+    let fmt = opts.format;
+    let tar = matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz);
+    let wrap = match &opts.lock {
+        Lock::None => false,
+        Lock::Password(_) => tar,
+        Lock::Keys { .. } => true,
+    };
+    if wrap { format!("{}.age", fmt.extension()) } else { fmt.extension().to_string() }
+}
+
+/// The name a group's archive gets when nothing of that name is there yet.
+pub fn file_name(group: &Group, opts: &Options) -> String {
+    captare_core::fsutil::sanitize_file_name(&format!("{}.{}", group.stem, extension(opts)))
+}
+
+/// Pack a group into a new archive and verify it. The originals are left in place.
+pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archived> {
+    if group.members.is_empty() {
+        bail!("nothing to archive");
+    }
+    let fmt = opts.format;
+    let tar = matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz);
+    let wrap = match &opts.lock {
+        Lock::None => false,
+        Lock::Password(_) => tar,
+        Lock::Keys { .. } => true,
+    };
+    // Check the keys before doing any work.
+    let recipients = match &opts.lock {
+        Lock::Keys { keys, preferred } => Some(keys::recipients(keys, *preferred)?),
+        _ => None,
+    };
+    let ext = extension(opts);
+    let final_path = free_name(&group.dir, &group.stem, &ext);
+    let tmp = with_suffix(&final_path, ".partial");
+    let mut cleanup = Cleanup(vec![tmp.clone()]);
+
+    if !wrap {
+        let pw = match &opts.lock {
+            Lock::Password(p) => Some(p.expose_secret()),
+            _ => None,
+        };
+        let hashed = formats::write(fmt, opts.level, pw, &group.members, &tmp, cancel)?;
+        formats::verify(&hashed, |f| formats::read_file(fmt, &tmp, pw, f)).context("the archive didn't read back correctly")?;
+    } else {
+        let inner = with_suffix(&final_path, ".inner.partial");
+        cleanup.0.push(inner.clone());
+        let hashed = formats::write(fmt, opts.level, None, &group.members, &inner, cancel)?;
+        formats::verify(&hashed, |f| formats::read_file(fmt, &inner, None, f)).context("the archive didn't read back correctly")?;
+        let encryptor = match (&opts.lock, &recipients) {
+            (Lock::Password(p), _) => age::Encryptor::with_user_passphrase(p.clone()),
+            (_, Some((_, r))) => age::Encryptor::with_recipients(r.iter().map(|b| b.as_ref() as &dyn age::Recipient)).map_err(|e| anyhow!("{e}"))?,
+            _ => unreachable!(),
+        };
+        {
+            let out = captare_core::fsutil::create_private_file(&tmp)?;
+            let mut w = encryptor.wrap_output(BufWriter::new(out))?;
+            io::copy(&mut BufReader::new(File::open(&inner)?), &mut w)?;
+            w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        match &opts.lock {
+            // With the password at hand, decrypt the whole archive and check every file again.
+            Lock::Password(p) => {
+                let r = decrypt_reader(&tmp, &Unlock { password: Some(p.clone()), key_file: None })?;
+                formats::verify(&hashed, |f| formats::read_stream(fmt, r, f)).context("the encrypted archive didn't read back correctly")?;
+            }
+            // Only the key's owner can decrypt: check the age header and that the
+            // ciphertext covers the archive checked above.
+            _ => {
+                age::Decryptor::new_buffered(BufReader::new(File::open(&tmp)?)).map_err(|e| anyhow!("the encrypted archive is unreadable: {e}"))?;
+                if fs::metadata(&tmp)?.len() < fs::metadata(&inner)?.len() {
+                    bail!("the encrypted archive is shorter than the archive");
+                }
+            }
+        }
+    }
+    if fs::symlink_metadata(&final_path).is_ok() {
+        bail!("{} appeared while archiving", final_path.display());
+    }
+    fs::rename(&tmp, &final_path)?;
+    let size = fs::metadata(&final_path)?.len();
+    drop(cleanup);
+    Ok(Archived { path: final_path, size, key_kind: recipients.map(|(k, _)| k) })
+}
+
+/// What was removed after archiving.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Removed {
+    pub files: usize,
+    /// Files that changed since they were packed (kept; the archive has the old copy).
+    pub kept: usize,
+}
+
+/// Remove a group's originals once its archive is verified: only files still the same
+/// size and age as when packed, and the period folder when nothing else is left in it.
+pub fn remove_originals(group: &Group) -> Removed {
+    let mut r = Removed::default();
+    for m in &group.members {
+        let same = fs::symlink_metadata(&m.path).is_ok_and(|meta| meta.is_file() && meta.len() == m.size && meta.modified().ok() == Some(m.modified));
+        if same && fs::remove_file(&m.path).is_ok() {
+            r.files += 1;
+        } else {
+            r.kept += 1;
+        }
+    }
+    if let Some(folder) = &group.folder {
+        let left: Vec<_> = fs::read_dir(folder).map(|rd| rd.flatten().collect()).unwrap_or_default();
+        if left.iter().all(|e| JUNK.contains(&e.file_name().to_string_lossy().to_ascii_lowercase().as_str())) {
+            for e in left {
+                let _ = fs::remove_file(e.path());
+            }
+            let _ = fs::remove_dir(folder);
+        }
+    }
+    r
+}
+
+/// What opens a locked archive.
+#[derive(Default, Clone)]
+pub struct Unlock {
+    pub password: Option<SecretString>,
+    pub key_file: Option<PathBuf>,
+}
+
+/// How an archive is locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Locked {
+    No,
+    Password,
+    Key,
+}
+
+/// Whether an archive needs a password or key to open (checked cheaply from its header).
+pub fn locked(archive: &Path) -> Result<Locked> {
+    let name = archive.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name.ends_with(".age") {
+        let d = age::Decryptor::new_buffered(BufReader::new(File::open(archive)?)).map_err(|e| anyhow!("{e}"))?;
+        return Ok(if d.is_scrypt() { Locked::Password } else { Locked::Key });
+    }
+    let fmt = ArchiveFormat::from_file_name(&name).ok_or_else(|| anyhow!("not an archive"))?;
+    match fmt {
+        ArchiveFormat::SevenZ => match sevenz_rust2::Archive::open(archive) {
+            Ok(a) => Ok(if (0..a.files.len()).any(|i| a.is_file_encrypted(i)) { Locked::Password } else { Locked::No }),
+            Err(sevenz_rust2::Error::PasswordRequired) => Ok(Locked::Password),
+            Err(e) => Err(anyhow!("7z: {e}")),
+        },
+        ArchiveFormat::Zip => {
+            let mut a = zip::ZipArchive::new(BufReader::new(File::open(archive)?))?;
+            for i in 0..a.len() {
+                if a.by_index_raw(i)?.encrypted() {
+                    return Ok(Locked::Password);
+                }
+            }
+            Ok(Locked::No)
+        }
+        _ => Ok(Locked::No),
+    }
+}
+
+/// A reader of the decrypted contents of an `.age` archive.
+fn decrypt_reader(archive: &Path, unlock: &Unlock) -> Result<Box<dyn Read>> {
+    let d = age::Decryptor::new_buffered(BufReader::new(File::open(archive)?)).map_err(|e| anyhow!("{e}"))?;
+    let r = if d.is_scrypt() {
+        let pw = unlock.password.clone().ok_or_else(|| anyhow!(NEEDS_PASSWORD))?;
+        let id = age::scrypt::Identity::new(pw);
+        d.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|_| anyhow!(WRONG_PASSWORD))?
+    } else {
+        let file = unlock.key_file.as_deref().ok_or_else(|| anyhow!(NEEDS_KEY))?;
+        let ids = keys::load_identities(file)?;
+        d.decrypt(ids.iter().map(|i| i.as_ref() as &dyn age::Identity)).map_err(|_| anyhow!("this key doesn't open the archive"))?
+    };
+    Ok(Box::new(r))
+}
+
+/// The archive's format and the plain (decrypted) archive file to read: `archive`
+/// itself, or for an age-wrapped 7z/zip a decrypted copy kept in `scratch` (a private
+/// folder the caller cleans up).
+fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(ArchiveFormat, Option<PathBuf>)> {
+    let name = archive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let fmt = ArchiveFormat::from_file_name(&name).ok_or_else(|| anyhow!("not an archive"))?;
+    if !name.to_ascii_lowercase().ends_with(".age") {
+        return Ok((fmt, Some(archive.to_path_buf())));
+    }
+    if matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz) {
+        return Ok((fmt, None));
+    }
+    captare_core::fsutil::ensure_private_dir(scratch)?;
+    let key = blake3::hash(archive.to_string_lossy().as_bytes()).to_hex();
+    let copy = scratch.join(format!("{}.{}", &key[..16], fmt.extension()));
+    if !copy.exists() {
+        let mut r = decrypt_reader(archive, unlock)?;
+        let part = with_suffix(&copy, ".partial");
+        let cleanup = Cleanup(vec![part.clone()]);
+        let mut w = BufWriter::new(captare_core::fsutil::create_private_file(&part)?);
+        io::copy(&mut r, &mut w)?;
+        w.flush()?;
+        drop(w);
+        fs::rename(&part, &copy)?;
+        drop(cleanup);
+    }
+    Ok((fmt, Some(copy)))
+}
+
+fn each_file(archive: &Path, unlock: &Unlock, scratch: &Path, f: &mut dyn FnMut(&str, &mut dyn Read) -> Result<bool>) -> Result<()> {
+    let (fmt, plain) = plain_archive(archive, unlock, scratch)?;
+    let pw = unlock.password.as_ref().map(|p| p.expose_secret().to_string());
+    match plain {
+        Some(p) => formats::read_file(fmt, &p, pw.as_deref(), f),
+        None => formats::read_stream(fmt, decrypt_reader(archive, unlock)?, f),
+    }
+}
+
+/// Names and sizes of the files in an archive.
+pub fn list(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    each_file(archive, unlock, scratch, &mut |name, data| {
+        out.push((name.to_string(), io::copy(data, &mut io::sink())?));
+        Ok(true)
+    })?;
+    Ok(out)
+}
+
+/// Copy `member` out of an archive into `dest_dir` (under its own file name, never
+/// overwriting) and return the new file's path.
+pub fn extract(archive: &Path, member: &str, unlock: &Unlock, scratch: &Path, dest_dir: &Path) -> Result<PathBuf> {
+    let file_name = captare_core::fsutil::sanitize_file_name(member.rsplit('/').next().unwrap_or(member));
+    let mut done = None;
+    each_file(archive, unlock, scratch, &mut |name, data| {
+        if name != member {
+            return Ok(true);
+        }
+        let (path, file) = captare_core::fsutil::create_unique(&dest_dir.join(&file_name))?;
+        let mut cleanup = Cleanup(vec![path.clone()]);
+        let mut w = BufWriter::new(file);
+        io::copy(data, &mut w)?;
+        w.flush()?;
+        cleanup.0.clear();
+        done = Some(path);
+        Ok(false)
+    })?;
+    done.ok_or_else(|| anyhow!("{member} isn't in {}", archive.display()))
+}
+
+/// Copy every file out of an archive into a new folder named after it inside
+/// `dest_dir` (`2026-11`, else `2026-11 (2)`…), keeping the folders inside the archive.
+/// Returns the folder and how many files were written.
+pub fn extract_all(archive: &Path, unlock: &Unlock, scratch: &Path, dest_dir: &Path) -> Result<(PathBuf, usize)> {
+    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    let stem_len = ArchiveFormat::ALL
+        .iter()
+        .flat_map(|f| [format!(".{}.age", f.extension()), format!(".{}", f.extension())])
+        .find(|suffix| lower.ends_with(suffix.as_str()))
+        .map(|suffix| name.len() - suffix.len())
+        .unwrap_or(name.len());
+    let stem = captare_core::fsutil::sanitize_file_name(&name[..stem_len]);
+    let mut n = 1;
+    let folder = loop {
+        let f = dest_dir.join(if n == 1 { stem.clone() } else { format!("{stem} ({n})") });
+        match fs::create_dir(&f) {
+            Ok(()) => break f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let mut count = 0;
+    each_file(archive, unlock, scratch, &mut |member, data| {
+        // Names come from the archive: never outside the new folder.
+        let path = captare_core::fsutil::safe_join(&folder, member)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let (path, file) = captare_core::fsutil::create_unique(&path)?;
+        let mut cleanup = Cleanup(vec![path]);
+        let mut w = BufWriter::new(file);
+        io::copy(data, &mut w)?;
+        w.flush()?;
+        cleanup.0.clear();
+        count += 1;
+        Ok(true)
+    })?;
+    Ok((folder, count))
+}
+
+#[cfg(test)]
+mod tests;

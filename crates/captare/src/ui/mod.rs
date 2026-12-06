@@ -1,3 +1,4 @@
+pub mod archive_window;
 pub mod autostart;
 pub mod capture_flash;
 pub mod confirm;
@@ -13,10 +14,12 @@ pub mod overlay;
 pub mod pin;
 pub mod progress;
 pub mod recording;
+pub mod scroll_capture;
 pub mod task_windows;
 pub mod tools;
 pub mod tools_extra;
 pub mod tools_more;
+pub mod toast;
 pub mod tools_remote;
 pub mod tray_menu;
 pub mod uploader_prompt;

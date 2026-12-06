@@ -1,13 +1,16 @@
-//! Screen recording: region selection, the floating control bar, stop/abort.
+//! Screen recording: region selection, the countdown, the floating control bar (pause,
+//! stop, discard), the border around the recorded region, stop/abort.
 
 use gpui::AppContext as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use captare_capture::record::{Recorder, RecordingOptions};
 use captare_core::history::EntryKind;
 use captare_core::naming::{self, NameContext};
 use captare_core::{Rect, fsutil};
-use gpui::{AnyWindowHandle, App, Bounds, Context, Global, Window, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size};
+use gpui::{App, Bounds, Context, Global, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size};
 
 use crate::command::{Reply, Responder};
 use crate::state::AppState;
@@ -27,11 +30,13 @@ pub enum Target {
     LastRegion,
 }
 
+type Slot = Arc<Mutex<Option<Recorder>>>;
+
 struct RecordingGlobal {
     active: bool,
-    bar: Option<AnyWindowHandle>,
+    bar: Option<WindowHandle<Bar>>,
+    border: Option<WindowHandle<Border>>,
     workflow: Option<String>,
-    gif: bool,
 }
 impl Global for RecordingGlobal {}
 
@@ -40,14 +45,23 @@ pub fn is_recording(cx: &App) -> bool {
 }
 
 /// A recording is being set up (region selection, countdown, portal dialog).
-static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static STARTING: AtomicBool = AtomicBool::new(false);
+/// The recording being set up should not start (Cancel on the bar, the hotkey again,
+/// `captare record stop`).
+static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Clears [`STARTING`] however the start-up task ends.
 struct StartingGuard;
 impl Drop for StartingGuard {
     fn drop(&mut self) {
-        STARTING.store(false, std::sync::atomic::Ordering::SeqCst);
+        STARTING.store(false, Ordering::SeqCst);
     }
+}
+
+/// Find out which hardware encoder works here before the first recording.
+pub fn warm_up(cx: &App) {
+    let r = &AppState::config(cx).recording;
+    captare_capture::record::warm_up(r.encoder, r.codec);
 }
 
 pub fn start(gif: bool, target: Target, workflow: Option<String>, cx: &mut App) {
@@ -56,7 +70,7 @@ pub fn start(gif: bool, target: Target, workflow: Option<String>, cx: &mut App) 
 
 /// [`start`] answering `reply` once the recording runs (with its output path), failed
 /// or was cancelled. `toggle`: when already recording, stop instead (the hotkey
-/// behaviour); otherwise that is an error.
+/// behaviour), and during the countdown cancel it; otherwise that is an error.
 pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Option<Responder>, toggle: bool, cx: &mut App) {
     if is_recording(cx) {
         if !toggle {
@@ -65,12 +79,18 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         // Pressing the record hotkey again stops the recording (ShareX behaviour).
         return stop_with(false, reply, cx);
     }
+    // The hotkey again during the countdown cancels it.
+    if toggle && STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
+        CANCEL.store(true, Ordering::SeqCst);
+        return crate::command::reply(reply, Reply::cancelled());
+    }
     // Ignore the action while a capture overlay is open or another recording is starting
     // (a second recorder would replace, and kill, the first).
-    if AppState::get(cx).overlay_open || STARTING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    if AppState::get(cx).overlay_open || STARTING.swap(true, Ordering::SeqCst) {
         log::debug!("recording not started: an overlay is open or a recording is starting");
         return crate::command::reply(reply, Reply::error("an overlay is open or a recording is starting"));
     }
+    CANCEL.store(false, Ordering::SeqCst);
     cx.spawn(async move |cx| {
         let _starting = StartingGuard;
         let fail = |e: &anyhow::Error, reply: Option<Responder>, cx: &mut gpui::AsyncApp| {
@@ -118,30 +138,72 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Err(e) => return fail(&e, reply, cx),
         };
         let output = opts.output.clone();
-        let countdown = cx.update(|cx| AppState::config(cx).recording.countdown);
-        if countdown > 0 {
-            cx.update(|cx| crate::pipeline::notify_text(trf!("Recording starts in {n} s", n = countdown), "", cx));
-            cx.background_executor().timer(Duration::from_secs(countdown.min(30) as u64)).await;
-        }
+        let (countdown, max) = cx.update(|cx| {
+            let r = &AppState::config(cx).recording;
+            (r.countdown.min(30), r.max_duration)
+        });
         let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
+        // The bar (with the countdown and Cancel) and the region's border show at once.
+        let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
+        let (bar, border) = cx.update(|cx| (open_bar(region, slot.clone(), gif, max, starts_at, cx), open_border(region, cx)));
+        let close = move |cx: &mut gpui::AsyncApp| {
+            cx.update(|cx| {
+                if let Some(h) = bar {
+                    let _ = h.update(cx, |_, w, _| w.remove_window());
+                }
+                if let Some(h) = border {
+                    let _ = h.update(cx, |_, w, _| w.remove_window());
+                }
+            })
+        };
+        while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+        if CANCEL.load(Ordering::SeqCst) {
+            close(cx);
+            return crate::command::reply(reply, Reply::cancelled());
+        }
         let watch_slot = slot.clone();
         let started = cx
             .background_spawn(async move {
                 let rec = Recorder::start(opts)?;
+                // Cancelled while ffmpeg was starting.
+                if CANCEL.load(Ordering::SeqCst) {
+                    rec.abort();
+                    return Ok(false);
+                }
                 *slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))? = Some(rec);
-                anyhow::Ok(())
+                anyhow::Ok(true)
             })
             .await;
         match started {
-            Ok(()) => cx.update(|cx| {
+            Ok(true) => cx.update(|cx| {
                 captare_tools::sound::play(captare_tools::sound::Sound::RecordStart);
-                let bar = open_bar(region, cx);
-                cx.set_global(RecordingGlobal { active: true, bar, workflow, gif });
+                if let Some(h) = bar {
+                    let _ = h.update(cx, |b, _, cx| {
+                        b.phase = Phase::Recording;
+                        cx.notify();
+                    });
+                }
+                if let Some(h) = border {
+                    let _ = h.update(cx, |b, _, cx| {
+                        b.waiting = false;
+                        cx.notify();
+                    });
+                }
+                cx.set_global(RecordingGlobal { active: true, bar, border, workflow });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
             }),
-            Err(e) => fail(&e, reply, cx),
+            Ok(false) => {
+                close(cx);
+                crate::command::reply(reply, Reply::cancelled());
+            }
+            Err(e) => {
+                close(cx);
+                fail(&e, reply, cx)
+            }
         }
     })
     .detach();
@@ -149,11 +211,16 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
 
 /// Finish the recording when the recorder ends on its own: the maximum duration was
 /// reached, or the pipeline exited (the shared screen went away, an encoder failed).
-fn watch(slot: std::sync::Arc<std::sync::Mutex<Option<Recorder>>>, cx: &mut App) {
+fn watch(slot: Slot, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
-            let running = slot.lock().ok().and_then(|mut s| s.as_mut().map(|r| r.is_running()));
+            // Never wait for the lock here: a pause holds it while ffmpeg finishes.
+            let running = match slot.try_lock() {
+                Ok(mut s) => s.as_mut().map(|r| r.is_running()),
+                Err(std::sync::TryLockError::WouldBlock) => Some(true),
+                Err(_) => None,
+            };
             match running {
                 Some(true) => {}
                 // Stopped by the user (the slot was emptied) or the lock is poisoned.
@@ -192,6 +259,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>
         window,
         format,
         encoder: r.encoder,
+        codec: r.codec,
         fps: if gif { r.gif_fps } else { r.fps }.clamp(1, 120),
         quality: r.quality.min(51),
         show_cursor: r.show_cursor,
@@ -209,22 +277,31 @@ pub fn stop(abort: bool, cx: &mut App) {
 /// [`stop`] answering `reply` once the file has been processed (with its path and link).
 pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     if !is_recording(cx) {
+        // During the countdown: cancel it.
+        if STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
+            CANCEL.store(true, Ordering::SeqCst);
+            return crate::command::reply(reply, Reply::cancelled());
+        }
         return crate::command::reply(reply, Reply::error("not recording"));
     }
     let Some(g) = cx.try_global::<RecordingGlobal>() else {
         return;
     };
-    let bar = g.bar;
+    let (bar, border) = (g.bar, g.border);
     let workflow = g.workflow.clone();
-    cx.set_global(RecordingGlobal { active: false, bar: None, workflow: None, gif: false });
+    cx.set_global(RecordingGlobal { active: false, bar: None, border: None, workflow: None });
     if let Some(h) = bar {
+        let _ = h.update(cx, |_, w, _| w.remove_window());
+    }
+    if let Some(h) = border {
         let _ = h.update(cx, |_, w, _| w.remove_window());
     }
     crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
     cx.spawn(async move |cx| {
-        let rec = slot.lock().ok().and_then(|mut s| s.take());
+        // Off the UI thread: a pause in progress holds the lock until ffmpeg finishes.
+        let rec = cx.background_spawn(async move { slot.lock().ok().and_then(|mut s| s.take()) }).await;
         let Some(rec) = rec else {
             return crate::command::reply(reply, Reply::error("the recording already ended"));
         };
@@ -254,17 +331,106 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     .detach();
 }
 
+/// Pause (`Some(true)`), resume (`Some(false)`) or toggle (`None`) the recording,
+/// answering `reply` with whether it is paused.
+pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
+    if !is_recording(cx) {
+        return crate::command::reply(reply, Reply::error("not recording"));
+    }
+    let slot = AppState::get(cx).recorder.clone();
+    cx.spawn(async move |cx| {
+        let res = cx
+            .background_spawn(async move {
+                let mut g = slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))?;
+                let r = g.as_mut().ok_or_else(|| anyhow::anyhow!("the recording already ended"))?;
+                if want.unwrap_or(!r.is_paused()) {
+                    r.pause()?;
+                } else {
+                    r.resume()?;
+                }
+                anyhow::Ok(r.is_paused())
+            })
+            .await;
+        cx.update(|cx| match res {
+            Ok(paused) => {
+                if let Some(g) = cx.try_global::<RecordingGlobal>() {
+                    let (bar, border) = (g.bar, g.border);
+                    if let Some(h) = bar {
+                        let _ = h.update(cx, |b, _, cx| {
+                            b.paused = paused;
+                            cx.notify();
+                        });
+                    }
+                    if let Some(h) = border {
+                        let _ = h.update(cx, |b, _, cx| {
+                            b.paused = paused;
+                            cx.notify();
+                        });
+                    }
+                }
+                crate::command::reply(reply, Reply::data(serde_json::json!({ "paused": paused })));
+            }
+            Err(e) => {
+                crate::pipeline::error(tr("Cannot pause the recording"), &e, cx);
+                crate::command::reply(reply, Reply::error(format!("{e:#}")));
+            }
+        });
+    })
+    .detach();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Counting down to the start (or starting ffmpeg once it reaches zero).
+    Countdown,
+    Recording,
+}
+
 struct Bar {
-    started: Instant,
+    phase: Phase,
+    starts_at: Instant,
+    slot: Slot,
+    gif: bool,
+    /// Stop after this many seconds (0 = no limit): the timer then counts down.
+    max: u32,
+    paused: bool,
+    /// Last values read from the recorder (it is locked while a pause finishes).
+    elapsed: Duration,
+    can_pause: bool,
+    /// For the blinking dot.
+    born: Instant,
 }
 
 impl Render for Bar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
-        let secs = self.started.elapsed().as_secs();
-        let blink = (self.started.elapsed().as_millis() / 600).is_multiple_of(2);
-        let _ = window;
-        let gif = cx.try_global::<RecordingGlobal>().is_some_and(|g| g.gif);
+        if self.phase == Phase::Recording
+            && let Ok(g) = self.slot.try_lock()
+            && let Some(r) = g.as_ref()
+        {
+            self.elapsed = r.elapsed();
+            self.paused = r.is_paused();
+            self.can_pause = r.can_pause();
+        }
+        let mmss = |s: u64| format!("{:02}:{:02}", s / 60, s % 60);
+        let blink = (self.born.elapsed().as_millis() / 600).is_multiple_of(2);
+        let (dot, label) = match self.phase {
+            Phase::Countdown => {
+                let left = self.starts_at.saturating_duration_since(Instant::now());
+                let text = if left.is_zero() { tr("Starting…").to_string() } else { trf!("Starting in {n}", n = left.as_secs_f32().ceil() as u32) };
+                (t.warning, text)
+            }
+            Phase::Recording => {
+                let secs = self.elapsed.as_secs();
+                let time = if self.max > 0 { mmss((self.max as u64).saturating_sub(secs)) } else { mmss(secs) };
+                let gif = if self.gif { "GIF  " } else { "" };
+                if self.paused {
+                    (t.warning, format!("{gif}{time}  {}", tr("Paused")))
+                } else {
+                    (if blink { t.danger } else { with_alpha(t.danger, 0.35) }, format!("{gif}{time}"))
+                }
+            }
+        };
         div()
             .size_full()
             .flex()
@@ -277,16 +443,25 @@ impl Render for Bar {
             .border_color(t.border)
             .text_color(t.text)
             .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &t))
-            .child(div().size(px(10.0)).rounded_full().bg(if blink { t.danger } else { with_alpha(t.danger, 0.35) }))
-            .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(format!("{}{:02}:{:02}", if gif { "GIF  " } else { "" }, secs / 60, secs % 60)))
+            .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
+            .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
-            .child(icon_button("stop", tr("Stop and Save"), &t).on_click(|_, _, cx| stop(false, cx)))
-            .child(icon_button("close", tr("Discard"), &t).on_click(|_, _, cx| stop(true, cx)))
+            .when(self.phase == Phase::Countdown, |d| {
+                d.child(icon_button("close", tr("Cancel"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
+            })
+            .when(self.phase == Phase::Recording, |d| {
+                d.when(self.can_pause, |d| {
+                    let (icon, tip) = if self.paused { ("play", tr("Resume")) } else { ("pause", tr("Pause")) };
+                    d.child(icon_button(icon, tip, &t).on_click(|_, _, cx| pause_with(None, None, cx)))
+                })
+                .child(icon_button("stop", tr("Stop and Save"), &t).on_click(|_, _, cx| stop(false, cx)))
+                .child(icon_button("close", tr("Discard"), &t).on_click(|_, _, cx| stop(true, cx)))
+            })
     }
 }
 
-fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
-    let w = 220.0;
+fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
+    let w = 260.0;
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -302,11 +477,16 @@ fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
         (None, Some(b)) => (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0),
         _ => (100.0, 12.0),
     };
-    // A region filling the monitor's height has no room above or below it: keep the bar
-    // on the monitor (inside the region, which is fine: the bar is left out of capture).
-    let y = match disp {
-        Some(b) => y.clamp(f32::from(b.origin.y) + 4.0, (f32::from(b.origin.y) + f32::from(b.size.height) - h - 4.0).max(f32::from(b.origin.y) + 4.0)),
-        None => y,
+    // Keep the bar on the monitor: a region filling the monitor's height has no room
+    // above or below it (the bar then sits inside it, which is fine: it is left out of
+    // capture), and one at a side edge would push it off.
+    let (x, y) = match disp {
+        Some(b) => {
+            let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+            (x.clamp(bx + 4.0, (bx + bw - w - 4.0).max(bx + 4.0)), y.clamp(by + 4.0, (by + bh - h - 4.0).max(by + 4.0)))
+        }
+        None => (x, y),
     };
     // On Wayland compositors without layer-shell (GNOME) the bar is a plain undecorated
     // window placed by the compositor; on X11 an override-redirect popup at (x, y).
@@ -343,20 +523,20 @@ fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
-    let started = Instant::now();
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
-            // Repaint twice a second for the timer (no continuous animation frames).
+            // Repaint four times a second for the timer and the countdown (no continuous
+            // animation frames).
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
                     }
                 }
             })
             .detach();
-            Bar { started }
+            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, born: Instant::now() }
         })
     }) {
         Ok(h) => {
@@ -366,11 +546,73 @@ fn open_bar(region: Option<Rect>, cx: &mut App) -> Option<AnyWindowHandle> {
             if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                 captare_capture::exclude_from_capture(hwnd);
             }
-            Some(h.into())
+            Some(h)
         }
         Err(e) => {
             log::warn!("recording bar unavailable: {e:#}");
             None
         }
+    }
+}
+
+/// The frame around the recorded region: gold during the countdown and while paused,
+/// red while recording. Click-through and left out of the video.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Border {
+    waiting: bool,
+    paused: bool,
+}
+
+/// Width of the frame, drawn just outside the region.
+#[cfg_attr(not(windows), allow(dead_code))]
+const BORDER: f32 = 3.0;
+
+impl Render for Border {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx);
+        let c = if self.waiting || self.paused { t.warning } else { t.danger };
+        div().size_full().border(px(BORDER)).border_color(c)
+    }
+}
+
+/// Windows only: elsewhere the windows could not be made click-through and kept out of
+/// the recording.
+fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border>> {
+    #[cfg(windows)]
+    {
+        let r = region?;
+        let b = BORDER;
+        let bounds = Bounds::new(point(px(r.x as f32 - b), px(r.y as f32 - b)), size(px(r.w as f32 + 2.0 * b), px(r.h as f32 + 2.0 * b)));
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            focus: false,
+            show: true,
+            kind: WindowKind::PopUp,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            app_id: Some(captare_core::APP_ID.to_string()),
+            windows_window_background: gpui::WindowsWindowBackground::Transparent,
+            window_decorations: Some(gpui::WindowDecorations::Client),
+            ..Default::default()
+        };
+        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false })) {
+            Ok(h) => {
+                if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
+                    cx.spawn(async move |_| captare_capture::passive_overlay(hwnd, true)).detach();
+                }
+                Some(h)
+            }
+            Err(e) => {
+                log::debug!("no recording border: {e:#}");
+                None
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (region, cx);
+        None
     }
 }

@@ -144,7 +144,11 @@ impl Editor {
             .child(op("op-border", "rect", tr("Add Border"), "", ImageOp::Border, cx))
             .child(op("op-shadow", "shadow", tr("Add Shadow"), "", ImageOp::Shadow, cx))
             .child(op("op-round", "rect", tr("Rounded Corners"), "", ImageOp::RoundedCorners, cx))
+            .child(op("op-fxwin", "effects", tr("Image Effects…"), "", ImageOp::EffectsWindow, cx))
             .child(op("op-show", "effects", tr("Gradient Background"), "", ImageOp::Showcase, cx))
+            .child(op("op-frame-mac", "window", tr("macOS Window Frame"), "", ImageOp::Frame(captare_core::effects::FrameStyle::Mac), cx))
+            .child(op("op-frame-win", "window", tr("Windows 11 Window Frame"), "", ImageOp::Frame(captare_core::effects::FrameStyle::Windows), cx))
+            .child(op("op-inshadow", "shadow", tr("Inner Shadow"), "", ImageOp::InnerShadow, cx))
             .child(op("op-gray", "palette", tr("Grayscale"), "", ImageOp::Grayscale, cx))
             .child(op("op-inv", "palette", tr("Invert Colors"), "", ImageOp::Invert, cx))
             .child(op("op-sharp", "effects", tr("Sharpen"), "", ImageOp::Sharpen, cx));

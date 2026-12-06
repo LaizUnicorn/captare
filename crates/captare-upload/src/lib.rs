@@ -3,6 +3,7 @@
 //!
 //! The API is blocking; call it from a background thread.
 
+pub mod accounts;
 pub mod ai;
 pub mod browse;
 pub mod builtin;
@@ -149,6 +150,10 @@ pub struct UploadResult {
     /// a pinned SSH host key, …) as full `"<id>.<field>"` keys. The app must save them.
     #[serde(default)]
     pub updated_secrets: Vec<(String, String)>,
+    /// The file's name on the destination (after renaming and sanitizing), so files
+    /// uploaded without a link can still be found there (the archive matches on it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
 }
 
 impl UploadResult {
@@ -328,6 +333,10 @@ pub trait Uploader: Send + Sync {
     fn share(&self, _ctx: &UploadContext, _url: &str) -> Result<String> {
         bail!("\"{}\" is not a URL sharing service", self.name())
     }
+    /// For an extra account ([`accounts::AccountUploader`]): (base id, account name).
+    fn account(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// A share target: a built-in service ([`share::services`]) or a custom uploader's
@@ -365,6 +374,41 @@ impl Registry {
     /// Built-ins plus every `*.sxcu` in the custom uploaders directory.
     pub fn load_default() -> Registry {
         Registry::new(sxcu::load_dir(&captare_core::paths::custom_uploaders_dir()))
+    }
+
+    /// [`load_default`](Self::load_default) plus the extra accounts kept in `config`
+    /// (uploader tables named `<id>@<account>`, see [`accounts`]).
+    pub fn load(config: &captare_core::config::Config) -> Registry {
+        let mut r = Registry::load_default();
+        r.add_accounts(config.uploaders.keys().map(String::as_str));
+        r
+    }
+
+    /// Add an [`accounts::AccountUploader`] for every `<id>@<name>` whose base uploader
+    /// exists and has settings (others are ignored).
+    pub fn add_accounts<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        for id in ids {
+            let Some((base, name)) = accounts::split(id) else { continue };
+            if self.get(id).is_some() || accounts::check_name(name).is_err() {
+                continue;
+            }
+            if let Some(b) = self.uploaders.iter().find(|u| u.id() == base).cloned()
+                && !b.fields().is_empty()
+            {
+                self.uploaders.push(Arc::new(accounts::AccountUploader { base: b, name: name.to_string() }));
+            }
+        }
+    }
+
+    /// The extra accounts of `base`, as (account id, account name).
+    pub fn accounts_of(&self, base: &str) -> Vec<(String, String)> {
+        self.uploaders
+            .iter()
+            .filter_map(|u| {
+                let (b, n) = u.account()?;
+                (b == base).then(|| (u.id(), n))
+            })
+            .collect()
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<dyn Uploader>> {
@@ -425,6 +469,10 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     let mut r = up.upload(ctx, data).map_err(|e| hide_secrets(e, ctx.secrets, id))?;
     if r.host.is_empty() {
         r.host = up.name();
+    }
+    // Uploaders that pick another name (a free "name (2).png") say so themselves.
+    if r.remote_name.is_none() && !matches!(data, UploadData::Url(_)) {
+        r.remote_name = Some(captare_core::fsutil::sanitize_file_name(data.name()));
     }
     for u in [&r.url, &r.thumbnail_url, &r.deletion_url, &r.short_url].into_iter().flatten() {
         check_result_url(u)?;

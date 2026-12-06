@@ -140,10 +140,11 @@ fn tray_pixmap_sized(size: u32, recording: bool, mono: Option<[u8; 3]>) -> ksni:
     ksni::Icon { width: size as i32, height: size as i32, data }
 }
 
+/// The tray icon's pixels; `recording` shows the recording mark.
 #[cfg(any(windows, target_os = "macos"))]
-pub fn tray_rgba() -> (Vec<u8>, u32, u32) {
+pub fn tray_rgba(recording: bool) -> (Vec<u8>, u32, u32) {
     let size = tray_size();
-    let img = tray_image(size, false, None);
+    let img = tray_image(size, recording, None);
     (img.into_raw(), size, size)
 }
 

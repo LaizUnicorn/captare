@@ -24,6 +24,7 @@ pub fn run(cli: &Cli) -> anyhow::Result<()> {
         Cmd::Qr { cmd } => super::tools::qr(cmd, out),
         Cmd::Ocr(a) => super::tools::ocr(a, out),
         Cmd::Hash(a) => super::tools::hash(a, out),
+        Cmd::Archive(a) => super::archive::run(a, out),
         Cmd::Metadata { cmd } => super::tools::metadata(cmd, out),
         Cmd::Image { cmd } => super::tools::image(cmd, out),
         Cmd::Color { cmd: ColorCmd::Pick { format } } => color_pick(format.as_deref(), out),
@@ -238,6 +239,21 @@ fn record(cli: &Cli, cmd: &RecordCmd, out: Out) -> anyhow::Result<()> {
                 out.line(f);
             }
             Ok(())
+        }
+        RecordCmd::Pause | RecordCmd::Resume => {
+            let pause = matches!(cmd, RecordCmd::Pause);
+            match ipc::send(&Command::RecordPause { pause: Some(pause) }, true)? {
+                Delivery::Delivered(r) => {
+                    let v = reply_data(r)?;
+                    if out.json {
+                        out.json(&v);
+                    } else {
+                        out.info(if v.get("paused").and_then(Value::as_bool) == Some(true) { "Paused; resume with `captare record resume`" } else { "Recording" });
+                    }
+                    Ok(())
+                }
+                Delivery::NotRunning | Delivery::Closing => bail!("Captare is not running, so nothing is being recorded"),
+            }
         }
         RecordCmd::Stop | RecordCmd::Abort => {
             let abort = matches!(cmd, RecordCmd::Abort);

@@ -201,7 +201,9 @@ impl Render for Editor {
             _ => None,
         };
         let single = self.sel.len() == 1;
-        let selection: Vec<(Bounds<Pixels>, Vec<gpui::Point<Pixels>>)> = self
+        // Each selected shape's outline and handles (`true`: the rotation handle).
+        type Handles = Vec<(gpui::Point<Pixels>, bool)>;
+        let selection: Vec<(Bounds<Pixels>, Handles)> = self
             .sel
             .iter()
             .filter_map(|&i| self.doc.shapes.get(i))
@@ -209,7 +211,17 @@ impl Render for Editor {
                 let b = s.bounds();
                 let a = self.to_screen(IPoint { x: b.x as f32, y: b.y as f32 }, zoom);
                 let z = self.to_screen(IPoint { x: b.right() as f32, y: b.bottom() as f32 }, zoom);
-                let handles: Vec<_> = if single { s.handles().into_iter().map(|(_, p)| self.to_screen(p, zoom)).collect() } else { Vec::new() };
+                let handles: Vec<_> = if single {
+                    // The rotation handle first, marked so it is drawn filled.
+                    s.rotate_handle(ROTATE_GAP / zoom)
+                        .map(|p| (p, true))
+                        .into_iter()
+                        .chain(s.handles().into_iter().map(|(_, p)| (p, false)))
+                        .map(|(p, r)| (self.to_screen(p, zoom), r))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 (Bounds::from_corners(a, z), handles)
             })
             .collect();
@@ -289,9 +301,14 @@ impl Render for Editor {
                 }
                 for (b, handles) in &selection {
                     window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));
-                    for h in handles {
-                        let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
-                        window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                    for (h, rotate) in handles {
+                        if *rotate {
+                            let hb = Bounds::centered_at(*h, size(px(11.0), px(11.0)));
+                            window.paint_quad(fill(hb, accent).corner_radii(px(5.5)).border_widths(px(1.5)).border_color(gpui::rgb(0xffffff)));
+                        } else {
+                            let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
+                            window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                        }
                     }
                 }
             },

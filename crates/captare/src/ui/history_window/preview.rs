@@ -45,6 +45,8 @@ impl HistoryWindow {
                 actions = actions.child(act("edit", tr("Open in Editor"), Action::Edit, cx)).child(act("pin", tr("Pin to Screen"), Action::Pin, cx));
             }
             actions = actions.child(act("upload", tr("Upload Again"), Action::Reupload, cx));
+        } else if crate::ui::archive_window::is_archived(id, cx) {
+            actions = actions.child(act("archive", tr("Open from Archive"), Action::OpenFile, cx));
         }
         if has_url {
             actions = actions.child(act("link", tr("Open URL"), Action::OpenUrl, cx));
@@ -54,8 +56,11 @@ impl HistoryWindow {
                 tool_button("star", if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, e.favorite, t)
                     .on_click(cx.listener(move |hw, _, w, cx| hw.run(id, Action::ToggleFavorite, w, cx))),
             )
-            .child(act("text", tr("Edit Tags"), Action::EditTags, cx))
-            .child(act("close", tr("Remove from History (Delete)"), Action::Remove, cx));
+            .child(act("text", tr("Edit Tags"), Action::EditTags, cx));
+        if file.is_some() {
+            actions = actions.child(act("pen", tr("Rename File"), Action::Rename, cx));
+        }
+        actions = actions.child(act("close", tr("Remove from History (Delete)"), Action::Remove, cx));
         if file.is_some() {
             actions = actions.child(act("trash", tr("Delete File from Disk (Shift+Delete)"), Action::DeleteFile, cx));
         }
@@ -99,10 +104,11 @@ impl HistoryWindow {
                     ),
             );
         }
-        if self.editing_tags {
+        if self.editing_tags || self.renaming {
+            let renaming = self.renaming;
             let input = text_input("hw-tags-field")
                 .state(self.tags.downgrade())
-                .placeholder(tr("Tags, separated by commas"))
+                .placeholder(if renaming { tr("File name") } else { tr("Tags, separated by commas") })
                 .placeholder_color(t.text_muted)
                 .caret_color(hsla(t.accent))
                 .w_full()
@@ -124,7 +130,13 @@ impl HistoryWindow {
                     .gap_1()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(input))
-                    .child(button("hw-tags-save", tr("Save"), ButtonKind::Primary, t).on_click(cx.listener(|hw, _, _, cx| hw.save_tags(cx)))),
+                    .child(button("hw-tags-save", if renaming { tr("Rename") } else { tr("Save") }, ButtonKind::Primary, t).on_click(cx.listener(move |hw, _, _, cx| {
+                        if renaming {
+                            hw.save_rename(cx)
+                        } else {
+                            hw.save_tags(cx)
+                        }
+                    }))),
             );
         }
         let _ = window;
@@ -292,6 +304,9 @@ impl HistoryWindow {
         let has_url = e.best_url().is_some();
         let is_image = e.kind == EntryKind::Image;
         let mut items: Vec<Option<(&'static str, &'static str, Action)>> = Vec::new();
+        if !has_file && crate::ui::archive_window::is_archived(id, cx) {
+            items.push(Some(("archive", tr("Open from Archive"), Action::OpenFile)));
+        }
         if has_file {
             items.push(Some(("open", tr("Open File"), Action::OpenFile)));
             items.push(Some(("folder", tr("Show in Folder"), Action::Reveal)));
@@ -319,14 +334,24 @@ impl HistoryWindow {
             items.push(Some(("text", if is_image { tr("Copy Markdown Image") } else { tr("Copy Markdown Link") }, Action::Copy(Copy::Markdown))));
             items.push(Some(("text", if is_image { tr("Copy HTML Image") } else { tr("Copy HTML Link") }, Action::Copy(Copy::Html))));
             items.push(Some(("text", if is_image { tr("Copy BBCode Image") } else { tr("Copy BBCode Link") }, Action::Copy(Copy::BbCode))));
+            if e.thumbnail_url.is_some() {
+                items.push(Some(("text", tr("Copy Markdown Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(0)))));
+                items.push(Some(("text", tr("Copy HTML Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(1)))));
+                items.push(Some(("text", tr("Copy BBCode Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(2)))));
+            }
         }
         if e.file_path.is_some() {
             items.push(Some(("file", tr("Copy File Path"), Action::Copy(Copy::FilePath))));
+            items.push(Some(("file", tr("Copy File URI"), Action::Copy(Copy::FileUri))));
         }
         items.push(Some(("file", tr("Copy File Name"), Action::Copy(Copy::FileName))));
+        let custom_at = items.len();
         items.push(None);
         items.push(Some(("star", if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, Action::ToggleFavorite)));
         items.push(Some(("text", tr("Edit Tags…"), Action::EditTags)));
+        if e.file_path.is_some() {
+            items.push(Some(("pen", tr("Rename File…"), Action::Rename)));
+        }
         if e.deletion_url.is_some() {
             items.push(Some(("close", tr("Open Deletion URL"), Action::OpenDeletionUrl)));
         }
@@ -334,6 +359,21 @@ impl HistoryWindow {
         if has_file {
             items.push(Some(("trash", tr("Delete File from Disk…"), Action::DeleteFile)));
         }
+        // The user's own formats, after "Copy File Name" (their names are theirs, not
+        // translated).
+        let mut items: Vec<Option<(&'static str, gpui::SharedString, Action)>> = items.into_iter().map(|i| i.map(|(a, b, c)| (a, b.into(), c))).collect();
+        let own: Vec<_> = AppState::config(cx)
+            .upload
+            .copy_formats
+            .iter()
+            .enumerate()
+            .take(32)
+            .map(|(i, f)| {
+                let name = if f.name.trim().is_empty() { f.format.clone() } else { f.name.clone() };
+                Some(("text", gpui::SharedString::from(trf!("Copy {name}", name = name)), Action::Copy(Copy::Custom(i as u8))))
+            })
+            .collect();
+        items.splice(custom_at..custom_at, own);
         let mut menu = div()
             .id("hw-menu")
             .w(px(240.0))
@@ -476,6 +516,25 @@ impl HistoryWindow {
                     let sel = self.host == h;
                     let label = h.clone().unwrap_or_else(|| tr("All Hosts").into());
                     menu = menu.child(item(n, label, sel, cx, Box::new(move |hw| hw.host = h.clone())));
+                }
+            }
+            Dropdown::Columns => {
+                for (n, (key, label)) in super::COLUMNS.into_iter().enumerate() {
+                    rows += 1;
+                    let shown = !self.hidden_columns.iter().any(|h| h == key);
+                    menu = menu.child(item(
+                        n,
+                        tr(label).to_string(),
+                        shown,
+                        cx,
+                        Box::new(move |hw| {
+                            if shown {
+                                hw.hidden_columns.push(key.to_string());
+                            } else {
+                                hw.hidden_columns.retain(|h| h != key);
+                            }
+                        }),
+                    ));
                 }
             }
             Dropdown::Sort => {
