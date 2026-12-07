@@ -264,7 +264,7 @@ pub(crate) struct GhAsset {
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct GhRelease {
-    tag_name: String,
+    pub(crate) tag_name: String,
     html_url: String,
     #[serde(default)]
     body: Option<String>,

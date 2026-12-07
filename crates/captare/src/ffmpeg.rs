@@ -49,37 +49,37 @@ const BUILD: Option<Build> = Some(Build {
     file: Cow::Borrowed("ffmpeg-9.1-essentials_build.zip"),
     sha256: Cow::Borrowed("b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
 });
-/// BtbN keeps the last build of each month for two years: to update, take a newer one of
+/// FFmpeg-Builds keeps the last build of each month for two years: to update, take a newer one of
 /// those, with the SHA-256 its release page shows. Needs glibc 2.28, less than Captare.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const BUILD: Option<Build> = Some(Build {
     version: Cow::Borrowed("n9.1"),
-    url: Cow::Borrowed("https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"),
+    url: Cow::Borrowed("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"),
     file: Cow::Borrowed("ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz"),
     sha256: Cow::Borrowed("1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173"),
 });
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const BUILD: Option<Build> = Some(Build {
     version: Cow::Borrowed("n9.1"),
-    url: Cow::Borrowed("https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"),
+    url: Cow::Borrowed("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"),
     file: Cow::Borrowed("ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-9.1.tar.xz"),
     sha256: Cow::Borrowed("4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f"),
 });
 #[cfg(not(any(windows, all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
 const BUILD: Option<Build> = None;
 
-/// Where newer builds are published. BtbN's are daily, so its newest few releases do; Gyan's
-/// list also has builds of the development version in between.
+/// Where newer builds are published: GyanD/codexffmpeg and FFmpeg-Builds/FFmpeg-Builds (which
+/// was BtbN's), by GitHub's number for the repository. It stays the same when a project moves,
+/// and nobody gets it by registering a name that became free. FFmpeg-Builds publishes every
+/// day, so its newest few releases do; Gyan's list also has builds of the development version
+/// in between.
 #[cfg(windows)]
-const RELEASES_API: &str = "https://api.github.com/repos/GyanD/codexffmpeg/releases?per_page=30";
+const RELEASES_API: &str = "https://api.github.com/repositories/306803927/releases?per_page=30";
 #[cfg(not(windows))]
-const RELEASES_API: &str = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=3";
-/// What the address of every file from there starts with. BtbN's release "latest" is left
-/// out: its files are replaced every day.
-#[cfg(windows)]
-const RELEASES_URL: &str = "https://github.com/GyanD/codexffmpeg/releases/download/";
-#[cfg(not(windows))]
-const RELEASES_URL: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-";
+const RELEASES_API: &str = "https://api.github.com/repositories/292087234/releases?per_page=3";
+/// What the tags of usable releases start with. FFmpeg-Builds' release "latest" is left out:
+/// its files are replaced every day.
+const TAG_PREFIX: &str = if cfg!(windows) { "" } else { "autobuild-" };
 
 const PROGRAM: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
 
@@ -120,7 +120,7 @@ fn tell(p: Progress) {
     }
 }
 
-/// The release version in a build's file name (`9.1`, or `n9.1` in BtbN's), for this system's
+/// The release version in a build's file name (`9.1`, or `n9.1` in FFmpeg-Builds'), for this system's
 /// files only. Builds of the development version have none.
 fn version_in(file: &str) -> Option<&str> {
     let v = if cfg!(windows) {
@@ -141,10 +141,11 @@ fn version_in(file: &str) -> Option<&str> {
 /// The newest FFmpeg release among `releases` (newest first) with a file for this system.
 fn newest(releases: &[GhRelease]) -> Option<Build> {
     let mut best: Option<Build> = None;
-    for a in releases.iter().flat_map(|r| &r.assets) {
+    let usable = releases.iter().filter(|r| r.tag_name.starts_with(TAG_PREFIX));
+    for (r, a) in usable.flat_map(|r| r.assets.iter().map(move |a| (r, a))) {
         let Some(version) = version_in(&a.name) else { continue };
         let Some(sha256) = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
-        let Some(url) = a.browser_download_url.strip_suffix(&format!("/{}", a.name)).filter(|u| u.starts_with(RELEASES_URL)) else { continue };
+        let Some(url) = a.browser_download_url.strip_suffix(&format!("/{}", a.name)).filter(|u| u.starts_with("https://github.com/") && u.ends_with(&format!("/releases/download/{}", r.tag_name))) else { continue };
         if best.as_ref().is_none_or(|b| is_newer(version, &b.version)) {
             best = Some(Build { version: version.to_string().into(), url: url.to_string().into(), file: a.name.clone().into(), sha256: sha256.to_string().into() });
         }
@@ -348,7 +349,7 @@ mod tests {
     }
 
     fn release(tag: &str, files: &[&str]) -> GhRelease {
-        let base = RELEASES_URL.trim_end_matches("autobuild-");
+        let base = "https://github.com/some/project/releases/download/";
         let assets: Vec<_> = files.iter().map(|f| serde_json::json!({"name": f, "browser_download_url": format!("{base}{tag}/{f}"), "digest": format!("sha256:{}", "a".repeat(64))})).collect();
         serde_json::from_value(serde_json::json!({"tag_name": tag, "html_url": "", "assets": assets})).unwrap()
     }
@@ -374,7 +375,7 @@ mod tests {
         let found = newest(&[a.clone(), b.clone()]).unwrap();
         assert_eq!(found.version.trim_start_matches('n'), "9.1.1");
         assert_eq!(version_in(&found.file), Some(&*found.version));
-        assert!(found.url.starts_with(RELEASES_URL) && is_newer(&found.version, "n9.1-7-gb19b76de55"));
+        assert!(is_newer(&found.version, "n9.1-7-gb19b76de55"));
         assert_eq!(newest(&[a]), None);
         // Without a checksum, or from somewhere else: not taken.
         let mut bad = b.clone();
@@ -419,7 +420,11 @@ mod tests {
     #[test]
     #[ignore = "needs the network"]
     fn finds_the_published_releases() {
-        let releases: Vec<GhRelease> = crate::updater::github(&Default::default(), RELEASES_API).unwrap();
+        let releases: Vec<GhRelease> = match crate::updater::github(&Default::default(), RELEASES_API) {
+            // CI's machines share addresses, and GitHub limits requests per address.
+            Err(e) if matches!(e.downcast_ref(), Some(ureq::Error::StatusCode(403 | 429))) => return eprintln!("not checked: {e:#}"),
+            r => r.unwrap(),
+        };
         let b = newest(&releases).expect("a release for this system");
         assert!(!is_newer(&BUILD.unwrap().version, &b.version), "{b:?}");
     }
