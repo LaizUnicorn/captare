@@ -83,7 +83,7 @@ fn roundtrip(format: ArchiveFormat, lock: Lock, unlock: Unlock) -> (Archived, Lo
     // A second copy goes beside it, not over it.
     assert!(extract_all(&out.path, &unlock, &scratch, &dest).unwrap().0.ends_with("2020-01 (2)"));
     // Originals go only now, and the emptied folder (desktop.ini aside) with them.
-    assert_eq!(remove_originals(g), Removed { files: 2, kept: 0 });
+    assert_eq!(remove_originals(g), Removed { files: 2, kept: 0, failed: 0 });
     assert!(!dir.path().join("2020-01").exists());
     (out, lock_kind, dir)
 }
@@ -169,7 +169,7 @@ fn changed_files_are_kept_and_names_never_clash() {
     assert!(a2.path.to_string_lossy().ends_with("2020-01 (2).zip"));
     // a.png changes after packing: it stays, and so does its folder.
     file(&g.members[0].path, b"edited since", Duration::from_secs(1));
-    assert_eq!(remove_originals(&g), Removed { files: 1, kept: 1 });
+    assert_eq!(remove_originals(&g), Removed { files: 1, kept: 1, failed: 0 });
     assert!(g.members[0].path.exists());
 }
 
@@ -182,4 +182,51 @@ fn cancel_leaves_no_partial_files() {
     assert!(err.is_err());
     let left: Vec<_> = fs::read_dir(&g.dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(!left.iter().any(|n| n.contains("partial") || n.starts_with("2020-01.")), "{left:?}");
+}
+
+#[test]
+fn private_keys_are_never_packed() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    for (name, kind) in [("2020-01/captare-archive-key.txt", KeyKind::PostQuantum), ("my key", KeyKind::Classic)] {
+        file(&dir.path().join(name), keys::KeyPair::generate(kind).identity_file_text().as_bytes(), 500 * DAY);
+    }
+    let groups = plan(&[dir.path().to_path_buf()], 90);
+    assert!(groups.iter().flat_map(|g| &g.members).all(|m| !m.name.contains("key")));
+    // The folder's captures are still packed; the key stays, and its folder with it.
+    let g = groups.iter().find(|g| g.stem == "2020-01").unwrap();
+    assert_eq!(remove_originals(g).files, 2);
+    assert!(dir.path().join("2020-01/captare-archive-key.txt").exists());
+}
+
+#[test]
+fn leftovers_of_an_interrupted_run_go() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let root = [dir.path().to_path_buf()];
+    let plain = dir.path().join("2020-02/Week 6.7z.age.inner.partial");
+    let part = dir.path().join("2020-01.7z.age.partial");
+    let other = dir.path().join("notes.inner.partial");
+    for p in [&plain, &part, &other] {
+        file(p, b"cut short", DAY);
+    }
+    remove_leftovers(&root);
+    assert!(!plain.exists() && other.exists());
+    // The name is used, not "2020-01 (2)", and the partial file is gone.
+    let g = plan(&root, 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
+    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum };
+    let a = make(&g, &Options { format: ArchiveFormat::SevenZ, level: ArchiveLevel::Fast, lock }, &AtomicBool::new(false)).unwrap();
+    assert_eq!(a.path, dir.path().join("2020-01.7z.age"));
+    assert!(!part.exists());
+}
+
+#[test]
+fn archive_names_belong_to_their_period() {
+    for n in ["2026-05.7z", "2026-05 (2).tar.zst.age", "2026-05 (12).zip"] {
+        assert!(is_named_for(n, "2026-05"), "{n}");
+    }
+    for n in ["2026-05b.7z", "2026-05 (x).7z", "2026-05", "2026-05.txt", "2026-06.7z"] {
+        assert!(!is_named_for(n, "2026-05"), "{n}");
+    }
 }

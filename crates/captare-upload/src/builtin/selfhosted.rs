@@ -245,26 +245,39 @@ impl Uploader for Seafile {
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let server = base(&ctx.opt("url"));
         let mut updated = vec![];
-        let token = match ctx.secret("seafile", "token") {
-            Some(t) => t.to_string(),
-            None => {
-                let user = ctx.opt("username");
-                let pass = need(ctx.secret("seafile", "password"), "Seafile password")?;
-                let r = ctx.send(Request::post(format!("{server}/api2/auth-token/")).form(&[("username", &user), ("password", pass)]))?;
-                let t = json_str(&r.json()?, &["token"]).ok_or_else(|| anyhow!("Seafile login failed: {}", snippet(&r.body)))?.to_string();
-                updated.push(("seafile.token".to_string(), t.clone()));
-                t
-            }
+        let (user, pass) = (ctx.opt("username"), ctx.secret("seafile", "password").unwrap_or_default());
+        let who = [server.as_str(), user.as_str(), pass];
+        let can_login = !user.trim().is_empty() && !pass.is_empty();
+        let mut login = || -> Result<String> {
+            let pass = need(Some(pass), "Seafile password")?;
+            let r = ctx.send(Request::post(format!("{server}/api2/auth-token/")).form(&[("username", user.as_str()), ("password", pass)]))?;
+            let t = json_str(&r.json()?, &["token"]).ok_or_else(|| anyhow!("Seafile login failed: {}", snippet(&r.body)))?.to_string();
+            updated.push(("seafile.token".to_string(), t.clone()));
+            updated.push(("seafile.login".to_string(), super::login_mark(&t, &who)));
+            Ok(format!("Token {t}"))
         };
-        let auth = format!("Token {token}");
+        // A token from a login that was changed since is not used any more.
+        let cached = ctx.secret("seafile", "token").filter(|t| !(can_login && super::from_other_login(ctx.secret("seafile", "login"), t, &who)));
+        let mut auth = match cached {
+            Some(t) => format!("Token {t}"),
+            None => login()?,
+        };
         let repo = ctx.opt("repo_id");
         if !repo.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || repo.is_empty() {
             bail!("invalid Seafile library ID");
         }
         let dir = format!("/{}", super::ftp::remote_segments(&ctx.opt_explicit("path", "/Captare"), "").join("/"));
-        // Make sure the folder exists (ignore errors: it usually does).
-        let _ = ctx.send(Request::post(format!("{server}/api2/repos/{repo}/dir/?p={}", pct(&dir))).header("Authorization", auth.clone()).form(&[("operation", "mkdir"), ("create_parents", "true")]));
-        let l = ctx.send(Request::get(format!("{server}/api2/repos/{repo}/upload-link/?p={}", pct(&dir))).header("Authorization", auth.clone()))?;
+        let upload_link = |auth: &str| {
+            // Make sure the folder exists (ignore errors: it usually does).
+            let _ = ctx.send(Request::post(format!("{server}/api2/repos/{repo}/dir/?p={}", pct(&dir))).header("Authorization", auth).form(&[("operation", "mkdir"), ("create_parents", "true")]));
+            ctx.send(Request::get(format!("{server}/api2/repos/{repo}/upload-link/?p={}", pct(&dir))).header("Authorization", auth))
+        };
+        let mut l = upload_link(&auth)?;
+        if cached.is_some() && can_login && matches!(l.status, 401 | 403) {
+            // The remembered token is not accepted any more: log in again once.
+            auth = login()?;
+            l = upload_link(&auth)?;
+        }
         let link: String = serde_json::from_str(&l.body).map_err(|_| anyhow!("Seafile: no upload link: {}", snippet(&l.body)))?;
         let m = Multipart::new().data("file", data).text("parent_dir", &dir).text("replace", "0");
         let up = ctx.send(Request::post(format!("{link}?ret-json=1")).header("Authorization", auth.clone()).multipart(m))?;
@@ -274,17 +287,22 @@ impl Uploader for Seafile {
         let stored = up.json().ok().and_then(|v| v.pointer("/0/name").and_then(|n| n.as_str()).map(str::to_string)).unwrap_or_else(|| data.name().to_string());
         let file_path = if dir == "/" { format!("/{stored}") } else { format!("{dir}/{stored}") };
         let mut url = format!("{server}/lib/{repo}/file{}", file_path.split('/').map(pct).collect::<Vec<_>>().join("/"));
+        let mut no_link = None;
         if ctx.opt_bool("share", true) {
             let s = ctx.send(
                 Request::post(format!("{server}/api/v2.1/share-links/"))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"repo_id": repo, "path": file_path})),
-            )?;
-            if let Some(l) = s.json().ok().and_then(|v| json_str(&v, &["link"]).map(str::to_string)) {
-                url = l;
+            );
+            match s.and_then(|s| json_str(&s.json()?, &["link"]).map(str::to_string).ok_or_else(|| anyhow!("HTTP {}: {}", s.status, snippet(&s.body)))) {
+                Ok(l) => url = l,
+                Err(e) => no_link = Some(e),
             }
         }
         let mut r = UploadResult::with_url("Seafile", url, &up.body);
+        if let Some(e) = no_link {
+            r.warn("creating the share link failed", &e);
+        }
         r.updated_secrets = updated;
         Ok(r)
     }
@@ -336,18 +354,23 @@ impl Uploader for Immich {
             bail!("Immich upload failed (HTTP {}): {}", r.status, snippet(&r.body));
         }
         let id = json_str(&r.json()?, &["id"]).ok_or_else(|| anyhow!("Immich returned no asset id"))?.to_string();
-        let url = if ctx.opt_bool("share", true) {
+        let mut res = UploadResult::with_url("Immich", format!("{server}/photos/{}", pct(&id)), &r.body);
+        let share = || -> Result<String> {
             let s = ctx.send(
                 Request::post(format!("{server}/api/shared-links"))
                     .header("x-api-key", key)
                     .json(&serde_json::json!({"type": "INDIVIDUAL", "assetIds": [id], "allowUpload": false, "allowDownload": true, "showMetadata": ctx.opt_bool("show_metadata", false)})),
             )?;
             let k = json_str(&s.json()?, &["key"]).ok_or_else(|| anyhow!("Immich: shared link failed: {}", snippet(&s.body)))?.to_string();
-            format!("{server}/share/{}", pct(&k))
-        } else {
-            format!("{server}/photos/{}", pct(&id))
+            Ok(format!("{server}/share/{}", pct(&k)))
         };
-        Ok(UploadResult::with_url("Immich", url, &r.body))
+        if ctx.opt_bool("share", true) {
+            match share() {
+                Ok(link) => res.url = Some(link),
+                Err(e) => res.warn("creating the share link failed", &e),
+            }
+        }
+        Ok(res)
     }
 }
 

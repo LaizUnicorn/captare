@@ -1,6 +1,8 @@
 //! Application settings page.
 
+use super::setting_rows::{self, Query, Rows, block, card, row, segmented};
 use crate::ui::main_window::*;
+use crate::ui::motion::fold;
 
 /// The video encoders offered here (each system has its own).
 fn encoders() -> Vec<(VideoEncoder, &'static str)> {
@@ -64,6 +66,690 @@ impl MainWindow {
         let proxy_error = upload.proxy.as_deref().and_then(|p| ureq::Proxy::new(p).err()).map(|e| trf!("Invalid proxy: {error}", error = e));
         let langs_ok = captare_tools::ocr::valid_languages(&ocr.languages);
         let autostart_on = crate::ui::autostart::is_enabled().unwrap_or(general.autostart);
+        let notif_fold = fold("set-notif", general.show_notifications, window, cx);
+        let updates_fold = fold("set-updates", general.check_updates, window, cx);
+        let mut cards: Vec<Rows> = Vec::new();
+        cards.push(
+            card(Some(tr("General")), t)
+                .child(row(
+                    tr("Language"),
+                    Some(tr("System follows your desktop's language")),
+                    self.language_picker(t, cx),
+                    t,
+                ))
+                .child(row(
+                    tr("Theme"),
+                    Some(tr("System follows your desktop's color scheme and accent")),
+                    segmented(
+                        "theme",
+                        &[(ThemePref::System, tr("System")), (ThemePref::Light, tr("Light")), (ThemePref::Dark, tr("Dark"))],
+                        &general.theme,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.general.theme = v);
+                            let appearance = cx.window_appearance();
+                            let st = AppState::config(cx).general.clone();
+                            let def = captare_core::config::General::default().accent;
+                            cx.set_global(Theme::detect(st.theme, appearance, (st.accent != def).then(|| crate::theme::from_core(st.accent))));
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(tr("Icons"), Some(tr("Use Captare's own icons, your desktop's icon theme, or any installed theme")), self.icon_theme_picker(t, cx), t))
+                .child(row(
+                    tr("Tray Icon"),
+                    Some(tr("Show Captare in the panel's system tray")),
+                    switch("tray", general.show_tray_icon, t).on_click(|_, _, cx| {
+                        let on = !AppState::config(cx).general.show_tray_icon;
+                        AppState::update_config(cx, |c| c.general.show_tray_icon = on);
+                        crate::app::set_tray_visible(on, cx);
+                        cx.refresh_windows();
+                    }),
+                    t,
+                ))
+                .when(general.show_tray_icon && crate::app::tray_missing(), |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(crate::tray::no_tray_hint())))
+                .when(cfg!(target_os = "linux"), |d| {
+                    d.child(row(tr("File Manager"), Some(tr("Opens folders: Screenshots Folder, Show in Folder")), self.file_manager_picker(t, cx), t))
+                })
+                .child(row(
+                    tr("Sidebar Logo"),
+                    Some(tr("Show the Captare logo and name above the Home tab")),
+                    self.toggle("sidebar-logo", general.sidebar_logo, |c| c.general.sidebar_logo = !c.general.sidebar_logo, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Start Minimized to Tray"),
+                    Some(tr("Opening Captare shows only its tray icon. Starting when you log in always does.")),
+                    self.toggle("min", general.start_in_tray, |c| c.general.start_in_tray = !c.general.start_in_tray, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Close to Tray"),
+                    Some(tr("Closing the main window keeps Captare running in the tray; when off, it quits Captare")),
+                    self.toggle("close-tray", general.close_to_tray, |c| c.general.close_to_tray = !c.general.close_to_tray, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Start with the Desktop"),
+                    Some(tr("Runs in the background after you log in")),
+                    switch("autostart", autostart_on, t).on_click(move |_, _, cx| {
+                        let on = !crate::ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
+                        // Off the UI thread: in a Flatpak this asks the desktop, which may
+                        // show a dialog.
+                        cx.spawn(async move |cx| {
+                            let r = cx.background_spawn(async move { crate::ui::autostart::set(on) }).await;
+                            cx.update(|cx| {
+                                match r {
+                                    Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
+                                    Err(e) => crate::pipeline::error(tr("Autostart"), &e, cx),
+                                }
+                                cx.refresh_windows();
+                            });
+                        })
+                        .detach();
+                    }),
+                    t,
+                ))
+                .when_some(autostart_on.then(crate::ui::autostart::wm_startup_here).flatten(), |d, (desktop, file, line)| {
+                    d.child(div().text_xs().text_color(t.text_muted).child(trf!("{desktop} doesn't run autostart entries by itself. Add this to {file}:", desktop, file)))
+                        .child(div().pb_2().child(crate::ui::dialogs::code_block("autostart-line", line, t)))
+                })
+                .child(row(tr("Notifications"), Some(tr("Desktop notifications after captures, uploads and errors")), self.toggle("notif", general.show_notifications, |c| c.general.show_notifications = !c.general.show_notifications, t), t))
+                .when(captare_capture::notify::cached_available() == Some(false), |d| {
+                    d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none.")))
+                })
+                .group(notif_fold, true, |g| self.notification_settings(g, t, window, cx))
+                .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", general.play_sounds, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
+                .child(row(
+                    tr("Global Shortcuts"),
+                    Some(tr("Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead")),
+                    segmented(
+                        "hkb",
+                        &[(HotkeyBackend::Auto, tr("Automatic")), (HotkeyBackend::None, tr("Off (Use Desktop Settings)"))],
+                        &general.hotkey_backend,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.general.hotkey_backend = v);
+                            // Apply now: drop the registered shortcuts, or register them.
+                            if v == HotkeyBackend::None {
+                                crate::app::stop_hotkeys(cx);
+                            } else {
+                                crate::app::start_hotkeys(cx);
+                            }
+                            r1(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                )),
+        );
+        cards.push(
+            card(Some(tr("Updates")), t)
+                .child(row(
+                    tr("Check for Updates Automatically"),
+                    Some(tr("Once a day; Captare asks before downloading and installing anything")),
+                    self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
+                    t,
+                ))
+                .group(updates_fold, false, |d| {
+                    d.child(row(tr("Check At"), Some(tr("24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs")), div().w(px(90.0)).child(update_time), t))
+                        .when(!update_time_ok, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not a valid time; checking at 00:00 instead."))))
+                })
+                .child(row(
+                    tr("Update Badge"),
+                    Some(tr("Show a \"!\" on the tray icon while an update is available")),
+                    switch("update-badge", general.update_badge, t).on_click(|_, _, cx| {
+                        AppState::update_config(cx, |c| c.general.update_badge = !c.general.update_badge);
+                        crate::updater::apply_badge(cx);
+                        cx.refresh_windows();
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Check Now"),
+                    Some(&if crate::updater::update_available() {
+                        trf!("Installed: Captare {version}. A newer version is available.", version = crate::updater::current())
+                    } else {
+                        trf!("Installed: Captare {version}", version = crate::updater::current())
+                    }),
+                    button(
+                        "check-updates",
+                        if crate::updater::busy() { tr("Checking…") } else { tr("Check for Updates") },
+                        ButtonKind::Normal,
+                        t,
+                    )
+                    .on_click(|_, _, cx| {
+                        if !crate::updater::busy() {
+                            crate::updater::check_now(cx);
+                        }
+                    }),
+                    t,
+                )),
+        );
+        cards.push(
+            card(Some(tr("Capture")), t)
+                .child(row(
+                    tr("Capture Backend"),
+                    Some(&trf!("In use: {backend}", backend = backend_name)),
+                    segmented(
+                        "cb",
+                        &capture_backend_choices(capture.backend),
+                        &capture.backend,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.capture.backend = v);
+                            // Recreate the capturer with the new backend. Dropping it waits for
+                            // any capture in progress, so never on the UI thread.
+                            let cap = AppState::get(cx).capturer.clone();
+                            let r2b = r2.clone();
+                            cx.spawn(async move |cx| {
+                                let made = cx
+                                    .background_spawn(async move {
+                                        if let Ok(mut g) = cap.lock() {
+                                            *g = None;
+                                        }
+                                        AppState::with_capturer(&cap, v, |_| Ok(()))
+                                    })
+                                    .await;
+                                cx.update(|cx| {
+                                    if let Err(e) = made {
+                                        crate::pipeline::error(tr("Capture backend unavailable"), &e, cx);
+                                    }
+                                    r2b(cx);
+                                });
+                            })
+                            .detach();
+                            r2(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Window Decorations"),
+                    Some(tr("Include the title bar when capturing windows")),
+                    self.toggle("deco", capture.window_decorations, |c| c.capture.window_decorations = !c.capture.window_decorations, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Window Shadow"),
+                    Some(tr("Include the window's drop shadow in window captures (KDE Plasma)")),
+                    self.toggle("shadow", capture.window_shadow, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Shutter Sound"),
+                    Some(tr("Play a camera sound after each capture (when Sounds is on)")),
+                    self.toggle("shutter", capture.play_shutter_sound, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Capture Animation"),
+                    Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
+                    self.toggle("capture-anim", capture.capture_animation, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
+                    t,
+                ))
+                .child(row(tr("Crosshair"), None, self.toggle("cross", region.show_crosshair, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
+                .child(row(
+                    tr("Magnifier Shape"),
+                    None,
+                    segmented(
+                        "magshape",
+                        &[(MagnifierShape::Square, tr("Square")), (MagnifierShape::Circle, tr("Circle"))],
+                        &region.magnifier_shape,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.region.magnifier_shape = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Magnifier Zoom"),
+                    None,
+                    segmented(
+                        "magzoom",
+                        &[(6u32, "6×"), (8, "8×"), (10, "10×"), (14, "14×"), (20, "20×")],
+                        &region.magnifier_zoom,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.region.magnifier_zoom = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(tr("Selection Info"), None, self.toggle("info", region.show_info, |c| c.region.show_info = !c.region.show_info, t), t))
+                .child(row(
+                    tr("Annotation Toolbar"),
+                    Some(tr("Show drawing tools while selecting a region")),
+                    self.toggle("annot-toolbar", region.annotation_toolbar, |c| c.region.annotation_toolbar = !c.region.annotation_toolbar, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Multiple Regions"),
+                    Some(tr("Hold Ctrl to add regions; they are combined")),
+                    self.toggle("multi", region.multi_region, |c| c.region.multi_region = !c.region.multi_region, t),
+                    t,
+                ))
+                .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), snap_chips(&region.snap_sizes, t), t))
+                .child(row(
+                    tr("Capture on Mouse Release"),
+                    Some(tr("Only when the annotation toolbar and the quick action toolbar are off")),
+                    self.toggle("release", region.confirm_on_release, |c| c.region.confirm_on_release = !c.region.confirm_on_release, t),
+                    t,
+                )),
+        );
+        cards.push(self.scrolling_settings(&scrolling, t, window, cx));
+        cards.push(
+            card(Some(tr("Screen Recording")), t)
+                .child(row(
+                    tr("Video Format"),
+                    None,
+                    segmented(
+                        "vf",
+                        &[(VideoFormat::Mp4, "MP4"), (VideoFormat::Webm, "WebM"), (VideoFormat::Mkv, "MKV")],
+                        &recording.format,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.format = v);
+                            r3(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Animated Format"),
+                    None,
+                    segmented(
+                        "gf",
+                        &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")],
+                        &recording.gif_format,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.gif_format = v);
+                            r4(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Encoder"),
+                    None,
+                    segmented(
+                        "enc",
+                        &encoders(),
+                        &recording.encoder,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.encoder = v);
+                            crate::ui::recording::warm_up(cx);
+                            r5(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Video Codec"),
+                    Some(tr("H.265 makes smaller files; some players and sites cannot play it")),
+                    segmented(
+                        "codec",
+                        &[(VideoCodec::H264, "H.264"), (VideoCodec::Hevc, "H.265")],
+                        &recording.codec,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.codec = v);
+                            crate::ui::recording::warm_up(cx);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Quality"),
+                    Some(tr("Lower is better and makes bigger files (0-51, 23 by default)")),
+                    stepper("rq", recording.quality.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
+                        AppState::update_config(cx, |c| c.recording.quality = (c.recording.quality as i64 + d * if shift { 5 } else { 1 }).clamp(0, 51) as u32);
+                        cx.notify();
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Frame Rate"),
+                    None,
+                    segmented(
+                        "fps",
+                        &[(15u32, "15"), (24, "24"), (30, "30"), (60, "60")],
+                        &recording.fps,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.fps = v);
+                            r6(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Animated Frame Rate"),
+                    None,
+                    segmented(
+                        "gfps",
+                        &[(10u32, "10"), (15, "15"), (20, "20"), (25, "25"), (30, "30")],
+                        &recording.gif_fps,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.recording.gif_fps = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Countdown"),
+                    Some(tr("Seconds before recording starts; the bar can cancel it")),
+                    stepper("rcount", if recording.countdown == 0 { tr("Off").to_string() } else { format!("{} s", recording.countdown) }, 44.0, false, t, cx, |_, d, _, cx| {
+                        AppState::update_config(cx, |c| c.recording.countdown = (c.recording.countdown as i64 + d).clamp(0, 30) as u32);
+                        cx.notify();
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Time Limit"),
+                    Some(tr("Stop and save after this long; the bar counts down")),
+                    stepper(
+                        "rlimit",
+                        if recording.max_duration == 0 { tr("Off").to_string() } else { format!("{}:{:02}", recording.max_duration / 60, recording.max_duration % 60) },
+                        52.0,
+                        false,
+                        t,
+                        cx,
+                        |_, d, shift, cx| {
+                            AppState::update_config(cx, |c| c.recording.max_duration = (c.recording.max_duration as i64 + d * if shift { 60 } else { 5 }).clamp(0, 6 * 3600) as u32);
+                            cx.notify();
+                        },
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("System Audio"),
+                    None,
+                    self.toggle("sysaudio", recording.record_system_audio, |c| c.recording.record_system_audio = !c.recording.record_system_audio, t),
+                    t,
+                ))
+                .child(row(tr("Microphone"), None, self.toggle("mic", recording.record_microphone, |c| c.recording.record_microphone = !c.recording.record_microphone, t), t))
+                .child(row(tr("Show Cursor"), None, self.toggle("rcursor", recording.show_cursor, |c| c.recording.show_cursor = !c.recording.show_cursor, t), t))
+                .child(row(
+                    tr("Save Recordings To"),
+                    None,
+                    div().flex().items_center().gap_2().w(px(460.0)).max_w_full().child(div().flex_1().min_w_0().child(rec_dir)).child(
+                        button("rec-dir-browse", tr("Browse…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                            cx.spawn(async move |cx| {
+                                let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Save Recordings To"), false, true, &[]) }).await;
+                                match r {
+                                    Ok(dirs) => {
+                                        if let Some(d) = dirs.into_iter().next() {
+                                            cx.update(|cx| {
+                                                AppState::update_config(cx, |c| c.recording.output_dir = d);
+                                                cx.refresh_windows();
+                                            });
+                                        }
+                                    }
+                                    Err(e) => cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), &e, cx)),
+                                }
+                            })
+                            .detach();
+                        }),
+                    ),
+                    t,
+                )),
+        );
+        cards.push(
+            card(Some(tr("Uploads & Privacy")), t)
+                .child(row(
+                    tr("Metadata in Outside Images"),
+                    Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
+                    segmented(
+                        "import-meta",
+                        &ImportMetadata::ALL.map(|m| (m, tr(m.label()))),
+                        &general.import_metadata,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.general.import_metadata = v);
+                            r7(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Random File Names"),
+                    Some(tr("Do not reveal local file names to hosts")),
+                    self.toggle("rnd", upload.random_file_name, |c| c.upload.random_file_name = !c.upload.random_file_name, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Shorten Copied Links"),
+                    Some(tr("Uploading a URL from the clipboard shortens it")),
+                    self.toggle("shorten", upload.shorten_clipboard_urls, |c| c.upload.shorten_clipboard_urls = !c.upload.shorten_clipboard_urls, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Upload Clipboard Text as File"),
+                    Some(tr("Send copied text to the file destination as a .txt file instead of the text destination")),
+                    self.toggle("text-file", upload.clipboard_text_as_file, |c| c.upload.clipboard_text_as_file = !c.upload.clipboard_text_as_file, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Simultaneous Uploads"),
+                    Some(tr("More uploads wait until one finishes")),
+                    segmented(
+                        "max-parallel",
+                        &[(1u32, "1"), (2, "2"), (3, "3"), (5, "5"), (10, "10")],
+                        &upload.max_parallel,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.upload.max_parallel = v);
+                            r8(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Upload Timeout"),
+                    Some(tr("Give up on an upload that makes no progress for this long")),
+                    segmented(
+                        "timeout",
+                        &[(30u64, tr("30 s")), (60, tr("1 min")), (120, tr("2 min")), (300, tr("5 min")), (900, tr("15 min"))],
+                        &upload.timeout_secs,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.upload.timeout_secs = v);
+                            r9(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Retry Failed Uploads"),
+                    Some(tr("Try again after a short pause before reporting a failure")),
+                    segmented(
+                        "retries",
+                        &[(0u32, tr("Off")), (1, "1×"), (2, "2×"), (3, "3×")],
+                        &upload.retries,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.upload.retries = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Ask Before Uploading Many Files"),
+                    Some(tr("When more files than this are uploaded at once")),
+                    segmented(
+                        "confirm-count",
+                        &[(0u32, tr("Never")), (5, "5"), (10, "10"), (20, "20"), (50, "50")],
+                        &upload.confirm_file_count,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.upload.confirm_file_count = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Ask Before Uploading Large Files"),
+                    Some(tr("When a file is larger than this")),
+                    segmented(
+                        "confirm-size",
+                        &[(0u32, tr("Never")), (10, "10 MB"), (50, "50 MB"), (100, "100 MB"), (500, "500 MB")],
+                        &upload.confirm_file_size_mb,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.upload.confirm_file_size_mb = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Allow Insecure HTTP"),
+                    Some(tr("Not recommended: credentials and files travel unencrypted")),
+                    self.toggle("http", upload.allow_insecure_http, |c| c.upload.allow_insecure_http = !c.upload.allow_insecure_http, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Proxy"),
+                    Some(proxy_error.as_deref().unwrap_or(tr("For uploads and downloads: http://, https:// or socks5:// address"))),
+                    div().w(px(300.0)).max_w_full().child(proxy),
+                    t,
+                )),
+        );
+        cards.push(
+            card(Some(tr("History")), t)
+                .child(row(
+                    tr("Keep History"),
+                    Some(tr("Remember captures and uploads in History")),
+                    self.toggle("hist", history.enabled, |c| c.history.enabled = !c.history.enabled, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Keep Thumbnails"),
+                    Some(tr("Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files")),
+                    switch("keep-thumbs", history.keep_thumbnails, t).on_click(|_, _, cx| {
+                        let keep = !AppState::config(cx).history.keep_thumbnails;
+                        AppState::update_config(cx, |c| c.history.keep_thumbnails = keep);
+                        if keep {
+                            crate::ui::main_window::refresh_history(cx);
+                        } else {
+                            // Refresh once the files are gone, so Home shows the images instead.
+                            cx.spawn(async move |cx| {
+                                cx.background_spawn(async { crate::pipeline::remove_all_thumbnails() }).await;
+                                cx.update(crate::ui::main_window::refresh_history);
+                            })
+                            .detach();
+                        }
+                        cx.refresh_windows();
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Maximum Entries"),
+                    Some(tr("The oldest entries are removed beyond this")),
+                    segmented(
+                        "hist-max",
+                        &[(1_000u32, "1,000"), (5_000, "5,000"), (10_000, "10,000"), (50_000, "50,000")],
+                        &history.max_entries,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.history.max_entries = v);
+                            r10(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Image Preview"),
+                    Some(tr("How clicking an item in History shows it")),
+                    segmented(
+                        "preview-mode",
+                        &[(captare_core::config::PreviewMode::Fullscreen, tr("Full Screen")), (captare_core::config::PreviewMode::InWindow, tr("Inside the Window"))],
+                        &history.preview_mode,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.history.preview_mode = v);
+                            r11(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                )),
+        );
+        cards.push(self.archive_settings(t, window, cx));
+        cards.push(
+            card(Some(tr("Text Recognition")), t)
+                .when(!windows_ocr_languages().is_empty(), |d| d.children(ocr_engine_rows(&ocr, t)))
+                .when(captare_tools::ocr::resolve(ocr.engine) == captare_core::config::OcrEngine::Tesseract, |d| d.child(row(
+                    tr("OCR Languages"),
+                    Some(if !captare_tools::ocr::is_available() {
+                        tr("Tesseract is not installed")
+                    } else if langs_ok {
+                        tr("Tesseract language codes joined with +, e.g. eng+deu")
+                    } else {
+                        tr("Invalid: use lowercase codes joined with +, e.g. eng+deu")
+                    }),
+                    div().w(px(300.0)).max_w_full().child(langs),
+                    t,
+                )))
+                .child(row(
+                    tr("Copy Text to Clipboard"),
+                    None,
+                    self.toggle("ocr-copy", ocr.copy_to_clipboard, |c| c.ocr.copy_to_clipboard = !c.ocr.copy_to_clipboard, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Show Result Window"),
+                    Some(tr("Shows the text to review, copy or search")),
+                    self.toggle("ocr-window", ocr.show_result_window, |c| c.ocr.show_result_window = !c.ocr.show_result_window, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Single Line"),
+                    Some(tr("Read the selection as one line of text")),
+                    self.toggle("ocr-single", ocr.single_line, |c| c.ocr.single_line = !c.ocr.single_line, t),
+                    t,
+                )),
+        );
+        cards.extend(self.extra_settings(t, window, cx));
+        if captare_capture::shell::supported() {
+            cards.push(shell_settings(t));
+        }
+        cards.push(
+            card(Some(tr("Files")), t).child(block(
+                format!("{} {}", tr("Open Config Folder"), tr("Reload Config")),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("cfgdir", tr("Open Config Folder"), ButtonKind::Normal, t)
+                            .on_click(|_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: captare_core::paths::config_dir() })),
+                    )
+                    .child(button("reload", tr("Reload Config"), ButtonKind::Normal, t).on_click(|_, _, cx| AppState::get(cx).commands.send(Command::ReloadConfig)))
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.text_muted).child(captare_core::paths::config_file().display().to_string())),
+            )),
+        );
+        self.search_page(cards, t, window, cx)
+    }
+
+    /// The Settings page: the search box, then every card or only what matches.
+    fn search_page(&self, cards: Vec<Rows>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let (state, field) = text_field(ElementId::Name("settings-search".into()), String::new(), tr("Search settings"), window, cx);
+        let search = state.read(cx).as_str().to_string();
+        let searching = !search.trim().is_empty();
+        let shown = setting_rows::render(cards, &search, t);
+        let elsewhere = if searching { self.settings_elsewhere(&search, t, cx) } else { None };
+        let none = shown.is_empty() && elsewhere.is_none();
         div()
             .flex()
             .flex_col()
@@ -71,685 +757,53 @@ impl MainWindow {
             .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
             .child(heading(tr("Settings"), t))
             .child(
-                card(Some(tr("General")), t)
-                    .child(row(
-                        tr("Language"),
-                        Some(tr("System follows your desktop's language")),
-                        self.language_picker(t, cx),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Theme"),
-                        Some(tr("System follows your desktop's color scheme and accent")),
-                        segmented(
-                            "theme",
-                            &[(ThemePref::System, tr("System")), (ThemePref::Light, tr("Light")), (ThemePref::Dark, tr("Dark"))],
-                            &general.theme,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.general.theme = v);
-                                let appearance = cx.window_appearance();
-                                let st = AppState::config(cx).general.clone();
-                                let def = captare_core::config::General::default().accent;
-                                cx.set_global(Theme::detect(st.theme, appearance, (st.accent != def).then(|| crate::theme::from_core(st.accent))));
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(tr("Icons"), Some(tr("Use Captare's own icons, your desktop's icon theme, or any installed theme")), self.icon_theme_picker(t, cx), t))
-                    .child(row(
-                        tr("Tray Icon"),
-                        Some(tr("Show Captare in the panel's system tray")),
-                        switch("tray", general.show_tray_icon, t).on_click(|_, _, cx| {
-                            let on = !AppState::config(cx).general.show_tray_icon;
-                            AppState::update_config(cx, |c| c.general.show_tray_icon = on);
-                            crate::app::set_tray_visible(on, cx);
-                            cx.refresh_windows();
-                        }),
-                        t,
-                    ))
-                    .when(general.show_tray_icon && crate::app::tray_missing(), |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(crate::tray::no_tray_hint())))
-                    .when(cfg!(target_os = "linux"), |d| {
-                        d.child(row(tr("File Manager"), Some(tr("Opens folders: Screenshots Folder, Show in Folder")), self.file_manager_picker(t, cx), t))
-                    })
-                    .child(row(
-                        tr("Sidebar Logo"),
-                        Some(tr("Show the Captare logo and name above the Home tab")),
-                        self.toggle("sidebar-logo", general.sidebar_logo, |c| c.general.sidebar_logo = !c.general.sidebar_logo, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Start Minimized to Tray"),
-                        Some(tr("Open no window on start while the tray icon is shown")),
-                        self.toggle("min", general.start_minimized, |c| c.general.start_minimized = !c.general.start_minimized, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Close to Tray"),
-                        Some(tr("Closing the main window keeps Captare running in the tray; when off, it quits Captare")),
-                        self.toggle("close-tray", general.close_to_tray, |c| c.general.close_to_tray = !c.general.close_to_tray, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Start with the Desktop"),
-                        Some(tr("Runs in the background after you log in")),
-                        switch("autostart", autostart_on, t).on_click(move |_, _, cx| {
-                            let on = !crate::ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
-                            // Off the UI thread: in a Flatpak this asks the desktop, which may
-                            // show a dialog.
-                            cx.spawn(async move |cx| {
-                                let r = cx.background_spawn(async move { crate::ui::autostart::set(on) }).await;
-                                cx.update(|cx| {
-                                    match r {
-                                        Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
-                                        Err(e) => crate::pipeline::error(tr("Autostart"), &e, cx),
-                                    }
-                                    cx.refresh_windows();
-                                });
-                            })
-                            .detach();
-                        }),
-                        t,
-                    ))
-                    .when_some(autostart_on.then(crate::ui::autostart::wm_startup_here).flatten(), |d, (desktop, file, line)| {
-                        d.child(div().text_xs().text_color(t.text_muted).child(trf!("{desktop} doesn't run autostart entries by itself. Add this to {file}:", desktop, file)))
-                            .child(div().pb_2().child(crate::ui::dialogs::code_block("autostart-line", line, t)))
-                    })
-                    .child(row(tr("Notifications"), Some(tr("Desktop notifications after captures, uploads and errors")), self.toggle("notif", general.show_notifications, |c| c.general.show_notifications = !c.general.show_notifications, t), t))
-                    .when(captare_capture::notify::cached_available() == Some(false), |d| {
-                        d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none.")))
-                    })
-                    .when(general.show_notifications, |d| d.child(self.notification_settings(t, cx)))
-                    .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", general.play_sounds, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
-                    .child(row(
-                        tr("Global Shortcuts"),
-                        Some(tr("Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead")),
-                        segmented(
-                            "hkb",
-                            &[(HotkeyBackend::Auto, tr("Automatic")), (HotkeyBackend::None, tr("Off (Use Desktop Settings)"))],
-                            &general.hotkey_backend,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.general.hotkey_backend = v);
-                                // Apply now: drop the registered shortcuts, or register them.
-                                if v == HotkeyBackend::None {
-                                    crate::app::stop_hotkeys(cx);
-                                } else {
-                                    crate::app::start_hotkeys(cx);
-                                }
-                                r1(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    )),
+                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).when(searching, |d| {
+                    d.child(icon_button("close", tr("Clear"), t).on_click(move |_, _, cx| state.update(cx, |s, cx| s.emplace("", cx))))
+                }),
             )
-            .child(
-                card(Some(tr("Updates")), t)
-                    .child(row(
-                        tr("Check for Updates Automatically"),
-                        Some(tr("Once a day; Captare asks before downloading and installing anything")),
-                        self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
-                        t,
-                    ))
-                    .when(general.check_updates, |d| {
-                        d.child(row(tr("Check At"), Some(tr("24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs")), div().w(px(90.0)).child(update_time), t))
-                            .when(!update_time_ok, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not a valid time; checking at 00:00 instead."))))
-                    })
-                    .child(row(
-                        tr("Update Badge"),
-                        Some(tr("Show a \"!\" on the tray icon while an update is available")),
-                        switch("update-badge", general.update_badge, t).on_click(|_, _, cx| {
-                            AppState::update_config(cx, |c| c.general.update_badge = !c.general.update_badge);
-                            crate::updater::apply_badge(cx);
-                            cx.refresh_windows();
-                        }),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Check Now"),
-                        Some(&if crate::updater::update_available() {
-                            trf!("Installed: Captare {version}. A newer version is available.", version = crate::updater::current())
-                        } else {
-                            trf!("Installed: Captare {version}", version = crate::updater::current())
-                        }),
-                        button(
-                            "check-updates",
-                            if crate::updater::busy() { tr("Checking…") } else { tr("Check for Updates") },
-                            ButtonKind::Normal,
-                            t,
-                        )
-                        .on_click(|_, _, cx| {
-                            if !crate::updater::busy() {
-                                crate::updater::check_now(cx);
-                            }
-                        }),
-                        t,
-                    )),
-            )
-            .child(
-                card(Some(tr("Capture")), t)
-                    .child(row(
-                        tr("Capture Backend"),
-                        Some(&trf!("In use: {backend}", backend = backend_name)),
-                        segmented(
-                            "cb",
-                            &capture_backend_choices(capture.backend),
-                            &capture.backend,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.capture.backend = v);
-                                // Recreate the capturer with the new backend. Dropping it waits for
-                                // any capture in progress, so never on the UI thread.
-                                let cap = AppState::get(cx).capturer.clone();
-                                let r2b = r2.clone();
-                                cx.spawn(async move |cx| {
-                                    let made = cx
-                                        .background_spawn(async move {
-                                            if let Ok(mut g) = cap.lock() {
-                                                *g = None;
-                                            }
-                                            AppState::with_capturer(&cap, v, |_| Ok(()))
-                                        })
-                                        .await;
-                                    cx.update(|cx| {
-                                        if let Err(e) = made {
-                                            crate::pipeline::error(tr("Capture backend unavailable"), &e, cx);
-                                        }
-                                        r2b(cx);
-                                    });
-                                })
-                                .detach();
-                                r2(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Window Decorations"),
-                        Some(tr("Include the title bar when capturing windows")),
-                        self.toggle("deco", capture.window_decorations, |c| c.capture.window_decorations = !c.capture.window_decorations, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Window Shadow"),
-                        Some(tr("Include the window's drop shadow in window captures (KDE Plasma)")),
-                        self.toggle("shadow", capture.window_shadow, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Shutter Sound"),
-                        Some(tr("Play a camera sound after each capture (when Sounds is on)")),
-                        self.toggle("shutter", capture.play_shutter_sound, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Capture Animation"),
-                        Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
-                        self.toggle("capture-anim", capture.capture_animation, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
-                        t,
-                    ))
-                    .child(row(tr("Crosshair"), None, self.toggle("cross", region.show_crosshair, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
-                    .child(row(
-                        tr("Magnifier Shape"),
-                        None,
-                        segmented(
-                            "magshape",
-                            &[(MagnifierShape::Square, tr("Square")), (MagnifierShape::Circle, tr("Circle"))],
-                            &region.magnifier_shape,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.region.magnifier_shape = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Magnifier Zoom"),
-                        None,
-                        segmented(
-                            "magzoom",
-                            &[(6u32, "6×"), (8, "8×"), (10, "10×"), (14, "14×"), (20, "20×")],
-                            &region.magnifier_zoom,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.region.magnifier_zoom = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(tr("Selection Info"), None, self.toggle("info", region.show_info, |c| c.region.show_info = !c.region.show_info, t), t))
-                    .child(row(
-                        tr("Annotation Toolbar"),
-                        Some(tr("Show drawing tools while selecting a region")),
-                        self.toggle("annot-toolbar", region.annotation_toolbar, |c| c.region.annotation_toolbar = !c.region.annotation_toolbar, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Multiple Regions"),
-                        Some(tr("Hold Ctrl to add regions; they are combined")),
-                        self.toggle("multi", region.multi_region, |c| c.region.multi_region = !c.region.multi_region, t),
-                        t,
-                    ))
-                    .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), snap_chips(&region.snap_sizes, t), t))
-                    .child(row(
-                        tr("Capture on Mouse Release"),
-                        Some(tr("Only when the annotation toolbar and the quick action toolbar are off")),
-                        self.toggle("release", region.confirm_on_release, |c| c.region.confirm_on_release = !c.region.confirm_on_release, t),
-                        t,
-                    )),
-            )
-            .child(self.scrolling_settings(&scrolling, t, cx))
-            .child(
-                card(Some(tr("Screen Recording")), t)
-                    .child(row(
-                        tr("Video Format"),
-                        None,
-                        segmented(
-                            "vf",
-                            &[(VideoFormat::Mp4, "MP4"), (VideoFormat::Webm, "WebM"), (VideoFormat::Mkv, "MKV")],
-                            &recording.format,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.format = v);
-                                r3(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Animated Format"),
-                        None,
-                        segmented(
-                            "gf",
-                            &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")],
-                            &recording.gif_format,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.gif_format = v);
-                                r4(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Encoder"),
-                        None,
-                        segmented(
-                            "enc",
-                            &encoders(),
-                            &recording.encoder,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.encoder = v);
-                                crate::ui::recording::warm_up(cx);
-                                r5(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Video Codec"),
-                        Some(tr("H.265 makes smaller files; some players and sites cannot play it")),
-                        segmented(
-                            "codec",
-                            &[(VideoCodec::H264, "H.264"), (VideoCodec::Hevc, "H.265")],
-                            &recording.codec,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.codec = v);
-                                crate::ui::recording::warm_up(cx);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Quality"),
-                        Some(tr("Lower is better and makes bigger files (0-51, 23 by default)")),
-                        stepper("rq", recording.quality.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
-                            AppState::update_config(cx, |c| c.recording.quality = (c.recording.quality as i64 + d * if shift { 5 } else { 1 }).clamp(0, 51) as u32);
-                            cx.notify();
-                        }),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Frame Rate"),
-                        None,
-                        segmented(
-                            "fps",
-                            &[(15u32, "15"), (24, "24"), (30, "30"), (60, "60")],
-                            &recording.fps,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.fps = v);
-                                r6(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Animated Frame Rate"),
-                        None,
-                        segmented(
-                            "gfps",
-                            &[(10u32, "10"), (15, "15"), (20, "20"), (25, "25"), (30, "30")],
-                            &recording.gif_fps,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.recording.gif_fps = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Countdown"),
-                        Some(tr("Seconds before recording starts; the bar can cancel it")),
-                        stepper("rcount", if recording.countdown == 0 { tr("Off").to_string() } else { format!("{} s", recording.countdown) }, 44.0, false, t, cx, |_, d, _, cx| {
-                            AppState::update_config(cx, |c| c.recording.countdown = (c.recording.countdown as i64 + d).clamp(0, 30) as u32);
-                            cx.notify();
-                        }),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Time Limit"),
-                        Some(tr("Stop and save after this long; the bar counts down")),
-                        stepper(
-                            "rlimit",
-                            if recording.max_duration == 0 { tr("Off").to_string() } else { format!("{}:{:02}", recording.max_duration / 60, recording.max_duration % 60) },
-                            52.0,
-                            false,
-                            t,
-                            cx,
-                            |_, d, shift, cx| {
-                                AppState::update_config(cx, |c| c.recording.max_duration = (c.recording.max_duration as i64 + d * if shift { 60 } else { 5 }).clamp(0, 6 * 3600) as u32);
-                                cx.notify();
-                            },
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("System Audio"),
-                        None,
-                        self.toggle("sysaudio", recording.record_system_audio, |c| c.recording.record_system_audio = !c.recording.record_system_audio, t),
-                        t,
-                    ))
-                    .child(row(tr("Microphone"), None, self.toggle("mic", recording.record_microphone, |c| c.recording.record_microphone = !c.recording.record_microphone, t), t))
-                    .child(row(tr("Show Cursor"), None, self.toggle("rcursor", recording.show_cursor, |c| c.recording.show_cursor = !c.recording.show_cursor, t), t))
-                    .child(row(
-                        tr("Save Recordings To"),
-                        None,
-                        div().flex().items_center().gap_2().w(px(380.0)).max_w_full().child(div().flex_1().min_w_0().child(rec_dir)).child(
-                            button("rec-dir-browse", tr("Browse…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
-                                cx.spawn(async move |cx| {
-                                    let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Save Recordings To"), false, true, &[]) }).await;
-                                    match r {
-                                        Ok(dirs) => {
-                                            if let Some(d) = dirs.into_iter().next() {
-                                                cx.update(|cx| {
-                                                    AppState::update_config(cx, |c| c.recording.output_dir = d);
-                                                    cx.refresh_windows();
-                                                });
-                                            }
-                                        }
-                                        Err(e) => cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), &e, cx)),
-                                    }
-                                })
-                                .detach();
-                            }),
-                        ),
-                        t,
-                    )),
-            )
-            .child(
-                card(Some(tr("Uploads & Privacy")), t)
-                    .child(row(
-                        tr("Metadata in Outside Images"),
-                        Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
-                        segmented(
-                            "import-meta",
-                            &ImportMetadata::ALL.map(|m| (m, tr(m.label()))),
-                            &general.import_metadata,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.general.import_metadata = v);
-                                r7(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Random File Names"),
-                        Some(tr("Do not reveal local file names to hosts")),
-                        self.toggle("rnd", upload.random_file_name, |c| c.upload.random_file_name = !c.upload.random_file_name, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Shorten Copied Links"),
-                        Some(tr("Uploading a URL from the clipboard shortens it")),
-                        self.toggle("shorten", upload.shorten_clipboard_urls, |c| c.upload.shorten_clipboard_urls = !c.upload.shorten_clipboard_urls, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Upload Clipboard Text as File"),
-                        Some(tr("Send copied text to the file destination as a .txt file instead of the text destination")),
-                        self.toggle("text-file", upload.clipboard_text_as_file, |c| c.upload.clipboard_text_as_file = !c.upload.clipboard_text_as_file, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Simultaneous Uploads"),
-                        Some(tr("More uploads wait until one finishes")),
-                        segmented(
-                            "max-parallel",
-                            &[(1u32, "1"), (2, "2"), (3, "3"), (5, "5"), (10, "10")],
-                            &upload.max_parallel,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.upload.max_parallel = v);
-                                r8(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Upload Timeout"),
-                        Some(tr("Give up on an upload that takes longer")),
-                        segmented(
-                            "timeout",
-                            &[(30u64, tr("30 s")), (60, tr("1 min")), (120, tr("2 min")), (300, tr("5 min")), (900, tr("15 min"))],
-                            &upload.timeout_secs,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.upload.timeout_secs = v);
-                                r9(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Retry Failed Uploads"),
-                        Some(tr("Try again after a short pause before reporting a failure")),
-                        segmented(
-                            "retries",
-                            &[(0u32, tr("Off")), (1, "1×"), (2, "2×"), (3, "3×")],
-                            &upload.retries,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.upload.retries = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Ask Before Uploading Many Files"),
-                        Some(tr("When more files than this are uploaded at once")),
-                        segmented(
-                            "confirm-count",
-                            &[(0u32, tr("Never")), (5, "5"), (10, "10"), (20, "20"), (50, "50")],
-                            &upload.confirm_file_count,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.upload.confirm_file_count = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Ask Before Uploading Large Files"),
-                        Some(tr("When a file is larger than this")),
-                        segmented(
-                            "confirm-size",
-                            &[(0u32, tr("Never")), (10, "10 MB"), (50, "50 MB"), (100, "100 MB"), (500, "500 MB")],
-                            &upload.confirm_file_size_mb,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.upload.confirm_file_size_mb = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Allow Insecure HTTP"),
-                        Some(tr("Not recommended: credentials and files travel unencrypted")),
-                        self.toggle("http", upload.allow_insecure_http, |c| c.upload.allow_insecure_http = !c.upload.allow_insecure_http, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Proxy"),
-                        Some(proxy_error.as_deref().unwrap_or(tr("For uploads and downloads: http://, https:// or socks5:// address"))),
-                        div().w(px(300.0)).max_w_full().child(proxy),
-                        t,
-                    )),
-            )
-            .child(
-                card(Some(tr("History")), t)
-                    .child(row(
-                        tr("Keep History"),
-                        Some(tr("Remember captures and uploads in History")),
-                        self.toggle("hist", history.enabled, |c| c.history.enabled = !c.history.enabled, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Keep Thumbnails"),
-                        Some(tr("Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files")),
-                        switch("keep-thumbs", history.keep_thumbnails, t).on_click(|_, _, cx| {
-                            let keep = !AppState::config(cx).history.keep_thumbnails;
-                            AppState::update_config(cx, |c| c.history.keep_thumbnails = keep);
-                            if keep {
-                                crate::ui::main_window::refresh_history(cx);
-                            } else {
-                                // Refresh once the files are gone, so Home shows the images instead.
-                                cx.spawn(async move |cx| {
-                                    cx.background_spawn(async { crate::pipeline::remove_all_thumbnails() }).await;
-                                    cx.update(crate::ui::main_window::refresh_history);
-                                })
-                                .detach();
-                            }
-                            cx.refresh_windows();
-                        }),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Maximum Entries"),
-                        Some(tr("The oldest entries are removed beyond this")),
-                        segmented(
-                            "hist-max",
-                            &[(1_000u32, "1,000"), (5_000, "5,000"), (10_000, "10,000"), (50_000, "50,000")],
-                            &history.max_entries,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.history.max_entries = v);
-                                r10(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Image Preview"),
-                        Some(tr("How clicking an item in History shows it")),
-                        segmented(
-                            "preview-mode",
-                            &[(captare_core::config::PreviewMode::Fullscreen, tr("Full Screen")), (captare_core::config::PreviewMode::InWindow, tr("Inside the Window"))],
-                            &history.preview_mode,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.history.preview_mode = v);
-                                r11(cx);
-                            },
-                            t,
-                        ),
-                        t,
-                    )),
-            )
-            .child(self.archive_settings(t, window, cx))
-            .child(
-                card(Some(tr("Text Recognition")), t)
-                    .when(!windows_ocr_languages().is_empty(), |d| d.child(ocr_engine_rows(&ocr, t)))
-                    .when(captare_tools::ocr::resolve(ocr.engine) == captare_core::config::OcrEngine::Tesseract, |d| d.child(row(
-                        tr("OCR Languages"),
-                        Some(if !captare_tools::ocr::is_available() {
-                            tr("Tesseract is not installed")
-                        } else if langs_ok {
-                            tr("Tesseract language codes joined with +, e.g. eng+deu")
-                        } else {
-                            tr("Invalid: use lowercase codes joined with +, e.g. eng+deu")
-                        }),
-                        div().w(px(300.0)).max_w_full().child(langs),
-                        t,
-                    )))
-                    .child(row(
-                        tr("Copy Text to Clipboard"),
-                        None,
-                        self.toggle("ocr-copy", ocr.copy_to_clipboard, |c| c.ocr.copy_to_clipboard = !c.ocr.copy_to_clipboard, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Show Result Window"),
-                        Some(tr("Shows the text to review, copy or search")),
-                        self.toggle("ocr-window", ocr.show_result_window, |c| c.ocr.show_result_window = !c.ocr.show_result_window, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Single Line"),
-                        Some(tr("Read the selection as one line of text")),
-                        self.toggle("ocr-single", ocr.single_line, |c| c.ocr.single_line = !c.ocr.single_line, t),
-                        t,
-                    )),
-            )
-            .child(self.extra_settings(t, window, cx))
-            .when(captare_capture::shell::supported(), |d| d.child(shell_settings(t)))
-            .child(
-                card(Some(tr("Files")), t).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            button("cfgdir", tr("Open Config Folder"), ButtonKind::Normal, t)
-                                .on_click(|_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: captare_core::paths::config_dir() })),
-                        )
-                        .child(button("reload", tr("Reload Config"), ButtonKind::Normal, t).on_click(|_, _, cx| AppState::get(cx).commands.send(Command::ReloadConfig)))
-                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(t.text_muted).child(captare_core::paths::config_file().display().to_string())),
-                ),
-            )
+            .children(shown)
+            .children(elsewhere)
+            .when(none, |d| d.child(muted(tr("No settings match your search."), t)))
     }
 
-    /// The notification pop-up's settings (under the Notifications switch).
-    fn scrolling_settings(&self, s: &captare_core::config::ScrollingSettings, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    /// Matching settings that live on other pages, with a button to go there.
+    fn settings_elsewhere(&self, search: &str, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let plain = |s: &'static str| s.trim_end_matches('…');
+        let pages: [(Page, &str, Vec<&str>); 6] = [
+            (Page::Tasks, tr("After Capture"), vec![plain(tr("Screenshots Folder…")), tr("File Naming"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Format"), tr("Add Image Effects"), tr("Beautify Image")]),
+            (Page::AfterUpload, tr("After Upload"), vec![tr("URL Shortener"), tr("Share URL"), tr("Link Format"), tr("Notification Text"), tr("Rewrite Links Matching"), tr("Force HTTPS"), tr("Shorten Long Links"), tr("Your Copy Formats")]),
+            (Page::Workflows, plain(tr("Hotkey Settings…")), vec![tr("Global Shortcuts"), tr("Workflows")]),
+            (Page::Destinations, plain(tr("Destination Settings…")), vec![tr("Destinations"), tr("Cloud Accounts"), tr("URL Shorteners")]),
+            (Page::CustomUploaders, plain(tr("Custom Uploaders…")), vec![tr("Import .sxcu…")]),
+            (Page::Effects, plain(tr("Image Effects…")), vec![]),
+        ];
+        let mut q = Query::new(search);
+        let hit = |q: &Query, page: &str, items: &[&str]| q.matches(page) || items.iter().any(|i| q.matches(&format!("{page} {i}")));
+        q.anywhere = !pages.iter().any(|(_, name, items)| hit(&q, name, items));
+        let mut found = pages.into_iter().filter(|(_, name, items)| hit(&q, name, items)).peekable();
+        found.peek()?;
+        Some(crate::ui::widgets::card(Some(tr("On Other Pages")), t).children(found.map(|(page, name, items)| {
+            let which: Vec<&str> = items.into_iter().filter(|i| q.matches(&format!("{name} {i}"))).collect();
+            crate::ui::widgets::row(
+                name.to_string(),
+                (!which.is_empty()).then(|| which.join(" · ")).as_deref(),
+                button(ElementId::Name(format!("set-go-{page:?}").into()), tr("Open"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| mw.go(page, cx))),
+                t,
+            )
+        })))
+    }
+
+    fn scrolling_settings(&self, s: &captare_core::config::ScrollingSettings, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let auto_ok = captare_capture::can_auto_scroll();
-        let mut c = card(Some(tr("Scrolling Capture")), t).child(row(
+        let auto = fold("set-scroll", s.auto_scroll && auto_ok, window, cx);
+        card(Some(tr("Scrolling Capture")), t).child(row(
             tr("Scroll Automatically"),
             Some(if auto_ok { tr("Captare scrolls the area; off: you scroll it and the capture follows") } else { tr("Not available on this system: you scroll the area and the capture follows") }),
             self.toggle("sc-auto", s.auto_scroll, |c| c.scrolling.auto_scroll = !c.scrolling.auto_scroll, t),
             t,
-        ));
-        if s.auto_scroll && auto_ok {
-            c = c
+        ))
+        .group(auto, false, |g| {
+            g
                 .child(row(tr("Start at the Top"), None, self.toggle("sc-top", s.scroll_to_top, |c| c.scrolling.scroll_to_top = !c.scrolling.scroll_to_top, t), t))
                 .child(row(
                     tr("Scroll Amount"),
@@ -772,9 +826,9 @@ impl MainWindow {
                     Some(tr("For programs that ignore scrolling from outside; the pointer moves over the area while it runs")),
                     self.toggle("sc-real", s.real_wheel, |c| c.scrolling.real_wheel = !c.scrolling.real_wheel, t),
                     t,
-                ));
-        }
-        c.child(row(
+                ))
+        })
+        .child(row(
             tr("Most Frames"),
             None,
             stepper("sc-max", s.max_frames.to_string(), 44.0, false, t, cx, |_, d, shift, cx| {
@@ -790,11 +844,13 @@ impl MainWindow {
         ))
     }
 
-    fn notification_settings(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    /// The notification pop-up's settings (under the Notifications switch).
+    fn notification_settings(&self, g: Rows, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         use captare_core::config::{NotificationStyle, ToastScreen};
         let n = AppState::config(cx).notifications.clone();
         let own = n.style == NotificationStyle::Captare;
-        let mut d = div().flex().flex_col().pl_4().border_l_2().border_color(t.border).mb_2().child(row(
+        let (own_fold, hide_fold) = (fold("set-notif-own", own, window, cx), fold("set-notif-hide", n.auto_hide, window, cx));
+        g.child(row(
             tr("Style"),
             Some(if own && !crate::ui::toast::available() {
                 tr("This desktop cannot place Captare's pop-ups, so its own notifications are used")
@@ -812,9 +868,9 @@ impl MainWindow {
                 t,
             ),
             t,
-        ));
-        if own {
-            d = d
+        ))
+        .group(own_fold, false, |g| {
+            g
                 .child(row(tr("Position"), None, self.choice_picker(ChoiceMenu::Placement, crate::ui::toast::placement_label(n.placement), t, cx), t))
                 .child(row(
                     tr("Screen"),
@@ -837,7 +893,7 @@ impl MainWindow {
                     self.toggle("notif-autohide", n.auto_hide, |c| c.notifications.auto_hide = !c.notifications.auto_hide, t),
                     t,
                 ))
-                .when(n.auto_hide, |d| {
+                .group(hide_fold, false, |d| {
                     d.child(row(
                         tr("Shown For"),
                         Some(tr("Seconds before it fades; it stays while the pointer is over it")),
@@ -868,9 +924,9 @@ impl MainWindow {
                 ))
                 .child(row(tr("Left Click"), None, self.choice_picker(ChoiceMenu::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
                 .child(row(tr("Right Click"), None, self.choice_picker(ChoiceMenu::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
-                .child(row(tr("Middle Click"), None, self.choice_picker(ChoiceMenu::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t));
-        }
-        d.when(cfg!(windows), |d| {
+                .child(row(tr("Middle Click"), None, self.choice_picker(ChoiceMenu::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+        })
+        .when(cfg!(windows), |d| {
             d.child(row(
                 tr("Quiet During Full Screen"),
                 Some(tr("No notifications while a game, video or presentation fills the screen (errors still show)")),
@@ -878,7 +934,7 @@ impl MainWindow {
                 t,
             ))
         })
-        .child(div().pt_1().child(button("notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+        .child(block(tr("Show a Test Notification"), div().pt_1().child(button("notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(|_, _, cx| {
             let path = captare_core::paths::config_file();
             crate::pipeline::notify(
                 tr("Test notification"),
@@ -887,11 +943,11 @@ impl MainWindow {
                 vec![(Command::RevealPath { path }, tr("Show in Folder"))],
                 cx,
             );
-        })))
+        }))))
     }
 
     /// A drop-down button for one of the [`ChoiceMenu`] settings.
-    pub(in crate::ui::main_window) fn choice_picker(&self, which: ChoiceMenu, label: impl Into<SharedString>, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::ui::main_window) fn choice_picker(&self, which: ChoiceMenu, label: impl Into<SharedString>, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let label = label.into();
         let open = self.menu.open == Some(MenuKey::Choice(which));
         button(ElementId::Name(format!("choice-{which:?}").into()), "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
@@ -953,7 +1009,7 @@ impl MainWindow {
     }
 
     /// Settings → Language: a drop-down button.
-    fn language_picker(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn language_picker(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let setting = AppState::config(cx).general.language.clone();
         let label = language_choice_label(&setting);
         let open = self.menu.open == Some(MenuKey::Language);
@@ -973,7 +1029,7 @@ impl MainWindow {
     }
 
     /// Settings → File Manager: a drop-down button.
-    fn file_manager_picker(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn file_manager_picker(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let label = file_manager_label(&AppState::config(cx).general.file_manager);
         let open = self.menu.open == Some(MenuKey::FileManager);
         button("file-manager", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
@@ -1050,7 +1106,7 @@ impl MainWindow {
         d
     }
 
-    pub(in crate::ui::main_window) fn extra_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(in crate::ui::main_window) fn extra_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         use HotkeyAction as A;
         let (general, color_format, watch_folders) = {
             let c = AppState::config(cx);
@@ -1084,182 +1140,195 @@ impl MainWindow {
                     })),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                card(Some(tr("Tray Icon")), t)
-                    .child(row(
-                        tr("Icon Style"),
-                        Some(tr("Monochrome matches your panel's other icons and follows the desktop theme")),
-                        segmented(
-                            "tray-style",
-                            &[(captare_core::config::TrayIconStyle::Color, tr("Color")), (captare_core::config::TrayIconStyle::Monochrome, tr("Monochrome"))],
-                            &general.tray_icon_style,
-                            |v, cx| {
-                                AppState::get(cx).commands.send(crate::command::Command::SetTrayStyle { style: v });
-                            },
-                            t,
-                        ),
+        let mut cards: Vec<Rows> = Vec::new();
+        cards.push(
+            card(Some(tr("Tray Icon")), t)
+                .child(row(
+                    tr("Icon Style"),
+                    Some(tr("Monochrome matches your panel's other icons and follows the desktop theme")),
+                    segmented(
+                        "tray-style",
+                        &[(captare_core::config::TrayIconStyle::Color, tr("Color")), (captare_core::config::TrayIconStyle::Monochrome, tr("Monochrome"))],
+                        &general.tray_icon_style,
+                        |v, cx| {
+                            AppState::get(cx).commands.send(crate::command::Command::SetTrayStyle { style: v });
+                        },
                         t,
-                    ))
-                    .child(row(
-                        tr("Left Click"),
-                        None,
-                        segmented(
-                            "tray-left",
-                            &tray_opts,
-                            &general.tray_click_action,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.general.tray_click_action = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Double Click"),
-                        None,
-                        segmented(
-                            "tray-double",
-                            &tray_opts,
-                            &general.tray_double_click_action,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.general.tray_double_click_action = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Triple Click"),
-                        None,
-                        segmented(
-                            "tray-triple",
-                            &tray_opts,
-                            &general.tray_triple_click_action,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.general.tray_triple_click_action = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Middle Click"),
-                        None,
-                        segmented(
-                            "tray-mid",
-                            &tray_opts,
-                            &general.tray_middle_click_action,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.general.tray_middle_click_action = v);
-                                cx.refresh_windows();
-                            },
-                            t,
-                        ),
-                        t,
-                    )),
-            )
-            .child(
-                card(Some(tr("Screen Color Picker")), t)
-                    .child(row(tr("Copy Format"), Some("$hex $HEX $r $g $b $a $h $s $v $c $m $y $k $decimal"), div().w(px(240.0)).max_w_full().child(color_fmt), t))
-                    .child(div().flex().gap_1().children([("$hex", "#hex"), ("$r, $g, $b", "r, g, b"), ("rgb($r, $g, $b)", "rgb()"), ("$decimal", tr("Decimal"))].map(|(f, l)| {
-                        button(ElementId::Name(format!("cf-{f}").into()), l, ButtonKind::Ghost, t).on_click(move |_, _, cx| {
-                            AppState::update_config(cx, |c| c.region.color_format = f.to_string());
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Left Click"),
+                    None,
+                    segmented(
+                        "tray-left",
+                        &tray_opts,
+                        &general.tray_click_action,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.tray_click_action = v);
                             cx.refresh_windows();
-                        })
-                    }))),
-            )
-            .child(
-                card(Some(tr("Watch Folders")), t)
-                    .child(muted(tr("New files appearing in these folders are uploaded automatically."), t))
-                    .child(folders)
-                    .child(div().flex().child(icon_text_button("wf-add", "plus", tr("Add Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
-                        cx.spawn(async move |cx| {
-                            let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Watch Folder"), false, true, &[]) }).await;
-                            if let Ok(dirs) = r {
-                                cx.update(|cx| {
-                                    AppState::update_config(cx, |c| {
-                                        for d in dirs {
-                                            if c.watch_folders.iter().any(|w| w.path == d) {
-                                                continue;
-                                            }
-                                            c.watch_folders.push(captare_core::config::WatchFolder {
-                                                path: d,
-                                                filter: String::new(),
-                                                recursive: false,
-                                                move_to_screenshots_dir: false,
-                                            });
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Double Click"),
+                    None,
+                    segmented(
+                        "tray-double",
+                        &tray_opts,
+                        &general.tray_double_click_action,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.tray_double_click_action = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Triple Click"),
+                    None,
+                    segmented(
+                        "tray-triple",
+                        &tray_opts,
+                        &general.tray_triple_click_action,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.tray_triple_click_action = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Middle Click"),
+                    None,
+                    segmented(
+                        "tray-mid",
+                        &tray_opts,
+                        &general.tray_middle_click_action,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.tray_middle_click_action = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                )),
+        );
+        cards.push(
+            card(Some(tr("Screen Color Picker")), t)
+                .child(row(tr("Copy Format"), Some("$hex $HEX $r $g $b $a $h $s $v $c $m $y $k $decimal"), div().w(px(240.0)).max_w_full().child(color_fmt), t))
+                .child(div().flex().gap_1().children([("$hex", "#hex"), ("$r, $g, $b", "r, g, b"), ("rgb($r, $g, $b)", "rgb()"), ("$decimal", tr("Decimal"))].map(|(f, l)| {
+                    button(ElementId::Name(format!("cf-{f}").into()), l, ButtonKind::Ghost, t).on_click(move |_, _, cx| {
+                        AppState::update_config(cx, |c| c.region.color_format = f.to_string());
+                        cx.refresh_windows();
+                    })
+                }))),
+        );
+        cards.push(
+            card(Some(tr("Watch Folders")), t)
+                .child(block(format!("{} {}", tr("New files appearing in these folders are uploaded automatically."), tr("Add Folder…")), muted(tr("New files appearing in these folders are uploaded automatically."), t)))
+                .child(folders)
+                .child(div().flex().child(icon_text_button("wf-add", "plus", tr("Add Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                    cx.spawn(async move |cx| {
+                        let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Watch Folder"), false, true, &[]) }).await;
+                        let dirs = match r {
+                            Ok(dirs) => dirs,
+                            Err(e) => return cx.update(|cx| crate::pipeline::error(tr("Cannot open the folder dialog"), &e, cx)),
+                        };
+                        if !dirs.is_empty() {
+                            cx.update(|cx| {
+                                AppState::update_config(cx, |c| {
+                                    for d in dirs {
+                                        if c.watch_folders.iter().any(|w| w.path == d) {
+                                            continue;
                                         }
-                                    });
-                                    crate::app::restart_watchers(cx);
-                                    cx.refresh_windows();
+                                        c.watch_folders.push(captare_core::config::WatchFolder {
+                                            path: d,
+                                            filter: String::new(),
+                                            recursive: false,
+                                            move_to_screenshots_dir: false,
+                                        });
+                                    }
                                 });
-                            }
+                                crate::app::restart_watchers(cx);
+                                cx.refresh_windows();
+                            });
+                        }
+                    })
+                    .detach();
+                }))),
+        );
+        cards.push(
+            card(Some(tr("Backup")), t).child(block(
+                format!("{} {}", tr("Export Settings…"), tr("Import Settings…")),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(button("export-cfg", tr("Export Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                        let cfg = toml::to_string_pretty(AppState::config(cx)).unwrap_or_default();
+                        cx.spawn(async move |cx| {
+                            let r = cx
+                                .background_spawn(async move {
+                                    let p = crate::ui::dialogs::save_file_dialog(tr("Export Settings"), "captare-settings.toml", crate::ui::dialogs::TOML_FILTER)?;
+                                    if let Some(p) = &p {
+                                        captare_core::fsutil::atomic_write(p, cfg.as_bytes(), 0o600)?;
+                                    }
+                                    anyhow::Ok(p)
+                                })
+                                .await;
+                            cx.update(|cx| match r {
+                                Ok(Some(p)) => crate::pipeline::notify_text(tr("Settings exported"), p.display().to_string(), cx),
+                                Ok(None) => {}
+                                Err(e) => crate::pipeline::error(tr("Cannot export the settings"), &e, cx),
+                            });
                         })
                         .detach();
-                    }))),
-            )
-            .child(
-                card(Some(tr("Backup")), t).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(button("export-cfg", tr("Export Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
-                            let cfg = toml::to_string_pretty(AppState::config(cx)).unwrap_or_default();
-                            cx.background_spawn(async move {
-                                if let Ok(Some(p)) = crate::ui::dialogs::save_file_dialog(tr("Export Settings"), "captare-settings.toml", crate::ui::dialogs::TOML_FILTER) {
-                                    let _ = captare_core::fsutil::atomic_write(&p, cfg.as_bytes(), 0o600);
+                    }))
+                    .child(button("import-cfg", tr("Import Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                        cx.spawn(async move |cx| {
+                            let r = cx
+                                .background_spawn(async {
+                                    let f = crate::ui::dialogs::open_file_dialog(tr("Import Settings"), false, false, crate::ui::dialogs::TOML_FILTER)?;
+                                    let Some(f) = f.into_iter().next() else { return anyhow::Ok(None) };
+                                    let meta = std::fs::metadata(&f)?;
+                                    anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", tr("The file is too large"));
+                                    let text = std::fs::read_to_string(&f)?;
+                                    Ok(Some(toml::from_str::<Config>(&text)?))
+                                })
+                                .await;
+                            cx.update(|cx| match r {
+                                Ok(Some(mut c)) => {
+                                    // Imported files may come from someone else: never let them
+                                    // enable programs or redirect stored tokens on their own.
+                                    let st = AppState::get(cx);
+                                    let notes = c.sanitize_import(&st.config, &|id| st.secrets.has_any_for(id));
+                                    AppState::update_config(cx, |cfg| *cfg = c);
+                                    crate::app::apply_config(cx);
+                                    let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };
+                                    crate::pipeline::notify_text(tr("Settings imported"), body, cx);
                                 }
-                            })
-                            .detach();
-                        }))
-                        .child(button("import-cfg", tr("Import Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
-                            cx.spawn(async move |cx| {
-                                let r = cx
-                                    .background_spawn(async {
-                                        let f = crate::ui::dialogs::open_file_dialog(tr("Import Settings"), false, false, crate::ui::dialogs::TOML_FILTER)?;
-                                        let Some(f) = f.into_iter().next() else { return anyhow::Ok(None) };
-                                        let meta = std::fs::metadata(&f)?;
-                                        anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", tr("The file is too large"));
-                                        let text = std::fs::read_to_string(&f)?;
-                                        Ok(Some(toml::from_str::<Config>(&text)?))
-                                    })
-                                    .await;
-                                cx.update(|cx| match r {
-                                    Ok(Some(mut c)) => {
-                                        // Imported files may come from someone else: never let them
-                                        // enable programs or redirect stored tokens on their own.
-                                        let st = AppState::get(cx);
-                                        let notes = c.sanitize_import(&st.config, &|id| st.secrets.has_any_for(id));
-                                        AppState::update_config(cx, |cfg| *cfg = c);
-                                        crate::app::apply_config(cx);
-                                        let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };
-                                        crate::pipeline::notify_text(tr("Settings imported"), body, cx);
-                                    }
-                                    Ok(None) => {}
-                                    Err(e) => crate::pipeline::error(tr("Import failed"), &e, cx),
-                                });
-                            })
-                            .detach();
-                        }))
-                        .child(div().min_w_0().child(muted(tr("Secrets (API keys, tokens) are never exported."), t))),
-                ),
-            )
+                                Ok(None) => {}
+                                Err(e) => crate::pipeline::error(tr("Import failed"), &e, cx),
+                            });
+                        })
+                        .detach();
+                    }))
+                    .child(div().min_w_0().child(muted(tr("Secrets (API keys, tokens) are never exported."), t))),
+            )),
+        );
+        cards
     }
 }
 
 /// Common region sizes offered as Alt-snap presets (custom ones can be set in the config).
 const SNAP_PRESETS: &[[u32; 2]] = &[[640, 480], [800, 600], [1024, 768], [1280, 720], [1366, 768], [1600, 900], [1920, 1080], [2560, 1440], [1080, 1080], [1080, 1920]];
 
-/// Toggle chips for the snap sizes: the presets plus any custom sizes from the config.
 /// Windows OCR languages (tag, name), read once: they change only when language packs do.
 fn windows_ocr_languages() -> &'static [(String, String)] {
     static L: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
@@ -1267,9 +1336,9 @@ fn windows_ocr_languages() -> &'static [(String, String)] {
 }
 
 /// Recognizer choice and, for Windows OCR, its language (shown where Windows OCR exists).
-fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> gpui::Div {
+fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> Vec<setting_rows::SettingRow> {
     use captare_core::config::OcrEngine as E;
-    let mut d = div().flex().flex_col().child(row(
+    let mut d = vec![row(
         tr("Recognizer"),
         Some(tr("Windows OCR is built in; Tesseract must be installed and knows more languages")),
         segmented(
@@ -1283,12 +1352,12 @@ fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> gpui::
             t,
         ),
         t,
-    ));
+    )];
     if captare_tools::ocr::resolve(ocr.engine) == E::Windows {
         // The names live as long as the cached list, so they can label the buttons.
         let mut opts: Vec<(String, &'static str)> = vec![(String::new(), tr("My Languages"))];
         opts.extend(windows_ocr_languages().iter().take(7).map(|(k, v)| (k.clone(), v.as_str())));
-        d = d.child(row(
+        d.push(row(
             tr("Language"),
             Some(tr("My Languages: those of your Windows profile. More: Settings > Time & language > Language & region")),
             segmented(
@@ -1308,7 +1377,7 @@ fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> gpui::
 }
 
 /// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
-fn shell_settings(t: &Theme) -> gpui::Div {
+fn shell_settings(t: &Theme) -> Rows {
     use captare_capture::shell::Integration as I;
     let rows: [(I, &'static str, &'static str, &'static str); 3] = [
         (I::ContextMenu, "shell-menu", "Show in Explorer's Right-Click Menu", "\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)"),
@@ -1323,10 +1392,11 @@ fn shell_settings(t: &Theme) -> gpui::Div {
     c
 }
 
+/// Toggle chips for the snap sizes: the presets plus any custom sizes from the config.
 fn snap_chips(current: &[[u32; 2]], t: &Theme) -> gpui::Div {
     let mut all: Vec<[u32; 2]> = SNAP_PRESETS.to_vec();
     all.extend(current.iter().filter(|s| !SNAP_PRESETS.contains(s)).copied());
-    let mut d = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.0));
+    let mut d = div().flex().flex_wrap().gap_1().max_w(px(440.0));
     for size in all {
         let on = current.contains(&size);
         d = d.child(

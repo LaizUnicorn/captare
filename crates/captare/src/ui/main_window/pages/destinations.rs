@@ -162,7 +162,8 @@ impl MainWindow {
                                     for k in keys {
                                         st.secrets.set(k, "");
                                     }
-                                    let _ = st.secrets.save();
+                                    let saved = st.secrets.save();
+                                    crate::app::report_save(&saved, cx);
                                     cx.refresh_windows();
                                 }))
                                 .into_any_element()
@@ -302,9 +303,8 @@ impl MainWindow {
                             for k in keys {
                                 st.secrets.set(k, "");
                             }
-                            if let Err(e) = st.secrets.save() {
-                                log::error!("saving secrets: {e}");
-                            }
+                            let saved = st.secrets.save();
+                            crate::app::report_save(&saved, cx);
                             // Destinations that used the account go back to the service's first account.
                             super::custom_uploaders::reload_registry(Some((acct_id.clone(), Some(base3.clone()))), cx);
                             mw.configuring = Some(base3.clone());
@@ -354,17 +354,12 @@ impl MainWindow {
                             let r = cx
                                 .background_spawn(async {
                                     let files = crate::ui::dialogs::open_file_dialog(tr("Import Custom Uploader"), true, false, &[(tr("ShareX Custom Uploader"), &["sxcu", "json"])])?;
-                                    let mut n = 0;
-                                    for f in files {
-                                        captare_upload::sxcu::import_file(&f)?;
-                                        n += 1;
-                                    }
-                                    anyhow::Ok(n)
+                                    anyhow::Ok(captare_upload::sxcu::import_files(&files))
                                 })
                                 .await;
-                            cx.update(|cx| match r {
-                                Ok(0) => {}
-                                Ok(n) => {
+                            let (n, failed) = r.unwrap_or_else(|e| (0, Some(e)));
+                            cx.update(|cx| {
+                                if n > 0 {
                                     let registry = captare_upload::Registry::load(AppState::config(cx));
                                     AppState::get_mut(cx).registry = std::sync::Arc::new(registry);
                                     // The Custom Uploaders page caches its file list.
@@ -372,7 +367,9 @@ impl MainWindow {
                                     crate::pipeline::notify_text(trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n), "", cx);
                                     cx.refresh_windows();
                                 }
-                                Err(e) => crate::pipeline::error(tr("Import failed"), &e, cx),
+                                if let Some(e) = failed {
+                                    crate::pipeline::error(tr("Import failed"), &e, cx);
+                                }
                             });
                         })
                         .detach();
@@ -398,19 +395,26 @@ impl MainWindow {
     }
 }
 
-/// Run an uploader's browser sign-in on a background thread and store the tokens.
+/// Cancels the browser sign-in that was started last.
+static SIGN_IN: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+
+/// Run an uploader's browser sign-in on a background thread and store the tokens. One that
+/// is still waiting (its browser tab was closed) is given up: both need the same port.
 fn sign_in(id: String, cx: &mut App) {
     let st = AppState::get(cx);
     let registry = st.registry.clone();
     let options = st.config.uploader_options(&id);
     let secrets = st.secrets.clone();
     let settings = st.config.upload.clone();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Some(old) = SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).replace(cancel.clone()) {
+        old.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     crate::pipeline::notify_text(tr("Signing in…"), tr("Finish the sign-in in your browser."), cx);
     cx.spawn(async move |cx| {
         let id2 = id.clone();
         let r = cx
             .background_spawn(async move {
-                let cancel = std::sync::atomic::AtomicBool::new(false);
                 captare_upload::oauth::authorize(&registry, &id2, &options, &secrets, &settings, &|url| captare_capture::portal::open_uri(url), &cancel)
             })
             .await;
@@ -420,12 +424,13 @@ fn sign_in(id: String, cx: &mut App) {
                 for (k, v) in pairs {
                     st.secrets.set(k, v);
                 }
-                if let Err(e) = st.secrets.save() {
-                    log::error!("saving secrets: {e}");
-                }
+                let saved = st.secrets.save();
+                crate::app::report_save(&saved, cx);
                 crate::pipeline::notify_text(tr("Signed in"), id.clone(), cx);
                 cx.refresh_windows();
             }
+            // Replaced by a newer sign-in.
+            Err(e) if captare_upload::is_cancelled(&e) => {}
             Err(e) => crate::pipeline::error(tr("Sign-in failed"), &e, cx),
         });
     })

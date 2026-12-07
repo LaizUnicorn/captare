@@ -148,7 +148,7 @@ fn renumber_and_rebase() {
     r.style.width = 2.0;
     d.add(r);
     d.crop = Some(Rect::new(0, 0, 50, 50));
-    d.rebase(white(220, 220), 2.0, 10.0, 0.0);
+    d.rebase(white(220, 220), (2.0, 2.0), 10.0, 0.0);
     let s = &d.shapes[0];
     assert_eq!((s.start, s.end, s.style.width), (Point::new(30.0, 20.0), Point::new(50.0, 60.0), 4.0));
     assert!(d.crop.is_none() && d.output_size() == (220, 220));
@@ -181,4 +181,130 @@ fn image_filter_and_valign() {
     };
     let (t, m, b) = (top_ink(VAlign::Top), top_ink(VAlign::Middle), top_ink(VAlign::Bottom));
     assert!(t < m && m < b, "{t:?} {m:?} {b:?}");
+}
+
+/// Where a handle of `s` shows.
+fn handle(s: &Shape, h: Handle) -> Point {
+    s.handles().into_iter().find(|(k, _)| *k == h).unwrap().1
+}
+
+fn close(a: Point, b: Point) -> bool {
+    a.dist(b) < 0.02
+}
+
+#[test]
+fn dragging_past_the_opposite_side_flips_and_comes_back() {
+    let start = shape(ShapeKind::Rectangle, (10.0, 10.0), (50.0, 30.0));
+    let mut s = start.clone();
+    s.drag_handle(Handle::Left, Point::new(80.0, 20.0), false);
+    assert_eq!((s.frect().x0, s.frect().x1), (50.0, 80.0));
+    // Keeping the ratio, the fixed corner stays and the box goes to the pointer's side.
+    let mut s = start.clone();
+    s.drag_handle(Handle::BottomRight, Point::new(-30.0, -5.0), true);
+    let r = s.frect();
+    assert_eq!((r.x0, r.y0, r.x1, r.y1), (-30.0, -10.0, 10.0, 10.0));
+    let pts = vec![Point::new(0.0, 0.0), Point::new(10.0, 10.0)];
+    let mut f = shape(ShapeKind::Freehand { points: pts }, (0.0, 0.0), (10.0, 10.0));
+    f.drag_handle(Handle::Right, Point::new(-20.0, 5.0), false);
+    assert_eq!(f.points().unwrap()[1], Point::new(-20.0, 10.0));
+}
+
+#[test]
+fn resizing_a_rotated_shape_keeps_the_other_side_still() {
+    let tail = Point::new(0.0, 120.0);
+    let mut s = shape(ShapeKind::SpeechBalloon { text: "a".into(), tail }, (40.0, 40.0), (100.0, 80.0));
+    s.rotation = 35.0;
+    let fixed = handle(&s, Handle::TopLeft);
+    let tip = handle(&s, Handle::Tail);
+    let to = handle(&s, Handle::BottomRight).add(Point::new(25.0, 10.0));
+    s.drag_handle(Handle::BottomRight, to, false);
+    assert!(close(handle(&s, Handle::TopLeft), fixed), "{:?} {fixed:?}", handle(&s, Handle::TopLeft));
+    assert!(close(handle(&s, Handle::BottomRight), to), "the corner follows the pointer");
+    assert!(close(handle(&s, Handle::Tail), tip), "the tip stays");
+}
+
+#[test]
+fn rotated_balloon_tail_is_where_it_is_drawn() {
+    let mut s = shape(ShapeKind::SpeechBalloon { text: String::new(), tail: Point::new(100.0, 180.0) }, (70.0, 85.0), (130.0, 115.0));
+    s.style.fill = Rgba([200, 0, 0, 255]);
+    s.rotation = 90.0;
+    // Turned a quarter clockwise around (100, 100), the tip points left.
+    assert!(close(handle(&s, Handle::Tail), Point::new(20.0, 100.0)));
+    assert!(s.hit_test(Point::new(30.0, 100.0), 0.0) && !s.hit_test(Point::new(100.0, 170.0), 0.0));
+    let b = s.bounds();
+    assert!(b.x <= 20 && b.y <= 70 && b.bottom() >= 130 && b.bottom() < 150, "{b:?}");
+    let mut d = Document::new(white(200, 200));
+    d.add(s.clone());
+    assert!(inked(&d.render(), 45, 100), "tail drawn in full");
+    s.drag_handle(Handle::Tail, Point::new(100.0, 10.0), false);
+    assert!(close(handle(&s, Handle::Tail), Point::new(100.0, 10.0)));
+}
+
+#[test]
+fn stretching_the_image_moves_shapes_by_each_side() {
+    let mut d = Document::new(white(200, 100));
+    d.crop = Some(Rect::new(20, 10, 100, 50));
+    d.add(shape(ShapeKind::Rectangle, (30.0, 20.0), (60.0, 40.0)));
+    d.add(shape(ShapeKind::Clone { source: Rect::new(40, 20, 10, 10) }, (70.0, 20.0), (80.0, 30.0)));
+    let mut l = shape(ShapeKind::Line, (20.0, 10.0), (60.0, 10.0));
+    l.set_bend_through(Point::new(40.0, 30.0));
+    d.add(l);
+    let mut st = shape(ShapeKind::Step { number: 1 }, (60.0, 30.0), (60.0, 30.0));
+    st.drag_handle(Handle::Tail, Point::new(110.0, 55.0), false);
+    d.add(st);
+    // The cropped 100×50 becomes 300×50.
+    d.rebase(white(300, 50), (3.0, 1.0), -60.0, -10.0);
+    let r = d.shapes[0].frect();
+    assert_eq!((r.x0, r.y0, r.x1, r.y1), (30.0, 10.0, 120.0, 30.0));
+    assert!(matches!(d.shapes[1].kind, ShapeKind::Clone { source } if source == Rect::new(60, 10, 30, 10)));
+    assert!(close(d.shapes[2].center_handle(), Point::new(60.0, 20.0)), "{:?}", d.shapes[2].center_handle());
+    assert!(close(d.shapes[3].step_tail().unwrap(), Point::new(270.0, 45.0)), "{:?}", d.shapes[3].step_tail());
+}
+
+#[test]
+fn freehand_arrow_head_is_inside_the_bounds() {
+    let pts: Vec<Point> = (0..=10).map(|i| Point::new(20.0 + i as f32 * 16.0, 50.0)).collect();
+    let mut s = shape(ShapeKind::FreehandArrow { points: pts }, (20.0, 50.0), (180.0, 50.0));
+    s.style.width = 12.0;
+    let draw = |shadow: bool| {
+        let mut s = s.clone();
+        s.style.shadow = shadow;
+        s.style.shadow_color = Rgba([0, 0, 0, 0]);
+        let mut d = Document::new(white(220, 100));
+        d.add(s);
+        d.render()
+    };
+    // An invisible shadow only gives the drawing more room: nothing may change.
+    assert_eq!(draw(false), draw(true));
+}
+
+/// Blurred and pixelated areas must not show the original through a see-through result.
+#[test]
+fn hidden_areas_are_unreadable_whatever_the_transparency() {
+    // Stripes of text-like ink on nothing, on half-transparent and on opaque paper.
+    for paper in [0u8, 120, 255] {
+        let ink = |x: u32| x % 8 < 2;
+        let base = RgbaImage::from_fn(120, 80, |x, _| if ink(x) { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, paper]) });
+        for kind in [ShapeKind::Blur, ShapeKind::Pixelate] {
+            for radius in [0.0, 12.0] {
+                let mut d = Document::new(base.clone());
+                let mut s = shape(kind.clone(), (20.0, 20.0), (100.0, 60.0));
+                s.style.effect_strength = 16.0;
+                s.style.corner_radius = radius;
+                d.add(s);
+                let saved = crate::encode::decode(&crate::encode::encode_png(&d.render()).unwrap()).unwrap();
+                // Well inside (a pixelated block is flat; blur is nearly so): the ink and
+                // the gap beside it can't be told apart in any channel.
+                for x in 48..72 {
+                    let (a, b) = (saved.get_pixel(x, 40), saved.get_pixel(x + 1, 40));
+                    let limit = if matches!(kind, ShapeKind::Blur) { 12 } else { 24 };
+                    let diff = (0..4).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+                    assert!(diff <= limit, "{kind:?} on {paper}: {a:?} next to {b:?} at {x}");
+                }
+                // Outside nothing changed.
+                assert_eq!(saved.get_pixel(8, 8)[3], 255);
+                assert_eq!(saved.get_pixel(12, 8)[3], paper);
+            }
+        }
+    }
 }

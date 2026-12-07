@@ -229,6 +229,8 @@ enum ADrag {
     Handle {
         index: usize,
         handle: AHandle,
+        /// The shape as it was when the drag began.
+        from: Box<Shape>,
     },
     /// "Insert image from screen": choosing the source area.
     Clone {
@@ -512,7 +514,7 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
     for (index, shot) in shots.iter().enumerate() {
         let mon = shot.monitor.clone();
         let display_id = match_display(&displays, &mon);
-        let bounds = Bounds::new(point(px(mon.logical.x as f32), px(mon.logical.y as f32)), size(px(mon.logical.w as f32), px(mon.logical.h as f32)));
+        let bounds = crate::ui::window::monitor_area(&mon);
         let make = |surface| {
             #[allow(unused_mut)]
             let mut opts = overlay_options_for(surface, bounds, display_id);
@@ -593,16 +595,23 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
 }
 
 pub(crate) fn match_display(displays: &[std::rc::Rc<dyn gpui::PlatformDisplay>], mon: &Monitor) -> Option<gpui::DisplayId> {
-    let want = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, mon.name.as_bytes());
+    // gpui's ids: from the output's name, on Windows the device name's whole 32-character
+    // UTF-16 field.
+    #[cfg(not(windows))]
+    let name = mon.name.as_bytes();
+    #[cfg(windows)]
+    let name: &[u8] = &mon.name.encode_utf16().chain(std::iter::repeat(0)).take(32).flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+    let want = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, name);
     if let Some(d) = displays.iter().find(|d| d.uuid().ok() == Some(want)) {
         return Some(d.id());
     }
     // Fall back to matching the logical origin.
+    let area = crate::ui::window::monitor_area(mon);
     displays
         .iter()
         .find(|d| {
             let b = d.bounds();
-            (f32::from(b.origin.x) - mon.logical.x as f32).abs() < 2.0 && (f32::from(b.origin.y) - mon.logical.y as f32).abs() < 2.0
+            f32::from(b.origin.x - area.origin.x).abs() < 2.0 && f32::from(b.origin.y - area.origin.y).abs() < 2.0
         })
         .map(|d| d.id())
 }

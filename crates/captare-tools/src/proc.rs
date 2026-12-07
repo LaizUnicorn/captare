@@ -238,6 +238,40 @@ pub fn run(
     Ok(Output { status, stdout, stderr })
 }
 
+/// Run `cmd` and wait for it at most `wait`; a program still running then (an editor the
+/// user works in) is left running, and the answer is `None`.
+pub fn run_or_leave(mut cmd: Command, wait: Duration) -> Result<Option<Output>> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let prog = cmd.get_program().to_string_lossy().into_owned();
+    let mut child: Child = cmd.spawn().with_context(|| format!("failed to start {prog}"))?;
+    // These keep reading for as long as the program runs, so it never blocks on a full pipe.
+    let out_h = reader(child.stdout.take().expect("piped stdout"), 1024 * 1024);
+    let err_h = reader(child.stderr.take().expect("piped stderr"), 1024 * 1024);
+    let start = Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if start.elapsed() > wait {
+            log::info!("{prog} is still running after {}s; not waiting for it any longer", wait.as_secs());
+            // Collect its exit status, so it doesn't stay a zombie on Unix.
+            std::thread::spawn(move || child.wait());
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // A program it started may hold the pipes open long after it: don't wait for that.
+    let end = Instant::now() + Duration::from_secs(1);
+    let finish = |h: JoinHandle<Vec<u8>>| {
+        while !h.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if h.is_finished() { h.join().unwrap_or_default() } else { Vec::new() }
+    };
+    let (stdout, stderr) = (finish(out_h), finish(err_h));
+    Ok(Some(Output { status, stdout, stderr }))
+}
+
 /// Environment variables passed to user-configured programs.
 #[cfg(windows)]
 pub const SAFE_ENV: &[&str] = &["SystemRoot", "PATH", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"];

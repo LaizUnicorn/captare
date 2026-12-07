@@ -4,17 +4,22 @@ use super::*;
 
 impl OverlayView {
     pub(super) fn global(&self, p: Point<Pixels>) -> (f32, f32) {
-        let x: f32 = p.x.into();
-        let y: f32 = p.y.into();
-        (x + self.monitor.logical.x as f32, y + self.monitor.logical.y as f32)
+        let k = self.units();
+        (f32::from(p.x) * k + self.monitor.logical.x as f32, f32::from(p.y) * k + self.monitor.logical.y as f32)
+    }
+
+    /// Global units per pixel of this surface.
+    fn units(&self) -> f32 {
+        self.monitor.units_per_window_px() as f32
     }
 
     pub(super) fn local(&self, x: f32, y: f32) -> Point<Pixels> {
-        point(px(x - self.monitor.logical.x as f32), px(y - self.monitor.logical.y as f32))
+        let k = self.units();
+        point(px((x - self.monitor.logical.x as f32) / k), px((y - self.monitor.logical.y as f32) / k))
     }
 
     pub(super) fn local_rect(&self, r: RectF) -> Bounds<Pixels> {
-        Bounds::new(self.local(r.x, r.y), size(px(r.w), px(r.h)))
+        Bounds::from_corners(self.local(r.x, r.y), self.local(r.x + r.w, r.y + r.h))
     }
 
     /// Local screen points of a shape for [`crate::ui::editor::paint_preview`].
@@ -137,6 +142,9 @@ impl Render for OverlayView {
         let hint_here = cursor_monitor.unwrap_or(first_monitor);
         let image = (mode != OverlayMode::Transparent).then(|| s.layers.get(self.index).map(|l| l.composite.clone().unwrap_or_else(|| l.original.clone()))).flatten();
         let mon = self.monitor.clone();
+        // This surface's size, in its own pixels.
+        let view = crate::ui::window::monitor_area(&mon).size;
+        let preview_zoom = 1.0 / self.units();
         let sess = self.session.clone();
 
         // Annotation overlays in local coordinates.
@@ -288,7 +296,7 @@ impl Render for OverlayView {
                                 paint_handles(window, s, accent);
                             }
                             if let Some((shape, pts)) = &preview {
-                                crate::ui::editor::paint_preview(window, shape, pts, 1.0, accent);
+                                crate::ui::editor::paint_preview(window, shape, pts, preview_zoom, accent);
                             }
                             if let Some(r) = clone_rect {
                                 window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5)));
@@ -356,7 +364,7 @@ impl Render for OverlayView {
             {
                 let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0 as i32, cursor.1 as i32, c[0], c[1], c[2]);
                 let mag_size = mag_px as f32 * mag_zoom as f32;
-                let (lx, ly) = mag_origin(cur_local, mag_size, self.monitor.logical);
+                let (lx, ly) = mag_origin(cur_local, mag_size, view);
                 let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
                 root = root
                     .child(div().absolute().left(px(lx)).top(px(ly + if show_mag { mag_size + 6.0 } else { 20.0 })).child(label(text).flex().items_center().gap_1().child(swatch)));
@@ -446,8 +454,8 @@ impl Render for OverlayView {
         }
         if let Some(p) = emoji_at {
             let w = crate::ui::emoji::width() + 16.0;
-            let x = f32::from(p.x).min(self.monitor.logical.w as f32 - w - 8.0).max(8.0);
-            let y = f32::from(p.y).min(self.monitor.logical.h as f32 - 330.0).max(8.0);
+            let x = f32::from(p.x).min(f32::from(view.width) - w - 8.0).max(8.0);
+            let y = f32::from(p.y).min(f32::from(view.height) - 330.0).max(8.0);
             let sess = sess.clone();
             let grid = crate::ui::emoji::picker("ann-emoji", &theme, move |e, _, cx| {
                 sess.update(cx, |s, cx| s.place_emoji(e, cx));

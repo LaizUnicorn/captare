@@ -439,12 +439,40 @@ pub fn import_file(path: &Path) -> Result<PathBuf> {
     import_into(path, &captare_core::paths::custom_uploaders_dir())
 }
 
+/// Import every file that can be: returns how many were, and an error naming the others.
+pub fn import_files(paths: &[PathBuf]) -> (usize, Option<anyhow::Error>) {
+    import_all(paths, &captare_core::paths::custom_uploaders_dir())
+}
+
+fn import_all(paths: &[PathBuf], dir: &Path) -> (usize, Option<anyhow::Error>) {
+    let failed: Vec<String> = paths.iter().filter_map(|p| import_into(p, dir).err().map(|e| format!("{}: {e:#}", p.display()))).collect();
+    (paths.len() - failed.len(), (!failed.is_empty()).then(|| anyhow::anyhow!(failed.join("\n"))))
+}
+
+/// An uploader that is already there is never replaced (it may hold the user's keys and be
+/// a destination in use): a different one of the same name is imported as "Name (2)".
 pub fn import_into(path: &Path, dir: &Path) -> Result<PathBuf> {
-    let u = parse(&read_limited(path)?)?;
+    let mut u = parse(&read_limited(path)?)?;
     captare_core::fsutil::ensure_private_dir(dir)?;
-    let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
-    captare_core::fsutil::atomic_write(&file, export(&u).as_bytes(), 0o600)?;
-    Ok(file)
+    let existing = list_dir(dir);
+    let name = u.name.clone();
+    let mut n = 1;
+    loop {
+        let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
+        let same_name = existing.iter().find(|f| f.uploader.as_ref().is_ok_and(|o| o.name == u.name));
+        if let Some(f) = same_name.filter(|f| f.uploader.as_ref().is_ok_and(|o| export(o) == export(&u))) {
+            return Ok(f.path.clone());
+        }
+        if same_name.is_none() && !file.exists() {
+            captare_core::fsutil::atomic_write(&file, export(&u).as_bytes(), 0o600)?;
+            return Ok(file);
+        }
+        n += 1;
+        if n > 1000 {
+            bail!("too many custom uploaders are named {name:?}");
+        }
+        u.name = format!("{name} ({n})");
+    }
 }
 
 /// The `.sxcu` JSON for `u`, exactly as ShareX would write it (see [`CustomUploader::to_sharex`]).
@@ -727,6 +755,7 @@ impl CustomUploader {
             match syntax::eval(&self.url, &post) {
                 // Responses often end with a newline; a URL never does.
                 Ok(u) => u.trim().to_string(),
+                Err(e) if crate::is_cancelled(&e) => return Err(e),
                 Err(e) => match server_error() {
                     Some(m) => bail!("{}: {m}", self.name),
                     None => bail!("could not parse {} response: {e} (response: {})", self.name, h::snippet(&resp.body)),
@@ -979,6 +1008,44 @@ pub(crate) mod tests {
         assert!(p.file_name().unwrap().to_string_lossy().ends_with(".sxcu"));
         let loaded = load_dir(dir.path());
         assert_eq!(loaded.len(), 1);
+    }
+
+    #[test]
+    fn imports_keep_existing_uploaders() {
+        let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = |name: &str, json: &str| {
+            let p = src.path().join(name);
+            std::fs::write(&p, json).unwrap();
+            p
+        };
+        let mine = file("mine.sxcu", IMGUR_LIKE);
+        let other = file("other.sxcu", &IMGUR_LIKE.replace("api.example.com", "other.example.com"));
+        let bad = file("bad.sxcu", "{");
+        let third = file("third.sxcu", &IMGUR_LIKE.replace("My Host", "Third"));
+        let first = import_into(&mine, dir.path()).unwrap();
+        // The bad file is reported, the others are imported.
+        let (n, e) = import_all(&[bad, other, third], dir.path());
+        assert_eq!(n, 2);
+        assert!(format!("{:#}", e.unwrap()).contains("bad.sxcu"));
+        let all = load_dir(dir.path());
+        let url = |name: &str| all.iter().find(|u| u.name == name).map(|u| u.request_url.clone());
+        assert_eq!(url("My Host").as_deref(), Some("https://api.example.com/upload"), "the one in use is unchanged");
+        assert_eq!(url("My Host (2)").as_deref(), Some("https://other.example.com/upload"));
+        assert!(url("Third").is_some());
+        // The same file again adds nothing.
+        assert_eq!(import_into(&mine, dir.path()).unwrap(), first);
+        assert_eq!(load_dir(dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn cancelled_question_is_not_a_failure() {
+        let u = parse(&IMGUR_LIKE.replace("{filename}", "{inputbox:Title|x}")).unwrap();
+        let env = crate::mock::Env::new();
+        let ask = |_| None;
+        let ctx = UploadContext { interact: Some(&ask), ..env.ctx() };
+        let data = UploadData::Bytes { data: std::sync::Arc::new(vec![1]), name: "a.png".into(), mime: "image/png".into() };
+        let e = crate::upload(&crate::Registry::new(vec![u]), "custom:My Host", &ctx, &data).unwrap_err();
+        assert!(crate::is_cancelled(&e), "{e:#}");
     }
 
     #[test]

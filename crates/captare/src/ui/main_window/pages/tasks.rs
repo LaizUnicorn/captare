@@ -55,7 +55,10 @@ impl MainWindow {
             "outdir",
             output.screenshots_dir.display().to_string(),
             "~/Pictures/Captare",
-            |c, v| c.output.screenshots_dir = captare_core::fsutil::expand_home(&v),
+            |c, v| {
+                // Empty: back to the default folder (never the working directory).
+                c.output.screenshots_dir = if v.trim().is_empty() { captare_core::paths::default_screenshots_dir() } else { captare_core::fsutil::expand_home(v.trim()) }
+            },
             window,
             cx,
         );
@@ -83,7 +86,7 @@ impl MainWindow {
                     .gap_3()
                     .child(
                         card(Some(tr("File Naming")), t)
-                            .child(row(tr("Folder"), None, div().w(px(280.0)).max_w_full().child(dir), t))
+                            .child(row(tr("Folder"), None, div().w(px(440.0)).max_w_full().child(dir), t))
                             .child(row(
                                 tr("Organize Folders"),
                                 Some(tr("Group screenshots into a folder per month, per week inside each month, or per year")),
@@ -104,8 +107,8 @@ impl MainWindow {
                                 ),
                                 t,
                             ))
-                            .child(row(tr("Subfolder"), Some(tr("%y year · %mo month · %wy week · %d day")), div().w(px(280.0)).max_w_full().child(sub), t))
-                            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra random · %t window title · %i counter")), div().w(px(280.0)).max_w_full().child(fname), t))
+                            .child(row(tr("Subfolder"), Some(tr("%y year · %mo month · %wy week · %d day")), div().w(px(440.0)).max_w_full().child(sub), t))
+                            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra random · %t window title · %i counter")), div().w(px(440.0)).max_w_full().child(fname), t))
                             .child(div().w_full().min_w_0().text_xs().text_color(t.text_muted).truncate().child(preview))
                             .child(row(
                                 tr("Format"),

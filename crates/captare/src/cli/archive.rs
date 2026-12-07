@@ -15,12 +15,9 @@ fn save_updated_secrets() {
     if updated.is_empty() {
         return;
     }
-    let mut secrets = Secrets::load();
-    for (k, v) in updated {
-        secrets.set(k, v);
-    }
-    if let Err(e) = secrets.save() {
-        log::error!("saving secrets: {e}");
+    match crate::headless::store_updated_secrets(&updated) {
+        Ok(()) => super::run::tell_running(crate::command::Command::ReloadSecrets),
+        Err(e) => log::error!("{e:#}"),
     }
 }
 
@@ -64,11 +61,13 @@ pub fn run(a: &ArchiveArgs, out: Out) -> anyhow::Result<()> {
             "archives": s.archives,
             "files": s.files,
             "kept": s.kept,
+            "not_deleted": s.not_deleted,
+            "too_large": s.too_large,
             "bytes_before": s.bytes_in,
             "bytes_after": s.bytes_out,
             "errors": s.errors,
         }));
-    } else if s.archives == 0 && s.errors.is_empty() {
+    } else if s.archives == 0 && s.files + s.kept + s.not_deleted + s.too_large == 0 && s.errors.is_empty() {
         out.info("Nothing is old enough to archive");
     } else if s.archives > 0 {
         out.line(format!(
@@ -78,6 +77,15 @@ pub fn run(a: &ArchiveArgs, out: Out) -> anyhow::Result<()> {
             crate::ui::widgets::human_size(s.bytes_in),
             crate::ui::widgets::human_size(s.bytes_out)
         ));
+    } else if s.files > 0 {
+        out.line(format!("Deleted {} files that were archived before", s.files));
+    }
+    if !out.json {
+        for (n, what) in [(s.kept, "changed since they were packed and were kept"), (s.not_deleted, "are archived but couldn't be deleted; the next run tries again"), (s.too_large, "are too large to archive on their destination")] {
+            if n > 0 {
+                out.info(format!("{n} files {what}"));
+            }
+        }
     }
     save_updated_secrets();
     if !s.errors.is_empty() {

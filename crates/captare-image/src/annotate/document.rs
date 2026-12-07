@@ -290,13 +290,13 @@ impl Document {
     }
 
     /// Replace the base image, moving every shape by (`dx`, `dy`) and scaling it by `k`
-    /// first (canvas resize / image resize keep annotations editable). Clears the crop.
-    pub fn rebase(&mut self, base: RgbaImage, k: f32, dx: f32, dy: f32) {
+    /// (across, down) first (canvas resize / image resize keep annotations editable). Clears the crop.
+    pub fn rebase(&mut self, base: RgbaImage, k: (f32, f32), dx: f32, dy: f32) {
         self.shapes = self
             .shapes
             .iter()
             .map(|s| {
-                let mut t = if (k - 1.0).abs() > 1e-6 { s.scaled(k) } else { s.clone() };
+                let mut t = if (k.0 - 1.0).abs() > 1e-6 || (k.1 - 1.0).abs() > 1e-6 { s.scaled_xy(k.0, k.1) } else { s.clone() };
                 t.translate(dx, dy);
                 if let ShapeKind::Clone { source } = &mut t.kind {
                     *source = Rect::new(source.x + dx.round() as i32, source.y + dy.round() as i32, source.w, source.h);

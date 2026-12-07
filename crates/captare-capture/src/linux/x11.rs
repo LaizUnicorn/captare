@@ -66,7 +66,12 @@ impl X11Backend {
         scale_rect(r, 1.0 / self.scale)
     }
 
+    /// The whole screen now: the size in the connection's setup data stays as it was when
+    /// Captare connected, also after a monitor was added.
     fn screen_rect(&self) -> Rect {
+        if let Some(g) = self.conn.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {
+            return Rect::new(0, 0, g.width as i32, g.height as i32);
+        }
         let s = &self.conn.setup().roots[self.screen];
         Rect::new(0, 0, s.width_in_pixels as i32, s.height_in_pixels as i32)
     }

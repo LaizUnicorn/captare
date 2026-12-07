@@ -3,6 +3,7 @@
 //! toolbar adds, removes, edits, duplicates, reorders and resets them.
 
 use crate::ui::main_window::*;
+use crate::ui::motion;
 use gpui::{Div, Rgba, Stateful};
 
 /// The page's own state: the selected row, the row whose task settings are open and the
@@ -146,7 +147,7 @@ enum Status {
 /// portal (Wayland) every registration can show a dialog, so there the page keeps its
 /// Apply button instead.
 fn shortcuts_changed(cx: &mut App) {
-    let _ = AppState::config(cx).save();
+    crate::app::report_save(&AppState::config(cx).save(), cx);
     let portal = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name()) == Some("portal");
     if !portal {
         crate::app::start_hotkeys(cx);
@@ -252,8 +253,9 @@ impl MainWindow {
                 .child(self.hotkey_button(i, shortcut, t, cx))
                 .child(status_icon(i, &status, t));
             list = list.child(row);
-            if editing {
-                list = list.child(self.task_editor(i, w, n, duplicate, problem, kept_note, t, window, cx));
+            let fold = motion::fold(ElementId::Name(format!("hk-fold-{i}").into()), editing, window, cx);
+            if fold.visible() {
+                list = list.child(fold.wrap(4.0, self.task_editor(i, w, n, duplicate, problem, kept_note, t, window, cx)));
             }
         }
         if workflows.is_empty() {
@@ -316,7 +318,7 @@ impl MainWindow {
                         .items_center()
                         .gap_2()
                         .child(button("apply-hk", tr("Apply Shortcuts"), if pending { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| {
-                            let _ = AppState::config(cx).save();
+                            crate::app::report_save(&AppState::config(cx).save(), cx);
                             crate::app::start_hotkeys(cx);
                             crate::pipeline::notify_text(tr("Shortcuts updated"), "", cx);
                             cx.refresh_windows();
@@ -334,7 +336,7 @@ impl MainWindow {
                 )
             })
             // Binding the keys in the desktop's own config is a Linux matter.
-            .when(cfg!(target_os = "linux"), |d| d.child(self.shortcut_helper(t, cx)))
+            .when(cfg!(target_os = "linux"), |d| d.child(self.shortcut_helper(t, window, cx)))
     }
 
     /// Add · Remove · Edit task… · Duplicate · ↑ · ↓ … Reset…
@@ -447,8 +449,9 @@ impl MainWindow {
             .justify_start()
             .gap_2()
             .child(icon(action_icon(&w.action), if open { t.accent_text } else { t.text_muted }, 18.0))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .when(w.name != w.action.label() && !w.name.trim().is_empty(), |b| b.child(div().flex_none().max_w(px(220.0)).truncate().text_xs().text_color(if open { t.accent_text } else { t.text_muted }).child(task)))
+            // The name keeps its room; the task beside it is shortened first.
+            .child(div().flex_1().min_w(px(90.0)).truncate().child(label))
+            .when(w.name != w.action.label() && !w.name.trim().is_empty(), |b| b.child(div().flex_shrink(1.0).min_w_0().max_w(px(220.0)).truncate().text_xs().text_color(if open { t.accent_text } else { t.text_muted }).child(task)))
             .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
             .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
                 mw.hk.selected = Some(i);
@@ -599,6 +602,12 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Stop recording a hotkey without changing it: the page, the window or the focus is
+    /// left.
+    pub(in crate::ui::main_window) fn cancel_recording(&mut self, cx: &mut Context<Self>) {
+        self.finish_recording(None, cx);
+    }
+
     /// Stop recording: `None` cancels, `Some(None)` removes the hotkey, `Some(Some(keys))`
     /// sets it.
     fn finish_recording(&mut self, result: Option<Option<String>>, cx: &mut Context<Self>) {
@@ -630,6 +639,9 @@ impl MainWindow {
             "backspace" | "delete" if plain => self.finish_recording(Some(None), cx),
             // A modifier on its own: wait for the key that goes with it.
             "shift" | "control" | "alt" | "platform" | "cmd" | "super" | "win" | "fn" | "function" | "capslock" => {}
+            // Alone (or with Shift) it would stop typing in every program: wait for Ctrl,
+            // Alt or Win with it.
+            key if types_text(key) && !(m.control || m.alt || m.platform) => {}
             key => {
                 let mut parts: Vec<&str> = Vec::new();
                 for (on, name) in [(m.control, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.platform, "Meta")] {
@@ -703,7 +715,7 @@ impl MainWindow {
     /// `captare …` commands in the desktop's own config, for desktops where Captare
     /// can't register shortcuts (wlroots compositors, niri, COSMIC, keys taken on X11)
     /// or for users who prefer their desktop's settings. Captare never writes them.
-    fn shortcut_helper(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn shortcut_helper(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         use captare_capture::hotkeys::snippets::{self, Target};
         let cfg = AppState::config(cx);
         let desktop = captare_capture::services::current();
@@ -750,7 +762,8 @@ impl MainWindow {
             None => div().text_sm().text_color(t.text_muted).child(tr("Prefer your desktop's own shortcut settings? Captare can show the lines that bind these keys there.")),
         };
         let card = card(Some(tr("Set Up Shortcuts in Your Desktop")), t).child(div().flex().flex_wrap().items_center().gap_3().child(intro.flex_1().min_w(px(200.0))).child(toggle));
-        if !open {
+        let fold = motion::fold("hk-helper-fold", open, window, cx);
+        if !fold.visible() {
             return card;
         }
         let mut chips = div().flex().flex_wrap().gap_1();
@@ -764,18 +777,23 @@ impl MainWindow {
                 })),
             );
         }
-        let (binds, example) = helper_binds(&cfg.workflows, &crate::ui::autostart::command_name());
+        let (binds, example) = helper_binds(&AppState::config(cx).workflows, &crate::ui::autostart::command_name());
         let text = snippets::render(target, &binds);
         let place = match target.file() {
             Some(file) => trf!("Add to {file}", file),
             None => tr("Run in a terminal:").to_string(),
         };
-        card.child(chips)
+        let lines = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(chips)
             .when(detected == Some(target), |d| d.child(div().text_xs().text_color(t.text_muted).child(trf!("Detected: {desktop}", desktop = desktop.name()))))
             .when(example, |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("No enabled workflow has a shortcut yet; this example binds Print to region capture."))))
             .child(div().text_sm().child(place))
             .child(crate::ui::dialogs::code_block("hk-snippet", text, t))
-            .child(div().text_xs().text_color(t.text_muted).child(SharedString::from(target.apply_hint())))
+            .child(div().text_xs().text_color(t.text_muted).child(SharedString::from(target.apply_hint())));
+        card.child(fold.wrap(4.0, lines))
     }
 
     /// "Custom task settings" for one workflow: off uses the global After Capture /
@@ -784,7 +802,7 @@ impl MainWindow {
     fn workflow_overrides(&mut self, i: usize, n: usize, w: &Workflow, global: &captare_core::TaskSettings, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let custom = w.task.is_some();
         let seed = global.clone();
-        let mut d = div().flex().flex_col().gap_2().pt_2().child(
+        let d = div().flex().flex_col().gap_2().pt_2().child(
             div()
                 .flex()
                 .items_center()
@@ -802,7 +820,12 @@ impl MainWindow {
                     t,
                 )),
         );
-        let Some(task) = w.task.as_ref() else { return d };
+        let fold = motion::fold(ElementId::Name(format!("wf-custom-fold-{i}").into()), custom, window, cx);
+        if !fold.visible() {
+            return d;
+        }
+        // While it folds away after being turned off, it shows the global settings.
+        let task = w.task.as_ref().unwrap_or(global);
         let chip = |id: String, label: &'static str, on: bool, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
             button(ElementId::Name(id.into()), label, if on { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(move |_, _, cx| {
                 AppState::update_config(cx, |c| {
@@ -844,7 +867,10 @@ impl MainWindow {
         }
         let cursor = task.show_cursor;
         delays = delays.child(chip(format!("wf-{i}-cursor"), tr("Show Cursor"), cursor, Box::new(|ts| ts.show_cursor = !ts.show_cursor)));
-        d = d
+        let own = div()
+            .flex()
+            .flex_col()
+            .gap_2()
             .child(div().text_xs().text_color(t.text_muted).child(tr("After capture")))
             .child(ac)
             .child(div().text_xs().text_color(t.text_muted).child(tr("After upload")))
@@ -852,7 +878,7 @@ impl MainWindow {
             .child(div().text_xs().text_color(t.text_muted).child(tr("Capture")))
             .child(delays);
         let task = task.clone();
-        d.child(self.workflow_more(i, n, &task, t, window, cx))
+        d.child(fold.wrap(8.0, own.child(self.workflow_more(i, n, &task, t, window, cx))))
     }
 
     /// The rest of a workflow's own settings: destinations, file names, folder, effects,
@@ -1249,8 +1275,19 @@ fn unique_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> 
     (2..).map(|k| format!("{base} {k}")).find(|c| !taken.clone().any(|n| n == c)).unwrap_or_else(|| base.to_string())
 }
 
+/// Whether a key is needed for typing: letters, digits, signs, Space, Enter and Tab.
+fn types_text(key: &str) -> bool {
+    key.chars().count() == 1 || matches!(key, "space" | "enter" | "tab")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_needed_for_typing_are_no_hotkeys_alone() {
+        assert!(["a", "7", ",", "ç", "space", "enter", "tab"].into_iter().all(super::types_text));
+        assert!(!["f1", "f12", "insert", "home", "pause", "printscreen"].into_iter().any(super::types_text));
+    }
+
     use super::{helper_binds, shortcut_problem, unique_name};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};

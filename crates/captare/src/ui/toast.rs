@@ -57,14 +57,34 @@ pub fn fullscreen_in_front() -> bool {
 
 /// The pop-ups on screen, newest last, to stack new ones beside them.
 #[derive(Default)]
-struct Open(Vec<(WindowHandle<Toast>, ToastPlacement, f32)>);
+struct Open(Vec<(WindowHandle<Toast>, ToastPlacement, Slot)>);
 impl Global for Open {}
+
+/// Where a pop-up sits in its column: the distance from the corner, and its height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Slot {
+    from: f32,
+    height: f32,
+}
+
+/// The place nearest the corner where `height` fits between the pop-ups already there.
+fn free_place(mut taken: Vec<Slot>, height: f32) -> f32 {
+    taken.sort_by(|a, b| a.from.total_cmp(&b.from));
+    let mut at = 0.0f32;
+    for s in taken {
+        if at + height + GAP <= s.from {
+            break;
+        }
+        at = at.max(s.from + s.height + GAP);
+    }
+    at
+}
 
 const MARGIN: f32 = 12.0;
 const GAP: f32 = 8.0;
 const PAD: f32 = 12.0;
 const TITLE_H: f32 = 20.0;
-const BODY_H: f32 = 34.0;
+const LINE_H: f32 = 17.0;
 const BUTTONS_H: f32 = 30.0;
 
 pub fn show(spec: Spec, cx: &mut App) {
@@ -76,17 +96,18 @@ pub fn show(spec: Spec, cx: &mut App) {
         let h = inner * ih as f32 / iw.max(1) as f32;
         h.clamp(48.0, w * 0.6)
     });
+    let lines = body_lines(&spec.body, inner, spec.error);
     let h = PAD
         + TITLE_H
-        + if spec.body.is_empty() { 0.0 } else { 4.0 + BODY_H }
+        + if spec.body.is_empty() { 0.0 } else { 4.0 + lines as f32 * LINE_H }
         + image_h.map(|h| h + 8.0).unwrap_or(0.0)
         + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
-    let area = screen_area(s.screen, cx);
+    let (area, display_id) = screen_area(s.screen, cx);
     // Below (or above) the pop-ups still open in this corner.
     let mut open = std::mem::take(&mut cx.default_global::<Open>().0);
     open.retain(|(h, _, _)| h.update(cx, |_, _, _| ()).is_ok());
-    let offset: f32 = open.iter().filter(|(_, p, _)| *p == s.placement).map(|(_, _, h)| h + GAP).sum();
+    let offset = free_place(open.iter().filter(|(_, p, _)| *p == s.placement).map(|(_, _, s)| *s).collect(), h);
     cx.default_global::<Open>().0 = open;
     let (ax, ay) = (f32::from(area.origin.x), f32::from(area.origin.y));
     let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
@@ -98,7 +119,7 @@ pub fn show(spec: Spec, cx: &mut App) {
     let top = matches!(s.placement, ToastPlacement::TopLeft | ToastPlacement::TopCenter | ToastPlacement::TopRight);
     let y = if top { ay + MARGIN + offset } else { ay + ah - h - MARGIN - offset };
     // A full column starts again at the corner rather than leaving the screen.
-    let y = if y < ay || y + h > ay + ah { if top { ay + MARGIN } else { ay + ah - h - MARGIN } } else { y };
+    let (y, offset) = if y < ay || y + h > ay + ah { (if top { ay + MARGIN } else { ay + ah - h - MARGIN }, 0.0) } else { (y, offset) };
 
     #[allow(unused_mut)]
     let mut kind = WindowKind::PopUp;
@@ -125,7 +146,7 @@ pub fn show(spec: Spec, cx: &mut App) {
         is_resizable: false,
         is_minimizable: false,
         app_id: Some(format!("{}.Notification", captare_core::APP_ID)),
-        display_id: None,
+        display_id,
         window_decorations: Some(gpui::WindowDecorations::Client),
         #[cfg(windows)]
         windows_window_background: gpui::WindowsWindowBackground::Transparent,
@@ -137,42 +158,49 @@ pub fn show(spec: Spec, cx: &mut App) {
     let placement = s.placement;
     match cx.open_window(opts, move |window, cx| {
         let handle = window.window_handle();
-        cx.new(|cx| Toast::new(spec, image_h, &s, handle, cx))
+        cx.new(|cx| Toast::new(spec, image_h, lines, &s, handle, cx))
     }) {
         Ok(handle) => {
             #[cfg(windows)]
             if let Some(hwnd) = handle.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                 captare_capture::toast_window(hwnd);
             }
-            cx.default_global::<Open>().0.push((handle, placement, h));
+            cx.default_global::<Open>().0.push((handle, placement, Slot { from: offset, height: h }));
         }
         Err(e) => log::warn!("notification pop-up unavailable{}: {e:#}", if error { " (error)" } else { "" }),
     }
 }
 
-/// The work area (without the taskbar) of the chosen screen, logical.
-fn screen_area(screen: ToastScreen, cx: &App) -> Bounds<Pixels> {
-    let b = |r: captare_core::Rect| Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32)));
+/// Lines given to the text: two, or as many as an error needs (up to eight), since there
+/// is nowhere else to read the rest of it.
+fn body_lines(body: &str, width: f32, error: bool) -> usize {
+    if !error {
+        return 2;
+    }
+    // About 5.5 px a character at this size; wrapping at words wastes some of each line.
+    let per_line = (width / 6.2).max(10.0);
+    let lines: usize = body.lines().map(|l| (l.chars().count() as f32 / per_line).ceil().max(1.0) as usize).sum();
+    lines.clamp(2, 8)
+}
+
+/// The work area (without the taskbar) of the chosen screen, logical, and its display.
+fn screen_area(screen: ToastScreen, cx: &App) -> (Bounds<Pixels>, Option<gpui::DisplayId>) {
     #[cfg(windows)]
     {
         let areas = captare_capture::work_areas();
-        let at_pointer = || {
-            let (x, y) = captare_capture::cursor_logical()?;
-            areas.iter().find(|(r, _)| r.contains(x, y)).map(|(r, _)| *r)
-        };
         let chosen = match screen {
-            ToastScreen::Pointer => at_pointer(),
+            ToastScreen::Pointer => areas.iter().find(|a| a.pointer),
             ToastScreen::Primary => None,
         };
-        if let Some(r) = chosen.or_else(|| areas.iter().find(|(_, p)| *p).map(|(r, _)| *r)).or_else(|| areas.first().map(|(r, _)| *r)) {
-            return b(r);
+        if let Some(a) = chosen.or_else(|| areas.iter().find(|a| a.monitor.primary)).or(areas.first()) {
+            let r = a.area;
+            let area = Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32)));
+            return (area, crate::ui::overlay::match_display(&cx.displays(), &a.monitor));
         }
     }
     #[cfg(not(windows))]
-    {
-        let _ = (screen, &b);
-    }
-    crate::ui::window::primary_area(cx).unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0))))
+    let _ = screen;
+    (crate::ui::window::primary_area(cx).unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)))), None)
 }
 
 pub struct Toast {
@@ -180,6 +208,8 @@ pub struct Toast {
     handle: gpui::AnyWindowHandle,
     spec: Spec,
     image_h: Option<f32>,
+    /// Lines of text shown.
+    lines: usize,
     /// Time left before it starts fading (and then fades).
     left: Duration,
     fade: Duration,
@@ -192,7 +222,7 @@ pub struct Toast {
 }
 
 impl Toast {
-    fn new(spec: Spec, image_h: Option<f32>, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
+    fn new(spec: Spec, image_h: Option<f32>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
         let fade = Duration::from_secs_f32(s.fade.clamp(0.0, 10.0));
         // Errors stay longer: they have more to read.
         let stay = s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 };
@@ -215,6 +245,7 @@ impl Toast {
             handle,
             spec,
             image_h,
+            lines,
             left: Duration::from_secs_f32(stay) + fade,
             fade,
             auto_hide: s.auto_hide,
@@ -367,7 +398,7 @@ impl Render for Toast {
                 ),
         );
         if !self.spec.body.is_empty() {
-            root = root.child(div().flex_none().mt(px(4.0)).h(px(BODY_H)).overflow_hidden().text_xs().text_color(t.text_muted).child(crate::ui::widgets::soft_wrap(&self.spec.body)));
+            root = root.child(div().flex_none().mt(px(4.0)).h(px(self.lines as f32 * LINE_H)).overflow_hidden().line_height(px(LINE_H)).line_clamp(self.lines).text_ellipsis().text_xs().text_color(t.text_muted).child(crate::ui::widgets::soft_wrap(&self.spec.body)));
         }
         if let (Some(p), Some(h)) = (self.spec.image.clone(), self.image_h) {
             root = root.child(
@@ -375,11 +406,12 @@ impl Render for Toast {
             );
         }
         if !self.spec.buttons.is_empty() {
-            let mut row = div().flex().flex_none().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
+            let mut row = div().flex().flex_none().w_full().min_w_0().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
             for (i, (cmd, label)) in self.spec.buttons.iter().enumerate() {
                 let cmd = cmd.clone();
                 row = row.child(
-                    button(("toast-btn", i), label.clone(), if i == 0 { ButtonKind::Primary } else { ButtonKind::Normal }, &t).h(px(BUTTONS_H)).on_mouse_down(
+                    // Too little room for all of them: the labels are shortened.
+                    button(("toast-btn", i), "", if i == 0 { ButtonKind::Primary } else { ButtonKind::Normal }, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(label.clone())).h(px(BUTTONS_H)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -409,5 +441,30 @@ pub fn placement_label(p: ToastPlacement) -> &'static str {
         ToastPlacement::BottomLeft => tr("Bottom Left"),
         ToastPlacement::BottomCenter => tr("Bottom Center"),
         ToastPlacement::BottomRight => tr("Bottom Right"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_notification_never_covers_another() {
+        let s = |from, height| Slot { from, height };
+        assert_eq!(free_place(vec![], 100.0), 0.0);
+        assert_eq!(free_place(vec![s(0.0, 100.0)], 80.0), 100.0 + GAP);
+        // The one at the corner closed: its place is free again if the new one fits.
+        assert_eq!(free_place(vec![s(108.0, 100.0)], 100.0), 0.0);
+        assert_eq!(free_place(vec![s(108.0, 100.0)], 120.0), 208.0 + GAP);
+        // Between two, in any order.
+        assert_eq!(free_place(vec![s(300.0, 50.0), s(0.0, 100.0)], 100.0), 108.0);
+    }
+
+    #[test]
+    fn errors_get_the_lines_they_need() {
+        assert_eq!(body_lines(&"x".repeat(900), 300.0, false), 2);
+        assert_eq!(body_lines("short", 300.0, true), 2);
+        assert!((4..=8).contains(&body_lines(&"word ".repeat(40), 300.0, true)));
+        assert_eq!(body_lines(&"x".repeat(9000), 300.0, true), 8);
     }
 }

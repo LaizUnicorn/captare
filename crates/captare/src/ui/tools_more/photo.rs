@@ -169,6 +169,11 @@ pub(super) struct PhotoEditor {
     source: Option<Arc<RgbaImage>>,
     base: Option<Arc<RgbaImage>>,
     edits: Edits,
+    /// The edits last saved or copied (none for a new image): others are lost on closing.
+    kept: Edits,
+    /// The edits the output being written is made with.
+    writing: Edits,
+    asking: Rc<Cell<bool>>,
     undo: Vec<Edits>,
     last_change: Option<(&'static str, Instant)>,
     preview: Option<Arc<RenderImage>>,
@@ -201,6 +206,7 @@ pub(super) fn open(cx: &mut App) {
         });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
+        ask_on_close(&view, window, cx);
         view
     });
     if let Err(e) = res {
@@ -219,16 +225,7 @@ pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver
         });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        // Closing the window without "Done" cancels the capture.
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |e, _| {
-                if let Some(tx) = e.done.take() {
-                    let _ = tx.send(None);
-                }
-            });
-            true
-        });
+        ask_on_close(&view, window, cx);
         view
     });
     if let Err(e) = res {
@@ -237,13 +234,51 @@ pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver
     rx
 }
 
+/// Closing asks first when there are unsaved edits. Closing without "Done" cancels the
+/// capture the window belongs to, if any.
+fn ask_on_close(view: &gpui::Entity<PhotoEditor>, window: &mut Window, cx: &mut App) {
+    let view = view.clone();
+    crate::ui::csd::on_close(window, cx, move |window, cx| {
+        if view.read(cx).unsaved() {
+            let (v2, asking) = (view.clone(), view.read(cx).asking.clone());
+            ask_discard(&asking, window, cx, move |window, cx| {
+                v2.update(cx, |v, _| v.kept = v.edits.clone());
+                crate::ui::csd::request_close(window, cx);
+            });
+            return false;
+        }
+        view.update(cx, |v, _| {
+            if let Some(tx) = v.done.take() {
+                let _ = tx.send(None);
+            }
+        });
+        true
+    });
+}
+
 impl PhotoEditor {
+    fn unsaved(&self) -> bool {
+        self.source.is_some() && self.edits != self.kept
+    }
+
+    /// Open another image, asking first when that would lose edits.
+    fn pick_other(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.unsaved() {
+            return self.pick(cx);
+        }
+        let this = cx.entity();
+        ask_discard(&self.asking.clone(), window, cx, move |_, cx| this.update(cx, |v, cx| v.pick(cx)));
+    }
+
     fn new(done: Option<oneshot::Sender<Option<RgbaImage>>>, cx: &mut Context<Self>) -> Self {
         PhotoEditor {
             path: None,
             source: None,
             base: None,
             edits: Edits::default(),
+            kept: Edits::default(),
+            writing: Edits::default(),
+            asking: Rc::default(),
             undo: Vec::new(),
             last_change: None,
             preview: None,
@@ -268,12 +303,13 @@ impl PhotoEditor {
 
     fn load_path(&mut self, p: PathBuf, cx: &mut Context<Self>) {
         self.status = tr("Loading…").into();
-        self.path = Some(p.clone());
         cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+            let p2 = p.clone();
+            let r = cx.background_spawn(async move { captare_image::encode::open(&p2) }).await;
             let _ = this.update(cx, |v, cx| {
                 match r {
                     Ok(img) => {
+                        v.path = Some(p);
                         v.status.clear();
                         v.set_source(img, cx);
                         // Debug builds only: show some edits for visual checks.
@@ -306,6 +342,7 @@ impl PhotoEditor {
         self.source = Some(Arc::new(img));
         self.base = Some(Arc::new(base));
         self.edits = Edits::default();
+        self.kept = Edits::default();
         self.undo.clear();
         self.crop_mode = false;
         self.crop_drag = None;
@@ -407,6 +444,7 @@ impl PhotoEditor {
         self.busy = true;
         self.status = label.to_string();
         let edits = self.edits.clone();
+        self.writing = edits.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let img = cx.background_spawn(async move { render_edits(&src, &edits) }).await;
@@ -422,15 +460,24 @@ impl PhotoEditor {
         .detach();
     }
 
-    /// Run IO for a finished image on the background executor and report in the status line.
-    fn io(&mut self, img: RgbaImage, cx: &mut Context<Self>, work: impl FnOnce(RgbaImage) -> anyhow::Result<String> + Send + 'static) {
+    /// Run IO for a finished image on the background executor and report in the status line
+    /// (`None`: cancelled, nothing was written).
+    fn io(&mut self, img: RgbaImage, cx: &mut Context<Self>, work: impl FnOnce(RgbaImage) -> anyhow::Result<Option<String>> + Send + 'static) {
         self.busy = true;
+        let (edits, source) = (self.writing.clone(), self.source.clone());
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { work(img) }).await;
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
                 v.status = match r {
-                    Ok(s) => s,
+                    Ok(Some(s)) => {
+                        // Unless another image was opened meanwhile.
+                        if v.source.as_ref().map(Arc::as_ptr) == source.as_ref().map(Arc::as_ptr) {
+                            v.kept = edits;
+                        }
+                        s
+                    }
+                    Ok(None) => String::new(),
                     Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
                 };
                 cx.notify();
@@ -449,7 +496,7 @@ impl PhotoEditor {
                 let stem = orig.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 let target = orig.with_file_name(captare_core::fsutil::sanitize_file_name(&format!("{stem}_edited.png")));
                 let out = captare_core::fsutil::write_unique(&target, &png)?;
-                Ok(trf!("Saved {path}", path = out.display()))
+                Ok(Some(trf!("Saved {path}", path = out.display())))
             });
             Ok(())
         });
@@ -459,10 +506,7 @@ impl PhotoEditor {
         let name = format!("{}_edited.png", stem_of(self.path.as_ref(), "photo"));
         self.full_res(cx, tr("Rendering…"), move |v, img, cx| {
             v.io(img, cx, move |img| {
-                Ok(match save_png_dialog(&img, &name)? {
-                    Some(p) => trf!("Saved {path}", path = p.display()),
-                    None => String::new(),
-                })
+                Ok(save_png_dialog(&img, &name)?.map(|p| trf!("Saved {path}", path = p.display())))
             });
             Ok(())
         });
@@ -470,7 +514,7 @@ impl PhotoEditor {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         self.full_res(cx, tr("Rendering…"), |v, img, cx| {
-            v.io(img, cx, |img| copy_png(&img).map(|_| tr("Copied to clipboard").to_string()));
+            v.io(img, cx, |img| copy_png(&img).map(|_| Some(tr("Copied to clipboard").to_string())));
             Ok(())
         });
     }
@@ -486,11 +530,9 @@ impl PhotoEditor {
         });
     }
 
-    fn cancel(&mut self, window: &mut Window) {
-        if let Some(tx) = self.done.take() {
-            let _ = tx.send(None);
-        }
-        window.remove_window();
+    /// The same way as the close button.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.defer(cx, crate::ui::csd::request_close);
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -504,7 +546,7 @@ impl PhotoEditor {
                 self.crop_drag = None;
                 cx.notify();
             }
-            "escape" if self.pipeline => self.cancel(window),
+            "escape" if self.pipeline => self.cancel(window, cx),
             _ => {}
         }
     }
@@ -526,7 +568,7 @@ impl PhotoEditor {
             .border_b_1()
             .border_color(t.border)
             .when(!self.pipeline, |d| {
-                d.child(icon_text_button("open", "folder", tr("Open…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(cx)))).child(div().w(px(8.0)))
+                d.child(icon_text_button("open", "folder", tr("Open…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, cx| v.pick_other(w, cx)))).child(div().w(px(8.0)))
             })
             .when(has, |d| {
                 d.child(icon_button("undo", tr("Undo (Ctrl+Z)"), t).on_click(cx.listener(|v, _, _, cx| v.do_undo(cx))))
@@ -712,7 +754,7 @@ impl PhotoEditor {
                 )
             })
             .when(self.pipeline, |d| {
-                d.child(button("cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, _| v.cancel(w))))
+                d.child(button("cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, cx| v.cancel(w, cx))))
                     .child(icon_text_button("done", "check", tr("Done"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.finish(cx))))
             })
     }
@@ -737,7 +779,7 @@ impl PhotoEditor {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| v.on_key(ev, w, cx)))
             .child(self.toolbar(&t, cx))
-            .child(div().flex_1().min_h_0().flex().child(self.preview_area(&t, cx)).when(has, |d| d.child(self.adjustments(&t, cx))))
+            .child(div().flex_1().min_h_0().flex().child(self.preview_area(&t, cx)).when(has, |d| d.child(crate::ui::scroll::scrolls("side-bar", self.adjustments(&t, cx)))))
             .child(self.actions(&t, cx))
             .children(status_bar(&self.status, self.busy, &t))
     }

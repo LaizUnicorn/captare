@@ -41,6 +41,8 @@ pub struct MainWindow {
     history_search: String,
     /// The first load hasn't finished yet (no empty-state message until it has).
     history_loading: bool,
+    /// Counts loads, so that a slow one can't replace a later one's results.
+    history_load: u64,
     /// The last history query failed.
     history_error: Option<String>,
     /// Scroll state of the virtualized card grid.
@@ -56,7 +58,6 @@ pub struct MainWindow {
     configuring: Option<String>,
     /// Hotkey Settings: selected row, open task editor, hotkey being recorded.
     hk: pages::workflows::HotkeyUi,
-    save_pending: bool,
     /// The open sidebar flyout or history context menu.
     menu: MenuState<MenuKey>,
     /// Scroll state (and child bounds) of the sidebar list; flyouts align with its rows.
@@ -148,6 +149,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         let ok = h
             .update(cx, |mw, window, cx| {
                 if let Some(p) = page {
+                    mw.cancel_recording(cx);
                     mw.page = p;
                     mw.configuring = None;
                     mw.custom.invalidate();
@@ -188,12 +190,12 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 history_dirty: true,
                 history_search: String::new(),
                 history_loading: true,
+                history_load: 0,
                 history_error: None,
                 history_scroll: gpui::UniformListScrollHandle::new(),
                 dest_kind: DataKind::Image,
                 configuring: None,
                 hk: Default::default(),
-                save_pending: false,
                 menu: MenuState::new(),
                 nav_scroll: ScrollHandle::new(),
                 delete_confirm: false,
@@ -214,8 +216,18 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 focus: cx.focus_handle(),
             };
             mw.focus.focus(window, cx);
+            // Keys pressed in another program are not meant for a hotkey being recorded.
+            cx.observe_window_activation(window, |mw: &mut MainWindow, window, cx| {
+                if !window.is_window_active() {
+                    mw.cancel_recording(cx);
+                }
+            })
+            .detach();
             // "Close to Tray" off: closing the main window quits Captare.
-            crate::ui::csd::on_close(window, cx, |_, cx| {
+            let this = cx.weak_entity();
+            crate::ui::csd::on_close(window, cx, move |_, cx| {
+                let _ = this.update(cx, |mw, cx| mw.cancel_recording(cx));
+                flush_edits(cx);
                 if !AppState::config(cx).general.close_to_tray {
                     cx.defer(crate::app::quit_app);
                 }
@@ -249,6 +261,27 @@ pub fn show(page: Option<Page>, cx: &mut App) {
 pub fn refresh_history(cx: &mut App) {
     refresh_home(cx);
     crate::ui::history_window::refresh(cx);
+}
+
+/// Text typed into a settings field is not saved yet.
+static SAVE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Save what was typed into settings fields, if anything waits to be saved.
+pub fn flush_edits(cx: &mut App) {
+    if !SAVE_PENDING.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    crate::app::report_save(&AppState::config(cx).save(), cx);
+    let saved = AppState::get(cx).secrets.save();
+    crate::app::report_save(&saved, cx);
+    crate::app::sync_tray_workflows(cx);
+}
+
+/// Draw the main window again, if it is open.
+pub fn redraw(cx: &mut App) {
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let _ = h.update(cx, |_, _, cx| cx.notify());
+    }
 }
 
 /// Show a result or error at the top of `page` in the main window (and as a
@@ -293,6 +326,10 @@ pub fn refresh_home(cx: &mut App) {
 }
 
 const SIDEBAR_W: f32 = 232.0;
+
+/// Space between the title bar's row and the first line of every page, when Captare draws
+/// the title bar itself (its empty row is already a gap).
+const PAGE_TOP: f32 = 4.0;
 
 /// Most entries the Home page loads (the grid is virtualized, so this only bounds the
 /// query; the history itself is capped by its "max entries" setting).
@@ -450,6 +487,7 @@ fn delete_entry(id: i64, file: Option<PathBuf>, cx: &mut App) {
 
 impl MainWindow {
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.cancel_recording(cx);
         self.page = page;
         self.configuring = None;
         self.menu.close();
@@ -542,6 +580,8 @@ impl MainWindow {
 impl MainWindow {
     fn load_history(&mut self, cx: &mut Context<Self>, search: String) {
         self.history_dirty = false;
+        self.history_load += 1;
+        let load = self.history_load;
         let hist = AppState::get(cx).history.clone();
         let kind = self.history_kind;
         let q = HistoryQuery { search: Some(search.clone()), kind, limit: HOME_LIMIT, ..Default::default() };
@@ -564,6 +604,10 @@ impl MainWindow {
                 })
                 .await;
             let _ = this.update(cx, |mw, cx| {
+                // A later search (or reload) already asked again: its answer counts.
+                if mw.history_load != load {
+                    return;
+                }
                 mw.history_loading = false;
                 mw.history_search = search;
                 let (entries, thumbs) = match res {
@@ -613,22 +657,13 @@ impl MainWindow {
 
     /// Persist config changes made from text fields at most every 600 ms.
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if self.save_pending {
+        if SAVE_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        self.save_pending = true;
-        cx.spawn(async move |this, cx| {
+        // Not tied to the window: it may be closed before the time is up.
+        cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(600)).await;
-            let _ = this.update(cx, |mw, cx| {
-                mw.save_pending = false;
-                if let Err(e) = AppState::config(cx).save() {
-                    log::error!("saving config: {e}");
-                }
-                if let Err(e) = AppState::get(cx).secrets.save() {
-                    log::error!("saving secrets: {e}");
-                }
-                crate::app::sync_tray_workflows(cx);
-            });
+            cx.update(flush_edits);
         })
         .detach();
     }
@@ -649,6 +684,10 @@ impl MainWindow {
             set(&mut AppState::get_mut(cx).config, now);
             self.schedule_save(cx);
         }
+        // Folders and templates can be longer than the field: all of it on hover.
+        if current.chars().count() > 24 {
+            return div().id(ElementId::Name(format!("{key}-full").into())).w_full().min_w_0().tooltip(text_tooltip(current)).child(el).into_any_element();
+        }
         el.into_any_element()
     }
 
@@ -662,7 +701,7 @@ impl MainWindow {
         el.into_any_element()
     }
 
-    fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> impl IntoElement {
+    fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> gpui::Stateful<gpui::Div> {
         switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| {
             AppState::update_config(cx, |c| f(c));
             cx.refresh_windows();
@@ -685,7 +724,7 @@ impl MainWindow {
                 .border_1()
                 .border_color(with_alpha(if error { t.danger } else { t.success }, 0.5))
                 .bg(with_alpha(if error { t.danger } else { t.success }, 0.1))
-                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(div().flex_1().min_w_0().text_sm().child(soft_wrap(&text)))
                 .child(icon_button("close", tr("Dismiss"), t).size(px(22.0)).on_click(cx.listener(|mw, _, _, cx| {
                     mw.notice = None;
                     cx.notify();
@@ -725,21 +764,9 @@ impl Render for MainWindow {
         // The history grid uses the whole width; settings pages stay at a readable width.
         let full_width = self.page == Page::History;
         let notice = self.notice_el(&t, cx);
-        let page =
-            if self.page == Page::History {
-                page
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div().flex().pb_3().ml(px(-10.0)).child(
-                            icon_text_button("back-history", "chevron-left", tr("Home"), ButtonKind::Ghost, &t).on_click(cx.listener(|mw, _, _, cx| mw.go(Page::History, cx))),
-                        ),
-                    )
-                    .children(notice)
-                    .child(page)
-            };
+        let own_bar = crate::ui::csd::client(window).is_some();
+        let back = (!full_width).then(|| icon_text_button("back-history", "chevron-left", tr("Home"), ButtonKind::Ghost, &t).on_click(cx.listener(|mw, _, _, cx| mw.go(Page::History, cx))));
+        let page = if full_width { page } else { div().flex().flex_col().children(back.map(|b| div().flex().pb_3().ml(px(-10.0)).child(b))).children(notice).child(page) };
         let shown = if self.page == Page::History { self.preview.and_then(|i| self.history.get(i).cloned().map(|e| (i, e))) } else { None };
         let sf = window.scale_factor();
         let lightbox = shown.filter(|_| !self.preview_is_fullscreen()).map(|(i, e)| self.lightbox(i, e, sf, &t, cx));
@@ -765,7 +792,7 @@ impl Render for MainWindow {
         let menus = menu_items.map(|(items, left)| menu::render(&items, &self.menu, left, window, &ent, menu_state, &t)).unwrap_or_default();
         // Client-side decorations: a bar over the page holds the window buttons (the
         // sidebar's logo row is the rest of the title bar).
-        let csd_bar = crate::ui::csd::client(window).map(|_| {
+        let csd_bar = own_bar.then(|| {
             let controls = crate::ui::csd::controls(crate::ui::csd::Side::Right, window, cx);
             div().flex().flex_none().h(px(crate::ui::csd::BAR_H)).child(crate::ui::csd::drag_area("main-drag", window).flex_1().h_full()).children(controls)
         });
@@ -773,7 +800,10 @@ impl Render for MainWindow {
         let page = if full_width {
             div().id("page").flex_1().min_w_0().child(page)
         } else {
-            div().id("page").flex_1().min_w_0().overflow_y_scroll().child(div().w_full().p_6().max_w(px(1100.0)).child(page))
+            // An id per page: each one opens at its top, not where the last was scrolled to.
+            let id = ("page", self.page as usize);
+            let content = div().w_full().p_6().when(own_bar, |d| d.pt(px(PAGE_TOP))).max_w(px(1100.0)).child(page);
+            div().id("page").flex_1().min_w_0().child(crate::ui::scroll::scrolls(id, div().id(id).size_full().child(content)))
         };
         let page = match csd_bar {
             Some(bar) => div().flex_1().min_w_0().h_full().flex().flex_col().child(bar).child(page.min_h_0()).into_any_element(),

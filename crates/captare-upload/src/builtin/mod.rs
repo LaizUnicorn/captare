@@ -121,6 +121,22 @@ pub(crate) fn json_str<'a>(v: &'a serde_json::Value, path: &[&str]) -> Option<&'
     cur.as_str()
 }
 
+fn short_hash(parts: &[&str]) -> String {
+    crate::sigv4::sha256_hex(parts.join("\0").as_bytes())[..16].to_string()
+}
+
+/// Remembers which login (server, username, password) a token was obtained with; kept as
+/// the secret `<id>.login` next to the token.
+pub(crate) fn login_mark(token: &str, login: &[&str]) -> String {
+    format!("{}.{}", short_hash(&[token]), short_hash(login))
+}
+
+/// Whether `token` came from another login than `login`: the username or password was
+/// changed since. A token the user typed in has no mark, or the mark of another token.
+pub(crate) fn from_other_login(mark: Option<&str>, token: &str, login: &[&str]) -> bool {
+    mark.and_then(|m| m.split_once('.')).is_some_and(|(t, l)| t == short_hash(&[token]) && l != short_hash(login))
+}
+
 pub(crate) fn need<'a>(v: Option<&'a str>, what: &str) -> Result<&'a str> {
     v.filter(|s| !s.trim().is_empty()).ok_or_else(|| anyhow!("{what} is not set"))
 }

@@ -352,7 +352,7 @@ pub fn render<V: 'static, K: PartialEq + 'static>(
         for (i, it) in level_items.iter().enumerate() {
             panel = panel.child(render_item(it, level, i, &prefix, open_idx == Some(i), entity, get, t));
         }
-        out.push(panel.into_any_element());
+        out.push(panel.child(crate::ui::scroll::bar(("menu-bar", level), &scroll)).into_any_element());
 
         // Descend into the open submenu, if any.
         let Some(idx) = open_idx else { break };

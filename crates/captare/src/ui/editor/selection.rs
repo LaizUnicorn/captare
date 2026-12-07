@@ -94,6 +94,7 @@ impl Editor {
     }
 
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         if self.sel.is_empty() {
             return;
         }
@@ -112,6 +113,7 @@ impl Editor {
 
     /// Delete the topmost shape under `p` (ShareX: right-click).
     pub(super) fn delete_at(&mut self, p: IPoint, cx: &mut Context<Self>) -> bool {
+        self.finish_text(cx);
         let Some(i) = self.doc.shape_at(p) else {
             return false;
         };
@@ -124,6 +126,7 @@ impl Editor {
     }
 
     pub(super) fn clear_all(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         if !self.doc.shapes.is_empty() {
             self.push_undo();
             self.doc.shapes.clear();
@@ -133,6 +136,7 @@ impl Editor {
     }
 
     pub(super) fn reorder(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         let n = self.doc.shapes.len();
         if self.sel.is_empty() || n < 2 {
             return;
@@ -181,6 +185,7 @@ impl Editor {
     }
 
     pub(super) fn duplicate(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         let shapes = self.selected_shapes();
         self.insert_copies(shapes, 12.0, 12.0, cx);
     }

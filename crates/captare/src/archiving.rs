@@ -1,7 +1,8 @@
 //! Archiving old captures: the daily run, "Archive Now", and what the viewer needs.
 //! The work itself is in [`captare_tools::archive`].
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use anyhow::{bail, Result};
 use captare_core::config::{ArchiveEncryption, Config, Secrets};
 use captare_core::history::{ArchivedFile, EntryKind, History};
-use captare_tools::archive::{self, KeyKind, Lock, Options, SecretString};
+use captare_tools::archive::{self, Group, KeyKind, Lock, Options, SecretString};
 use gpui::{App, AppContext as _};
 
 use crate::i18n::tr;
@@ -45,6 +46,10 @@ pub struct Summary {
     pub files: usize,
     /// Files changed after they were packed (left in place).
     pub kept: usize,
+    /// Files that are in an archive but couldn't be deleted (tried again on the next run).
+    pub not_deleted: usize,
+    /// Files on destinations too large to be archived there.
+    pub too_large: usize,
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub errors: Vec<String>,
@@ -100,6 +105,11 @@ pub fn kind_of(name: &str) -> EntryKind {
 /// skips them). Blocking; `history` gets a record of every packed file.
 pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: Option<&crate::archiving_remote::Env>, progress: &dyn Fn(&str)) -> Summary {
     let mut s = Summary::default();
+    // Where files went must outlive this run, or nothing would find them again.
+    if history.lock().map_or(true, |h| h.is_temporary()) {
+        s.errors.push(tr("Nothing was archived: the history database can't be opened, so there would be no record of where the files went").to_string());
+        return s;
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         s.errors.push(tr("Archiving is already running").to_string());
         return s;
@@ -116,64 +126,24 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
         s.errors.push(tr("Archiving is running in another Captare").to_string());
         return s;
     };
-    let groups = archive::plan(&roots(cfg), cfg.archive.older_than_days);
+    let roots = roots(cfg);
+    archive::remove_leftovers(&roots);
+    let groups = archive::plan(&roots, cfg.archive.older_than_days);
     let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
-    for g in &groups {
+    let known = match archived_before(history, None) {
+        Ok(k) => k,
+        Err(e) => {
+            s.errors.push(format!("{e:#}"));
+            return s;
+        }
+    };
+    for g in groups {
         if CANCEL.load(Ordering::Relaxed) {
             s.errors.push(tr("Cancelled").to_string());
             break;
         }
         progress(&g.stem);
-        let made = match archive::make(g, &opts, &CANCEL) {
-            Ok(a) => a,
-            Err(e) => {
-                log::error!("archiving {}: {e:#}", g.dir.join(&g.stem).display());
-                s.errors.push(format!("{}: {e:#}", g.stem));
-                continue;
-            }
-        };
-        if cfg.archive.encryption == ArchiveEncryption::PostQuantum && made.key_kind == Some(KeyKind::Classic) {
-            s.classic_fallback = true;
-        }
-        // Record where every file went before the originals go.
-        let recorded = (|| -> anyhow::Result<()> {
-            let h = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
-            let mut rows = Vec::with_capacity(g.members.len());
-            for m in &g.members {
-                let ids = h.ids_for_file(&m.path)?;
-                let base = ArchivedFile {
-                    id: 0,
-                    archive: made.path.clone(),
-                    member: m.name.clone(),
-                    kind: kind_of(&m.name),
-                    size: m.size,
-                    modified: m.modified.into(),
-                    history_id: None,
-                    remote: None,
-                };
-                if ids.is_empty() {
-                    rows.push(base);
-                } else {
-                    rows.extend(ids.into_iter().map(|id| ArchivedFile { history_id: Some(id), ..base.clone() }));
-                }
-            }
-            h.add_archived(&rows)?;
-            Ok(())
-        })();
-        if let Err(e) = recorded {
-            // The archive is fine, but nothing would find the files in it: keep the originals.
-            log::error!("recording {}: {e:#}", made.path.display());
-            s.errors.push(format!("{}: {e:#}", g.stem));
-            continue;
-        }
-        HAS_ARCHIVES.store(true, Ordering::Relaxed);
-        let removed = archive::remove_originals(g);
-        s.archives += 1;
-        s.files += removed.files;
-        s.kept += removed.kept;
-        s.bytes_in += g.bytes();
-        s.bytes_out += made.size;
-        log::info!("archived {} files into {}", g.members.len(), made.path.display());
+        archive_group(g, &opts, &known, cfg.archive.encryption == ArchiveEncryption::PostQuantum, history, &mut s);
     }
     if let Some(env) = remote {
         for id in &cfg.archive.destinations {
@@ -184,6 +154,99 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
         }
     }
     s
+}
+
+/// Files already in archives by name, size and date (ms), with their archives.
+pub type ArchivedBefore = HashMap<(String, u64, i64), Vec<ArchivedFile>>;
+
+/// What earlier runs archived on this computer, or on the destination `dest`.
+pub fn archived_before(history: &Mutex<History>, dest: Option<&str>) -> Result<ArchivedBefore> {
+    let files = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.archived_files(None)?;
+    let mut out = ArchivedBefore::new();
+    for f in files.into_iter().filter(|f| f.remote.as_ref().map(|r| r.dest.as_str()) == dest) {
+        out.entry((f.member.clone(), f.size, f.modified.timestamp_millis())).or_default().push(f);
+    }
+    Ok(out)
+}
+
+/// The archive is there and looks like one.
+fn opens(archive: &Path) -> bool {
+    std::fs::metadata(archive).is_ok_and(|m| m.is_file() && m.len() > 0) && archive::locked(archive).is_ok()
+}
+
+/// Archive one group on this computer. Files an earlier run archived but couldn't delete
+/// are only deleted, not packed again.
+fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, want_pq: bool, history: &Mutex<History>, s: &mut Summary) {
+    let mut checked: HashMap<PathBuf, bool> = HashMap::new();
+    let (again, new): (Vec<_>, Vec<_>) = std::mem::take(&mut g.members).into_iter().partition(|m| {
+        let date = chrono::DateTime::<chrono::Local>::from(m.modified).timestamp_millis();
+        known.get(&(m.name.clone(), m.size, date)).into_iter().flatten().any(|f| {
+            let name = f.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            f.archive.parent() == Some(g.dir.as_path()) && archive::is_named_for(&name, &g.stem) && *checked.entry(f.archive.clone()).or_insert_with(|| opens(&f.archive))
+        })
+    });
+    let count = |s: &mut Summary, r: archive::Removed| {
+        s.files += r.files;
+        s.kept += r.kept;
+        s.not_deleted += r.failed;
+    };
+    if !again.is_empty() {
+        count(s, archive::remove_originals(&Group { members: again, ..g.clone() }));
+    }
+    if new.is_empty() {
+        return;
+    }
+    g.members = new;
+    let made = match archive::make(&g, opts, &CANCEL) {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!("archiving {}: {e:#}", g.dir.join(&g.stem).display());
+            s.errors.push(format!("{}: {e:#}", g.stem));
+            return;
+        }
+    };
+    if want_pq && made.key_kind == Some(KeyKind::Classic) {
+        s.classic_fallback = true;
+    }
+    // Record where every file went before the originals go.
+    let recorded = (|| -> anyhow::Result<()> {
+        let h = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+        let mut rows = Vec::with_capacity(g.members.len());
+        for m in &g.members {
+            let ids = h.ids_for_file(&m.path)?;
+            let base = ArchivedFile {
+                id: 0,
+                archive: made.path.clone(),
+                member: m.name.clone(),
+                kind: kind_of(&m.name),
+                size: m.size,
+                modified: m.modified.into(),
+                history_id: None,
+                remote: None,
+            };
+            if ids.is_empty() {
+                rows.push(base);
+            } else {
+                rows.extend(ids.into_iter().map(|id| ArchivedFile { history_id: Some(id), ..base.clone() }));
+            }
+        }
+        h.add_archived(&rows)?;
+        Ok(())
+    })();
+    if let Err(e) = recorded {
+        // Nothing would find the files in it: keep the originals, and not the archive
+        // (the next run makes it again).
+        log::error!("recording {}: {e:#}", made.path.display());
+        s.errors.push(format!("{}: {e:#}", g.stem));
+        let _ = std::fs::remove_file(&made.path);
+        return;
+    }
+    HAS_ARCHIVES.store(true, Ordering::Relaxed);
+    count(s, archive::remove_originals(&g));
+    s.archives += 1;
+    s.bytes_in += g.bytes();
+    s.bytes_out += made.size;
+    log::info!("archived {} files into {}", g.members.len(), made.path.display());
 }
 
 /// An exclusive lock shared by the app and `captare archive`, held while it lives.
@@ -228,41 +291,52 @@ pub fn run(manual: bool, cx: &mut App) {
 
 fn report(s: &Summary, manual: bool, cx: &App) {
     use crate::ui::widgets::human_size;
+    let mut notes = Vec::new();
+    if s.kept > 0 {
+        notes.push(trf!("{count} files changed since they were packed and were kept", count = s.kept));
+    }
+    if s.not_deleted > 0 {
+        notes.push(trf!("{count} archived files couldn't be deleted; Captare tries again on the next run", count = s.not_deleted));
+    }
+    if s.too_large > 0 {
+        notes.push(trf!("{count} files are too large to archive on their destination", count = s.too_large));
+    }
+    if s.classic_fallback {
+        notes.push(tr("Locked with classic keys: no post-quantum key is set").to_string());
+    }
+    notes.extend(s.errors.iter().cloned());
     if s.archives > 0 {
-        let mut body = trf!(
+        let body = trf!(
             "{files} files into {archives} archives: {before} → {after}",
             files = s.files,
             archives = s.archives,
             before = human_size(s.bytes_in),
             after = human_size(s.bytes_out)
         );
-        if s.kept > 0 {
-            body.push('\n');
-            body.push_str(&trf!("{count} files changed since they were packed and were kept", count = s.kept));
-        }
-        if s.classic_fallback {
-            body.push('\n');
-            body.push_str(tr("Locked with classic keys: no post-quantum key is set"));
-        }
-        if !s.errors.is_empty() {
-            body.push('\n');
-            body.push_str(&s.errors.join("\n"));
-        }
-        crate::pipeline::notify_text(tr("Old captures archived"), body, cx);
+        notes.insert(0, body);
+        crate::pipeline::notify_text(tr("Old captures archived"), notes.join("\n"), cx);
     } else if !s.errors.is_empty() {
-        crate::pipeline::error(tr("Archive"), &anyhow::anyhow!("{}", s.errors.join("\n")), cx);
+        crate::pipeline::error(tr("Archive"), &anyhow::anyhow!("{}", notes.join("\n")), cx);
     } else if manual {
-        crate::pipeline::notify_text(tr("Archive"), tr("Nothing is old enough to archive"), cx);
+        if notes.is_empty() {
+            notes.push(tr("Nothing is old enough to archive").to_string());
+        }
+        crate::pipeline::notify_text(tr("Archive"), notes.join("\n"), cx);
     }
 }
 
 /// The daily run: once a day while archiving is on, a few minutes after start.
 pub fn start(cx: &mut App) {
     let history = AppState::get(cx).history.clone();
+    let roots = roots(AppState::config(cx));
     cx.spawn(async move |cx| {
         let any = cx
             .background_spawn(async move {
                 clean_scratch();
+                // Plain archives left when Captare was closed while locking one.
+                if let Some(_lock) = lock_file() {
+                    archive::remove_leftovers(&roots);
+                }
                 history.lock().ok().and_then(|h| h.archived_files(None).ok()).is_some_and(|f| !f.is_empty())
             })
             .await;
@@ -297,4 +371,98 @@ pub fn scratch_dir() -> PathBuf {
 /// Remove what the viewer took out in an earlier session.
 pub fn clean_scratch() {
     let _ = std::fs::remove_dir_all(scratch_dir());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use captare_core::config::{ArchiveFormat, ArchiveLevel};
+    use std::time::SystemTime;
+
+    fn old_file(path: &Path, data: &[u8], modified: SystemTime) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(modified).unwrap();
+    }
+
+    fn opts() -> Options {
+        Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: Lock::None }
+    }
+
+    /// Archive everything old under `root`, as a run does.
+    fn run_in(root: &Path, history: &Mutex<History>) -> Summary {
+        let mut s = Summary::default();
+        let known = archived_before(history, None).unwrap();
+        for g in archive::plan(&[root.to_path_buf()], 90) {
+            archive_group(g, &opts(), &known, false, history, &mut s);
+        }
+        s
+    }
+
+    fn archives(root: &Path) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".zip")).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_temporary_history_keeps_the_originals() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("2020-01/a.png");
+        old_file(&shot, b"a", SystemTime::now() - Duration::from_secs(400 * 86_400));
+        let mut cfg = Config::default();
+        cfg.output.screenshots_dir = dir.path().to_path_buf();
+        cfg.archive.include_recordings = false;
+        let s = run_blocking(&cfg, Lock::None, &Mutex::new(History::open_in_memory().unwrap()), None, &|_| {});
+        assert_eq!((s.archives, s.errors.len()), (0, 1));
+        assert!(shot.exists());
+    }
+
+    #[test]
+    fn files_that_could_not_be_deleted_are_not_packed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = Mutex::new(History::open_in_memory().unwrap());
+        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        let (a, b) = (dir.path().join("2020-01/a.png"), dir.path().join("2020-01/b.png"));
+        old_file(&a, b"first", old);
+        old_file(&b, b"second", old);
+        let s = run_in(dir.path(), &history);
+        assert_eq!((s.archives, s.files), (1, 2));
+        // As if a.png had stayed: only the delete is done again.
+        old_file(&a, b"first", old);
+        let s = run_in(dir.path(), &history);
+        assert_eq!((s.archives, s.files), (0, 1));
+        assert!(!a.exists() && !a.parent().unwrap().exists());
+        assert_eq!(archives(dir.path()), ["2020-01.zip"]);
+        // Another file of that name is packed.
+        old_file(&a, b"other", old - Duration::from_secs(60));
+        let s = run_in(dir.path(), &history);
+        assert_eq!((s.archives, s.files), (1, 1));
+        assert_eq!(archives(dir.path()), ["2020-01 (2).zip", "2020-01.zip"]);
+        // The archive is gone or damaged: packed again rather than deleted.
+        old_file(&b, b"second", old);
+        std::fs::write(dir.path().join("2020-01.zip"), b"damaged").unwrap();
+        let s = run_in(dir.path(), &history);
+        assert_eq!((s.archives, s.files), (1, 1));
+        assert_eq!(archives(dir.path()).len(), 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_counted_as_not_deleted() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let history = Mutex::new(History::open_in_memory().unwrap());
+        let a = dir.path().join("2020-01/a.png");
+        old_file(&a, b"first", SystemTime::now() - Duration::from_secs(400 * 86_400));
+        // Others may read it, not delete it.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&a).unwrap();
+        for archives in [1, 0, 0] {
+            let s = run_in(dir.path(), &history);
+            assert_eq!((s.archives, s.not_deleted, s.kept), (archives, 1, 0));
+        }
+        drop(held);
+        assert_eq!(run_in(dir.path(), &history).files, 1);
+        assert!(!a.exists());
+    }
 }

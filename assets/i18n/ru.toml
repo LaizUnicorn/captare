@@ -17,10 +17,25 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "Не удаётся открыть историю ({error}). Новые записи хранятся только до закрытия Captare, архивация не выполняется."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare не удалось прочитать свои файлы"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare обновлён до версии {version}"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Его окно открыто позади других окон."
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "Не удаётся прочитать {file}, поэтому Captare запущен без него: {reason}\nФайл остаётся как есть, изменения не сохраняются. Исправьте его либо переименуйте или удалите, чтобы начать заново, затем снова запустите Captare."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "Копия находится в {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "Настройки не сохранены"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "Не удаётся открыть изображение"
@@ -68,6 +83,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "Для шифрования архивов нужен открытый ключ; добавьте или создайте его в Настройки → Архив"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "Ничего не архивировано: не удаётся открыть базу данных истории, поэтому не осталось бы записи о том, куда делись файлы"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "Архивация уже выполняется"
 
 # crates/captare/src/archiving.rs
@@ -84,6 +102,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "Файлы, изменённые после упаковки, сохранены: {count}"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "Не удалось удалить архивированные файлы ({count}); Captare повторит попытку при следующем запуске архивации"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "Файлов, слишком больших для архивации в месте назначения: {count}"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Заблокировано классическими ключами: постквантовый ключ не задан"
@@ -249,6 +273,9 @@
 "Cannot open the file manager" = "Не удаётся открыть файловый менеджер"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "Загружено, но возникла проблема"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "неудачных попыток: {n}"
 
 # crates/captare/src/pipeline.rs
@@ -262,6 +289,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "Не удаётся открыть ссылку"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "Не удаётся открыть файл или папку"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "Не удаётся скопировать в буфер обмена"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "Не удаётся прочитать файл настроек; продолжают действовать текущие настройки"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "Не удаётся прочитать сохранённые пароли и ключи; продолжают использоваться текущие"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Не удалось поделиться ссылкой"
@@ -871,6 +910,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Открыть изображение"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "Не удалось скопировать"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "Рамка"
@@ -2412,6 +2454,9 @@
 "Settings" = "Настройки"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "Нет настроек, соответствующих запросу."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "Общие"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2448,7 +2493,7 @@
 "Start Minimized to Tray" = "Запускать свёрнутым в трей"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "Не открывать окно при запуске, если показан значок в трее"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "При открытии Captare показывается только значок в трее. При запуске после входа в систему так всегда."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "Запускать вместе с рабочим столом"
@@ -2634,7 +2679,7 @@
 "Upload Timeout" = "Тайм-аут загрузки"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "Прерывать загрузку, которая длится дольше"
+"Give up on an upload that makes no progress for this long" = "Прекращать загрузку, которая не продвигается в течение этого времени"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 с"
@@ -2751,6 +2796,9 @@
 "Reload Config" = "Перезагрузить конфигурацию"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "Поиск по настройкам"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Системная ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2829,6 +2877,9 @@
 "Watch Folder" = "Наблюдаемая папка"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "Не удаётся открыть окно выбора папки"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Резервная копия"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2836,6 +2887,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "Экспорт настроек"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "Настройки экспортированы"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "Не удаётся экспортировать настройки"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "Импорт настроек…"
@@ -3046,6 +3103,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "Ваши форматы копирования"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "На других страницах"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Дополнительные варианты «Копировать» в истории и в окне «После загрузки», с теми же переменными."
@@ -3293,6 +3353,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Исходный размер (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "Запись не завершена"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "Её файлы сохранены в папке записей и в {dir}"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "Закрыть (Esc)"
 
@@ -3300,10 +3366,28 @@
 "Cannot start recording" = "Не удаётся начать запись"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "Системный звук не записывается: ни одно устройство вывода не работает."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "Микрофон не записывается: он не найден или его нельзя использовать."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "Звук не записывается"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Запись отменена"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "Завершение записи…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "Не удалось добавить звук к видео"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "Он сохранён отдельно: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "Записанное сохранено: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Ошибка записи"
@@ -3415,6 +3499,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Это окно не прокручивается само. Прокручивайте его медленно; захват завершится, когда оно перестанет двигаться."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "Захват с прокруткой завершился раньше времени"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Завершение…"
@@ -3615,6 +3702,9 @@
 "Key File" = "Файл ключа"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "Сохраните ключ вне папок, которые архивируются"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Закрытый ключ сохранён в {path}. Храните копию в надёжном месте"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3670,6 +3760,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "Просмотр буфера обмена"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { one = "Ошибка с {n} файлом ({error})", few = "Ошибка с {n} файлами (первый: {error})", many = "Ошибка с {n} файлами (первый: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { one = "Текст · {n} символ", few = "Текст · {n} символа", many = "Текст · {n} символов" }
@@ -6257,7 +6350,7 @@
 "OpenSSH private key file; used instead of the password." = "Файл закрытого ключа OpenSSH; используется вместо пароля."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "Удалённая папка; работают токены имени вроде %y, %mo, %d и %host."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Папка на сервере; работают коды имён, такие как %y, %mo, %d и %host. Начинается в папке входа, а с начальным / — в корне сервера."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = домашний путь HTTP + подпапка + имя файла. Пусто = <protocol>://host/sub-folder/file. %host = хост."
@@ -6357,6 +6450,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "Нет системного лотка"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "Наблюдаемые папки не работают"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "Наблюдаемая папка не найдена"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "Наблюдение за {path} начнётся, как только папка появится."
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME показывает значки в лотке только с расширением AppIndicator: установите gnome-shell-extension-appindicator, включите «AppIndicator and KStatusNotifierItem Support» в Расширениях, затем выйдите из сеанса и войдите снова."
@@ -6758,4 +6860,7 @@
 "Skip this version" = "Пропустить эту версию"
 "Downloading Captare {version}…" = "Загрузка Captare {version}…"
 "Update failed" = "Не удалось обновить"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "Обновление будет установлено после завершения записи."
 "Update installed" = "Обновление установлено"

@@ -180,7 +180,7 @@ fn jpeg_orientation(b: &[u8]) -> Option<u16> {
 }
 
 /// A minimal APP1 EXIF segment containing only the orientation tag.
-fn orientation_segment(o: u16) -> Vec<u8> {
+pub(crate) fn orientation_segment(o: u16) -> Vec<u8> {
     let mut tiff = Vec::with_capacity(26);
     tiff.extend_from_slice(b"MM\0\x2a\0\0\0\x08"); // big endian, IFD0 at offset 8
     tiff.extend_from_slice(&1u16.to_be_bytes()); // one entry

@@ -4,7 +4,7 @@
 //! `secrets.toml` (mode 0600), see [`Secrets`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,95 @@ pub struct Config {
     pub notifications: NotificationSettings,
     /// Archiving of old captures (off by default).
     pub archive: ArchiveSettings,
+    /// Set when the settings file couldn't be read and these are the defaults: saving
+    /// them never replaces that file.
+    #[serde(skip)]
+    pub load_error: Option<Unreadable>,
+}
+
+/// A settings or secrets file that is there but couldn't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub file: PathBuf,
+    /// The copy kept beside it (`config.toml.unreadable`), when it could be made.
+    pub copy: Option<PathBuf>,
+    pub reason: String,
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} can't be read: {}", self.file.display(), self.reason)
+    }
+}
+
+/// Files that were gone when settings marked [`Unreadable`] were saved: from then on the
+/// file is ours and can be saved again.
+static STARTED_OVER: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The file's bytes, `None` when there is no file. Another program (a backup, a virus
+/// scanner) may hold it for a moment, so a failed read is tried again.
+fn read_existing(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries >= 5 => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// Describe a file that can't be used, keeping a copy beside it under a clear name (one
+/// copy per content, however often it is tried).
+fn keep_unreadable(path: &Path, reason: String) -> Unreadable {
+    let copy = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()).then(|| read_existing(path).ok().flatten()).flatten().and_then(|bytes| {
+        (1..100).find_map(|n| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(if n == 1 { ".unreadable".to_string() } else { format!(".unreadable-{n}") });
+            let to = PathBuf::from(name);
+            match std::fs::read(&to) {
+                Ok(old) => (old == bytes).then_some(to),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fsutil::atomic_write(&to, &bytes, 0o600).is_ok().then_some(to),
+                Err(_) => None,
+            }
+        })
+    });
+    let u = Unreadable { file: path.to_path_buf(), copy, reason };
+    log::error!("{u}");
+    u
+}
+
+/// Write `data` to `path` unless that would replace a file that can't be read: one that
+/// failed to load into the values being saved (`load_error`), or is broken now (`broken`).
+fn save_readable(path: &Path, data: &[u8], load_error: Option<&Unreadable>, broken: impl Fn(&[u8]) -> Option<String>) -> Result<()> {
+    let refuse = |reason: &str| {
+        Err(Error::Config(format!("{} can't be read and was not replaced ({reason}). Repair, rename or delete it, then start Captare again", path.display())))
+    };
+    let there = std::fs::symlink_metadata(path).is_ok();
+    if let Some(u) = load_error {
+        let mut over = STARTED_OVER.lock().unwrap_or_else(|e| e.into_inner());
+        if !there && !over.iter().any(|p| p == path) {
+            over.push(path.to_path_buf());
+        } else if there && !over.iter().any(|p| p == path) {
+            return refuse(&u.reason);
+        }
+    }
+    if there {
+        match read_existing(path) {
+            Ok(Some(bytes)) => {
+                if let Some(reason) = broken(&bytes) {
+                    return refuse(&reason);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => return refuse(&e.to_string()),
+        }
+    }
+    fsutil::atomic_write(path, data, 0o600)
 }
 
 /// Who draws the notifications.
@@ -231,7 +320,10 @@ pub struct General {
     /// default). Named `sidebar_logo` so the `show_sidebar_logo = true` that builds
     /// with the logo on by default wrote is ignored.
     pub sidebar_logo: bool,
-    pub start_minimized: bool,
+    /// Opening Captare shows only the tray icon (off by default; starting at login never
+    /// opens the window). Named `start_in_tray` so the `start_minimized = true` that builds
+    /// with it on by default wrote is ignored.
+    pub start_in_tray: bool,
     /// Closing the main window keeps Captare running in the tray; off, it quits.
     pub close_to_tray: bool,
     /// Look for a new release once a day (the app offers to install it).
@@ -310,7 +402,7 @@ impl Default for General {
             accent: Rgba([0x3d, 0xae, 0xe9, 255]),
             show_tray_icon: true,
             sidebar_logo: false,
-            start_minimized: true,
+            start_in_tray: false,
             close_to_tray: true,
             check_updates: true,
             update_check_time: "00:00".into(),
@@ -905,6 +997,7 @@ impl Default for Config {
             ai: AiSettings::default(),
             notifications: NotificationSettings::default(),
             archive: ArchiveSettings::default(),
+            load_error: None,
         }
     }
 }
@@ -1079,40 +1172,35 @@ impl Config {
         }
     }
 
-    /// Load the config, falling back to defaults when it does not exist. A config that
-    /// fails to parse is preserved as `config.toml.bad` and defaults are used.
+    /// Load the config, falling back to defaults when it does not exist. One that can't
+    /// be read is copied aside (`config.toml.unreadable`) and left alone: the defaults
+    /// returned then say so in `load_error` and are never saved over it.
     pub fn load() -> Config {
-        let path = paths::config_file();
-        match std::fs::read_to_string(&path) {
-            Ok(s) => match toml::from_str::<Config>(&s) {
-                Ok(mut c) => {
-                    c.migrate();
-                    c
-                }
-                Err(e) => {
-                    log::error!("config parse error, using defaults: {e}");
-                    let _ = std::fs::copy(&path, path.with_extension("toml.bad"));
-                    Config::default()
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
-            Err(e) => {
-                log::error!("cannot read config {}: {e}", path.display());
-                Config::default()
-            }
+        Self::load_from(&paths::config_file())
+    }
+
+    fn load_from(path: &Path) -> Config {
+        Self::read(path).unwrap_or_else(|reason| Config { load_error: Some(keep_unreadable(path, reason)), ..Config::default() })
+    }
+
+    fn read(path: &Path) -> std::result::Result<Config, String> {
+        match read_existing(path).map_err(|e| e.to_string())? {
+            Some(bytes) => Self::from_bytes(&bytes),
+            None => Ok(Config::default()),
         }
     }
 
-    /// Load the config for the command line: like [`Config::load`] but a file that
-    /// cannot be read or parsed is an error (never silently replaced by defaults, which
-    /// would save into the default folders), and nothing is copied aside.
+    fn from_bytes(bytes: &[u8]) -> std::result::Result<Config, String> {
+        let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+        Self::parse(text).map_err(|e| e.to_string().trim_end().to_string())
+    }
+
+    /// Load the config for the command line and for reloading: like [`Config::load`] but
+    /// a file that cannot be read or parsed is an error (never silently replaced by
+    /// defaults, which would save into the default folders), and nothing is copied aside.
     pub fn load_strict() -> Result<Config> {
         let path = paths::config_file();
-        match std::fs::read_to_string(&path) {
-            Ok(s) => Self::parse(&s).map_err(|e| Error::Config(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(Error::io(&path, e)),
-        }
+        Self::read(&path).map_err(|e| Error::Config(format!("{}: {e}", path.display())))
     }
 
     /// Parse a config file's text (with migrations applied).
@@ -1126,7 +1214,11 @@ impl Config {
         let dir = paths::config_dir();
         fsutil::ensure_private_dir(&dir)?;
         let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
-        fsutil::atomic_write(&paths::config_file(), s.as_bytes(), 0o600)
+        self.save_to(&paths::config_file(), s.as_bytes())
+    }
+
+    fn save_to(&self, path: &Path, data: &[u8]) -> Result<()> {
+        save_readable(path, data, self.load_error.as_ref(), |b| Self::from_bytes(b).err())
     }
 
     /// This configuration with a task's own settings in place of the global ones (a
@@ -1263,6 +1355,9 @@ impl Config {
 pub struct Secrets {
     #[serde(flatten)]
     pub values: BTreeMap<String, String>,
+    /// Set when the secrets file couldn't be read: saving never replaces that file.
+    #[serde(skip)]
+    pub load_error: Option<Unreadable>,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -1281,52 +1376,64 @@ impl Drop for Secrets {
 }
 
 impl Secrets {
+    /// Load the secrets. A file that can't be read is copied aside
+    /// (`secrets.toml.unreadable`, still encrypted) and left alone: the empty secrets
+    /// returned then say so in `load_error` and are never saved over it.
     pub fn load() -> Secrets {
-        use zeroize::Zeroize;
+        Self::load_from(&paths::secrets_file())
+    }
+
+    fn load_from(path: &Path) -> Secrets {
+        Self::read(path).unwrap_or_else(|reason| Secrets { values: BTreeMap::new(), load_error: Some(keep_unreadable(path, reason)) })
+    }
+
+    /// Load the secrets, with an error when the file is there but can't be read.
+    pub fn load_strict() -> Result<Secrets> {
         let path = paths::secrets_file();
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-            log::warn!("{} is a symlink; refusing to read secrets from it", path.display());
-            return Secrets::default();
+        Self::read(&path).map_err(|e| Error::Config(format!("{}: {e}", path.display())))
+    }
+
+    fn read(path: &Path) -> std::result::Result<Secrets, String> {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("it is a symlink; secrets are only read from a real file".into());
         }
         // Refuse to read secrets readable by others; fix the mode instead.
         #[cfg(unix)]
-        if let Ok(meta) = std::fs::metadata(&path) {
+        if let Ok(meta) = std::fs::metadata(path) {
             use std::os::unix::fs::PermissionsExt;
             if meta.permissions().mode() & 0o077 != 0 {
                 log::warn!("{} had loose permissions; fixing to 0600", path.display());
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             }
         }
-        let Ok(mut bytes) = std::fs::read(&path) else { return Secrets::default() };
-        #[cfg(windows)]
-        let (mut bytes, legacy) = match bytes.strip_prefix(dpapi::MAGIC) {
-            Some(blob) => match dpapi::unprotect(blob) {
-                Ok(plain) => {
-                    bytes.zeroize();
-                    (plain, false)
-                }
-                Err(e) => {
-                    log::warn!("{} can't be decrypted ({e}); it belongs to another Windows account or PC", path.display());
-                    bytes.zeroize();
-                    return Secrets::default();
-                }
-            },
-            None => {
-                let legacy = !bytes.is_empty();
-                (bytes, legacy)
-            }
-        };
-        let parsed: Secrets = std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok()).unwrap_or_default();
-        bytes.zeroize();
+        let Some(mut bytes) = read_existing(path).map_err(|e| e.to_string())? else { return Ok(Secrets::default()) };
+        let parsed = Self::from_bytes(&bytes);
         // Written in plain text by an earlier version: encrypt it now.
         #[cfg(windows)]
-        if legacy && !parsed.values.is_empty() {
-            match parsed.save() {
+        if let Ok(s) = &parsed
+            && !bytes.starts_with(dpapi::MAGIC)
+            && !s.values.is_empty()
+        {
+            match s.save_to(path) {
                 Ok(()) => log::info!("{} is now encrypted for this Windows account", path.display()),
                 Err(e) => log::warn!("couldn't encrypt {}: {e}", path.display()),
             }
         }
+        zeroize::Zeroize::zeroize(&mut bytes);
         parsed
+    }
+
+    /// Decrypt (Windows) and parse a secrets file. The reasons never quote its text.
+    fn from_bytes(bytes: &[u8]) -> std::result::Result<Secrets, String> {
+        let parse = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|t| toml::from_str(t).ok()).ok_or_else(|| "it is damaged".to_string());
+        #[cfg(windows)]
+        if let Some(blob) = bytes.strip_prefix(dpapi::MAGIC) {
+            let mut plain = dpapi::unprotect(blob).map_err(|e| format!("it can't be decrypted ({e}); it may belong to another Windows account or PC"))?;
+            let parsed = parse(&plain);
+            zeroize::Zeroize::zeroize(&mut plain);
+            return parsed;
+        }
+        parse(bytes)
     }
 
     /// Write the secrets: mode 0600 on Unix; on Windows encrypted for the signed-in
@@ -1334,6 +1441,10 @@ impl Secrets {
     /// is useless elsewhere.
     pub fn save(&self) -> Result<()> {
         fsutil::ensure_private_dir(&paths::config_dir())?;
+        self.save_to(&paths::secrets_file())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
         let mut s = toml::to_string(self).map_err(|e| Error::Config(e.to_string()))?;
         #[cfg(windows)]
         let data = {
@@ -1342,7 +1453,7 @@ impl Secrets {
         };
         #[cfg(not(windows))]
         let data = s.as_bytes().to_vec();
-        let r = fsutil::atomic_write(&paths::secrets_file(), &data, 0o600);
+        let r = save_readable(path, &data, self.load_error.as_ref(), |b| Self::from_bytes(b).err());
         zeroize::Zeroize::zeroize(&mut s);
         let mut data = data;
         zeroize::Zeroize::zeroize(&mut data);
@@ -1464,6 +1575,62 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_config_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let save = |c: &Config| c.save_to(&path, toml::to_string_pretty(c).unwrap().as_bytes());
+        // No file: defaults, saved as usual.
+        let good = Config::load_from(&path);
+        assert_eq!(good.load_error, None);
+        save(&good).unwrap();
+        save(&good).unwrap();
+        for broken in [&b"[general\nnot toml"[..], b"\xff\xfe\x00"] {
+            std::fs::write(&path, broken).unwrap();
+            let c = Config::load_from(&path);
+            let u = c.load_error.clone().unwrap();
+            assert_eq!(std::fs::read(u.copy.as_ref().unwrap()).unwrap(), broken);
+            // Loading it again doesn't pile up copies.
+            assert_eq!(Config::load_from(&path).load_error.unwrap().copy, u.copy);
+            assert!(save(&c).is_err());
+            // Nor do settings loaded before it broke.
+            assert!(save(&good).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), broken);
+        }
+        assert!(dir.path().join("config.toml.unreadable-2").exists());
+        // Readable again (it was only locked or is repaired): the defaults still stay out.
+        let c = Config::load_from(&path);
+        std::fs::write(&path, "share_service = \"mine\"").unwrap();
+        assert!(save(&c).is_err());
+        assert_eq!(Config::load_from(&path).share_service, "mine");
+        // Deleted by the user: start over, and keep saving.
+        std::fs::remove_file(&path).unwrap();
+        save(&c).unwrap();
+        save(&c).unwrap();
+    }
+
+    #[test]
+    fn unreadable_secrets_are_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.toml");
+        let mut s = Secrets::load_from(&path);
+        s.set("archive.password", "pw");
+        s.save_to(&path).unwrap();
+        assert_eq!(Secrets::load_from(&path).get("archive.password"), Some("pw"));
+        // Damaged: encrypted data cut short on Windows, broken text elsewhere.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.truncate(bytes.len() - 3);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut broken = Secrets::load_from(&path);
+        let u = broken.load_error.clone().unwrap();
+        assert!(!u.to_string().contains("pw"));
+        assert_eq!(std::fs::read(u.copy.unwrap()).unwrap(), bytes);
+        broken.set("s3.token", "new");
+        assert!(broken.save_to(&path).is_err());
+        assert!(s.save_to(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
     fn secrets_debug_is_redacted() {
         let mut s = Secrets::default();
         s.set("imgur.access_token", "SUPERSECRET");
@@ -1549,6 +1716,8 @@ mod tests {
     fn partial_config_uses_defaults() {
         let c: Config = toml::from_str("[general]\nshow_sidebar_logo = true\n").unwrap();
         assert!(!c.general.sidebar_logo, "the sidebar logo is off by default, whatever older builds saved");
+        let c: Config = toml::from_str("[general]\nstart_minimized = true\n").unwrap();
+        assert!(!c.general.start_in_tray, "opening Captare shows its window, whatever older builds saved");
         let c: Config = toml::from_str("[general]\nshow_tray_icon = false\n").unwrap();
         assert!(!c.general.show_tray_icon);
         assert_eq!(c.region, RegionSettings::default());

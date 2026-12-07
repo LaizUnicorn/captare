@@ -31,10 +31,9 @@ impl ToolView {
                     .size_full()
                     .child(heading(self.s.title.clone(), &t))
                     .child(
-                        div()
+                        crate::ui::scroll::scrolls("result-bar", div()
                             .id("result-scroll")
                             .flex_1()
-                            .overflow_y_scroll()
                             .p_3()
                             .rounded_md()
                             .bg(t.surface)
@@ -42,7 +41,7 @@ impl ToolView {
                             .border_color(t.border)
                             .text_sm()
                             .font_family("monospace")
-                            .child(if text.is_empty() { tr("(no text)").to_string() } else { breakable(&text) }),
+                            .child(if text.is_empty() { tr("(no text)").to_string() } else { breakable(&text) })),
                     )
                     .child(
                         div()
@@ -122,8 +121,8 @@ impl ToolView {
                     pipeline::upload_files(paths.paths().to_vec(), v.workflow.clone(), cx);
                 }))
                 .child(icon("drop", t.accent, 40.0))
-                .child(div().text_color(t.text).child(tr("Drop files here to upload")))
-                .child(muted(tr("They go to your configured image / file host"), &t))
+                .child(div().px_3().text_center().text_color(t.text).child(tr("Drop files here to upload")))
+                .child(muted(tr("They go to your configured image / file host"), &t).px_3().text_center())
                 .into_any_element(),
             Tool::ColorPicker => self.color_picker(&t, window, cx),
             Tool::QrCode => {
@@ -165,6 +164,7 @@ impl ToolView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(icon_text_button("dec", "search", tr("Decode from Image…"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.decode_qr_file(cx))))
                             .child(icon_text_button("scan", "qr", tr("Scan Screen"), ButtonKind::Normal, &t).on_click(|_, _, cx| scan_screen_qr(cx)))
@@ -205,7 +205,7 @@ impl ToolView {
                             })
                         },
                         &t,
-                    ))
+                    ).self_start())
                     .child(div().flex().gap_2().child(button("calc", tr("Compute"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
                     .when(!self.s.result.is_empty(), |d| {
                         let r = self.s.result.clone();
@@ -239,7 +239,7 @@ impl ToolView {
                             })
                         },
                         &t,
-                    ))
+                    ).self_start())
                     .child(div().flex().gap_2().child(button("go", tr("Combine"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
                     .into_any_element()
             }
@@ -320,7 +320,7 @@ impl ToolView {
                             })
                         },
                         &t,
-                    ))
+                    ).self_start())
                     .child(div().flex().gap_2().child(button("go", tr("Create Index"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))))
                     .when(!self.s.result.is_empty(), |d| {
                         let p = PathBuf::from(&self.s.result);
@@ -379,10 +379,9 @@ impl ToolView {
                         )
                         .flex_1()
                         .into_any_element(),
-                        None => div()
+                        None => crate::ui::scroll::scrolls("clip-bar", div()
                             .id("clip-text")
                             .flex_1()
-                            .overflow_y_scroll()
                             .p_3()
                             .rounded_md()
                             .bg(t.surface)
@@ -390,8 +389,7 @@ impl ToolView {
                             .border_color(t.border)
                             .text_sm()
                             .font_family("monospace")
-                            .child(breakable(&self.s.result))
-                            .into_any_element(),
+                            .child(breakable(&self.s.result))).into_any_element(),
                     })
                     .into_any_element()
             }
@@ -464,21 +462,18 @@ impl ToolView {
                 self.job(
                     cx,
                     move |cancel| {
-                        let mut n = 0;
-                        for f in &files {
-                            if cancel.load(Ordering::Relaxed) {
-                                break;
-                            }
+                        Ok(each_file(&files, |f| f, &cancel, |f| {
                             let img = captare_image::encode::open(f)?;
                             let th = captare_image::encode::thumbnail(&img, w, 0);
                             let png = captare_image::encode::encode_png(&th)?;
                             let stem = f.file_stem().unwrap_or_default().to_string_lossy();
-                            captare_core::fsutil::write_unique(&f.with_file_name(format!("{stem}_thumb.png")), &png)?;
-                            n += 1;
-                        }
-                        Ok(n)
+                            Ok(captare_core::fsutil::write_unique(&f.with_file_name(format!("{stem}_thumb.png")), &png)?)
+                        }))
                     },
-                    |v, n, _| v.s.status = trn!("Created {n} thumbnail next to the original", "Created {n} thumbnails next to the originals", n),
+                    |v, (done, failed), _| {
+                        let n = done.len();
+                        v.s.status = batch_status(trn!("Created {n} thumbnail next to the original", "Created {n} thumbnails next to the originals", n), n, &failed);
+                    },
                 );
             }
             Tool::VideoConverter => {

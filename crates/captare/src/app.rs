@@ -44,9 +44,11 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         let lang = crate::i18n::set_language(&config.general.language);
         log::debug!("UI language {lang} ({:.1} ms)", t0.elapsed().as_secs_f64() * 1000.0);
         let secrets = Secrets::load();
+        let mut problems: Vec<String> = config.load_error.iter().chain(&secrets.load_error).map(unreadable_text).collect();
         let history = History::open_default()
             .or_else(|e| {
                 log::error!("history database unavailable ({e}); using an in-memory history");
+                problems.push(trf!("The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived.", error = e));
                 History::open_in_memory()
             })
             .expect("in-memory sqlite");
@@ -60,7 +62,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         crate::icon_theme::set(&config.general.icon_theme);
         set_file_manager(&config.general.file_manager);
         let show_tray = config.general.show_tray_icon;
-        let start_minimized = config.general.start_minimized;
+        let start_in_tray = config.general.start_in_tray;
         cx.set_global(AppState {
             config,
             secrets,
@@ -123,6 +125,8 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         let first_run = crate::updater::first_run_of_this_version();
         crate::updater::start(cx);
         ui::recording::warm_up(cx);
+        #[cfg(windows)]
+        cx.set_reduce_motion(!captare_capture::animations_enabled());
         crate::archiving::start(cx);
     #[cfg(debug_assertions)]
     if let Some((x, y)) = crate::debug_hooks::value(crate::debug_hooks::TRAY_MENU).and_then(|v| {
@@ -135,6 +139,9 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         let (x, y) = (x as i32, y as i32);
         AppState::get(cx).commands.send(Command::TrayMenu { x, y });
     }
+        if !problems.is_empty() {
+            commands.send(Command::ShowMessage { heading: tr("Captare Couldn't Read Its Files").into(), message: problems.join("\n\n") });
+        }
         match initial {
             Some(c) => commands.send(c),
             None if first_run => {
@@ -171,13 +178,46 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                     log::info!("running in the background without a tray icon; open the window with `captare open`");
                 }
             }
-            None if !start_minimized || !has_tray => commands.send(Command::ShowMain { page: None }),
+            // Opened by the user: in front of the other windows.
+            None if !start_in_tray || !has_tray => {
+                commands.send(Command::ShowMain { page: None });
+                ui::main_window::bring_to_front_when_open(cx);
+            }
             None => {}
         }
         if wait_for_tray {
             watch_for_tray(nothing_to_show, cx);
         }
     });
+}
+
+/// What to tell the user about a settings or secrets file that can't be read.
+fn unreadable_text(u: &captare_core::config::Unreadable) -> String {
+    let mut s = trf!(
+        "{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again.",
+        file = u.file.display(),
+        reason = u.reason
+    );
+    if let Some(c) = &u.copy {
+        s.push('\n');
+        s.push_str(&trf!("A copy is in {path}", path = c.display()));
+    }
+    s
+}
+
+/// Tell the user when the settings or secrets can't be saved: once, until saving works again.
+pub(crate) fn report_save(saved: &captare_core::Result<()>, cx: &App) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    match saved {
+        Ok(()) => TOLD.store(false, Ordering::Relaxed),
+        Err(e) => {
+            log::error!("saving settings: {e}");
+            if !TOLD.swap(true, Ordering::Relaxed) {
+                AppState::get(cx).commands.send(Command::ShowMessage { heading: tr("Settings Not Saved").into(), message: e.to_string() });
+            }
+        }
+    }
 }
 
 /// Create the capture backend early so the first screenshot is instant.
@@ -244,9 +284,14 @@ pub fn hotkeys_pending(cx: &App) -> bool {
 /// Turn hotkeys on or off (ShareX "Disable hotkeys"), registering them if needed.
 pub fn set_hotkeys_enabled(on: bool, cx: &mut App) {
     AppState::update_config(cx, |c| c.general.hotkeys_enabled = on);
+    let portal = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name()) == Some("portal");
     if let Some(h) = &AppState::get(cx).hotkeys {
         h.set_enabled(on);
     } else if on {
+        start_hotkeys(cx);
+    }
+    // Shortcuts changed while paused (through the portal they are applied on request).
+    if on && !portal && hotkeys_pending(cx) {
         start_hotkeys(cx);
     }
 }
@@ -534,10 +579,21 @@ fn start_watchers(cx: &mut App) {
         return;
     }
     let commands = AppState::get(cx).commands.clone();
-    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p] })) {
+    let (missing_tx, mut missing) = futures::channel::mpsc::unbounded::<std::path::PathBuf>();
+    let on_missing = move |p| {
+        let _ = missing_tx.unbounded_send(p);
+    };
+    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p] }), on_missing) {
         Ok(w) => AppState::get_mut(cx)._watcher = Some(w),
-        Err(e) => log::warn!("watch folders unavailable: {e:#}"),
+        Err(e) => return pipeline::error(tr("Watch folders aren't working"), &e, cx),
     }
+    // Ends with the watcher, which holds the sender.
+    cx.spawn(async move |cx| {
+        while let Some(p) = missing.next().await {
+            cx.update(|cx| pipeline::notify_text(tr("Watch folder not found"), trf!("{path} will be watched once it is there.", path = p.display()), cx));
+        }
+    })
+    .detach();
 }
 
 impl AppState {
@@ -551,6 +607,16 @@ pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, cx: &mut
     let started = std::time::Instant::now();
     dispatch_inner(cmd, reply, cx);
     log::debug!(target: "captare::timing", "command handled on the UI thread in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+}
+
+/// Do `work` in the background and say so when it fails, so a click never does nothing.
+fn report_failure(title: &'static str, work: impl FnOnce() -> anyhow::Result<()> + Send + 'static, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if let Err(e) = cx.background_spawn(async move { work() }).await {
+            cx.update(|cx| pipeline::error(title, &e, cx));
+        }
+    })
+    .detach();
 }
 
 /// Handle a command. `reply` (from a waiting CLI) is answered by the scripted commands;
@@ -574,23 +640,29 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
         },
         Command::OpenUrl { url } => {
-            cx.background_spawn(async move { captare_capture::portal::open_uri(&url) }).detach();
+            report_failure(tr("Cannot open the link"), move || captare_capture::portal::open_uri(&url), cx);
         }
         Command::OpenPath { path } => {
-            cx.background_spawn(async move { captare_capture::portal::open_path(&path) }).detach();
+            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_path(&path).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RevealPath { path } => {
-            cx.background_spawn(async move { captare_capture::portal::open_directory(&path) }).detach();
+            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::CopyText { text } => {
-            cx.background_spawn(async move { captare_capture::clipboard::set_text(text) }).detach();
+            report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_text(text), cx);
         }
         Command::ShowMain { page } => ui::main_window::show(page, cx),
         Command::ShowStats => ui::history_window::open_stats(cx),
         Command::ShowArchive => ui::archive_window::open(cx),
         Command::ReloadConfig => {
-            AppState::get_mut(cx).config = Config::load();
-            apply_config(cx);
+            // A file that can't be read changes nothing: the settings in use stay.
+            match Config::load_strict() {
+                Ok(c) => {
+                    AppState::get_mut(cx).config = c;
+                    apply_config(cx);
+                }
+                Err(e) => pipeline::error(tr("The settings file can't be read; the current settings stay in use"), &e.into(), cx),
+            }
         }
         Command::TrayMiddleClick => {
             let a = AppState::config(cx).general.tray_middle_click_action.clone();
@@ -618,7 +690,10 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             cx.refresh_windows();
         }
         Command::Quit => quit(cx),
-        Command::ReloadSecrets => AppState::get_mut(cx).secrets = Secrets::load(),
+        Command::ReloadSecrets => match Secrets::load_strict() {
+            Ok(s) => AppState::get_mut(cx).secrets = s,
+            Err(e) => pipeline::error(tr("Saved passwords and keys can't be read; the current ones stay in use"), &e.into(), cx),
+        },
         Command::Status => {
             let st = AppState::get(cx);
             // Busy while a capture runs; the name is only needed for display.
@@ -678,19 +753,23 @@ fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx
 }
 
 /// Quit: stop accepting commands first (a `captare` started meanwhile starts its own
-/// instance instead of handing its command to this one), stop a recording, then exit.
+/// instance instead of handing its command to this one), then exit. A running recording
+/// is stopped and saved before that.
 pub(crate) fn quit_app(cx: &mut App) {
     quit(cx)
 }
 
 fn quit(cx: &mut App) {
-    crate::ipc::begin_shutdown();
-    if let Ok(mut r) = AppState::get(cx).recorder.lock()
-        && let Some(rec) = r.take()
-    {
-        rec.abort();
-    }
-    cx.quit();
+    // Now, in case saving a recording takes long, and again for edits made meanwhile.
+    ui::main_window::flush_edits(cx);
+    ui::recording::finish_then(
+        |cx| {
+            crate::ipc::begin_shutdown();
+            ui::main_window::flush_edits(cx);
+            cx.quit();
+        },
+        cx,
+    );
 }
 
 /// Count tray clicks that arrive close together and act once they stop:

@@ -291,16 +291,15 @@ impl Browser {
                 let files = crate::ui::dialogs::open_file_dialog(tr("Upload Files"), true, false, &[])?;
                 let options = browse::upload_options(&j.id, &j.options, &dir);
                 let mut urls = Vec::new();
-                let mut updated = Vec::new();
                 for f in &files {
                     let r = j.run(options.as_ref(), |reg, ctx| captare_upload::upload(reg, &j.id, ctx, &UploadData::from_path(f)))?;
-                    updated.extend(r.updated_secrets);
+                    // Saved when the job ends, also when a later file fails.
+                    browse::queue_updated_secrets(r.updated_secrets);
                     urls.extend(r.url);
                 }
-                Ok((files.len(), urls, updated, options.is_some()))
+                Ok((files.len(), urls, options.is_some()))
             },
-            |v, (n, urls, updated, here), cx| {
-                save_secrets(updated, cx);
+            |v, (n, urls, here), cx| {
                 if n == 0 {
                     return;
                 }
@@ -453,13 +452,12 @@ impl Browser {
             .overflow_hidden()
             .child(header)
             .child(
-                div()
+                crate::ui::scroll::scrolls("rb-bar", div()
                     .id("rb-rows")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .when(empty, |d| d.flex().items_center().justify_center().child(muted(empty_text, t)))
-                    .when(!empty, |d| d.child(rows)),
+                    .when(!empty, |d| d.child(rows))),
             )
     }
 

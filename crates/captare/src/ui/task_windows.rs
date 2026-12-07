@@ -14,6 +14,7 @@ use crate::command::Command;
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::scroll::scrolls;
 use crate::ui::widgets::*;
 
 fn options(title: &str, w: f32, h: f32, cx: &App) -> WindowOptions {
@@ -72,7 +73,7 @@ impl Render for AfterCaptureView {
 impl AfterCaptureView {
     fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
-        let mut side = div().id("ac-side").flex().flex_col().gap_1().w(px(300.0)).h_full().overflow_y_scroll().p_3().bg(t.bg_alt).border_l_1().border_color(t.border);
+        let mut side = div().id("ac-side").flex().flex_col().gap_1().w(px(300.0)).h_full().p_3().bg(t.bg_alt).border_l_1().border_color(t.border);
         if self.quick {
             side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("What should happen with this capture?")));
             let presets = AppState::config(cx).quick_task_presets.clone();
@@ -150,7 +151,7 @@ impl AfterCaptureView {
                             .child(div().flex_1().min_h_0().child(preview(self.image.clone())))
                             .child(muted(trf!("{w} × {h} px", w, h), &t)),
                     )
-                    .child(side),
+                    .child(scrolls("ac-side", side)),
             )
             .child(
                 div()
@@ -206,17 +207,18 @@ pub struct BeforeUploadView {
     image: Option<Arc<RenderImage>>,
     name: String,
     kind: DataKind,
+    /// The destination that was set when the window opened.
+    configured: String,
     dest: String,
     done: Option<oneshot::Sender<Option<(String, String)>>>,
     focus: FocusHandle,
+    /// The File Name field, once drawn. Its state can only be looked up while drawing.
+    field: Option<gpui::Entity<gpui_ce_elements::editable_text::EditableTextState>>,
 }
 
 impl BeforeUploadView {
     fn finish(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let name = gpui_ce_elements::editable_text::EditableTextState::use_keyed_init(ElementId::Name("bu-name".into()), window, cx, |_, _| {
-            gpui_ce_elements::editable_text::StringStorage::default()
-        });
-        let typed = name.read(cx).as_str().trim().to_string();
+        let typed = self.field.as_ref().map(|f| f.read(cx).as_str().trim().to_string()).unwrap_or_default();
         let name = if typed.is_empty() { self.name.clone() } else { captare_core::fsutil::sanitize_file_name(&typed) };
         if let Some(tx) = self.done.take() {
             let _ = tx.send(ok.then(|| (name, self.dest.clone())));
@@ -235,10 +237,14 @@ impl Render for BeforeUploadView {
 impl BeforeUploadView {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
-        let (_, name_el) = text_field(ElementId::Name("bu-name".into()), self.name.clone(), tr("File Name"), window, cx);
+        let (field, name_el) = text_field(ElementId::Name("bu-name".into()), self.name.clone(), tr("File Name"), window, cx);
+        self.field = Some(field);
         let registry = AppState::get(cx).registry.clone();
-        let mut list = div().id("bu-dests").flex().flex_col().gap_0p5().flex_1().min_h_0().overflow_y_scroll();
-        for u in registry.list(self.kind) {
+        let mut list = div().id("bu-dests").flex().flex_col().gap_0p5().flex_1().min_h_0();
+        // The configured destination comes first, where it is seen without scrolling.
+        let mut uploaders = registry.list(self.kind);
+        uploaders.sort_by_key(|u| u.id() != self.configured);
+        for u in uploaders {
             let id = u.id();
             let sel = id == self.dest;
             let hover = t.surface_hover;
@@ -288,7 +294,7 @@ impl BeforeUploadView {
                         .child(div().text_xs().text_color(t.text_muted).child(tr("FILE NAME")))
                         .child(name_el)
                         .child(div().text_xs().text_color(t.text_muted).pt_2().child(tr("DESTINATION")))
-                        .child(list),
+                        .child(scrolls("bu-dests", list)),
                 ),
             )
             .child(
@@ -308,7 +314,7 @@ pub fn before_upload_window(image: Option<&RgbaImage>, name: String, kind: DataK
     let image = image.map(|i| crate::images::to_render(&captare_image::encode::thumbnail(i, 480, 360)));
     let opts = options(tr("Upload"), 720.0, 480.0, cx);
     let res = crate::ui::window::open(cx, opts, move |window, cx| {
-        let view = cx.new(|cx| BeforeUploadView { image, name, kind, dest, done: Some(tx), focus: cx.focus_handle() });
+        let view = cx.new(|cx| BeforeUploadView { image, name, kind, configured: dest.clone(), dest, done: Some(tx), focus: cx.focus_handle(), field: None });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
         let v2 = view.clone();
@@ -420,18 +426,16 @@ impl AfterUploadView {
             })));
         }
         let qr_url = best.clone();
-        div()
-            .size_full()
+        // Many copy formats or sharing services: this part scrolls, the buttons below stay.
+        let body = div()
+            .id("au-body")
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
-            .bg(t.bg)
-            .text_color(t.text)
-            .theme_font(&t)
-            .child(div().flex().items_center().gap_2().child(icon("check", t.success, 20.0)).child(heading(trf!("Uploaded to {host}", host = r.host), &t)))
+            .flex_1()
+            .min_h_0()
             .child(
-                div().flex().gap_3().children(self.image.clone().map(|img| div().w(px(200.0)).h(px(140.0)).flex_none().rounded_md().bg(t.bg_alt).child(preview(img)))).child(
+                div().flex().flex_none().gap_3().children(self.image.clone().map(|img| div().w(px(200.0)).h(px(140.0)).flex_none().rounded_md().bg(t.bg_alt).child(preview(img)))).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -445,12 +449,23 @@ impl AfterUploadView {
                         .children(self.copied.map(|_| badge(tr("Copied to clipboard"), t.success))),
                 ),
             )
-            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("COPY AS"))).child(copy_as))
-            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("SHARE"))).child(share))
-            .child(div().flex_1())
+            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("COPY AS"))).child(copy_as.flex_none()))
+            .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("SHARE"))).child(share.flex_none()));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(t.bg)
+            .text_color(t.text)
+            .theme_font(&t)
+            .child(div().flex().items_center().gap_2().child(icon("check", t.success, 20.0)).child(heading(trf!("Uploaded to {host}", host = r.host), &t)))
+            .child(scrolls("au-body", body))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .justify_end()
                     .gap_2()
                     .when_some(qr_url, |d, u| {
@@ -462,7 +477,7 @@ impl AfterUploadView {
 }
 
 pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mut App) {
-    let opts = options(tr("Upload finished"), 680.0, 500.0, cx);
+    let opts = options(tr("Upload finished"), 680.0, 560.0, cx);
     let file = image.clone();
     match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, copied: None })) {
         // The preview is decoded in the background and appears when ready.
@@ -491,6 +506,30 @@ pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mu
 #[cfg(windows)]
 pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
     captare_capture::print_file(path)
+}
+
+/// Print a file that is about to be deleted: on Windows from a private copy that stays a
+/// while, since the printing app reads the file after this returns.
+pub fn print_before_delete(path: &std::path::Path) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        let dir = captare_core::paths::runtime_dir();
+        captare_core::fsutil::ensure_private_dir(&dir)?;
+        // Named as the editor's print files, whose leftovers it removes.
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
+        let copy = dir.join(format!("print-{}-{stamp}.{ext}", std::process::id()));
+        std::fs::copy(path, &copy)?;
+        let r = print_file(&copy);
+        let keep = std::time::Duration::from_secs(if r.is_ok() { 600 } else { 0 });
+        std::thread::spawn(move || {
+            std::thread::sleep(keep);
+            let _ = std::fs::remove_file(&copy);
+        });
+        r
+    }
+    #[cfg(not(windows))]
+    print_file(path)
 }
 
 /// Print a file to the default printer with CUPS `lp` (argv only, no shell). `lp` has

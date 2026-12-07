@@ -225,17 +225,28 @@ impl Uploader for WebDav {
         let url = if !server.trim().is_empty() {
             let share_api = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json", base(&server));
             let path = format!("/{rel}");
-            let r = ctx.send(
-                Request::post(share_api)
-                    .header("Authorization", auth)
-                    .header("OCS-APIRequest", "true")
-                    .header("Accept", "application/json")
-                    .form(&[("path", &path), ("shareType", "3")]),
-            )?;
-            let v = r.json()?;
-            let link = json_str(&v, &["ocs", "data", "url"])
-                .ok_or_else(|| anyhow!("Nextcloud did not return a share link: {}", snippet(&r.body)))?;
-            if ctx.opt_bool("nextcloud_direct", false) { format!("{link}/preview") } else { link.to_string() }
+            let share = || -> Result<String> {
+                let r = ctx.send(
+                    Request::post(share_api)
+                        .header("Authorization", auth)
+                        .header("OCS-APIRequest", "true")
+                        .header("Accept", "application/json")
+                        .form(&[("path", &path), ("shareType", "3")]),
+                )?;
+                let v = r.json()?;
+                let link = json_str(&v, &["ocs", "data", "url"])
+                    .ok_or_else(|| anyhow!("Nextcloud did not return a share link: {}", snippet(&r.body)))?;
+                Ok(if ctx.opt_bool("nextcloud_direct", false) { format!("{link}/preview") } else { link.to_string() })
+            };
+            match share() {
+                Ok(link) => link,
+                Err(e) => {
+                    // The file is stored; only the link is missing.
+                    let mut r = UploadResult { host: "WebDAV".into(), response: crate::truncate(&resp.body, 4096), ..Default::default() };
+                    r.warn("creating the share link failed", &e);
+                    return Ok(r);
+                }
+            }
         } else {
             let tpl = ctx.opt("public_url");
             if tpl.trim().is_empty() { target } else { tpl.replace("{path}", &encode_key(&rel)) }
@@ -245,6 +256,25 @@ impl Uploader for WebDav {
 }
 
 // ------------------------------------------------------------------------------ Local / shared folder
+
+/// Copy `src` into `out` with progress, stopping when the upload is cancelled.
+fn copy_file(ctx: &UploadContext, src: &std::path::Path, out: &mut std::fs::File) -> Result<()> {
+    use std::io::{Read, Write};
+    let mut f = std::fs::File::open(src).with_context(|| format!("cannot open {}", src.display()))?;
+    let total = f.metadata()?.len();
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut done = 0;
+    loop {
+        ctx.check_cancel()?;
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        out.write_all(&buf[..n])?;
+        done += n as u64;
+        (ctx.progress)(done, total);
+    }
+}
 
 /// Copy into a directory (local web root, or a mounted SMB/NFS share) and build a URL.
 pub struct LocalFolder {
@@ -303,8 +333,12 @@ impl Uploader for LocalFolder {
         let written = match data {
             UploadData::File { path, .. } => {
                 let (p, mut f) = captare_core::fsutil::create_unique(&target)?;
-                let mut src = std::fs::File::open(path)?;
-                std::io::copy(&mut src, &mut f)?;
+                if let Err(e) = copy_file(ctx, path, &mut f) {
+                    // Nothing half-written stays behind under the file's name.
+                    drop(f);
+                    let _ = std::fs::remove_file(&p);
+                    return Err(e);
+                }
                 p
             }
             UploadData::Bytes { data, .. } => captare_core::fsutil::write_unique(&target, data)?,

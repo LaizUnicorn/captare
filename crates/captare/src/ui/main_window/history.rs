@@ -165,7 +165,7 @@ impl MainWindow {
                 let t = Theme::get(cx).clone();
                 range
                     .map(|r| {
-                        let mut row = div().w_full().flex().gap(px(CARD_GAP)).pb(px(CARD_GAP)).h(px(thumb_h + CARD_LABEL_H + CARD_GAP));
+                        let mut row = div().w_full().pr(px(12.0)).flex().gap(px(CARD_GAP)).pb(px(CARD_GAP)).h(px(thumb_h + CARD_LABEL_H + CARD_GAP));
                         for c in 0..cols {
                             let i = r * cols + c;
                             row = row.child(match mw.history.get(i).cloned() {
@@ -197,6 +197,7 @@ impl MainWindow {
         div()
             .size_full()
             .p_6()
+            .when(crate::ui::csd::client(window).is_some(), |d| d.pt(px(PAGE_TOP)))
             .pr(px(12.0))
             .flex()
             .flex_col()
@@ -269,6 +270,7 @@ impl MainWindow {
             .children(self.notice_el(t, cx).map(|n| n.mr(px(12.0)).mb_0()))
             .children(empty)
             .child(grid)
+            .child(crate::ui::scroll::bar("history-grid", &self.history_scroll.0.borrow().base_handle))
     }
 
     pub(super) fn step_preview(&mut self, d: i64) {

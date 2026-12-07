@@ -184,9 +184,8 @@ impl Analyze {
         if !key.is_empty() {
             let st = AppState::get_mut(cx);
             st.secrets.set(SECRET_KEY, key);
-            if let Err(e) = st.secrets.save() {
-                log::error!("saving secrets: {e}");
-            }
+            let saved = st.secrets.save();
+            crate::app::report_save(&saved, cx);
             self.has_key = true;
             self.api_key.update(cx, |t, cx| t.emplace("", cx));
         }
@@ -198,9 +197,8 @@ impl Analyze {
     fn clear_key(&mut self, cx: &mut Context<Self>) {
         let st = AppState::get_mut(cx);
         st.secrets.set(SECRET_KEY, "");
-        if let Err(e) = st.secrets.save() {
-            log::error!("saving secrets: {e}");
-        }
+        let saved = st.secrets.save();
+        crate::app::report_save(&saved, cx);
         self.has_key = false;
         self.error = false;
         self.status = tr("API key removed").into();
@@ -346,12 +344,11 @@ impl Analyze {
         let analyze_btn = icon_text_button("an-go", "magnify", if self.busy { tr("Analyzing…") } else { tr("Analyze") }, ButtonKind::Primary, t);
         let analyze_btn = if can_analyze { analyze_btn.on_click(cx.listener(|v, _, _, cx| v.analyze(cx))) } else { analyze_btn.opacity(0.5).cursor_default() };
 
-        let result_box = div()
+        let result_box = crate::ui::scroll::scrolls("result-bar", div()
             .id("an-result")
             .flex_none()
             .min_h(px(120.0))
             .max_h(px(260.0))
-            .overflow_y_scroll()
             .p_3()
             .rounded(px(t.radius))
             .border_1()
@@ -359,7 +356,7 @@ impl Analyze {
             .bg(t.surface)
             .text_sm()
             .when(result.is_empty(), |d| d.text_color(t.text_muted).child(tr("The description will appear here.")))
-            .when(!result.is_empty(), |d| d.text_color(t.text).child(crate::ui::tools::breakable(&result)));
+            .when(!result.is_empty(), |d| d.text_color(t.text).child(crate::ui::tools::breakable(&result))));
 
         let ent = cx.entity();
         let providers = segmented(
@@ -375,7 +372,7 @@ impl Analyze {
         let settings = card(Some(tr("AI Image Analysis Settings")), t)
             .flex_none()
             .gap_3()
-            .child(providers)
+            .child(providers.self_start())
             .child(field(tr("Base URL"), line_input(&self.base_url, "https://api.openai.com/v1", t).into_any_element()))
             .child(field(tr("Model"), line_input(&self.model, "gpt-4o-mini", t).into_any_element()))
             .child(field(tr("API key (stored in secrets.toml, never in the config)"), line_input(&self.api_key, key_placeholder, t).into_any_element()))
@@ -399,7 +396,6 @@ impl Analyze {
             .w(px(380.0))
             .flex_none()
             .h_full()
-            .overflow_y_scroll()
             .p_4()
             .flex()
             .flex_col()
@@ -408,7 +404,9 @@ impl Analyze {
             .border_l_1()
             .border_color(t.border)
             .child(div().flex().items_center().justify_between().child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Prompt"))).child(badge(summary, t.accent)))
-            .child(div().flex_none().w_full().h(px(96.0)).child(prompt))
+            // Placed absolutely: measured any other way, the text can keep the wrapping of its
+            // narrowest size (one word a line).
+            .child(div().relative().flex_none().w_full().h(px(96.0)).child(div().absolute().inset_0().child(prompt)))
             .child(div().flex().flex_none().gap_2().child(analyze_btn))
             .child(div().flex().items_center().justify_between().child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Result"))).when(
                 !result_copy.is_empty(),
@@ -438,7 +436,7 @@ impl Analyze {
         }
         let t = Theme::get(cx).clone();
         let preview = self.preview_panel(&t, cx);
-        let side = self.side(&t, cx);
+        let side = crate::ui::scroll::scrolls("side-bar", self.side(&t, cx));
         let status = status_line(&self.status, self.busy, self.error, None, &t);
         window_root(&t).child(div().flex_1().min_h_0().flex().child(preview).child(side)).child(status)
     }

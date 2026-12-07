@@ -154,6 +154,23 @@ pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
     }
 }
 
+/// Use `dest`, picked for this one upload, for `kind`. A destination other than the
+/// configured one is used alone: the fallbacks belong to the configured one, and the file
+/// must not end up somewhere the user didn't choose.
+pub fn pick_destination(task: &mut TaskSettings, kind: DataKind, dest: String) {
+    if dest == destination(task, kind) {
+        return;
+    }
+    let (d, fallbacks) = match kind {
+        DataKind::Image => (&mut task.image_destination, &mut task.fallbacks.image),
+        DataKind::Text => (&mut task.text_destination, &mut task.fallbacks.text),
+        DataKind::File => (&mut task.file_destination, &mut task.fallbacks.file),
+        DataKind::Url => (&mut task.url_shortener, &mut task.fallbacks.url),
+    };
+    *d = dest;
+    fallbacks.clear();
+}
+
 /// `dest` with its options, then each fallback for `kind` that exists, is set up and
 /// is not already in the list.
 pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, task: &TaskSettings, kind: DataKind, dest: &str) -> Vec<(String, toml::Table)> {
@@ -172,7 +189,8 @@ pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, tas
 
 /// Upload through `chain` in order until one destination succeeds; `one` uploads to a
 /// single destination (with its own retries). `stopped` ends the chain ("Stop all
-/// uploads"). The error is the main destination's, naming the fallbacks that failed.
+/// uploads"), as does the user cancelling a custom uploader's question. The error is the
+/// main destination's, naming the fallbacks that failed.
 pub fn upload_through(
     chain: &[(String, toml::Table)],
     stopped: &dyn Fn() -> bool,
@@ -194,6 +212,7 @@ pub fn upload_through(
                 }
                 return Ok(r);
             }
+            Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
             Err(e) => {
                 if i > 0 {
                     log::warn!("fallback {dest} failed: {e:#}");
@@ -209,6 +228,16 @@ pub fn upload_through(
     } else {
         Err(anyhow::anyhow!(trf!("{error} (the fallback destinations failed too: {names})", error = format!("{e:#}"), names = failed.join(", "))))
     }
+}
+
+/// [`upload_through`] for shortening: the short link of the first shortener that works.
+pub fn shorten_through(
+    chain: &[(String, toml::Table)],
+    stopped: &dyn Fn() -> bool,
+    one: &mut dyn FnMut(&str, &toml::Table) -> anyhow::Result<String>,
+) -> anyhow::Result<String> {
+    let r = upload_through(chain, stopped, &mut |d, o| Ok(UploadResult { short_url: Some(one(d, o)?), ..UploadResult::default() }))?;
+    Ok(r.short_url.unwrap_or_default())
 }
 
 /// Everything needed to send one file.
@@ -391,6 +420,41 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!((n, format!("{e:#}")), (1, "a down".to_string()), "stopped: no fallbacks");
+    }
+
+    #[test]
+    fn cancelling_ends_the_chain() {
+        let chain: Vec<(String, toml::Table)> = ["a", "b"].iter().map(|d| (d.to_string(), toml::Table::new())).collect();
+        let mut n = 0;
+        let e = upload_through(&chain, &|| false, &mut |_, _| {
+            n += 1;
+            Err(anyhow::Error::from(captare_upload::Cancelled("input cancelled")).context("uploading"))
+        })
+        .unwrap_err();
+        assert!(captare_upload::is_cancelled(&e));
+        assert_eq!(n, 1, "cancelled: no fallbacks");
+    }
+
+    #[test]
+    fn shortening_uses_the_fallbacks() {
+        let mut task = TaskSettings { url_shortener: "is_gd".into(), ..TaskSettings::default() };
+        task.fallbacks.url = vec!["v_gd".into()];
+        let chain = upload_chain(&Registry::new(vec![]), &Config::default(), &Secrets::default(), &task, DataKind::Url, "is_gd");
+        let s = shorten_through(&chain, &|| false, &mut |d, _| if d == "v_gd" { Ok("https://s.example/1".into()) } else { anyhow::bail!("{d} down") }).unwrap();
+        assert_eq!(s, "https://s.example/1");
+    }
+
+    #[test]
+    fn a_picked_destination_is_used_alone() {
+        let mut task = TaskSettings { image_destination: "a".into(), ..TaskSettings::default() };
+        task.fallbacks.image = vec!["b".into()];
+        task.fallbacks.file = vec!["c".into()];
+        pick_destination(&mut task, DataKind::Image, "a".into());
+        assert_eq!(task.fallbacks.image, ["b"], "unchanged: the fallbacks stay");
+        pick_destination(&mut task, DataKind::Image, "private".into());
+        assert_eq!(task.image_destination, "private");
+        assert!(task.fallbacks.image.is_empty());
+        assert_eq!(task.fallbacks.file, ["c"]);
     }
 
     #[test]

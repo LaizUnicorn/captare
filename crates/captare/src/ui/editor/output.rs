@@ -1,6 +1,11 @@
 //! Finishing the edit (ShareX task buttons): done, save, save as, copy, upload, print,
 //! pin, plus New / Open image.
 
+use std::path::Path;
+
+use captare_core::config::ImageFormat;
+use captare_image::encode::EncodeOptions;
+
 use super::*;
 
 impl Editor {
@@ -30,29 +35,21 @@ impl Editor {
         window.defer(cx, crate::ui::csd::request_close);
     }
 
-    /// ShareX "Auto close editor on task": close after copy/save/upload/print.
-    fn after_task(&mut self, window: &mut Window) {
-        if self.prefs.auto_close {
-            self.close(None, window);
-        }
-    }
-
     pub(super) fn action_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text(cx);
         match self.mode.clone() {
             EditorMode::Pipeline => {
                 let img = self.output();
                 if self.prefs.auto_copy {
-                    copy_image(img.clone());
+                    copy_image(img.clone(), cx, |_| {});
                 }
                 self.close(Some(img), window);
             }
             EditorMode::File(p) => {
                 if self.prefs.auto_copy {
-                    copy_image(self.output());
+                    copy_image(self.output(), cx, |_| {});
                 }
-                self.save_to(p, cx);
-                self.after_task(window);
+                self.save_to(p, true, window, cx);
             }
             EditorMode::Untitled => self.action_save_as(window, cx),
         }
@@ -62,43 +59,49 @@ impl Editor {
         match self.mode.clone() {
             EditorMode::File(p) => {
                 self.finish_text(cx);
-                self.save_to(p, cx);
-                self.after_task(window);
+                self.save_to(p, true, window, cx);
             }
             _ => self.action_save_as(window, cx),
         }
     }
 
-    pub(super) fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// Save to `path`; `own` when that is the file being edited rather than one just chosen
+    /// in a dialog. With ShareX's "Auto close editor on task" the window closes once the
+    /// image is safely written.
+    pub(super) fn save_to(&mut self, path: PathBuf, own: bool, window: &Window, cx: &mut Context<Self>) {
         let img = self.output();
-        let config = AppState::config(cx).clone();
+        let revision = self.revision;
+        let close = self.prefs.auto_close.then(|| window.window_handle());
+        let output = &AppState::config(cx).output;
+        let mut opts = EncodeOptions { jpeg_quality: output.jpeg_quality, png_compression: output.png_compression, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    let format = match ext.as_str() {
-                        "jpg" | "jpeg" => captare_core::config::ImageFormat::Jpeg,
-                        "webp" => captare_core::config::ImageFormat::Webp,
-                        "bmp" => captare_core::config::ImageFormat::Bmp,
-                        "tif" | "tiff" => captare_core::config::ImageFormat::Tiff,
-                        "gif" => captare_core::config::ImageFormat::Gif,
-                        _ => captare_core::config::ImageFormat::Png,
-                    };
-                    let bytes = captare_image::encode::encode(
-                        &img,
-                        &captare_image::encode::EncodeOptions { format, jpeg_quality: config.output.jpeg_quality, png_compression: config.output.png_compression },
-                    )?;
-                    captare_core::fsutil::atomic_write(&path, &bytes, 0o644)?;
+                    if own {
+                        return replace_file(&path, &img, opts);
+                    }
+                    opts.format = format_of(&path).unwrap_or(ImageFormat::Png);
+                    captare_core::fsutil::atomic_write(&path, &captare_image::encode::encode(&img, &opts)?, 0o644)?;
                     anyhow::Ok(path)
                 })
                 .await;
-            let _ = this.update(cx, |e, cx| match res {
+            // Reported even when the window is gone.
+            cx.update(|cx| match res {
                 Ok(p) => {
-                    e.dirty = false;
-                    if matches!(e.mode, EditorMode::Untitled) {
-                        e.mode = EditorMode::File(p.clone());
-                    }
+                    let all_saved = this.update(cx, |e, _| {
+                        if own || matches!(e.mode, EditorMode::Untitled) {
+                            e.mode = EditorMode::File(p.clone());
+                        }
+                        // Drawn on while it was being written: that part isn't saved.
+                        if e.revision == revision {
+                            e.dirty = false;
+                        }
+                        e.revision == revision && e.text_edit.is_none()
+                    });
                     crate::pipeline::notify(tr("Image saved"), p.display().to_string(), Some(p), vec![], cx);
+                    if let (Some(w), Ok(true)) = (close, all_saved) {
+                        let _ = w.update(cx, |_, window, cx| this.update(cx, |e, _| e.close(None, window)));
+                    }
                 }
                 Err(err) => crate::pipeline::error(tr("Save failed"), &err, cx),
             });
@@ -113,20 +116,12 @@ impl Editor {
             EditorMode::Pipeline | EditorMode::Untitled => "annotated.png".into(),
         };
         let handle = window.window_handle();
-        let auto_close = self.prefs.auto_close;
         cx.spawn(async move |this, cx| {
             let chosen = cx
                 .background_spawn(async move { crate::ui::dialogs::save_file_dialog(tr("Save Image As"), &name, &[(tr("Images"), &["png", "jpg", "webp", "bmp", "tif", "gif"])]) })
                 .await;
             if let Ok(Some(p)) = chosen {
-                let _ = handle.update(cx, |_, window, cx| {
-                    let _ = this.update(cx, |e, cx| {
-                        e.save_to(p, cx);
-                        if auto_close {
-                            e.close(None, window);
-                        }
-                    });
-                });
+                let _ = handle.update(cx, |_, window, cx| this.update(cx, |e, cx| e.save_to(p, false, window, cx)));
             }
         })
         .detach();
@@ -134,8 +129,16 @@ impl Editor {
 
     pub(super) fn action_copy(&mut self, cx: &mut Context<Self>) {
         self.finish_text(cx);
-        copy_image(self.output());
-        crate::pipeline::notify_text(tr("Image copied to clipboard"), "", cx);
+        let revision = self.revision;
+        let this = cx.entity().downgrade();
+        copy_image(self.output(), cx, move |cx| {
+            let _ = this.update(cx, |e, _| {
+                if e.revision == revision {
+                    e.dirty = false;
+                }
+            });
+            crate::pipeline::notify_text(tr("Image copied to clipboard"), "", cx);
+        });
     }
 
     pub(super) fn action_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -215,12 +218,48 @@ impl Editor {
     }
 }
 
-fn copy_image(img: RgbaImage) {
-    std::thread::spawn(move || {
-        if let Err(e) = captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) {
-            log::error!("copy failed: {e:#}");
+/// Copy in the background; `copied` runs once the clipboard has the image.
+fn copy_image(img: RgbaImage, cx: &mut App, copied: impl FnOnce(&mut App) + 'static) {
+    cx.spawn(async move |cx| {
+        let res = cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).await;
+        cx.update(|cx| match res {
+            Ok(()) => copied(cx),
+            Err(e) => crate::pipeline::error(tr("Copy failed"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+/// The format a file is written in, by its name; `None` for types Captare can't write.
+fn format_of(path: &Path) -> Option<ImageFormat> {
+    Some(match path.extension()?.to_string_lossy().to_lowercase().as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::Webp,
+        "bmp" => ImageFormat::Bmp,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        "gif" => ImageFormat::Gif,
+        _ => return None,
+    })
+}
+
+/// Write an edited image over the file it came from and return where it went. A file that
+/// one picture can't stand in for (an animation, an icon with several sizes, a type Captare
+/// can't write) is left alone: the image goes to a new `<name>_edited.png` beside it.
+pub(crate) fn replace_file(path: &Path, img: &RgbaImage, mut opts: EncodeOptions) -> anyhow::Result<PathBuf> {
+    match format_of(path) {
+        Some(format) if !captare_image::encode::holds_several(path) => {
+            opts.format = format;
+            captare_core::fsutil::atomic_write(path, &captare_image::encode::encode(img, &opts)?, 0o644)?;
+            Ok(path.to_path_buf())
         }
-    });
+        _ => {
+            opts.format = ImageFormat::Png;
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let beside = path.with_file_name(captare_core::fsutil::sanitize_file_name(&format!("{stem}_edited.png")));
+            Ok(captare_core::fsutil::write_unique(&beside, &captare_image::encode::encode(img, &opts)?)?)
+        }
+    }
 }
 
 /// How long a file handed to the Windows print dialog is kept.
@@ -240,5 +279,38 @@ fn remove_old_prints(dir: &std::path::Path) {
         if name.starts_with("print-") && name.ends_with(".png") && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= keep)) {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_picture_never_replaces_several() {
+        let dir = std::env::temp_dir().join(format!("captare-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = RgbaImage::from_pixel(8, 8, image::Rgba([200, 0, 0, 255]));
+        let save = |name: &str| replace_file(&dir.join(name), &img, EncodeOptions::default()).unwrap();
+
+        let mut gif = Vec::new();
+        {
+            let mut e = image::codecs::gif::GifEncoder::new(&mut gif);
+            e.encode_frame(image::Frame::new(img.clone())).unwrap();
+            e.encode_frame(image::Frame::new(RgbaImage::new(8, 8))).unwrap();
+        }
+        std::fs::write(dir.join("anim.gif"), &gif).unwrap();
+        assert_eq!(save("anim.gif"), dir.join("anim_edited.png"));
+        assert_eq!(std::fs::read(dir.join("anim.gif")).unwrap(), gif, "the animation is untouched");
+        assert!(captare_image::encode::open(&dir.join("anim_edited.png")).is_ok());
+
+        std::fs::write(dir.join("app.ico"), b"icon").unwrap();
+        assert_eq!(save("app.ico"), dir.join("app_edited.png"));
+        assert_eq!(std::fs::read(dir.join("app.ico")).unwrap(), b"icon");
+
+        std::fs::write(dir.join("shot.PNG"), captare_image::encode::encode_png(&RgbaImage::new(8, 8)).unwrap()).unwrap();
+        assert_eq!(save("shot.PNG"), dir.join("shot.PNG"));
+        assert_eq!(captare_image::encode::open(&dir.join("shot.PNG")).unwrap(), img);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

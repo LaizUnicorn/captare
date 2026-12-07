@@ -30,7 +30,7 @@ impl HistoryWindow {
                     .gap_1()
                     .child(div().w(px(64.0)).flex_none().text_xs().text_color(t.text_muted).child(tr(k)))
                     .child(div().id(ElementId::Name(format!("hw-url-{k}").into())).flex_1().min_w_0().truncate().text_xs().tooltip(text_tooltip(u.clone())).child(u.clone()))
-                    .child(icon_button("copy", tr("Copy"), t).size(px(24.0)).on_click(cx.listener(move |hw, _, w, cx| hw.run(id, Action::Copy(what), w, cx))))
+                    .child(icon_button("copy", tr("Copy"), t).id(ElementId::Name(format!("hw-copy-{k}").into())).size(px(24.0)).on_click(cx.listener(move |hw, _, w, cx| hw.run(id, Action::Copy(what), w, cx))))
             })
         };
         let act = |icon_name: &'static str, tip: &'static str, a: Action, cx: &mut Context<Self>| {
@@ -129,7 +129,7 @@ impl HistoryWindow {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(input))
+                    .child(div().flex_1().min_w_0().child(soft_edges("hw-tags-edges", input, t.surface)))
                     .child(button("hw-tags-save", if renaming { tr("Rename") } else { tr("Save") }, ButtonKind::Primary, t).on_click(cx.listener(move |hw, _, _, cx| {
                         if renaming {
                             hw.save_rename(cx)
@@ -165,12 +165,12 @@ impl HistoryWindow {
             .w(px(300.0))
             .flex_none()
             .h_full()
-            .overflow_y_scroll()
             .p_3()
             .bg(t.bg_alt)
             .border_l_1()
             .border_color(t.border)
             .child(panel)
+            .map(|d| scrolls("hw-preview", d))
             .into_any_element()
     }
 
@@ -284,12 +284,12 @@ impl HistoryWindow {
             .w(px(300.0))
             .flex_none()
             .h_full()
-            .overflow_y_scroll()
             .p_3()
             .bg(t.bg_alt)
             .border_l_1()
             .border_color(t.border)
             .child(panel)
+            .map(|d| scrolls("hw-preview", d))
             .into_any_element()
     }
 
@@ -319,7 +319,9 @@ impl HistoryWindow {
         if has_url {
             items.push(Some(("link", tr("Open URL"), Action::OpenUrl)));
         }
-        items.push(None);
+        if !items.is_empty() {
+            items.push(None);
+        }
         if has_url {
             items.push(Some(("copy", tr("Copy URL"), Action::Copy(Copy::Url))));
             if e.short_url.is_some() {
@@ -349,7 +351,7 @@ impl HistoryWindow {
         items.push(None);
         items.push(Some(("star", if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, Action::ToggleFavorite)));
         items.push(Some(("text", tr("Edit Tags…"), Action::EditTags)));
-        if e.file_path.is_some() {
+        if has_file {
             items.push(Some(("pen", tr("Rename File…"), Action::Rename)));
         }
         if e.deletion_url.is_some() {
@@ -396,6 +398,7 @@ impl HistoryWindow {
                         div()
                             .id(ElementId::Name(format!("hw-mi-{n}").into()))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap_2()
                             .px_2()
@@ -416,6 +419,8 @@ impl HistoryWindow {
         let est_h = rows * 28.0 + 24.0;
         let x = f32::from(at.x).min(f32::from(vs.width) - 248.0).max(4.0);
         let y = f32::from(at.y).min(f32::from(vs.height) - est_h - 4.0).max(4.0);
+        // More entries than fit (many copy formats, a low window): it scrolls.
+        let menu = scrolls("hw-menu", menu.max_h(vs.height - px(8.0)));
         div().absolute().left(px(x)).top(px(y)).child(menu).into_any_element()
     }
 
@@ -464,7 +469,7 @@ impl HistoryWindow {
         let est_h = rows * 28.0 + 24.0;
         let x = f32::from(at.x).min(f32::from(vs.width) - 248.0).max(4.0);
         let y = f32::from(at.y).min(f32::from(vs.height) - est_h - 4.0).max(4.0);
-        div().absolute().left(px(x)).top(px(y)).child(menu).into_any_element()
+        div().absolute().left(px(x)).top(px(y)).child(scrolls("hw-menu", menu.max_h(vs.height - px(8.0)))).into_any_element()
     }
 
     /// The host or sort drop-down, under the point where its button was clicked.
@@ -473,7 +478,6 @@ impl HistoryWindow {
             .id("hw-dropdown")
             .w(px(240.0))
             .max_h(px(320.0))
-            .overflow_y_scroll()
             .p_1()
             .flex()
             .flex_col()
@@ -549,6 +553,6 @@ impl HistoryWindow {
         let h = (rows as f32 * 28.0 + 10.0).min(320.0);
         let x = (f32::from(at.x) - 20.0).min(f32::from(vs.width) - 248.0).max(4.0);
         let y = (f32::from(at.y) + 18.0).min(f32::from(vs.height) - h - 4.0).max(4.0);
-        div().absolute().left(px(x)).top(px(y)).child(menu).into_any_element()
+        div().absolute().left(px(x)).top(px(y)).child(crate::ui::scroll::scrolls("hw-dropdown-bar", menu)).into_any_element()
     }
 }

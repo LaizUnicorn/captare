@@ -83,7 +83,7 @@ impl ExtraView {
         if self.files.is_empty() {
             return muted(tr("No files added yet"), t).into_any_element();
         }
-        let mut list = div().id("files").flex().flex_col().flex_none().gap_0p5().max_h(px(220.0)).overflow_y_scroll();
+        let mut list = div().id("files").flex().flex_col().flex_none().gap_0p5().max_h(px(220.0));
         for (i, f) in self.files.iter().enumerate() {
             let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let mut r = div()
@@ -119,7 +119,7 @@ impl ExtraView {
             })));
             list = list.child(r);
         }
-        list.into_any_element()
+        crate::ui::scroll::scrolls("files-bar", list).into_any_element()
     }
 
     pub(super) fn files_header(&self, label: &'static str, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -297,6 +297,6 @@ impl ExtraView {
     }
 
     pub(super) fn side_panel(&self, t: &Theme) -> gpui::Stateful<gpui::Div> {
-        div().id("side").w(px(320.0)).flex_none().h_full().overflow_y_scroll().p_3().flex().flex_col().gap_3().bg(t.bg_alt).border_l_1().border_color(t.border)
+        div().id("side").w(px(320.0)).flex_none().h_full().p_3().flex().flex_col().gap_3().bg(t.bg_alt).border_l_1().border_color(t.border)
     }
 }

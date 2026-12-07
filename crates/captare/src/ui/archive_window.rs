@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use captare_core::history::{ArchivedFile, EntryKind, RemoteArchive};
 use captare_tools::archive::{self, Locked, SecretString, Unlock};
 use gpui::AppContext as _;
+use gpui::Focusable as _;
 use gpui::{App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Subscription, Window, WindowHandle, div, img, prelude::*, px};
 use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
 
@@ -19,6 +20,7 @@ use crate::i18n::tr;
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
 use crate::ui::menu::{self, Anchor, MenuItem, MenuState};
+use crate::ui::scroll::{bar as scroll_bar, scrolls};
 use crate::ui::widgets::*;
 
 /// Width of the preview section.
@@ -148,6 +150,8 @@ pub fn open_history_entry(history_id: i64, cx: &mut App) {
         let _ = h.update(cx, |w, _, cx| {
             w.open_after_load = Some(history_id);
             w.filter = None;
+            // A search left in the window could hide the file.
+            w.search.update(cx, |s, cx| s.emplace("", cx));
             w.reload(cx);
         });
     }
@@ -416,9 +420,13 @@ impl ArchiveWindow {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         // Keys typed into the password box are not commands.
         if self.asking.is_some() && !matches!(ev.keystroke.key.as_str(), "escape") {
+            return;
+        }
+        // Nor are those typed into the search box.
+        if ev.keystroke.key != "escape" && self.search.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
         match ev.keystroke.key.as_str() {
@@ -626,6 +634,9 @@ fn local_archive(archive: &Path, remote: Option<&RemoteArchive>, env: &crate::ar
     captare_core::fsutil::ensure_private_dir(&dir)?;
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
     let path = dir.join(captare_core::fsutil::sanitize_file_name(&name));
+    // One download at a time: two files of the same archive would both write it.
+    static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
     if !path.is_file() {
         let tmp = dir.join(".download.partial");
         env.download(r, &tmp)?;
@@ -763,7 +774,7 @@ impl Render for ArchiveWindow {
         let root = div()
             .id("archive-window")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|w, ev: &KeyDownEvent, _, cx| w.on_key(ev, cx)))
+            .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| w.on_key(ev, window, cx)))
             .relative()
             .size_full()
             .flex()
@@ -890,7 +901,7 @@ impl ArchiveWindow {
     }
 
     fn banner(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let bar = |color: gpui::Rgba| div().flex().items_center().gap_2().px_4().py_2().bg(with_alpha(color, 0.12)).border_b_1().border_color(with_alpha(color, 0.5));
+        let bar = |color: gpui::Rgba| div().flex().flex_none().items_center().gap_2().px_4().py_2().bg(with_alpha(color, 0.12)).border_b_1().border_color(with_alpha(color, 0.5));
         if let Some((archive, locked, _)) = &self.asking {
             let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let cancel = icon_button("close", tr("Cancel"), t).size(px(22.0)).on_click(cx.listener(|w, _, _, cx| {
@@ -900,11 +911,12 @@ impl ArchiveWindow {
             return Some(match locked {
                 Locked::Password => bar(t.accent)
                     .child(icon("lock", t.text_muted, 14.0))
-                    .child(div().text_sm().child(trf!("{name} is locked with a password", name = name)))
+                    .child(div().flex_1().min_w_0().text_sm().child(soft_wrap(&trf!("{name} is locked with a password", name = name))))
                     .child(
                         div()
                             .relative()
                             .w(px(240.0))
+                            .flex_none()
                             .on_key_down(cx.listener(|w, ev: &gpui::KeyDownEvent, _, cx| {
                                 if ev.keystroke.key == "enter" {
                                     cx.stop_propagation();
@@ -944,26 +956,25 @@ impl ArchiveWindow {
                             ),
                     )
                     .child(button("arch-unlock", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(|w, _, _, cx| w.submit_password(cx))))
-                    .children(self.notice.as_ref().filter(|n| n.1).map(|n| div().text_xs().text_color(t.danger).child(n.0.clone())))
-                    .child(div().flex_1())
+                    .children(self.notice.as_ref().filter(|n| n.1).map(|n| div().flex_1().min_w_0().text_xs().text_color(t.danger).child(soft_wrap(&n.0))))
                     .child(cancel)
                     .into_any_element(),
                 _ => bar(t.accent)
                     .child(icon("lock", t.text_muted, 14.0))
-                    .child(div().flex_1().min_w_0().text_sm().child(trf!("{name} is locked with a key: choose your private key file", name = name)))
-                    .children(self.notice.as_ref().filter(|n| n.1).map(|n| div().text_xs().text_color(t.danger).child(n.0.clone())))
+                    .child(div().flex_1().min_w_0().text_sm().child(soft_wrap(&trf!("{name} is locked with a key: choose your private key file", name = name))))
+                    .children(self.notice.as_ref().filter(|n| n.1).map(|n| div().flex_1().min_w_0().text_xs().text_color(t.danger).child(soft_wrap(&n.0))))
                     .child(button("arch-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(|w, _, _, cx| w.choose_key(cx))))
                     .child(cancel)
                     .into_any_element(),
             });
         }
         if let Some(b) = &self.busy {
-            return Some(bar(t.accent).child(div().text_sm().child(b.clone())).into_any_element());
+            return Some(bar(t.accent).child(div().flex_1().min_w_0().text_sm().child(soft_wrap(b))).into_any_element());
         }
         let (text, error) = self.notice.clone().or_else(|| self.error.clone().map(|e| (e, true)))?;
         Some(
             bar(if error { t.danger } else { t.success })
-                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(div().flex_1().min_w_0().text_sm().child(soft_wrap(&text)))
                 .child(icon_button("close", tr("Dismiss"), t).size(px(22.0)).on_click(cx.listener(|w, _, _, cx| {
                     w.notice = None;
                     w.error = None;
@@ -1004,7 +1015,7 @@ impl ArchiveWindow {
                 .child(div().text_xs().text_color(if missing { t.warning } else { t.text_muted }).child(detail))
         };
         let total: usize = self.archives.iter().map(|a| a.files).sum();
-        let mut list = div().id("arch-side").flex().flex_col().gap_1().p_2().w(px(250.0)).flex_none().h_full().overflow_y_scroll().border_r_1().border_color(t.border).child(
+        let mut list = div().id("arch-side").flex().flex_col().gap_1().p_2().w(px(250.0)).flex_none().h_full().border_r_1().border_color(t.border).child(
             row("arch-all".into(), tr("All Archives").to_string(), trf!("{count} files", count = total), self.filter.is_none(), false).on_click(cx.listener(|w, _, _, cx| {
                 w.filter = None;
                 cx.notify();
@@ -1030,8 +1041,7 @@ impl ArchiveWindow {
                     ),
             );
         }
-        list
-            .into_any_element()
+        scrolls("arch-side", list).into_any_element()
     }
 
     fn click(&mut self, id: i64, double: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1109,7 +1119,7 @@ impl ArchiveWindow {
         )
         .track_scroll(&self.list_scroll)
         .size_full();
-        div().flex().flex_col().size_full().child(header).child(div().flex_1().min_h_0().child(rows)).into_any_element()
+        div().flex().flex_col().size_full().child(header).child(div().flex_1().min_h_0().child(rows).child(scroll_bar("arch-list", &self.list_scroll.0.borrow().base_handle))).into_any_element()
     }
 
     fn grid(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1148,7 +1158,7 @@ impl ArchiveWindow {
                 cx.notify();
             }))));
         }
-        grid.into_any_element()
+        grid.child(scroll_bar("arch-grid", &self.grid_scroll)).into_any_element()
     }
 
     /// What is shown of a file: its picture, a video frame, its text, or a note.
@@ -1168,13 +1178,13 @@ impl ArchiveWindow {
             Some(Preview::Text(text)) => div()
                 .id(if big { "arch-text-big" } else { "arch-text" })
                 .size_full()
-                .overflow_y_scroll()
                 .p_3()
                 .rounded(px(t.radius))
                 .bg(t.surface)
                 .font_family("monospace")
                 .text_xs()
-                .child(text.clone())
+                .child(soft_wrap(text))
+                .map(|d| scrolls("arch-text", d))
                 .into_any_element(),
             Some(Preview::Loading) => note(tr("Opening…").to_string(), t.text_muted),
             Some(Preview::Failed(_)) if self.asking.as_ref().is_some_and(|(a, _, _)| *a == f.archive) => div()
@@ -1311,7 +1321,6 @@ impl ArchiveWindow {
             .w(px(PREVIEW_W))
             .flex_none()
             .h_full()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_3()
@@ -1335,7 +1344,7 @@ impl ArchiveWindow {
             )
             .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(f.file_name())))
             .child(info(tr("Archive"), soft_wrap(&if f.remote.is_some() { label_of(&f.archive, f.remote.as_ref(), cx) } else { f.archive.display().to_string() })))
-            .when(f.member.contains('/'), |d| d.child(info(tr("Inside the Archive"), f.member.clone())))
+            .when(f.member.contains('/'), |d| d.child(info(tr("Inside the Archive"), soft_wrap(&f.member))))
             .child(info(tr("Size"), human_size(f.size)))
             .child(info(tr("Modified"), f.modified.format("%Y-%m-%d %H:%M").to_string()))
             .when(!exists, |d| d.child(div().text_xs().text_color(t.warning).child(tr("The archive was moved or deleted"))))
@@ -1349,6 +1358,7 @@ impl ArchiveWindow {
                     .child(button("arch-save", tr("Save To…"), ButtonKind::Normal, t).on_click(cx.listener(move |w, _, _, cx| w.save_to(id, cx))))
                     .when(local, |d| d.child(button("arch-reveal", tr("Show Archive"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::RevealPath { path: archive.clone() })))),
             )
+            .map(|d| scrolls("arch-preview", d))
             .into_any_element()
     }
 }

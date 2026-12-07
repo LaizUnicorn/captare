@@ -110,9 +110,9 @@ impl UploadData {
                 if f.metadata()?.len() > MAX {
                     bail!("text file too large");
                 }
-                let mut s = String::new();
-                f.take(MAX).read_to_string(&mut s)?;
-                Ok(s)
+                let mut b = Vec::new();
+                f.take(MAX).read_to_end(&mut b)?;
+                decode_text(b)
             }
         }
     }
@@ -137,6 +137,50 @@ impl UploadData {
     }
 }
 
+/// The text of a file: UTF-8, UTF-16 with a byte order mark (Windows PowerShell's `>`),
+/// else Windows-1252 ("ANSI"). Anything with NUL bytes is not text.
+pub fn decode_text(bytes: Vec<u8>) -> Result<String> {
+    let utf16 = |unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].as_chunks().0.iter().map(|c| unit(*c)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes.get(..2) {
+        Some([0xff, 0xfe]) => return Ok(utf16(u16::from_le_bytes)),
+        Some([0xfe, 0xff]) => return Ok(utf16(u16::from_be_bytes)),
+        _ => {}
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(e) if e.as_bytes().contains(&0) => bail!("not a text file"),
+        Err(e) => {
+            // 0x80-0x9F differ from Latin-1; the five unassigned ones stay control characters.
+            const HIGH: [char; 32] = [
+                '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›',
+                'œ', '\u{9d}', 'ž', 'Ÿ',
+            ];
+            Ok(e.as_bytes().iter().map(|&b| if (0x80..0xa0).contains(&b) { HIGH[b as usize - 0x80] } else { b as char }).collect())
+        }
+    }
+}
+
+/// The user cancelled (a custom uploader's question, a sign-in): not a failure to retry
+/// or to work around with a fallback destination. Find it with [`is_cancelled`].
+#[derive(Debug)]
+pub struct Cancelled(pub &'static str);
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Whether the user cancelled, see [`Cancelled`].
+pub fn is_cancelled(e: &anyhow::Error) -> bool {
+    e.is::<Cancelled>()
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UploadResult {
     pub url: Option<String>,
@@ -154,9 +198,17 @@ pub struct UploadResult {
     /// uploaded without a link can still be found there (the archive matches on it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,
+    /// The file is stored, but a later step failed (no share link, an unusable link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl UploadResult {
+    /// Note a problem after the file was stored; the first one is kept.
+    pub(crate) fn warn(&mut self, what: &str, e: &anyhow::Error) {
+        self.warning.get_or_insert_with(|| format!("{what}: {e:#}"));
+    }
+
     pub fn with_url(host: &str, url: impl Into<String>, response: &str) -> UploadResult {
         UploadResult { url: Some(url.into()), host: host.to_string(), response: truncate(response, 4096), ..Default::default() }
     }
@@ -466,7 +518,17 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     } else {
         data
     };
-    let mut r = up.upload(ctx, data).map_err(|e| hide_secrets(e, ctx.secrets, id))?;
+    oauth::take_refreshed();
+    let mut r = up.upload(ctx, data).map_err(|e| {
+        // Tokens refreshed on the way are good even though the upload failed, and the old
+        // ones may be spent: queue them for the app to save.
+        let fresh = oauth::take_refreshed();
+        browse::queue_updated_secrets(match up.account() {
+            Some((base, _)) => accounts::unmap(fresh, &base, id),
+            None => fresh,
+        });
+        hide_secrets(e, ctx.secrets, id)
+    })?;
     if r.host.is_empty() {
         r.host = up.name();
     }
@@ -474,10 +536,44 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     if r.remote_name.is_none() && !matches!(data, UploadData::Url(_)) {
         r.remote_name = Some(captare_core::fsutil::sanitize_file_name(data.name()));
     }
-    for u in [&r.url, &r.thumbnail_url, &r.deletion_url, &r.short_url].into_iter().flatten() {
-        check_result_url(u)?;
+    check_links(&mut r, up.as_ref(), kind)?;
+    if let Some(w) = r.warning.take() {
+        let w = format!("{:#}", hide_secrets(anyhow!(w), ctx.secrets, id));
+        log::warn!("uploaded to {id}, but {w}");
+        r.warning = Some(w);
     }
     Ok(r)
+}
+
+/// Keep only usable links. The main link is the upload's result, so a bad one is an error,
+/// except where the file is stored for certain and the link is put together from the
+/// user's settings. Any other bad link is dropped: the file is uploaded by now, and an
+/// error would send it again.
+fn check_links(r: &mut UploadResult, up: &dyn Uploader, kind: DataKind) -> Result<()> {
+    let id = up.account().map(|(base, _)| base).unwrap_or_else(|| up.id());
+    let storage = id == "smb" || browse::supports_browse(&id);
+    let mut bad = Vec::new();
+    for (what, link, required) in [
+        ("link", &mut r.url, !storage),
+        ("thumbnail link", &mut r.thumbnail_url, false),
+        ("deletion link", &mut r.deletion_url, false),
+        ("short link", &mut r.short_url, kind == DataKind::Url),
+    ] {
+        // "Browser protocol" of an FTP server can be ftp(s).
+        let ftp = id == "ftp" && what == "link";
+        match link.as_deref().map(|u| check_result_url(u, ftp)) {
+            Some(Err(e)) if required => return Err(e),
+            Some(Err(e)) => {
+                *link = None;
+                bad.push((what, e));
+            }
+            _ => {}
+        }
+    }
+    for (what, e) in bad {
+        r.warn(&format!("the {what} is unusable"), &e);
+    }
+    Ok(())
 }
 
 /// Shorten `url` with the shortener `id`, returning the short URL.
@@ -510,6 +606,9 @@ pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) ->
 /// Some servers echo the request (tokens, passwords, form fields) in their error bodies,
 /// which end up in notifications and logs: blank out the destination's own secrets.
 fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error {
+    if is_cancelled(&e) {
+        return e;
+    }
     let msg = format!("{e:#}");
     let mut out = msg.clone();
     for (k, v) in &secrets.values {
@@ -520,8 +619,9 @@ fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error 
     if out == msg { e } else { anyhow!(out) }
 }
 
-/// Returned URLs end up in the clipboard and the browser: only http(s), no control chars.
-fn check_result_url(u: &str) -> Result<()> {
+/// Returned URLs end up in the clipboard and the browser: only http(s) (and ftp(s) where
+/// `ftp`), no control chars.
+fn check_result_url(u: &str, ftp: bool) -> Result<()> {
     if u.is_empty() {
         return Ok(());
     }
@@ -529,7 +629,7 @@ fn check_result_url(u: &str) -> Result<()> {
         bail!("server returned a malformed URL");
     }
     let parsed = url::Url::parse(u).map_err(|_| anyhow!("server returned an invalid URL: {}", http::snippet(u)))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
+    if !matches!(parsed.scheme(), "http" | "https") && !(ftp && matches!(parsed.scheme(), "ftp" | "ftps")) {
         bail!("server returned a non-web URL scheme {:?}", parsed.scheme());
     }
     Ok(())
@@ -606,10 +706,45 @@ mod tests {
 
     #[test]
     fn result_url_check() {
-        assert!(check_result_url("https://a.b/c").is_ok());
-        assert!(check_result_url("javascript:alert(1)").is_err());
-        assert!(check_result_url("file:///etc/passwd").is_err());
-        assert!(check_result_url("https://a.b/\nfoo").is_err());
+        assert!(check_result_url("https://a.b/c", false).is_ok());
+        let up = |id: &str| Registry::new(vec![]).get(id).unwrap();
+        let res = |url: &str| UploadResult { url: Some(url.into()), deletion_url: Some("/delete/1".into()), ..Default::default() };
+        // A bad deletion link never fails an upload that is stored by now.
+        let mut r = res("https://a.b/c");
+        check_links(&mut r, up("catbox").as_ref(), DataKind::File).unwrap();
+        assert_eq!((r.url.as_deref(), &r.deletion_url), (Some("https://a.b/c"), &None));
+        assert!(r.warning.is_some_and(|w| w.contains("deletion link")));
+        // A host's bad main link does; one built from a storage's settings doesn't.
+        assert!(check_links(&mut res("nope"), up("catbox").as_ref(), DataKind::File).is_err());
+        let mut r = res("nope");
+        check_links(&mut r, up("webdav").as_ref(), DataKind::File).unwrap();
+        assert_eq!(r.url, None);
+        let mut r = res("ftps://a.b/c");
+        check_links(&mut r, up("ftp").as_ref(), DataKind::File).unwrap();
+        assert_eq!(r.url.as_deref(), Some("ftps://a.b/c"));
+        let mut short = UploadResult { short_url: Some("nope".into()), ..Default::default() };
+        assert!(check_links(&mut short, up("is_gd").as_ref(), DataKind::Url).is_err(), "a shortener's link is its result");
+        assert!(check_result_url("javascript:alert(1)", true).is_err());
+        assert!(check_result_url("file:///etc/passwd", true).is_err());
+        assert!(check_result_url("https://a.b/\nfoo", false).is_err());
+        assert!(check_result_url("ftp://a.b/c", true).is_ok());
+        assert!(check_result_url("ftp://a.b/c", false).is_err());
+    }
+
+    #[test]
+    fn text_files_in_other_encodings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.txt");
+        let text = |b: &[u8]| {
+            std::fs::write(&p, b).unwrap();
+            UploadData::from_path(&p).text()
+        };
+        let utf16 = |bom: u16, f: fn(u16) -> [u8; 2]| std::iter::once(bom).chain("né €\r\n".encode_utf16()).flat_map(f).collect::<Vec<u8>>();
+        assert_eq!(text("né €".as_bytes()).unwrap(), "né €");
+        assert_eq!(text(&utf16(0xfeff, u16::to_le_bytes)).unwrap(), "né €\r\n");
+        assert_eq!(text(&utf16(0xfeff, u16::to_be_bytes)).unwrap(), "né €\r\n");
+        assert_eq!(text(b"n\xe9 \x80 \x93x\x94").unwrap(), "né € “x”");
+        assert!(text(b"\x89PNG\0\0\xff").is_err());
     }
 
     #[test]

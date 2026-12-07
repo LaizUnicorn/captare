@@ -55,6 +55,12 @@ pub(crate) fn remote_segments(template: &str, host: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the sub-folder setting is a path from the server's root (`/var/www/img`)
+/// instead of below the login folder.
+pub(crate) fn is_absolute(options: &toml::Table) -> bool {
+    crate::option_str(options, "subfolder").trim_start().starts_with('/')
+}
+
 /// Public URL per ShareX: HttpHomePath (+ sub-folder when enabled) + file name;
 /// without a home path, `<browser protocol>://host/<sub-folder>/<file>`.
 pub(crate) fn public_url(home: &str, host: &str, browser_protocol: &str, segs: &[String], file: &str, auto_add_subfolder: bool, no_ext: bool) -> String {
@@ -102,7 +108,7 @@ impl Uploader for Ftp {
             SettingField::new("password", "Password", Secret),
             SettingField::new("key_path", "SFTP private key (optional)", FilePath).help("OpenSSH private key file; used instead of the password."),
             SettingField::new("key_passphrase", "Key passphrase", Secret),
-            SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo").help("Remote folder; name tokens like %y, %mo, %d and %host work."),
+            SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo").help("Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /."),
             SettingField::new("http_home", "HTTP home path", Text).help("URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host."),
             SettingField::new("http_home_add_subfolder", "Add sub-folder to HTTP home path", Bool).default("true"),
             SettingField::new("http_no_extension", "Remove file extension from URL", Bool).default("false"),
@@ -225,19 +231,46 @@ impl Target {
     }
 }
 
+/// No read or write on `s` may take longer than the upload timeout (without this a silent
+/// server blocks forever).
+pub(crate) fn limit_stalls(s: &std::net::TcpStream, ctx: &UploadContext) -> std::io::Result<()> {
+    let t = Some(crate::http::stall_timeout(ctx.settings));
+    s.set_read_timeout(t)?;
+    s.set_write_timeout(t)
+}
+
+/// [`limit_stalls`] on every connection before its TLS handshake: in active mode the library
+/// accepts the data connection itself, without limits.
+#[derive(Debug)]
+struct LimitedTls {
+    inner: suppaftp::RustlsConnector,
+    stall: Duration,
+}
+
+impl suppaftp::TlsConnector for LimitedTls {
+    type Stream = <suppaftp::RustlsConnector as suppaftp::TlsConnector>::Stream;
+
+    fn connect(&self, domain: &str, s: std::net::TcpStream) -> suppaftp::FtpResult<Self::Stream> {
+        s.set_read_timeout(Some(self.stall)).and_then(|()| s.set_write_timeout(Some(self.stall))).map_err(suppaftp::FtpError::ConnectionError)?;
+        self.inner.connect(domain, s)
+    }
+}
+
 /// Connect, secure (FTPS), set the transfer mode, log in and switch to binary.
 pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
     use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
     crate::http::guard_test_host(host)?;
     let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.next().ok_or_else(|| anyhow!("cannot resolve {host}"))?;
-    let tls = RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false)));
+    let stall = crate::http::stall_timeout(ctx.settings);
+    let tls = LimitedTls { inner: RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false))), stall };
+    let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+    limit_stalls(&s, ctx)?;
     let mut ftp = match proto {
         Protocol::FtpsImplicit => {
-            let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))?;
             RustlsFtpStream::connect_secure_implicit_with_stream(s, tls, host).map_err(|e| anyhow!("FTPS connect failed: {e}"))?
         }
         _ => {
-            let ftp = RustlsFtpStream::connect_timeout(addr, Duration::from_secs(20)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+            let ftp = RustlsFtpStream::connect_with_stream(s).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
             if proto == Protocol::FtpsExplicit {
                 ftp.into_secure(tls, host).map_err(|e| anyhow!("FTPS (AUTH TLS) failed: {e}"))?
             } else {
@@ -245,6 +278,15 @@ pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port
             }
         }
     };
+    ftp = ftp.passive_stream_builder(move |addr| {
+        let open = || {
+            let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))?;
+            s.set_read_timeout(Some(stall))?;
+            s.set_write_timeout(Some(stall))?;
+            Ok(s)
+        };
+        open().map_err(suppaftp::FtpError::ConnectionError)
+    });
     if ctx.opt_bool("active_mode", false) {
         ftp = ftp.active_mode(Duration::from_secs(30));
     } else {
@@ -260,13 +302,19 @@ pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port
 #[allow(clippy::too_many_arguments)]
 fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str, segs: &[String], file: &str, data: &UploadData) -> Result<()> {
     let mut ftp = ftp_connect(ctx, proto, host, port, user)?;
+    if is_absolute(ctx.options) {
+        ftp.cwd("/").map_err(|e| anyhow!("cannot enter the server's root folder: {e}"))?;
+    }
     for s in segs {
         // Ignore "already exists"; the cwd that follows is authoritative.
         let _ = ftp.mkdir(s);
         ftp.cwd(s).map_err(|e| anyhow!("cannot enter remote folder {s:?}: {e}"))?;
     }
     let mut r = Progress { inner: data_reader(data)?, sent: 0, total: data.len().unwrap_or(0), ctx };
-    ftp.put_file(file, &mut r).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    let mut out = ftp.put_with_stream(file).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    limit_stalls(out.get_ref().get_ref(), ctx)?;
+    std::io::copy(&mut r, &mut out).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    out.finish().map_err(|e| anyhow!("FTP upload failed: {e}"))?;
     let _ = ftp.quit();
     Ok(())
 }
@@ -394,7 +442,7 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
         use tokio::io::AsyncWriteExt;
         let conn = sftp_connect(ctx, host, port, user, seen2).await?;
         let sftp = &conn.sftp;
-        let mut dir = String::from(".");
+        let mut dir = String::from(if is_absolute(ctx.options) { "" } else { "." });
         for s in segs {
             dir = format!("{dir}/{s}");
             if !sftp.try_exists(&dir).await.unwrap_or(false) {
@@ -484,14 +532,15 @@ mod tests {
         assert!(e.contains("host key changed"), "{e}");
     }
 
-    /// Minimal in-process FTP server: verifies the command sequence and stored bytes.
-    #[test]
-    fn plain_ftp_upload_against_mock() {
+    type Session = (Vec<String>, Vec<u8>);
+
+    /// Minimal in-process FTP server for one session; sends the commands and stored bytes.
+    fn mock_ftp() -> (u16, std::sync::mpsc::Receiver<Session>) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let ctrl = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = ctrl.local_addr().unwrap().port();
-        let (tx, rx) = std::sync::mpsc::channel::<(Vec<String>, Vec<u8>)>();
+        let (tx, rx) = std::sync::mpsc::channel::<Session>();
         std::thread::spawn(move || {
             let (s, _) = ctrl.accept().unwrap();
             let mut w = s.try_clone().unwrap();
@@ -532,12 +581,134 @@ mod tests {
             }
             tx.send((log, stored)).unwrap();
         });
+        (port, rx)
+    }
+
+    fn ftp_env(port: u16, subfolder: &str) -> crate::mock::Env {
         let mut env = crate::mock::Env::new();
-        for (k, v) in [("protocol", "FTP"), ("host", "127.0.0.1"), ("username", "bob"), ("subfolder", "shots"), ("http_home", "https://i.example")] {
+        for (k, v) in [("protocol", "FTP"), ("host", "127.0.0.1"), ("username", "bob"), ("subfolder", subfolder), ("http_home", "https://i.example")] {
             env.options.insert(k.into(), v.into());
         }
         env.options.insert("port".into(), (port as i64).into());
         env.secrets.set("ftp.password", "pw");
+        env
+    }
+
+    #[test]
+    fn absolute_subfolder_starts_at_the_root() {
+        let (port, rx) = mock_ftp();
+        let mut env = ftp_env(port, "/srv/img");
+        env.options.insert("http_home_add_subfolder".into(), false.into());
+        let data = UploadData::Text { text: "x".into(), name: "a.txt".into() };
+        assert_eq!(Ftp.upload(&env.ctx(), &data).unwrap().url.as_deref(), Some("https://i.example/a.txt"));
+        let cwd: Vec<String> = rx.recv().unwrap().0.into_iter().filter(|l| l.starts_with("CWD")).collect();
+        assert_eq!(cwd, ["CWD /", "CWD srv", "CWD img"]);
+    }
+
+    /// A server that accepts and then says nothing (a wrong port) must not block forever.
+    #[test]
+    fn silent_server_times_out() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut env = ftp_env(l.local_addr().unwrap().port(), "x");
+        env.settings.timeout_secs = 5;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Ftp.upload(&env.ctx(), &UploadData::Text { text: "x".into(), name: "a.txt".into() }).is_err());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(30)), Ok(true));
+    }
+
+    /// An active-mode server for one session: connects back for each transfer command and
+    /// sends `listing`, or with `None` nothing, holding the connection open.
+    fn active_ftp(listing: Option<&'static str>) -> u16 {
+        use std::io::{BufRead, BufReader, Write};
+        let ctrl = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ctrl.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (s, _) = ctrl.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let (mut back, mut held) = (0u16, Vec::new());
+            w.write_all(b"220 mock\r\n").unwrap();
+            for line in BufReader::new(s).lines().map_while(Result::ok) {
+                let reply: &[u8] = match line.split(' ').next().unwrap_or("") {
+                    "USER" => b"331 pw\r\n",
+                    "PASS" => b"230 ok\r\n",
+                    "TYPE" => b"200 ok\r\n",
+                    "PORT" => {
+                        let n: Vec<u16> = line[5..].split(',').map(|n| n.trim().parse().unwrap()).collect();
+                        back = n[4] * 256 + n[5];
+                        b"200 ok\r\n"
+                    }
+                    "MLSD" if listing.is_some() => b"500 what\r\n",
+                    "LIST" | "MLSD" => {
+                        w.write_all(b"150 go\r\n").unwrap();
+                        let mut d = std::net::TcpStream::connect(("127.0.0.1", back)).unwrap();
+                        match listing {
+                            Some(l) => {
+                                d.write_all(l.as_bytes()).unwrap();
+                                drop(d);
+                                b"226 done\r\n"
+                            }
+                            None => {
+                                held.push(d);
+                                continue;
+                            }
+                        }
+                    }
+                    _ => b"221 bye\r\n",
+                };
+                if w.write_all(reply).is_err() {
+                    break;
+                }
+            }
+        });
+        port
+    }
+
+    fn list_active(port: u16) -> Result<Vec<String>> {
+        let mut env = ftp_env(port, "");
+        env.options.insert("active_mode".into(), true.into());
+        env.settings.timeout_secs = 5;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = crate::browse::list(&crate::Registry::new(vec![]), "ftp", &env.ctx(), "shots");
+            let _ = tx.send(r.map(|l| l.into_iter().map(|e| e.name).collect()));
+        });
+        rx.recv_timeout(Duration::from_secs(40)).expect("the listing never ended")
+    }
+
+    #[test]
+    fn active_mode_lists_without_mlsd() {
+        let port = active_ftp(Some("-rw-rw-r-- 1 0 1 8192 Nov 5 2018 a b.png\r\ndrwxr-xr-x 2 0 1 4096 Nov 5 2018 old\r\n"));
+        let mut names = list_active(port).unwrap();
+        names.sort();
+        assert_eq!(names, ["a b.png", "old"]);
+    }
+
+    #[test]
+    fn active_mode_listing_from_a_silent_server_ends() {
+        assert!(list_active(active_ftp(None)).is_err());
+    }
+
+    /// The handshake on an accepted (active mode) connection has a limit too.
+    #[test]
+    fn tls_with_a_silent_server_ends() {
+        use suppaftp::{TlsConnector as _, TlsStream as _};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let tls = LimitedTls { inner: suppaftp::RustlsConnector::from(tls_config(false)), stall: Duration::from_millis(300) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = tls.connect("localhost", s).unwrap();
+            let _ = tx.send(s.mut_ref().read(&mut [0; 8]).is_err());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(true));
+    }
+
+    #[test]
+    fn plain_ftp_upload_against_mock() {
+        let (port, rx) = mock_ftp();
+        let env = ftp_env(port, "shots");
         let data = UploadData::Bytes { data: Arc::new(b"HELLO FTP".to_vec()), name: "a.png".into(), mime: "image/png".into() };
         let r = Ftp.upload(&env.ctx(), &data).unwrap();
         assert_eq!(r.url.as_deref(), Some("https://i.example/shots/a.png"));

@@ -84,10 +84,11 @@ pub(super) fn local_download(ctx: &UploadContext, path: &str, dest: &Path) -> Re
     if !meta.is_file() {
         bail!("{path:?} is not a file");
     }
-    if meta.len() > MAX_DOWNLOAD {
-        bail!("file is too large");
+    let max = max_download(dest);
+    if meta.len() > max {
+        return Err(crate::http::no_room(meta.len(), max));
     }
     let f = std::fs::File::open(&src).with_context(|| format!("cannot open {}", src.display()))?;
-    copy_capped(f, dest, MAX_DOWNLOAD, meta.len(), ctx.progress, ctx.cancel)?;
+    copy_capped(f, dest, max, meta.len(), ctx.progress, ctx.cancel)?;
     Ok(())
 }

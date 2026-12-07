@@ -209,6 +209,31 @@ pub fn expand_home(p: &str) -> PathBuf {
     }
 }
 
+/// Bytes this user can still write on the disk holding folder `dir`; `None` when the system
+/// doesn't tell.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut free = 0u64;
+        let dir = windows::core::HSTRING::from(dir.as_os_str());
+        // SAFETY: a NUL-terminated path and an out pointer that lives for the call.
+        unsafe { GetDiskFreeSpaceExW(&dir, Some(&mut free), None, None) }.ok()?;
+        Some(free)
+    }
+    #[cfg(unix)]
+    #[allow(clippy::unnecessary_cast)] // The field types differ between systems.
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: statvfs is plain data; a NUL-terminated path and a valid out pointer.
+        unsafe {
+            let mut s: libc::statvfs = std::mem::zeroed();
+            (libc::statvfs(dir.as_ptr(), &mut s) == 0).then(|| (s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +267,13 @@ mod tests {
         assert!(safe_join(base, "../x").is_err());
         assert!(safe_join(base, "/abs").is_err());
         assert_eq!(safe_join(base, "2026/11/shot.png").unwrap(), Path::new("/tmp/base/2026/11/shot.png"));
+    }
+
+    #[test]
+    fn free_space_of_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_space(dir.path()).unwrap() > 0);
+        assert_eq!(free_space(&dir.path().join("missing")), None);
     }
 
     #[test]

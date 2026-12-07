@@ -101,7 +101,7 @@ impl gpui::Render for MessageView {
 impl MessageView {
     fn render_root(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement + gpui::Styled + use<> {
         use crate::ui::widgets::*;
-        use gpui::{SharedString, div, prelude::*};
+        use gpui::{div, prelude::*};
         let t = crate::theme::Theme::get(cx).clone();
         window_root(&t)
             .track_focus(&self.focus)
@@ -110,19 +110,19 @@ impl MessageView {
                     w.remove_window();
                 }
             }))
-            .child(
+            .child(crate::ui::scroll::scrolls(
+                "message-body",
                 div()
                     .id("message-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .p_5()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(self.heading.clone())))
-                    .child(div().text_color(t.text_muted).child(SharedString::from(self.message.clone()))),
-            )
+                    .child(div().flex_none().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(&self.heading)))
+                    .child(div().flex_none().text_color(t.text_muted).child(soft_wrap(&self.message))),
+            ))
             .child(
                 div()
                     .flex()
@@ -140,7 +140,7 @@ impl MessageView {
 /// included, since the click gives the window focus).
 pub fn code_block(id: &str, text: String, t: &crate::theme::Theme) -> gpui::Div {
     use crate::ui::widgets::*;
-    use gpui::{ElementId, SharedString, div, prelude::*};
+    use gpui::{ElementId, div, prelude::*};
     let copied = text.clone();
     div()
         .flex()
@@ -157,7 +157,7 @@ pub fn code_block(id: &str, text: String, t: &crate::theme::Theme) -> gpui::Div 
                 .border_color(t.border)
                 .text_xs()
                 .font_family("monospace")
-                .children(text.lines().map(|l| div().min_h(gpui::px(14.0)).child(SharedString::from(l.to_string()))).collect::<Vec<_>>()),
+                .children(text.lines().map(|l| div().min_h(gpui::px(14.0)).child(soft_wrap(l))).collect::<Vec<_>>()),
         )
         .child(icon_text_button(ElementId::Name(format!("{id}-copy").into()), "copy", crate::i18n::tr("Copy"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));

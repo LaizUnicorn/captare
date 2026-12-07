@@ -175,6 +175,12 @@ impl Render for Pin {
     }
 }
 
+/// The image as shown: within the largest texture the GPU takes (16384 pixels a side), as a
+/// long scrolling capture is larger. Copy, save and edit use the full image.
+fn shown(image: &RgbaImage) -> Arc<RenderImage> {
+    crate::images::into_render(captare_image::encode::thumbnail(image, 16000, 16000))
+}
+
 pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
     let (iw, ih) = (image.width() as f32, image.height() as f32);
     let display = crate::ui::window::primary_area(cx);
@@ -196,7 +202,7 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         window_decorations: Some(gpui::WindowDecorations::Client),
         ..Default::default()
     };
-    let render = crate::images::to_render(&image);
+    let render = shown(&image);
     let res = cx.open_window(opts, move |window, cx| {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -222,5 +228,18 @@ pub fn close_all(cx: &mut App) {
     let pins = PINS.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for h in pins {
         let _ = h.update(cx, |_, w, _| w.remove_window());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_images_fit_a_texture() {
+        let s = shown(&RgbaImage::new(40, 20000)).size(0);
+        assert_eq!((s.width.0, s.height.0), (32, 16000));
+        let s = shown(&RgbaImage::new(300, 200)).size(0);
+        assert_eq!((s.width.0, s.height.0), (300, 200));
     }
 }

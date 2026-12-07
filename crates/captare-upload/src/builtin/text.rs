@@ -125,7 +125,7 @@ impl Uploader for Pastebin {
         let expire = ctx.opt_or("expire", "N");
         let format = ctx.opt_or("format", "text");
         let name = data.name().to_string();
-        let mut fields = vec![
+        let fields = vec![
             ("api_dev_key", dev),
             ("api_option", "paste"),
             ("api_paste_code", text.as_str()),
@@ -136,20 +136,36 @@ impl Uploader for Pastebin {
         ];
         let api = ctx.api("https://pastebin.com");
         let mut updated = vec![];
-        let login_key;
         let user = ctx.opt("username");
-        if let Some(u) = ctx.secret("pastebin", "user_key") {
-            fields.push(("api_user_key", u));
-        } else if let (false, Some(pw)) = (user.trim().is_empty(), ctx.secret("pastebin", "password")) {
+        let pw = ctx.secret("pastebin", "password").unwrap_or_default();
+        let who = [user.as_str(), pw];
+        let can_login = !user.trim().is_empty() && !pw.is_empty();
+        let mut login = || -> Result<String> {
             let r = ctx.send(Request::post(format!("{api}/api/api_login.php")).form(&[("api_dev_key", dev), ("api_user_name", &user), ("api_user_password", pw)]))?;
             if r.body.starts_with("Bad API request") || !r.is_success() {
                 bail!("Pastebin login: {}", snippet(&r.body));
             }
-            login_key = r.body.trim().to_string();
-            updated.push(("pastebin.user_key".to_string(), login_key.clone()));
-            fields.push(("api_user_key", login_key.as_str()));
-        }
-        let resp = ctx.send(Request::post(format!("{api}/api/api_post.php")).form(&fields))?;
+            let key = r.body.trim().to_string();
+            updated.push(("pastebin.user_key".to_string(), key.clone()));
+            updated.push(("pastebin.login".to_string(), super::login_mark(&key, &who)));
+            Ok(key)
+        };
+        let post = |user_key: Option<&str>| {
+            let mut f = fields.clone();
+            f.extend(user_key.map(|k| ("api_user_key", k)));
+            ctx.send(Request::post(format!("{api}/api/api_post.php")).form(&f))
+        };
+        // A key from a login that was changed since is not used any more.
+        let cached = ctx.secret("pastebin", "user_key").filter(|k| !(can_login && super::from_other_login(ctx.secret("pastebin", "login"), k, &who)));
+        let resp = match cached {
+            Some(k) => {
+                let r = post(Some(k))?;
+                // "Bad API request, invalid or expired api_user_key"
+                if can_login && r.body.starts_with("Bad API request") && r.body.contains("api_user_key") { post(Some(&login()?))? } else { r }
+            }
+            None if can_login => post(Some(&login()?))?,
+            None => post(None)?,
+        };
         if resp.body.starts_with("Bad API request") {
             bail!("Pastebin: {}", snippet(&resp.body));
         }

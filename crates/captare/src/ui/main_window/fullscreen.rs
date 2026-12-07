@@ -25,9 +25,10 @@ impl MainWindow {
             // The monitor under the main window, with true logical bounds from the capture
             // backend (gpui's display bounds are off on fractional scaling).
             let center = window.bounds().center();
+            let on = window.display(cx).map(|d| d.id());
             cx.spawn(async move |_, cx| {
                 let layout = cx.background_spawn(async move { AppState::with_capturer(&cap, backend, |c| c.layout()) }).await.ok();
-                cx.update(|cx| open_surface(main, layout, center, cx));
+                cx.update(|cx| open_surface(main, layout, center, on, cx));
             })
             .detach();
         } else {
@@ -42,7 +43,7 @@ impl MainWindow {
     }
 }
 
-fn open_surface(main: Entity<MainWindow>, layout: Option<captare_core::geometry::Layout>, center: gpui::Point<Pixels>, cx: &mut App) {
+fn open_surface(main: Entity<MainWindow>, layout: Option<captare_core::geometry::Layout>, center: gpui::Point<Pixels>, on: Option<gpui::DisplayId>, cx: &mut App) {
     if let Some(l) = &layout {
         crate::ui::window::remember_layout(l);
     }
@@ -50,12 +51,15 @@ fn open_surface(main: Entity<MainWindow>, layout: Option<captare_core::geometry:
     let (bounds, display) = match layout.as_ref().and_then(|l| {
         l.monitors
             .iter()
-            .find(|m| m.logical.contains(f32::from(center.x) as i32, f32::from(center.y) as i32))
+            // Windows: by the display itself (with different scaling one position can mean a
+            // place on two monitors).
+            .find(|m| cfg!(windows) && on.is_some() && crate::ui::overlay::match_display(&displays, m) == on)
+            .or_else(|| l.monitors.iter().find(|m| crate::ui::window::monitor_area(m).contains(&center)))
             .or_else(|| l.monitors.iter().find(|m| m.primary))
             .or(l.monitors.first())
     }) {
         Some(m) => (
-            gpui::Bounds::new(gpui::point(px(m.logical.x as f32), px(m.logical.y as f32)), gpui::size(px(m.logical.w as f32), px(m.logical.h as f32))),
+            crate::ui::window::monitor_area(m),
             crate::ui::overlay::match_display(&displays, m),
         ),
         None => match cx.primary_display() {

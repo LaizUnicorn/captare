@@ -58,11 +58,12 @@ impl ExtraView {
                 };
                 self.cmp_paths[i] = Some(p.clone());
                 cx.spawn(async move |this, cx| {
-                    let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+                    let r = cx.background_spawn(async move { captare_image::encode::open(&p).map(|img| (crate::ui::tools::render_to_fit(&img), img)) }).await;
                     let _ = this.update(cx, |v, cx| {
                         match r {
-                            Ok(img) => {
-                                v.cmp_render[i] = Some(crate::images::to_render(&img));
+                            Ok((shown, img)) => {
+                                let old = v.cmp_render[i].replace(shown);
+                                v.stale.push(old);
                                 v.cmp[i] = Some(Arc::new(img));
                                 v.compute_diff(cx);
                             }
@@ -105,8 +106,10 @@ impl ExtraView {
         let effects = match self.tool {
             ExtraTool::ImageBeautifier => self.beautify_effects(),
             ExtraTool::ImageWatermark => self.watermark_effects(),
+            ExtraTool::IconConverter => Vec::new(),
             _ => return,
         };
+        let max = if self.tool == ExtraTool::IconConverter { (256, 256) } else { (1200, 900) };
         let full = self.tool == ExtraTool::ImageBeautifier;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -117,7 +120,7 @@ impl ExtraView {
                 .background_spawn(async move {
                     // Watermark previews at reduced size; the beautifier keeps the full
                     // image because Save/Copy/Upload use the rendered result.
-                    let base = if full { (*src).clone() } else { captare_image::encode::thumbnail(&src, 1200, 900) };
+                    let base = if full { (*src).clone() } else { captare_image::encode::thumbnail(&src, max.0, max.1) };
                     let out = captare_image::effects::apply(base, &effects);
                     let shown = captare_image::encode::thumbnail(&out, 1600, 1200);
                     (crate::images::into_render(shown), Arc::new(out))
@@ -125,7 +128,8 @@ impl ExtraView {
                 .await;
             let _ = this.update(cx, |v, cx| {
                 if v.preview_gen == generation {
-                    v.preview = Some(render);
+                    let old = v.preview.replace(render);
+                    v.stale.push(old);
                     v.result = Some(result);
                     cx.notify();
                 }
@@ -175,9 +179,15 @@ impl ExtraView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let (img, pct) = cx.background_spawn(async move { difference(&a, &b) }).await;
+            let (shown, pct) = cx
+                .background_spawn(async move {
+                    let (img, pct) = difference(&a, &b);
+                    (crate::ui::tools::render_to_fit(&img), pct)
+                })
+                .await;
             let _ = this.update(cx, |v, cx| {
-                v.diff = Some(crate::images::into_render(img));
+                let old = v.diff.replace(shown);
+                v.stale.push(old);
                 v.diff_pct = Some(pct);
                 cx.notify();
             });
@@ -253,7 +263,8 @@ impl ExtraView {
             let _ = this.update(cx, |v, cx| {
                 if v.frame_gen == generation {
                     let [a, b] = frames;
-                    v.frames = [a.map(crate::images::into_render), b.map(crate::images::into_render)];
+                    let old = std::mem::replace(&mut v.frames, [a.map(crate::images::into_render), b.map(crate::images::into_render)]);
+                    old.into_iter().for_each(|o| v.stale.push(o));
                     cx.notify();
                 }
             });
@@ -352,24 +363,20 @@ impl ExtraView {
         self.job(
             cx,
             move |cancel, count| {
-                let mut written = Vec::new();
-                for (input, out) in plans {
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
+                let batch = crate::ui::tools::each_file(&plans, |(input, _)| input, &cancel, |(input, out)| {
                     // Lossless when the format allows (JPEG/PNG/WebP keep their pixels
                     // and the JPEG orientation); re-encode otherwise.
                     if tool == ExtraTool::StripMetadata
-                        && let Some(clean) = strip_lossless(&input)?
+                        && let Some(clean) = strip_lossless(input)?
                     {
                         if let Some(parent) = out.parent() {
                             fsutil::ensure_dir(parent, 0o755)?;
                         }
-                        written.push(fsutil::write_unique(&out, &clean)?);
+                        let file = fsutil::write_unique(out, &clean)?;
                         count.fetch_add(1, Ordering::Relaxed);
-                        continue;
+                        return Ok(file);
                     }
-                    let img = captare_image::encode::open(&input)?;
+                    let img = captare_image::encode::open(input)?;
                     let img = match tool {
                         ExtraTool::ImageResizer => resize_image(&img, resize),
                         ExtraTool::ImageWatermark => captare_image::effects::apply(img, &effects),
@@ -381,21 +388,23 @@ impl ExtraView {
                         (ExtraTool::ImageResizer, ConvFormat::Img(f)) if out.extension().and_then(|e| e.to_str()) == Some(f.extension()) => {
                             encode_as(&img, f, quality, png_compression)?
                         }
-                        _ => encode_as(&img, format_for_path(&out), quality, png_compression)?,
+                        _ => encode_as(&img, format_for_path(out), quality, png_compression)?,
                     };
                     if let Some(parent) = out.parent() {
                         fsutil::ensure_dir(parent, 0o755)?;
                     }
-                    written.push(fsutil::write_unique(&out, &bytes)?);
+                    let file = fsutil::write_unique(out, &bytes)?;
                     count.fetch_add(1, Ordering::Relaxed);
-                }
-                Ok(written)
+                    Ok(file)
+                });
+                Ok(batch)
             },
-            move |v, written, cx| {
-                v.status = match &out_dir {
+            move |v, (written, failed), cx| {
+                let done = match &out_dir {
                     Some(d) => trn!("Wrote {n} file to {folder}", "Wrote {n} files to {folder}", written.len(), folder = d.display()),
                     None => trn!("Wrote {n} file", "Wrote {n} files", written.len()),
                 };
+                v.status = crate::ui::tools::batch_status(done, written.len(), &failed);
                 if let Some(first) = written.first() {
                     crate::ui::tools::reveal(first.clone(), cx);
                 }

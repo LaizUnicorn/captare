@@ -74,6 +74,8 @@ unsafe extern "system" fn monitor_cb(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, 
 struct Mon {
     monitor: Monitor,
     physical: Rect,
+    /// Pixels per unit of Captare's logical space, see [`pixels_per_unit`].
+    unit: f64,
     /// The part the taskbar and docked bars leave free, physical.
     work: Rect,
 }
@@ -82,9 +84,19 @@ fn monitors() -> Vec<Monitor> {
     physical_monitors().into_iter().map(|m| m.monitor).collect()
 }
 
-/// gpui's logical rectangle for a monitor at physical `r` with `scale`.
-fn monitor_logical(r: Rect, scale: f64) -> Rect {
-    let f = |v: i32| (v as f64 / scale).round() as i32;
+/// Pixels per unit of Captare's logical space, for monitors with these scales. With one
+/// scale for all of them it is that scale, as in gpui. With different ones the space is the
+/// desktop's pixels: each monitor divided by its own scale would overlap its neighbour or
+/// leave a gap, and an area across both could not be told.
+fn pixels_per_unit(scales: impl IntoIterator<Item = f64>) -> f64 {
+    let mut scales = scales.into_iter();
+    let first = scales.next().unwrap_or(1.0);
+    if scales.all(|s| s == first) { first } else { 1.0 }
+}
+
+/// The logical rectangle of a monitor at physical `r`.
+fn monitor_logical(r: Rect, unit: f64) -> Rect {
+    let f = |v: i32| (v as f64 / unit).round() as i32;
     Rect::new(f(r.x), f(r.y), f(r.w), f(r.h))
 }
 
@@ -103,8 +115,7 @@ fn monitor_for(mons: &[Mon], r: Rect) -> Option<&Mon> {
 /// Physical rectangle `r` in Captare's logical coordinates, by the monitor it is on.
 fn to_logical(mons: &[Mon], r: Rect) -> Rect {
     let Some(m) = monitor_for(mons, r) else { return r };
-    let s = m.monitor.scale.max(0.1);
-    let f = |v: i32| (v as f64 / s).round() as i32;
+    let f = |v: i32| (v as f64 / m.unit).round() as i32;
     Rect::new(m.monitor.logical.x + f(r.x - m.physical.x), m.monitor.logical.y + f(r.y - m.physical.y), f(r.w), f(r.h))
 }
 
@@ -114,13 +125,17 @@ pub(crate) fn to_screen_pixels(r: Rect) -> Rect {
     to_physical(&physical_monitors(), r)
 }
 
+/// The whole desktop in physical pixels.
+pub(crate) fn virtual_screen() -> Rect {
+    physical_monitors().iter().fold(Rect::default(), |acc, m| acc.union(&m.physical))
+}
+
 fn to_physical(mons: &[Mon], r: Rect) -> Rect {
     let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
     let Some(m) = mons.iter().find(|m| m.monitor.logical.contains(cx, cy)).or_else(|| mons.iter().find(|m| m.monitor.logical.intersect(&r).is_some())) else {
         return r;
     };
-    let s = m.monitor.scale;
-    let f = |v: i32| (v as f64 * s).round() as i32;
+    let f = |v: i32| (v as f64 * m.unit).round() as i32;
     Rect::new(m.physical.x + f(r.x - m.monitor.logical.x), m.physical.y + f(r.y - m.monitor.logical.y), f(r.w), f(r.h))
 }
 
@@ -130,7 +145,7 @@ fn physical_monitors() -> Vec<Mon> {
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(monitor_cb), LPARAM(&mut handles as *mut _ as isize));
     }
-    handles
+    let mut mons: Vec<Mon> = handles
         .into_iter()
         .filter_map(|h| {
             let mut info = MONITORINFOEXW::default();
@@ -154,9 +169,20 @@ fn physical_monitors() -> Vec<Mon> {
                 refresh_mhz: 0,
                 primary: info.monitorInfo.dwFlags & 1 != 0,
             };
-            Some(Mon { monitor, physical: r, work: to_rect(&info.monitorInfo.rcWork) })
+            Some(Mon { monitor, physical: r, unit: scale, work: to_rect(&info.monitorInfo.rcWork) })
         })
-        .collect()
+        .collect();
+    share_units(&mut mons);
+    mons
+}
+
+/// Put all monitors in one logical space ([`pixels_per_unit`]).
+fn share_units(mons: &mut [Mon]) {
+    let unit = pixels_per_unit(mons.iter().map(|m| m.monitor.scale));
+    for m in mons {
+        m.unit = unit;
+        m.monitor.logical = monitor_logical(m.physical, unit);
+    }
 }
 
 /// BitBlt a virtual-screen rectangle into an RGBA image.
@@ -504,25 +530,51 @@ pub fn pressed_special_key() -> Option<String> {
 /// above the monitor (4 px at 100 %), which shifted the frozen screen up, left the bottom
 /// rows unselectable and offset selections.
 pub fn raise_overlay(hwnd: isize) {
+    raise_over(HWND(hwnd as *mut _), None);
+}
+
+/// Where a window must go for its drawing area to cover `target`, given where the window
+/// and its drawing area are now.
+fn window_for(window: Rect, drawing: Rect, target: Rect) -> Rect {
+    Rect::new(target.x - (drawing.x - window.x), target.y - (drawing.y - window.y), target.w + window.w - drawing.w, target.h + window.h - drawing.h)
+}
+
+/// [`raise_overlay`], with the drawing area over `area` (physical pixels) instead of at its
+/// monitor's corner.
+fn raise_over(hwnd: HWND, area: Option<Rect>) {
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    let hwnd = HWND(hwnd as *mut _);
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
     let name = wide("NonRudeHWND");
     // SAFETY: a valid window handle of this process, a NUL-terminated name and
     // out-structs that live for the calls.
     unsafe {
         let _ = RemovePropW(hwnd, PCWSTR(name.as_ptr()));
         let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
-        let (mut x, mut y) = (0, 0);
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let (mut win, mut origin) = (RECT::default(), POINT::default());
+        let (mut win, mut client, mut origin) = (RECT::default(), RECT::default(), POINT::default());
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if GetMonitorInfoW(mon, &mut mi).as_bool() && GetWindowRect(hwnd, &mut win).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool() {
-            x = win.left + mi.rcMonitor.left - origin.x;
-            y = win.top + mi.rcMonitor.top - origin.y;
+        let placed = GetWindowRect(hwnd, &mut win).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool();
+        if let Some(area) = area {
+            if placed && GetClientRect(hwnd, &mut client).is_ok() {
+                let r = window_for(to_rect(&win), Rect::new(origin.x, origin.y, client.right, client.bottom), area);
+                (x, y, w, h) = (r.x, r.y, r.w, r.h);
+                flags = SWP_NOACTIVATE;
+            } else {
+                flags |= SWP_NOMOVE;
+            }
+        } else if placed && GetMonitorInfoW(mon, &mut mi).as_bool() && GetClientRect(hwnd, &mut client).is_ok() {
+            let target = to_rect(&mi.rcMonitor);
+            let r = window_for(to_rect(&win), Rect::new(origin.x, origin.y, client.right, client.bottom), target);
+            (x, y, w, h) = (r.x, r.y, r.w, r.h);
+            // A pixel off from rounding, or a size meant for another monitor's scaling.
+            if (client.right, client.bottom) != (target.w, target.h) {
+                flags = SWP_NOACTIVATE;
+            }
         } else {
             flags |= SWP_NOMOVE;
         }
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
         // Windows 11 draws a 1 px border over the top row of such windows and rounds their
         // corners: neither belongs on a screen overlay. (Earlier versions ignore both.)
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
@@ -570,17 +622,22 @@ pub fn user_busy(idle_secs: u32) -> bool {
     }
 }
 
-/// Each monitor's work area (without the taskbar), logical, with whether it is the
-/// primary monitor.
-pub fn work_areas() -> Vec<(Rect, bool)> {
+/// A monitor's free area, to place a window in.
+pub struct WorkArea {
+    /// Without the taskbar, in the window's own units (the monitor's pixels by its scale).
+    pub area: Rect,
+    pub monitor: Monitor,
+    /// The pointer is on this monitor.
+    pub pointer: bool,
+}
+
+/// Each monitor's work area (without the taskbar).
+pub fn work_areas() -> Vec<WorkArea> {
+    let mut p = POINT::default();
+    let pointer = unsafe { GetCursorPos(&mut p) }.is_ok();
     physical_monitors()
-        .iter()
-        .map(|m| {
-            let s = m.monitor.scale.max(0.1);
-            let f = |v: i32| (v as f64 / s).round() as i32;
-            let w = m.work;
-            (Rect::new(m.monitor.logical.x + f(w.x - m.physical.x), m.monitor.logical.y + f(w.y - m.physical.y), f(w.w), f(w.h)), m.monitor.primary)
-        })
+        .into_iter()
+        .map(|m| WorkArea { area: monitor_logical(m.work, m.monitor.scale.max(0.1)), pointer: pointer && m.physical.contains(p.x, p.y), monitor: m.monitor })
         .collect()
 }
 
@@ -672,9 +729,29 @@ pub fn exclude_from_capture(hwnd: isize) {
 /// (with `hide_from_capture`) left out of every screenshot and recording, so a capture
 /// taken while it fades doesn't contain it.
 pub fn passive_overlay(hwnd: isize, hide_from_capture: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongW, LWA_ALPHA, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE};
     raise_overlay(hwnd);
+    make_passive(HWND(hwnd as *mut _), hide_from_capture);
+}
+
+/// Make a window (`hwnd`, a raw window handle) the frame around `region` (logical),
+/// `border` window pixels wide and outside it: passive as in [`passive_overlay`], and left
+/// out of captures.
+pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
     let hwnd = HWND(hwnd as *mut _);
+    raise_over(hwnd, Some(frame_around(&physical_monitors(), region, border)));
+    make_passive(hwnd, true);
+}
+
+/// The physical rectangle of a frame around logical `region`, `border` pixels wide as a
+/// window on its monitor draws them.
+fn frame_around(mons: &[Mon], region: Rect, border: f32) -> Rect {
+    let p = to_physical(mons, region);
+    let b = (border as f64 * monitor_for(mons, p).map(|m| m.monitor.scale).unwrap_or(1.0)).round() as i32;
+    Rect::new(p.x - b, p.y - b, p.w + 2 * b, p.h + 2 * b)
+}
+
+fn make_passive(hwnd: HWND, hide_from_capture: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongW, LWA_ALPHA, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE};
     // SAFETY: style and attribute changes on a valid window handle of this process.
     unsafe {
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -692,13 +769,64 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Open a local file or folder. A folder always opens: other programs can leave the
+/// user's "open folder" association without a command (ShellExecuteW then fails with
+/// SE_ERR_NOASSOC), and Explorer shows it all the same.
+pub(crate) fn open_path(path: &Path) -> Result<()> {
+    match shell_open(&path.to_string_lossy()) {
+        Err(e) if path.is_dir() => {
+            log::debug!("opening a folder: {e:#}; using Explorer");
+            explorer(&format!("\"{}\"", path.display()))
+        }
+        r => r,
+    }
+}
+
+/// Start Explorer with `args` exactly as given: it has its own quoting rules.
+fn explorer(args: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe").raw_arg(args).spawn().context("starting explorer")?;
+    Ok(())
+}
+
+/// Whether Windows shows animations (Settings > Accessibility > Visual effects).
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut on = BOOL(1);
+    // SAFETY: the call writes one BOOL to `on`, which outlives it.
+    let r = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut on as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    r.is_err() || on.as_bool()
+}
+
+/// Whether the taskbar is light (Settings > Personalization > Colors).
+pub fn light_taskbar() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut light, mut len) = (0u32, 4u32);
+    // SAFETY: reads one DWORD into `light`, whose size `len` gives.
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some(&raw mut light as *mut _), Some(&mut len))
+    };
+    r.is_ok() && light == 1
+}
+
+/// Why ShellExecuteW failed, in words.
+fn shell_error(code: isize) -> String {
+    match code {
+        2 | 3 => "it doesn't exist".into(),
+        5 => "Windows denied access".into(),
+        27 | 31 => "Windows has no app set to open it".into(),
+        n => format!("Windows error {n}"),
+    }
+}
+
 /// Open a URI with the default handler (ShellExecuteW "open").
 pub(crate) fn shell_open(uri: &str) -> Result<()> {
     let (verb, target) = (wide("open"), wide(uri));
     // SAFETY: NUL-terminated wide strings that outlive the call.
     let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if r.0 as isize <= 32 {
-        bail!("ShellExecuteW failed ({})", r.0 as isize);
+        bail!("{}", shell_error(r.0 as isize));
     }
     Ok(())
 }
@@ -720,10 +848,8 @@ pub fn print_file(path: &Path) -> Result<()> {
 
 /// Reveal a file in Explorer with it selected.
 pub(crate) fn reveal(path: &Path) -> Result<()> {
-    let mut arg = std::ffi::OsString::from("/select,");
-    arg.push(path.as_os_str());
-    std::process::Command::new("explorer.exe").arg(arg).spawn().context("starting explorer")?;
-    Ok(())
+    // Only the path in quotes: Explorer doesn't recognise a quoted "/select,…".
+    explorer(&format!("/select,\"{}\"", path.display()))
 }
 
 #[cfg(test)]
@@ -741,7 +867,12 @@ mod tests {
             refresh_mhz: 0,
             primary: physical.x == 0,
         };
-        Mon { monitor, physical, work: physical }
+        Mon { monitor, physical, unit: scale, work: physical }
+    }
+
+    fn desktop<const N: usize>(mut mons: [Mon; N]) -> [Mon; N] {
+        share_units(&mut mons);
+        mons
     }
 
     #[test]
@@ -774,18 +905,78 @@ mod tests {
     }
 
     #[test]
+    fn the_recording_frame_goes_around_its_region() {
+        let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 1.5)]);
+        assert_eq!(frame_around(&mons, Rect::new(200, 100, 1000, 600), 2.0), Rect::new(297, 147, 1506, 906));
+        // Differently scaled: the region is in pixels, the frame as thick as its monitor draws it.
+        let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)]);
+        assert_eq!(frame_around(&mons, Rect::new(300, 150, 1500, 900), 2.0), Rect::new(297, 147, 1506, 906));
+        assert_eq!(frame_around(&mons, Rect::new(4000, 100, 800, 600), 3.0), Rect::new(3997, 97, 806, 606));
+        // A pop-up whose drawing area starts 4 px above and is as large as the window, and
+        // one with a frame all around.
+        let target = Rect::new(297, 147, 1506, 906);
+        assert_eq!(window_for(Rect::new(10, 10, 100, 50), Rect::new(10, 6, 100, 50), target), Rect::new(297, 151, 1506, 906));
+        assert_eq!(window_for(Rect::new(10, 10, 100, 50), Rect::new(18, 41, 84, 11), target), Rect::new(289, 116, 1522, 945));
+    }
+
+    #[test]
+    fn a_raised_frame_covers_its_area() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetClientRect, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+        // A hidden window: nothing appears on screen.
+        // SAFETY: a window of this thread, destroyed below; out-structs live for the calls.
+        unsafe {
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("probe"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, None, None).expect("window");
+            let area = Rect::new(250, 180, 500, 320);
+            raise_over(hwnd, Some(area));
+            let (mut origin, mut rc) = (POINT::default(), RECT::default());
+            let _ = ClientToScreen(hwnd, &mut origin);
+            GetClientRect(hwnd, &mut rc).unwrap();
+            DestroyWindow(hwnd).unwrap();
+            assert_eq!(Rect::new(origin.x, origin.y, rc.right, rc.bottom), area);
+        }
+    }
+
+    #[test]
     fn rectangles_follow_gpui_logical_units() {
-        // 4K at 150 % with a 1080p monitor at 100 % to its right.
-        let mons = [mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)];
+        // Two monitors at 150 %.
+        let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(-1920, 0, 1920, 1080), 1.5)]);
         assert_eq!(mons[0].monitor.logical, Rect::new(0, 0, 2560, 1440));
         assert_eq!(mons[0].monitor.scale_xy(), (1.5, 1.5));
-        assert_eq!(mons[1].monitor.logical, Rect::new(3840, 0, 1920, 1080));
-        // A window on A, and one on B.
+        assert_eq!(mons[0].monitor.units_per_window_px(), 1.0);
+        assert_eq!(mons[1].monitor.logical, Rect::new(-1280, 0, 1280, 720));
+        // A window on A, and back to the screenshot's pixels.
         assert_eq!(to_logical(&mons, Rect::new(300, 150, 1500, 900)), Rect::new(200, 100, 1000, 600));
-        assert_eq!(to_logical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
-        // Back to the screenshot's pixels.
         assert_eq!(mons[0].monitor.logical_to_physical(&Rect::new(200, 100, 1000, 600)), Some(Rect::new(300, 150, 1500, 900)));
         assert_eq!(to_physical(&mons, Rect::new(200, 100, 1000, 600)), Rect::new(300, 150, 1500, 900));
-        assert_eq!(to_physical(&mons, Rect::new(4000, 100, 800, 600)), Rect::new(4000, 100, 800, 600));
+    }
+
+    #[test]
+    fn differently_scaled_monitors_share_one_space() {
+        // 4K at 150 % with a 1080p monitor at 100 % to its right and one at 125 % to its left.
+        let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0), mon("C", Rect::new(-1920, 300, 1920, 1080), 1.25)]);
+        for (i, a) in mons.iter().enumerate() {
+            assert_eq!(a.monitor.logical, a.physical);
+            assert_eq!(a.monitor.scale_xy(), (1.0, 1.0));
+            assert_eq!(a.monitor.units_per_window_px(), a.monitor.scale);
+            // No two overlap.
+            assert!(mons[i + 1..].iter().all(|b| a.monitor.logical.intersect(&b.monitor.logical).is_none()));
+        }
+        // An area across two monitors is the same area on the screen, in every direction.
+        for r in [Rect::new(3700, 100, 400, 300), Rect::new(-200, 400, 500, 300), Rect::new(-100, 350, 4100, 600)] {
+            assert_eq!(to_logical(&mons, r), r);
+            assert_eq!(to_physical(&mons, r), r);
+        }
+        // The shots' pixels meet at the edge: left half from A, right half from B.
+        let shots: Vec<MonitorShot> = mons
+            .iter()
+            .zip([10u8, 20, 30])
+            .map(|(m, v)| MonitorShot { image: RgbaImage::from_fn(m.physical.w as u32, m.physical.h as u32, |x, y| image::Rgba([v, x as u8, y as u8, 255])), monitor: m.monitor.clone() })
+            .collect();
+        let img = crate::stitch(&shots, Rect::new(3830, 50, 20, 10));
+        assert_eq!(img.dimensions(), (20, 10));
+        assert_eq!(img.get_pixel(9, 0).0, [10, 3839u32 as u8, 50, 255]);
+        assert_eq!(img.get_pixel(10, 0).0, [20, 0, 50, 255]);
+        // The whole desktop, at its own pixels.
+        assert_eq!(crate::stitch_all(&shots).dimensions(), (7680, 2160));
     }
 }

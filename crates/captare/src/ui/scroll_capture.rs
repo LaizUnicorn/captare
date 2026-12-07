@@ -19,10 +19,19 @@ use crate::theme::{Theme, with_alpha};
 use crate::ui::overlay::OverlayMode;
 use crate::ui::widgets::*;
 
+/// An area is being selected or scrolled (not while the result is shown or processed).
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU32 = AtomicU32::new(0);
+
+/// Clears [`RUNNING`] however the capture ends.
+struct RunningGuard;
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
 
 /// Start a scrolling capture; while one runs, the same command stops it.
 pub fn start(workflow: Option<String>, cx: &mut App) {
@@ -37,14 +46,10 @@ pub fn start(workflow: Option<String>, cx: &mut App) {
     STOP.store(false, Ordering::SeqCst);
     CANCEL.store(false, Ordering::SeqCst);
     FRAMES.store(0, Ordering::SeqCst);
-    cx.spawn(async move |cx| {
-        run(workflow, cx).await;
-        RUNNING.store(false, Ordering::SeqCst);
-    })
-    .detach();
+    cx.spawn(async move |cx| run(workflow, RunningGuard, cx).await).detach();
 }
 
-async fn run(workflow: Option<String>, cx: &mut AsyncApp) {
+async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp) {
     let test_region = crate::debug_hooks::value(crate::debug_hooks::SCROLL_REGION).and_then(|v| {
         let n: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         (n.len() == 4).then(|| Rect::new(n[0], n[1], n[2].max(1), n[3].max(1)))
@@ -62,6 +67,8 @@ async fn run(workflow: Option<String>, cx: &mut AsyncApp) {
             res.region
         }
     };
+    // The hotkey again while selecting had nothing to stop.
+    STOP.store(false, Ordering::SeqCst);
     let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
     let s = cx.update(|cx| AppState::config(cx).with_task(&task).scrolling.clone());
     let mut auto = s.auto_scroll && captare_capture::can_auto_scroll();
@@ -159,10 +166,18 @@ async fn run(workflow: Option<String>, cx: &mut AsyncApp) {
     if let Some(bar) = bar {
         let _ = bar.update(cx, |_, window, _| window.remove_window());
     }
-    if let Some(e) = failed {
-        return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx));
+    let cancelled = CANCEL.load(Ordering::SeqCst);
+    // From here on the hotkey starts another capture.
+    drop(running);
+    if cancelled {
+        return;
     }
-    if CANCEL.load(Ordering::SeqCst) || frames.is_empty() {
+    if let Some(e) = failed {
+        let title = if frames.is_empty() { tr("Capture failed") } else { tr("Scrolling capture ended early") };
+        cx.update(|cx| pipeline::error(title, &e, cx));
+    }
+    // After a failed frame, what was captured before it is still good.
+    if frames.is_empty() {
         return;
     }
     let img = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
@@ -227,12 +242,11 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
     let (w, h) = (300.0, 44.0);
     let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(region.x + region.w / 2, region.y + region.h / 2).cloned());
     let disp = match &monitor {
-        Some(m) => Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32)))),
+        Some(m) => Some(crate::ui::window::monitor_area(m)),
         None => crate::ui::window::primary_area(cx),
     };
     let display_id = monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
-    let x = region.x as f32 + (region.w as f32 - w) / 2.0;
-    let y = if region.y > 60 { region.y as f32 - h - 12.0 } else { region.bottom() as f32 + 12.0 };
+    let (x, y) = crate::ui::recording::bar_position(monitor.as_ref(), region, (w, h));
     let (x, y) = match disp {
         Some(b) => {
             let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
@@ -351,7 +365,7 @@ impl Render for ResultView {
             .theme_font(&t)
             .child(
                 // Tall results scroll: shown at the window's width, never enlarged.
-                div().id("scroll-result-view").flex_1().min_h_0().overflow_y_scroll().p_3().child(
+                crate::ui::scroll::scrolls("scroll-result-bar", div().id("scroll-result-view").flex_1().min_h_0().p_3().child(
                     canvas(
                         |_, _, _| {},
                         move |b, _, w, _| {
@@ -367,7 +381,7 @@ impl Render for ResultView {
                     )
                     .w_full()
                     .h(px(self.shown_height(window))),
-                ),
+                )),
             )
             .child(
                 div()

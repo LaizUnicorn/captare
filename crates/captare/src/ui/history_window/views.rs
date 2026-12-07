@@ -274,7 +274,7 @@ impl HistoryWindow {
         .track_scroll(&self.list_scroll)
         .size_full();
         // A click below the rows clears the selection.
-        let rows = div().id("hw-rows").flex_1().min_h_0().flex().flex_col().child(rows).on_click(cx.listener(|hw, _, _, cx| hw.clear_selection(cx)));
+        let rows = div().id("hw-rows").flex_1().min_h_0().flex().flex_col().child(rows).child(bar("hw-list", &self.list_scroll.0.borrow().base_handle)).on_click(cx.listener(|hw, _, _, cx| hw.clear_selection(cx)));
         div().flex().flex_col().size_full().child(header).child(rows).into_any_element()
     }
 
@@ -410,7 +410,7 @@ impl HistoryWindow {
                     ))),
             );
         }
-        grid.child(div().w_full().child(self.load_more(t, cx))).into_any_element()
+        grid.child(div().w_full().child(self.load_more(t, cx))).child(bar("hw-grid", &self.grid_scroll)).into_any_element()
     }
 
     pub(super) fn load_more(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -525,7 +525,6 @@ impl HistoryWindow {
         div()
             .id("hw-stats")
             .size_full()
-            .overflow_y_scroll()
             .p_4()
             .flex()
             .flex_col()
@@ -543,6 +542,7 @@ impl HistoryWindow {
                 ),
             )
             .child(div().flex().flex_wrap().gap_3().items_start().child(div().flex_1().min_w(px(280.0)).child(kinds)).child(div().flex_1().min_w(px(280.0)).child(hosts)).child(div().flex_1().min_w(px(280.0)).child(exts)))
+            .map(|d| scrolls("hw-stats", d))
             .into_any_element()
     }
 }

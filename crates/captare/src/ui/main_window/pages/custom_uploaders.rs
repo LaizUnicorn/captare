@@ -10,6 +10,7 @@ use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_are
 
 use crate::i18n::n_;
 use crate::ui::main_window::*;
+use crate::ui::motion;
 
 /// One file in the uploaders folder.
 #[derive(Clone)]
@@ -91,6 +92,7 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
                     t.fallbacks.lists_mut().into_iter().for_each(fix_list);
                 }
             }
+            fix(&mut c.share_service, &captare_core::Config::default().share_service);
             fix(&mut c.task.image_destination, &defaults.image_destination);
             fix(&mut c.task.text_destination, &defaults.text_destination);
             fix(&mut c.task.file_destination, &defaults.file_destination);
@@ -336,23 +338,21 @@ impl MainWindow {
             let r = cx
                 .background_spawn(async {
                     let files = crate::ui::dialogs::open_file_dialog(tr("Import custom uploader"), true, false, &[(tr("ShareX custom uploader"), &["sxcu", "json"])])?;
-                    let mut names = Vec::new();
-                    for f in files {
-                        let p = sxcu::import_file(&f).map_err(|e| e.context(f.display().to_string()))?;
-                        names.push(p);
-                    }
-                    anyhow::Ok(names.len())
+                    anyhow::Ok(sxcu::import_files(&files))
                 })
                 .await;
+            let (n, failed) = r.unwrap_or_else(|e| (0, Some(e)));
             let _ = this.update(cx, |mw, cx| {
-                match r {
-                    Ok(0) => {}
-                    Ok(n) => {
-                        reload_registry(None, cx);
-                        mw.custom.status = Some(Status::Ok(trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n), vec![]));
-                        mw.custom.invalidate();
-                    }
-                    Err(e) => mw.custom.status = Some(Status::Err(trf!("Import failed: {error}", error = format!("{e:#}")))),
+                let imported = trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n);
+                if n > 0 {
+                    reload_registry(None, cx);
+                    mw.custom.invalidate();
+                }
+                if let Some(e) = failed {
+                    let e = trf!("Import failed: {error}", error = format!("{e:#}"));
+                    mw.custom.status = Some(Status::Err(if n > 0 { format!("{imported}\n{e}") } else { e }));
+                } else if n > 0 {
+                    mw.custom.status = Some(Status::Ok(imported, vec![]));
                 }
                 cx.notify();
             });
@@ -392,6 +392,7 @@ impl MainWindow {
             let c = &AppState::config(cx).task;
             (c.image_destination.clone(), c.text_destination.clone(), c.file_destination.clone(), c.url_shortener.clone())
         };
+        let templates_fold = motion::fold("cu-templates-fold", self.custom.templates_open, window, cx);
         let toolbar = div()
             .flex()
             .flex_wrap()
@@ -403,7 +404,7 @@ impl MainWindow {
             })))
             .child(
                 icon_text_button("cu-templates", "file", tr("New from Template"), if self.custom.templates_open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
-                    .child(icon("chevron-down", if self.custom.templates_open { t.accent_text } else { t.text_muted }, 14.0))
+                    .child(motion::fold_arrow("chevron-down", 1.0, templates_fold.progress, if self.custom.templates_open { t.accent_text } else { t.text_muted }, 14.0))
                     .on_click(cx.listener(|mw, _, _, cx| {
                         mw.custom.templates_open = !mw.custom.templates_open;
                         cx.notify();
@@ -557,7 +558,7 @@ impl MainWindow {
                 // gpui only wraps at word boundaries, so long URL tokens get soft breaks.
                 let value = div().flex_1().min_w_0().font_family("monospace").child(soft_wrap(&val));
                 let value = if label == "Response" || label == "ShareX" {
-                    value.id(ElementId::Name(format!("cu-status-{i}").into())).max_h(px(160.0)).overflow_scroll().into_any_element()
+                    value.id(ElementId::Name(format!("cu-status-{i}").into())).max_h(px(160.0)).map(|d| crate::ui::scroll::scrolls(("cu-status", i), d)).into_any_element()
                 } else {
                     value.into_any_element()
                 };
@@ -573,6 +574,7 @@ impl MainWindow {
             let (s_save, s_test) = (state.clone(), state.clone());
             let s_insert = state.clone();
             let syntax_open = self.custom.syntax_open;
+            let syntax_fold = motion::fold("cu-syntax-fold", syntax_open, window, cx);
             card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
                 .child(muted(tr("The file is ShareX's .sxcu format: what you save here also works in ShareX, and ShareX files work here."), t))
                 .child(
@@ -627,20 +629,20 @@ impl MainWindow {
                         .child(div().flex_1())
                         .child(
                             icon_text_button("cu-syntax", "info", tr("Syntax Help"), if syntax_open { ButtonKind::Primary } else { ButtonKind::Ghost }, t)
-                                .child(icon(if syntax_open { "chevron-up" } else { "chevron-down" }, if syntax_open { t.accent_text } else { t.text_muted }, 14.0))
+                                .child(motion::fold_arrow("chevron-down", 1.0, syntax_fold.progress, if syntax_open { t.accent_text } else { t.text_muted }, 14.0))
                                 .on_click(cx.listener(|mw, _, _, cx| {
                                     mw.custom.syntax_open = !mw.custom.syntax_open;
                                     cx.notify();
                                 })),
                         ),
                 )
-                .when(syntax_open, |c| c.child(syntax_help(s_insert, t, cx)))
+                .when(syntax_fold.visible(), |c| c.child(syntax_fold.wrap(4.0, syntax_help(s_insert, t, cx))))
         });
 
         let empty = self.custom.rows.as_ref().is_some_and(|r| r.is_empty());
         let guide_open = AppState::config(cx).upload.custom_uploader_guide.unwrap_or(empty);
-        let templates = self.custom.templates_open.then(|| self.template_chooser(t, cx));
-        let guide = self.custom.rows.is_some().then(|| self.guide_card(guide_open, t, cx));
+        let templates = templates_fold.visible().then(|| templates_fold.wrap(12.0, self.template_chooser(t, cx)));
+        let guide = self.custom.rows.is_some().then(|| self.guide_card(guide_open, t, window, cx));
 
         div()
             .flex()
@@ -698,7 +700,8 @@ impl MainWindow {
     }
 
     /// The collapsible "How to Add a Custom Uploader" guide.
-    fn guide_card(&self, open: bool, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn guide_card(&self, open: bool, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let fold = motion::fold("cu-guide-fold", open, window, cx);
         let header = div()
             .id("cu-guide-toggle")
             .flex()
@@ -707,14 +710,14 @@ impl MainWindow {
             .cursor_pointer()
             .child(icon("info", t.accent, 16.0))
             .child(div().flex_1().min_w_0().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("How to Add a Custom Uploader")))
-            .child(icon(if open { "chevron-up" } else { "chevron-down" }, t.text_muted, 16.0))
+            .child(motion::fold_arrow("chevron-down", 1.0, fold.progress, t.text_muted, 16.0))
             .on_click(cx.listener(move |_, _, _, cx| {
                 AppState::update_config(cx, |c| c.upload.custom_uploader_guide = Some(!open));
                 cx.notify();
             }));
-        let mut c = card(None, t).child(header);
-        if !open {
-            return c;
+        let outer = card(None, t).child(header);
+        if !fold.visible() {
+            return outer;
         }
         let step = |n: usize, title: &str| {
             div()
@@ -729,7 +732,7 @@ impl MainWindow {
         let bullet = |text: &str| div().flex().gap_2().min_w_0().pl(px(30.0)).text_sm().text_color(t.text_muted).child(div().flex_none().child("•")).child(div().flex_1().min_w_0().child(soft_wrap(text)));
         let code_chip = |s: &str| div().flex_none().px_1().rounded_sm().bg(t.bg_alt).text_color(t.text).font_family("monospace").text_xs().child(s.to_string());
 
-        c = c.child(div().min_w_0().text_sm().text_color(t.text_muted).pt_1().child(tr(
+        let mut c = div().flex().flex_col().gap_1().min_w_0().child(div().min_w_0().text_sm().text_color(t.text_muted).pt_1().child(tr(
             "A custom uploader tells Captare where to send a file and where to find the link in the service's answer. Captare uses ShareX's .sxcu format, so configs made for ShareX work here and the other way round.",
         )));
 
@@ -779,14 +782,16 @@ impl MainWindow {
                 mw.edit_custom(None, GUIDE_EXAMPLE.to_string(), cx);
             }))));
 
-        c.child(step(4, tr("Save and Test")))
+        c = c
+            .child(step(4, tr("Save and Test")))
             .child(para(tr("Click Save, then Test. Captare uploads a small sample and shows the links it found or the server's answer. HTTP 401 or 403 usually means a wrong API key, 404 a wrong address, and \"JSON path not found\" a path that does not match the answer shown.")))
             .child(step(5, tr("Use It")))
             .child(para(tr("Click Use as Destination, or choose the uploader in the Destinations menu. Workflows can use it too.")))
             .child(step(6, tr("Import and Export")))
             .child(para(tr("Import .sxcu… adds ready-made configs: many services offer a ShareX config on their website or in their API documentation. Export… writes a file that both ShareX and Captare can import.")))
             .child(step(7, tr("Keep Your Keys Private")))
-            .child(para(tr("API keys and passwords are stored in the .sxcu file. Remove them before sharing an exported file, and import files only from sources you trust.")))
+            .child(para(tr("API keys and passwords are stored in the .sxcu file. Remove them before sharing an exported file, and import files only from sources you trust.")));
+        outer.child(fold.wrap(4.0, c))
     }
 }
 

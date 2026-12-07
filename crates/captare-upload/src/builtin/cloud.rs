@@ -110,10 +110,12 @@ impl Uploader for Dropbox {
         if !resp.is_success() {
             bail!("Dropbox upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
         }
-        let meta = resp.json()?;
-        let stored = json_str(&meta, &["path_display"]).unwrap_or(&path).to_string();
+        let stored = resp.json().ok().and_then(|m| json_str(&m, &["path_display"]).map(str::to_string)).unwrap_or(path);
         let mut r = UploadResult { host: "Dropbox".into(), response: crate::truncate(&resp.body, 4096), updated_secrets: updated, ..Default::default() };
-        if ctx.opt_bool("share", true) {
+        // Dropbox may have renamed it ("autorename").
+        r.remote_name = stored.rsplit('/').next().map(str::to_string);
+        // The file is stored: without a link it is still uploaded.
+        let share = || -> Result<String> {
             let api = ctx.api("https://api.dropboxapi.com");
             let lr = ctx.send(
                 Request::post(format!("{api}/2/sharing/create_shared_link_with_settings"))
@@ -130,10 +132,16 @@ impl Uploader for Dropbox {
                 )?;
                 l2.json()?.pointer("/links/0/url").and_then(|v| v.as_str()).map(str::to_string)
             } else {
-                bail!("Dropbox: uploaded, but creating the share link failed: {}", snippet(&lr.body));
+                bail!("HTTP {}: {}", lr.status, snippet(&lr.body));
             };
             let link = link.ok_or_else(|| anyhow!("Dropbox returned no share link"))?;
-            r.url = Some(if ctx.opt_bool("direct", false) { link.replace("dl=0", "raw=1") } else { link });
+            Ok(if ctx.opt_bool("direct", false) { link.replace("dl=0", "raw=1") } else { link })
+        };
+        if ctx.opt_bool("share", true) {
+            match share() {
+                Ok(link) => r.url = Some(link),
+                Err(e) => r.warn("creating the share link failed", &e),
+            }
         }
         Ok(r)
     }
@@ -223,20 +231,23 @@ impl Uploader for OneDrive {
             last.ok_or_else(|| anyhow!("empty upload"))?.json()?
         };
         let id = json_str(&item, &["id"]).ok_or_else(|| anyhow!("OneDrive returned no item id"))?.to_string();
-        let mut url = json_str(&item, &["webUrl"]).map(str::to_string);
-        if ctx.opt_bool("share", true) {
+        let url = json_str(&item, &["webUrl"]).map(str::to_string);
+        let mut res = UploadResult { url, host: "OneDrive".into(), response: crate::truncate(&item.to_string(), 4096), updated_secrets: updated, ..Default::default() };
+        let share = || -> Result<Option<String>> {
             let r = ctx.send(
                 Request::post(format!("{graph}/v1.0/me/drive/items/{}/createLink", pct(&id)))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"type": "view", "scope": "anonymous"})),
             )?;
-            if r.is_success() {
-                url = r.json()?.pointer("/link/webUrl").and_then(|v| v.as_str()).map(str::to_string).or(url);
-            } else {
-                log::warn!("OneDrive share link failed: {}", snippet(&r.body));
+            Ok(r.error_for_status()?.json()?.pointer("/link/webUrl").and_then(|v| v.as_str()).map(str::to_string))
+        };
+        if ctx.opt_bool("share", true) {
+            match share() {
+                Ok(link) => res.url = link.or(res.url),
+                Err(e) => res.warn("creating the share link failed", &e),
             }
         }
-        Ok(UploadResult { url, host: "OneDrive".into(), response: crate::truncate(&item.to_string(), 4096), updated_secrets: updated, ..Default::default() })
+        Ok(res)
     }
 }
 
@@ -319,22 +330,25 @@ impl Uploader for GoogleDrive {
         )
         .context("Google Drive")?;
         let id = json_str(&file, &["id"]).ok_or_else(|| anyhow!("Google Drive returned no file id"))?.to_string();
-        if ctx.opt_bool("public", true) {
-            let r = ctx.send(
+        let shared = if ctx.opt_bool("public", true) {
+            ctx.send(
                 Request::post(format!("{api}/drive/v3/files/{}/permissions?supportsAllDrives=true", pct(&id)))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"role": "reader", "type": "anyone"})),
-            )?;
-            if !r.is_success() {
-                log::warn!("Google Drive: could not make file public: {}", snippet(&r.body));
-            }
-        }
+            )
+            .and_then(|r| r.error_for_status().map(|_| ()))
+        } else {
+            Ok(())
+        };
         let url = if ctx.opt_bool("direct", false) {
             format!("https://drive.google.com/uc?export=download&id={}", pct(&id))
         } else {
             json_str(&file, &["webViewLink"]).map(str::to_string).unwrap_or_else(|| format!("https://drive.google.com/file/d/{}/view", pct(&id)))
         };
         let mut r = UploadResult::with_url("Google Drive", url, &file.to_string());
+        if let Err(e) = shared {
+            r.warn("making the file public failed", &e);
+        }
         r.updated_secrets = updated;
         Ok(r)
     }
@@ -520,21 +534,26 @@ impl Uploader for BoxCom {
         }
         let v = r.json()?;
         let id = v.pointer("/entries/0/id").and_then(|x| x.as_str()).ok_or_else(|| anyhow!("Box returned no file id"))?.to_string();
-        let mut url = Some(format!("https://app.box.com/file/{id}"));
-        if ctx.opt_bool("share", true) {
+        let url = Some(format!("https://app.box.com/file/{id}"));
+        let mut res = UploadResult { url, host: "Box".into(), response: crate::truncate(&v.to_string(), 4096), updated_secrets: updated, ..Default::default() };
+        let share = || -> Result<Option<String>> {
             let api = ctx.api("https://api.box.com");
             let s = ctx.send(
                 Request::put(format!("{api}/2.0/files/{id}?fields=shared_link"))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"shared_link": {"access": "open"}})),
             )?;
-            if s.is_success() {
-                let sv = s.json()?;
-                let key = if ctx.opt_bool("direct", false) { "/shared_link/download_url" } else { "/shared_link/url" };
-                url = sv.pointer(key).and_then(|x| x.as_str()).map(str::to_string).or(url);
+            let sv = s.error_for_status()?.json()?;
+            let key = if ctx.opt_bool("direct", false) { "/shared_link/download_url" } else { "/shared_link/url" };
+            Ok(sv.pointer(key).and_then(|x| x.as_str()).map(str::to_string))
+        };
+        if ctx.opt_bool("share", true) {
+            match share() {
+                Ok(link) => res.url = link.or(res.url),
+                Err(e) => res.warn("creating the share link failed", &e),
             }
         }
-        Ok(UploadResult { url, host: "Box".into(), response: crate::truncate(&v.to_string(), 4096), updated_secrets: updated, ..Default::default() })
+        Ok(res)
     }
 }
 

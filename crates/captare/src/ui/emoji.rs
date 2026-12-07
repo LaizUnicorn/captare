@@ -234,7 +234,7 @@ pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &m
         .children(most)
         .child(tabs)
         .child(div().text_xs().text_color(theme.text_muted).child(name))
-        .child(div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(CELL * 8.0 + 12.0)).overflow_y_scroll().child(grid))
+        .child(crate::ui::scroll::scrolls(gpui::ElementId::Name(format!("{id}-bar").into()), div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(CELL * 8.0 + 12.0)).child(grid)))
         .into_any_element()
 }
 

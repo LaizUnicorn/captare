@@ -77,11 +77,13 @@ impl Session {
 
     pub(super) fn new_shape(&self, kind: ShapeKind, at: IPoint) -> Shape {
         let mut style = self.style.clone();
-        style.width = WIDTHS[self.width_level];
-        style.font_size = FONT_SIZES[self.font_level];
+        let k = self.units_at((at.x, at.y));
+        style.width = WIDTHS[self.width_level] * k;
+        style.font_size = FONT_SIZES[self.font_level] * k;
+        style.corner_radius *= k;
         match kind {
             ShapeKind::Highlight => style.stroke = self.highlight_color,
-            ShapeKind::Blur | ShapeKind::Pixelate => style.effect_strength = STRENGTHS[self.strength_level],
+            ShapeKind::Blur | ShapeKind::Pixelate => style.effect_strength = STRENGTHS[self.strength_level] * k,
             ShapeKind::Magnify => style.effect_strength = 2.0,
             ShapeKind::Spotlight => style.effect_strength = 60.0,
             _ => {}
@@ -90,7 +92,8 @@ impl Session {
     }
 
     pub(super) fn shape_at(&self, p: IPoint) -> Option<usize> {
-        self.shapes.iter().rposition(|s| s.hit_test(p, 4.0))
+        let tol = 4.0 * self.units_at((p.x, p.y));
+        self.shapes.iter().rposition(|s| s.hit_test(p, tol))
     }
 
     pub(super) fn is_text(&self, i: usize) -> bool {
@@ -101,10 +104,11 @@ impl Session {
         let ip = IPoint::new(p.0, p.1);
         // Handles of the selected shape take priority in every tool.
         if let Some(i) = self.selected_shape {
-            let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= 7.0 && (hp.y - p.1).abs() <= 7.0));
+            let tol = 7.0 * self.units_at(p);
+            let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= tol && (hp.y - p.1).abs() <= tol));
             if let Some((h, _)) = hit {
                 self.push_undo();
-                self.adrag = Some(ADrag::Handle { index: i, handle: h });
+                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()) });
                 cx.notify();
                 return;
             }
@@ -202,9 +206,10 @@ impl Session {
                 *moved = true;
                 rerender = true;
             }
-            Some(ADrag::Handle { index, handle }) => {
+            Some(ADrag::Handle { index, handle, from }) => {
                 let h = *handle;
-                if let Some(s) = self.shapes.get_mut(*index) {
+                if let Some(s) = self.shapes.get_mut(*index).filter(|s| s.id == from.id) {
+                    s.clone_from(from);
                     s.drag_handle(h, ip, shift);
                 }
                 rerender = true;
@@ -270,7 +275,10 @@ impl Session {
         self.drag = None;
         let scale = self.shot_for(at.0, at.1).map(|s| s.monitor.scale_xy().0 as f32).unwrap_or(1.0);
         let mon = self.layout.monitor_at(at.0 as i32, at.1 as i32).map(|m| m.logical).unwrap_or_else(|| self.layout.bounds());
-        cx.spawn(async move |this, cx| {
+        // Held here: only the surfaces keep the session alive, and without it the capture
+        // would end as cancelled when they close.
+        let session = cx.entity();
+        cx.spawn(async move |_, cx| {
             cx.update(|cx| {
                 for h in handles {
                     let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -287,9 +295,6 @@ impl Session {
                     anyhow::Ok(Some((png, img.width(), img.height())))
                 })
                 .await;
-            let Some(session) = this.upgrade() else {
-                return;
-            };
             cx.update(|cx| {
                 session.update(cx, |s, cx| {
                     s.suspended = false;
@@ -305,11 +310,17 @@ impl Session {
                             s.tool = ATool::Select;
                         }
                         Ok(None) => {}
-                        Err(e) => log::warn!("insert image failed: {e:#}"),
+                        Err(e) => crate::pipeline::error(tr("Cannot insert image"), &e, cx),
                     }
                 });
                 let handles = open_surfaces(&session, cx);
-                session.update(cx, |s, _| s.handles = handles);
+                session.update(cx, |s, _| {
+                    // No surface to go on with: end the capture instead of waiting forever.
+                    if handles.is_empty() {
+                        s.done = None;
+                    }
+                    s.handles = handles;
+                });
             });
         })
         .detach();
@@ -319,7 +330,7 @@ impl Session {
         let Some(at) = self.emoji_at.take() else {
             return;
         };
-        let size = (FONT_SIZES[self.font_level] * 2.0).max(32.0);
+        let size = (FONT_SIZES[self.font_level] * 2.0).max(32.0) * self.units_at(at);
         let mut s = self.new_shape(ShapeKind::Emoji { emoji: emoji.to_string() }, IPoint::new(at.0 - size / 2.0, at.1 - size / 2.0));
         s.end = IPoint::new(at.0 + size / 2.0, at.1 + size / 2.0);
         self.add_shape(s, cx);
@@ -415,11 +426,12 @@ impl Session {
 
     pub(super) fn set_width(&mut self, level: usize, cx: &mut Context<Self>) {
         self.width_level = level;
+        let k = self.selected_units();
         self.apply_to_selected(
             |s| {
                 let ok = ATool::of_kind(&s.kind).opts().width;
                 if ok {
-                    s.style.width = WIDTHS[level];
+                    s.style.width = WIDTHS[level] * k;
                 }
                 ok
             },
@@ -429,14 +441,15 @@ impl Session {
 
     pub(super) fn set_font(&mut self, level: usize, cx: &mut Context<Self>) {
         self.font_level = level;
+        let font = FONT_SIZES[level] * self.selected_units();
         let old = self.selected_shape.and_then(|i| self.shapes.get(i)).map(|s| s.style.font_size);
         self.apply_to_selected(
             |s| {
                 if !ATool::of_kind(&s.kind).opts().font {
                     return false;
                 }
-                let k = FONT_SIZES[level] / old.unwrap_or(FONT_SIZES[level]).max(1.0);
-                s.style.font_size = FONT_SIZES[level];
+                let k = font / old.unwrap_or(font).max(1.0);
+                s.style.font_size = font;
                 match &s.kind {
                     ShapeKind::Text { text, .. } | ShapeKind::SpeechBalloon { text, .. } => {
                         let (w, h) = captare_image::text::measure(text, s.style.font_size, &s.style.font_family, s.style.bold);
@@ -459,16 +472,22 @@ impl Session {
 
     pub(super) fn set_strength(&mut self, level: usize, cx: &mut Context<Self>) {
         self.strength_level = level;
+        let k = self.selected_units();
         self.apply_to_selected(
             |s| {
                 let ok = ATool::of_kind(&s.kind).opts().strength;
                 if ok {
-                    s.style.effect_strength = STRENGTHS[level];
+                    s.style.effect_strength = STRENGTHS[level] * k;
                 }
                 ok
             },
             cx,
         );
+    }
+
+    /// [`Session::units_at`] the selected shape.
+    fn selected_units(&self) -> f32 {
+        self.selected_shape.and_then(|i| self.shapes.get(i)).map(|s| self.units_at((s.start.x, s.start.y))).unwrap_or(1.0)
     }
 
     pub(super) fn apply_to_selected(&mut self, f: impl Fn(&mut Shape) -> bool, cx: &mut Context<Self>) {

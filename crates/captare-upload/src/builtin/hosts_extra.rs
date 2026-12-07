@@ -79,7 +79,16 @@ impl Uploader for ImageShack {
             Ok((r, v))
         };
         let ok = |v: &serde_json::Value| v.get("success").and_then(|s| s.as_bool()) == Some(true);
-        let (r, v) = match ctx.secret("imageshack", "auth_token") {
+        let (user, pass) = (ctx.opt("username"), ctx.secret("imageshack", "password").unwrap_or_default());
+        let who = [user.as_str(), pass];
+        let mark = ctx.secret("imageshack", "login");
+        // Only a session of the login that is set now (without a mark it can't be told).
+        let cached = ctx.secret("imageshack", "auth_token").filter(|t| mark.is_some() && !super::from_other_login(mark, t, &who));
+        let mut remember = |t: &str| {
+            updated.push(("imageshack.auth_token".to_string(), t.to_string()));
+            updated.push(("imageshack.login".to_string(), super::login_mark(t, &who)));
+        };
+        let (r, v) = match cached {
             Some(cached) => {
                 let (r, v) = send(cached)?;
                 if ok(&v) {
@@ -87,13 +96,13 @@ impl Uploader for ImageShack {
                 } else {
                     // The remembered session may have expired: log in again once.
                     let t = login()?;
-                    updated.push(("imageshack.auth_token".to_string(), t.clone()));
+                    remember(&t);
                     send(&t)?
                 }
             }
             None => {
                 let t = login()?;
-                updated.push(("imageshack.auth_token".to_string(), t.clone()));
+                remember(&t);
                 send(&t)?
             }
         };
@@ -271,21 +280,32 @@ impl Uploader for Puush {
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let api = ctx.api("https://puush.me");
         let mut updated = vec![];
-        let key = match ctx.secret("puush", "api_key") {
-            Some(k) => k.to_string(),
-            None => {
-                let r = ctx.send(Request::post(format!("{api}/api/auth")).multipart(
-                    Multipart::new().text("e", &ctx.opt("email")).text("p", need(ctx.secret("puush", "password"), "password")?).text("z", "poop"),
-                ))?;
-                let parts: Vec<&str> = r.body.trim().split(',').collect();
-                if parts.len() < 2 || parts[0].parse::<i32>().unwrap_or(-1) < 0 {
-                    bail!("puush login failed");
-                }
-                updated.push(("puush.api_key".to_string(), parts[1].to_string()));
-                parts[1].to_string()
+        let (email, pass) = (ctx.opt("email"), ctx.secret("puush", "password").unwrap_or_default());
+        let who = [email.as_str(), pass];
+        let can_login = !email.trim().is_empty() && !pass.is_empty();
+        let mut login = || -> Result<String> {
+            let r = ctx.send(Request::post(format!("{api}/api/auth")).multipart(
+                Multipart::new().text("e", &ctx.opt("email")).text("p", need(ctx.secret("puush", "password"), "password")?).text("z", "poop"),
+            ))?;
+            let parts: Vec<&str> = r.body.trim().split(',').collect();
+            if parts.len() < 2 || parts[0].parse::<i32>().unwrap_or(-1) < 0 {
+                bail!("puush login failed");
             }
+            updated.push(("puush.api_key".to_string(), parts[1].to_string()));
+            updated.push(("puush.login".to_string(), super::login_mark(parts[1], &who)));
+            Ok(parts[1].to_string())
         };
-        let r = ctx.send(Request::post(format!("{api}/api/up")).multipart(Multipart::new().text("k", &key).text("z", "poop").data("f", data)))?;
+        let send = |key: &str| ctx.send(Request::post(format!("{api}/api/up")).multipart(Multipart::new().text("k", key).text("z", "poop").data("f", data)));
+        // A key from a login that was changed since is not used any more.
+        let cached = ctx.secret("puush", "api_key").filter(|k| !(can_login && super::from_other_login(ctx.secret("puush", "login"), k, &who)));
+        let r = match cached {
+            Some(k) => {
+                let r = send(k)?;
+                // -1: the key is not accepted (any more).
+                if can_login && r.body.trim().split(',').next() == Some("-1") { send(&login()?)? } else { r }
+            }
+            None => send(&login()?)?,
+        };
         let parts: Vec<&str> = r.body.trim().split(',').collect();
         if parts.len() < 2 || parts[0] != "0" {
             bail!("puush upload failed: {}", snippet(&r.body));
@@ -715,7 +735,7 @@ mod tests {
         env.secrets.set("puush.password", "pw");
         let r = Puush.upload(&env.ctx(), &png()).unwrap();
         assert_eq!(r.url.as_deref(), Some("https://puu.sh/abc.png"));
-        assert_eq!(r.updated_secrets, vec![("puush.api_key".to_string(), "APIKEY".to_string())]);
+        assert_eq!(r.updated_secrets[0], ("puush.api_key".to_string(), "APIKEY".to_string()));
         rx.recv().unwrap();
         let up = rx.recv().unwrap();
         let ct = up.header("content-type").unwrap().to_string();

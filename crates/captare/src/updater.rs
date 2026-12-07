@@ -400,17 +400,13 @@ pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         // Let the app settle (and the network come up at login) first.
         cx.background_executor().timer(Duration::from_secs(60)).await;
-        let mut last_check = load_state().last_check;
         loop {
             let (on, at) = cx.update(|cx| {
                 let g = &AppState::config(cx).general;
                 (g.check_updates, parse_check_time(&g.update_check_time).unwrap_or(0))
             });
-            if on && due(last_check, chrono::Local::now(), at) {
+            if on && !failed_lately() && due(load_state().last_check, chrono::Local::now(), at) {
                 check(false, cx).await;
-                last_check = load_state().last_check;
-            } else if !on {
-                last_check = load_state().last_check;
             }
             cx.background_executor().timer(Duration::from_secs(60)).await;
         }
@@ -423,7 +419,7 @@ pub fn start(cx: &mut App) {
 /// one (a skipped version stays quiet). At most once every 10 minutes; off with "Check
 /// for Updates".
 pub fn check_on_open(cx: &mut App) {
-    if !AppState::config(cx).general.check_updates || now().saturating_sub(load_state().last_check) < 10 * 60 {
+    if !AppState::config(cx).general.check_updates || failed_lately() || now().saturating_sub(load_state().last_check) < 10 * 60 {
         return;
     }
     cx.spawn(async move |cx| {
@@ -432,6 +428,25 @@ pub fn check_on_open(cx: &mut App) {
         check(false, cx).await;
     })
     .detach();
+}
+
+/// When a check last failed (offline, GitHub unreachable); 0 = the last one worked. Such a
+/// check doesn't count as the day's: it is tried again after [`RETRY_AFTER`].
+static FAILED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Seconds between a failed check and the next one.
+const RETRY_AFTER: u64 = 10 * 60;
+
+fn failed_lately() -> bool {
+    now().saturating_sub(FAILED_AT.load(std::sync::atomic::Ordering::Relaxed)) < RETRY_AFTER
+}
+
+/// Note the outcome of a check: only one that got an answer counts as done.
+fn note_check(state: &mut UpdateState, ok: bool) {
+    let t = now();
+    FAILED_AT.store(if ok { 0 } else { t }, std::sync::atomic::Ordering::Relaxed);
+    if ok {
+        state.last_check = t;
+    }
 }
 
 static AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -487,7 +502,7 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
     let settings = cx.update(|cx| AppState::config(cx).upload.clone());
     let result = cx.background_spawn(async move { fetch_latest(&settings) }).await;
     let mut state = load_state();
-    state.last_check = now();
+    note_check(&mut state, result.is_ok());
     if let Ok(rel) = &result {
         state.available = if is_newer(&rel.version, current()) { rel.version.clone() } else { String::new() };
         let show = !state.available.is_empty() && (manual || state.skipped != rel.version);
@@ -564,10 +579,15 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     let prepared = cx.background_spawn(async move { prepare(&rel, kind, &settings) }).await;
     match prepared {
         Ok((file, sha)) => {
+            wait_for_recording(cx).await;
             log::info!("installing Captare {version} from {}", file.display());
             let installed = cx.background_spawn(async move { install(kind, &file, &sha) }).await;
             match installed {
-                Ok(Restart::Now(exe)) => cx.update(|cx| restart(exe, cx)),
+                Ok(Restart::Now(exe)) => {
+                    // One may have been started while the package was installed.
+                    wait_for_recording(cx).await;
+                    cx.update(|cx| restart(exe, cx))
+                }
                 Ok(Restart::ByInstaller) => cx.update(crate::app::quit_app),
                 Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
             }
@@ -575,6 +595,17 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
     }
     cx.update(|cx| cx.refresh_windows());
+}
+
+/// Installing ends Captare: wait until no recording runs or is being finished.
+async fn wait_for_recording(cx: &mut AsyncApp) {
+    let busy = |cx: &mut AsyncApp| cx.update(|cx| crate::ui::recording::is_busy(cx));
+    if busy(cx) {
+        cx.update(|cx| crate::pipeline::notify_text(tr("Update"), tr("The update is installed when the recording is finished."), cx));
+    }
+    while busy(cx) {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+    }
 }
 
 /// The first lines of the release notes as plain text (Markdown marks removed, the
@@ -685,15 +716,18 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
             Ok(Restart::Now(std::env::current_exe()?))
         }
         InstallKind::WindowsSetup => {
-            lock_and_check(file, sha)?;
+            let locked = lock_and_check(file, sha)?;
             // /LAUNCH=1: the installer starts Captare when it's done (captare.iss).
             Command::new(file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/LAUNCH=1"]).spawn().context("starting the installer")?;
+            // Stays locked until Captare exits (the installer reads it after we quit).
+            std::mem::forget(locked);
             Ok(Restart::ByInstaller)
         }
         InstallKind::WindowsMsi => {
-            lock_and_check(file, sha)?;
+            let locked = lock_and_check(file, sha)?;
             // /passive shows progress only; the package starts Captare when it's done.
             Command::new("msiexec").arg("/i").arg(file).args(["/passive", "/norestart"]).spawn().context("starting msiexec")?;
+            std::mem::forget(locked);
             Ok(Restart::ByInstaller)
         }
         InstallKind::Flatpak | InstallKind::Manual => bail!("Captare can't install updates for this kind of install"),
@@ -713,27 +747,27 @@ echo "$sum  $pkg" | sha256sum -c --quiet -
 "$@" "$pkg"
 "#;
 
-/// Windows: open the installer so nothing can change or delete it, check it again, and
-/// keep it that way until Captare exits (the installer reads it after we quit).
+/// Windows: open the installer so nothing can change or delete it while the returned file
+/// is open, and check it again. If it then can't be started, dropping the file lets the
+/// next try replace it.
 #[cfg(windows)]
-fn lock_and_check(file: &Path, sha: &str) -> Result<()> {
+fn lock_and_check(file: &Path, sha: &str) -> Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt as _;
     const FILE_SHARE_READ: u32 = 1;
     let mut f = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(file).with_context(|| format!("opening {}", file.display()))?;
     if !file_sha256(&mut f)?.eq_ignore_ascii_case(sha) {
         bail!("{} changed after it was checked; nothing was installed", file.display());
     }
-    std::mem::forget(f);
-    Ok(())
+    Ok(f)
 }
 
 #[cfg(not(windows))]
-fn lock_and_check(file: &Path, sha: &str) -> Result<()> {
+fn lock_and_check(file: &Path, sha: &str) -> Result<std::fs::File> {
     let mut f = std::fs::File::open(file)?;
     if !file_sha256(&mut f)?.eq_ignore_ascii_case(sha) {
         bail!("{} changed after it was checked; nothing was installed", file.display());
     }
-    Ok(())
+    Ok(f)
 }
 
 fn which(cmd: &str) -> bool {
@@ -790,6 +824,31 @@ mod tests {
         assert!(due(ts(at(18, 0)) - 86400, at(18, 0), 18 * 60));
         // Never checked: due.
         assert!(due(0, at(12, 0), 0));
+    }
+
+    #[test]
+    fn a_failed_check_is_not_the_days_check() {
+        let mut s = UpdateState { last_check: 5, ..Default::default() };
+        note_check(&mut s, false);
+        assert_eq!(s.last_check, 5);
+        assert!(failed_lately());
+        note_check(&mut s, true);
+        assert!(s.last_check > 5 && !failed_lately());
+    }
+
+    #[test]
+    fn an_installer_that_did_not_start_can_be_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("setup.exe");
+        std::fs::write(&f, b"setup").unwrap();
+        let sha = file_sha256(&mut std::fs::File::open(&f).unwrap()).unwrap();
+        assert!(lock_and_check(&f, &"0".repeat(64)).is_err());
+        let locked = lock_and_check(&f, &sha).unwrap();
+        if cfg!(windows) {
+            assert!(std::fs::write(&f, b"swapped").is_err() && std::fs::remove_file(&f).is_err());
+        }
+        drop(locked);
+        std::fs::remove_file(&f).unwrap();
     }
 
     #[test]

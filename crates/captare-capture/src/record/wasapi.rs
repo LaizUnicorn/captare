@@ -13,12 +13,13 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context as _, Result};
 use captare_core::config::VideoFormat;
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
+    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 
-use super::{ffmpeg, path_arg};
+use super::finish::{keep_beside, name_beside, replace_file, Kept};
+use super::{ffmpeg, path_arg, SoundSource};
 
 /// The raw sample layout of a track, as ffmpeg's `-f`, `-ar` and `-ac`.
 #[derive(Debug, Clone)]
@@ -28,9 +29,42 @@ struct RawFormat {
     channels: u16,
 }
 
+impl RawFormat {
+    /// The header of a WAV file with `len` bytes of these samples.
+    fn wav_header(&self, len: u64) -> Vec<u8> {
+        let (tag, bits): (u16, u16) = match self.sample_fmt {
+            "f32le" => (3, 32),
+            "f64le" => (3, 64),
+            "s16le" => (1, 16),
+            "s24le" => (1, 24),
+            _ => (1, 32),
+        };
+        let block = self.channels * (bits / 8);
+        // Past 4 GB the sizes don't fit; players then read to the end of the file.
+        let len = u32::try_from(len + 36).map(|n| n - 36).unwrap_or(u32::MAX - 36);
+        let mut h = Vec::with_capacity(44);
+        h.extend(b"RIFF");
+        h.extend((len + 36).to_le_bytes());
+        h.extend(b"WAVEfmt ");
+        h.extend(16u32.to_le_bytes());
+        h.extend(tag.to_le_bytes());
+        h.extend(self.channels.to_le_bytes());
+        h.extend(self.rate.to_le_bytes());
+        h.extend((self.rate * block as u32).to_le_bytes());
+        h.extend(block.to_le_bytes());
+        h.extend(bits.to_le_bytes());
+        h.extend(b"data");
+        h.extend(len.to_le_bytes());
+        h
+    }
+}
+
 /// One source being recorded to a raw file.
 pub(crate) struct Track {
+    source: SoundSource,
     path: PathBuf,
+    /// Leave the raw file in place (it could not be saved elsewhere).
+    keep: bool,
     format: RawFormat,
     stop: Arc<AtomicBool>,
     /// While set, the sound is dropped (the video is paused too).
@@ -39,7 +73,8 @@ pub(crate) struct Track {
 }
 
 impl Track {
-    fn start(loopback: bool, path: PathBuf) -> Result<Track> {
+    fn start(source: SoundSource, path: PathBuf) -> Result<Track> {
+        let loopback = source == SoundSource::System;
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -48,7 +83,7 @@ impl Track {
             .name(if loopback { "captare-audio-system" } else { "captare-audio-mic" }.into())
             .spawn(move || capture(loopback, &p, &s, &ps, tx))?;
         match rx.recv() {
-            Ok(Ok(format)) => Ok(Track { path, format, stop, paused, thread: Some(thread) }),
+            Ok(Ok(format)) => Ok(Track { source, path, keep: false, format, stop, paused, thread: Some(thread) }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 let _ = std::fs::remove_file(&path);
@@ -65,18 +100,37 @@ impl Track {
         }
     }
 
-    /// Stop recording; `true` if the file is usable.
+    /// Stop recording; `true` if there is sound (up to an error, if one ended it).
     fn end(&mut self) -> bool {
         self.stop.store(true, Ordering::SeqCst);
-        let ok = match self.thread.take().map(|t| t.join()) {
-            Some(Ok(Ok(()))) => true,
-            Some(Ok(Err(e))) => {
-                log::warn!("recording audio failed: {e:#}");
-                false
-            }
-            _ => false,
+        if let Some(Ok(Err(e))) = self.thread.take().map(|t| t.join()) {
+            log::warn!("recording audio ended early: {e:#}");
+        }
+        std::fs::metadata(&self.path).is_ok_and(|m| m.len() > 0)
+    }
+
+    /// Save the ended track as a WAV file beside `output`; the raw file stays if that fails.
+    fn save(&mut self, output: &Path) -> PathBuf {
+        let name = if self.source == SoundSource::System { "-system" } else { "-microphone" };
+        let write = |to: &Path| -> Result<()> {
+            let mut raw = std::fs::File::open(&self.path)?;
+            let mut out = std::fs::File::create(to)?;
+            out.write_all(&self.format.wav_header(raw.metadata()?.len()))?;
+            std::io::copy(&mut raw, &mut out)?;
+            Ok(())
         };
-        ok && std::fs::metadata(&self.path).is_ok_and(|m| m.len() > 0)
+        let saved = name_beside(output, name, "wav").and_then(|to| match write(&to) {
+            Ok(()) => Ok(to),
+            Err(e) => {
+                let _ = std::fs::remove_file(&to);
+                Err(e)
+            }
+        });
+        saved.unwrap_or_else(|e| {
+            log::warn!("the sound stays in {} ({:?}): {e:#}", self.path.display(), self.format);
+            self.keep = true;
+            self.path.clone()
+        })
     }
 }
 
@@ -86,32 +140,34 @@ impl Drop for Track {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        let _ = std::fs::remove_file(&self.path);
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
 /// Start the asked-for sources. One that cannot start (no microphone, no output
-/// device) is left out with a warning: the video still records.
-pub(crate) fn start_tracks(system: bool, mic: bool) -> Vec<Track> {
-    let mut v = Vec::new();
+/// device) is returned in the second list: the video still records.
+pub(crate) fn start_tracks(system: bool, mic: bool, id: &str) -> (Vec<Track>, Vec<SoundSource>) {
+    let wanted = [(system, SoundSource::System, "system"), (mic, SoundSource::Microphone, "mic")].into_iter().filter(|w| w.0);
+    let (mut v, mut missing) = (Vec::new(), Vec::new());
     let dir = match crate::util::runtime_dir() {
         Ok(d) => d,
         Err(e) => {
             log::warn!("no folder for recording audio: {e:#}");
-            return v;
+            return (v, wanted.map(|w| w.1).collect());
         }
     };
-    let pid = std::process::id();
-    for (on, loopback, name) in [(system, true, "system"), (mic, false, "mic")] {
-        if !on {
-            continue;
-        }
-        match Track::start(loopback, dir.join(format!("rec-{pid}-{name}.raw"))) {
+    for (_, source, name) in wanted {
+        match Track::start(source, dir.join(format!("rec-{id}-{name}.raw"))) {
             Ok(t) => v.push(t),
-            Err(e) => log::warn!("cannot record {} audio: {e:#}", if loopback { "system" } else { "microphone" }),
+            Err(e) => {
+                log::warn!("cannot record {name} audio: {e:#}");
+                missing.push(source);
+            }
         }
     }
-    v
+    (v, missing)
 }
 
 /// The temporary video and its sound tracks, muxed into the output when it stops.
@@ -130,20 +186,36 @@ impl AudioMux {
 
     /// Stop the sound, mux it with the finished video into `output`, and remove the
     /// temporary files. When there is no usable sound (or muxing fails) the video is
-    /// kept without it rather than lost.
-    pub fn finish(mut self, output: &Path, format: VideoFormat) -> Result<()> {
-        let tracks: Vec<Track> = std::mem::take(&mut self.tracks).into_iter().filter_map(|mut t| t.end().then_some(t)).collect();
+    /// saved without it rather than lost, and sound that could not be muxed goes to the
+    /// returned files.
+    pub fn finish(mut self, output: &Path, format: VideoFormat) -> Result<Vec<PathBuf>> {
+        let mut tracks = self.ended();
         let r = if tracks.is_empty() { Err(anyhow!("no sound was recorded")) } else { mux(&self.video, &tracks, output, format) };
-        drop(tracks);
-        if let Err(e) = r {
-            log::warn!("recording saved without sound: {e:#}");
-            let _ = std::fs::remove_file(output);
-            if std::fs::rename(&self.video, output).is_err() {
-                std::fs::copy(&self.video, output).context("saving the recording")?;
-            }
+        let Err(e) = r else {
+            let _ = std::fs::remove_file(&self.video);
+            return Ok(Vec::new());
+        };
+        log::warn!("recording saved without sound: {e:#}");
+        // What was muxed so far.
+        let _ = std::fs::remove_file(output);
+        let saved = replace_file(&self.video, output);
+        let sound: Vec<PathBuf> = tracks.iter_mut().map(|t| t.save(output)).collect();
+        if let Err(e) = saved {
+            let mut files = keep_beside(std::slice::from_ref(&self.video), output);
+            files.extend(sound);
+            return Err(Kept { reason: format!("the recording could not be saved: {e:#}"), files }.into());
         }
-        let _ = std::fs::remove_file(&self.video);
-        Ok(())
+        Ok(sound)
+    }
+
+    /// Stop the sound; the tracks that have any.
+    fn ended(&mut self) -> Vec<Track> {
+        std::mem::take(&mut self.tracks).into_iter().filter_map(|mut t| t.end().then_some(t)).collect()
+    }
+
+    /// The video can't be finished: save the sound beside `output`.
+    pub fn keep_sound(mut self, output: &Path) -> Vec<PathBuf> {
+        self.ended().iter_mut().map(|t| t.save(output)).collect()
     }
 
     /// Recording aborted or failed: stop and remove everything.
@@ -213,6 +285,121 @@ fn raw_format(f: *const WAVEFORMATEX) -> Result<RawFormat> {
     Ok(RawFormat { sample_fmt, rate, channels })
 }
 
+/// An open sound source.
+trait Packets {
+    /// Hand every waiting packet to `sink` (`None`: silence) with its length in bytes.
+    /// An error means the device is gone.
+    fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()>;
+    /// Windows uses another device by default now (a headset was plugged in, or the user
+    /// chose one), though this one still works.
+    fn replaced(&self) -> bool;
+}
+
+/// The format a track is recorded in: the first device's mix format.
+struct MixFormat {
+    /// The WAVEFORMATEX with its extension.
+    bytes: Vec<u8>,
+    raw: RawFormat,
+    /// Bytes per frame.
+    block: usize,
+}
+
+struct Wasapi {
+    client: IAudioClient,
+    cap: IAudioCaptureClient,
+    block: usize,
+    loopback: bool,
+    enumerator: IMMDeviceEnumerator,
+    /// The device's ID.
+    id: Vec<u16>,
+}
+
+/// The default device, for sound or (with `loopback`) what is played.
+fn default_device(enumerator: &IMMDeviceEnumerator, loopback: bool) -> windows::core::Result<IMMDevice> {
+    // SAFETY: a plain COM call.
+    unsafe { enumerator.GetDefaultAudioEndpoint(if loopback { eRender } else { eCapture }, eConsole) }
+}
+
+fn device_id(device: &IMMDevice) -> windows::core::Result<Vec<u16>> {
+    // SAFETY: GetId returns a NUL-terminated string to be freed with CoTaskMemFree.
+    unsafe {
+        let id = device.GetId()?;
+        let v = id.as_wide().to_vec();
+        CoTaskMemFree(Some(id.0 as *const _));
+        Ok(v)
+    }
+}
+
+impl Wasapi {
+    /// Open and start the default device, in `format` (converted by Windows) or else in
+    /// its own.
+    fn open(loopback: bool, format: Option<&MixFormat>) -> Result<(Wasapi, Option<MixFormat>)> {
+        // SAFETY: plain COM calls on a thread with COM initialised; the mix format is
+        // valid for 18 + cbSize bytes until it is freed with CoTaskMemFree, and the copy
+        // passed to Initialize outlives the call.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = default_device(&enumerator, loopback).context("no default audio device")?;
+            let id = device_id(&device)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let mut flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+            let own = match format {
+                Some(_) => {
+                    flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                    None
+                }
+                None => {
+                    let mix = client.GetMixFormat()?;
+                    let w = std::ptr::read_unaligned(mix);
+                    let bytes = std::slice::from_raw_parts(mix as *const u8, std::mem::size_of::<WAVEFORMATEX>() + w.cbSize as usize).to_vec();
+                    let raw = raw_format(mix);
+                    CoTaskMemFree(Some(mix as *const _));
+                    Some(MixFormat { bytes, raw: raw?, block: w.nBlockAlign as usize })
+                }
+            };
+            let f = format.or(own.as_ref()).context("no audio format")?;
+            // 200 ms shared-mode buffer, in 100 ns units.
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, f.bytes.as_ptr() as *const WAVEFORMATEX, None)?;
+            let cap: IAudioCaptureClient = client.GetService()?;
+            let block = f.block;
+            client.Start()?;
+            Ok((Wasapi { client, cap, block, loopback, enumerator, id }, own))
+        }
+    }
+}
+
+impl Drop for Wasapi {
+    fn drop(&mut self) {
+        // SAFETY: stopping the stream started in `open`.
+        unsafe {
+            let _ = self.client.Stop();
+        }
+    }
+}
+
+impl Packets for Wasapi {
+    fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()> {
+        // SAFETY: the capture client's buffer is valid between GetBuffer and
+        // ReleaseBuffer, and holds `frames * block` bytes.
+        unsafe {
+            while self.cap.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                self.cap.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let bytes = frames as usize * self.block;
+                let silent = data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+                sink((!silent).then(|| std::slice::from_raw_parts(data, bytes)), bytes);
+                let _ = self.cap.ReleaseBuffer(frames);
+            }
+        }
+        Ok(())
+    }
+
+    fn replaced(&self) -> bool {
+        // No default at the moment: stay with this one while it works.
+        default_device(&self.enumerator, self.loopback).and_then(|d| device_id(&d)).is_ok_and(|id| id != self.id)
+    }
+}
+
 /// The capture thread: set up WASAPI, report the format through `ready`, then copy
 /// packets to `path` until `stop`.
 fn capture(loopback: bool, path: &Path, stop: &AtomicBool, paused: &AtomicBool, ready: std::sync::mpsc::SyncSender<Result<RawFormat>>) -> Result<()> {
@@ -226,43 +413,38 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, paused: &AtomicBool, 
         }
     }
     let _com = ComGuard;
-    let setup = || -> Result<(IAudioClient, IAudioCaptureClient, RawFormat, usize)> {
-        // SAFETY: plain COM calls; the mix format is freed with CoTaskMemFree once read.
-        unsafe {
-            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let device = enumerator.GetDefaultAudioEndpoint(if loopback { eRender } else { eCapture }, eConsole).context("no default audio device")?;
-            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-            let mix = client.GetMixFormat()?;
-            let format = raw_format(mix);
-            let block = std::ptr::read_unaligned(mix).nBlockAlign as usize;
-            // 200 ms shared-mode buffer, in 100 ns units.
-            let init = client.Initialize(AUDCLNT_SHAREMODE_SHARED, if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 }, 2_000_000, 0, mix, None);
-            CoTaskMemFree(Some(mix as *const _));
-            let format = format?;
-            init?;
-            let cap: IAudioCaptureClient = client.GetService()?;
-            Ok((client, cap, format, block))
-        }
-    };
-    let (client, cap, format, block) = match setup() {
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?);
+    let (device, format) = match Wasapi::open(loopback, None).and_then(|(d, f)| Ok((d, f.context("no audio format")?))) {
         Ok(v) => v,
         Err(e) => {
             let _ = ready.send(Err(anyhow!("{e:#}")));
             return Err(e);
         }
     };
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?);
-    // SAFETY: starting the stream initialised above.
-    unsafe { client.Start()? };
-    let _ = ready.send(Ok(format.clone()));
+    let _ = ready.send(Ok(format.raw.clone()));
+    let reopen = || Wasapi::open(loopback, Some(&format)).map(|(d, _)| d);
+    let r = record(device, reopen, &mut out, (format.raw.rate, format.block), stop, paused);
+    out.flush()?;
+    Ok(r?)
+}
+
+/// How often a lost device, or a new default one, is looked for.
+const REOPEN_EVERY: Duration = Duration::from_millis(500);
+
+/// Write `device`'s sound to `out` until `stop`, in step with the clock. When the device
+/// goes away (a headset is unplugged) recording goes on with the one `reopen` finds, and
+/// silence until then. When another becomes the default (a headset is plugged in) it goes
+/// on with that one.
+fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mut impl std::io::Write, (rate, block): (u32, usize), stop: &AtomicBool, paused: &AtomicBool) -> std::io::Result<()> {
+    let mut device = Some(device);
+    let mut look_at = Instant::now();
     // Time recorded so far, without the time spent paused.
     let mut active = Duration::ZERO;
     let mut last = Instant::now();
-    let rate = format.rate as u64;
+    let rate = rate as u64;
     let mut written: u64 = 0;
     let zeros = vec![0u8; block * 4800];
-    let mut result = Ok(());
-    'run: while !stop.load(Ordering::SeqCst) {
+    while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
         let now = Instant::now();
         let is_paused = paused.load(Ordering::SeqCst);
@@ -270,60 +452,54 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, paused: &AtomicBool, 
             active += now - last;
         }
         last = now;
-        loop {
-            // SAFETY: the capture client's buffer is valid between GetBuffer and
-            // ReleaseBuffer, and holds `frames * block` bytes.
-            let packet = unsafe {
-                match cap.GetNextPacketSize() {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(e) => {
-                        result = Err(e.into());
-                        break 'run;
+        if let Some(d) = device.as_mut() {
+            let mut result = Ok(());
+            let read = d.read(&mut |data, bytes| {
+                if is_paused || result.is_err() {
+                    return;
+                }
+                result = match data {
+                    Some(b) => out.write_all(b),
+                    None => write_zeros(out, &zeros, bytes),
+                };
+                written += (bytes / block) as u64;
+            });
+            result?;
+            if let Err(e) = read {
+                log::warn!("the audio device went away ({e:#}); looking for another");
+                device = None;
+            } else if now >= look_at {
+                if d.replaced() {
+                    match reopen() {
+                        Ok(new) => {
+                            log::info!("recording audio from the new default device");
+                            device = Some(new);
+                        }
+                        Err(e) => log::debug!("the new default audio device can't be used yet: {e:#}"),
                     }
                 }
-                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
-                if let Err(e) = cap.GetBuffer(&mut data, &mut frames, &mut flags, None, None) {
-                    result = Err(e.into());
-                    break 'run;
-                }
-                let bytes = frames as usize * block;
-                let w = if is_paused {
-                    Ok(())
-                } else if data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                    write_zeros(&mut out, &zeros, bytes)
-                } else {
-                    out.write_all(std::slice::from_raw_parts(data, bytes))
-                };
-                let _ = cap.ReleaseBuffer(frames);
-                w.map(|_| if is_paused { 0 } else { frames })
-            };
-            match packet {
-                Ok(frames) => written += frames as u64,
-                Err(e) => {
-                    result = Err(e.into());
-                    break 'run;
-                }
+                look_at = Instant::now() + REOPEN_EVERY;
             }
+        } else if now >= look_at {
+            match reopen() {
+                Ok(d) => {
+                    log::info!("recording audio from the new default device");
+                    device = Some(d);
+                }
+                Err(e) => log::debug!("no audio device yet: {e:#}"),
+            }
+            look_at = Instant::now() + REOPEN_EVERY;
         }
         // The loopback stream sends nothing while nothing plays: fill the gap with
         // silence so the sound stays in step with the video.
         let expected = (active.as_secs_f64() * rate as f64) as u64;
         if expected > written + rate / 10 {
             let pad = expected - written - rate / 50;
-            if let Err(e) = write_zeros(&mut out, &zeros, pad as usize * block) {
-                result = Err(e.into());
-                break;
-            }
+            write_zeros(out, &zeros, pad as usize * block)?;
             written += pad;
         }
     }
-    // SAFETY: stopping the stream started above.
-    unsafe {
-        let _ = client.Stop();
-    }
-    out.flush()?;
-    result
+    Ok(())
 }
 
 fn write_zeros(out: &mut impl std::io::Write, zeros: &[u8], mut n: usize) -> std::io::Result<()> {
@@ -333,4 +509,120 @@ fn write_zeros(out: &mut impl std::io::Write, zeros: &[u8], mut n: usize) -> std
         n -= k;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::finish::tests::Dir;
+    use super::*;
+
+    /// Sends one packet of `0`, then is unplugged when `1` says so.
+    struct Fake(u8, bool, bool);
+    impl Packets for Fake {
+        fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()> {
+            if !std::mem::replace(&mut self.2, true) {
+                sink(Some(&[self.0; 8]), 8);
+                return Ok(());
+            }
+            if self.1 { bail!("device invalidated") } else { Ok(()) }
+        }
+        fn replaced(&self) -> bool {
+            false
+        }
+    }
+
+    /// Keeps sending `0`; another device is the default once `1` is set.
+    struct Steady<'a>(u8, Option<&'a AtomicBool>);
+    impl Packets for Steady<'_> {
+        fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()> {
+            sink(Some(&[self.0; 8]), 8);
+            Ok(())
+        }
+        fn replaced(&self) -> bool {
+            self.1.is_some_and(|r| r.load(Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn a_new_default_device_is_followed_while_the_old_one_works() {
+        let (stop, paused, plugged) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        let mut out = Vec::new();
+        let mut tries = 0;
+        let reopen = || {
+            tries += 1;
+            // Not ready at first: the old device goes on meanwhile.
+            if tries == 1 {
+                bail!("device in use")
+            }
+            Ok(Steady(2, None))
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(REOPEN_EVERY / 2);
+                plugged.store(true, Ordering::SeqCst);
+                std::thread::sleep(REOPEN_EVERY * 4);
+                stop.store(true, Ordering::SeqCst);
+            });
+            record(Steady(1, Some(&plugged)), reopen, &mut out, (1000, 2), &stop, &paused).unwrap();
+        });
+        assert_eq!(tries, 2);
+        let first_new = out.iter().position(|b| *b == 2).expect("the new device was not used");
+        assert!(out[..first_new].contains(&1) && !out[first_new..].contains(&1));
+    }
+
+    #[test]
+    fn an_unplugged_device_is_replaced_and_its_sound_kept() {
+        let (stop, paused) = (AtomicBool::new(false), AtomicBool::new(false));
+        let mut out = Vec::new();
+        let mut tries = 0;
+        let reopen = || {
+            tries += 1;
+            // The first look finds nothing yet.
+            if tries == 1 {
+                bail!("no default audio device")
+            }
+            Ok(Fake(2, false, false))
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(REOPEN_EVERY * 3);
+                stop.store(true, Ordering::SeqCst);
+            });
+            record(Fake(1, true, false), reopen, &mut out, (1000, 2), &stop, &paused).unwrap();
+        });
+        assert_eq!(tries, 2);
+        assert_eq!(out.iter().filter(|b| **b == 1).count(), 8);
+        assert_eq!(out.iter().filter(|b| **b == 2).count(), 8);
+        // The gap is silence: the new device's sound is where it was heard (at 0.5 s).
+        let at = out.iter().position(|b| *b == 2).unwrap() / 2;
+        assert!(at >= 350, "{at}");
+    }
+
+    fn track(d: &Dir, name: &str, result: Result<()>) -> Track {
+        let format = RawFormat { sample_fmt: "s16le", rate: 48000, channels: 2 };
+        let flag = || Arc::new(AtomicBool::new(false));
+        Track { source: SoundSource::System, path: d.file(name, &[7; 400]), keep: false, format, stop: flag(), paused: flag(), thread: Some(std::thread::spawn(move || result)) }
+    }
+
+    #[test]
+    fn sound_recorded_before_an_error_is_used() {
+        let d = Dir::new();
+        assert!(track(&d, "a.raw", Err(anyhow!("disk full"))).end());
+    }
+
+    #[test]
+    fn sound_that_cannot_be_muxed_is_kept_with_the_video() {
+        let d = Dir::new();
+        // Not a video, so ffmpeg (or its absence) fails the mux.
+        let video = d.file("run/video.mp4", b"not a video");
+        let output = d.0.join("clip.mp4");
+        let raw = track(&d, "run/a.raw", Ok(()));
+        let raw_path = raw.path.clone();
+        let sound = AudioMux { video: video.clone(), tracks: vec![raw] }.finish(&output, VideoFormat::Mp4).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"not a video");
+        assert_eq!(sound, [d.0.join("clip-system.wav")]);
+        let wav = std::fs::read(&sound[0]).unwrap();
+        assert_eq!((wav.len(), &wav[..4], &wav[8..16], &wav[40..44]), (444, &b"RIFF"[..], &b"WAVEfmt "[..], &400u32.to_le_bytes()[..]));
+        assert!(!video.exists() && !raw_path.exists());
+    }
 }

@@ -35,13 +35,14 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option
     if !AppState::get(cx).config.general.show_notifications {
         return;
     }
-    show_notification(summary, body, image, actions, false, cx);
+    show_notification(summary, body, image, None, actions, false, cx);
 }
 
 /// Show a notification regardless of the "show notifications" setting (errors: with
 /// notifications off a failure would otherwise be invisible). `must_show`: when no
 /// notification server runs, show it in a window instead.
-fn show_notification(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, cx: &App) {
+/// `file`: what it is about, when none of its buttons say so (for the click actions).
+fn show_notification(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, cx: &App) {
     let (summary, body) = (summary.into(), body.into());
     let st = AppState::get(cx);
     let ns = &st.config.notifications;
@@ -52,10 +53,10 @@ fn show_notification(summary: impl Into<String>, body: impl Into<String>, image:
     }
     if ns.style == captare_core::config::NotificationStyle::Captare && crate::ui::toast::available() {
         // What the notification is about, for the pop-up's click actions.
-        let file = actions.iter().find_map(|(c, _)| match c {
+        let file = file.or_else(|| actions.iter().find_map(|(c, _)| match c {
             Command::OpenPath { path } | Command::RevealPath { path } | Command::EditImage { path } => Some(path.clone()),
             _ => None,
-        });
+        }));
         let url = actions.iter().find_map(|(c, _)| match c {
             Command::OpenUrl { url } => Some(url.clone()),
             _ => None,
@@ -106,9 +107,14 @@ pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App
 }
 
 pub fn error(title: &str, err: &anyhow::Error, cx: &App) {
+    // The user knows: they pressed Cancel in a custom uploader's question.
+    if captare_upload::is_cancelled(err) {
+        log::info!("{title}: {err:#}");
+        return;
+    }
     log::error!("{title}: {err:#}");
     play(captare_tools::sound::Sound::Error, cx);
-    show_notification(title.to_string(), format!("{err:#}"), None, vec![], true, cx);
+    show_notification(title.to_string(), format!("{err:#}"), None, None, vec![], true, cx);
 }
 
 fn play(sound: captare_tools::sound::Sound, cx: &App) {
@@ -118,11 +124,9 @@ fn play(sound: captare_tools::sound::Sound, cx: &App) {
 }
 
 /// [`notify`] with a workflow's own notification switch.
-pub fn notify_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
-    match &task.general {
-        Some(g) if g.show_notifications => show_notification(summary, body, image, actions, false, cx),
-        Some(_) => {}
-        None => notify(summary, body, image, actions, cx),
+pub fn notify_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
+    if task.general.as_ref().map_or(AppState::config(cx).general.show_notifications, |g| g.show_notifications) {
+        show_notification(summary, body, image, file, actions, false, cx);
     }
 }
 
@@ -928,7 +932,9 @@ pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettin
         }
         if has(T::SendImageToPrinter) {
             let p2 = p.clone();
-            match cx.background_spawn(async move { crate::ui::task_windows::print_file(&p2) }).await {
+            let deleted_soon = temporary || has(T::DeleteFileAfterUpload);
+            let print = move || if deleted_soon { crate::ui::task_windows::print_before_delete(&p2) } else { crate::ui::task_windows::print_file(&p2) };
+            match cx.background_spawn(async move { print() }).await {
                 Ok(()) => cx.update(|cx| notify_text(tr("Sent to printer"), p.display().to_string(), cx)),
                 Err(e) => cx.update(|cx| error(tr("Printing failed"), &e, cx)),
             }
@@ -1001,7 +1007,7 @@ pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettin
             match rx.await.ok().flatten() {
                 Some((n, d)) => {
                     name = n;
-                    utask.image_destination = d;
+                    headless::pick_destination(&mut utask, DataKind::Image, d);
                 }
                 None => {
                     utask.after_capture.clear();
@@ -1022,8 +1028,10 @@ pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettin
         }
     }
     if let Some(r) = uploaded.clone() {
+        // Stored, but getting its link failed: keep the local file.
+        let complete = r.url.is_some() || r.warning.is_none();
         uploaded = Some(after_upload(r, &task, entry.clone(), cx).await);
-        if has(T::DeleteFileAfterUpload) && !written.is_empty() {
+        if has(T::DeleteFileAfterUpload) && complete && !written.is_empty() {
             delete_after_upload(&written, entry.id, cx).await;
         }
     }
@@ -1061,7 +1069,7 @@ pub async fn process_image(image: RgbaImage, meta: CaptureMeta, task: TaskSettin
                     actions.push((Command::RevealPath { path: f.clone() }, tr("Show in Folder")));
                 }
                 let body = file.as_ref().map(|f| f.display().to_string()).unwrap_or_else(|| format!("{} × {}", image.width(), image.height()));
-                notify_for(&task, summary, body, file.clone(), actions, cx);
+                notify_for(&task, summary, body, file.clone(), None, actions, cx);
             });
         }
     }
@@ -1198,7 +1206,10 @@ pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
         }
         cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
     };
-    cx.update(|cx| crate::ui::progress::begin(&dest, cx));
+    cx.update(|cx| {
+        let name = AppState::get(cx).registry.get(&dest).map(|u| u.name()).unwrap_or_else(|| dest.clone());
+        crate::ui::progress::begin(&name, cx)
+    });
     // Custom uploaders may ask the user ({inputbox}, {select}) or show text ({outputbox}).
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
@@ -1208,15 +1219,13 @@ pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
         .await;
     cx.update(|cx| {
         crate::ui::progress::end(cx);
-        // Uploaders may refresh OAuth tokens while uploading; persist them.
-        if let Ok(r) = &res
-            && !r.updated_secrets.is_empty()
-        {
-            let st = AppState::get_mut(cx);
-            for (k, v) in &r.updated_secrets {
-                st.secrets.set(k.clone(), v.clone());
-            }
-            let _ = st.secrets.save();
+        // Uploaders may refresh OAuth tokens while uploading; persist them, also those of
+        // a destination that then failed.
+        let mut updated = captare_upload::browse::take_updated_secrets();
+        updated.extend(res.iter().flat_map(|r| r.updated_secrets.clone()));
+        crate::ui::tools_remote::save_secrets(updated, cx);
+        if let Ok(UploadResult { warning: Some(w), .. }) = &res {
+            notify_text(tr("Uploaded, with a problem"), w.clone(), cx);
         }
     });
     res
@@ -1240,6 +1249,8 @@ fn run_upload(
     loop {
         match captare_upload::upload(registry, dest, &ctx, data) {
             Ok(r) => return Ok(r),
+            // Cancel in a custom uploader's question.
+            Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
             Err(e) if attempt < retries && !cancel.0.load(std::sync::atomic::Ordering::SeqCst) => {
                 attempt += 1;
                 log::warn!("upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}");
@@ -1425,7 +1436,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
                 entry.file_path.clone().filter(|p| p.exists())
             };
             let body = if best.is_some() { formatted(&out.notification_format) } else { tr("Upload finished").into() };
-            notify_for(task, trf!("Uploaded to {host}", host = r.host), body, picture, actions, cx);
+            notify_for(task, trf!("Uploaded to {host}", host = r.host), body, picture, entry.file_path.clone(), actions, cx);
         }
         crate::ui::main_window::refresh_history(cx);
     });
@@ -1477,17 +1488,20 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
 
 pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<String> {
     let dest = task.url_shortener.clone();
-    let (registry, options, secrets, settings) = cx.update(|cx| {
+    let (registry, chain, secrets, settings) = cx.update(|cx| {
         let st = AppState::get(cx);
-        (st.registry.clone(), st.config.uploader_options(&dest), st.secrets.clone(), st.config.with_task(task).upload)
+        let chain = headless::upload_chain(&st.registry, &st.config, &st.secrets, task, DataKind::Url, &dest);
+        (st.registry.clone(), chain, st.secrets.clone(), st.config.with_task(task).upload)
     });
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     cx.background_spawn(async move {
         let cancel = CancelFlag::register();
         let progress = |_: u64, _: u64| {};
         let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
-        let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
-        captare_upload::shorten(&registry, &dest, &ctx, &url)
+        headless::shorten_through(&chain, &|| cancel.0.load(std::sync::atomic::Ordering::SeqCst), &mut |dest, options| {
+            let ctx = UploadContext { options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
+            captare_upload::shorten(&registry, dest, &ctx, &url)
+        })
     })
     .await
 }
@@ -1722,11 +1736,7 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
             match rx.await.ok().flatten() {
                 Some((n, d)) => {
                     name = n;
-                    if dkind == DataKind::Image {
-                        utask.image_destination = d;
-                    } else {
-                        utask.file_destination = d;
-                    }
+                    headless::pick_destination(&mut utask, dkind, d);
                 }
                 None => go = false,
             }
@@ -1739,7 +1749,7 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
                     let id = entry.id;
                     let r = after_upload(r, &task, entry, cx).await;
                     out.set_upload(&r);
-                    if has(T::DeleteFileAfterUpload) {
+                    if has(T::DeleteFileAfterUpload) && (r.url.is_some() || r.warning.is_none()) {
                         delete_after_upload(std::slice::from_ref(&path), id, cx).await;
                     }
                     // after_upload already notified; still honor "Show in file manager".
@@ -1762,10 +1772,12 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
     cx.update(|cx| {
         // The video's thumbnail (made when it entered the history) on the notification.
         let thumb = out.history_id.map(thumbnail_path).filter(|t| t.exists());
-        notify(
+        notify_for(
+            &task,
             tr("Recording saved"),
             path.display().to_string(),
             thumb,
+            None,
             vec![(Command::OpenPath { path: path.clone() }, tr("Open")), (Command::RevealPath { path: path.clone() }, tr("Show in Folder"))],
             cx,
         );

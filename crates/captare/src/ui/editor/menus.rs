@@ -292,7 +292,7 @@ impl Editor {
     pub(super) fn font_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let current = self.primary().and_then(|i| self.doc.shapes.get(i)).map(|s| s.style.font_family.clone()).unwrap_or_else(|| self.style().font_family.clone());
         let generics = [("sans-serif", tr("Sans Serif")), ("serif", tr("Serif")), ("monospace", tr("Monospace"))];
-        let mut list = div().id("font-list").flex().flex_col().max_h(px(380.0)).overflow_y_scroll();
+        let mut list = div().id("font-list").flex().flex_col().max_h(px(380.0));
         let fonts = self.fonts.clone().unwrap_or_default();
         let names = generics.iter().map(|(v, l)| (v.to_string(), l.to_string())).chain(fonts.iter().map(|f| (f.clone(), f.clone())));
         for (i, (value, label)) in names.enumerate() {
@@ -306,7 +306,7 @@ impl Editor {
         if fonts.is_empty() {
             list = list.child(div().px_2().py_1().text_xs().text_color(theme.text_muted).child(tr("Loading Fonts…")));
         }
-        panel(theme).top(px(94.0)).left(px(56.0)).w(px(280.0)).child(list)
+        panel(theme).top(px(94.0)).left(px(56.0)).w(px(280.0)).child(crate::ui::scroll::scrolls("font-bar", list))
     }
 
     /// Shadow options (ShareX: drop shadow, shadow color, shadow offset).

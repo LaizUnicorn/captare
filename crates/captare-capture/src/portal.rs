@@ -97,7 +97,7 @@ pub fn open_path(path: &Path) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        crate::win::shell_open(&path.to_string_lossy())
+        crate::win::open_path(&path)
     }
     #[cfg(target_os = "macos")]
     {

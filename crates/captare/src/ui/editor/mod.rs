@@ -39,6 +39,7 @@ mod render;
 mod selection;
 
 use prefs::{Group, Prefs, StartMode};
+pub(crate) use output::replace_file;
 pub(crate) use render::paint_preview;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -249,7 +250,8 @@ pub enum EditorMode {
 enum Drag {
     Draw { shape: Shape, last: IPoint },
     Move { last: IPoint, moved: bool },
-    Handle { index: usize, handle: Handle },
+    /// `from` is the shape as it was when the drag began.
+    Handle { index: usize, handle: Handle, from: Box<Shape> },
     Pan { last: gpui::Point<Pixels> },
     Marquee { start: IPoint, end: IPoint, additive: bool },
     Crop { start: IPoint, end: IPoint },
@@ -552,8 +554,9 @@ fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOpti
     let db = crate::ui::window::primary_area(cx);
     let (dw, dh) = db.map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((1600.0, 1000.0));
     let (w, h) = match prefs.start_mode {
-        StartMode::AutoSize => ((img_w as f32 + 120.0).clamp(760.0, dw * 0.9), (img_h as f32 + 200.0).clamp(520.0, dh * 0.9)),
-        _ => ((dw * 0.7).max(760.0).min(dw), (dh * 0.75).max(520.0).min(dh)),
+        // (Not `clamp`: on a small or strongly scaled screen the least size is the larger one.)
+        StartMode::AutoSize => ((img_w as f32 + 120.0).max(960.0).min(dw * 0.9), (img_h as f32 + 200.0).max(660.0).min(dh * 0.9)),
+        _ => ((dw * 0.7).max(960.0).min(dw), (dh * 0.75).max(660.0).min(dh)),
     };
     let mut bounds = match db {
         Some(b) => Bounds::centered_at(b.center(), size(px(w), px(h))),
@@ -566,7 +569,7 @@ fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOpti
     {
         bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
     }
-    let mut opts = crate::ui::window::app_window_options(crate::ui::window::title(tr("Editor")), bounds, (640.0, 420.0));
+    let mut opts = crate::ui::window::app_window_options(crate::ui::window::title(tr("Editor")), bounds, (700.0, 420.0));
     opts.window_bounds = Some(match prefs.start_mode {
         StartMode::Maximized => gpui::WindowBounds::Maximized(bounds),
         StartMode::Fullscreen => gpui::WindowBounds::Fullscreen(bounds),
@@ -588,6 +591,8 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         // Closing the window without "Done" cancels.
         let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |window, cx| {
+            // Text still being typed is an edit too.
+            v2.update(cx, |e, cx| e.finish_text(cx));
             if v2.read(cx).dirty {
                 ask_discard(&v2, window, cx);
                 return false;
