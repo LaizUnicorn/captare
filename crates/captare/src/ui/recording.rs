@@ -2,11 +2,11 @@
 //! stop, discard), the border around the recorded region, stop/abort.
 
 use gpui::AppContext as _;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use captare_capture::record::{Recorder, RecordingOptions};
+use captare_capture::record::{self, Recorder, RecordingOptions, SoundSource};
 use captare_core::history::EntryKind;
 use captare_core::naming::{self, NameContext};
 use captare_core::{Rect, fsutil};
@@ -56,6 +56,89 @@ impl Drop for StartingGuard {
     fn drop(&mut self) {
         STARTING.store(false, Ordering::SeqCst);
     }
+}
+
+/// Recordings whose file is being finished, and those whose finished file is going through
+/// the after-capture tasks.
+static WRITING: AtomicUsize = AtomicUsize::new(0);
+static PROCESSING: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one recording in [`WRITING`] or [`PROCESSING`] while it lives.
+struct Counted(&'static AtomicUsize);
+impl Counted {
+    fn new(n: &'static AtomicUsize) -> Counted {
+        n.fetch_add(1, Ordering::SeqCst);
+        Counted(n)
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A recording runs, is starting, or is still being finished.
+pub fn is_busy(cx: &App) -> bool {
+    is_recording(cx) || STARTING.load(Ordering::SeqCst) || WRITING.load(Ordering::SeqCst) > 0 || PROCESSING.load(Ordering::SeqCst) > 0
+}
+
+/// How long quitting waits for a recording to be finished, and then for its upload and
+/// other tasks.
+const QUIT_WRITING: Duration = Duration::from_secs(5 * 60);
+const QUIT_PROCESSING: Duration = Duration::from_secs(15);
+
+/// Whether quitting still has to wait, `waited` after it began and `saved` after the last
+/// file was finished.
+fn quit_waits(writing: bool, processing: bool, waited: Duration, saved: Duration) -> bool {
+    if writing { waited < QUIT_WRITING } else { processing && saved < QUIT_PROCESSING }
+}
+
+/// Before quitting: stop and save a running recording and let one being finished end,
+/// then call `quit`. At once when there is none.
+pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
+    static QUITTING: AtomicBool = AtomicBool::new(false);
+    // Counting down or starting ffmpeg (`stop` cancels that).
+    fn starting(cx: &App) -> bool {
+        STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open
+    }
+    fn pending(cx: &App) -> bool {
+        is_recording(cx) || starting(cx) || WRITING.load(Ordering::SeqCst) > 0
+    }
+    if !pending(cx) && PROCESSING.load(Ordering::SeqCst) == 0 {
+        return quit(cx);
+    }
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let begun = Instant::now();
+        let mut saved = begun;
+        loop {
+            let writing = cx.update(|cx| {
+                if is_recording(cx) || starting(cx) {
+                    stop(false, cx);
+                }
+                pending(cx)
+            });
+            if writing {
+                saved = Instant::now();
+            }
+            if !quit_waits(writing, PROCESSING.load(Ordering::SeqCst) > 0, begun.elapsed(), saved.elapsed()) {
+                if writing {
+                    // ffmpeg goes on by itself where it can; nothing is deleted.
+                    let dir = captare_core::paths::runtime_dir();
+                    log::warn!("quitting before the recording was finished; its files are in {} and the recordings folder", dir.display());
+                    cx.update(|cx| crate::pipeline::notify_text(tr("Recording not finished"), trf!("Its files are kept in the recordings folder and in {dir}", dir = dir.display()), cx));
+                    // Let the notification show.
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                }
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+        cx.update(quit);
+    })
+    .detach();
 }
 
 /// Find out which hardware encoder works here before the first recording.
@@ -170,14 +253,22 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 // Cancelled while ffmpeg was starting.
                 if CANCEL.load(Ordering::SeqCst) {
                     rec.abort();
-                    return Ok(false);
+                    return Ok(None);
                 }
+                let missing = rec.missing_sound().to_vec();
                 *slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))? = Some(rec);
-                anyhow::Ok(true)
+                anyhow::Ok(Some(missing))
             })
             .await;
         match started {
-            Ok(true) => cx.update(|cx| {
+            Ok(Some(missing)) => cx.update(|cx| {
+                for s in missing {
+                    let what = match s {
+                        SoundSource::System => tr("The system sound is not being recorded: no output device works."),
+                        SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
+                    };
+                    crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
+                }
                 captare_tools::sound::play(captare_tools::sound::Sound::RecordStart);
                 if let Some(h) = bar {
                     let _ = h.update(cx, |b, _, cx| {
@@ -196,7 +287,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
             }),
-            Ok(false) => {
+            Ok(None) => {
                 close(cx);
                 crate::command::reply(reply, Reply::cancelled());
             }
@@ -299,6 +390,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
+    let writing = Counted::new(&WRITING);
     cx.spawn(async move |cx| {
         // Off the UI thread: a pause in progress holds the lock until ffmpeg finishes.
         let rec = cx.background_spawn(async move { slot.lock().ok().and_then(|mut s| s.take()) }).await;
@@ -312,9 +404,15 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         }
         cx.update(|cx| crate::pipeline::notify_text(tr("Finishing recording…"), "", cx));
         let res = cx.background_spawn(async move { rec.stop() }).await;
+        let _processing = Counted::new(&PROCESSING);
+        drop(writing);
         captare_tools::sound::play(captare_tools::sound::Sound::RecordStop);
         match res {
-            Ok(path) => {
+            Ok(done) => {
+                if !done.separate_sound.is_empty() {
+                    cx.update(|cx| crate::pipeline::notify_text(tr("The sound could not be added to the video"), trf!("It was saved separately: {files}", files = record::list(&done.separate_sound)), cx));
+                }
+                let path = done.file;
                 let kind = match path.extension().and_then(|e| e.to_str()) {
                     Some("gif" | "apng" | "webp") => EntryKind::Image,
                     _ => EntryKind::Video,
@@ -323,7 +421,14 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
                 crate::command::reply(reply, out.into_reply());
             }
             Err(e) => {
-                cx.update(|cx| crate::pipeline::error(tr("Recording failed"), &e, cx));
+                cx.update(|cx| match e.downcast_ref::<record::Kept>() {
+                    Some(k) => {
+                        log::error!("{e:#}");
+                        let text = trf!("What was recorded is kept: {files}", files = k.list());
+                        crate::pipeline::error(tr("Recording not finished"), &anyhow::anyhow!(text), cx)
+                    }
+                    None => crate::pipeline::error(tr("Recording failed"), &e, cx),
+                });
                 crate::command::reply(reply, Reply::error(format!("{e:#}")));
             }
         }
@@ -600,7 +705,7 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
         match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false })) {
             Ok(h) => {
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
-                    cx.spawn(async move |_| captare_capture::passive_overlay(hwnd, true)).detach();
+                    cx.spawn(async move |_| captare_capture::passive_frame(hwnd, r, BORDER)).detach();
                 }
                 Some(h)
             }
@@ -614,5 +719,21 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
     {
         let _ = (region, cx);
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quitting_waits_for_the_file_but_not_forever() {
+        let s = Duration::from_secs;
+        assert!(quit_waits(true, false, s(200), s(0)));
+        assert!(!quit_waits(true, false, s(301), s(0)));
+        // Saved after four minutes: its tasks get a little time of their own.
+        assert!(quit_waits(false, true, s(245), s(5)));
+        assert!(!quit_waits(false, true, s(275), s(31)));
+        assert!(!quit_waits(false, false, s(1), s(0)));
     }
 }

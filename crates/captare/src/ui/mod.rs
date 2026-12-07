@@ -10,6 +10,8 @@ pub mod emoji;
 pub mod history_window;
 pub mod main_window;
 pub mod menu;
+pub mod motion;
+pub mod scroll;
 pub mod overlay;
 pub mod pin;
 pub mod progress;

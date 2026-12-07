@@ -21,6 +21,9 @@ use crate::multipart::Multipart;
 
 pub const MAX_REDIRECTS: u32 = 5;
 pub const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
+/// Requests with a larger body are transfers: limited by time without progress, not by
+/// their total time (see [`Http::new`]).
+const TRANSFER_SIZE: u64 = 256 * 1024;
 /// The TLS crypto for every connection Captare makes (uploads, AI, updates, downloads,
 /// FTPS, SMTP): aws-lc-rs, which offers the hybrid post-quantum key exchange
 /// X25519MLKEM768 first and falls back to X25519 when a server can't do it yet. One
@@ -247,8 +250,14 @@ pub fn snippet(s: &str) -> String {
     if s.trim().chars().count() > 300 { format!("{t}…") } else { t }
 }
 
+/// The "Upload Timeout" setting: how long a connection may make no progress.
+pub(crate) fn stall_timeout(settings: &captare_core::config::UploadSettings) -> Duration {
+    Duration::from_secs(settings.timeout_secs.clamp(5, 3600))
+}
+
 pub struct Http {
     agent: ureq::Agent,
+    timeout: Duration,
     pub allow_insecure: bool,
 }
 
@@ -259,9 +268,19 @@ pub struct Monitor<'a> {
 }
 
 impl Http {
+    /// The timeout limits each read and write and the wait for the answer, so a large file
+    /// takes as long as it needs while it moves. Small API calls get it as their total
+    /// time too (see `send_once`).
     pub fn new(settings: &captare_core::config::UploadSettings) -> Result<Http> {
+        Http::with_timeout(settings, stall_timeout(settings))
+    }
+
+    fn with_timeout(settings: &captare_core::config::UploadSettings, timeout: Duration) -> Result<Http> {
         let mut b = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(settings.timeout_secs.clamp(5, 3600))))
+            .timeout_per_read(Some(timeout))
+            .timeout_per_write(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .timeout_resolve(Some(Duration::from_secs(20)))
             .timeout_connect(Some(Duration::from_secs(20)))
             .max_redirects(0)
             .http_status_as_error(false)
@@ -276,11 +295,11 @@ impl Http {
             let proxy = ureq::Proxy::new(p.trim()).map_err(|e| anyhow!("invalid proxy: {e}"))?;
             b = b.proxy(Some(proxy));
         }
-        Ok(Http { agent: b.build().into(), allow_insecure: settings.allow_insecure_http })
+        Ok(Http { agent: b.build().into(), timeout, allow_insecure: settings.allow_insecure_http })
     }
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
-        self.send_with(req, mon, |resp, url| {
+        self.send_with(req, mon, false, |resp, url| {
             let mut resp = resp;
             let status = resp.status().as_u16();
             let headers = header_list(&resp);
@@ -298,7 +317,7 @@ impl Http {
     /// `dest`, failing when it exceeds `max` bytes. Progress is reported while reading.
     /// The file is written to a temporary sibling first and only renamed on success.
     pub fn download(&self, req: Request, mon: &Monitor, dest: &std::path::Path, max: u64) -> Result<u64> {
-        self.send_with(req, mon, |mut resp, _url| {
+        self.send_with(req, mon, true, |mut resp, _url| {
             let status = resp.status().as_u16();
             if !(200..300).contains(&status) {
                 let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
@@ -322,6 +341,7 @@ impl Http {
         &self,
         mut req: Request,
         mon: &Monitor,
+        download: bool,
         mut finish: impl FnMut(http::Response<ureq::Body>, &Url) -> Result<R>,
     ) -> Result<R> {
         let mut url = validate_url(&req.url, self.allow_insecure)?;
@@ -330,7 +350,7 @@ impl Http {
             if mon.cancel.load(Ordering::Relaxed) {
                 bail!("upload cancelled");
             }
-            let resp = self.send_once(&req, &url, mon)?;
+            let resp = self.send_once(&req, &url, mon, download)?;
             let status = resp.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 let loc = resp
@@ -363,7 +383,7 @@ impl Http {
         bail!("too many redirects")
     }
 
-    fn send_once(&self, req: &Request, url: &Url, mon: &Monitor) -> Result<http::Response<ureq::Body>> {
+    fn send_once(&self, req: &Request, url: &Url, mon: &Monitor, download: bool) -> Result<http::Response<ureq::Body>> {
         let mut b = http::Request::builder().method(req.method.clone()).uri(url.as_str());
         for (k, v) in &req.headers {
             let name = http::HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| anyhow!("invalid header name {k:?}"))?;
@@ -383,10 +403,13 @@ impl Http {
                 (Some(m.reader()?), len)
             }
         };
+        // A download has no total limit at all, an upload only for its (short) answer.
+        let total = (!download && len <= TRANSFER_SIZE).then_some(self.timeout);
+        let answer = (!download).then_some(self.timeout);
         let result = match reader {
             None => {
                 let r = b.body(()).map_err(|e| anyhow!("invalid request: {e}"))?;
-                self.agent.run(r)
+                self.agent.run(self.agent.configure_request(r).timeout_global(total).timeout_recv_body(answer).build())
             }
             Some(reader) => {
                 if !req.has_header("content-length") {
@@ -395,7 +418,7 @@ impl Http {
                 let mut pr = ProgressReader { inner: reader, sent: 0, total: len, mon_progress: mon.progress, cancel: mon.cancel };
                 let body = ureq::SendBody::from_reader(&mut pr);
                 let r = b.body(body).map_err(|e| anyhow!("invalid request: {e}"))?;
-                self.agent.run(r)
+                self.agent.run(self.agent.configure_request(r).timeout_global(total).timeout_recv_body(answer).build())
             }
         };
         result.map_err(|e| {
@@ -518,6 +541,75 @@ pub fn pct(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One connection whose request head is read before `f` gets it.
+    fn raw_server(f: impl FnOnce(std::net::TcpStream) + Send + 'static) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                head.push(b[0]);
+            }
+            f(s);
+        });
+        url
+    }
+
+    /// `len` bytes of answer, one every 200 ms.
+    fn drip(mut s: std::net::TcpStream, len: usize) {
+        use std::io::Write;
+        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").as_bytes());
+        for _ in 0..len {
+            std::thread::sleep(Duration::from_millis(200));
+            if s.write_all(b"x").is_err() {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn transfers_are_limited_by_stalls_not_total_time() {
+        let http = Http::with_timeout(&crate::mock::insecure_settings(), Duration::from_secs(1)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mon = Monitor { progress: &|_, _| {}, cancel: &cancel };
+
+        // 64 MiB, the first half taken at 1 MiB per 100 ms: over three times the timeout,
+        // always moving. The rest is read at once: the system can buffer over 30 MiB, and
+        // the wait for the answer starts when all of it is handed over.
+        const LEN: usize = 64 << 20;
+        let url = raw_server(|mut s| {
+            use std::io::Write;
+            let mut buf = vec![0u8; 1 << 20];
+            for i in 0..64 {
+                s.read_exact(&mut buf).unwrap();
+                if i < 32 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+        });
+        let start = std::time::Instant::now();
+        let r = http.send(Request::post(url).body(Body::Bytes(vec![7; LEN])), &mon).unwrap();
+        assert_eq!(r.body, "ok");
+        assert!(start.elapsed() > Duration::from_secs(2), "the test must outlast the timeout");
+
+        // A slow download goes on too.
+        let dir = tempfile::tempdir().unwrap();
+        let n = http.download(Request::get(raw_server(|s| drip(s, 10))), &mon, &dir.path().join("f"), 100).unwrap();
+        assert_eq!(n, 10);
+
+        // A small API call has a total limit, and silence ends any request.
+        let start = std::time::Instant::now();
+        assert!(http.send(Request::get(raw_server(|s| drip(s, 60))), &mon).is_err());
+        let silent = raw_server(|mut s| {
+            let _ = io::copy(&mut s, &mut io::sink());
+        });
+        assert!(http.send(Request::post(silent).body(Body::Bytes(vec![7; 1 << 20])), &mon).is_err());
+        assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    }
 
     #[test]
     fn loopback_hosts() {

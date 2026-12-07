@@ -1,6 +1,10 @@
 //! Watch folders for new files (ShareX "Watch folders").
+//!
+//! Only files that appear are reported: files that were there already are remembered, so
+//! editing, saving or renaming one is not a new file. A folder that isn't there (a USB
+//! stick, a network drive) doesn't stop the others and is tried again now and then.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -8,15 +12,25 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use captare_core::config::WatchFolder;
+use notify::event::{ModifyKind, RenameMode};
 use notify::{EventKind, RecursiveMode, Watcher};
 
 /// Time a file's size must stay unchanged before it is reported.
 const SETTLE: Duration = Duration::from_millis(500);
 
+/// A file back under its name within this time was saved (many programs delete or rename
+/// the old file and put a new one in its place); later it is a new file.
+const SAVE_WINDOW: Duration = Duration::from_secs(2);
+/// How often folders are checked: missing ones may be back, watched ones gone.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
+/// Folders deeper than this are not looked through for existing files.
+const MAX_DEPTH: usize = 64;
+
 /// Keeps the watches alive; dropping it stops watching.
 pub struct FolderWatcher {
-    _watcher: notify::RecommendedWatcher,
     stop: Arc<AtomicBool>,
+    #[cfg(test)]
+    watching: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drop for FolderWatcher {
@@ -77,52 +91,201 @@ struct Pending {
     changed: Instant,
 }
 
+/// One watched folder.
+struct Folder {
+    cfg: WatchFolder,
+    /// The real path while it is watched.
+    root: Option<PathBuf>,
+    /// A check is under way (a missing network drive can take long to answer).
+    checking: bool,
+    last_check: Instant,
+    failures: u32,
+}
+
+/// Files that are not new: there when watching started, or reported already. A file that
+/// went away is kept for [`SAVE_WINDOW`], with the time it went.
+#[derive(Default)]
+struct Known(HashMap<PathBuf, Option<Instant>>);
+
+impl Known {
+    fn forget_gone(&mut self) {
+        self.0.retain(|_, gone| gone.is_none_or(|t| t.elapsed() < SAVE_WINDOW));
+    }
+
+    /// `p` (a file, or a folder with files in it) isn't there any more.
+    fn gone(&mut self, p: &Path) {
+        let now = Instant::now();
+        if let Some(g) = self.0.get_mut(p) {
+            g.get_or_insert(now);
+        } else {
+            for (_, g) in self.0.iter_mut().filter(|(k, _)| k.starts_with(p)) {
+                g.get_or_insert(now);
+            }
+        }
+    }
+
+    /// Remember the files in `dir` that would be reported if they were new.
+    fn add_existing(&mut self, dir: &Path, cfg: &WatchFolder, stop: &AtomicBool, depth: usize) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Not followed: links are never reported.
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() && cfg.recursive && !name.starts_with('.') && depth < MAX_DEPTH {
+                self.add_existing(&e.path(), cfg, stop, depth + 1);
+            } else if t.is_file() && !is_temp(&name) && matches_filter(&cfg.filter, &name) {
+                self.0.insert(e.path(), None);
+            }
+        }
+    }
+}
+
 impl FolderWatcher {
-    pub fn start(folders: Vec<WatchFolder>, on_new_file: impl Fn(PathBuf) + Send + 'static) -> Result<FolderWatcher> {
+    /// Watch `folders`. `on_missing` gets a folder that can't be watched, once; it is
+    /// watched as soon as it is there.
+    pub fn start(folders: Vec<WatchFolder>, on_new_file: impl Fn(PathBuf) + Send + 'static, on_missing: impl Fn(PathBuf) + Send + 'static) -> Result<FolderWatcher> {
+        Self::start_checking(folders, CHECK_EVERY, on_new_file, on_missing)
+    }
+
+    fn start_checking(folders: Vec<WatchFolder>, every: Duration, on_new_file: impl Fn(PathBuf) + Send + 'static, on_missing: impl Fn(PathBuf) + Send + 'static) -> Result<FolderWatcher> {
         let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
         // Never descend into symlinked directories: a link to ~/.ssh inside a watched tree
         // must not get its files uploaded.
         let cfg = notify::Config::default().with_follow_symlinks(false);
         let mut watcher = notify::RecommendedWatcher::new(tx, cfg).context("cannot create file watcher")?;
-        let mut roots: Vec<(PathBuf, WatchFolder)> = Vec::new();
-        for f in folders {
-            let root = f.path.canonicalize().with_context(|| format!("watch folder {} not found", f.path.display()))?;
-            let mode = if f.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
-            watcher.watch(&root, mode).with_context(|| format!("cannot watch {}", root.display()))?;
-            roots.push((root, f));
-        }
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
+        #[cfg(test)]
+        let watching = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(test)]
+        let watching2 = watching.clone();
         std::thread::Builder::new().name("captare-watch".into()).spawn(move || {
+            let mut folders: Vec<Folder> = folders.into_iter().map(|cfg| Folder { cfg, root: None, checking: false, last_check: Instant::now(), failures: 0 }).collect();
+            let (check_tx, check_rx) = mpsc::channel::<(usize, std::io::Result<PathBuf>)>();
+            let check = |i: usize, f: &mut Folder| {
+                f.checking = true;
+                let (tx, path) = (check_tx.clone(), f.cfg.path.clone());
+                let spawned = std::thread::Builder::new().name("captare-watch-check".into()).spawn(move || {
+                    let _ = tx.send((i, path.canonicalize().and_then(|p| std::fs::read_dir(&p).map(|_| p))));
+                });
+                if spawned.is_err() {
+                    f.checking = false;
+                    f.last_check = Instant::now();
+                }
+            };
+            for (i, f) in folders.iter_mut().enumerate() {
+                check(i, f);
+            }
             let mut pending: HashMap<PathBuf, Pending> = HashMap::new();
-            let mut emitted: HashSet<PathBuf> = HashSet::new();
-            let folder_for = |p: &Path| -> Option<&(PathBuf, WatchFolder)> {
-                roots.iter().filter(|(r, _)| p.starts_with(r)).max_by_key(|(r, _)| r.as_os_str().len())
+            let mut known = Known::default();
+            // The last "renamed from": its tracker, and whether that file was known.
+            let mut renamed: Option<(Option<usize>, bool)> = None;
+            let take = |events: &mut Vec<notify::Event>, e: notify::Result<notify::Event>| match e {
+                Ok(ev) => events.push(ev),
+                Err(e) => log::warn!("watch error: {e}"),
             };
             while !stop2.load(Ordering::Relaxed) {
+                let mut events = Vec::new();
                 match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Ok(ev)) => {
-                        if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
-                            continue;
-                        }
-                        for p in ev.paths {
-                            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            let Some((root, folder)) = folder_for(&p) else { continue };
-                            if is_temp(&name) || !matches_filter(&folder.filter, &name) || emitted.contains(&p) || !inside_root(root, &p) {
-                                continue;
+                    Ok(e) => take(&mut events, e),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                while let Ok((i, found)) = check_rx.try_recv() {
+                    let f = &mut folders[i];
+                    f.checking = false;
+                    f.last_check = Instant::now();
+                    if found.as_ref().ok() != f.root.as_ref()
+                        && let Some(old) = f.root.take()
+                    {
+                        log::info!("watch folder {} is gone", f.cfg.path.display());
+                        let _ = watcher.unwatch(&old);
+                    }
+                    if f.root.is_some() {
+                        continue;
+                    }
+                    let mode = if f.cfg.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+                    match found.map_err(anyhow::Error::from).and_then(|root| watcher.watch(&root, mode).map(|_| root).map_err(Into::into)) {
+                        Ok(root) => {
+                            known.add_existing(&root, &f.cfg, &stop2, 0);
+                            // Files made while that ran are new after all.
+                            for e in rx.try_iter() {
+                                take(&mut events, e);
                             }
-                            // symlink_metadata: never report symlinks (they could point anywhere).
-                            match std::fs::symlink_metadata(&p) {
-                                Ok(m) if m.is_file() => {
-                                    pending.insert(p, Pending { size: m.len(), changed: Instant::now() });
+                            for ev in events.iter().filter(|e| matches!(e.kind, EventKind::Create(_))) {
+                                for p in ev.paths.iter().filter(|p| p.starts_with(&root)) {
+                                    known.0.remove(p);
                                 }
-                                _ => {}
+                            }
+                            f.failures = 0;
+                            f.root = Some(root);
+                        }
+                        Err(e) => {
+                            f.failures += 1;
+                            log::debug!("cannot watch {}: {e:#}", f.cfg.path.display());
+                            // Not the first time: drives may still be connecting at login.
+                            if f.failures == 2 {
+                                log::warn!("cannot watch {}: {e:#}", f.cfg.path.display());
+                                on_missing(f.cfg.path.clone());
                             }
                         }
                     }
-                    Ok(Err(e)) => log::warn!("watch error: {e}"),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                #[cfg(test)]
+                watching2.store(folders.iter().filter(|f| f.root.is_some()).count(), Ordering::Relaxed);
+                for (i, f) in folders.iter_mut().enumerate() {
+                    if !f.checking && f.last_check.elapsed() >= every {
+                        check(i, f);
+                    }
+                }
+                let folder_for = |p: &Path| -> Option<(&PathBuf, &WatchFolder)> {
+                    folders.iter().filter_map(|f| f.root.as_ref().map(|r| (r, &f.cfg))).filter(|(r, _)| p.starts_with(r)).max_by_key(|(r, _)| r.as_os_str().len())
+                };
+                known.forget_gone();
+                for ev in events {
+                    if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
+                        continue;
+                    }
+                    let rename = match ev.kind {
+                        EventKind::Modify(ModifyKind::Name(m)) => Some(m),
+                        _ => None,
+                    };
+                    if rename == Some(RenameMode::From) {
+                        renamed = Some((ev.tracker(), ev.paths.first().is_some_and(|p| known.0.contains_key(p))));
+                    }
+                    // A known file under another name isn't new.
+                    let was_known = match rename {
+                        Some(RenameMode::To) => renamed.take().is_some_and(|(t, k)| k && t == ev.tracker()),
+                        Some(RenameMode::Both) => ev.paths.first().is_some_and(|p| known.0.contains_key(p)),
+                        _ => false,
+                    };
+                    for p in ev.paths {
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let Some((root, folder)) = folder_for(&p) else { continue };
+                        // symlink_metadata: never report symlinks (they could point anywhere).
+                        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                            known.gone(&p);
+                            continue;
+                        };
+                        if meta.is_dir() && matches!(rename, Some(RenameMode::To | RenameMode::Both)) && folder.recursive && !name.starts_with('.') {
+                            // A renamed folder: the files in it aren't new.
+                            known.add_existing(&p, folder, &stop2, 0);
+                            continue;
+                        }
+                        if !meta.is_file() || is_temp(&name) || !matches_filter(&folder.filter, &name) || !inside_root(root, &p) {
+                            continue;
+                        }
+                        if let Some(gone) = known.0.get_mut(&p) {
+                            *gone = None;
+                        } else if was_known {
+                            known.0.insert(p, None);
+                        } else {
+                            pending.insert(p, Pending { size: meta.len(), changed: Instant::now() });
+                        }
+                    }
                 }
                 let now = Instant::now();
                 let mut ready = Vec::new();
@@ -142,15 +305,16 @@ impl FolderWatcher {
                     _ => false,
                 });
                 for p in ready {
-                    if emitted.len() > 10_000 {
-                        emitted.clear();
-                    }
-                    emitted.insert(p.clone());
+                    known.0.insert(p.clone(), None);
                     on_new_file(p);
                 }
             }
         })?;
-        Ok(FolderWatcher { _watcher: watcher, stop })
+        Ok(FolderWatcher {
+            stop,
+            #[cfg(test)]
+            watching,
+        })
     }
 }
 
@@ -185,23 +349,118 @@ mod tests {
         assert!(!inside_root(&root, &root.join("link/a.png")));
     }
 
-    #[test]
-    fn detects_new_file() {
-        let d = tempfile::tempdir().unwrap();
+    fn folder(path: &Path, filter: &str) -> WatchFolder {
+        WatchFolder { path: path.to_path_buf(), filter: filter.into(), recursive: true, move_to_screenshots_dir: false }
+    }
+
+    /// A running watcher, the names it reports and the folders it can't find.
+    fn watch(folders: Vec<WatchFolder>, ready: usize) -> (FolderWatcher, mpsc::Receiver<String>, mpsc::Receiver<PathBuf>) {
         let (tx, rx) = mpsc::channel();
-        let w = FolderWatcher::start(
-            vec![WatchFolder { path: d.path().to_path_buf(), filter: "*.png".into(), recursive: false, move_to_screenshots_dir: false }],
+        let (missing_tx, missing) = mpsc::channel();
+        let w = FolderWatcher::start_checking(
+            folders,
+            Duration::from_millis(200),
             move |p| {
-                let _ = tx.send(p);
+                let _ = tx.send(p.file_name().unwrap().to_string_lossy().into_owned());
+            },
+            move |p| {
+                let _ = missing_tx.send(p);
             },
         )
         .unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for(&w, ready);
+        (w, rx, missing)
+    }
+
+    fn wait_for(w: &FolderWatcher, n: usize) {
+        let start = Instant::now();
+        while w.watching.load(Ordering::Relaxed) != n {
+            assert!(start.elapsed() < Duration::from_secs(20), "not watching {n} folders");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    const SOON: Duration = Duration::from_secs(10);
+    const QUIET: Duration = Duration::from_millis(1200);
+
+    #[test]
+    fn detects_new_file() {
+        let d = tempfile::tempdir().unwrap();
+        let (_w, rx, _) = watch(vec![folder(d.path(), "*.png")], 1);
         std::fs::write(d.path().join("ignored.txt"), b"x").unwrap();
         std::fs::write(d.path().join("new.png"), b"png").unwrap();
-        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(got.file_name().unwrap(), "new.png");
-        assert!(rx.recv_timeout(Duration::from_millis(900)).is_err());
-        drop(w);
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "new.png");
+        assert!(rx.recv_timeout(QUIET).is_err());
+    }
+
+    #[test]
+    fn edited_saved_and_renamed_files_are_not_new() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        for n in ["edited.txt", "replaced.txt", "swapped.txt", "old name.txt"] {
+            std::fs::write(p(n), b"old").unwrap();
+        }
+        let (_w, rx, _) = watch(vec![folder(d.path(), "")], 1);
+        std::fs::write(p("edited.txt"), b"new text").unwrap();
+        // Saved through a temporary file, over the old one…
+        std::fs::write(p("a.tmp"), b"new text").unwrap();
+        std::fs::rename(p("a.tmp"), p("replaced.txt")).unwrap();
+        // … and with the old one moved out of the way first.
+        std::fs::write(p("b.tmp"), b"new text").unwrap();
+        std::fs::rename(p("swapped.txt"), p("swapped.tmp")).unwrap();
+        std::fs::rename(p("b.tmp"), p("swapped.txt")).unwrap();
+        std::fs::rename(p("old name.txt"), p("new name.txt")).unwrap();
+        assert_eq!(rx.recv_timeout(QUIET), Err(mpsc::RecvTimeoutError::Timeout));
+        // A finished download is new.
+        std::fs::write(p("x.part"), b"download").unwrap();
+        std::fs::rename(p("x.part"), p("x.zip")).unwrap();
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "x.zip");
+    }
+
+    #[test]
+    fn files_in_a_renamed_folder_are_not_new() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/deep.txt"), b"old").unwrap();
+        let (_w, rx, _) = watch(vec![folder(d.path(), "")], 1);
+        std::fs::write(d.path().join("sub/deep.txt"), b"edited").unwrap();
+        std::fs::rename(d.path().join("sub"), d.path().join("renamed")).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::write(d.path().join("renamed/deep.txt"), b"edited again").unwrap();
+        assert_eq!(rx.recv_timeout(QUIET), Err(mpsc::RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn a_name_can_come_back() {
+        let d = tempfile::tempdir().unwrap();
+        let scan = d.path().join("scan.png");
+        let (_w, rx, _) = watch(vec![folder(d.path(), "")], 1);
+        for _ in 0..2 {
+            std::fs::write(&scan, b"page").unwrap();
+            assert_eq!(rx.recv_timeout(SOON).unwrap(), "scan.png");
+            std::fs::remove_file(&scan).unwrap();
+            std::thread::sleep(SAVE_WINDOW + Duration::from_millis(700));
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_is_reported_and_picked_up_later() {
+        let d = tempfile::tempdir().unwrap();
+        let (there, usb) = (d.path().join("there"), d.path().join("usb"));
+        std::fs::create_dir(&there).unwrap();
+        let (w, rx, missing) = watch(vec![folder(&usb, ""), folder(&there, "")], 1);
+        std::fs::write(there.join("a.png"), b"a").unwrap();
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "a.png");
+        assert_eq!(missing.recv_timeout(SOON).unwrap(), usb);
+        // Plugged in with a file on it: only what comes after is new.
+        let made = d.path().join("made");
+        std::fs::create_dir(&made).unwrap();
+        std::fs::write(made.join("old.png"), b"old").unwrap();
+        std::fs::rename(&made, &usb).unwrap();
+        wait_for(&w, 2);
+        std::fs::write(usb.join("b.png"), b"b").unwrap();
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "b.png");
+        assert!(rx.recv_timeout(QUIET).is_err());
+        assert!(missing.try_recv().is_err(), "reported once");
     }
 }

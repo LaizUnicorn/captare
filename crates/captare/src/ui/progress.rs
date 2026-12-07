@@ -1,7 +1,7 @@
 //! Global upload progress, readable from any window.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use gpui::App;
 
@@ -9,6 +9,8 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicU64 = AtomicU64::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 static HOST: Mutex<String> = Mutex::new(String::new());
+/// A timer redraws the bar while uploads run.
+static TICKING: AtomicBool = AtomicBool::new(false);
 
 pub fn begin(host: &str, cx: &mut App) {
     ACTIVE.fetch_add(1, Ordering::SeqCst);
@@ -18,6 +20,22 @@ pub fn begin(host: &str, cx: &mut App) {
         *h = host.to_string();
     }
     cx.refresh_windows();
+    if TICKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let mut shown = None;
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            let Some((_, fraction)) = current() else { break };
+            if fraction != shown {
+                shown = fraction;
+                cx.update(crate::ui::main_window::redraw);
+            }
+        }
+        TICKING.store(false, Ordering::SeqCst);
+    })
+    .detach();
 }
 
 /// Called from upload threads.

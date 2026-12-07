@@ -48,7 +48,7 @@ impl Editor {
                 .and_then(|s| rotate.into_iter().chain(s.handles()).find(|(_, hp)| (hp.x - raw.x).abs() <= tol && (hp.y - raw.y).abs() <= tol))
             {
                 self.push_undo();
-                self.drag = Some(Drag::Handle { index: i, handle: h });
+                self.drag = Some(Drag::Handle { index: i, handle: h, from: Box::new(self.doc.shapes[i].clone()) });
                 self.begin_live(vec![i], window, cx);
                 return;
             }
@@ -122,6 +122,10 @@ impl Editor {
     }
 
     pub(super) fn on_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The button was released where its release didn't reach us (another window).
+        if self.drag.is_some() && ev.pressed_button.is_none() {
+            self.end_drag(cx);
+        }
         let zoom = self.effective_zoom(window.scale_factor());
         let raw = self.to_image(ev.position, zoom);
         let p = self.snap(raw);
@@ -176,9 +180,11 @@ impl Editor {
                 *moved = true;
                 shapes_changed = true;
             }
-            Some(Drag::Handle { index, handle }) => {
+            Some(Drag::Handle { index, handle, from }) => {
                 let h = *handle;
-                if let Some(s) = self.doc.shapes.get_mut(*index) {
+                // Still the same shape (an undo during the drag can put another one there).
+                if let Some(s) = self.doc.shapes.get_mut(*index).filter(|s| s.id == from.id) {
+                    s.clone_from(from);
                     // Rotation follows the pointer itself, not the grid.
                     s.drag_handle(h, if h == Handle::Rotate { raw } else { p }, shift);
                 }
@@ -204,7 +210,8 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn on_up(&mut self, _ev: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    /// The button was released (or turned out to be): finish what was being dragged.
+    pub(super) fn end_drag(&mut self, cx: &mut Context<Self>) {
         match self.drag.take() {
             Some(Drag::Draw { shape, .. }) => {
                 let tiny = (shape.end.x - shape.start.x).abs() < 2.0 && (shape.end.y - shape.start.y).abs() < 2.0;
@@ -412,6 +419,7 @@ impl Editor {
         let Some((index, at, state)) = self.text_edit.take() else {
             return;
         };
+        cx.notify();
         let text = state.read(cx).as_str().to_string();
         match index {
             Some(i) => {
@@ -421,6 +429,7 @@ impl Editor {
                         self.doc.shapes.remove(i);
                     }
                     self.sel.clear();
+                    self.commit(cx);
                 } else {
                     let changed = matches!(
                         self.doc.shapes.get(i).map(|s| &s.kind),
@@ -431,6 +440,7 @@ impl Editor {
                         if let Some(ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. }) = self.doc.shapes.get_mut(i).map(|s| &mut s.kind) {
                             *t = text;
                         }
+                        self.commit(cx);
                     }
                 }
             }
@@ -450,10 +460,8 @@ impl Editor {
                     *tail = IPoint { x: at.x + 20.0, y: s.end.y + 50.0 };
                 }
                 self.add_shape(s, cx);
-                return;
             }
             None => {}
         }
-        self.commit(cx);
     }
 }

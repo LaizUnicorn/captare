@@ -87,6 +87,8 @@ struct Plan {
     audio: bool,
     /// Animated formats: a near-lossless MPEG-TS intermediate.
     intermediate: bool,
+    /// The recording's own file (other files ffmpeg writes are temporary).
+    output: PathBuf,
     /// ffmpeg's messages, read when it fails.
     log: PathBuf,
 }
@@ -115,13 +117,15 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     // records one display, so macOS records the primary one (or the named monitor).
     #[cfg(windows)]
     let region = target.unwrap_or_else(|| if opts.monitor.is_some() { monitor.logical } else { layout.bounds() });
+    #[cfg(windows)]
+    let pixels = if target.is_none() && opts.monitor.is_none() { crate::win::virtual_screen() } else { crate::win::to_screen_pixels(region) };
     #[cfg(target_os = "macos")]
     let region = target.and_then(|r| r.intersect(&monitor.logical)).unwrap_or(monitor.logical);
 
     let animated = is_animated_image(opts.format);
     let dir = crate::util::runtime_dir()?;
-    let pid = std::process::id();
-    let intermediate = animated.then(|| dir.join(format!("rec-{pid}.ts")));
+    let id = super::temp_id();
+    let intermediate = animated.then(|| dir.join(format!("rec-{id}.ts")));
     // macOS: the microphone through avfoundation (system sound needs a loopback driver).
     #[cfg(target_os = "macos")]
     let audio = !animated && opts.microphone;
@@ -135,7 +139,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             VideoFormat::Webm => "webm",
             _ => "mp4",
         };
-        dir.join(format!("rec-{pid}-video.{ext}"))
+        dir.join(format!("rec-{id}-video.{ext}"))
     });
     #[cfg(windows)]
     let video_out = intermediate.clone().or(win_audio.clone()).unwrap_or_else(|| opts.output.clone());
@@ -143,9 +147,13 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let video_out = intermediate.clone().unwrap_or_else(|| opts.output.clone());
 
     let hw = if animated || opts.format == VideoFormat::Webm { None } else { resolve_hw(opts.encoder, opts.codec)? };
-    let sources = sources(region, &layout, &monitor, hw);
+    #[cfg(windows)]
+    let find = |hw| sources(pixels, &crate::win::dxgi_outputs(), hw);
+    #[cfg(target_os = "macos")]
+    let find = |_| sources(region, &layout, &monitor);
+    let attempts = attempts(opts.encoder, hw, find);
     let base = Plan {
-        source: sources[0].clone(),
+        source: attempts[0].0.clone(),
         hw,
         codec: opts.codec,
         format: opts.format,
@@ -154,12 +162,13 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         cursor: opts.show_cursor,
         audio,
         intermediate: animated,
-        log: dir.join(format!("rec-{pid}-ffmpeg.log")),
+        output: opts.output.clone(),
+        log: dir.join(format!("rec-{id}-ffmpeg.log")),
     };
 
     let mut last_err = anyhow!("nothing to record");
-    for source in sources {
-        let plan = Plan { source, ..base.clone() };
+    for (source, hw) in attempts {
+        let plan = Plan { source, hw, ..base.clone() };
         let mut child = match spawn(&plan, &video_out) {
             Ok(c) => c,
             Err(e) => {
@@ -169,7 +178,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         };
         // The sound starts with the video, so the two stay in step.
         #[cfg(windows)]
-        let tracks = if win_audio.is_some() { super::wasapi::start_tracks(opts.system_audio, opts.microphone) } else { Vec::new() };
+        let (tracks, missing) = if win_audio.is_some() { super::wasapi::start_tracks(opts.system_audio, opts.microphone, &id) } else { Default::default() };
         std::thread::sleep(Duration::from_millis(500));
         if !matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
@@ -178,11 +187,16 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             drop(tracks);
             let _ = std::fs::remove_file(&video_out);
             last_err = anyhow!("ffmpeg: {}", last_line(&plan.log));
-            log::info!("recording with {:?} failed ({last_err:#}); trying the next way", plan.source);
+            log::info!("recording with {:?} failed ({last_err:#}); trying the next way", (&plan.source, plan.hw));
             continue;
         }
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
         let mut rec = Recorder::from_parts(vec![child], opts.clone(), intermediate.clone(), None, StopMode::FfmpegQ);
+        rec.id = id;
+        #[cfg(windows)]
+        {
+            rec.missing_sound = missing;
+        }
         #[cfg(windows)]
         if let Some(video) = win_audio.clone() {
             rec.audio = Some(super::wasapi::AudioMux { video, tracks });
@@ -196,15 +210,25 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     Err(last_err.context("cannot start recording"))
 }
 
-/// The ways to grab `region`, best first.
+/// The ways to record, best first: each source with the hardware encoder, then, when the
+/// encoder was chosen automatically, in software. (The test encode is small; a graphics
+/// card can still refuse this size, e.g. H.264 wider than 4096 pixels.)
+fn attempts(enc: VideoEncoder, hw: Option<Hw>, sources: impl Fn(Option<Hw>) -> Vec<Source>) -> Vec<(Source, Option<Hw>)> {
+    let mut v: Vec<_> = sources(hw).into_iter().map(|s| (s, hw)).collect();
+    if hw.is_some() && matches!(enc, VideoEncoder::Auto | VideoEncoder::Vaapi) {
+        v.extend(sources(None).into_iter().map(|s| (s, None)));
+    }
+    v
+}
+
+/// The ways to grab `p` (physical virtual-screen pixels, as gdigrab and ddagrab take
+/// them), best first. `outputs`: the first graphics adapter's.
 #[cfg(windows)]
-fn sources(region: Rect, _layout: &captare_core::Layout, _monitor: &captare_core::Monitor, hw: Option<Hw>) -> Vec<Source> {
-    // gdigrab and ddagrab take physical pixels.
-    let p = crate::win::to_screen_pixels(region);
+fn sources(p: Rect, outputs: &[Rect], hw: Option<Hw>) -> Vec<Source> {
     let p = Rect::new(p.x, p.y, even(p.w).max(2), even(p.h).max(2));
     let mut v = Vec::new();
     let inside = |o: &Rect| o.w > 0 && p.x >= o.x && p.y >= o.y && p.x + p.w <= o.x + o.w && p.y + p.h <= o.y + o.h;
-    if let Some((i, o)) = crate::win::dxgi_outputs().iter().enumerate().find(|(_, o)| inside(o)) {
+    if let Some((i, o)) = outputs.iter().enumerate().find(|(_, o)| inside(o)) {
         let rect = Rect::new(p.x - o.x, p.y - o.y, p.w, p.h);
         // NVENC takes the graphics card's frames directly (no copy to memory and back).
         if hw == Some(Hw::Nvenc) {
@@ -217,7 +241,7 @@ fn sources(region: Rect, _layout: &captare_core::Layout, _monitor: &captare_core
 }
 
 #[cfg(target_os = "macos")]
-fn sources(region: Rect, layout: &captare_core::Layout, monitor: &captare_core::Monitor, _hw: Option<Hw>) -> Vec<Source> {
+fn sources(region: Rect, layout: &captare_core::Layout, monitor: &captare_core::Monitor) -> Vec<Source> {
     let screen = layout.monitors.iter().position(|m| m.name == monitor.name).unwrap_or(0);
     // Crop in the display's physical pixels.
     let s = monitor.scale_xy().0;
@@ -244,16 +268,21 @@ fn resolve_hw(enc: VideoEncoder, codec: VideoCodec) -> Result<Option<Hw>> {
             VideoEncoder::Auto | VideoEncoder::Vaapi => None,
         };
         if let Some(h) = named {
-            return if works(h, codec) { Ok(Some(h)) } else { bail!("{} is not available on this computer (pick Auto or Software)", h.name()) };
+            return if works(h, codec)? { Ok(Some(h)) } else { bail!("{} is not available on this computer (pick Auto or Software)", h.name()) };
         }
-        Ok([Hw::Nvenc, Hw::Amf, Hw::Qsv].into_iter().find(|h| works(*h, codec)))
+        for h in [Hw::Nvenc, Hw::Amf, Hw::Qsv] {
+            if works(h, codec)? {
+                return Ok(Some(h));
+            }
+        }
+        Ok(None)
     }
     #[cfg(target_os = "macos")]
     {
         if enc == VideoEncoder::Software {
             return Ok(None);
         }
-        Ok(works(Hw::VideoToolbox, codec).then_some(Hw::VideoToolbox))
+        Ok(works(Hw::VideoToolbox, codec)?.then_some(Hw::VideoToolbox))
     }
 }
 
@@ -267,27 +296,34 @@ pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
     });
 }
 
-/// Whether `hw` encodes `codec` here: a three-frame test encode, remembered.
-fn works(hw: Hw, codec: VideoCodec) -> bool {
-    static SEEN: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
-    let name = hw.encoder(codec);
-    if let Some(ok) = SEEN.lock().ok().and_then(|s| s.iter().find(|(n, _)| *n == name).map(|(_, ok)| *ok)) {
-        return ok;
-    }
-    let ok = (|| -> Result<bool> {
+type Seen = Mutex<Vec<(&'static str, bool)>>;
+
+/// Whether `hw` encodes `codec` here: a three-frame test encode, remembered. An error
+/// when ffmpeg itself could not run.
+fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
+    static SEEN: Seen = Mutex::new(Vec::new());
+    remembered(&SEEN, hw.encoder(codec), || {
         let mut c = Command::new(ffmpeg()?);
         c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=256x256:r=30", "-frames:v", "3"]);
         c.args(video_args(Some(hw), codec, 23, 30, false));
         c.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         no_window(&mut c);
-        Ok(c.status()?.success())
-    })()
-    .unwrap_or(false);
+        Ok(c.status().context("starting ffmpeg")?.success())
+    })
+}
+
+/// `probe`'s answer for `name`, asked once. An error is not remembered: ffmpeg may be
+/// installed while Captare runs.
+fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<bool>) -> Result<bool> {
+    if let Some(ok) = seen.lock().ok().and_then(|s| s.iter().find(|(n, _)| *n == name).map(|(_, ok)| *ok)) {
+        return Ok(ok);
+    }
+    let ok = probe()?;
     log::info!("video encoder {name}: {}", if ok { "works" } else { "not available" });
-    if let Ok(mut s) = SEEN.lock() {
+    if let Ok(mut s) = seen.lock() {
         s.push((name, ok));
     }
-    ok
+    Ok(ok)
 }
 
 /// The video encoder's arguments. `gpu_frames`: the input is the graphics card's frames
@@ -376,7 +412,9 @@ fn command(p: &Plan, out: &Path) -> Result<Command> {
             }
         }
         match p.format {
-            VideoFormat::Mp4 => c.args(["-movflags", "+faststart", "-f", "mp4"]),
+            // The index goes to the front of the finished file only: that rewrites it.
+            VideoFormat::Mp4 if out == p.output => c.args(["-movflags", "+faststart", "-f", "mp4"]),
+            VideoFormat::Mp4 => c.args(["-f", "mp4"]),
             VideoFormat::Mkv => c.args(["-f", "matroska"]),
             VideoFormat::Webm => c.args(["-f", "webm"]),
             _ => &mut c,
@@ -405,6 +443,31 @@ fn last_line(log: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_ffmpeg_is_not_remembered() {
+        let seen = Seen::default();
+        assert!(remembered(&seen, "h264_nvenc", || bail!("ffmpeg not found")).is_err());
+        assert!(remembered(&seen, "h264_nvenc", || Ok(true)).unwrap());
+        // Now it is known.
+        assert!(remembered(&seen, "h264_nvenc", || unreachable!()).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn auto_falls_back_to_software() {
+        let screens = [Rect::new(0, 0, 2560, 1440), Rect::new(2560, 0, 2560, 1440)];
+        let both = |hw| sources(Rect::new(0, 0, 5120, 1440), &screens, hw);
+        let gdi = Source::Gdi { rect: Rect::new(0, 0, 5120, 1440) };
+        assert_eq!(attempts(VideoEncoder::Auto, Some(Hw::Nvenc), both), [(gdi.clone(), Some(Hw::Nvenc)), (gdi.clone(), None)]);
+        // An encoder chosen by name is not replaced, and software is tried once.
+        assert_eq!(attempts(VideoEncoder::Nvenc, Some(Hw::Nvenc), both), [(gdi.clone(), Some(Hw::Nvenc))]);
+        assert_eq!(attempts(VideoEncoder::Auto, None, both), [(gdi, None)]);
+        // Software never gets frames that stay on the graphics card.
+        let one = attempts(VideoEncoder::Auto, Some(Hw::Nvenc), |hw| sources(Rect::new(2600, 10, 64, 64), &screens, hw));
+        assert_eq!(one.len(), 5);
+        assert!(one.iter().all(|(s, hw)| hw.is_some() || !matches!(s, Source::Dda { gpu: true, .. })));
+    }
 
     #[test]
     fn encoder_arguments() {

@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use super::*;
-use crate::builtin::ftp::{ftp_connect, public_url, sftp_connect, Protocol, Target};
+use crate::builtin::ftp::{ftp_connect, is_absolute, limit_stalls, public_url, sftp_connect, Protocol, Target};
 
 fn url_for(ctx: &UploadContext, host: &str, path: &str) -> String {
     let segs: Vec<String> = segments(&parent(path)).unwrap_or_default();
@@ -18,8 +18,20 @@ fn url_for(ctx: &UploadContext, host: &str, path: &str) -> String {
     )
 }
 
-fn sftp_path(path: &str) -> String {
-    if path.is_empty() { ".".into() } else { format!("./{path}") }
+/// `path` of the browser on the server: below `/` when the sub-folder setting is absolute
+/// (so the folder uploads go to is found), else below the login folder.
+fn sftp_path(ctx: &UploadContext, path: &str) -> String {
+    if is_absolute(ctx.options) {
+        format!("/{path}")
+    } else if path.is_empty() {
+        ".".into()
+    } else {
+        format!("./{path}")
+    }
+}
+
+fn ftp_path(ctx: &UploadContext, path: &str) -> String {
+    if is_absolute(ctx.options) { format!("/{path}") } else { path.to_string() }
 }
 
 /// Run `f` on an SFTP session; persists a newly seen host key (TOFU).
@@ -49,7 +61,7 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
         let host = t.host.clone();
         return with_sftp(ctx, &t, async |sftp| {
             let mut out = Vec::new();
-            let rd = sftp.read_dir(sftp_path(dir)).await.map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?;
+            let rd = sftp.read_dir(sftp_path(ctx, dir)).await.map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?;
             for e in rd {
                 let name = e.file_name().to_string();
                 if name == "." || name == ".." {
@@ -58,7 +70,7 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
                 let path = join(dir, &name);
                 let mut meta = e.metadata();
                 if meta.is_symlink() {
-                    match sftp.metadata(sftp_path(&path)).await {
+                    match sftp.metadata(sftp_path(ctx, &path)).await {
                         Ok(m) => meta = m,
                         Err(_) => continue,
                     }
@@ -77,7 +89,8 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
         });
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
-    let target = if dir.is_empty() { None } else { Some(dir) };
+    let target = ftp_path(ctx, dir);
+    let target = Some(target.as_str()).filter(|t| !t.is_empty());
     let (lines, mlsd) = match ftp.mlsd(target) {
         Ok(l) => (l, true),
         Err(_) => (ftp.list(target).map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?, false),
@@ -109,15 +122,15 @@ pub(super) fn delete(ctx: &UploadContext, path: &str) -> Result<()> {
     let t = Target::from_ctx(ctx)?;
     if t.proto == Protocol::Sftp {
         return with_sftp(ctx, &t, async |sftp| {
-            let m = sftp.symlink_metadata(sftp_path(path)).await.map_err(|e| anyhow!("{path:?}: {e}"))?;
+            let m = sftp.symlink_metadata(sftp_path(ctx, path)).await.map_err(|e| anyhow!("{path:?}: {e}"))?;
             if m.is_dir() {
                 bail!("folders cannot be deleted from the browser");
             }
-            sftp.remove_file(sftp_path(path)).await.map_err(|e| anyhow!("cannot delete {path:?}: {e}"))
+            sftp.remove_file(sftp_path(ctx, path)).await.map_err(|e| anyhow!("cannot delete {path:?}: {e}"))
         });
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
-    let r = ftp.rm(path).map_err(|e| anyhow!("cannot delete {path:?}: {e}"));
+    let r = ftp.rm(ftp_path(ctx, path)).map_err(|e| anyhow!("cannot delete {path:?}: {e}"));
     let _ = ftp.quit();
     r
 }
@@ -127,11 +140,11 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     if t.proto == Protocol::Sftp {
         return with_sftp(ctx, &t, async |sftp| {
             use tokio::io::AsyncReadExt;
-            let total = sftp.metadata(sftp_path(path)).await.ok().and_then(|m| m.size).unwrap_or(0);
+            let total = sftp.metadata(sftp_path(ctx, path)).await.ok().and_then(|m| m.size).unwrap_or(0);
             if total > MAX_DOWNLOAD {
                 bail!("file is too large");
             }
-            let mut f = sftp.open(sftp_path(path)).await.map_err(|e| anyhow!("cannot open {path:?}: {e}"))?;
+            let mut f = sftp.open(sftp_path(ctx, path)).await.map_err(|e| anyhow!("cannot open {path:?}: {e}"))?;
             let mut part = PartFile::create(dest)?;
             let mut buf = vec![0u8; 64 * 1024];
             loop {
@@ -147,11 +160,13 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
         });
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
-    let total = ftp.size(path).map(|s| s as u64).unwrap_or(0);
+    let remote = ftp_path(ctx, path);
+    let total = ftp.size(&remote).map(|s| s as u64).unwrap_or(0);
     if total > MAX_DOWNLOAD {
         bail!("file is too large");
     }
-    let mut stream = ftp.retr_as_stream(path).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
+    let mut stream = ftp.retr_as_stream(&remote).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
+    limit_stalls(stream.get_ref().get_ref(), ctx)?;
     let r = copy_capped((&mut stream).take(MAX_DOWNLOAD + 1), dest, MAX_DOWNLOAD, total, ctx.progress, ctx.cancel);
     let fin = stream.finish().map_err(|e| anyhow!("FTP transfer failed: {e}"));
     let _ = ftp.quit();

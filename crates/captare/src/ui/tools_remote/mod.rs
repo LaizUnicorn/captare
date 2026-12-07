@@ -81,9 +81,8 @@ pub(crate) fn save_secrets(updated: Vec<(String, String)>, cx: &mut App) {
     for (k, v) in updated {
         st.secrets.set(k, v);
     }
-    if let Err(e) = st.secrets.save() {
-        log::error!("saving secrets: {e}");
-    }
+    let saved = st.secrets.save();
+    crate::app::report_save(&saved, cx);
 }
 
 fn status_line(text: &str, busy: bool, error: bool, progress: Option<(u64, u64)>, t: &Theme) -> gpui::Div {

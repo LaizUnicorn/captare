@@ -112,8 +112,9 @@ pub fn prepare(action: &CustomAction, input: &Path, url: Option<&str>) -> Result
 }
 
 /// Run `action` on `input`. Returns the produced file when the action has an output
-/// extension and the file exists afterwards; `Ok(None)` when the action does not apply.
-pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, timeout: Duration) -> Result<Option<PathBuf>> {
+/// extension and the file exists afterwards; `Ok(None)` when the action does not apply,
+/// or its program still runs after `wait` (it may be an editor in use: it is left alone).
+pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, wait: Duration) -> Result<Option<PathBuf>> {
     if !ext_matches(action, input) {
         return Ok(None);
     }
@@ -124,7 +125,7 @@ pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, timeout: Dura
     if let Some(dir) = input.parent().filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
     }
-    let out = proc::run(cmd, None, timeout, None, None)?;
+    let Some(out) = proc::run_or_leave(cmd, wait)? else { return Ok(None) };
     if !out.status.success() {
         bail!("action {:?} failed ({}): {}", action.name, out.status, out.stderr_tail());
     }
@@ -135,7 +136,6 @@ pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, timeout: Dura
 mod tests {
     use super::*;
 
-    #[cfg_attr(not(unix), allow(dead_code))]
     fn action(program: &str, args: &[&str]) -> CustomAction {
         CustomAction {
             name: "t".into(),
@@ -196,15 +196,27 @@ mod tests {
         assert!(run(&action("definitely-not-a-program-xyz", &[]), &input, None, Duration::from_secs(1)).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn timeout_kills() {
+    fn a_program_still_running_is_left_alone() {
         let d = tempfile::tempdir().unwrap();
         let input = d.path().join("a.png");
         std::fs::write(&input, b"x").unwrap();
+        // Waits about 2 s, then writes a file beside the input.
+        #[cfg(windows)]
+        let a = action("cmd", &["/c", "ping", "-n", "3", "127.0.0.1", ">nul", "&", "echo", "x>done.txt"]);
+        #[cfg(not(windows))]
+        let a = action("sh", &["-c", "sleep 2; echo x > done.txt"]);
         let t = std::time::Instant::now();
-        assert!(run(&action("sleep", &["5"]), &input, None, Duration::from_millis(200)).is_err());
-        assert!(t.elapsed() < Duration::from_secs(2));
+        assert_eq!(run(&a, &input, None, Duration::from_millis(200)).unwrap(), None);
+        assert!(t.elapsed() < Duration::from_millis(1500));
+        let done = d.path().join("done.txt");
+        assert!(!done.exists());
+        while !done.exists() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the program was stopped");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Let it exit before its folder goes.
+        std::thread::sleep(Duration::from_millis(300));
     }
 
     #[cfg(unix)]

@@ -43,9 +43,8 @@ impl AppState {
     pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
         let st = cx.global_mut::<AppState>();
         f(&mut st.config);
-        if let Err(e) = st.config.save() {
-            log::error!("saving config: {e}");
-        }
+        let saved = st.config.save();
+        crate::app::report_save(&saved, cx);
         crate::app::sync_tray_workflows(cx);
     }
 

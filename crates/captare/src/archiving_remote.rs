@@ -1,11 +1,12 @@
 //! Archiving old captures kept on destinations (S3, FTP/SFTP, WebDAV, Google Drive, …).
 //!
-//! Only files Captare uploaded (known to History by their link) are touched. A period
+//! Only files Captare uploaded (known to History by their full link, or by the folder, name
+//! and size they were uploaded with) are touched. A period
 //! folder whose files are all old becomes one archive beside it; loose files are packed
 //! per month once the whole month is old, as on this computer. Each group is downloaded
 //! into a private folder, packed and verified like a local archive, uploaded next to the
 //! files, checked on the destination (name and size), recorded, and only then are the
-//! originals deleted there.
+//! originals deleted there, if they are still the files that were downloaded.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,18 +16,25 @@ use std::time::SystemTime;
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use captare_core::config::{Config, Secrets, UploadSettings};
-use captare_core::history::{ArchivedFile, History, RemoteArchive};
-use captare_tools::archive::{self, Group, Member, Options};
+use captare_core::fsutil::sanitize_file_name;
+use captare_core::history::{ArchivedFile, History, RemoteArchive, Uploaded};
+use captare_core::naming::{self, NameContext};
+use captare_tools::archive::{self, Group, Member, Options, Removed};
 use captare_upload::browse::{self, RemoteEntry};
 use captare_upload::{Registry, UploadContext, UploadData};
 use chrono::{Datelike, Local, TimeZone};
 
-use crate::archiving::{kind_of, Summary};
+use crate::archiving::{kind_of, ArchivedBefore, Summary};
 
 /// Folders deeper than this below the start folder are left alone.
 const MAX_DEPTH: usize = 16;
 /// Listing stops after this many entries per destination.
 const MAX_ENTRIES: usize = 50_000;
+/// The most one archive holds, so that it can be downloaded again ([`browse::MAX_DOWNLOAD`])
+/// even when nothing in it gets smaller.
+const MAX_GROUP: u64 = browse::MAX_DOWNLOAD / 16 * 15;
+/// Originals deleted between two checks that they are unchanged.
+const DELETE_BATCH: usize = 25;
 
 /// What a remote job needs, cloned from the app state.
 pub struct Env {
@@ -71,18 +79,25 @@ pub fn usable(registry: &Registry, config: &Config, secrets: &Secrets) -> Vec<(S
         .collect()
 }
 
-/// The folder Captare uploads to on `id` (the fixed part of its folder option), where the
-/// walk starts. `""` is the destination's root.
-fn start_folder(id: &str, options: &toml::Table) -> String {
-    // An extra account (`ftp@Work`) keeps its folder in the same option as its service.
-    let id = id.rsplit_once('@').map(|(b, _)| b).filter(|b| browse::supports_browse(b)).unwrap_or(id);
-    let key = match id {
+/// The service of a destination: an extra account (`ftp@Work`) works like its service.
+fn service(id: &str) -> &str {
+    id.rsplit_once('@').map(|(b, _)| b).filter(|b| browse::supports_browse(b)).unwrap_or(id)
+}
+
+/// The option with the folder Captare uploads to.
+fn folder_option(id: &str) -> &'static str {
+    match service(id) {
         "ftp" => "subfolder",
         "google_drive" => "folder_id",
         _ => "path",
-    };
-    let v = options.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if id == "google_drive" {
+    }
+}
+
+/// The folder Captare uploads to on `id` (the fixed part of its folder option), where the
+/// walk starts. `""` is the destination's root.
+fn start_folder(id: &str, options: &toml::Table) -> String {
+    let v = options.get(folder_option(id)).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if service(id) == "google_drive" {
         return v;
     }
     // Folder templates (`shots/%y/%mo`) start walking at their fixed part.
@@ -103,43 +118,128 @@ struct Dir {
 /// One archive to make on a destination.
 #[derive(Debug, Clone)]
 struct RemoteGroup {
+    /// Where the archive goes.
     dir: Dir,
+    /// Where the files are.
+    from: Dir,
     stem: String,
     members: Vec<RemoteEntry>,
 }
 
+/// A link's host and decoded path, without its query: `cdn.example.com/2026/a b.png`.
+fn link_key(url: &str) -> Option<String> {
+    let rest = url.trim().split_once("://")?.1;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/')?;
+    let host = host.rsplit('@').next()?.to_ascii_lowercase();
+    (!host.is_empty()).then(|| format!("{host}/{}", percent_decode(path)))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Which listed files are Captare's own uploads.
 struct Ours {
-    names: HashMap<String, Vec<i64>>,
-    urls: Vec<(i64, String)>,
-    /// Uploads to this destination without a link, by their name there.
-    unlinked: HashMap<String, Vec<i64>>,
+    uploads: Vec<Uploaded>,
+    /// Indexes into `uploads` by [`link_key`].
+    links: HashMap<String, Vec<usize>>,
+    /// The same by the name on the destination.
+    names: HashMap<String, Vec<usize>>,
+    /// What History calls this destination.
+    host: String,
+    google_drive: bool,
+    /// The folder option (a template).
+    folder: String,
+    /// Links leave the folder out, so the same link can mean files in several folders.
+    folder_not_in_links: bool,
 }
 
 impl Ours {
-    fn load(history: &Mutex<History>, host: &str) -> Result<Ours> {
-        let h = history.lock().map_err(|_| anyhow!("the history database is unavailable"))?;
-        let names = h.uploaded_names()?;
-        let urls = h.uploaded_urls()?;
-        let unlinked = h.unlinked_names(host)?;
-        Ok(Ours { names, urls, unlinked })
+    fn load(env: &Env, id: &str, history: &Mutex<History>) -> Result<Ours> {
+        let uploads = history.lock().map_err(|_| anyhow!("the history database is unavailable"))?.uploads()?;
+        let key = folder_option(id);
+        let default = env.registry.get(id).and_then(|u| u.fields().into_iter().find(|f| f.key == key).map(|f| f.default)).unwrap_or("");
+        let (folder, folder_not_in_links) = env.with(id, None, &AtomicBool::new(false), |_, ctx| {
+            let folder = ctx.opt_explicit(key, default).replace("%host", ctx.opt("host").trim());
+            (folder, service(id) == "ftp" && !ctx.opt("http_home").trim().is_empty() && !ctx.opt_bool("http_home_add_subfolder", true))
+        });
+        Ok(Self::new(uploads, env.name(id), service(id) == "google_drive", folder, folder_not_in_links))
     }
 
-    /// History entries of a file on the destination: by the name its link ends with, or
-    /// (Google Drive, OneDrive) by its ID in the link.
-    fn ids(&self, e: &RemoteEntry) -> Vec<i64> {
-        if let Some(ids) = self.names.get(&e.name) {
-            return ids.clone();
+    fn new(uploads: Vec<Uploaded>, host: String, google_drive: bool, folder: String, folder_not_in_links: bool) -> Ours {
+        let (mut links, mut names) = (HashMap::<_, Vec<usize>>::new(), HashMap::<_, Vec<usize>>::new());
+        for (i, u) in uploads.iter().enumerate() {
+            if let Some(k) = u.url.as_deref().and_then(link_key) {
+                links.entry(k).or_default().push(i);
+            }
+            if let Some(n) = &u.remote_name {
+                names.entry(n.clone()).or_default().push(i);
+            }
         }
-        if let Some(ids) = self.unlinked.get(&e.name) {
-            return ids.clone();
-        }
-        let id = e.path.rsplit('/').next().unwrap_or(&e.path);
-        if id.len() >= 16 && !id.contains('.') {
-            return self.urls.iter().filter(|(_, u)| u.contains(id)).map(|(i, _)| *i).collect();
-        }
-        vec![]
+        Ours { uploads, links, names, host, google_drive, folder, folder_not_in_links }
     }
+
+    /// The upload went to exactly this path (its folder at the time and its name), and
+    /// the file there has its size.
+    fn went_to(&self, u: &Uploaded, e: &RemoteEntry) -> bool {
+        let folder = naming::expand_at(&self.folder, &NameContext::default(), u.created);
+        let mut path: Vec<String> = folder.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..").map(sanitize_file_name).collect();
+        path.push(e.name.clone());
+        u.remote_name.as_deref() == Some(e.name.as_str()) && u.size.is_some() && u.size == e.size && path.join("/") == e.path
+    }
+
+    /// History entries of a file on the destination: those whose link is this file's
+    /// link, host and whole path, or that were uploaded to exactly its path. A name alone
+    /// never counts: the user's own files can have it too.
+    fn ids(&self, e: &RemoteEntry) -> Vec<i64> {
+        if self.google_drive {
+            // The path is the file's ID, which its links hold.
+            let is_id = |u: &str| u.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).any(|t| t == e.path);
+            let google = |u: &str| link_key(u).is_some_and(|k| k.split('/').next().is_some_and(|h| h.ends_with(".google.com")));
+            return self.uploads.iter().filter(|u| e.path.len() >= 16 && u.url.as_deref().is_some_and(|l| google(l) && is_id(l))).map(|u| u.id).collect();
+        }
+        let mut ids = Vec::new();
+        if let Some(key) = e.public_url.as_deref().and_then(link_key) {
+            let whole = !self.folder_not_in_links && key.ends_with(&format!("/{}", e.path));
+            // "Remove file extension from URL": the name tells `a.png` from `a.jpg`.
+            let stem = e.path.rsplit_once('.').map(|(p, _)| p).filter(|_| e.name.contains('.'));
+            let no_ext = !self.folder_not_in_links && stem.is_some_and(|p| key.ends_with(&format!("/{p}")));
+            for &i in self.links.get(&key).into_iter().flatten() {
+                let u = &self.uploads[i];
+                if whole || no_ext && u.remote_name.as_deref() == Some(e.name.as_str()) || self.went_to(u, e) {
+                    ids.push(u.id);
+                }
+            }
+        }
+        for &i in self.names.get(&e.name).into_iter().flatten() {
+            let u = &self.uploads[i];
+            if u.host.as_deref() == Some(self.host.as_str()) && !ids.contains(&u.id) && self.went_to(u, e) {
+                ids.push(u.id);
+            }
+        }
+        ids
+    }
+}
+
+/// The date can be used: servers that don't tell it give none, or the start of 1970.
+fn is_dated(e: &RemoteEntry) -> bool {
+    e.modified.is_some_and(|m| m.timestamp() > 2 * 86_400)
 }
 
 fn is_candidate(name: &str) -> bool {
@@ -154,17 +254,18 @@ fn walk(env: &Env, id: &str, cancel: &AtomicBool, dir: &Dir, is_root: bool, dept
     let entries = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &dir.path))?;
     *seen += entries.len();
     let (subdirs, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| e.is_dir);
-    // Files with no date can't be judged; files not uploaded by Captare aren't ours.
+    // Files with no date can't be judged, and without a size a change wouldn't show;
+    // files not uploaded by Captare aren't ours.
     let all_files = files.len();
-    let files: Vec<RemoteEntry> = files.into_iter().filter(|f| is_candidate(&f.name) && f.modified.is_some() && !ours.ids(f).is_empty()).collect();
+    let files: Vec<RemoteEntry> = files.into_iter().filter(|f| is_candidate(&f.name) && is_dated(f) && f.size.is_some() && !ours.ids(f).is_empty()).collect();
     let old = |f: &RemoteEntry| f.modified.is_some_and(|m| SystemTime::from(m) < cutoff);
     if !is_root && subdirs.is_empty() && !files.is_empty() && files.len() == all_files && files.iter().all(old) {
         let parent = Dir { path: browse::parent(&dir.path), display: dir.display.rsplit_once('/').map(|(a, _)| a.to_string()).unwrap_or_default() };
         // Google Drive paths are IDs: the parent is not known from the path, so the
         // folder's files are packed per month inside it instead.
-        if id != "google_drive" {
+        if service(id) != "google_drive" {
             let stem = dir.display.rsplit('/').next().unwrap_or(&dir.display).to_string();
-            out.push(RemoteGroup { dir: parent, stem, members: files });
+            out.push(RemoteGroup { dir: parent, from: dir.clone(), stem, members: files });
             return Ok(());
         }
     }
@@ -177,7 +278,7 @@ fn walk(env: &Env, id: &str, cancel: &AtomicBool, dir: &Dir, is_root: bool, dept
         let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
         let end = Local.with_ymd_and_hms(ny, nm, 1, 0, 0, 0).earliest().map(SystemTime::from);
         if end.is_some_and(|e| e <= cutoff) {
-            out.push(RemoteGroup { dir: dir.clone(), stem: format!("{y}-{m:02}"), members });
+            out.push(RemoteGroup { dir: dir.clone(), from: dir.clone(), stem: format!("{y}-{m:02}"), members });
         }
     }
     for s in subdirs {
@@ -185,6 +286,89 @@ fn walk(env: &Env, id: &str, cancel: &AtomicBool, dir: &Dir, is_root: bool, dept
         walk(env, id, cancel, &sub, false, depth + 1, cutoff, ours, out, seen)?;
     }
     Ok(())
+}
+
+/// Cut `members` into parts of at most `max` bytes; also how many files are larger than that.
+fn parts(members: Vec<RemoteEntry>, max: u64) -> (Vec<Vec<RemoteEntry>>, usize) {
+    let (mut out, mut part, mut bytes, mut too_large) = (Vec::new(), Vec::new(), 0, 0);
+    for e in members {
+        let size = e.size.unwrap_or(0);
+        if size > max {
+            too_large += 1;
+            continue;
+        }
+        if bytes + size > max {
+            out.push(std::mem::take(&mut part));
+            bytes = 0;
+        }
+        bytes += size;
+        part.push(e);
+    }
+    if !part.is_empty() {
+        out.push(part);
+    }
+    (out, too_large)
+}
+
+/// `e` is in the listing just as it was when it was downloaded.
+fn unchanged(listed: &[RemoteEntry], e: &RemoteEntry) -> bool {
+    listed.iter().any(|n| !n.is_dir && n.path == e.path && n.size.is_some() && n.size == e.size && is_dated(n) && n.modified == e.modified)
+}
+
+/// Delete archived originals, each only while it is still the file that was archived.
+fn delete_originals(env: &Env, id: &str, from: &Dir, members: &[RemoteEntry], cancel: &AtomicBool) -> Removed {
+    let mut r = Removed::default();
+    for batch in members.chunks(DELETE_BATCH) {
+        let listed = match env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &from.path)) {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("checking archived files on {id}: {e:#}");
+                r.failed += batch.len();
+                continue;
+            }
+        };
+        for e in batch {
+            if !unchanged(&listed, e) {
+                log::warn!("{} on {id} changed while it was archived and was kept", e.name);
+                r.kept += 1;
+                continue;
+            }
+            match env.with(id, None, cancel, |reg, ctx| browse::delete(reg, id, ctx, &e.path)) {
+                Ok(()) => r.files += 1,
+                Err(err) => {
+                    log::warn!("deleting {} on {id}: {err:#}", e.name);
+                    r.failed += 1;
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The name an archive on a destination is recorded under (shown through [`label`]):
+/// `<destination id>:/<folder>/<name>`.
+fn archive_key(id: &str, dir: &Dir, name: &str) -> String {
+    if dir.display.is_empty() { format!("{id}:/{name}") } else { format!("{id}:/{}/{name}", dir.display) }
+}
+
+/// Split a group's files into those already in an archive that is still there (an earlier
+/// run couldn't delete them) and the rest.
+fn split_archived(env: &Env, id: &str, g: &RemoteGroup, known: &ArchivedBefore, cancel: &AtomicBool) -> Result<(Vec<RemoteEntry>, Vec<RemoteEntry>)> {
+    let archives = |e: &RemoteEntry| -> Vec<&ArchivedFile> {
+        let date = e.modified.map(|m| m.timestamp_millis()).unwrap_or_default();
+        let here = |f: &&ArchivedFile| {
+            let key = f.archive.to_string_lossy();
+            let name = key.rsplit('/').next().unwrap_or_default();
+            key == archive_key(id, &g.dir, name) && archive::is_named_for(name, &g.stem)
+        };
+        known.get(&(e.name.clone(), e.size.unwrap_or(0), date)).into_iter().flatten().filter(here).collect()
+    };
+    if g.members.iter().all(|e| archives(e).is_empty()) {
+        return Ok((vec![], g.members.clone()));
+    }
+    let listed = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &g.dir.path))?;
+    let there = |f: &ArchivedFile| f.remote.as_ref().is_some_and(|r| listed.iter().any(|e| !e.is_dir && e.path == r.path && e.size != Some(0)));
+    Ok(g.members.iter().cloned().partition(|e| archives(e).into_iter().any(there)))
 }
 
 /// Archive the old files Captare uploaded to destination `id`.
@@ -195,46 +379,67 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
         s.errors.push(format!("{dest_name}: {what}: {e:#}"));
     };
     // History names a destination as the destination calls itself.
-    let ours = match Ours::load(history, &dest_name) {
-        Ok(o) => o,
+    let loaded = Ours::load(env, id, history).and_then(|o| Ok((o, crate::archiving::archived_before(history, Some(id))?)));
+    let (ours, known) = match loaded {
+        Ok(l) => l,
         Err(e) => return fail(s, "History", e),
     };
     let days = env.config.archive.older_than_days.max(1);
     let cutoff = SystemTime::now() - std::time::Duration::from_secs(u64::from(days) * 86_400);
     let root = Dir { path: start_folder(id, &env.config.uploader_options(id)), display: String::new() };
-    let root = Dir { display: if id == "google_drive" { String::new() } else { root.path.clone() }, ..root };
+    let root = Dir { display: if service(id) == "google_drive" { String::new() } else { root.path.clone() }, ..root };
     let mut groups = Vec::new();
     if let Err(e) = walk(env, id, cancel, &root, true, 0, cutoff, &ours, &mut groups, &mut 0) {
         return fail(s, "listing", e);
     }
     let work = crate::archiving::scratch_dir().join("remote-work");
     for g in groups {
-        if cancel.load(Ordering::Relaxed) {
-            s.errors.push(crate::i18n::tr("Cancelled").to_string());
-            break;
-        }
-        progress(&format!("{dest_name}: {}", g.stem));
-        let _ = std::fs::remove_dir_all(&work);
         let label = if g.dir.display.is_empty() { g.stem.clone() } else { format!("{}/{}", g.dir.display, g.stem) };
-        match pack_group(env, id, &g, opts, history, &ours, cancel, &work) {
-            Ok((made, removed, kept, bytes_in)) => {
-                s.archives += 1;
-                s.files += removed;
-                s.kept += kept;
-                s.bytes_in += bytes_in;
-                s.bytes_out += made.size;
-                if env.config.archive.encryption == captare_core::config::ArchiveEncryption::PostQuantum && made.key_kind == Some(archive::KeyKind::Classic) {
-                    s.classic_fallback = true;
-                }
+        let (again, new) = match split_archived(env, id, &g, &known, cancel) {
+            Ok(split) => split,
+            Err(e) => {
+                fail(s, &label, e);
+                continue;
             }
-            Err(e) => fail(s, &label, e),
+        };
+        let count = |s: &mut Summary, r: Removed| {
+            s.files += r.files;
+            s.kept += r.kept;
+            s.not_deleted += r.failed;
+        };
+        if !again.is_empty() {
+            count(s, delete_originals(env, id, &g.from, &again, cancel));
+        }
+        let (parts, too_large) = parts(new, MAX_GROUP);
+        s.too_large += too_large;
+        for members in parts {
+            if cancel.load(Ordering::Relaxed) {
+                s.errors.push(crate::i18n::tr("Cancelled").to_string());
+                let _ = std::fs::remove_dir_all(&work);
+                return;
+            }
+            progress(&format!("{dest_name}: {}", g.stem));
+            let _ = std::fs::remove_dir_all(&work);
+            let part = RemoteGroup { members, ..g.clone() };
+            match pack_group(env, id, &part, opts, history, &ours, cancel, &work) {
+                Ok((made, removed, bytes_in)) => {
+                    s.archives += 1;
+                    count(s, removed);
+                    s.bytes_in += bytes_in;
+                    s.bytes_out += made.size;
+                    if env.config.archive.encryption == captare_core::config::ArchiveEncryption::PostQuantum && made.key_kind == Some(archive::KeyKind::Classic) {
+                        s.classic_fallback = true;
+                    }
+                }
+                Err(e) => fail(s, &label, e),
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&work);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mutex<History>, ours: &Ours, cancel: &AtomicBool, work: &Path) -> Result<(archive::Archived, usize, usize, u64)> {
+fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mutex<History>, ours: &Ours, cancel: &AtomicBool, work: &Path) -> Result<(archive::Archived, Removed, u64)> {
     let files_dir = work.join("files");
     let out_dir = work.join("out");
     captare_core::fsutil::ensure_private_dir(&files_dir)?;
@@ -273,6 +478,9 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     }
     let group = Group { dir: out_dir.clone(), stem, members, folder: None };
     let made = archive::make(&group, opts, cancel)?;
+    if made.size > browse::MAX_DOWNLOAD {
+        bail!("the archive is too large to be downloaded again; the originals were kept");
+    }
     let archive_name = made.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Upload next to the files and check it arrived whole.
     let options = browse::upload_options(id, &env.config.uploader_options(id), &g.dir.path).ok_or_else(|| anyhow!("this destination can't upload into a chosen folder"))?;
@@ -287,8 +495,7 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
         bail!("the uploaded archive {archive_name} has the wrong size; the originals were kept");
     }
     // Record where every file went, then delete the originals.
-    // A key for the archive (shown through [`label`]): `<destination id>:/<folder>/<name>`.
-    let display = if g.dir.display.is_empty() { format!("{id}:/{archive_name}") } else { format!("{id}:/{}/{archive_name}", g.dir.display) };
+    let display = archive_key(id, &g.dir, &archive_name);
     let remote = RemoteArchive { dest: id.to_string(), path: up.path.clone() };
     let mut rows = Vec::new();
     for (e, m) in g.members.iter().zip(&group.members) {
@@ -309,26 +516,189 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
             rows.extend(ids.into_iter().map(|h| ArchivedFile { history_id: Some(h), ..base.clone() }));
         }
     }
-    history.lock().map_err(|_| anyhow!("the history database is unavailable"))?.add_archived(&rows)?;
-    crate::archiving::set_has_archives();
-    let (mut removed, mut kept) = (0, 0);
-    for e in &g.members {
-        match env.with(id, None, cancel, |reg, ctx| browse::delete(reg, id, ctx, &e.path)) {
-            Ok(()) => removed += 1,
-            Err(err) => {
-                log::warn!("deleting {} on {id}: {err:#}", e.name);
-                kept += 1;
-            }
-        }
+    let recorded = history.lock().map_err(|_| anyhow!("the history database is unavailable")).and_then(|h| Ok(h.add_archived(&rows)?));
+    if let Err(e) = recorded {
+        // Nothing would find the files in it: the next run makes it again.
+        let _ = env.with(id, None, cancel, |reg, ctx| browse::delete(reg, id, ctx, &up.path));
+        return Err(e);
     }
+    crate::archiving::set_has_archives();
+    let removed = delete_originals(env, id, &g.from, &g.members, cancel);
     let bytes = group.bytes();
     let _ = std::fs::remove_file(&made.path);
-    Ok((made, removed, kept, bytes))
+    Ok((made, removed, bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use captare_core::config::{ArchiveFormat, ArchiveLevel};
+    use captare_core::history::{EntryKind, HistoryEntry};
+    use std::time::Duration;
+
+    fn entry(path: &str, url: Option<&str>) -> RemoteEntry {
+        RemoteEntry {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+            is_dir: false,
+            size: Some(5),
+            modified: chrono::Utc.timestamp_opt(1_700_000_000, 0).single(),
+            public_url: url.map(str::to_string),
+        }
+    }
+
+    fn upload(id: i64, host: &str, url: Option<&str>, name: &str) -> Uploaded {
+        let created = Local.with_ymd_and_hms(2026, 5, 4, 12, 0, 0).unwrap();
+        Uploaded { id, created, url: url.map(str::to_string), host: Some(host.into()), remote_name: Some(name.into()), size: Some(5) }
+    }
+
+    #[test]
+    fn only_the_whole_link_makes_a_file_ours() {
+        let ups = vec![
+            upload(1, "Imgur", Some("https://i.imgur.com/logo.png"), "logo.png"),
+            upload(2, "S3", Some("https://CDN.example.com/2026/05/a%20b.png?X-Amz-Expires=60"), "a b.png"),
+            upload(3, "S3", Some("https://cdn.example.com/2026/05/logo.png"), "logo.png"),
+        ];
+        let ours = Ours::new(ups, "S3-compatible storage".into(), false, "%y/%mo".into(), false);
+        let ids = |p: &str| ours.ids(&entry(p, Some(&format!("https://cdn.example.com/{}", p.replace(' ', "%20")))));
+        assert_eq!(ids("2026/05/a b.png"), [2]);
+        assert_eq!(ids("2026/05/logo.png"), [3]);
+        // The same name elsewhere, or on another host, is the user's own.
+        assert!(ids("logo.png").is_empty());
+        assert!(ids("site/img/logo.png").is_empty());
+        assert!(ours.ids(&entry("2026/05/logo.png", Some("https://other.example/2026/05/logo.png"))).is_empty());
+        // A link template without the path is every file's link.
+        let same = vec![upload(1, "WebDAV", Some("https://files.example/view"), "a.png")];
+        let ours = Ours::new(same, "WebDAV / Nextcloud".into(), false, "x".into(), false);
+        assert!(ours.ids(&entry("mine/view.txt", Some("https://files.example/view"))).is_empty());
+    }
+
+    #[test]
+    fn links_without_the_folder_or_extension_need_more() {
+        let link = Some("https://i.example/a.png");
+        let ours = Ours::new(vec![upload(1, "FTP", link, "a.png")], "FTP / FTPS / SFTP".into(), false, "%y-%mo".into(), true);
+        assert_eq!(ours.ids(&entry("2026-05/a.png", link)), [1]);
+        assert!(ours.ids(&entry("a.png", link)).is_empty());
+        assert!(ours.ids(&entry("site/a.png", link)).is_empty());
+        let link = Some("https://i.example/x/a");
+        let ours = Ours::new(vec![upload(1, "FTP", link, "a.png")], "FTP / FTPS / SFTP".into(), false, "x".into(), false);
+        assert_eq!(ours.ids(&entry("x/a.png", link)), [1]);
+        assert!(ours.ids(&entry("x/a.jpg", link)).is_empty());
+    }
+
+    #[test]
+    fn uploads_without_a_usable_link_need_their_path_and_size() {
+        let ups = vec![upload(1, "Dropbox", Some("https://www.dropbox.com/scl/fi/k/a.png?raw=1"), "a.png"), upload(2, "Dropbox", None, "b.png"), upload(3, "OneDrive", None, "c.png")];
+        let ours = Ours::new(ups, "Dropbox".into(), false, "/Captare/%y-%mo".into(), false);
+        assert_eq!(ours.ids(&entry("Captare/2026-05/a.png", None)), [1]);
+        assert_eq!(ours.ids(&entry("Captare/2026-05/b.png", None)), [2]);
+        assert!(ours.ids(&entry("Captare/2026-05/c.png", None)).is_empty());
+        assert!(ours.ids(&entry("Captare/2026-06/a.png", None)).is_empty());
+        assert!(ours.ids(&entry("a.png", None)).is_empty());
+        assert!(ours.ids(&RemoteEntry { size: Some(6), ..entry("Captare/2026-05/a.png", None) }).is_empty());
+    }
+
+    #[test]
+    fn google_drive_files_are_known_by_their_id() {
+        let id = "1AbCdEfGhIjKlMnOpQrS";
+        let ups = vec![upload(1, "Google Drive", Some("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrS/view"), "a.png"), upload(2, "X", Some("https://x.example/1AbCdEfGhIjKlMnOpQrS"), "a.png")];
+        let ours = Ours::new(ups, "Google Drive".into(), true, String::new(), false);
+        assert_eq!(ours.ids(&entry(id, None)), [1]);
+        assert!(ours.ids(&entry("1AbCdEfGhIjKlMnOp", None)).is_empty());
+    }
+
+    #[test]
+    fn files_without_a_date_are_not_old() {
+        let at = |t: i64| RemoteEntry { modified: chrono::Utc.timestamp_opt(t, 0).single(), ..entry("a.png", None) };
+        assert!(is_dated(&at(1_700_000_000)));
+        assert!(!is_dated(&at(0)));
+        assert!(!is_dated(&RemoteEntry { modified: None, ..at(0) }));
+    }
+
+    #[test]
+    fn large_groups_are_cut_into_parts() {
+        let e = |n: &str, size: u64| RemoteEntry { size: Some(size), ..entry(n, None) };
+        let (p, too_large) = parts(vec![e("a", 6), e("b", 4), e("c", 1), e("huge", 11), e("d", 9), e("e", 2)], 10);
+        let names: Vec<Vec<&str>> = p.iter().map(|g| g.iter().map(|e| e.name.as_str()).collect()).collect();
+        assert_eq!((names, too_large), (vec![vec!["a", "b"], vec!["c", "d"], vec!["e"]], 1));
+    }
+
+    #[test]
+    fn a_changed_original_is_not_deleted() {
+        let e = entry("x/a.png", None);
+        assert!(unchanged(std::slice::from_ref(&e), &e));
+        for now in [
+            RemoteEntry { size: Some(6), ..e.clone() },
+            RemoteEntry { size: None, ..e.clone() },
+            RemoteEntry { modified: chrono::Utc.timestamp_opt(1_700_000_001, 0).single(), ..e.clone() },
+            RemoteEntry { modified: None, ..e.clone() },
+            entry("x/b.png", None),
+        ] {
+            assert!(!unchanged(&[now], &e));
+        }
+    }
+
+    /// A shared folder as the destination: what is uploaded there is archived, deleted
+    /// when that was not possible before, and the user's own files stay.
+    #[test]
+    fn a_destination_is_archived_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let share = dir.path().join("share");
+        let put = |p: &str, data: &[u8]| {
+            let p = share.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, data).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000)).unwrap();
+        };
+        put("shots/a.png", b"first");
+        put("shots/own.png", b"own");
+        put("logo.png", b"user's");
+        let mut config = Config::default();
+        let mut o = toml::Table::new();
+        for (k, v) in [("directory", share.to_str().unwrap()), ("url_base", "https://i.example"), ("path", "")] {
+            o.insert(k.into(), toml::Value::String(v.into()));
+        }
+        config.uploaders.insert("shared_folder".into(), o);
+        let env = Env { registry: std::sync::Arc::new(Registry::new(vec![])), config, secrets: Secrets::default() };
+        let history = Mutex::new(History::open_in_memory().unwrap());
+        for url in ["https://i.example/shots/a.png", "https://i.imgur.com/logo.png", "https://elsewhere.example/shots/own.png"] {
+            let mut h = HistoryEntry::new(EntryKind::Image, "x.png");
+            h.url = Some(url.into());
+            history.lock().unwrap().add(&h).unwrap();
+        }
+        let opts = Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: archive::Lock::None };
+        let run = || {
+            let cancel = AtomicBool::new(false);
+            let mut s = Summary::default();
+            let id = "shared_folder";
+            let ours = Ours::load(&env, id, &history).unwrap();
+            let known = crate::archiving::archived_before(&history, Some(id)).unwrap();
+            let mut groups = Vec::new();
+            let root = Dir { path: String::new(), display: String::new() };
+            walk(&env, id, &cancel, &root, true, 0, SystemTime::now(), &ours, &mut groups, &mut 0).unwrap();
+            for g in groups {
+                let (again, new) = split_archived(&env, id, &g, &known, &cancel).unwrap();
+                s.files += delete_originals(&env, id, &g.from, &again, &cancel).files;
+                if !new.is_empty() {
+                    let (_, r, _) = pack_group(&env, id, &RemoteGroup { members: new, ..g }, &opts, &history, &ours, &cancel, &dir.path().join("work")).unwrap();
+                    s.archives += 1;
+                    s.files += r.files;
+                }
+            }
+            (s.archives, s.files)
+        };
+        assert_eq!(run(), (1, 1));
+        assert!(!share.join("shots/a.png").exists());
+        assert!(share.join("shots/own.png").exists() && share.join("logo.png").exists());
+        assert_eq!(run(), (0, 0));
+        // As if deleting a.png had failed.
+        put("shots/a.png", b"first");
+        assert_eq!(run(), (0, 1));
+        assert!(!share.join("shots/a.png").exists());
+        let zips = std::fs::read_dir(share.join("shots")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "zip")).count();
+        assert_eq!(zips, 1);
+    }
 
     #[test]
     fn set_up_accounts_can_be_archived() {

@@ -114,6 +114,17 @@ pub(crate) fn to_screen_pixels(r: Rect) -> Rect {
     to_physical(&physical_monitors(), r)
 }
 
+/// The whole desktop in physical pixels. (Not [`to_screen_pixels`] of the logical bounds:
+/// monitors with different scaling leave gaps between, or overlap, in logical units.)
+pub(crate) fn virtual_screen() -> Rect {
+    physical_monitors().iter().fold(Rect::default(), |acc, m| acc.union(&m.physical))
+}
+
+/// Each monitor's name and physical rectangle.
+pub(crate) fn screen_rects() -> Vec<(String, Rect)> {
+    physical_monitors().into_iter().map(|m| (m.monitor.name, m.physical)).collect()
+}
+
 fn to_physical(mons: &[Mon], r: Rect) -> Rect {
     let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
     let Some(m) = mons.iter().find(|m| m.monitor.logical.contains(cx, cy)).or_else(|| mons.iter().find(|m| m.monitor.logical.intersect(&r).is_some())) else {
@@ -504,25 +515,46 @@ pub fn pressed_special_key() -> Option<String> {
 /// above the monitor (4 px at 100 %), which shifted the frozen screen up, left the bottom
 /// rows unselectable and offset selections.
 pub fn raise_overlay(hwnd: isize) {
+    raise_over(HWND(hwnd as *mut _), None);
+}
+
+/// Where a window must go for its drawing area to cover `target`, given where the window
+/// and its drawing area are now.
+fn window_for(window: Rect, drawing: Rect, target: Rect) -> Rect {
+    Rect::new(target.x - (drawing.x - window.x), target.y - (drawing.y - window.y), target.w + window.w - drawing.w, target.h + window.h - drawing.h)
+}
+
+/// [`raise_overlay`], with the drawing area over `area` (physical pixels) instead of at its
+/// monitor's corner.
+fn raise_over(hwnd: HWND, area: Option<Rect>) {
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    let hwnd = HWND(hwnd as *mut _);
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
     let name = wide("NonRudeHWND");
     // SAFETY: a valid window handle of this process, a NUL-terminated name and
     // out-structs that live for the calls.
     unsafe {
         let _ = RemovePropW(hwnd, PCWSTR(name.as_ptr()));
         let mut flags = SWP_NOSIZE | SWP_NOACTIVATE;
-        let (mut x, mut y) = (0, 0);
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let (mut win, mut origin) = (RECT::default(), POINT::default());
+        let (mut win, mut client, mut origin) = (RECT::default(), RECT::default(), POINT::default());
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if GetMonitorInfoW(mon, &mut mi).as_bool() && GetWindowRect(hwnd, &mut win).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool() {
+        let placed = GetWindowRect(hwnd, &mut win).is_ok() && ClientToScreen(hwnd, &mut origin).as_bool();
+        if let Some(area) = area {
+            if placed && GetClientRect(hwnd, &mut client).is_ok() {
+                let r = window_for(to_rect(&win), Rect::new(origin.x, origin.y, client.right, client.bottom), area);
+                (x, y, w, h) = (r.x, r.y, r.w, r.h);
+                flags = SWP_NOACTIVATE;
+            } else {
+                flags |= SWP_NOMOVE;
+            }
+        } else if placed && GetMonitorInfoW(mon, &mut mi).as_bool() {
             x = win.left + mi.rcMonitor.left - origin.x;
             y = win.top + mi.rcMonitor.top - origin.y;
         } else {
             flags |= SWP_NOMOVE;
         }
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
         // Windows 11 draws a 1 px border over the top row of such windows and rounds their
         // corners: neither belongs on a screen overlay. (Earlier versions ignore both.)
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
@@ -672,9 +704,28 @@ pub fn exclude_from_capture(hwnd: isize) {
 /// (with `hide_from_capture`) left out of every screenshot and recording, so a capture
 /// taken while it fades doesn't contain it.
 pub fn passive_overlay(hwnd: isize, hide_from_capture: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongW, LWA_ALPHA, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE};
     raise_overlay(hwnd);
+    make_passive(HWND(hwnd as *mut _), hide_from_capture);
+}
+
+/// Make a window (`hwnd`, a raw window handle) the frame around `region` (logical),
+/// `border` logical pixels wide and outside it: passive as in [`passive_overlay`], and left
+/// out of captures.
+pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
     let hwnd = HWND(hwnd as *mut _);
+    raise_over(hwnd, Some(frame_around(&physical_monitors(), region, border)));
+    make_passive(hwnd, true);
+}
+
+/// The physical rectangle of a frame `border` (logical) wide around logical `region`.
+fn frame_around(mons: &[Mon], region: Rect, border: f32) -> Rect {
+    let p = to_physical(mons, region);
+    let b = (border as f64 * p.w as f64 / region.w.max(1) as f64).round() as i32;
+    Rect::new(p.x - b, p.y - b, p.w + 2 * b, p.h + 2 * b)
+}
+
+fn make_passive(hwnd: HWND, hide_from_capture: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongW, LWA_ALPHA, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE};
     // SAFETY: style and attribute changes on a valid window handle of this process.
     unsafe {
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -692,13 +743,64 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Open a local file or folder. A folder always opens: other programs can leave the
+/// user's "open folder" association without a command (ShellExecuteW then fails with
+/// SE_ERR_NOASSOC), and Explorer shows it all the same.
+pub(crate) fn open_path(path: &Path) -> Result<()> {
+    match shell_open(&path.to_string_lossy()) {
+        Err(e) if path.is_dir() => {
+            log::debug!("opening a folder: {e:#}; using Explorer");
+            explorer(&format!("\"{}\"", path.display()))
+        }
+        r => r,
+    }
+}
+
+/// Start Explorer with `args` exactly as given: it has its own quoting rules.
+fn explorer(args: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe").raw_arg(args).spawn().context("starting explorer")?;
+    Ok(())
+}
+
+/// Whether Windows shows animations (Settings > Accessibility > Visual effects).
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut on = BOOL(1);
+    // SAFETY: the call writes one BOOL to `on`, which outlives it.
+    let r = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut on as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    r.is_err() || on.as_bool()
+}
+
+/// Whether the taskbar is light (Settings > Personalization > Colors).
+pub fn light_taskbar() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let (mut light, mut len) = (0u32, 4u32);
+    // SAFETY: reads one DWORD into `light`, whose size `len` gives.
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some(&raw mut light as *mut _), Some(&mut len))
+    };
+    r.is_ok() && light == 1
+}
+
+/// Why ShellExecuteW failed, in words.
+fn shell_error(code: isize) -> String {
+    match code {
+        2 | 3 => "it doesn't exist".into(),
+        5 => "Windows denied access".into(),
+        27 | 31 => "Windows has no app set to open it".into(),
+        n => format!("Windows error {n}"),
+    }
+}
+
 /// Open a URI with the default handler (ShellExecuteW "open").
 pub(crate) fn shell_open(uri: &str) -> Result<()> {
     let (verb, target) = (wide("open"), wide(uri));
     // SAFETY: NUL-terminated wide strings that outlive the call.
     let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if r.0 as isize <= 32 {
-        bail!("ShellExecuteW failed ({})", r.0 as isize);
+        bail!("{}", shell_error(r.0 as isize));
     }
     Ok(())
 }
@@ -720,10 +822,8 @@ pub fn print_file(path: &Path) -> Result<()> {
 
 /// Reveal a file in Explorer with it selected.
 pub(crate) fn reveal(path: &Path) -> Result<()> {
-    let mut arg = std::ffi::OsString::from("/select,");
-    arg.push(path.as_os_str());
-    std::process::Command::new("explorer.exe").arg(arg).spawn().context("starting explorer")?;
-    Ok(())
+    // Only the path in quotes: Explorer doesn't recognise a quoted "/select,…".
+    explorer(&format!("/select,\"{}\"", path.display()))
 }
 
 #[cfg(test)]
@@ -771,6 +871,35 @@ mod tests {
         assert!(client.y - window.y >= 20, "{client:?} in {window:?}");
         assert!(window.intersect(&client) == Some(client));
         unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    #[test]
+    fn the_recording_frame_goes_around_its_region() {
+        let mons = [mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)];
+        assert_eq!(frame_around(&mons, Rect::new(200, 100, 1000, 600), 2.0), Rect::new(297, 147, 1506, 906));
+        assert_eq!(frame_around(&mons, Rect::new(4000, 100, 800, 600), 3.0), Rect::new(3997, 97, 806, 606));
+        // A pop-up whose drawing area starts 4 px above and is as large as the window, and
+        // one with a frame all around.
+        let target = Rect::new(297, 147, 1506, 906);
+        assert_eq!(window_for(Rect::new(10, 10, 100, 50), Rect::new(10, 6, 100, 50), target), Rect::new(297, 151, 1506, 906));
+        assert_eq!(window_for(Rect::new(10, 10, 100, 50), Rect::new(18, 41, 84, 11), target), Rect::new(289, 116, 1522, 945));
+    }
+
+    #[test]
+    fn a_raised_frame_covers_its_area() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetClientRect, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+        // A hidden window: nothing appears on screen.
+        // SAFETY: a window of this thread, destroyed below; out-structs live for the calls.
+        unsafe {
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("probe"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, None, None).expect("window");
+            let area = Rect::new(250, 180, 500, 320);
+            raise_over(hwnd, Some(area));
+            let (mut origin, mut rc) = (POINT::default(), RECT::default());
+            let _ = ClientToScreen(hwnd, &mut origin);
+            GetClientRect(hwnd, &mut rc).unwrap();
+            DestroyWindow(hwnd).unwrap();
+            assert_eq!(Rect::new(origin.x, origin.y, rc.right, rc.bottom), area);
+        }
     }
 
     #[test]

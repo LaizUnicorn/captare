@@ -27,7 +27,7 @@ impl PixelEditor {
                 v.show_new = !v.show_new;
                 cx.notify();
             })))
-            .child(icon_text_button("open", "folder", tr("Open…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(cx))))
+            .child(icon_text_button("open", "folder", tr("Open…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, cx| v.replacing(w, cx, |v, cx| v.pick(cx)))))
             .when(has, |d| {
                 d.child(div().w(px(8.0)))
                     .child(tools)
@@ -303,7 +303,7 @@ impl PixelEditor {
         );
         panel = panel.child(card(Some(tr("Export Scale")), t).child(export).child(muted(trf!("Exports {w} × {h} px", w = w * self.export_scale, h = h * self.export_scale), t)));
         let info = self.hover.map(|(x, y)| {
-            let c = self.canvas.as_ref().map(|i| i.get_pixel(x as u32, y as u32).0).unwrap_or_default();
+            let c = self.canvas.as_ref().and_then(|i| i.get_pixel_checked(x as u32, y as u32)).map(|p| p.0).unwrap_or_default();
             format!("{x}, {y}  {}", hex(c))
         });
         let sel = self.selection.map(|(a, b)| trf!("Selection {w} × {h}", w = (a.0 - b.0).abs() + 1, h = (a.1 - b.1).abs() + 1));
@@ -396,9 +396,11 @@ impl PixelEditor {
                         })))
                     })
                     .when(self.canvas.is_none(), |d| d.child(button("new-open", tr("Open Image…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(cx)))))
-                    .child(button("new-create", tr("Create"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| {
-                        v.create();
-                        cx.notify();
+                    .child(button("new-create", tr("Create"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, w, cx| {
+                        v.replacing(w, cx, |v, cx| {
+                            v.create();
+                            cx.notify();
+                        })
                     }))),
             )
             .child(muted(trf!("Images up to {max} × {max} px can be opened; larger ones can be downscaled.", max = MAX_SIDE), t))

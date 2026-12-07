@@ -216,10 +216,11 @@ fn imageshack_relogs_in_when_the_cached_token_expired() {
             Reply::ok(r#"{"success":false,"error":{"error_message":"bad auth"}}"#)
         }
     });
-    let env = env_with(&base, &[("username", "u")], &[("imageshack.api_key", "K"), ("imageshack.password", "pw"), ("imageshack.auth_token", "OLD")]);
+    let mark = super::login_mark("OLD", &["u", "pw"]);
+    let env = env_with(&base, &[("username", "u")], &[("imageshack.api_key", "K"), ("imageshack.password", "pw"), ("imageshack.auth_token", "OLD"), ("imageshack.login", &mark)]);
     let r = run("imageshack", &env, &png()).unwrap();
     assert_eq!(r.url.as_deref(), Some("https://imagizer.imageshack.com/img1/2/x.png"));
-    assert_eq!(r.updated_secrets, vec![("imageshack.auth_token".to_string(), "FRESH".to_string())]);
+    assert_eq!(r.updated_secrets[0], ("imageshack.auth_token".to_string(), "FRESH".to_string()));
     assert_eq!(text_part(&parts(&rx.recv().unwrap()), "auth_token"), "OLD");
     let login = rx.recv().unwrap();
     assert_eq!(text_part(&parts(&login), "user"), "u");
@@ -554,7 +555,7 @@ fn seafile_login_upload_share() {
     let env = env_with(&base, &[("url", &base), ("username", "u@x"), ("repo_id", repo), ("path", "/Captare/sub")], &[("seafile.password", "pw")]);
     let r = run("seafile", &env, &png()).unwrap();
     assert_eq!(r.url.as_deref(), Some("https://sea.example/f/abc/"));
-    assert_eq!(r.updated_secrets, vec![("seafile.token".to_string(), "SEAT".to_string())]);
+    assert_eq!(r.updated_secrets[0], ("seafile.token".to_string(), "SEAT".to_string()));
     assert_eq!(get(&form(&rx.recv().unwrap()), "username").as_deref(), Some("u@x"));
     let mk = rx.recv().unwrap();
     assert_eq!(mk.header("authorization"), Some("Token SEAT"));
@@ -607,7 +608,7 @@ fn pastebin_login_and_paste() {
     env.options.insert("raw".into(), true.into());
     let r = run("pastebin", &env, &text()).unwrap();
     assert_eq!(r.url.as_deref(), Some("https://pastebin.com/raw/AbCd1234"));
-    assert_eq!(r.updated_secrets, vec![("pastebin.user_key".to_string(), "USERKEY".to_string())]);
+    assert_eq!(r.updated_secrets[0], ("pastebin.user_key".to_string(), "USERKEY".to_string()));
     let login = form(&rx.recv().unwrap());
     assert_eq!(get(&login, "api_user_name").as_deref(), Some("me"));
     let f = form(&rx.recv().unwrap());
@@ -866,4 +867,171 @@ fn stop_cancels_a_running_http_upload() {
     let r = t.join().unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert!(r.unwrap_err().to_string().contains("cancelled"));
+}
+
+fn fail(status: u16) -> Reply {
+    Reply { status, headers: vec![], body: r#"{"error":"no"}"#.into() }
+}
+
+fn a_png() -> UploadData {
+    UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() }
+}
+
+/// The file is stored and only the share link fails: an upload without that link, not a
+/// failure (which would send the file again, and to the fallbacks).
+#[test]
+fn failed_share_link_is_still_an_upload() {
+    let reg = crate::Registry::new(vec![]);
+    type Pairs = &'static [(&'static str, &'static str)];
+    let cases: [(&str, Pairs, Pairs, bool); 6] = [
+        ("dropbox", &[], &[("dropbox.client_id", "c"), ("dropbox.access_token", "T")], false),
+        ("onedrive", &[], &[("onedrive.client_id", "c"), ("onedrive.access_token", "T")], true),
+        ("google_drive", &[], &[("google_drive.client_id", "c"), ("google_drive.access_token", "T")], true),
+        ("box", &[], &[("box.client_id", "c"), ("box.access_token", "T")], true),
+        ("webdav", &[("username", "bob"), ("path", "")], &[("webdav.password", "pw")], false),
+        ("immich", &[], &[("immich.api_key", "K")], true),
+    ];
+    for (id, options, secrets, has_url) in cases {
+        let (base, _rx) = serve(3, |r| {
+            let p = r.path.as_str();
+            if p.contains("shar") || p.contains("createLink") || p.contains("/permissions") || (r.method == "PUT" && p.contains("shared_link")) {
+                fail(500)
+            } else if p.contains("uploadType=resumable") {
+                Reply { status: 200, headers: vec![("Location".into(), format!("http://{}/session", r.header("host").unwrap()))], body: "{}".into() }
+            } else {
+                Reply::ok(r#"{"id":"1","path_display":"/x/a (1).png","webUrl":"https://od.example/1","entries":[{"id":"1"}]}"#)
+            }
+        });
+        let mut env = env_with(&base, options, secrets);
+        env.options.insert("url".into(), base.clone().into());
+        if id == "webdav" {
+            env.options.insert("nextcloud_server".into(), base.clone().into());
+        }
+        let r = crate::upload(&reg, id, &env.ctx(), &a_png()).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        assert!(r.warning.is_some(), "{id} says what is missing");
+        assert_eq!(r.url.is_some(), has_url, "{id}: {:?}", r.url);
+        if id == "dropbox" {
+            assert_eq!(r.remote_name.as_deref(), Some("a (1).png"));
+        }
+    }
+}
+
+/// A refresh token is spent once, and the new tokens survive the upload failing.
+#[test]
+fn refreshed_tokens_survive_a_failed_upload() {
+    let (base, rx) = serve(3, |r| if r.path == "/token" { Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#) } else { fail(500) });
+    let id = "box@Refresh test";
+    let mut reg = crate::Registry::new(vec![]);
+    reg.add_accounts([id]);
+    let key = |f: &str| format!("{id}.{f}");
+    let mut env = env_with(&base, &[], &[]);
+    for (f, v) in [("client_id", "c"), ("client_secret", "s"), ("access_token", "OLD"), ("refresh_token", "R1"), ("expires_at", "1")] {
+        env.secrets.set(key(f), v);
+    }
+    // The second try (a retry, the next file) still has the old secrets.
+    for _ in 0..2 {
+        assert!(crate::upload(&reg, id, &env.ctx(), &a_png()).is_err());
+    }
+    let got: Vec<_> = rx.try_iter().collect();
+    assert_eq!(got.iter().filter(|r| r.path == "/token").count(), 1);
+    assert!(got.iter().filter(|r| r.path != "/token").all(|r| r.header("authorization") == Some("Bearer NEW")));
+    let saved = crate::browse::take_updated_secrets();
+    assert!(saved.contains(&(key("refresh_token"), "R2".into())), "{saved:?}");
+}
+
+/// Upload with `env`, then keep what it remembered, as the app does.
+fn upload_and_save(id: &str, env: &mut Env, data: &UploadData) {
+    let r = crate::upload(&crate::Registry::new(vec![]), id, &env.ctx(), data).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+    for (k, v) in r.updated_secrets {
+        env.secrets.set(k, v);
+    }
+}
+
+#[test]
+fn a_changed_login_is_used() {
+    let text = UploadData::Text { text: "hi".into(), name: "a.txt".into() };
+    // Every login answers with a new token; "T1" stops working once it was used.
+    for (id, user_key, secrets, data) in [
+        ("imageshack", "username", vec![("imageshack.api_key", "k")], a_png()),
+        ("puush", "email", vec![], a_png()),
+        ("pastebin", "username", vec![("pastebin.dev_key", "d")], text),
+        ("seafile", "username", vec![], a_png()),
+    ] {
+        let logins = std::sync::atomic::AtomicUsize::new(0);
+        let (base, rx) = serve(40, move |r| {
+            let body = String::from_utf8_lossy(&r.body).into_owned();
+            let host = format!("http://{}", r.header("host").unwrap());
+            let login = ["/v2/user/login", "/api/auth", "/api/api_login.php", "/api2/auth-token/"].contains(&r.path.as_str());
+            if login {
+                let t = format!("TOKEN{}", logins.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
+                return Reply::ok(&match r.path.as_str() {
+                    "/v2/user/login" => format!(r#"{{"result":{{"auth_token":"{t}"}}}}"#),
+                    "/api/auth" => format!("0,{t},,0"),
+                    "/api/api_login.php" => t,
+                    _ => format!(r#"{{"token":"{t}"}}"#),
+                });
+            }
+            let expired = body.contains("EXPIRED") || r.header("authorization").is_some_and(|a| a.contains("EXPIRED"));
+            match r.path.as_str() {
+                "/v2/images" if expired => Reply::ok(r#"{"success":false}"#),
+                "/v2/images" => Reply::ok(r#"{"success":true,"result":{"images":[{"direct_link":"i.example/1.png"}]}}"#),
+                "/api/up" if expired => Reply::ok("-1"),
+                "/api/up" => Reply::ok("0,https://p.example/1,1,1"),
+                "/api/api_post.php" if expired => Reply::ok("Bad API request, invalid or expired api_user_key"),
+                "/api/api_post.php" => Reply::ok("https://pastebin.com/abc"),
+                p if p.contains("/upload-link/") && expired => fail(401),
+                p if p.contains("/upload-link/") => Reply::ok(&format!("\"{host}/up\"")),
+                _ => Reply::ok("{}"),
+            }
+        });
+        let mut env = env_with(&base, &[("url", &base), ("repo_id", "ab-12"), (user_key, "one")], &secrets);
+        env.secrets.set(format!("{id}.password"), "pw-one");
+        let logins = |env: &mut Env| {
+            upload_and_save(id, env, &data);
+            rx.try_iter().filter(|r| ["/v2/user/login", "/api/auth", "/api/api_login.php", "/api2/auth-token/"].contains(&r.path.as_str())).count()
+        };
+        assert_eq!(logins(&mut env), 1, "{id}: first login");
+        assert_eq!(logins(&mut env), 0, "{id}: the token is remembered");
+        env.options.insert(user_key.into(), "two".into());
+        assert_eq!(logins(&mut env), 1, "{id}: another user name logs in again");
+        env.secrets.set(format!("{id}.password"), "pw-two");
+        assert_eq!(logins(&mut env), 1, "{id}: so does another password");
+        // A token that is not accepted any more.
+        let field = match id {
+            "imageshack" => "auth_token",
+            "puush" => "api_key",
+            "pastebin" => "user_key",
+            _ => "token",
+        };
+        env.secrets.set(format!("{id}.{field}"), "EXPIRED");
+        assert_eq!(logins(&mut env), 1, "{id}: an expired token logs in again");
+        // A token typed in by the user is used as it is.
+        if id != "imageshack" {
+            env.secrets.set(format!("{id}.{field}"), "TYPED");
+            env.options.insert(user_key.into(), "three".into());
+            assert_eq!(logins(&mut env), 0, "{id}: the user's own token");
+        }
+    }
+}
+
+/// "Stop all uploads" ends a copy to a folder, and nothing half-written stays there.
+#[test]
+fn folder_copy_can_be_cancelled() {
+    let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let big = src.path().join("big.bin");
+    std::fs::write(&big, vec![1u8; 5 << 20]).unwrap();
+    let env = env_with("", &[("directory", dir.path().to_str().unwrap())], &[]);
+    let stop = |done: u64, total: u64| {
+        assert_eq!(total, 5 << 20);
+        if done >= 2 << 20 {
+            env.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    let ctx = crate::UploadContext { progress: &stop, ..env.ctx() };
+    let reg = crate::Registry::new(vec![]);
+    assert!(crate::upload(&reg, "shared_folder", &ctx, &UploadData::from_path(&big)).is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    env.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::upload(&reg, "shared_folder", &env.ctx(), &UploadData::from_path(&big)).unwrap();
+    assert_eq!(std::fs::metadata(dir.path().join("big.bin")).unwrap().len(), 5 << 20);
 }

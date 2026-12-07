@@ -6,6 +6,7 @@ mod archive;
 pub(super) mod custom_uploaders;
 mod destinations;
 mod effects;
+mod setting_rows;
 mod settings;
 mod tasks;
 pub(super) mod workflows;

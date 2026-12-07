@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::i18n::{n_, tr};
 use crate::state::AppState;
 use crate::theme::{Theme, from_core, with_alpha};
+use crate::ui::motion;
 use crate::ui::widgets::*;
 
 pub struct EffectsView {
@@ -27,6 +28,8 @@ pub struct EffectsView {
     apply_to_image: bool,
     preset: EffectPreset,
     preview: Option<Arc<RenderImage>>,
+    /// Replaced previews, released on the next frame.
+    stale: crate::ui::tools_more::Stale,
     generation: u64,
     rendering: bool,
     adding: bool,
@@ -147,7 +150,8 @@ impl EffectsView {
                 .await;
             let _ = this.update(cx, |v, cx| {
                 if v.generation == generation {
-                    v.preview = Some(img);
+                    let old = v.preview.replace(img);
+                    v.stale.push(old);
                     v.rendering = false;
                     cx.notify();
                 }
@@ -435,6 +439,7 @@ impl Render for EffectsView {
 
 impl EffectsView {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        self.stale.drain(window);
         let t = Theme::get(cx).clone();
         let preview = self.preview.clone();
         let mut list = div().flex().flex_col().gap_1();
@@ -446,7 +451,8 @@ impl EffectsView {
             let e = self.preset.effects[i].clone();
             let sel = self.selected == Some(i);
             let mut params = div().flex().flex_col().gap_1();
-            if sel {
+            let fold = motion::fold(ElementId::Name(format!("fx-fold-{i}").into()), sel, window, cx);
+            if fold.visible() {
                 for p in e.params() {
                     let ctl = self.control(i, &p, &t, window, cx);
                     params =
@@ -472,7 +478,7 @@ impl EffectsView {
                                 v.selected = if v.selected == Some(i) { None } else { Some(i) };
                                 cx.notify();
                             }))
-                            .child(icon(if sel { "chevron-down" } else { "chevron-right" }, t.text_muted, 14.0))
+                            .child(motion::fold_arrow("chevron-right", 0.5, fold.progress, t.text_muted, 14.0))
                             .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(format!("{}. {}", i + 1, tr(e.name()))))
                             .child(div().text_xs().text_color(t.text_muted).child(e.category()))
                             .child(
@@ -522,11 +528,12 @@ impl EffectsView {
                                 }
                             }))),
                     )
-                    .when(sel, |d| d.child(div().pt_2().child(params))),
+                    .when(fold.visible(), |d| d.child(fold.wrap(0.0, div().pt_2().child(params)))),
             );
         }
         let mut catalog = div().flex().flex_col().gap_2();
-        if self.adding {
+        let adding = motion::fold("fx-add-fold", self.adding, window, cx);
+        if adding.visible() {
             for (cat, effects) in ImageEffect::catalog_by_category() {
                 let mut group = div().flex().flex_wrap().gap_1();
                 for (j, e) in effects.into_iter().enumerate() {
@@ -614,7 +621,7 @@ impl EffectsView {
                     .border_color(t.border)
                     // The effect list scrolls; the buttons stay at the bottom.
                     .child(
-                        div().id("fx-side-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+                        crate::ui::scroll::scrolls("fx-side-scroll", div().id("fx-side-scroll").flex_1().min_h_0().child(
                             div()
                                 .p_3()
                                 .flex()
@@ -629,8 +636,8 @@ impl EffectsView {
                                         cx.notify();
                                     }),
                                 ))
-                                .child(catalog),
-                        ),
+                                .when(adding.visible(), |d| d.child(adding.wrap(8.0, catalog))),
+                        )),
                     )
                     .child(
                         div()
@@ -694,6 +701,7 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
                 apply_to_image,
                 preset,
                 preview: None,
+                stale: Default::default(),
                 generation: 0,
                 rendering: false,
                 adding: false,

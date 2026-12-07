@@ -203,6 +203,7 @@ struct ExtraView {
     source: Option<Arc<RgbaImage>>,
     result: Option<Arc<RgbaImage>>,
     preview: Option<Arc<RenderImage>>,
+    stale: crate::ui::tools_more::Stale,
     preview_gen: u64,
     // Comparer
     cmp: [Option<Arc<RgbaImage>>; 2],
@@ -264,6 +265,7 @@ impl ExtraView {
             source: None,
             result: None,
             preview: None,
+            stale: Default::default(),
             preview_gen: 0,
             cmp: [None, None],
             cmp_render: [None, None],
@@ -307,6 +309,7 @@ impl Render for ExtraView {
 
 impl ExtraView {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        self.stale.drain(window);
         let t = Theme::get(cx).clone();
         let body = self.body(window, cx);
         let progress = if self.busy {
@@ -324,7 +327,10 @@ impl ExtraView {
             .text_color(t.text)
             .theme_font(&t)
             .text_size(px(t.font_size))
-            .child(div().id("extra-body").flex_1().min_h_0().when(!wide, |d| d.p_4().overflow_y_scroll()).child(body))
+            .child({
+                let area = div().id("extra-body").flex_1().min_h_0();
+                if wide { area.child(body).into_any_element() } else { crate::ui::scroll::scrolls("extra-bar", area.p_4().child(body)).into_any_element() }
+            })
             .when(!progress.is_empty(), |d| {
                 d.child(
                     div()

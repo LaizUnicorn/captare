@@ -77,12 +77,16 @@ impl MainWindow {
                 }
                 None => div()
                     .flex()
+                    // The badges go under the name when there's no room beside it.
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_x_2()
+                    .gap_y_1()
                     .child(
                         div()
                             .id(ElementId::Name(format!("fx-name-{i}").into()))
                             .min_w_0()
+                            .max_w_full()
                             .truncate()
                             .text_sm()
                             .font_weight(gpui::FontWeight::MEDIUM)

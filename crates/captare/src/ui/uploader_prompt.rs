@@ -100,7 +100,7 @@ impl PromptView {
                     .child(button("up-ok", tr("OK"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| v.ok(w, cx))));
             }
             Interaction::Select { choices } => {
-                let mut list = div().id("up-choices").flex().flex_col().gap_1().min_h_0().overflow_y_scroll();
+                let mut list = div().id("up-choices").flex().flex_col().gap_1().min_h_0();
                 for (i, c) in choices.into_iter().enumerate() {
                     let value = c.clone();
                     list = list.child(
@@ -113,12 +113,12 @@ impl PromptView {
                 body = body
                     .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Choose a Value")))
                     .child(div().text_sm().text_color(t.text_muted).child(tr("The custom uploader asks you to pick one of these values.")))
-                    .child(list);
+                    .child(crate::ui::scroll::scrolls("up-choices-bar", list));
                 buttons = buttons.child(button("up-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))));
             }
             Interaction::Output { title, text } => {
                 body = body.child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).min_w_0().child(SharedString::from(title))).child(
-                    div()
+                    crate::ui::scroll::scrolls("up-output-bar", div()
                         .id("up-output")
                         .flex_1()
                         .min_h_0()
@@ -128,8 +128,7 @@ impl PromptView {
                         .bg(t.bg_alt)
                         .text_sm()
                         .font_family("monospace")
-                        .overflow_y_scroll()
-                        .child(SharedString::from(soft_wrap(&text))),
+                        .child(SharedString::from(soft_wrap(&text)))),
                 );
                 buttons = buttons.child(button("up-close", tr("Close"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))));
             }

@@ -17,10 +17,25 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "No se puede abrir el historial ({error}). Las entradas nuevas se conservan solo hasta que se cierre Captare y no se archiva nada."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare no pudo leer sus archivos"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare se actualizó a la versión {version}"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Su ventana está abierta detrás de las demás ventanas."
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "No se puede leer {file}, así que Captare se inició sin él: {reason}\nEl archivo se deja como está y los cambios no se guardan. Repárelo, o cámbiele el nombre o elimínelo para empezar de cero, y vuelva a iniciar Captare."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "Hay una copia en {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "Configuración no guardada"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "No se puede abrir la imagen"
@@ -68,6 +83,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "El cifrado de archivos comprimidos necesita una clave pública; añada o cree una en Configuración → Archivado"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "No se archivó nada: no se puede abrir la base de datos del historial, así que no quedaría constancia de adónde fueron los archivos"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "El archivado ya está en curso"
 
 # crates/captare/src/archiving.rs
@@ -84,6 +102,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "{count} archivos cambiaron desde que se empaquetaron y se conservaron"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "No se pudieron eliminar {count} archivos ya archivados; Captare lo intentará de nuevo en la próxima ejecución"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} archivos son demasiado grandes para archivarlos en su destino"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Bloqueado con claves clásicas: no hay ninguna clave poscuántica configurada"
@@ -249,6 +273,9 @@
 "Cannot open the file manager" = "No se puede abrir el gestor de archivos"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "Subido, con un problema"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "falló {n} veces"
 
 # crates/captare/src/pipeline.rs
@@ -262,6 +289,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "No se puede abrir el enlace"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "No se puede abrir el archivo o la carpeta"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "No se puede copiar al portapapeles"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "No se puede leer el archivo de configuración; se sigue usando la configuración actual"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "No se pueden leer las contraseñas y claves guardadas; se siguen usando las actuales"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "No se pudo compartir el enlace"
@@ -871,6 +910,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Abrir imagen"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "Error al copiar"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "Borde"
@@ -2412,6 +2454,9 @@
 "Settings" = "Configuración"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "Ninguna opción coincide con su búsqueda."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "General"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2448,7 +2493,7 @@
 "Start Minimized to Tray" = "Iniciar minimizado en la bandeja"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "No abrir ninguna ventana al iniciar mientras se muestra el icono de bandeja"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Al abrir Captare solo se muestra su icono en la bandeja. Al iniciarse con la sesión siempre es así."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "Iniciar con el escritorio"
@@ -2634,7 +2679,7 @@
 "Upload Timeout" = "Tiempo de espera de subida"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "Abandonar una subida que tarde más"
+"Give up on an upload that makes no progress for this long" = "Abandonar una subida que no avanza durante este tiempo"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 s"
@@ -2751,6 +2796,9 @@
 "Reload Config" = "Recargar configuración"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "Buscar en la configuración"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Sistema ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2829,6 +2877,9 @@
 "Watch Folder" = "Vigilar carpeta"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "No se puede abrir el cuadro de diálogo de carpetas"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Copia de seguridad"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2836,6 +2887,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "Exportar configuración"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "Configuración exportada"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "No se puede exportar la configuración"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "Importar configuración…"
@@ -3046,6 +3103,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "Sus formatos de copia"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "En otras páginas"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Opciones adicionales de \"Copiar\" en Historial y en la ventana Después de subir, con las mismas variables."
@@ -3293,6 +3353,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Tamaño original (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "Grabación sin terminar"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "Sus archivos se conservan en la carpeta de grabaciones y en {dir}"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "Cerrar (Esc)"
 
@@ -3300,10 +3366,28 @@
 "Cannot start recording" = "No se puede iniciar la grabación"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "No se está grabando el sonido del sistema: no funciona ningún dispositivo de salida."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "No se está grabando el micrófono: no se encontró ninguno o no se puede usar."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "Sonido no grabado"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Grabación descartada"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "Finalizando la grabación…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "No se pudo añadir el sonido al vídeo"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "Se guardó por separado: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "Se conserva lo grabado: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Error en la grabación"
@@ -3415,6 +3499,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Esta ventana no se desplaza sola. Desplácela lentamente; la captura termina cuando deja de moverse."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "La captura con desplazamiento terminó antes de tiempo"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Finalizando…"
@@ -3615,6 +3702,9 @@
 "Key File" = "Archivo de clave"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "Guarde la clave fuera de las carpetas que se archivan"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Clave privada guardada en {path}. Guarde una copia en un lugar seguro"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3670,6 +3760,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "Visor del portapapeles"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { one = "Falló {n} archivo ({error})", other = "Fallaron {n} archivos (el primero: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { one = "Texto · {n} carácter", other = "Texto · {n} caracteres" }
@@ -6257,7 +6350,7 @@
 "OpenSSH private key file; used instead of the password." = "Archivo de clave privada OpenSSH; se usa en lugar de la contraseña."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "Carpeta remota; funcionan tokens de nombre como %y, %mo, %d y %host."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Carpeta remota; funcionan los códigos de nombre como %y, %mo, %d y %host. Empieza en la carpeta de inicio de sesión, o en la raíz del servidor si comienza con /."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = ruta raíz HTTP + subcarpeta + nombre de archivo. Vacío = <protocol>://host/subcarpeta/archivo. %host = host."
@@ -6357,6 +6450,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "No hay bandeja del sistema"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "Las carpetas vigiladas no funcionan"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "Carpeta vigilada no encontrada"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} se vigilará en cuanto esté disponible."
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME solo muestra iconos de bandeja con la extensión AppIndicator: instale gnome-shell-extension-appindicator, active “AppIndicator and KStatusNotifierItem Support” en Extensiones y luego cierre la sesión y vuelva a entrar."
@@ -6758,4 +6860,7 @@
 "Skip this version" = "Omitir esta versión"
 "Downloading Captare {version}…" = "Descargando Captare {version}…"
 "Update failed" = "La actualización falló"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "La actualización se instalará cuando termine la grabación."
 "Update installed" = "Actualización instalada"

@@ -131,7 +131,7 @@ impl MainWindow {
                 let has_controls = left_controls.is_some();
                 crate::ui::csd::drag_area("sidebar-logo", window).flex().flex_none().items_center().when(has_controls, |d| d.h(px(40.0))).when(!has_controls, |d| d.h(px(8.0))).children(left_controls)
             })
-            .child(nav)
+            .child(nav.child(crate::ui::scroll::bar("nav", &self.nav_scroll)))
             .when(recording, |d| {
                 d.child(
                     div()
@@ -159,7 +159,7 @@ impl MainWindow {
                     .flex_col()
                     .gap_1()
                     .text_xs()
-                    .child(trf!("Uploading to {host}…", host))
+                    .child(div().min_w_0().truncate().child(trf!("Uploading to {host}…", host)))
                     .child(div().h(px(4.0)).w_full().rounded_full().bg(t.border).child(div().h_full().rounded_full().bg(t.accent).w(gpui::relative(frac.unwrap_or(0.3)))))
             }))
     }

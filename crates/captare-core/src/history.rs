@@ -92,6 +92,18 @@ impl HistoryEntry {
 
 pub struct History {
     conn: Connection,
+    temporary: bool,
+}
+
+/// An upload, as needed to recognise its file on the destination.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Uploaded {
+    pub id: i64,
+    pub created: DateTime<Local>,
+    pub url: Option<String>,
+    pub host: Option<String>,
+    pub remote_name: Option<String>,
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -159,7 +171,13 @@ impl History {
     }
 
     pub fn open_in_memory() -> Result<History> {
-        Self::init(Connection::open_in_memory()?)
+        Ok(History { temporary: true, ..Self::init(Connection::open_in_memory()?)? })
+    }
+
+    /// Kept in memory only (the database couldn't be opened): nothing recorded here
+    /// outlives the app.
+    pub fn is_temporary(&self) -> bool {
+        self.temporary
     }
 
     fn init(conn: Connection) -> Result<History> {
@@ -231,7 +249,7 @@ impl History {
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
         }
-        Ok(History { conn })
+        Ok(History { conn, temporary: false })
     }
 
     pub fn add(&self, e: &HistoryEntry) -> Result<i64> {
@@ -442,38 +460,19 @@ impl History {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Uploaded entries by the file name their link ends with (decoded), for finding the
-    /// entries of files on a destination.
-    pub fn uploaded_names(&self) -> Result<std::collections::HashMap<String, Vec<i64>>> {
-        let mut stmt = self.conn.prepare("SELECT id, url FROM history WHERE url IS NOT NULL")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        let mut out: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
-        for row in rows {
-            let (id, url) = row?;
-            let last = url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("");
-            if !last.is_empty() {
-                out.entry(percent_decode(last)).or_default().push(id);
-            }
-        }
-        Ok(out)
-    }
-
-    /// Uploads to `host` that have no link, by the name they were stored under.
-    pub fn unlinked_names(&self, host: &str) -> Result<std::collections::HashMap<String, Vec<i64>>> {
-        let mut stmt = self.conn.prepare("SELECT id, remote_name FROM history WHERE url IS NULL AND remote_name IS NOT NULL AND host = ?1")?;
-        let rows = stmt.query_map([host], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        let mut out: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
-        for row in rows {
-            let (id, name) = row?;
-            out.entry(name).or_default().push(id);
-        }
-        Ok(out)
-    }
-
-    /// Every uploaded entry's link.
-    pub fn uploaded_urls(&self) -> Result<Vec<(i64, String)>> {
-        let mut stmt = self.conn.prepare("SELECT id, url FROM history WHERE url IS NOT NULL")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    /// Every upload that has a link or a known name on its destination.
+    pub fn uploads(&self) -> Result<Vec<Uploaded>> {
+        let mut stmt = self.conn.prepare("SELECT id, created, url, host, remote_name, size FROM history WHERE url IS NOT NULL OR remote_name IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Uploaded {
+                id: r.get(0)?,
+                created: Local.timestamp_millis_opt(r.get(1)?).single().unwrap_or_else(Local::now),
+                url: r.get(2)?,
+                host: r.get(3)?,
+                remote_name: r.get(4)?,
+                size: r.get::<_, Option<i64>>(5)?.and_then(|s| u64::try_from(s).ok()),
+            })
+        })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -550,25 +549,6 @@ pub struct RemoteArchive {
     pub dest: String,
     /// The archive's path on it (an ID for Google Drive).
     pub path: String,
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16)
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A file kept inside an archive of old captures.
@@ -674,14 +654,17 @@ mod tests {
     }
 
     #[test]
-    fn uploaded_names_and_remote_archives() {
+    fn uploads_and_remote_archives() {
         let h = History::open_in_memory().unwrap();
         let mut e = HistoryEntry::new(EntryKind::Image, "local.png");
         e.url = Some("https://bucket.example/shots/a%20b_1.png?x=1".into());
         let id = h.add(&e).unwrap();
-        let names = h.uploaded_names().unwrap();
-        assert_eq!(names.get("a b_1.png"), Some(&vec![id]));
-        assert!(!names.contains_key("b_1.png"));
+        // Never uploaded: not listed.
+        h.add(&HistoryEntry::new(EntryKind::Image, "kept.png")).unwrap();
+        let ups = h.uploads().unwrap();
+        assert_eq!(ups.len(), 1);
+        assert_eq!((ups[0].id, &ups[0].url), (id, &e.url));
+        assert!(h.is_temporary());
         let f = ArchivedFile {
             id: 0,
             archive: PathBuf::from("Amazon S3/shots/2026-01.7z"),
@@ -694,29 +677,6 @@ mod tests {
         };
         h.add_archived(std::slice::from_ref(&f)).unwrap();
         assert_eq!(h.archived_for(id).unwrap().unwrap().remote, f.remote);
-    }
-
-    #[test]
-    fn unlinked_uploads_are_found_by_name_on_their_host() {
-        let h = History::open_in_memory().unwrap();
-        let mut a = HistoryEntry::new(EntryKind::File, "a.txt");
-        a.host = Some("FTP (Work)".into());
-        a.remote_name = Some("a.txt".into());
-        let a = h.add(&a).unwrap();
-        // Another destination, and an upload with a link: neither counts.
-        let mut b = HistoryEntry::new(EntryKind::File, "b.txt");
-        b.host = Some("FTP".into());
-        b.remote_name = Some("b.txt".into());
-        h.add(&b).unwrap();
-        let mut c = HistoryEntry::new(EntryKind::File, "c.txt");
-        c.host = Some("FTP (Work)".into());
-        c.remote_name = Some("c.txt".into());
-        c.url = Some("https://x.example/c.txt".into());
-        h.add(&c).unwrap();
-        let names = h.unlinked_names("FTP (Work)").unwrap();
-        assert_eq!(names.len(), 1);
-        assert_eq!(names.get("a.txt"), Some(&vec![a]));
-        assert_eq!(h.get(a).unwrap().unwrap().remote_name.as_deref(), Some("a.txt"));
     }
 
     #[test]
@@ -773,6 +733,7 @@ mod tests {
             .unwrap();
         }
         let h = History::open(&path).unwrap();
+        assert!(!h.is_temporary());
         let r = h.query(&HistoryQuery::default()).unwrap();
         assert_eq!(r.len(), 1);
         assert!(!r[0].favorite);

@@ -19,6 +19,7 @@ use crate::command::Command;
 use crate::i18n::{n_, tr};
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::scroll::{bar, scrolls};
 use crate::ui::widgets::*;
 
 mod preview;
@@ -854,7 +855,7 @@ impl HistoryWindow {
         }
         if k == "escape" {
             let closed = self.menu.take().is_some() | self.dropdown.take().is_some();
-            if self.editing_tags {
+            if self.editing_tags || self.renaming {
                 self.editing_tags = false;
                 self.renaming = false;
                 self.focus.focus(window, cx);
@@ -870,9 +871,17 @@ impl HistoryWindow {
         }
         if in_tags {
             if k == "enter" {
-                self.save_tags(cx);
+                if self.renaming {
+                    self.save_rename(cx);
+                } else {
+                    self.save_tags(cx);
+                }
                 self.focus.focus(window, cx);
             }
+            return;
+        }
+        // Keys typed into the From and To dates are not commands.
+        if [&self.from_date, &self.to_date].into_iter().any(|d| d.read(cx).focus_handle(cx).is_focused(window)) {
             return;
         }
         // From the search field, ↓ / Enter move into the results.
@@ -1082,7 +1091,7 @@ impl HistoryWindow {
                     .bg(with_alpha(t.danger, 0.12))
                     .border_b_1()
                     .border_color(with_alpha(t.danger, 0.5))
-                    .child(div().flex_1().min_w_0().text_sm().child(n))
+                    .child(div().flex_1().min_w_0().text_sm().child(soft_wrap(&n)))
                     .child(icon_button("close", tr("Dismiss"), &t).size(px(22.0)).on_click(cx.listener(|hw, _, _, cx| {
                         hw.notice = None;
                         cx.notify();

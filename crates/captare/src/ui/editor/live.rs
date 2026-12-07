@@ -24,6 +24,16 @@ pub(super) struct Live {
     token: u64,
 }
 
+/// The longest side of a picture the graphics card takes as one texture (Direct3D 11).
+/// A longer one, such as a scrolling capture, would not be shown at all.
+const MAX_TEXTURE: u32 = 16384;
+
+/// Huge images render at half size, and any image small enough for one texture.
+fn display_scale(base: (u32, u32), output: (u32, u32)) -> f32 {
+    let half: f32 = if base.0 as u64 * base.1 as u64 > 16_000_000 { 0.5 } else { 1.0 };
+    half.min(MAX_TEXTURE as f32 / output.0.max(output.1).max(1) as f32)
+}
+
 static TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn patch_image(p: Patch) -> (captare_core::Rect, Arc<RenderImage>) {
@@ -32,10 +42,9 @@ fn patch_image(p: Patch) -> (captare_core::Rect, Arc<RenderImage>) {
 }
 
 impl Editor {
-    /// Render scale of the full composite (huge images render at half size).
+    /// Render scale of the full composite on screen (saving always uses full size).
     pub(super) fn render_scale(&self) -> f32 {
-        let (w, h) = (self.doc.base.width() as u64, self.doc.base.height() as u64);
-        if w * h > 16_000_000 { 0.5 } else { 1.0 }
+        display_scale(self.doc.base.dimensions(), self.doc.output_size())
     }
 
     /// Start a live preview that hides the shapes at `skip` from the background layer.
@@ -174,5 +183,22 @@ impl VisRect {
         let x1 = ((self.x + self.w) * s).ceil() as i32 + 1;
         let y1 = ((self.y + self.h) * s).ceil() as i32 + 1;
         captare_core::Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shown_images_fit_one_texture() {
+        assert_eq!(display_scale((1920, 1080), (1920, 1080)), 1.0);
+        assert_eq!(display_scale((8000, 4000), (8000, 4000)), 0.5);
+        for (w, h) in [(800, 17000), (1200, 40000), (30001, 90), (800, 60000)] {
+            let s = display_scale((w, h), (w, h));
+            assert!((w.max(h) as f32 * s).round() as u32 <= MAX_TEXTURE, "{w}x{h} at {s}");
+        }
+        // The canvas around the image counts too.
+        assert!(display_scale((100, 16000), (1100, 17000)) < 1.0);
     }
 }

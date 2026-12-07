@@ -23,6 +23,10 @@ impl Editor {
             }))
         };
         let sep = || div().w(px(1.0)).h(px(24.0)).mx_1().bg(theme.border);
+        // A narrow window leaves out what the menus, the wheel and the keyboard also do, so
+        // that Save and the window buttons always fit.
+        let width = f32::from(window.viewport_size().width);
+        let (all, zooms, undo) = (width >= 1120.0, width >= 930.0, width >= 770.0);
         // Client-side decorations: this bar is the title bar (the free space moves the
         // window; the window buttons go at its ends).
         let (tl, tr_) = crate::ui::csd::top_radii(window);
@@ -42,45 +46,51 @@ impl Editor {
             .children(left_controls.map(|c| c.pl_0()))
             .child(menu_button("edit-menu", "edit", tr("Edit"), Menu::Edit, cx))
             .child(menu_button("image-menu", "image", tr("Image"), Menu::Image, cx))
-            .child(sep())
-            .child(icon_button("undo", tr("Undo (Ctrl+Z)"), theme).on_click(cx.listener(|e, _, _, cx| e.undo_(cx))))
-            .child(icon_button("redo", tr("Redo (Ctrl+Y)"), theme).on_click(cx.listener(|e, _, _, cx| e.redo(cx))))
-            .child(icon_button("trash", tr("Delete (Del)"), theme).on_click(cx.listener(|e, _, _, cx| e.delete_selected(cx))))
-            .child(icon_button("combine", tr("Duplicate (Ctrl+D)"), theme).on_click(cx.listener(|e, _, _, cx| e.duplicate(cx))))
-            .child(icon_button("to-front", tr("Bring to Front (Home)"), theme).on_click(cx.listener(|e, _, _, cx| e.reorder(super::selection::Order::Top, cx))))
-            .child(icon_button("to-back", tr("Send to Back (End)"), theme).on_click(cx.listener(|e, _, _, cx| e.reorder(super::selection::Order::Bottom, cx))))
-            .child(sep())
-            .child(icon_button("zoom-out", tr("Zoom Out (-)"), theme).on_click(cx.listener(|e, _, w, cx| {
-                e.zoom_by(0.8, w);
-                cx.notify();
-            })))
-            .child(
-                div()
-                    .id("zoom-actual")
-                    .w(px(52.0))
-                    .text_center()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .cursor_pointer()
-                    .tooltip(crate::ui::widgets::tooltip_text(tr("Actual Size (Ctrl+1)")))
-                    .child(format!("{:.0}%", zoom * window.scale_factor() * 100.0))
-                    .on_click(cx.listener(|e, _, w, cx| {
-                        e.zoom_actual(w);
-                        cx.notify();
-                    })),
-            )
-            .child(icon_button("zoom-in", tr("Zoom In (+)"), theme).on_click(cx.listener(|e, _, w, cx| {
-                e.zoom_by(1.25, w);
-                cx.notify();
-            })))
-            .child(icon_button("fit", tr("Fit to Window (0)"), theme).on_click(cx.listener(|e, _, _, cx| {
-                e.zoom_fit();
-                cx.notify();
-            })))
-            .child(tool_button("grid", tr("Show Grid"), self.prefs.show_grid, theme).on_click(cx.listener(|e, _, _, cx| {
-                e.prefs.show_grid = !e.prefs.show_grid;
-                cx.notify();
-            })))
+            .when(undo, |d| {
+                d.child(sep()).child(icon_button("undo", tr("Undo (Ctrl+Z)"), theme).on_click(cx.listener(|e, _, _, cx| e.undo_(cx))))
+                .child(icon_button("redo", tr("Redo (Ctrl+Y)"), theme).on_click(cx.listener(|e, _, _, cx| e.redo(cx))))
+            })
+            .when(all, |d| {
+                d.child(icon_button("trash", tr("Delete (Del)"), theme).on_click(cx.listener(|e, _, _, cx| e.delete_selected(cx))))
+                .child(icon_button("combine", tr("Duplicate (Ctrl+D)"), theme).on_click(cx.listener(|e, _, _, cx| e.duplicate(cx))))
+                .child(icon_button("to-front", tr("Bring to Front (Home)"), theme).on_click(cx.listener(|e, _, _, cx| e.reorder(super::selection::Order::Top, cx))))
+                .child(icon_button("to-back", tr("Send to Back (End)"), theme).on_click(cx.listener(|e, _, _, cx| e.reorder(super::selection::Order::Bottom, cx))))
+            })
+            .when(zooms, |d| {
+                d.child(sep()).child(icon_button("zoom-out", tr("Zoom Out (-)"), theme).on_click(cx.listener(|e, _, w, cx| {
+                    e.zoom_by(0.8, w);
+                    cx.notify();
+                })))
+                .child(
+                    div()
+                        .id("zoom-actual")
+                        .w(px(52.0))
+                        .text_center()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .cursor_pointer()
+                        .tooltip(crate::ui::widgets::tooltip_text(tr("Actual Size (Ctrl+1)")))
+                        .child(format!("{:.0}%", zoom * window.scale_factor() * 100.0))
+                        .on_click(cx.listener(|e, _, w, cx| {
+                            e.zoom_actual(w);
+                            cx.notify();
+                        })),
+                )
+                .child(icon_button("zoom-in", tr("Zoom In (+)"), theme).on_click(cx.listener(|e, _, w, cx| {
+                    e.zoom_by(1.25, w);
+                    cx.notify();
+                })))
+                .child(icon_button("fit", tr("Fit to Window (0)"), theme).on_click(cx.listener(|e, _, _, cx| {
+                    e.zoom_fit();
+                    cx.notify();
+                })))
+            })
+            .when(all, |d| {
+                d.child(tool_button("grid", tr("Show Grid"), self.prefs.show_grid, theme).on_click(cx.listener(|e, _, _, cx| {
+                    e.prefs.show_grid = !e.prefs.show_grid;
+                    cx.notify();
+                })))
+            })
             .child(crate::ui::csd::drag_area("editor-drag", window).flex_1().h_full())
             .child(menu_button("options-menu", "settings", tr("Options"), Menu::Options, cx))
             .child(sep())
@@ -342,8 +352,11 @@ impl Render for Editor {
             .on_mouse_down(MouseButton::Middle, cx.listener(|e, ev: &MouseDownEvent, w, cx| e.on_down(ev, w, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|e, ev: &MouseDownEvent, w, cx| e.on_down(ev, w, cx)))
             .on_mouse_move(cx.listener(|e, ev: &MouseMoveEvent, w, cx| e.on_move(ev, w, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|e, ev: &MouseUpEvent, w, cx| e.on_up(ev, w, cx)))
-            .on_mouse_up(MouseButton::Middle, cx.listener(|e, ev: &MouseUpEvent, w, cx| e.on_up(ev, w, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|e, _: &MouseUpEvent, _, cx| e.end_drag(cx)))
+            .on_mouse_up(MouseButton::Middle, cx.listener(|e, _: &MouseUpEvent, _, cx| e.end_drag(cx)))
+            // Released over the toolbars or outside the window.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|e, _: &MouseUpEvent, _, cx| e.end_drag(cx)))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(|e, _: &MouseUpEvent, _, cx| e.end_drag(cx)))
             .on_scroll_wheel(cx.listener(|e, ev: &ScrollWheelEvent, w, cx| {
                 let d = ev.delta.pixel_delta(px(20.0));
                 if ev.modifiers.control || ev.modifiers.platform {
@@ -365,7 +378,7 @@ impl Render for Editor {
                         ent.update(cx, |e, cx| {
                             if e.canvas != b {
                                 e.canvas = b;
-                                cx.notify();
+                                crate::ui::widgets::notify_after_draw(cx);
                             }
                         })
                     },

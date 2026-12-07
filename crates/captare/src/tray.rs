@@ -201,7 +201,7 @@ impl TrayHandle {
             LinuxTray::XEmbed(x) => x.set_mono(mono),
         }
         #[cfg(any(windows, target_os = "macos"))]
-        let _ = mono;
+        self._icon.set_mono(mono);
     }
 
     /// Refresh the Workflows submenu (enabled workflow names).
@@ -565,6 +565,8 @@ mod other {
         checks: HashMap<AfterCaptureTask, CheckMenuItem>,
         /// Showing the recording icon.
         recording: std::sync::atomic::AtomicBool,
+        /// The monochrome icon's color; `None` shows the colored one.
+        mono: Mutex<Option<[u8; 3]>>,
     }
 
     enum Target {
@@ -615,7 +617,7 @@ mod other {
                 Ok(())
             }
             add(menu_model(), &mut |i| Ok(menu.append(i)?), &mut targets, &mut checks, &after_capture)?;
-            let icon = crate::icon::tray_rgba(false);
+            let icon = crate::icon::tray_rgba(false, None);
             let icon = tray_icon::Icon::from_rgba(icon.0, icon.1, icon.2)?;
             // Windows: right-click opens Captare's own themed menu (ui::tray_menu) instead of
             // the plain system one.
@@ -638,6 +640,7 @@ mod other {
             }));
             TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| match ev {
                 TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } => commands.send(Command::TrayClick),
+                TrayIconEvent::Click { button: tray_icon::MouseButton::Middle, button_state: tray_icon::MouseButtonState::Up, .. } => commands.send(Command::TrayMiddleClick),
                 #[cfg(windows)]
                 TrayIconEvent::Click { button: tray_icon::MouseButton::Right, button_state: tray_icon::MouseButtonState::Up, position, .. } => {
                     let (x, y) = to_logical(position.x, position.y);
@@ -645,7 +648,7 @@ mod other {
                 }
                 _ => {}
             }));
-            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false) })
+            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false), mono: Mutex::new(None) })
         }
 
         /// Show (or stop showing) that a recording runs: the icon and its tooltip.
@@ -656,8 +659,16 @@ mod other {
             let _ = self._icon.set_tooltip(Some(tip.to_string()));
         }
 
+        pub fn set_mono(&self, mono: Option<[u8; 3]>) {
+            let old = self.mono.lock().map(|mut m| std::mem::replace(&mut *m, mono)).unwrap_or(None);
+            if old != mono {
+                self.refresh_icon();
+            }
+        }
+
         pub fn refresh_icon(&self) {
-            let (rgba, w, h) = crate::icon::tray_rgba(self.recording.load(std::sync::atomic::Ordering::Relaxed));
+            let mono = self.mono.lock().map(|m| *m).unwrap_or(None);
+            let (rgba, w, h) = crate::icon::tray_rgba(self.recording.load(std::sync::atomic::Ordering::Relaxed), mono);
             match tray_icon::Icon::from_rgba(rgba, w, h) {
                 Ok(i) => {
                     if let Err(e) = self._icon.set_icon(Some(i)) {
@@ -679,7 +690,8 @@ mod other {
 /// Color for the monochrome tray glyph when the desktop doesn't recolor it: Plasma's
 /// panel text color, white on GNOME's always-dark top bar and Budgie's panel, else
 /// light on dark themes and dark on light ones (from the desktop's look, probed in the
-/// background at start); white when unknown (most panels and bars are dark).
+/// background at start), by the taskbar on Windows; white when unknown (most panels and
+/// bars are dark).
 pub fn mono_color() -> [u8; 3] {
     const LIGHT: [u8; 3] = [0xfc, 0xfc, 0xfc];
     const DARK: [u8; 3] = [0x23, 0x26, 0x29];
@@ -694,6 +706,10 @@ pub fn mono_color() -> [u8; 3] {
         if let Some(dark) = crate::theme::look().and_then(|l| l.dark()) {
             return if dark { LIGHT } else { DARK };
         }
+    }
+    #[cfg(windows)]
+    if captare_capture::light_taskbar() {
+        return DARK;
     }
     LIGHT
 }

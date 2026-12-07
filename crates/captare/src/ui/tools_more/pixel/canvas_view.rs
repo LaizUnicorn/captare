@@ -119,7 +119,15 @@ impl PixelEditor {
         self.invalidate();
     }
 
+    fn dragging(&self) -> bool {
+        self.panning.is_some() || self.stroke.is_some() || self.sel_drag.is_some()
+    }
+
     pub(super) fn on_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // The button was released where its release didn't reach us (another window).
+        if self.dragging() && ev.pressed_button.is_none() {
+            self.on_up(cx);
+        }
         if let Some(last) = self.panning {
             self.pan.0 += f32::from(ev.position.x - last.x);
             self.pan.1 += f32::from(ev.position.y - last.y);
@@ -219,6 +227,10 @@ impl PixelEditor {
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
             .on_mouse_up(MouseButton::Right, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
+            // Released over the panels or outside the window.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(|v, _: &MouseUpEvent, _, cx| v.on_up(cx)))
             .on_scroll_wheel(cx.listener(|v, ev: &ScrollWheelEvent, _, cx| {
                 let d = ev.delta.pixel_delta(px(20.0));
                 if ev.modifiers.control || ev.modifiers.platform {
@@ -235,12 +247,12 @@ impl PixelEditor {
                         ent.update(cx, |v, cx| {
                             if v.area != b {
                                 v.area = b;
-                                cx.notify();
+                                crate::ui::widgets::notify_after_draw(cx);
                             }
                             if v.fit_pending && v.canvas.is_some() && f32::from(b.size.width) > 0.0 {
                                 v.fit_pending = false;
                                 v.fit_zoom();
-                                cx.notify();
+                                crate::ui::widgets::notify_after_draw(cx);
                             }
                         })
                     },

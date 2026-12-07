@@ -146,27 +146,53 @@ impl Shape {
     /// A copy scaled by `k` around the origin: geometry, stroke widths, fonts and effect
     /// sizes (used when the image is resized).
     pub fn scaled(&self, k: f32) -> Shape {
+        self.scaled_xy(k, k)
+    }
+
+    /// Like [`Shape::scaled`] with separate factors across and down: positions follow the
+    /// stretched image, while stroke widths, fonts and effect sizes use the average.
+    pub fn scaled_xy(&self, kx: f32, ky: f32) -> Shape {
+        let ok = |k: f32| if k.is_finite() && k > 0.0 { k } else { 1.0 };
+        let (kx, ky) = (ok(kx), ok(ky));
+        let k = (kx + ky) / 2.0;
+        let at = |p: Point| Point::new(p.x * kx, p.y * ky);
         let mut o = self.clone();
-        let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
-        o.start = self.start.mul(k);
-        o.end = self.end.mul(k);
+        o.start = at(self.start);
+        o.end = at(self.end);
         if let Some(pts) = o.points_mut() {
             for p in pts.iter_mut() {
-                *p = p.mul(k);
+                *p = at(*p);
             }
         }
+        let center = o.frect().center();
         match &mut o.kind {
-            ShapeKind::SpeechBalloon { tail, .. } => *tail = tail.mul(k),
+            ShapeKind::SpeechBalloon { tail, .. } => {
+                // The tip is kept in the unrotated box's frame; what moves with the image
+                // is where it shows.
+                let rot = self.rot();
+                *tail = at(tail.rotate_around(self.frect().center(), rot)).rotate_around(center, -rot);
+            }
             ShapeKind::Clone { source } => {
                 *source = Rect::new(
-                    (source.x as f32 * k).round() as i32,
-                    (source.y as f32 * k).round() as i32,
-                    (source.w as f32 * k).round() as i32,
-                    (source.h as f32 * k).round() as i32,
+                    (source.x as f32 * kx).round() as i32,
+                    (source.y as f32 * ky).round() as i32,
+                    (source.w as f32 * kx).round() as i32,
+                    (source.h as f32 * ky).round() as i32,
                 )
             }
             _ => {}
         }
+        // The bend and the step pointer are relative to a size: keep their points on the
+        // same spot of a stretched image.
+        if let (true, Some(b)) = (self.bend.is_some(), self.bend_point()) {
+            let d = o.end.sub(o.start);
+            let l2 = d.x * d.x + d.y * d.y;
+            if l2 > 1e-6 {
+                let (v, n) = (at(b).sub(o.start), d.perp());
+                o.bend = Some(Point::new((v.x * d.x + v.y * d.y) / l2, (v.x * n.x + v.y * n.y) / l2));
+            }
+        }
+        o.tail = self.tail.map(|t| Point::new(t.x * kx / k, t.y * ky / k));
         o.style.width *= k;
         o.style.font_size *= k;
         o.style.corner_radius *= k;
@@ -197,13 +223,17 @@ impl Shape {
             }
             ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => {
                 let Some(first) = points.first() else { return FRect::from_pts(self.start, self.start).expand(hw) };
-                points.iter().fold(FRect::from_pts(*first, *first), |r, p| r.union_pt(*p)).expand(hw + 1.0)
+                let head = if matches!(self.kind, ShapeKind::FreehandArrow { .. }) { self.head_len() * 0.5 } else { 0.0 };
+                points.iter().fold(FRect::from_pts(*first, *first), |r, p| r.union_pt(*p)).expand(hw + head + 1.0)
             }
             ShapeKind::Text { outline, .. } => {
                 let ow = if *outline { self.style.outline_width.filter(|w| w.is_finite()).map(|w| w.clamp(0.0, 200.0)).unwrap_or(self.font_size() * 0.14) } else { 0.0 };
                 self.text_box().rotated_aabb(self.rot()).expand(2.0 + ow / 2.0 + self.font_size() * 0.2)
             }
-            ShapeKind::SpeechBalloon { tail, .. } => self.frect().union_pt(*tail).expand(hw + 1.0),
+            ShapeKind::SpeechBalloon { tail, .. } => {
+                let r = self.frect();
+                r.rotated_aabb(self.rot()).union_pt(tail.rotate_around(r.center(), self.rot())).expand(hw + 1.0)
+            }
             ShapeKind::Step { .. } => {
                 let r = self.step_radius() * 1.12;
                 let b = FRect::from_pts(self.start, self.start).expand(r + 1.0);
@@ -263,7 +293,7 @@ impl Shape {
             }
             ShapeKind::SpeechBalloon { tail, .. } => {
                 let r = self.frect();
-                r.expand(hw + tol).contains(p) || dist_to_segment(p, r.center(), *tail) <= tol + hw + 6.0
+                r.expand(hw + tol).contains(local) || dist_to_segment(local, r.center(), *tail) <= tol + hw + 6.0
             }
             ShapeKind::Cursor | ShapeKind::Magnify => self.bounds_f().expand(tol).contains(p),
             _ => self.frect().expand(hw + tol).contains(local),
@@ -317,7 +347,7 @@ impl Shape {
         .map(|(h, p)| (h, p.rotate_around(c, rot)))
         .collect();
         if let ShapeKind::SpeechBalloon { tail, .. } = &self.kind {
-            v.push((Handle::Tail, *tail));
+            v.push((Handle::Tail, tail.rotate_around(c, rot)));
         }
         v
     }
@@ -365,6 +395,9 @@ impl Shape {
 
     /// Move handle `h` to `to`. `keep_ratio` keeps the aspect ratio for corner handles
     /// and snaps lines to 15° increments.
+    ///
+    /// While dragging, call this on a copy of the shape as it was when the drag began:
+    /// dragged past the opposite side a box flips, so `h` names another corner of the result.
     pub fn drag_handle(&mut self, h: Handle, to: Point, keep_ratio: bool) {
         match h {
             Handle::Rotate => {
@@ -389,8 +422,9 @@ impl Shape {
                 return;
             }
             Handle::Tail => {
+                let local = to.rotate_around(self.frect().center(), -self.rot());
                 if let ShapeKind::SpeechBalloon { tail, .. } = &mut self.kind {
-                    *tail = to;
+                    *tail = local;
                 } else if matches!(self.kind, ShapeKind::Step { .. }) {
                     let r = self.step_radius();
                     let rel = to.sub(self.start).mul(1.0 / r);
@@ -433,7 +467,7 @@ impl Shape {
         let corner = matches!(h, Handle::TopLeft | Handle::TopRight | Handle::BottomRight | Handle::BottomLeft);
         if keep_ratio && corner && old.w() > 0.0 && old.h() > 0.0 {
             let s = (r.w().abs() / old.w()).max(r.h().abs() / old.h());
-            let (nw, nh) = (old.w() * s, old.h() * s);
+            let (nw, nh) = (old.w() * s * r.w().signum(), old.h() * s * r.h().signum());
             match h {
                 Handle::TopLeft => {
                     r.x0 = r.x1 - nw;
@@ -465,8 +499,23 @@ impl Shape {
                 self.end = l;
             }
         } else {
+            let rot = self.rot();
+            let (c, mut at) = (old.center(), r.center());
+            if rot != 0.0 {
+                // The box turns around its own center, which just moved: shift it so the
+                // sides that aren't dragged stay where they are.
+                let moved = at.rotate_around(c, rot);
+                let d = moved.sub(at);
+                r = FRect { x0: r.x0 + d.x, y0: r.y0 + d.y, x1: r.x1 + d.x, y1: r.y1 + d.y };
+                at = moved;
+            }
             self.start = Point::new(r.x0, r.y0);
             self.end = Point::new(r.x1, r.y1);
+            if rot != 0.0
+                && let ShapeKind::SpeechBalloon { tail, .. } = &mut self.kind
+            {
+                *tail = tail.rotate_around(c, rot).rotate_around(at, -rot);
+            }
         }
     }
 }

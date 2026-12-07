@@ -357,7 +357,7 @@ impl WindowsView {
 
     fn list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut list =
-            div().id("win-list").w(px(300.0)).flex_none().h_full().overflow_y_scroll().p_2().flex().flex_col().gap_0p5().bg(t.bg_alt).border_r_1().border_color(t.border);
+            div().id("win-list").w(px(300.0)).flex_none().h_full().p_2().flex().flex_col().gap_0p5().bg(t.bg_alt).border_r_1().border_color(t.border);
         for (i, w) in self.windows.iter().enumerate() {
             let sel = self.selected.as_ref() == Some(&w.id);
             let id = w.id.clone();
@@ -447,12 +447,11 @@ impl WindowsView {
                     );
                 }
                 let extra = self.extras.get(&w.id).cloned();
-                div()
+                crate::ui::scroll::scrolls("detail-bar", div()
                     .id("win-detail")
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
                     .p_4()
                     .flex()
                     .flex_col()
@@ -501,8 +500,7 @@ impl WindowsView {
                             let s = all.clone();
                             cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
                         })))
-                    })
-                    .into_any_element()
+                    })).into_any_element()
             }
         };
         window_root(&t)
@@ -520,7 +518,7 @@ impl WindowsView {
                     .child(div().flex_1())
                     .when(!kde && self.mode == WinMode::Inspect, |d| d.child(muted(tr("KWin details are only available on KDE Plasma"), &t))),
             )
-            .child(div().flex_1().min_h_0().flex().child(self.list(&t, cx)).child(detail))
+            .child(div().flex_1().min_h_0().flex().child(crate::ui::scroll::scrolls("win-bar", self.list(&t, cx))).child(detail))
             .children(status_bar(&self.status, self.busy, &t))
     }
 }

@@ -30,6 +30,11 @@ pub fn hsla(c: Rgba) -> Hsla {
 
 /// An icon tinted with `color`.
 pub fn icon(name: &str, color: Rgba, size: f32) -> impl IntoElement {
+    icon_svg(name, color, size)
+}
+
+/// [`icon`] as an SVG element, to transform it.
+pub fn icon_svg(name: &str, color: Rgba, size: f32) -> gpui::Svg {
     // A desktop icon theme is read straight from its file (gpui's asset registry only
     // serves the embedded icons); anything the theme lacks uses the built-in icon.
     let el = svg().size(px(size)).flex_none().text_color(color);
@@ -42,6 +47,15 @@ pub fn icon(name: &str, color: Rgba, size: f32) -> impl IntoElement {
 /// Square icon-only button with tooltip text.
 pub fn icon_button(name: &'static str, tooltip: &'static str, theme: &Theme) -> Stateful<Div> {
     bare_icon_button(name, ElementId::Name(format!("ib-{name}-{tooltip}").into()), theme).tooltip(tooltip_text(tooltip))
+}
+
+/// Redraw `cx`'s view once the frame being drawn is done. For code that runs while
+/// drawing (measuring in a `canvas`), where gpui drops a plain `notify`.
+pub fn notify_after_draw<V: 'static>(cx: &mut gpui::Context<V>) {
+    let view = cx.entity().downgrade();
+    cx.defer(move |cx| {
+        let _ = view.update(cx, |_, cx| cx.notify());
+    });
 }
 
 /// Square icon-only button without a tooltip, for self-explanatory icons (− / +).
@@ -82,7 +96,7 @@ struct OwnedTooltip(SharedString);
 impl Render for OwnedTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
-        div().max_w(px(520.0)).px_2().py_1().rounded_md().bg(t.bg_alt).border_1().border_color(t.border).text_color(t.text).text_xs().shadow_md().child(self.0.clone())
+        div().max_w(px(520.0)).px_2().py_1().rounded_md().bg(t.bg_alt).border_1().border_color(t.border).text_color(t.text).text_xs().shadow_md().child(soft_wrap(&self.0))
     }
 }
 
@@ -104,6 +118,7 @@ pub enum ButtonKind {
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {
+    let label = label.into();
     let (bg, fg, hover, border) = match kind {
         ButtonKind::Primary => (theme.accent, theme.accent_text, theme.accent_hover, theme.accent),
         ButtonKind::Normal => (theme.surface, theme.text, theme.surface_hover, theme.border),
@@ -128,7 +143,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bu
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(|s| s.opacity(0.85))
-        .child(label.into())
+        // Empty when the caller adds its own content: no child, or its gap would push that
+        // content off center.
+        .when(!label.is_empty(), |d| d.child(label))
 }
 
 pub fn icon_text_button(id: impl Into<ElementId>, icon_name: &'static str, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {
@@ -143,19 +160,13 @@ pub fn icon_text_button(id: impl Into<ElementId>, icon_name: &'static str, label
 
 /// A switch (toggle) bound to a bool.
 pub fn switch(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
-    let track = if on { theme.accent } else { theme.border };
     div()
         .id(id)
         .flex_none()
         .w(px(36.0))
         .h(px(20.0))
-        .rounded_full()
-        .bg(track)
-        .p(px(2.0))
-        .flex()
-        .when(on, |d| d.justify_end())
         .cursor_pointer()
-        .child(div().size(px(16.0)).rounded_full().bg(gpui::rgb(0xffffff)).shadow_sm())
+        .child(crate::ui::motion::Knob { on, track_on: theme.accent, track_off: theme.border })
 }
 
 /// A labelled settings row: label + description on the left, control on the right.
@@ -269,7 +280,8 @@ pub fn stepper<V: 'static>(
         if compact { b.size(px(24.0)) } else { b }
     };
     let dec = on_step.clone();
-    let value = div().text_center().text_sm().child(shown.into());
+    // At least `value_width`: longer values (other languages, larger fonts) widen the box.
+    let value = div().min_w(px(value_width)).text_center().text_sm().whitespace_nowrap().child(shown.into());
     // A rounded, darker box like the segmented controls, so steppers match them.
     div()
         .flex()
@@ -283,7 +295,7 @@ pub fn stepper<V: 'static>(
         .when(compact, |d| d.gap_0p5())
         .when(!compact, |d| d.gap_1())
         .child(button("minus", "dec").on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| dec(v, -1, ev.modifiers().shift, cx))))
-        .child(if compact { value.min_w(px(value_width)) } else { value.w(px(value_width)) })
+        .child(value)
         .child(button("plus", "inc").on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| on_step(v, 1, ev.modifiers().shift, cx))))
 }
 
@@ -292,6 +304,7 @@ pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, wi
     let init = initial;
     let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(init));
     let t = Theme::get(cx).clone();
+    let edges_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "edges".into());
     let el = text_input(key)
         .state(state.downgrade())
         .placeholder(placeholder)
@@ -313,7 +326,62 @@ pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, wi
         .bg(t.surface)
         .text_sm()
         .text_color(t.text);
-    (state, el)
+    (state, soft_edges(edges_key, el, t.surface))
+}
+
+/// A single-line input whose text fades out at a side where it goes on, rather than
+/// stopping dead at the border as if it were cut off.
+pub fn soft_edges<E: StatefulInteractiveElement + IntoElement + 'static>(key: impl Into<ElementId>, input: E, bg: Rgba) -> SoftEdges<E> {
+    SoftEdges { key: key.into(), input, bg }
+}
+
+#[derive(IntoElement)]
+pub struct SoftEdges<E: StatefulInteractiveElement + IntoElement + 'static> {
+    key: ElementId,
+    input: E,
+    bg: Rgba,
+}
+
+impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftEdges<E> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window.use_keyed_state(self.key, cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+        let bg = self.bg;
+        let input = self.input.track_scroll(&handle);
+        div().relative().w_full().min_w_0().child(input).child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    const FADE: f32 = 26.0;
+                    // Solid over the field's padding, inside its border.
+                    const SOLID: f32 = 9.0;
+                    let b = handle.bounds();
+                    if f32::from(b.size.width) < 4.0 * FADE {
+                        return;
+                    }
+                    let before = -f32::from(handle.offset().x);
+                    let after = f32::from(handle.max_offset().x) - before;
+                    let (top, h) = (b.top() + px(2.0), b.size.height - px(4.0));
+                    let mut side = |solid_x: gpui::Pixels, fade_x: gpui::Pixels, angle: f32| {
+                        let at = |x, w: f32| gpui::Bounds::new(gpui::point(x, top), gpui::size(px(w), h));
+                        window.paint_quad(fill(at(solid_x, SOLID), bg));
+                        window.paint_quad(fill(at(fade_x, FADE), gpui::linear_gradient(angle, gpui::linear_color_stop(with_alpha(bg, 0.0), 0.0), gpui::linear_color_stop(bg, 1.0))));
+                    };
+                    if after > 1.0 {
+                        let x = b.right() - px(1.0 + SOLID);
+                        side(x, x - px(FADE), 90.0);
+                    }
+                    if before > 1.0 {
+                        let x = b.left() + px(1.0);
+                        side(x, x + px(SOLID), 270.0);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
 }
 
 /// A [`text_field`] showing `current`; returns the edited text when it differs from
@@ -438,7 +506,7 @@ pub fn soft_wrap(s: &str) -> String {
             run = 0;
         } else {
             run += 1;
-            if run >= RUN || (run >= 8 && matches!(c, '/' | '?' | '&' | '=' | '.' | ',' | '"')) {
+            if run >= RUN || (run >= 8 && matches!(c, '/' | '\\' | '?' | '&' | '=' | '.' | ',' | '"')) {
                 out.push('\u{200b}');
                 run = 0;
             }

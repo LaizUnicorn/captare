@@ -7,7 +7,9 @@
 //! secondary colours, recent and image palettes, pixel and tile grids, canvas resize,
 //! scale, flip and rotate, undo / redo, transparency, a live preview and scaled export.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -100,7 +102,15 @@ enum SelDrag {
 
 pub(super) struct PixelEditor {
     canvas: Option<RgbaImage>,
+    /// The canvas as it was opened, created, or last saved or copied: closing asks first
+    /// when it has changed since.
+    kept: Option<RgbaImage>,
+    asking: Rc<Cell<bool>>,
+    /// The PNG or other file Save writes to; `None` when the canvas is not that file's
+    /// picture (new, pasted, or downscaled from a larger one).
     path: Option<PathBuf>,
+    /// Suggested name for exports, without the extension.
+    name: String,
     tool: Tool,
     primary: Color,
     secondary: Color,
@@ -159,6 +169,18 @@ pub(super) fn open(cx: &mut App) {
         });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::on_close(window, cx, move |window, cx| {
+            if !v2.read(cx).unsaved() {
+                return true;
+            }
+            let (v3, asking) = (v2.clone(), v2.read(cx).asking.clone());
+            ask_discard(&asking, window, cx, move |window, cx| {
+                v3.update(cx, |v, _| v.kept = v.canvas.clone());
+                crate::ui::csd::request_close(window, cx);
+            });
+            false
+        });
         view
     });
     if let Err(e) = res {
@@ -174,7 +196,10 @@ impl PixelEditor {
     fn new(cx: &mut Context<Self>) -> Self {
         PixelEditor {
             canvas: None,
+            kept: None,
+            asking: Rc::default(),
             path: None,
+            name: stem_of(None, "pixel-art"),
             tool: Tool::Pencil,
             primary: [0, 0, 0, 255],
             secondary: [0, 0, 0, 0],
@@ -231,8 +256,24 @@ impl PixelEditor {
         self.recent = vec![[255, 0, 77, 255], [41, 173, 255, 255]];
     }
 
+    /// The canvas has changes that would be lost (pixels being moved are drawn on it).
+    fn unsaved(&self) -> bool {
+        self.canvas != self.kept
+    }
+
+    /// Do something that replaces the canvas, asking first when that would lose changes.
+    fn replacing(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        if !self.unsaved() {
+            return f(self, cx);
+        }
+        let this = cx.entity();
+        ask_discard(&self.asking.clone(), window, cx, move |_, cx| this.update(cx, |v, cx| f(v, cx)));
+    }
+
     fn set_canvas(&mut self, img: RgbaImage, path: Option<PathBuf>) {
+        self.kept = Some(img.clone());
         self.canvas = Some(img);
+        self.name = stem_of(path.as_ref(), "pixel-art");
         self.path = path;
         self.undo.clear();
         self.redo.clear();
@@ -249,6 +290,8 @@ impl PixelEditor {
     fn invalidate(&mut self) {
         let old = self.cache.take();
         self.stale.push(old);
+        // The canvas may have become smaller under the pointer.
+        self.hover = self.hover.filter(|p| self.in_canvas(*p));
         self.image_colors = None;
     }
 
@@ -298,7 +341,10 @@ impl PixelEditor {
             let out = cx.background_spawn(async move { captare_image::encode::thumbnail(&img, side, side) }).await;
             let _ = this.update(cx, |v, cx| {
                 v.status = trf!("Downscaled to {w} × {h}", w = out.width(), h = out.height());
-                v.set_canvas(out, Some(p));
+                // Not the file's picture any more: Save must not shrink the original.
+                let name = format!("{}_{}x{}", stem_of(Some(&p), "pixel-art"), out.width(), out.height());
+                v.set_canvas(out, None);
+                v.name = name;
                 cx.notify();
             });
         })
@@ -516,7 +562,7 @@ impl PixelEditor {
 
     // ---- keyboard ----------------------------------------------------------------------
 
-    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
         let ctrl = m.control || m.platform;
         let k = ev.keystroke.key.as_str();
@@ -537,7 +583,7 @@ impl PixelEditor {
             }
             "s" if ctrl => self.save(cx),
             "n" if ctrl => self.show_new = true,
-            "o" if ctrl => self.pick(cx),
+            "o" if ctrl => self.replacing(window, cx, |v, cx| v.pick(cx)),
             "delete" | "backspace" => self.delete_selection(),
             "escape" => {
                 self.commit_floating();
@@ -610,12 +656,16 @@ impl PixelEditor {
             return;
         };
         let suffix = if self.export_scale > 1 { format!("@{}x", self.export_scale) } else { String::new() };
-        let name = format!("{}{suffix}.png", stem_of(self.path.as_ref(), "pixel-art"));
+        let name = format!("{}{suffix}.png", self.name);
+        let canvas = self.canvas.clone();
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { save_png_dialog(&img, &name) }).await;
             let _ = this.update(cx, |v, cx| {
                 match r {
-                    Ok(Some(p)) => v.status = trf!("Saved {path}", path = p.display()),
+                    Ok(Some(p)) => {
+                        v.kept = canvas;
+                        v.status = trf!("Saved {path}", path = p.display());
+                    }
                     Ok(None) => {}
                     Err(e) => v.status = trf!("Failed: {error}", error = format!("{e:#}")),
                 }
@@ -636,17 +686,20 @@ impl PixelEditor {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let p = path.clone();
-            let r = cx
-                .background_spawn(async move {
-                    let png = captare_image::encode::encode_png(&img)?;
-                    captare_core::fsutil::atomic_write(&p, &png, 0o644)?;
-                    anyhow::Ok(())
-                })
-                .await;
+            let (canvas, from) = (img.clone(), path.clone());
+            let opts = captare_image::encode::EncodeOptions { png_compression: captare_core::config::PngCompression::Fast, ..Default::default() };
+            let r = cx.background_spawn(async move { crate::ui::editor::replace_file(&path, &img, opts) }).await;
             let _ = this.update(cx, |v, cx| {
                 v.status = match r {
-                    Ok(()) => trf!("Saved {path}", path = path.display()),
+                    Ok(out) => {
+                        let s = trf!("Saved {path}", path = out.display());
+                        // Unless another image was opened meanwhile.
+                        if v.path.as_ref() == Some(&from) {
+                            v.kept = Some(canvas);
+                            v.path = Some(out);
+                        }
+                        s
+                    }
                     Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
                 };
                 cx.notify();
@@ -659,11 +712,18 @@ impl PixelEditor {
         let Some(img) = self.selection_image() else {
             return;
         };
+        // The whole picture, not a part of it.
+        let canvas = (self.selection.is_none() && self.floating.is_none()).then(|| img.clone());
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { copy_png(&img) }).await;
             let _ = this.update(cx, |v, cx| {
                 v.status = match r {
-                    Ok(()) => tr("Copied to clipboard").into(),
+                    Ok(()) => {
+                        if canvas.is_some() {
+                            v.kept = canvas;
+                        }
+                        tr("Copied to clipboard").into()
+                    }
                     Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
                 };
                 cx.notify();
@@ -677,7 +737,8 @@ impl PixelEditor {
         let Some(img) = self.export_image() else {
             return;
         };
-        match self.path.clone() {
+        // Enlarged for export, it is no longer the file's picture: the editor asks where to save.
+        match self.path.clone().filter(|_| self.export_scale <= 1) {
             Some(p) => drop(crate::ui::editor::open(img, crate::ui::editor::EditorMode::File(p), cx)),
             None => drop(crate::ui::editor::open(img, crate::ui::editor::EditorMode::Untitled, cx)),
         }
@@ -709,10 +770,10 @@ impl PixelEditor {
         };
         let has = self.canvas.is_some();
         let canvas_area = self.canvas_area(&t, cx);
-        let side = has.then(|| self.side_panel(&t, window, cx));
+        let side = has.then(|| crate::ui::scroll::scrolls("side-bar", self.side_panel(&t, window, cx)));
         window_root(&t)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, _, cx| v.on_key(ev, cx)))
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| v.on_key(ev, w, cx)))
             .child(self.tools_bar(&t, cx))
             .children(has.then(|| self.options_bar(&t, cx)))
             .child(

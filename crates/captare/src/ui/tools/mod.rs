@@ -1,7 +1,7 @@
 //! Tool windows (ShareX "Tools" menu) and small region-based helpers.
 
 use gpui::AppContext as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -88,6 +88,7 @@ struct S {
     cancel: Arc<AtomicBool>,
     result: String,
     image: Option<Arc<RenderImage>>,
+    stale: crate::ui::tools_more::Stale,
     image_raw: Option<Arc<RgbaImage>>,
     color: Option<Color>,
     hsv: (f32, f32, f32),
@@ -185,6 +186,40 @@ pub fn open_qr(text: String, cx: &mut App) {
     open_with(Tool::QrCode, move |v| v.s.result = text, cx);
 }
 
+/// A picture to show: scaled down when a side is longer than one texture can be.
+pub(crate) fn render_to_fit(img: &RgbaImage) -> Arc<RenderImage> {
+    const MAX: u32 = 16384;
+    if img.width().max(img.height()) > MAX { crate::images::into_render(captare_image::encode::thumbnail(img, MAX, MAX)) } else { crate::images::to_render(img) }
+}
+
+/// Run `one` on every item until cancelled. An item that fails doesn't stop the others:
+/// returns the results and what went wrong.
+pub(crate) fn each_file<I, T>(items: &[I], path: impl Fn(&I) -> &Path, cancel: &AtomicBool, mut one: impl FnMut(&I) -> anyhow::Result<T>) -> (Vec<T>, Vec<String>) {
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for i in items {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match one(i) {
+            Ok(t) => done.push(t),
+            Err(e) => {
+                log::warn!("{}: {e:#}", path(i).display());
+                failed.push(format!("{}: {e:#}", path(i).file_name().unwrap_or_default().to_string_lossy()));
+            }
+        }
+    }
+    (done, failed)
+}
+
+/// Status line of a batch: what was done (left out when nothing was), then what failed.
+pub(crate) fn batch_status(done: String, n: usize, failed: &[String]) -> String {
+    let Some(first) = failed.first() else {
+        return done;
+    };
+    let errors = trn!("{n} file failed ({error})", "{n} files failed (first: {error})", failed.len(), error = first);
+    if n == 0 { errors } else { format!("{done} · {errors}") }
+}
+
 impl ToolView {
     fn set_text(&self, which: &Entity<EditableTextState>, s: &str, cx: &mut Context<Self>) {
         which.update(cx, |t, cx| t.emplace(s, cx));
@@ -197,14 +232,14 @@ impl ToolView {
     fn update_qr(&mut self, cx: &mut Context<Self>) {
         let text = self.text_of(&self.text, cx);
         if text.is_empty() {
-            self.s.image = None;
+            self.s.stale.push(self.s.image.take());
             self.s.image_raw = None;
             cx.notify();
             return;
         }
         match captare_tools::qr::encode(&text, 8, [0, 0, 0, 255], [255, 255, 255, 255]) {
             Ok(img) => {
-                self.s.image = Some(crate::images::to_render(&img));
+                self.s.stale.push(self.s.image.replace(crate::images::to_render(&img)));
                 self.s.image_raw = Some(Arc::new(img));
                 self.s.status.clear();
             }
@@ -222,7 +257,7 @@ impl ToolView {
                     captare_capture::clipboard::get().map(|c| match c {
                         C::Image { data, mime } => {
                             let decoded = captare_image::encode::decode(&data).map(|img| {
-                                let render = crate::images::to_render(&img);
+                                let render = render_to_fit(&img);
                                 (img, render)
                             });
                             (C::Image { data: Vec::new(), mime }, Some((decoded, data.len())))
@@ -233,7 +268,7 @@ impl ToolView {
                 .await;
             let _ = this.update(cx, |v, cx| {
                 use captare_capture::clipboard::ClipboardContent as C;
-                v.s.image = None;
+                v.s.stale.push(v.s.image.take());
                 v.s.image_raw = None;
                 match content {
                     Ok((C::Text(t), _)) => {
@@ -334,6 +369,7 @@ impl Render for ToolView {
 
 impl ToolView {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+        self.s.stale.drain(window);
         let t = Theme::get(cx).clone();
         let body = self.body(window, cx);
         let status = self.s.status.clone();
@@ -511,6 +547,31 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_file_does_not_stop_the_batch() {
+        let files = ["a.png", "bad.png", "c.png"].map(std::path::PathBuf::from);
+        let cancel = AtomicBool::new(false);
+        let (done, failed) = each_file(&files, |p| p, &cancel, |p| if p.starts_with("bad.png") { anyhow::bail!("broken") } else { Ok(p.clone()) });
+        assert_eq!(done, [files[0].clone(), files[2].clone()]);
+        assert_eq!(failed, ["bad.png: broken"]);
+        assert_eq!(batch_status("Wrote 2 files".into(), 2, &[]), "Wrote 2 files");
+        let s = batch_status("Wrote 2 files".into(), 2, &failed);
+        assert!(s.starts_with("Wrote 2 files · ") && s.contains("bad.png: broken"), "{s}");
+        assert!(!batch_status("Wrote 0 files".into(), 0, &failed).contains("Wrote"));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(each_file(&files, |p| p, &cancel, |_| Ok(())).0.is_empty());
+    }
+
+    #[test]
+    fn long_pictures_are_shown_smaller() {
+        let size = |w, h| {
+            let s = render_to_fit(&RgbaImage::new(w, h)).size(0);
+            (s.width.0, s.height.0)
+        };
+        assert_eq!(size(40, 30), (40, 30));
+        assert_eq!(size(20, 32768), (10, 16384));
+    }
 
     #[test]
     fn percent_decoding() {

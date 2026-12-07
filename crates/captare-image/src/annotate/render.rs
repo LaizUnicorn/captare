@@ -646,8 +646,28 @@ pub(super) fn draw_region_effect(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     if let Some(path) = rounded_rect(r.x0, r.y0, r.w(), r.h(), rad) {
         mask.fill_path(&path, FillRule::Winding, true, local);
     }
-    region.apply_mask(&mask);
-    canvas.draw_pixmap(sx, sy, region.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    // Replace what is there instead of drawing over it: where the result is see-through
+    // (a picture with transparency), the original would stay readable underneath.
+    let (rw, cw) = (region.width() as usize, cw as usize);
+    let out = canvas.pixels_mut();
+    for (y, (row, cover)) in region.pixels().chunks_exact(rw).zip(mask.data().chunks_exact(rw)).enumerate() {
+        let at = (sy as usize + y) * cw + sx as usize;
+        for ((o, n), m) in out[at..at + rw].iter_mut().zip(row).zip(cover) {
+            *o = match m {
+                0 => continue,
+                255 => *n,
+                _ => mix(*o, *n, *m),
+            };
+        }
+    }
+}
+
+/// `a` with `m`/255 of it replaced by `b`.
+fn mix(a: PremultipliedColorU8, b: PremultipliedColorU8, m: u8) -> PremultipliedColorU8 {
+    let l = |a: u8, b: u8| ((a as u32 * (255 - m as u32) + b as u32 * m as u32 + 127) / 255) as u8;
+    let al = l(a.alpha(), b.alpha());
+    let c = |a: u8, b: u8| l(a, b).min(al);
+    PremultipliedColorU8::from_rgba(c(a.red(), b.red()), c(a.green(), b.green()), c(a.blue(), b.blue()), al).unwrap_or(b)
 }
 
 /// Magnify (as in ShareX): the area under the dragged rectangle, zoomed around its

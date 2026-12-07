@@ -115,6 +115,8 @@ impl Editor {
     }
 
     pub(super) fn undo_(&mut self, cx: &mut Context<Self>) {
+        // Text being typed holds its shape's position in the list, which may change here.
+        self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.doc, prev));
             self.sel.clear();
@@ -124,6 +126,7 @@ impl Editor {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.doc, next));
             self.sel.clear();
@@ -178,6 +181,28 @@ impl Editor {
             for &i in &self.sel {
                 if let Some(s) = self.doc.shapes.get_mut(i) {
                     f(&mut s.style);
+                }
+            }
+            self.commit(cx);
+        }
+        cx.notify();
+    }
+
+    /// Sticker size: a sticker fills its box, so the selected ones grow or shrink with
+    /// their size setting, around their centers.
+    pub(super) fn resize_stickers(&mut self, step: f32, cx: &mut Context<Self>) {
+        let sized = |v: f32| (v + step).clamp(6.0, 400.0);
+        let g = self.group().index();
+        self.prefs.styles[g].font_size = sized(self.prefs.styles[g].font_size);
+        if !self.sel.is_empty() {
+            self.push_undo_coalesced("style");
+            for &i in &self.sel {
+                if let Some(s) = self.doc.shapes.get_mut(i) {
+                    let old = s.style.font_size;
+                    s.style.font_size = sized(old);
+                    if matches!(s.kind, ShapeKind::Emoji { .. }) {
+                        scale_box(s, s.style.font_size / old.max(1.0));
+                    }
                 }
             }
             self.commit(cx);
@@ -358,8 +383,6 @@ impl Editor {
             return;
         }
         let cropped = captare_image::ops::crop(&self.doc.base, region);
-        let k = (w as f32 / region.w as f32 + h as f32 / region.h as f32) / 2.0;
-        let (rx, ry) = (region.x as f32, region.y as f32);
         let filter = match self.prefs.image_filter {
             ImageFilter::Nearest => captare_image::ops::ResizeFilter::Nearest,
             ImageFilter::Bilinear => captare_image::ops::ResizeFilter::Bilinear,
@@ -367,11 +390,10 @@ impl Editor {
         };
         let out = captare_image::ops::resize_image(&cropped, w, h, false, captare_image::ops::AspectAnchor::Width, filter);
         self.push_undo();
-        // Shapes are relative to the full base; move them to the crop origin first.
-        for s in &mut self.doc.shapes {
-            s.translate(-rx, -ry);
-        }
-        self.doc.rebase(out, k, 0.0, 0.0);
+        // From the size it really got: very large ones are limited.
+        let k = (out.width() as f32 / region.w as f32, out.height() as f32 / region.h as f32);
+        // Shapes are relative to the full base; the new one starts at the crop.
+        self.doc.rebase(out, k, -region.x as f32 * k.0, -region.y as f32 * k.1);
         self.sel.clear();
         self.fit = true;
         self.commit(cx);
@@ -390,7 +412,7 @@ impl Editor {
             return;
         }
         self.push_undo();
-        self.doc.rebase(out, 1.0, left as f32 - region.x as f32, top as f32 - region.y as f32);
+        self.doc.rebase(out, (1.0, 1.0), left as f32 - region.x as f32, top as f32 - region.y as f32);
         self.sel.clear();
         self.fit = true;
         self.commit(cx);
@@ -447,13 +469,14 @@ impl Editor {
         };
         if let Some(kept) = kept {
             let base = self.doc.base.clone();
+            let region = self.doc.region();
             cx.spawn(async move |this, cx| {
                 let k2 = kept.clone();
                 let out = cx
                     .background_spawn(async move {
                         match k2 {
                             Kept::Turn(t) => t.image(&base),
-                            Kept::Effect(e) => captare_image::effects::apply_one(base.as_ref().clone(), &e),
+                            Kept::Effect(e) => effect_on(&base, region, &e),
                         }
                     })
                     .await;
@@ -544,6 +567,26 @@ enum Kept {
     Effect(captare_core::effects::ImageEffect),
 }
 
+/// The base with an effect on it. An inner shadow follows the edges of the picture, which
+/// are those of the crop (`region`); the other effects treat every pixel alike.
+fn effect_on(base: &RgbaImage, region: captare_core::Rect, e: &captare_core::effects::ImageEffect) -> RgbaImage {
+    let whole = (region.w as u32, region.h as u32) == base.dimensions();
+    if whole || !matches!(e, captare_core::effects::ImageEffect::InnerShadow { .. }) {
+        return captare_image::effects::apply_one(base.clone(), e);
+    }
+    let part = captare_image::effects::apply_one(captare_image::ops::crop(base, region), e);
+    let mut out = base.clone();
+    image::imageops::replace(&mut out, &part, region.x as i64, region.y as i64);
+    out
+}
+
+/// Scale a shape's box by `k` around its center.
+fn scale_box(s: &mut Shape, k: f32) {
+    let c = IPoint::new((s.start.x + s.end.x) / 2.0, (s.start.y + s.end.y) / 2.0);
+    let at = |p: IPoint| IPoint::new(c.x + (p.x - c.x) * k, c.y + (p.y - c.y) * k);
+    (s.start, s.end) = (at(s.start), at(s.end));
+}
+
 /// How much image memory the undo history may hold (ShareX's editor keeps a similar
 /// limit): about four 4K screenshots' worth of whole-image changes beyond the current one.
 const UNDO_MEMORY_LIMIT: usize = 512 * 1024 * 1024;
@@ -560,6 +603,30 @@ fn undo_bytes(doc: &Document, history: &[Document]) -> usize {
         }
     }
     total
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn inner_shadow_follows_the_crop() {
+        let white = RgbaImage::from_pixel(100, 100, image::Rgba([255, 255, 255, 255]));
+        let e = captare_core::effects::ImageEffect::InnerShadow { size: 10, color: captare_core::effects::Rgba([0, 0, 0, 200]) };
+        let out = effect_on(&white, captare_core::Rect::new(30, 30, 40, 40), &e);
+        assert_eq!(out.dimensions(), (100, 100));
+        assert!(out.get_pixel(30, 50)[0] < 240, "dark at the crop's edge");
+        assert_eq!(out.get_pixel(0, 50)[0], 255, "untouched outside it");
+        let out = effect_on(&white, captare_core::Rect::new(0, 0, 100, 100), &e);
+        assert!(out.get_pixel(0, 50)[0] < 240);
+    }
+
+    #[test]
+    fn stickers_resize_around_their_center() {
+        let mut s = Shape::new(ShapeKind::Emoji { emoji: "x".into() }, IPoint::new(10.0, 10.0), IPoint::new(30.0, 30.0), Style::default());
+        scale_box(&mut s, 2.0);
+        assert_eq!((s.start, s.end), (IPoint::new(0.0, 0.0), IPoint::new(40.0, 40.0)));
+    }
 }
 
 #[cfg(test)]

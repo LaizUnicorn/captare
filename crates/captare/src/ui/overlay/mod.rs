@@ -229,6 +229,8 @@ enum ADrag {
     Handle {
         index: usize,
         handle: AHandle,
+        /// The shape as it was when the drag began.
+        from: Box<Shape>,
     },
     /// "Insert image from screen": choosing the source area.
     Clone {

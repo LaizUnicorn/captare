@@ -17,10 +17,25 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "无法打开历史记录({error})。新条目只保留到 Captare 关闭为止,并且不会进行归档。"
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare 无法读取自己的文件"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare 已更新到 {version}"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "无法读取 {file},因此 Captare 在没有它的情况下启动:{reason}\n该文件保持原样,更改不会保存。请修复它,或将其重命名或删除以重新开始,然后再次启动 Captare。"
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "副本位于 {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "设置未保存"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "无法打开图像"
@@ -68,6 +83,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "归档加密需要公钥；请在“设置 → 归档”中添加或创建"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "未归档任何内容:无法打开历史记录数据库,因此无法记录文件的去向"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "归档已在进行中"
 
 # crates/captare/src/archiving.rs
@@ -84,6 +102,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "{count} 个文件在打包后发生了更改，已保留"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} 个已归档的文件无法删除;Captare 将在下次运行时重试"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} 个文件过大,无法在其上传目标上归档"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "已使用传统密钥锁定：未设置后量子密钥"
@@ -249,6 +273,9 @@
 "Cannot open the file manager" = "无法打开文件管理器"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "已上传,但有问题"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "失败 {n} 次"
 
 # crates/captare/src/pipeline.rs
@@ -262,6 +289,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "无法打开链接"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "无法打开文件或文件夹"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "无法复制到剪贴板"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "无法读取设置文件;继续使用当前设置"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "无法读取已保存的密码和密钥;继续使用当前的"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "分享链接失败"
@@ -871,6 +910,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "打开图像"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "复制失败"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "边框"
@@ -2412,6 +2454,9 @@
 "Settings" = "设置"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "没有与搜索匹配的设置。"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "常规"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2448,7 +2493,7 @@
 "Start Minimized to Tray" = "启动时最小化到托盘"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "显示托盘图标时，启动时不打开窗口"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "打开 Captare 时只显示托盘图标。登录时启动始终如此。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "随桌面启动"
@@ -2634,7 +2679,7 @@
 "Upload Timeout" = "上传超时"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "上传耗时超过此值则放弃"
+"Give up on an upload that makes no progress for this long" = "上传在这段时间内没有进展时放弃"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 秒"
@@ -2751,6 +2796,9 @@
 "Reload Config" = "重新加载配置"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "搜索设置"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "系统（{theme}）"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2829,6 +2877,9 @@
 "Watch Folder" = "监视文件夹"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "无法打开文件夹对话框"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "备份"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2836,6 +2887,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "导出设置"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "设置已导出"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "无法导出设置"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "导入设置…"
@@ -3046,6 +3103,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "自定义复制格式"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "其他页面"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "在历史记录和“上传后”窗口中额外提供的“复制”选项，可使用相同的变量。"
@@ -3293,6 +3353,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "原始大小 (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "录制未完成"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "其文件保留在录制文件夹和 {dir} 中"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "关闭 (Esc)"
 
@@ -3300,10 +3366,28 @@
 "Cannot start recording" = "无法开始录制"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "未录制系统声音:没有可用的输出设备。"
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "未录制麦克风:找不到麦克风或无法使用。"
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "未录制声音"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "录制已丢弃"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "正在完成录制…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "无法将声音添加到视频"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "声音已单独保存:{files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "已录制的内容已保留:{files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "录制失败"
@@ -3415,6 +3499,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "此窗口不会自行滚动。请慢慢滚动；停止移动后捕获即结束。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "滚动截图提前结束"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "正在完成…"
@@ -3615,6 +3702,9 @@
 "Key File" = "密钥文件"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "请将密钥保存在要归档的文件夹之外"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "私钥已保存到 {path}。请在安全的地方保留一份副本"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3670,6 +3760,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "剪贴板查看器"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { other = "{n} 个文件失败(第一个:{error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { other = "文本 · {n} 个字符" }
@@ -6257,7 +6350,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH 私钥文件；用于替代密码。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "远程文件夹；可使用 %y、%mo、%d 和 %host 等名称标记。"
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "远程文件夹;可使用 %y、%mo、%d 和 %host 等名称标记。从登录文件夹开始,以 / 开头则从服务器根目录开始。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP 主路径 + 子文件夹 + 文件名。为空 = <protocol>://host/sub-folder/file。%host = 主机。"
@@ -6357,6 +6450,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "没有系统托盘"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "监视文件夹无法工作"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "找不到监视文件夹"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} 可用后将开始监视。"
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME 只有安装 AppIndicator 扩展后才显示托盘图标：请安装 gnome-shell-extension-appindicator，在“扩展”中开启“AppIndicator and KStatusNotifierItem Support”，然后注销并重新登录。"
@@ -6758,4 +6860,7 @@
 "Skip this version" = "跳过此版本"
 "Downloading Captare {version}…" = "正在下载 Captare {version}…"
 "Update failed" = "更新失败"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "录制完成后将安装更新。"
 "Update installed" = "更新已安装"

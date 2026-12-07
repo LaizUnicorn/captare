@@ -125,18 +125,26 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
             res.destination = dest.clone();
             out.info(format!("Uploading {input} to {dest}…"));
-            let mut r = if explicit {
-                ups.upload(&dest, &data)?
+            let sent = if explicit {
+                ups.upload(&dest, &data)
             } else {
                 let chain = headless::upload_chain(&env.registry, &env.config, &env.secrets, &env.task, kind, &dest);
-                headless::upload_through(&chain, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| ups.upload(d, &data))?
+                headless::upload_through(&chain, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| ups.upload(d, &data))
             };
-            persist_secrets(&r)?;
+            // Refreshed sign-ins are kept whether or not the upload worked. Not being able to
+            // save them doesn't undo an upload.
+            if let Err(e) = persist_secrets(sent.as_ref().ok()) {
+                out.info(format!("captare: {e:#}"));
+            }
+            let mut r = sent?;
+            if let Some(w) = &r.warning {
+                out.info(format!("captare: {input} is uploaded, but {w}"));
+            }
             if opts.shorten
                 && r.short_url.is_none()
                 && let Some(u) = r.url.clone()
             {
-                match ups.shorten(&env.task.url_shortener, &u) {
+                match shorten_with_fallbacks(env, &ups, &u) {
                     Ok(s) => r.short_url = Some(s),
                     Err(e) => out.info(format!("captare: shortening failed (the full link is used): {e:#}")),
                 }
@@ -163,9 +171,18 @@ fn set_result(res: &mut Uploaded, r: UploadResult) {
     res.host = r.host;
 }
 
-fn persist_secrets(r: &UploadResult) -> anyhow::Result<()> {
-    if !r.updated_secrets.is_empty() {
-        headless::store_updated_secrets(&r.updated_secrets)?;
+/// Shorten with the task's shortener, then its fallbacks.
+fn shorten_with_fallbacks(env: &Env, ups: &Uploads, url: &str) -> anyhow::Result<String> {
+    let chain = headless::upload_chain(&env.registry, &env.config, &env.secrets, &env.task, DataKind::Url, &env.task.url_shortener);
+    headless::shorten_through(&chain, &|| ups.cancel.load(Ordering::Relaxed), &mut |d, _| ups.shorten(d, url))
+}
+
+/// Save the secrets changed by an upload (`None`: it failed).
+fn persist_secrets(r: Option<&UploadResult>) -> anyhow::Result<()> {
+    let mut updated = captare_upload::browse::take_updated_secrets();
+    updated.extend(r.iter().flat_map(|r| r.updated_secrets.clone()));
+    if !updated.is_empty() {
+        headless::store_updated_secrets(&updated)?;
         tell_running(Command::ReloadSecrets);
     }
     Ok(())
@@ -179,7 +196,7 @@ fn read_text(p: &Path) -> anyhow::Result<String> {
     if buf.len() as u64 > MAX_TEXT {
         bail!("text larger than {} MiB", MAX_TEXT >> 20);
     }
-    let text = String::from_utf8(buf).map_err(|_| anyhow!("{} is not UTF-8 text", p.display()))?;
+    let text = captare_upload::decode_text(buf).with_context(|| p.display().to_string())?;
     if text.trim().is_empty() {
         bail!("nothing to upload (empty text)");
     }
@@ -350,7 +367,9 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
     let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress: &noop, cancel: &cancel };
     let mut results = Vec::new();
     for u in &a.urls {
-        results.push(ups.shorten(&dest, u).with_context(|| format!("shortening {u} with {dest}"))?);
+        // An explicit --destination is used alone.
+        let r = if a.destination.is_some() { ups.shorten(&dest, u) } else { shorten_with_fallbacks(&env, &ups, u) };
+        results.push(r.with_context(|| format!("shortening {u} with {dest}"))?);
     }
     if a.clipboard {
         super::clipboard::copy(captare_capture::clipboard::Payload::Text(results.join("\n")))?;

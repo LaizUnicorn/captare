@@ -116,6 +116,30 @@ fn copy_png(img: &RgbaImage) -> anyhow::Result<()> {
     captare_capture::clipboard::set_image_png(captare_image::encode::encode_png(img)?)
 }
 
+/// Ask before edits that were not saved are lost (the editor's question); `discard` runs
+/// when the answer is yes. `asking` keeps a second question from opening over the first.
+fn ask_discard(asking: &Rc<Cell<bool>>, window: &mut Window, cx: &mut App, discard: impl FnOnce(&mut Window, &mut App) + 'static) {
+    if asking.replace(true) {
+        return;
+    }
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        tr("Discard your changes?"),
+        Some(tr("The edits to this image have not been saved, copied or uploaded.")),
+        &[tr("Discard"), tr("Cancel")],
+        cx,
+    );
+    let (asking, handle) = (asking.clone(), window.window_handle());
+    cx.spawn(async move |cx| {
+        let yes = answer.await.ok() == Some(0);
+        asking.set(false);
+        if yes {
+            let _ = handle.update(cx, |_, window, cx| discard(window, cx));
+        }
+    })
+    .detach();
+}
+
 /// `stem` of a path for suggested output names.
 fn stem_of(p: Option<&PathBuf>, fallback: &str) -> String {
     p.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| fallback.to_string())
@@ -162,15 +186,15 @@ fn render_size(img: &RenderImage) -> (f32, f32) {
 
 /// Collects replaced render images so their atlas textures are freed on the next frame.
 #[derive(Default)]
-struct Stale(Vec<Arc<RenderImage>>);
+pub(crate) struct Stale(Vec<Arc<RenderImage>>);
 
 impl Stale {
-    fn push(&mut self, old: Option<Arc<RenderImage>>) {
+    pub(crate) fn push(&mut self, old: Option<Arc<RenderImage>>) {
         if let Some(o) = old {
             self.0.push(o);
         }
     }
-    fn drain(&mut self, window: &mut Window) {
+    pub(crate) fn drain(&mut self, window: &mut Window) {
         for img in self.0.drain(..) {
             let _ = window.drop_image(img);
         }
@@ -291,5 +315,5 @@ fn status_bar(text: &str, busy: bool, t: &Theme) -> Option<gpui::Div> {
 /// Root container styled like every other Captare window.
 /// Side panel for the image tools.
 fn side_panel(t: &Theme, width: f32) -> gpui::Stateful<gpui::Div> {
-    div().id("side").w(px(width)).flex_none().h_full().overflow_y_scroll().p_3().flex().flex_col().gap_3().bg(t.bg_alt).border_l_1().border_color(t.border)
+    div().id("side").w(px(width)).flex_none().h_full().p_3().flex().flex_col().gap_3().bg(t.bg_alt).border_l_1().border_color(t.border)
 }

@@ -169,12 +169,18 @@ fn upload_image(config: &Config, dest: &str, data: &UploadData) -> anyhow::Resul
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let ups = headless::Uploads { registry: &registry, config, secrets: &secrets, settings: &config.upload, progress: &noop, cancel: &cancel };
-    let r = ups.upload(dest, data)?;
-    if !r.updated_secrets.is_empty() {
-        headless::store_updated_secrets(&r.updated_secrets)?;
+    let r = ups.upload(dest, data);
+    // Also those refreshed before the upload failed: the old ones may be spent.
+    let mut updated = captare_upload::browse::take_updated_secrets();
+    updated.extend(r.iter().flat_map(|r| r.updated_secrets.clone()));
+    if !updated.is_empty() {
+        headless::store_updated_secrets(&updated)?;
         tell_running(Command::ReloadSecrets);
     }
-    Ok(r)
+    if let Ok(captare_upload::UploadResult { warning: Some(w), .. }) = &r {
+        eprintln!("warning: uploaded, but {w}");
+    }
+    r
 }
 
 /// Whether the kind needs the user to select something on screen.

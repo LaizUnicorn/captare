@@ -99,9 +99,12 @@ fn open(monitors: Vec<Monitor>, cx: &mut App) {
 
 fn close_all(model: &Entity<Model>, cx: &mut App) {
     let windows = model.update(cx, |m, _| std::mem::take(&mut m.windows));
-    for h in windows {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
-    }
+    // Later: the window whose click or key this is can't be reached while it handles it.
+    cx.defer(move |cx| {
+        for h in windows {
+            let _ = h.update(cx, |_, window, _| window.remove_window());
+        }
+    });
 }
 
 struct MonitorTest {

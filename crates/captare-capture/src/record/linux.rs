@@ -38,13 +38,7 @@ fn intermediate_path(opts: &RecordingOptions) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let dir = crate::util::runtime_dir()?;
-    Ok(Some(dir.join(format!("rec-{}-{}.ts", std::process::id(), opts.started_nonce()))))
-}
-
-impl RecordingOptions {
-    fn started_nonce(&self) -> u128 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-    }
+    Ok(Some(dir.join(format!("rec-{}.ts", super::temp_id()))))
 }
 
 // ---------------- Wayland

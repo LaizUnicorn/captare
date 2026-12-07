@@ -2,10 +2,25 @@
 # Translated from template.toml; see its header for the rules.
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "기록을 열 수 없습니다({error}). 새 항목은 Captare를 종료할 때까지만 유지되며 보관 작업은 수행되지 않습니다."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare가 자체 파일을 읽지 못했습니다"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare가 {version}(으)로 업데이트되었습니다"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "창이 작업 중인 화면 뒤에 열려 있습니다."
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "{file} 파일을 읽을 수 없어 이 파일 없이 Captare를 시작했습니다: {reason}\n파일은 그대로 두며 변경 사항은 저장되지 않습니다. 파일을 복구하거나, 새로 시작하려면 이름을 바꾸거나 삭제한 다음 Captare를 다시 시작하세요."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "사본 위치: {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "설정이 저장되지 않음"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "이미지를 열 수 없음"
@@ -53,6 +68,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "아카이브 암호화에는 공개 키가 필요합니다. 설정 → 아카이브에서 추가하거나 만드세요"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "아무것도 보관하지 않았습니다. 기록 데이터베이스를 열 수 없어 파일이 어디로 옮겨졌는지 기록할 수 없습니다"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "아카이브 작업이 이미 실행 중입니다"
 
 # crates/captare/src/archiving.rs
@@ -69,6 +87,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "파일 {count}개는 압축된 후 변경되어 그대로 두었습니다"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "보관된 파일 {count}개를 삭제하지 못했습니다. 다음 실행 때 다시 시도합니다"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "파일 {count}개는 너무 커서 업로드 대상에 보관할 수 없습니다"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "기존 키로 잠김: 양자 내성 키가 설정되지 않았습니다"
@@ -234,6 +258,9 @@
 "Cannot open the file manager" = "파일 관리자를 열 수 없음"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "업로드했지만 문제가 있음"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "{n}번 실패함"
 
 # crates/captare/src/pipeline.rs
@@ -247,6 +274,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "링크를 열 수 없음"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "파일 또는 폴더를 열 수 없음"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "클립보드에 복사할 수 없음"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "설정 파일을 읽을 수 없어 현재 설정을 계속 사용합니다"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "저장된 비밀번호와 키를 읽을 수 없어 현재 값을 계속 사용합니다"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "링크 공유 실패"
@@ -856,6 +895,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "이미지 열기"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "복사 실패"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "테두리"
@@ -2397,6 +2439,9 @@
 "Settings" = "설정"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "검색과 일치하는 설정이 없습니다."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "일반"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2433,7 +2478,7 @@
 "Start Minimized to Tray" = "트레이로 최소화하여 시작"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "트레이 아이콘이 표시되면 시작 시 창을 열지 않음"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Captare를 열어도 트레이 아이콘만 표시합니다. 로그인할 때 시작되는 경우에는 항상 이렇게 동작합니다."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "데스크톱과 함께 시작"
@@ -2619,7 +2664,7 @@
 "Upload Timeout" = "업로드 시간 제한"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "이보다 오래 걸리는 업로드를 중단합니다"
+"Give up on an upload that makes no progress for this long" = "이 시간 동안 진행되지 않는 업로드를 중단합니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30초"
@@ -2736,6 +2781,9 @@
 "Reload Config" = "구성 다시 불러오기"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "설정 검색"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "시스템 ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2814,6 +2862,9 @@
 "Watch Folder" = "폴더 감시"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "폴더 대화 상자를 열 수 없음"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "백업"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2821,6 +2872,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "설정 내보내기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "설정을 내보냄"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "설정을 내보낼 수 없음"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "설정 가져오기…"
@@ -3031,6 +3088,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "내 복사 형식"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "다른 페이지"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "기록 및 업로드 후 창에 추가되는 \"복사\" 항목입니다. 같은 변수를 사용합니다."
@@ -3278,6 +3338,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "원본 크기 (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "녹화가 완료되지 않음"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "파일은 녹화 폴더와 {dir}에 남아 있습니다"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "닫기 (Esc)"
 
@@ -3285,10 +3351,28 @@
 "Cannot start recording" = "녹화를 시작할 수 없음"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "시스템 소리가 녹음되지 않습니다. 작동하는 출력 장치가 없습니다."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "마이크가 녹음되지 않습니다. 마이크를 찾을 수 없거나 사용할 수 없습니다."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "소리가 녹음되지 않음"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "녹화 취소됨"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "녹화 마무리 중…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "동영상에 소리를 추가하지 못함"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "소리를 따로 저장했습니다: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "녹화된 부분은 남아 있습니다: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "녹화 실패"
@@ -3400,6 +3484,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "이 창은 자동으로 스크롤되지 않습니다. 천천히 스크롤하세요. 움직임이 멈추면 캡처가 끝납니다."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "스크롤 캡처가 일찍 종료됨"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "마무리하는 중…"
@@ -3600,6 +3687,9 @@
 "Key File" = "키 파일"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "보관 대상 폴더 바깥에 키를 저장하세요"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "개인 키를 {path}에 저장했습니다. 사본을 안전한 곳에 보관하세요"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3655,6 +3745,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "클립보드 뷰어"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { other = "파일 {n}개 실패(첫 번째: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { other = "텍스트 · {n}자" }
@@ -6242,7 +6335,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH 개인 키 파일이며, 비밀번호 대신 사용됩니다."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "원격 폴더입니다. %y, %mo, %d, %host 같은 이름 토큰을 사용할 수 있습니다."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "원격 폴더. %y, %mo, %d, %host 같은 이름 토큰을 사용할 수 있습니다. 로그인 폴더에서 시작하며, 앞에 /를 붙이면 서버의 루트에서 시작합니다."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP 홈 경로 + 하위 폴더 + 파일 이름. 비워 두면 <protocol>://host/sub-folder/file. %host = 호스트."
@@ -6342,6 +6435,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "시스템 트레이 없음"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "감시 폴더가 작동하지 않습니다"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "감시 폴더를 찾을 수 없음"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} 폴더를 사용할 수 있게 되면 감시를 시작합니다."
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME은 AppIndicator 확장이 있어야 트레이 아이콘을 표시합니다. gnome-shell-extension-appindicator를 설치하고 확장에서 “AppIndicator and KStatusNotifierItem Support”를 켠 다음 로그아웃했다가 다시 로그인하세요."
@@ -6743,4 +6845,7 @@
 "Skip this version" = "이 버전 건너뛰기"
 "Downloading Captare {version}…" = "Captare {version} 다운로드 중…"
 "Update failed" = "업데이트 실패"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "녹화가 끝나면 업데이트가 설치됩니다."
 "Update installed" = "업데이트 설치됨"

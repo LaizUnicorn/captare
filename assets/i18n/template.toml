@@ -17,16 +17,55 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare Couldn't Read Its Files"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare was updated to {version}"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Its window is open behind your work."
 
 # crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "A copy is in {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "Settings Not Saved"
+
+# crates/captare/src/app.rs
 "No System Tray" = "No System Tray"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "Watch folders aren't working"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "Watch folder not found"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} will be watched once it is there."
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "Cannot open image"
+
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs
+"Cannot open the link" = "Cannot open the link"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "Cannot open the file or folder"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "Cannot copy to the clipboard"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "The settings file can't be read; the current settings stay in use"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "Saved passwords and keys can't be read; the current ones stay in use"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Folder" = "Upload Folder"
@@ -71,6 +110,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "Archive encryption needs a public key; add or create one in Settings → Archive"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "Nothing was archived: the history database can't be opened, so there would be no record of where the files went"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "Archiving is already running"
 
 # crates/captare/src/archiving.rs
@@ -83,13 +125,19 @@
 "Archive" = "Archive"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} files into {archives} archives: {before} → {after}"
-
-# crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "{count} files changed since they were packed and were kept"
 
 # crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} archived files couldn't be deleted; Captare tries again on the next run"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} files are too large to archive on their destination"
+
+# crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Locked with classic keys: no post-quantum key is set"
+
+# crates/captare/src/archiving.rs
+"{files} files into {archives} archives: {before} → {after}" = "{files} files into {archives} archives: {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "Old captures archived" = "Old captures archived"
@@ -227,7 +275,7 @@
 # crates/captare/src/pipeline.rs
 "Screenshot copied to clipboard" = "Screenshot copied to clipboard"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs
 "Open" = "Open"
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/main_window/history.rs
@@ -252,6 +300,9 @@
 "Cannot open the file manager" = "Cannot open the file manager"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "Uploaded, with a problem"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "failed {n} times"
 
 # crates/captare/src/pipeline.rs
@@ -262,9 +313,6 @@
 
 # crates/captare/src/pipeline.rs
 "Copying the link failed" = "Copying the link failed"
-
-# crates/captare/src/pipeline.rs
-"Cannot open the link" = "Cannot open the link"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Sharing the link failed"
@@ -308,7 +356,7 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
 "Cancel" = "Cancel"
 
 # crates/captare/src/pipeline.rs
@@ -356,7 +404,7 @@
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/menus.rs
 "Data & Text" = "Data & Text"
 
-# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/task_windows.rs
+# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/task_windows.rs
 "After Capture" = "After Capture"
 
 # crates/captare/src/tray.rs
@@ -407,7 +455,7 @@
 # crates/captare/src/tray.rs
 "Captare found no system tray to put its icon in. {how} Until then, open Captare from the application menu or with `captare open`." = "Captare found no system tray to put its icon in. {how} Until then, open Captare from the application menu or with `captare open`."
 
-# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/tray_menu.rs
+# crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
 "Workflows" = "Workflows"
 
 # crates/captare/src/tray.rs
@@ -674,7 +722,7 @@
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/overlay/annotate.rs
 "Insert Image" = "Insert Image"
 
-# crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs
+# crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/overlay/annotate.rs
 "Cannot insert image" = "Cannot insert image"
 
 # crates/captare/src/ui/editor/edit.rs
@@ -794,7 +842,7 @@
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects)
 "Rounded Corners" = "Rounded Corners"
 
-# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Image Effects…" = "Image Effects…"
 
 # crates/captare/src/ui/editor/menus.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
@@ -989,13 +1037,13 @@
 # crates/captare/src/ui/editor/mod.rs
 "Cut Out (X)" = "Cut Out (X)"
 
-# crates/captare/src/ui/editor/mod.rs
+# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/tools_more.rs
 "Discard your changes?" = "Discard your changes?"
 
-# crates/captare/src/ui/editor/mod.rs
+# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/tools_more.rs
 "The edits to this image have not been saved, copied or uploaded." = "The edits to this image have not been saved, copied or uploaded."
 
-# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs
+# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs
 "Discard" = "Discard"
 
 # crates/captare/src/ui/editor/mod.rs
@@ -1060,6 +1108,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Open Image"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "Copy failed"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "Border"
@@ -1874,13 +1925,13 @@
 # crates/captare/src/ui/main_window/menus.rs
 "File Uploader" = "File Uploader"
 
-# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "URL Shortener" = "URL Shortener"
 
 # crates/captare/src/ui/main_window/menus.rs
 "URL Sharing Service" = "URL Sharing Service"
 
-# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Destination Settings…" = "Destination Settings…"
 
 # crates/captare/src/ui/main_window/menus.rs
@@ -2036,7 +2087,7 @@
 # crates/captare/src/ui/main_window/menus.rs
 "File Path" = "File Path"
 
-# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs
+# crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs
 "File Name" = "File Name"
 
 # crates/captare/src/ui/main_window/menus.rs
@@ -2078,19 +2129,19 @@
 # crates/captare/src/ui/main_window/mod.rs
 "After Upload Tasks" = "After Upload Tasks"
 
-# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Destinations" = "Destinations"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "Application Settings…"
 
-# crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Hotkey Settings…" = "Hotkey Settings…"
 
-# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Custom Uploaders…" = "Custom Uploaders…"
 
-# crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Screenshots Folder…" = "Screenshots Folder…"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -2108,7 +2159,7 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Popular" = "Popular"
 
-# crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Cloud Accounts" = "Cloud Accounts"
 
 # crates/captare/src/ui/main_window/mod.rs
@@ -2120,7 +2171,7 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Paste Sites" = "Paste Sites"
 
-# crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "URL Shorteners" = "URL Shorteners"
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2303,7 +2354,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "1 Year" = "1 Year"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "Format"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -2423,7 +2474,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Choose…" = "Choose…"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Clear" = "Clear"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -2431,6 +2482,9 @@
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Key File" = "Key File"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "Save the key outside the folders that are archived"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Private key saved to {path}. Keep a copy somewhere safe"
@@ -2501,7 +2555,7 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "New from Template" = "New from Template"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Import .sxcu…" = "Import .sxcu…"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2907,9 +2961,6 @@
 "Invalid proxy: {error}" = "Invalid proxy: {error}"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Settings" = "Settings"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "General"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2958,7 +3009,7 @@
 "Start Minimized to Tray" = "Start Minimized to Tray"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "Open no window on start while the tray icon is shown"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Opening Captare shows only its tray icon. Starting when you log in always does."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Close to Tray" = "Close to Tray"
@@ -3201,7 +3252,7 @@
 "Upload Timeout" = "Upload Timeout"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "Give up on an upload that takes longer"
+"Give up on an upload that makes no progress for this long" = "Give up on an upload that makes no progress for this long"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 s"
@@ -3316,6 +3367,57 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Reload Config" = "Reload Config"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "Search settings"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings" = "Settings"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "No settings match your search."
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"File Naming" = "File Naming"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Organize Folders" = "Organize Folders"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Subfolder" = "Subfolder"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
+"Add Image Effects" = "Add Image Effects"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
+"Beautify Image" = "Beautify Image"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"After Upload" = "After Upload"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
+"Share URL" = "Share URL"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Link Format" = "Link Format"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Notification Text" = "Notification Text"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Rewrite Links Matching" = "Rewrite Links Matching"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+"Force HTTPS" = "Force HTTPS"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Shorten Long Links" = "Shorten Long Links"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
+"Your Copy Formats" = "Your Copy Formats"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "On Other Pages"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/scroll_capture.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Scrolling Capture"
@@ -3474,16 +3576,25 @@
 "Watch Folder" = "Watch Folder"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "Cannot open the folder dialog"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Backup"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings…" = "Export Settings…"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Import Settings…" = "Import Settings…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "Export Settings"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Import Settings…" = "Import Settings…"
+"Settings exported" = "Settings exported"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "Cannot export the settings"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings" = "Import Settings"
@@ -3531,12 +3642,6 @@
 "What happens after each capture, in order. Workflows can override these." = "What happens after each capture, in order. Workflows can override these."
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"File Naming" = "File Naming"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Organize Folders" = "Organize Folders"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "Group screenshots into a folder per month, per week inside each month, or per year" = "Group screenshots into a folder per month, per week inside each month, or per year"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3548,29 +3653,17 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Year" = "Year"
 
-# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Subfolder" = "Subfolder"
-
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "%y year · %mo month · %wy week · %d day" = "%y year · %mo month · %wy week · %d day"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "%pn program · %h %mi %s time · %ra random · %t window title · %i counter" = "%pn program · %h %mi %s time · %ra random · %t window title · %i counter"
 
-# crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
-"Add Image Effects" = "Add Image Effects"
-
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Effect preset used by the \"Add image effects\" task" = "Effect preset used by the \"Add image effects\" task"
 
-# crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
-"Beautify Image" = "Beautify Image"
-
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Effect preset used by the \"Beautify image\" task" = "Effect preset used by the \"Beautify image\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"After Upload" = "After Upload"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "What happens after a file is uploaded, in order."
@@ -3581,17 +3674,11 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Change…" = "Change…"
 
-# crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
-"Share URL" = "Share URL"
-
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Service opened by the \"Share URL\" task" = "Service opened by the \"Share URL\" task"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Over {n} characters" = "Over {n} characters"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Link Format" = "Link Format"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line."
@@ -3609,12 +3696,6 @@
 "By the \"Open URL\" task" = "By the \"Open URL\" task"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Notification Text" = "Notification Text"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Rewrite Links Matching" = "Rewrite Links Matching"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "A regular expression; leave empty to keep links as they are" = "A regular expression; leave empty to keep links as they are"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3626,20 +3707,11 @@
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "$1, $2… put back what the groups matched" = "$1, $2… put back what the groups matched"
 
-# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Force HTTPS" = "Force HTTPS"
-
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Turn http:// links into https://" = "Turn http:// links into https://"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Shorten Long Links" = "Shorten Long Links"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "Shorten links longer than this even without the \"Shorten URL\" task" = "Shorten links longer than this even without the \"Shorten URL\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Your Copy Formats" = "Your Copy Formats"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Extra \"Copy\" choices in History and the After Upload window, with the same variables."
@@ -3987,13 +4059,37 @@
 "Original Size (0)" = "Original Size (0)"
 
 # crates/captare/src/ui/recording.rs
+"Recording not finished" = "Recording not finished"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "Its files are kept in the recordings folder and in {dir}"
+
+# crates/captare/src/ui/recording.rs
 "Cannot start recording" = "Cannot start recording"
+
+# crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "The system sound is not being recorded: no output device works."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "The microphone is not being recorded: none was found or it can't be used."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "Sound not recorded"
 
 # crates/captare/src/ui/recording.rs
 "Recording discarded" = "Recording discarded"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "Finishing recording…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "The sound could not be added to the video"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "It was saved separately: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "What was recorded is kept: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Recording failed"
@@ -4021,6 +4117,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "Scrolling capture ended early"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Finishing…"
@@ -4303,6 +4402,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "Clipboard Viewer"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { one = "{n} file failed ({error})", other = "{n} files failed (first: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { one = "Text · {n} character", other = "Text · {n} characters" }
@@ -5407,6 +5509,9 @@
 
 # crates/captare/src/updater.rs
 "Update failed" = "Update failed"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "The update is installed when the recording is finished."
 
 # crates/captare/src/updater.rs
 "Update installed" = "Update installed"
@@ -6744,7 +6849,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH private key file; used instead of the password."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "Remote folder; name tokens like %y, %mo, %d and %host work."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host."

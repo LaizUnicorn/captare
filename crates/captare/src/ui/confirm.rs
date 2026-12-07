@@ -5,6 +5,7 @@ use futures::channel::oneshot;
 use gpui::{App, Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
 use crate::theme::Theme;
+use crate::ui::scroll::scrolls;
 use crate::ui::widgets::*;
 
 pub struct Confirm {
@@ -64,21 +65,22 @@ impl ConfirmView {
         let t = Theme::get(cx).clone();
         let s = &self.spec;
         let mut body = div()
+            .id("confirm-body")
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .gap_2()
             .p_5()
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(s.heading.clone())))
-            .child(div().text_color(t.text_muted).child(SharedString::from(s.message.clone())));
+            .child(div().flex_none().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(&s.heading)))
+            .child(div().flex_none().text_color(t.text_muted).child(soft_wrap(&s.message)));
         if !s.details.is_empty() {
-            let mut list = div().id("confirm-details").flex().flex_col().gap_0p5().p_2().rounded_md().bg(t.bg_alt).text_sm().max_h(px(110.0)).overflow_y_scroll();
+            let mut list = div().id("confirm-details").flex().flex_col().gap_0p5().p_2().rounded_md().bg(t.bg_alt).text_sm().flex_none().max_h(px(110.0));
             for d in &s.details {
                 // Never squeezed by the height limit: the list scrolls instead.
                 list = list.child(div().flex_none().truncate().child(SharedString::from(d.clone())));
             }
-            body = body.child(list);
+            body = body.child(scrolls("confirm-details", list));
         }
         if let Some(label) = &s.checkbox {
             let on = self.checked;
@@ -106,7 +108,8 @@ impl ConfirmView {
                 "enter" => v.finish(true, false, w),
                 _ => {}
             }))
-            .child(body)
+            // Long texts (other languages) scroll; the buttons stay.
+            .child(scrolls("confirm-body", body))
             .child(
                 div()
                     .flex()

@@ -41,6 +41,8 @@ pub const NEEDS_KEY: &str = "this archive is locked with a key; choose your priv
 const JUNK: [&str; 3] = ["desktop.ini", "thumbs.db", ".ds_store"];
 /// Folders deeper than this are not looked at.
 const MAX_DEPTH: usize = 16;
+/// Ending of the plain archive that is being locked.
+const INNER: &str = ".inner.partial";
 
 /// A file to put in an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +80,37 @@ fn is_candidate(name: &str) -> bool {
         || lower.ends_with(".partial")
         || lower.ends_with(".age")
         || ArchiveFormat::from_file_name(&lower).is_some())
+}
+
+/// Whether the file holds an age private key. Packed into an archive locked to that very
+/// key it would be lost, and every archive with it.
+fn is_private_key(path: &Path, size: u64) -> bool {
+    const MARK: &[u8] = b"AGE-SECRET-KEY-";
+    // Key files are a few lines of text.
+    size <= 64 * 1024 && fs::read(path).is_ok_and(|b| b.windows(MARK.len()).any(|w| w.eq_ignore_ascii_case(MARK)))
+}
+
+/// Remove plain archives that an interrupted run left under `roots` while it was locking
+/// them. Only for the one run holding the archive lock.
+pub fn remove_leftovers(roots: &[PathBuf]) {
+    fn visit(dir: &Path, depth: usize) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            if t.is_dir() && depth < MAX_DEPTH {
+                visit(&e.path(), depth + 1);
+            } else if t.is_file() && name.strip_suffix(INNER).is_some_and(|n| ArchiveFormat::from_file_name(n).is_some()) {
+                match fs::remove_file(e.path()) {
+                    Ok(()) => log::info!("removed {}, left by an interrupted run", e.path().display()),
+                    Err(err) => log::warn!("can't remove {}: {err}", e.path().display()),
+                }
+            }
+        }
+    }
+    for r in roots {
+        visit(r, 0);
+    }
 }
 
 /// The archives to make for files older than `older_than_days` under `roots`.
@@ -124,7 +157,11 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         if meta.is_dir() {
             subdirs.push(e.path());
         } else if meta.is_file() && is_candidate(&name) {
-            files.push(Member { path: e.path(), name, size: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) });
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if modified < cutoff && is_private_key(&e.path(), meta.len()) {
+                continue;
+            }
+            files.push(Member { path: e.path(), name, size: meta.len(), modified });
         }
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -193,13 +230,14 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// A free archive name: `stem.ext`, else `stem (2).ext`, …
+/// A free archive name: `stem.ext`, else `stem (2).ext`, … A partial archive left by an
+/// interrupted run doesn't take the name: it is written anew.
 fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let mut n = 1;
     loop {
         let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") };
         let p = dir.join(captare_core::fsutil::sanitize_file_name(&name));
-        if fs::symlink_metadata(&p).is_err() && fs::symlink_metadata(with_suffix(&p, ".partial")).is_err() {
+        if fs::symlink_metadata(&p).is_err() {
             return p;
         }
         n += 1;
@@ -253,7 +291,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
         let hashed = formats::write(fmt, opts.level, pw, &group.members, &tmp, cancel)?;
         formats::verify(&hashed, |f| formats::read_file(fmt, &tmp, pw, f)).context("the archive didn't read back correctly")?;
     } else {
-        let inner = with_suffix(&final_path, ".inner.partial");
+        let inner = with_suffix(&final_path, INNER);
         cleanup.0.push(inner.clone());
         let hashed = formats::write(fmt, opts.level, None, &group.members, &inner, cancel)?;
         formats::verify(&hashed, |f| formats::read_file(fmt, &inner, None, f)).context("the archive didn't read back correctly")?;
@@ -299,6 +337,20 @@ pub struct Removed {
     pub files: usize,
     /// Files that changed since they were packed (kept; the archive has the old copy).
     pub kept: usize,
+    /// Files that couldn't be deleted (in use, no permission).
+    pub failed: usize,
+}
+
+/// Whether `archive` (a file name) is one made for `stem`: `stem.7z`, `stem (2).7z.age`, …
+pub fn is_named_for(archive: &str, stem: &str) -> bool {
+    let name = captare_core::fsutil::sanitize_file_name(stem);
+    let Some(rest) = archive.strip_prefix(&name) else { return false };
+    let rest = match rest.strip_prefix(" (").and_then(|r| r.split_once(')')) {
+        Some((n, after)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => after,
+        _ => rest,
+    };
+    let rest = rest.strip_suffix(".age").unwrap_or(rest);
+    ArchiveFormat::ALL.iter().any(|f| rest.strip_prefix('.') == Some(f.extension()))
 }
 
 /// Remove a group's originals once its archive is verified: only files still the same
@@ -307,10 +359,13 @@ pub fn remove_originals(group: &Group) -> Removed {
     let mut r = Removed::default();
     for m in &group.members {
         let same = fs::symlink_metadata(&m.path).is_ok_and(|meta| meta.is_file() && meta.len() == m.size && meta.modified().ok() == Some(m.modified));
-        if same && fs::remove_file(&m.path).is_ok() {
-            r.files += 1;
-        } else {
+        if !same {
             r.kept += 1;
+        } else if let Err(e) = fs::remove_file(&m.path) {
+            log::warn!("can't delete {}: {e}", m.path.display());
+            r.failed += 1;
+        } else {
+            r.files += 1;
         }
     }
     if let Some(folder) = &group.folder {

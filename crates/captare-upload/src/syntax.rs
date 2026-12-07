@@ -211,14 +211,14 @@ fn call(inner: &str, ctx: &Ctx, depth: usize) -> Result<String> {
                 return Ok(String::new());
             }
             match ctx.interact {
-                Some(f) if choices.len() > 1 => f(Interaction::Select { choices }).ok_or_else(|| anyhow!("selection cancelled")),
+                Some(f) if choices.len() > 1 => f(Interaction::Select { choices }).ok_or_else(|| crate::Cancelled("selection cancelled").into()),
                 _ => Ok(choices[0].clone()),
             }
         }
         "prompt" | "inputbox" => {
             let title = if args.is_empty() { "Input".to_string() } else { arg(0).to_string() };
             match ctx.interact {
-                Some(f) => f(Interaction::Input { title, default: arg(1).to_string() }).ok_or_else(|| anyhow!("input cancelled")),
+                Some(f) => f(Interaction::Input { title, default: arg(1).to_string() }).ok_or_else(|| crate::Cancelled("input cancelled").into()),
                 // No dialog available (command line): use the default value, if any.
                 None if args.len() >= 2 => Ok(arg(1).to_string()),
                 None => bail!("{{{name}}} needs a default value when no dialog can be shown"),

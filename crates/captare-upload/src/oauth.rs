@@ -183,9 +183,15 @@ pub fn authorize(
     }
 }
 
+/// Waits a little for the port: a sign-in that was just cancelled may still hold it.
 fn bind_loopback(port: u16) -> Result<TcpListener> {
-    TcpListener::bind(("127.0.0.1", port))
-        .with_context(|| format!("cannot listen on 127.0.0.1:{port} for the sign-in redirect (is another sign-in running?)"))
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            r => return r.with_context(|| format!("cannot listen on 127.0.0.1:{port} for the sign-in redirect (is another sign-in running?)")),
+        }
+    }
 }
 
 /// Tokens from a successful exchange or refresh.
@@ -314,7 +320,7 @@ fn wait_for_redirect(listener: &TcpListener, cancel: &AtomicBool, accept: Accept
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            bail!("sign-in cancelled");
+            return Err(crate::Cancelled("sign-in cancelled").into());
         }
         if Instant::now() > deadline {
             bail!("sign-in timed out after 5 minutes");
@@ -365,6 +371,22 @@ fn handle_redirect(mut stream: TcpStream, accept: Accept) -> Result<Option<Vec<(
     Ok(Some(params))
 }
 
+/// Tokens refreshed since the app started, by (token URL, client ID, the refresh token
+/// used). Some services (Box) take a refresh token only once, and an upload may still hold
+/// the old one: a retry, a parallel upload or the next file of a batch.
+type Refreshed = std::collections::HashMap<(String, String, String), Tokens>;
+static REFRESHED: std::sync::LazyLock<std::sync::Mutex<Refreshed>> = std::sync::LazyLock::new(Default::default);
+
+thread_local! {
+    /// What [`bearer`] refreshed on this thread, so [`crate::upload`] can keep it when the
+    /// upload itself fails.
+    static CHANGED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn take_refreshed() -> Vec<(String, String)> {
+    CHANGED.take()
+}
+
 /// A valid bearer token for `id`, refreshing it when it is about to expire.
 /// Returns the token and any secrets that changed (must be persisted by the app).
 pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(String, Vec<(String, String)>)> {
@@ -374,24 +396,43 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     if expires_at == 0 || expires_at > now + 60 {
         return Ok((token.to_string(), vec![]));
     }
-    let refresh = ctx
+    let mut refresh = ctx
         .secret(id, "refresh_token")
         .ok_or_else(|| anyhow!("{} session expired; sign in again", p.name))?
         .to_string();
     let client_id = ctx.secret(id, "client_id").unwrap_or_default().to_string();
-    let mut form: Vec<(&str, &str)> = vec![("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", &client_id)];
     let secret = ctx.secret(id, "client_secret").map(str::to_string);
+    // Tests point `api_base` at a mock server that also serves the token endpoint.
+    let token_url = if ctx.opt("api_base").trim().is_empty() { p.token_url.to_string() } else { format!("{}/token", ctx.api(p.token_url)) };
+    // Held during the request, so parallel uploads don't spend the same refresh token.
+    let mut done = REFRESHED.lock().unwrap_or_else(|e| e.into_inner());
+    let key = |refresh: &str| (token_url.clone(), client_id.clone(), refresh.to_string());
+    for _ in 0..=done.len() {
+        let Some(t) = done.get(&key(&refresh)) else { break };
+        if t.expires_at == 0 || t.expires_at > now + 60 {
+            let t = t.clone();
+            let changed = t.clone().into_secrets(id);
+            CHANGED.with_borrow_mut(|c| c.extend(changed.clone()));
+            return Ok((t.access_token, changed));
+        }
+        match &t.refresh_token {
+            Some(next) if *next != refresh => refresh = next.clone(),
+            _ => break,
+        }
+    }
+    let mut form: Vec<(&str, &str)> = vec![("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", &client_id)];
     if let Some(s) = secret.as_deref() {
         form.push(("client_secret", s));
     }
-    // Tests point `api_base` at a mock server that also serves the token endpoint.
-    let token_url = if ctx.opt("api_base").trim().is_empty() { p.token_url.to_string() } else { format!("{}/token", ctx.api(p.token_url)) };
     let mut t = token_request(&token_url, &form, ctx.settings, ctx.cancel)?;
     if t.refresh_token.is_none() {
-        t.refresh_token = Some(refresh);
+        t.refresh_token = Some(refresh.clone());
     }
+    done.insert(key(&refresh), t.clone());
     let access = t.access_token.clone();
-    Ok((access, t.into_secrets(id)))
+    let changed = t.into_secrets(id);
+    CHANGED.with_borrow_mut(|c| c.extend(changed.clone()));
+    Ok((access, changed))
 }
 
 // ------------------------------------------------------------------------------ OAuth 1.0a
@@ -503,6 +544,23 @@ pub(crate) fn flickr_authorize(
 mod tests {
     use super::*;
     use crate::mock::{insecure_settings, serve, Reply};
+
+    /// A new sign-in cancels the one still waiting for the browser and gets its port.
+    #[test]
+    fn a_cancelled_sign_in_frees_the_port() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        let first = std::thread::spawn(move || {
+            let r = wait_for_redirect(&l, &c, &|_| true);
+            drop(l);
+            r
+        });
+        cancel.store(true, Ordering::SeqCst);
+        bind_loopback(port).unwrap();
+        assert!(crate::is_cancelled(&first.join().unwrap().unwrap_err()));
+    }
 
     #[test]
     fn oauth1_known_vector() {

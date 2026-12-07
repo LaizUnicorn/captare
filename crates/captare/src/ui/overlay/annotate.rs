@@ -104,7 +104,7 @@ impl Session {
             let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= 7.0 && (hp.y - p.1).abs() <= 7.0));
             if let Some((h, _)) = hit {
                 self.push_undo();
-                self.adrag = Some(ADrag::Handle { index: i, handle: h });
+                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()) });
                 cx.notify();
                 return;
             }
@@ -202,9 +202,10 @@ impl Session {
                 *moved = true;
                 rerender = true;
             }
-            Some(ADrag::Handle { index, handle }) => {
+            Some(ADrag::Handle { index, handle, from }) => {
                 let h = *handle;
-                if let Some(s) = self.shapes.get_mut(*index) {
+                if let Some(s) = self.shapes.get_mut(*index).filter(|s| s.id == from.id) {
+                    s.clone_from(from);
                     s.drag_handle(h, ip, shift);
                 }
                 rerender = true;
@@ -270,7 +271,10 @@ impl Session {
         self.drag = None;
         let scale = self.shot_for(at.0, at.1).map(|s| s.monitor.scale_xy().0 as f32).unwrap_or(1.0);
         let mon = self.layout.monitor_at(at.0 as i32, at.1 as i32).map(|m| m.logical).unwrap_or_else(|| self.layout.bounds());
-        cx.spawn(async move |this, cx| {
+        // Held here: only the surfaces keep the session alive, and without it the capture
+        // would end as cancelled when they close.
+        let session = cx.entity();
+        cx.spawn(async move |_, cx| {
             cx.update(|cx| {
                 for h in handles {
                     let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -287,9 +291,6 @@ impl Session {
                     anyhow::Ok(Some((png, img.width(), img.height())))
                 })
                 .await;
-            let Some(session) = this.upgrade() else {
-                return;
-            };
             cx.update(|cx| {
                 session.update(cx, |s, cx| {
                     s.suspended = false;
@@ -305,11 +306,17 @@ impl Session {
                             s.tool = ATool::Select;
                         }
                         Ok(None) => {}
-                        Err(e) => log::warn!("insert image failed: {e:#}"),
+                        Err(e) => crate::pipeline::error(tr("Cannot insert image"), &e, cx),
                     }
                 });
                 let handles = open_surfaces(&session, cx);
-                session.update(cx, |s, _| s.handles = handles);
+                session.update(cx, |s, _| {
+                    // No surface to go on with: end the capture instead of waiting forever.
+                    if handles.is_empty() {
+                        s.done = None;
+                    }
+                    s.handles = handles;
+                });
             });
         })
         .detach();

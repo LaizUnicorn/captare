@@ -42,7 +42,7 @@ impl ExtraView {
                             })
                         },
                         t,
-                    ))
+                    ).self_start())
                     .when(!self.wm_use_image, |d| {
                         d.child(field).child(Self::stepper("wms", tr("Size"), self.wm_size, (6, 400, 2), |v, n| v.wm_size = n, t, cx)).child(row(tr("Color"), None, colors, t))
                     })
@@ -63,7 +63,7 @@ impl ExtraView {
             )
             .child(card(None, t).child(self.output_row(t, cx)))
             .child(self.run_button("run", tr("Apply to All"), t, cx, |v, cx| v.run_batch(cx)));
-        div().size_full().flex().child(div().flex_1().min_w_0().p_3().child(preview_box(self.preview.clone(), tr("Add images to see a preview"), t))).child(side).into_any_element()
+        div().size_full().flex().child(div().flex_1().min_w_0().p_3().child(preview_box(self.preview.clone(), tr("Add images to see a preview"), t))).child(crate::ui::scroll::scrolls("side-bar", side)).into_any_element()
     }
 
     pub(super) fn beautifier_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -104,7 +104,7 @@ impl ExtraView {
                     .child(icon_text_button("upload", "upload", tr("Upload"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.upload_result(cx))))
                     .child(icon_text_button("save", "save", tr("Save…"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.save_result(cx))))
             }));
-        div().size_full().flex().child(div().flex_1().min_w_0().p_3().child(preview_box(self.preview.clone(), tr("Choose an image to beautify"), t))).child(side).into_any_element()
+        div().size_full().flex().child(div().flex_1().min_w_0().p_3().child(preview_box(self.preview.clone(), tr("Choose an image to beautify"), t))).child(crate::ui::scroll::scrolls("side-bar", side)).into_any_element()
     }
 
     pub(super) fn comparer_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -134,7 +134,7 @@ impl ExtraView {
                     })
                 },
                 t,
-            ));
+            ).self_start());
         let view: gpui::AnyElement = match self.cmp_mode {
             CompareMode::SideBySide => div()
                 .size_full()
@@ -246,7 +246,6 @@ impl ExtraView {
                 }),
             ));
         }
-        let preview = self.source.as_ref().map(|s| crate::images::to_render(&captare_image::encode::thumbnail(s, 256, 256)));
         let name = self.files.first().map(|p| p.display().to_string()).unwrap_or_else(|| tr("No image chosen").into());
         div()
             .size_full()
@@ -261,14 +260,14 @@ impl ExtraView {
                     .child(icon_text_button("pick", "image", tr("Choose Image…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(Pick::Single, cx))))
                     .child(div().flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).child(name)),
             )
-            .child(div().h(px(180.0)).child(preview_box(preview, tr("Choose a PNG (ideally square, 256 px or larger)"), t)))
+            .child(div().h(px(180.0)).child(preview_box(self.preview.clone(), tr("Choose a PNG (ideally square, 256 px or larger)"), t)))
             .child(card(Some(tr("Sizes in the Icon")), t).child(sizes))
             .child(self.run_button("run", tr("Create Icon…"), t, cx, |v, cx| v.make_icon(cx)))
             .into_any_element()
     }
 
     pub(super) fn metadata_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let mut table = div().id("meta").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().rounded_md().border_1().border_color(t.border).bg(t.surface);
+        let mut table = div().id("meta").flex().flex_col().flex_1().min_h_0().rounded_md().border_1().border_color(t.border).bg(t.surface);
         for (i, (k, v)) in self.meta.iter().enumerate() {
             table = table.child(
                 div()
@@ -304,7 +303,7 @@ impl ExtraView {
             .child(if self.meta.is_empty() {
                 div().flex_1().child(muted(tr("Choose an image to see its EXIF, PNG text and file information."), t)).into_any_element()
             } else {
-                table.into_any_element()
+                crate::ui::scroll::scrolls("meta-bar", table).into_any_element()
             })
             .into_any_element()
     }

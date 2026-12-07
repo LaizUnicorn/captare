@@ -580,7 +580,7 @@ impl BgRemover {
                     .child(if self.source.is_some() { tr("Working…") } else { tr("Open an image to remove its background") })
                     .into_any_element(),
             });
-        window_root(&t).child(div().flex_1().min_h_0().flex().child(preview).child(self.side(&t, cx))).children(status_bar(&self.status, self.busy, &t))
+        window_root(&t).child(div().flex_1().min_h_0().flex().child(preview).child(crate::ui::scroll::scrolls("side-bar", self.side(&t, cx)))).children(status_bar(&self.status, self.busy, &t))
     }
 }
 

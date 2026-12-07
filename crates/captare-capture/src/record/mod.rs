@@ -22,12 +22,23 @@ use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
+mod finish;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "macos"))]
 mod native;
 #[cfg(windows)]
 mod wasapi;
+
+pub use finish::{Finished, Kept, list};
+use finish::{keep_beside, playable, replace_file, temp_id, wait_at_most, wait_writer};
+
+/// A sound source of a recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundSource {
+    System,
+    Microphone,
+}
 
 #[derive(Debug, Clone)]
 pub struct RecordingOptions {
@@ -90,6 +101,8 @@ pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<Child> + Send>;
 
 /// A running recording.
 pub struct Recorder {
+    /// In the names of its temporary files.
+    id: String,
     procs: Vec<Child>,
     started: Instant,
     /// Paused since then (the ffmpeg run of the last segment has ended).
@@ -108,6 +121,11 @@ pub struct Recorder {
     intermediate: Option<PathBuf>,
     /// Graceful stop already requested (max duration reached).
     stopping: bool,
+    /// A process of this recording failed or had to be killed: its file is checked before
+    /// it counts as saved.
+    failed: Option<String>,
+    /// Sound sources asked for that could not be started.
+    missing_sound: Vec<SoundSource>,
     /// Keeps platform session state (portal session/connection) alive.
     #[allow(dead_code)]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
@@ -158,6 +176,7 @@ impl Recorder {
         stop_mode: StopMode,
     ) -> Recorder {
         Recorder {
+            id: temp_id(),
             procs,
             started: Instant::now(),
             paused_at: None,
@@ -168,6 +187,8 @@ impl Recorder {
             opts,
             intermediate,
             stopping: false,
+            failed: None,
+            missing_sound: Vec::new(),
             keepalive,
             stop_mode,
             #[cfg(windows)]
@@ -194,6 +215,11 @@ impl Recorder {
         self.cleanup.push(path);
     }
 
+    /// Sound sources asked for that are not being recorded (no such device).
+    pub fn missing_sound(&self) -> &[SoundSource] {
+        &self.missing_sound
+    }
+
     /// Whether [`Recorder::pause`] works here.
     pub fn can_pause(&self) -> bool {
         self.respawn.is_some()
@@ -218,17 +244,19 @@ impl Recorder {
         self.paused_at = Some(Instant::now());
         self.request_stop();
         if let Some(mut c) = self.procs.pop() {
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while matches!(c.try_wait(), Ok(None)) {
-                if Instant::now() > deadline {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(30));
-            }
+            let ended = wait_writer(&mut c);
+            self.note_end(ended);
         }
         Ok(())
+    }
+
+    fn note_end(&mut self, ended: Option<std::process::ExitStatus>) {
+        let why = match ended {
+            Some(st) if st.success() => return,
+            Some(st) => st.to_string(),
+            None => "the encoder stopped responding".into(),
+        };
+        self.failed.get_or_insert(why);
     }
 
     /// Resume into a new segment.
@@ -237,7 +265,7 @@ impl Recorder {
         let Some(respawn) = self.respawn.as_mut() else { return Ok(()) };
         let first = self.segments.first().cloned().ok_or_else(|| anyhow!("no recording to resume"))?;
         let ext = first.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
-        let seg = crate::util::runtime_dir()?.join(format!("rec-{}-seg{}.{ext}", std::process::id(), self.segments.len() + 1));
+        let seg = crate::util::runtime_dir()?.join(format!("rec-{}-seg{}.{ext}", self.id, self.segments.len() + 1));
         let mut child = respawn(&seg)?;
         // The sound resumes with the video.
         #[cfg(windows)]
@@ -303,48 +331,37 @@ impl Recorder {
         }
     }
 
-    /// Stop gracefully and return the finished file.
-    pub fn stop(mut self) -> Result<PathBuf> {
+    /// Stop gracefully and return the finished file. When it can't be finished, what was
+    /// recorded is kept beside the output and the error is a [`Kept`].
+    pub fn stop(mut self) -> Result<Finished> {
         if !self.stopping && self.paused_at.is_none() {
             self.request_stop();
         }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut failed = None;
-        for c in self.procs.iter_mut() {
-            loop {
-                match c.try_wait() {
-                    Ok(Some(st)) => {
-                        if !st.success() && failed.is_none() {
-                            failed = Some(st);
-                        }
-                        break;
-                    }
-                    Ok(None) if Instant::now() > deadline => {
-                        let _ = c.kill();
-                        let _ = c.wait();
-                        break;
-                    }
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
-                }
-            }
+        // The last process writes the file. One before it only feeds it: when that doesn't
+        // stop, ending it lets the writer finish with what it got.
+        let mut procs = std::mem::take(&mut self.procs);
+        let writer = procs.len().saturating_sub(1);
+        for (i, c) in procs.iter_mut().enumerate() {
+            let ended = if i == writer { wait_writer(c) } else { wait_at_most(c, Duration::from_secs(30)) };
+            self.note_end(ended);
         }
         drop(self.keepalive.take());
         // Join the segments of a paused recording into the first one.
         if self.segments.len() > 1 {
             let parts: Vec<PathBuf> = self.segments.iter().filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0)).cloned().collect();
-            let joined = join_segments(&parts, &self.segments[0]);
+            let joined = match parts.iter().find(|p| !playable(p)) {
+                Some(p) => Err(anyhow!("{} is damaged", p.display())),
+                None => crate::util::runtime_dir().and_then(|dir| join_segments(&parts, &self.segments[0], &dir, &self.id)),
+            };
+            if let Err(e) = joined {
+                return Err(self.keep(&parts, format!("the recording's parts could not be joined: {e:#}")));
+            }
             for p in &self.segments[1..] {
                 let _ = std::fs::remove_file(p);
             }
-            if let Err(e) = joined {
-                log::warn!("joining the recording's parts failed, keeping the first: {e:#}");
-            }
         }
         #[cfg(windows)]
-        let audio = self.audio.take();
-        #[cfg(windows)]
-        let produced = self.intermediate.clone().or_else(|| audio.as_ref().map(|a| a.video.clone())).unwrap_or_else(|| self.opts.output.clone());
+        let produced = self.intermediate.clone().or_else(|| self.audio.as_ref().map(|a| a.video.clone())).unwrap_or_else(|| self.opts.output.clone());
         #[cfg(not(windows))]
         let produced = self.intermediate.clone().unwrap_or_else(|| self.opts.output.clone());
         let ok = std::fs::metadata(&produced).map(|m| m.len() > 0).unwrap_or(false);
@@ -353,21 +370,48 @@ impl Recorder {
                 let _ = std::fs::remove_file(i);
             }
             #[cfg(windows)]
-            if let Some(a) = audio {
+            if let Some(a) = self.audio.take() {
                 a.discard();
             }
-            return Err(anyhow!("recording failed{}", failed.map(|s| format!(" ({s})")).unwrap_or_default()));
+            return Err(anyhow!("recording failed{}", self.failed.take().map(|s| format!(" ({s})")).unwrap_or_default()));
+        }
+        // Ended by an error (the screen went away, the disk is full): often still a good
+        // file up to there.
+        if let Some(why) = self.failed.take() {
+            if !playable(&produced) {
+                return Err(self.keep(&[produced], format!("the recording could not be completed ({why})")));
+            }
+            log::warn!("the recording ended early ({why}); its file is fine up to there");
         }
         if let Some(tmp) = self.intermediate.take() {
-            let r = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps);
+            if let Err(e) = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps) {
+                // What was converted so far.
+                let _ = std::fs::remove_file(&self.opts.output);
+                return Err(self.keep(&[tmp], format!("the recording could not be converted: {e:#}")));
+            }
             let _ = std::fs::remove_file(&tmp);
-            r?;
         }
+        #[allow(unused_mut)]
+        let mut separate_sound = Vec::new();
         #[cfg(windows)]
-        if let Some(a) = audio {
-            a.finish(&self.opts.output, self.opts.format)?;
+        if let Some(a) = self.audio.take() {
+            separate_sound = a.finish(&self.opts.output, self.opts.format)?;
         }
-        Ok(self.opts.output.clone())
+        Ok(Finished { file: self.opts.output.clone(), separate_sound })
+    }
+
+    /// Finishing failed: put what was recorded (`videos` and the sound) beside the output.
+    fn keep(&mut self, videos: &[PathBuf], reason: String) -> anyhow::Error {
+        #[allow(unused_mut)]
+        let mut files = keep_beside(videos, &self.opts.output);
+        #[cfg(windows)]
+        if let Some(a) = self.audio.take() {
+            files.extend(a.keep_sound(&self.opts.output));
+        }
+        if files.is_empty() {
+            return anyhow!("{reason}");
+        }
+        Kept { reason, files }.into()
     }
 
     /// Stop immediately and delete any output.
@@ -430,14 +474,13 @@ pub(crate) fn path_arg(p: &Path) -> std::ffi::OsString {
 }
 
 /// Join `parts` (same codec and size) into `into` without re-encoding. `into` may be
-/// one of the parts.
-fn join_segments(parts: &[PathBuf], into: &Path) -> Result<()> {
+/// one of the parts; it and the other parts are unchanged when this fails. Temporary
+/// files go to `dir`.
+fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result<()> {
     if parts.is_empty() {
         bail!("no part was recorded");
     }
-    let dir = crate::util::runtime_dir()?;
-    let pid = std::process::id();
-    let list = dir.join(format!("rec-{pid}-parts.txt"));
+    let list = dir.join(format!("rec-{id}-parts.txt"));
     let mut text = String::new();
     for p in parts {
         let abs = path_arg(p).to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
@@ -445,7 +488,7 @@ fn join_segments(parts: &[PathBuf], into: &Path) -> Result<()> {
     }
     std::fs::write(&list, text)?;
     let ext = into.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!("rec-{pid}-joined.{ext}"));
+    let tmp = dir.join(format!("rec-{id}-joined.{ext}"));
     let mut c = Command::new(ffmpeg()?);
     c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(path_arg(&list));
     c.args(["-c", "copy"]);
@@ -461,12 +504,11 @@ fn join_segments(parts: &[PathBuf], into: &Path) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
     }
-    let _ = std::fs::remove_file(into);
-    if std::fs::rename(&tmp, into).is_err() {
-        std::fs::copy(&tmp, into)?;
+    let r = replace_file(&tmp, into);
+    if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    Ok(())
+    r
 }
 
 /// Windows: run a console tool without flashing a console window.
@@ -551,7 +593,75 @@ pub(crate) fn even(v: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use super::finish::tests::Dir;
     use super::*;
+
+    fn ended(output: &Path, format: VideoFormat, intermediate: Option<PathBuf>) -> Recorder {
+        let opts = RecordingOptions { output: output.to_path_buf(), format, ..Default::default() };
+        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None, StopMode::FfmpegQ);
+        r.stopping = true;
+        r
+    }
+
+    /// A one-second clip, or `None` without ffmpeg.
+    fn clip(path: &Path) -> Option<()> {
+        let mut c = Command::new(ffmpeg().ok()?);
+        c.args(["-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-c:v", "mpeg4"]).arg(path_arg(path));
+        no_window(&mut c);
+        c.status().ok()?.success().then_some(())
+    }
+
+    #[test]
+    fn a_failed_conversion_keeps_the_recording() {
+        let d = Dir::new();
+        let (tmp, out) = (d.file("run/rec.ts", b"not a video"), d.0.join("clip.gif"));
+        let e = ended(&out, VideoFormat::Gif, Some(tmp)).stop().unwrap_err();
+        let kept = &e.downcast_ref::<Kept>().expect("kept").files;
+        assert_eq!(kept, &[d.0.join("clip.ts")]);
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"not a video");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn parts_that_cannot_be_joined_are_all_kept() {
+        let d = Dir::new();
+        let out = d.file("clip.mp4", b"one");
+        let mut r = ended(&out, VideoFormat::Mp4, None);
+        r.segments = vec![out.clone(), d.file("run/seg2.mp4", b"two"), d.file("run/seg3.mp4", b"three")];
+        let e = r.stop().unwrap_err();
+        let kept = &e.downcast_ref::<Kept>().expect("kept").files;
+        assert_eq!(kept.iter().map(|p| std::fs::read(p).unwrap()).collect::<Vec<_>>(), [&b"one"[..], b"two", b"three"]);
+        assert!(kept.iter().all(|p| p.parent() == out.parent()));
+    }
+
+    #[test]
+    fn parts_are_joined_into_the_first() {
+        let d = Dir::new();
+        let (one, two) = (d.0.join("clip.mp4"), d.0.join("seg2.mp4"));
+        if clip(&one).and(clip(&two)).is_none() {
+            return; // no ffmpeg here
+        }
+        let before = std::fs::metadata(&one).unwrap().len();
+        join_segments(&[one.clone(), two.clone()], &one, &d.0, "t").unwrap();
+        assert!(playable(&one) && std::fs::metadata(&one).unwrap().len() > before);
+        assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2, "temporary files left");
+    }
+
+    #[test]
+    fn a_failed_encoder_is_not_reported_as_saved() {
+        let d = Dir::new();
+        let out = d.file("clip.mp4", b"no index");
+        let mut r = ended(&out, VideoFormat::Mp4, None);
+        r.note_end(None);
+        let e = r.stop().unwrap_err();
+        assert_eq!(e.downcast_ref::<Kept>().expect("kept").files, std::slice::from_ref(&out));
+        // One that ended with an error but left a good file is saved.
+        if clip(&out).is_some() {
+            let mut r = ended(&out, VideoFormat::Mp4, None);
+            r.note_end(None);
+            assert_eq!(r.stop().unwrap().file, out);
+        }
+    }
 
     #[test]
     fn output_args() {

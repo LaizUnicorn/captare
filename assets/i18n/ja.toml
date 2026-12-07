@@ -17,10 +17,25 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "履歴を開けません ({error})。新しい項目は Captare を終了するまでしか保持されず、アーカイブも行われません。"
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare のファイルを読み込めませんでした"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare が {version} に更新されました"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "ウィンドウは作業中の画面の後ろに開いています。"
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "{file} を読み込めないため、このファイルなしで Captare を起動しました: {reason}\nファイルはそのまま残し、変更は保存しません。ファイルを修復するか、名前を変更または削除して最初からやり直し、Captare を再起動してください。"
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "コピーは {path} にあります"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "設定を保存できませんでした"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "画像を開けません"
@@ -68,6 +83,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "アーカイブの暗号化には公開鍵が必要です。「設定 → アーカイブ」で追加または作成してください"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "アーカイブは行われませんでした: 履歴データベースを開けないため、ファイルの移動先を記録できません"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "アーカイブ処理は既に実行中です"
 
 # crates/captare/src/archiving.rs
@@ -84,6 +102,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "{count} 個のファイルは圧縮後に変更されたため、残しました"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "アーカイブ済みの {count} 個のファイルを削除できませんでした。次回の実行時に再試行します"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} 個のファイルは大きすぎるため、アップロード先でアーカイブできません"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "従来型の鍵でロック: 耐量子鍵が設定されていません"
@@ -249,6 +273,9 @@
 "Cannot open the file manager" = "ファイルマネージャーを開けません"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "アップロードしましたが、問題があります"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "{n} 回失敗しました"
 
 # crates/captare/src/pipeline.rs
@@ -262,6 +289,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "リンクを開けません"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "ファイルまたはフォルダーを開けません"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "クリップボードにコピーできません"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "設定ファイルを読み込めません。現在の設定を引き続き使用します"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "保存済みのパスワードとキーを読み込めません。現在のものを引き続き使用します"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "リンクの共有に失敗しました"
@@ -871,6 +910,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "画像を開く"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "コピーに失敗しました"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "枠線"
@@ -2412,6 +2454,9 @@
 "Settings" = "設定"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "検索に一致する設定はありません。"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "全般"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2448,7 +2493,7 @@
 "Start Minimized to Tray" = "起動時にトレイに最小化"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "トレイアイコンの表示中は、起動時にウィンドウを開きません"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Captare を開いてもトレイアイコンだけを表示します。ログイン時の起動では常にこの動作になります。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "デスクトップと同時に起動"
@@ -2634,7 +2679,7 @@
 "Upload Timeout" = "アップロードのタイムアウト"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "これより時間がかかるアップロードは中止します"
+"Give up on an upload that makes no progress for this long" = "この時間進まないアップロードを中止します"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 秒"
@@ -2751,6 +2796,9 @@
 "Reload Config" = "設定を再読み込み"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "設定を検索"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "システム ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2829,6 +2877,9 @@
 "Watch Folder" = "フォルダーを監視"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "フォルダーのダイアログを開けません"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "バックアップ"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2836,6 +2887,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "設定をエクスポート"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "設定をエクスポートしました"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "設定をエクスポートできません"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "設定をインポート…"
@@ -3046,6 +3103,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "独自のコピー形式"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "他のページ"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "履歴と「アップロード後」ウィンドウに追加される「コピー」の選択肢です。同じ変数を使えます。"
@@ -3293,6 +3353,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "元のサイズ (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "録画が完了していません"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "ファイルは録画フォルダーと {dir} に残っています"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "閉じる (Esc)"
 
@@ -3300,10 +3366,28 @@
 "Cannot start recording" = "録画を開始できません"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "システム音声は録音されていません: 使用できる出力デバイスがありません。"
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "マイクは録音されていません: 見つからないか、使用できません。"
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "音声は録音されていません"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "録画を破棄しました"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "録画を終了処理中…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "動画に音声を追加できませんでした"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "音声は別に保存しました: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "録画済みの部分は残っています: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "録画に失敗しました"
@@ -3415,6 +3499,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "このウィンドウは自動でスクロールしません。ゆっくりスクロールしてください。動きが止まるとキャプチャが終了します。"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "スクロールキャプチャが途中で終了しました"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "仕上げています…"
@@ -3615,6 +3702,9 @@
 "Key File" = "鍵ファイル"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "キーはアーカイブ対象のフォルダーの外に保存してください"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "秘密鍵を {path} に保存しました。コピーを安全な場所に保管してください"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3670,6 +3760,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "クリップボードビューアー"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { other = "{n} 個のファイルが失敗しました (最初: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { other = "テキスト · {n} 文字" }
@@ -6257,7 +6350,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH の秘密鍵ファイル。パスワードの代わりに使用されます。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "リモートフォルダー。%y、%mo、%d、%host などの名前トークンが使えます。"
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "リモートフォルダー。%y、%mo、%d、%host などの名前トークンを使えます。ログインフォルダーから始まり、先頭に / を付けるとサーバーのルートから始まります。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP ホームパス + サブフォルダー + ファイル名。空 = <protocol>://host/sub-folder/file。%host = ホスト。"
@@ -6357,6 +6450,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "システムトレイがありません"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "監視フォルダーが機能していません"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "監視フォルダーが見つかりません"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} は利用可能になりしだい監視されます。"
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME は AppIndicator 拡張機能があるときだけトレイアイコンを表示します。gnome-shell-extension-appindicator をインストールし、「拡張機能」で「AppIndicator and KStatusNotifierItem Support」をオンにしてから、ログアウトして再ログインしてください。"
@@ -6758,4 +6860,7 @@
 "Skip this version" = "このバージョンをスキップ"
 "Downloading Captare {version}…" = "Captare {version} をダウンロード中…"
 "Update failed" = "アップデートに失敗しました"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "アップデートは録画の完了後にインストールされます。"
 "Update installed" = "アップデートをインストールしました"

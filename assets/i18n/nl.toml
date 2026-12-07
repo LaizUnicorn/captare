@@ -17,10 +17,25 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "De geschiedenis kan niet worden geopend ({error}). Nieuwe items blijven alleen bewaard tot Captare wordt afgesloten en er wordt niets gearchiveerd."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare kon zijn bestanden niet lezen"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare is bijgewerkt naar {version}"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Het venster staat open achter je werk."
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "{file} kan niet worden gelezen, dus Captare is zonder dit bestand gestart: {reason}\nHet bestand blijft zoals het is en wijzigingen worden niet opgeslagen. Herstel het, of hernoem of verwijder het om opnieuw te beginnen, en start Captare daarna opnieuw."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "Er staat een kopie in {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "Instellingen niet opgeslagen"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs
 "Cannot open image" = "Kan afbeelding niet openen"
@@ -68,6 +83,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "Archiefversleuteling heeft een openbare sleutel nodig; voeg er een toe of maak er een aan via Instellingen → Archief"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "Er is niets gearchiveerd: de geschiedenisdatabase kan niet worden geopend, dus zou nergens staan waar de bestanden zijn gebleven"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "Archiveren is al bezig"
 
 # crates/captare/src/archiving.rs
@@ -84,6 +102,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "{count} bestanden zijn gewijzigd sinds ze werden ingepakt en zijn behouden"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} gearchiveerde bestanden konden niet worden verwijderd; Captare probeert het bij de volgende keer opnieuw"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} bestanden zijn te groot om op hun bestemming te archiveren"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Vergrendeld met klassieke sleutels: er is geen post-quantumsleutel ingesteld"
@@ -249,6 +273,9 @@
 "Cannot open the file manager" = "Kan bestandsbeheerder niet openen"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "Geüpload, met een probleem"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "{n} keer mislukt"
 
 # crates/captare/src/pipeline.rs
@@ -262,6 +289,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "Kan de link niet openen"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "Kan het bestand of de map niet openen"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "Kan niet naar het klembord kopiëren"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "Het instellingenbestand kan niet worden gelezen; de huidige instellingen blijven in gebruik"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "Opgeslagen wachtwoorden en sleutels kunnen niet worden gelezen; de huidige blijven in gebruik"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Link delen mislukt"
@@ -871,6 +910,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Afbeelding openen"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "Kopiëren mislukt"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "Rand"
@@ -2412,6 +2454,9 @@
 "Settings" = "Instellingen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "Geen instellingen gevonden voor je zoekopdracht."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "Algemeen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2448,7 +2493,7 @@
 "Start Minimized to Tray" = "Geminimaliseerd naar systeemvak starten"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "Bij het starten geen venster openen zolang het systeemvakpictogram wordt getoond"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Bij het openen toont Captare alleen het systeemvakpictogram. Bij het starten na aanmelden is dat altijd zo."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "Starten met het bureaublad"
@@ -2634,7 +2679,7 @@
 "Upload Timeout" = "Time-out voor uploaden"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "Een upload die langer duurt afbreken"
+"Give up on an upload that makes no progress for this long" = "Een upload opgeven die zo lang niet vordert"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 s"
@@ -2751,6 +2796,9 @@
 "Reload Config" = "Configuratie herladen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "Instellingen zoeken"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Systeem ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2829,6 +2877,9 @@
 "Watch Folder" = "Map volgen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "Kan het mapvenster niet openen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Back-up"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2836,6 +2887,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "Instellingen exporteren"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "Instellingen geëxporteerd"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "Kan de instellingen niet exporteren"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "Instellingen importeren…"
@@ -3046,6 +3103,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "Je kopieerformaten"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "Op andere pagina's"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Extra \"Kopiëren\"-keuzes in Geschiedenis en het venster Na uploaden, met dezelfde variabelen."
@@ -3293,6 +3353,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Oorspronkelijke grootte (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "Opname niet voltooid"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "De bestanden blijven bewaard in de opnamemap en in {dir}"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "Sluiten (Esc)"
 
@@ -3300,10 +3366,28 @@
 "Cannot start recording" = "Kan opname niet starten"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "Het systeemgeluid wordt niet opgenomen: geen enkel uitvoerapparaat werkt."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "De microfoon wordt niet opgenomen: er is er geen gevonden of hij kan niet worden gebruikt."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "Geluid niet opgenomen"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Opname verworpen"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "Opname afronden…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "Het geluid kon niet aan de video worden toegevoegd"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "Het is apart opgeslagen: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "Wat is opgenomen, blijft bewaard: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Opname mislukt"
@@ -3415,6 +3499,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Dit venster scrolt niet vanzelf. Scroll er langzaam door; het vastleggen stopt zodra het niet meer beweegt."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "Scrollende opname voortijdig beëindigd"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Afronden…"
@@ -3615,6 +3702,9 @@
 "Key File" = "Sleutelbestand"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "Sla de sleutel op buiten de mappen die worden gearchiveerd"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Privésleutel opgeslagen in {path}. Bewaar een kopie op een veilige plek"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3670,6 +3760,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "Klembordviewer"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { one = "{n} bestand mislukt ({error})", other = "{n} bestanden mislukt (eerste: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { one = "Tekst · {n} teken", other = "Tekst · {n} tekens" }
@@ -6257,7 +6350,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH-bestand met persoonlijke sleutel; wordt gebruikt in plaats van het wachtwoord."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "Externe map; naamtokens zoals %y, %mo, %d en %host werken."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Map op de server; naamcodes zoals %y, %mo, %d en %host werken. Begint in de aanmeldmap, of in de hoofdmap van de server met een / vooraan."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP-basispad + submap + bestandsnaam. Leeg = <protocol>://host/submap/bestand. %host = host."
@@ -6357,6 +6450,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "Geen systeemvak"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "Gevolgde mappen werken niet"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "Gevolgde map niet gevonden"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} wordt gevolgd zodra de map er is."
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME toont pictogrammen in het systeemvak alleen met de AppIndicator-extensie: installeer gnome-shell-extension-appindicator, zet “AppIndicator and KStatusNotifierItem Support” aan in Extensies en meld je daarna af en weer aan."
@@ -6758,4 +6860,7 @@
 "Skip this version" = "Deze versie overslaan"
 "Downloading Captare {version}…" = "Captare {version} downloaden…"
 "Update failed" = "Update mislukt"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "De update wordt geïnstalleerd zodra de opname klaar is."
 "Update installed" = "Update geïnstalleerd"

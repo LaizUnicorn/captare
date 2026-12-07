@@ -355,11 +355,10 @@ impl GifTrimmer {
         };
         window_root(&t)
             .child(
-                div()
+                crate::ui::scroll::scrolls("gif-bar", div()
                     .id("gif-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .p_4()
                     .flex()
                     .flex_col()
@@ -372,7 +371,7 @@ impl GifTrimmer {
                             .child(icon_text_button("pick", "gif", tr("Open GIF…"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.pick(cx))))
                             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).child(name)),
                     )
-                    .child(body),
+                    .child(body)),
             )
             .children(status_bar(&self.status, self.busy, &t))
     }

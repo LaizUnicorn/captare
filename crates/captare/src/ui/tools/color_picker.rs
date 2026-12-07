@@ -68,7 +68,7 @@ impl ToolView {
                 .gap_2()
                 .child(div().w(px(64.0)).text_xs().text_color(t.text_muted).child(label))
                 .child(div().flex_1().text_sm().font_family("monospace").child(value))
-                .child(icon_button("copy", tr("Copy"), t).on_click(move |_, _, cx| {
+                .child(icon_button("copy", tr("Copy"), t).id(gpui::ElementId::Name(format!("copy-{label}").into())).on_click(move |_, _, cx| {
                     let s = v2.clone();
                     cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
                 }))

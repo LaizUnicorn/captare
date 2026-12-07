@@ -3,6 +3,7 @@
 use captare_core::config::{ArchiveEncryption, ArchiveFormat, ArchiveLevel};
 use captare_tools::archive::keys::{self, KeyKind, KeyPair};
 
+use super::setting_rows::{Rows, block, card, row, segmented};
 use crate::ui::main_window::*;
 
 fn format_label(f: ArchiveFormat) -> &'static str {
@@ -15,13 +16,14 @@ fn format_label(f: ArchiveFormat) -> &'static str {
 }
 
 impl MainWindow {
-    pub(in crate::ui::main_window) fn archive_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(in crate::ui::main_window) fn archive_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let a = AppState::config(cx).archive.clone();
         let ent = cx.entity();
         let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
         let (r1, r2, r3, r4) = (refresh.clone(), refresh.clone(), refresh.clone(), refresh.clone());
         let formats: Vec<(ArchiveFormat, &'static str)> = ArchiveFormat::ALL.iter().map(|f| (*f, format_label(*f))).collect();
-        let mut c = card(Some(tr("Archive")), t)
+        let locked = crate::ui::motion::fold("set-encrypt", a.encrypt, window, cx);
+        card(Some(tr("Archive")), t)
             .child(row(
                 tr("Archive Old Captures"),
                 Some(tr("Once a day, pack screenshots and recordings older than the age below into archives that follow your folder layout (one per month, week or year folder). The originals are removed only after every file is read back from the archive and matches. Also adds the Archive viewer")),
@@ -102,9 +104,9 @@ impl MainWindow {
                 Some(tr("Lock new archives so only you can open them")),
                 self.toggle("arch-encrypt", a.encrypt, |c| c.archive.encrypt = !c.archive.encrypt, t),
                 t,
-            ));
-        if a.encrypt {
-            c = c.child(row(
+            ))
+        .group(locked, false, |g| {
+            let c = g.child(row(
                 tr("Lock With"),
                 Some(match a.encryption {
                     ArchiveEncryption::PostQuantum => tr("Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key"),
@@ -123,7 +125,7 @@ impl MainWindow {
                 ),
                 t,
             ));
-            c = match a.encryption {
+            match a.encryption {
                 ArchiveEncryption::Password => c.child(row(
                     tr("Password"),
                     Some(tr("Kept encrypted with your other secrets; needed to open the archives")),
@@ -131,9 +133,10 @@ impl MainWindow {
                     t,
                 )),
                 _ => self.key_rows(c, &a.public_keys, a.encryption, a.key_file.clone(), t, window, cx),
-            };
-        }
-        c.child(
+            }
+        })
+        .child(block(
+            format!("{} {}", tr("Archive Now"), tr("Open Archive Viewer")),
             div()
                 .flex()
                 .flex_wrap()
@@ -142,11 +145,11 @@ impl MainWindow {
                 .pt_2()
                 .child(icon_text_button("arch-now", "archive", tr("Archive Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::archiving::run(true, cx)))
                 .child(icon_text_button("arch-view", "folder", tr("Open Archive Viewer"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::archive_window::open(cx))),
-        )
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn key_rows(&mut self, mut c: gpui::Div, keys_set: &[String], method: ArchiveEncryption, key_file: Option<std::path::PathBuf>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn key_rows(&mut self, mut c: Rows, keys_set: &[String], method: ArchiveEncryption, key_file: Option<std::path::PathBuf>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let want = if method == ArchiveEncryption::Classic { KeyKind::Classic } else { KeyKind::PostQuantum };
         let mut list = div().flex().flex_col().gap_1();
         for (i, k) in keys_set.iter().enumerate() {
@@ -157,7 +160,9 @@ impl MainWindow {
                 None => (tr("Invalid"), t.danger),
             };
             let unused = kind.is_some_and(|kd| kd != want) && keys_set.iter().any(|o| keys::parse_public(o).ok() == Some(want));
-            let short = if k.len() > 28 { format!("{}…{}", &k[..18], &k[k.len() - 8..]) } else { k.clone() };
+            // By characters: a key edited into the config by hand can hold anything.
+            let chars: Vec<char> = k.chars().collect();
+            let short = if chars.len() > 28 { format!("{}…{}", chars[..18].iter().collect::<String>(), chars[chars.len() - 8..].iter().collect::<String>()) } else { k.clone() };
             let full = k.clone();
             list = list.child(
                 div()
@@ -167,7 +172,7 @@ impl MainWindow {
                     .child(badge(label, color))
                     .child(div().id(ElementId::Name(format!("arch-key-{i}").into())).flex_1().min_w_0().truncate().text_xs().font_family("monospace").tooltip(text_tooltip(full)).child(short))
                     .when(unused, |d| d.child(muted(tr("not used with this choice"), t).text_xs()))
-                    .child(icon_button("trash", tr("Remove"), t).size(px(24.0)).on_click(move |_, _, cx| {
+                    .child(icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("arch-key-rm-{i}").into())).size(px(24.0)).on_click(move |_, _, cx| {
                         AppState::update_config(cx, |c| {
                             if i < c.archive.public_keys.len() {
                                 c.archive.public_keys.remove(i);
@@ -255,6 +260,8 @@ impl MainWindow {
 
     /// Make a key pair, ask where to save the private key, and add the public key.
     fn create_key(&mut self, kind: KeyKind, cx: &mut Context<Self>) {
+        let cfg = &AppState::config(cx);
+        let captures = [cfg.output.screenshots_dir.clone(), cfg.recording.output_dir.clone()];
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
@@ -262,6 +269,13 @@ impl MainWindow {
                     let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save Your Private Key"), "captare-archive-key.txt", &[(tr("Key File"), &["txt"])])? else {
                         return anyhow::Ok(None);
                     };
+                    // Beside the archives it opens, whoever gets those gets the key too.
+                    let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+                    if let Some(folder) = path.parent().map(real)
+                        && captures.iter().any(|c| folder.starts_with(real(c)))
+                    {
+                        anyhow::bail!("{}", tr("Save the key outside the folders that are archived"));
+                    }
                     captare_core::fsutil::atomic_write(&path, pair.identity_file_text().as_bytes(), 0o600)?;
                     // Check the saved file opens before the public key is used.
                     keys::load_identities(&path)?;

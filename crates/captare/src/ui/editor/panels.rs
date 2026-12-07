@@ -5,20 +5,20 @@ use crate::ui::widgets::stepper;
 
 impl Editor {
     pub(super) fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut tools = div().id("editor-tools").flex().flex_col().gap_0p5().p_1().overflow_y_scroll().bg(theme.bg_alt).border_r_1().border_color(theme.border);
+        let mut tools = div().id("editor-tools").flex().flex_col().gap_0p5().p_1().bg(theme.bg_alt).border_r_1().border_color(theme.border);
         for entry in Tool::ALL {
             match entry {
-                None => tools = tools.child(div().h(px(1.0)).mx_1().my_1().bg(theme.border)),
+                None => tools = tools.child(div().flex_none().h(px(1.0)).mx_1().my_1().bg(theme.border)),
                 Some((t, ic, tip, _)) => {
                     let t = *t;
-                    tools = tools.child(tool_button(ic, tr(tip), self.tool == t, theme).on_click(cx.listener(move |e, _, _, cx| {
+                    tools = tools.child(tool_button(ic, tr(tip), self.tool == t, theme).flex_none().on_click(cx.listener(move |e, _, _, cx| {
                         e.set_tool(t, cx);
                         cx.notify();
                     })));
                 }
             }
         }
-        tools
+        crate::ui::scroll::scrolls("tools-bar", tools)
     }
 
     /// Color targets offered for the current options.
@@ -205,8 +205,14 @@ impl Editor {
                     })),
             );
         }
-        if matches!(kind, Kind::Text | Kind::Balloon | Kind::Step | Kind::Emoji) {
-            bar = bar.child(num("font", if kind == Kind::Emoji { tr("Sticker Size") } else { tr("Font Size") }, format!("{}", style.font_size.round()), cx, |s, d| {
+        if kind == Kind::Emoji {
+            let size = stepper("font", format!("{}", style.font_size.round()), 30.0, true, theme, cx, move |e: &mut Editor, d, shift, cx| {
+                e.resize_stickers(if shift { 10.0 } else { 1.0 } * d as f32, cx)
+            });
+            bar = bar.child(div().flex().items_center().gap_1().child(label(tr("Sticker Size"))).child(size));
+        }
+        if matches!(kind, Kind::Text | Kind::Balloon | Kind::Step) {
+            bar = bar.child(num("font", tr("Font Size"), format!("{}", style.font_size.round()), cx, |s, d| {
                 s.font_size = (s.font_size + d).clamp(6.0, 400.0)
             }));
         }

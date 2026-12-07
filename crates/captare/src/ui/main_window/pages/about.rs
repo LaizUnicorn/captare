@@ -28,7 +28,8 @@ impl MainWindow {
         let st = AppState::get(cx);
         let backend = st.capturer.try_lock().ok().and_then(|g| g.as_ref().map(|c| pretty_backend(c.backend_name()))).unwrap_or_else(|| tr("Not started").into());
         let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not active").into());
-        let session = format!("{:?} ({})", captare_capture::session_kind(), captare_capture::services::current().name());
+        // The desktop environment is a Linux matter.
+        let session = if cfg!(target_os = "linux") { format!("{:?} ({})", captare_capture::session_kind(), captare_capture::services::current().name()) } else { format!("{:?}", captare_capture::session_kind()) };
         let (ocr, ffmpeg) = external_tools();
         let screenshots = st.config.output.screenshots_dir.clone();
         let text = |s: String| div().text_sm().child(s);

@@ -15,7 +15,7 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use tiny_skia::{
     BlendMode, FillRule, FilterQuality, IntRect, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
-    PixmapPaint, Stroke, Transform,
+    PixmapPaint, PremultipliedColorU8, Stroke, Transform,
 };
 
 use crate::effects::{blur_pixmap, pixelate, rounded_rect};

@@ -184,7 +184,7 @@ impl Render for TrayMenu {
         if window.is_window_hovered() {
             self.last_hover = Some(Instant::now());
         }
-        let mut list = div().id("tray-menu-list").flex().flex_col().p(px(6.0)).overflow_y_scroll().flex_1().min_h_0();
+        let mut list = div().id("tray-menu-list").flex().flex_col().p(px(6.0)).flex_1().min_h_0();
         if let Some(title) = title {
             list = list.child(
                 row_base("tray-back".into(), &t)
@@ -256,7 +256,7 @@ impl Render for TrayMenu {
             .text_sm()
             .on_mouse_down(MouseButton::Right, |_, w, _| TrayMenu::close(w))
             .when(self.path.is_empty(), |d| d.child(header(&t, cx)))
-            .child(list)
+            .child(crate::ui::scroll::scrolls("tray-menu-list", list))
     }
 }
 

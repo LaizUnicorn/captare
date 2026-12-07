@@ -2,10 +2,25 @@
 # Translated from template.toml; see its header for the rules.
 
 # crates/captare/src/app.rs
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "Geçmiş açılamıyor ({error}). Yeni girdiler yalnızca Captare kapanana kadar tutulur ve hiçbir şey arşivlenmez."
+
+# crates/captare/src/app.rs
+"Captare Couldn't Read Its Files" = "Captare Dosyalarını Okuyamadı"
+
+# crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare {version} sürümüne güncellendi"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Penceresi, çalıştığınız pencerelerin arkasında açık."
+
+# crates/captare/src/app.rs
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "{file} okunamıyor, bu nedenle Captare onsuz başlatıldı: {reason}\nDosya olduğu gibi bırakılır ve değişiklikler kaydedilmez. Dosyayı onarın ya da baştan başlamak için yeniden adlandırın veya silin, ardından Captare'ı yeniden başlatın."
+
+# crates/captare/src/app.rs
+"A copy is in {path}" = "Bir kopyası burada: {path}"
+
+# crates/captare/src/app.rs
+"Settings Not Saved" = "Ayarlar Kaydedilmedi"
 
 "Cannot open image" = "Görüntü açılamıyor"
 
@@ -52,6 +67,9 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "Arşiv şifrelemesi için ortak anahtar gerekiyor; Ayarlar → Arşiv bölümünden bir anahtar ekleyin veya oluşturun"
 
 # crates/captare/src/archiving.rs
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "Hiçbir şey arşivlenmedi: geçmiş veritabanı açılamıyor, bu yüzden dosyaların nereye gittiğinin kaydı olmazdı"
+
+# crates/captare/src/archiving.rs
 "Archiving is already running" = "Arşivleme zaten çalışıyor"
 
 # crates/captare/src/archiving.rs
@@ -68,6 +86,12 @@
 
 # crates/captare/src/archiving.rs
 "{count} files changed since they were packed and were kept" = "Paketlendikten sonra değişen {count} dosya korundu"
+
+# crates/captare/src/archiving.rs
+"{count} archived files couldn't be deleted; Captare tries again on the next run" = "Arşivlenen {count} dosya silinemedi; Captare bir sonraki çalıştırmada yeniden dener"
+
+# crates/captare/src/archiving.rs
+"{count} files are too large to archive on their destination" = "{count} dosya, hedefinde arşivlenemeyecek kadar büyük"
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Klasik anahtarlarla kilitlendi: kuantum sonrası anahtar ayarlanmamış"
@@ -233,6 +257,9 @@
 "Cannot open the file manager" = "Dosya yöneticisi açılamıyor"
 
 # crates/captare/src/pipeline.rs
+"Uploaded, with a problem" = "Yüklendi, ancak bir sorun var"
+
+# crates/captare/src/pipeline.rs
 "failed {n} times" = "{n} kez başarısız oldu"
 
 # crates/captare/src/pipeline.rs
@@ -246,6 +273,18 @@
 
 # crates/captare/src/pipeline.rs
 "Cannot open the link" = "Bağlantı açılamıyor"
+
+# crates/captare/src/app.rs
+"Cannot open the file or folder" = "Dosya veya klasör açılamıyor"
+
+# crates/captare/src/app.rs
+"Cannot copy to the clipboard" = "Panoya kopyalanamıyor"
+
+# crates/captare/src/app.rs
+"The settings file can't be read; the current settings stay in use" = "Ayar dosyası okunamıyor; geçerli ayarlar kullanılmaya devam ediyor"
+
+# crates/captare/src/app.rs
+"Saved passwords and keys can't be read; the current ones stay in use" = "Kayıtlı parolalar ve anahtarlar okunamıyor; geçerli olanlar kullanılmaya devam ediyor"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Bağlantı paylaşılamadı"
@@ -855,6 +894,9 @@
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Görüntü aç"
+
+# crates/captare/src/ui/editor/output.rs
+"Copy failed" = "Kopyalama başarısız"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Border" = "Kenarlık"
@@ -2396,6 +2438,9 @@
 "Settings" = "Ayarlar"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"No settings match your search." = "Aramanızla eşleşen ayar yok."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "General" = "Genel"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
@@ -2432,7 +2477,7 @@
 "Start Minimized to Tray" = "Tepsiye küçültülmüş olarak başlat"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Open no window on start while the tray icon is shown" = "Tepsi simgesi gösterilirken başlangıçta pencere açma"
+"Opening Captare shows only its tray icon. Starting when you log in always does." = "Captare açıldığında yalnızca tepsi simgesi gösterilir. Oturum açılırken başlatıldığında her zaman böyledir."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Start with the Desktop" = "Masaüstüyle birlikte başlat"
@@ -2618,7 +2663,7 @@
 "Upload Timeout" = "Yükleme zaman aşımı"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Give up on an upload that takes longer" = "Daha uzun süren bir yüklemeden vazgeç"
+"Give up on an upload that makes no progress for this long" = "Bu süre boyunca ilerlemeyen yüklemeden vazgeç"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "30 s" = "30 sn"
@@ -2735,6 +2780,9 @@
 "Reload Config" = "Yapılandırmayı yeniden yükle"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Search settings" = "Ayarlarda ara"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Sistem ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2813,6 +2861,9 @@
 "Watch Folder" = "Klasörü izle"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot open the folder dialog" = "Klasör penceresi açılamıyor"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Yedekleme"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -2820,6 +2871,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings" = "Ayarları dışa aktar"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Settings exported" = "Ayarlar dışa aktarıldı"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot export the settings" = "Ayarlar dışa aktarılamıyor"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Import Settings…" = "Ayarları içe aktar…"
@@ -3030,6 +3087,9 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Your Copy Formats" = "Kopyalama biçimleriniz"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On Other Pages" = "Diğer Sayfalarda"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Geçmiş ve Yüklemeden sonra penceresinde aynı değişkenlerle ek \"Kopyala\" seçenekleri."
@@ -3277,6 +3337,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Özgün boyut (0)"
 
+# crates/captare/src/ui/recording.rs
+"Recording not finished" = "Kayıt tamamlanmadı"
+
+# crates/captare/src/ui/recording.rs
+"Its files are kept in the recordings folder and in {dir}" = "Dosyaları kayıtlar klasöründe ve {dir} içinde saklanıyor"
+
 # crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "Kapat (Esc)"
 
@@ -3284,10 +3350,28 @@
 "Cannot start recording" = "Kayıt başlatılamıyor"
 
 # crates/captare/src/ui/recording.rs
+"The system sound is not being recorded: no output device works." = "Sistem sesi kaydedilmiyor: çalışan bir çıkış aygıtı yok."
+
+# crates/captare/src/ui/recording.rs
+"The microphone is not being recorded: none was found or it can't be used." = "Mikrofon kaydedilmiyor: bulunamadı veya kullanılamıyor."
+
+# crates/captare/src/ui/recording.rs
+"Sound not recorded" = "Ses kaydedilmedi"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Kayıt atıldı"
 
 # crates/captare/src/ui/recording.rs
 "Finishing recording…" = "Kayıt tamamlanıyor…"
+
+# crates/captare/src/ui/recording.rs
+"The sound could not be added to the video" = "Ses videoya eklenemedi"
+
+# crates/captare/src/ui/recording.rs
+"It was saved separately: {files}" = "Ayrı olarak kaydedildi: {files}"
+
+# crates/captare/src/ui/recording.rs
+"What was recorded is kept: {files}" = "Kaydedilen bölüm saklanıyor: {files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "Kayıt başarısız oldu"
@@ -3399,6 +3483,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "Bu pencere kendi kendine kaymıyor. Yavaşça kaydırın; hareket durduğunda yakalama tamamlanır."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture ended early" = "Kaydırmalı yakalama erken sona erdi"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Tamamlanıyor…"
@@ -3599,6 +3686,9 @@
 "Key File" = "Anahtar dosyası"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
+"Save the key outside the folders that are archived" = "Anahtarı arşivlenen klasörlerin dışına kaydedin"
+
+# crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Özel anahtar şuraya kaydedildi: {path}. Bir kopyasını güvenli bir yerde saklayın"
 
 # crates/captare/src/ui/tools/body.rs
@@ -3654,6 +3744,9 @@
 
 # crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Clipboard Viewer" = "Pano görüntüleyici"
+
+# crates/captare/src/ui/tools/mod.rs
+"{n} file failed ({error})" = { other = "{n} dosya başarısız oldu (ilki: {error})" }
 
 # crates/captare/src/ui/tools/mod.rs
 "Text · {n} character" = { other = "Metin · {n} karakter" }
@@ -6241,7 +6334,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH özel anahtar dosyası; parola yerine kullanılır."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work." = "Uzak klasör; %y, %mo, %d ve %host gibi ad belirteçleri çalışır."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Uzak klasör; %y, %mo, %d ve %host gibi ad kodları çalışır. Oturum açma klasöründe, başında / varsa sunucunun kök dizininde başlar."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP ana yolu + alt klasör + dosya adı. Boş = <protocol>://host/sub-folder/file. %host = ana makine."
@@ -6341,6 +6434,15 @@
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "No System Tray" = "Sistem tepsisi yok"
+
+# crates/captare/src/app.rs
+"Watch folders aren't working" = "İzlenen klasörler çalışmıyor"
+
+# crates/captare/src/app.rs
+"Watch folder not found" = "İzlenen klasör bulunamadı"
+
+# crates/captare/src/app.rs
+"{path} will be watched once it is there." = "{path} erişilebilir olduğunda izlenecek."
 
 # desktop integration (tray, shortcuts, notifications, autostart)
 "GNOME shows tray icons only with the AppIndicator extension: install gnome-shell-extension-appindicator, turn on “AppIndicator and KStatusNotifierItem Support” in Extensions, then log out and back in." = "GNOME tepsi simgelerini yalnızca AppIndicator uzantısıyla gösterir: gnome-shell-extension-appindicator paketini kurun, Uzantılar'da “AppIndicator and KStatusNotifierItem Support”u açın, ardından oturumu kapatıp yeniden açın."
@@ -6742,4 +6844,7 @@
 "Skip this version" = "Bu sürümü atla"
 "Downloading Captare {version}…" = "Captare {version} indiriliyor…"
 "Update failed" = "Güncelleme başarısız"
+
+# crates/captare/src/updater.rs
+"The update is installed when the recording is finished." = "Güncelleme, kayıt bitince yüklenir."
 "Update installed" = "Güncelleme kuruldu"
