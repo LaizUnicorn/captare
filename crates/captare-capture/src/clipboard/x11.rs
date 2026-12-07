@@ -56,6 +56,7 @@ impl Owned {
 
 /// Take the CLIPBOARD selection with these entries.
 fn own(entries: Vec<(String, Vec<u8>)>) -> Result<Owned> {
+    log::debug!("clipboard (X11): offering {}", super::entries_text(&entries));
     let (conn, screen) = x11rb::connect(None).context("connecting to X server")?;
     let win = helper_window(&conn, screen)?;
     let clipboard = atom(&conn, "CLIPBOARD")?;
@@ -120,6 +121,7 @@ fn serve(
         let ev = conn.wait_for_event()?;
         match ev {
             Event::SelectionClear(e) if e.selection == clipboard => {
+                log::debug!("clipboard (X11): another program has it now");
                 if transfers.is_empty() {
                     return Ok(());
                 }
@@ -146,6 +148,7 @@ fn serve(
                         conn.change_property8(PropMode::REPLACE, req.requestor, property, req.target, bytes)?;
                     }
                 } else {
+                    log::debug!("clipboard (X11): a program asked for a format that is not offered");
                     ok = false;
                 }
                 let notify = xproto::SelectionNotifyEvent {
@@ -176,7 +179,11 @@ fn serve(
             _ => {}
         }
         // Drop stalled transfers (requestor vanished).
+        let running = transfers.len();
         transfers.retain(|_, t| t.started.elapsed() < Duration::from_secs(30));
+        if transfers.len() < running {
+            log::warn!("clipboard (X11): {} transfer(s) to other programs given up after 30 s", running - transfers.len());
+        }
         let _ = win;
     }
 }
@@ -194,6 +201,7 @@ pub(super) fn get(mimes: &[&str], limit: usize) -> Result<Option<(String, Vec<u8
     let available = convert(&conn, win, clipboard, targets, prop, incr, 1 << 16)?
         .map(|d| d.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<_>>())
         .unwrap_or_default();
+    log::debug!("clipboard (X11): {} format(s) offered", available.len());
     for m in mimes {
         let a = atom(&conn, m)?;
         if !available.contains(&a) {

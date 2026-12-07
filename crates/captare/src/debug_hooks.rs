@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 /// Updater: pretend to be this version (e.g. `0.1.0`, to be offered the latest release).
 pub const VERSION: &str = "CAPTARE_TEST_VERSION";
+/// Updater: read the changelog of the new version from this file instead of GitHub.
+pub const CHANGELOG: &str = "CAPTARE_TEST_CHANGELOG";
 /// Colon-separated files preloaded into tool windows.
 pub const FILES: &str = "CAPTARE_TEST_FILES";
 /// `WxH`: open the main window at this size.
@@ -100,6 +102,26 @@ pub const OVERLAY_GLIDE: &str = "CAPTARE_TEST_OVERLAY_GLIDE";
 /// Set to leave the capture animation visible to screen capture (so a test can grab it);
 /// a number also sets its length in milliseconds.
 pub const FLASH_VISIBLE: &str = "CAPTARE_TEST_FLASH_VISIBLE";
+
+/// Crash 4 s after the start, to see the report: `panic`, or `native` for an invalid
+/// memory access.
+pub const CRASH: &str = "CAPTARE_TEST_CRASH";
+
+pub fn crash_soon() {
+    let Some(how) = value(CRASH) else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if how == "native" {
+            // SAFETY: none, the crash is wanted (debug builds only).
+            unsafe { std::ptr::write_volatile(std::ptr::without_provenance_mut::<u8>(16), 1) };
+        }
+        if how == "panic" {
+            // A panic ends only release builds: end this one the same way.
+            let _ = std::panic::catch_unwind(|| panic!("crash for testing"));
+            std::process::abort();
+        }
+    });
+}
 
 /// Whether the capture animation should stay visible to screen capture (debug builds only).
 #[cfg(windows)]

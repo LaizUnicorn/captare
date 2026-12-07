@@ -45,7 +45,10 @@ fn ensure_dpi_awareness() {
     DPI.call_once(|| {
         // SAFETY: process-wide setting, called once before any window/DC queries.
         unsafe {
-            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            // Refused when it is set already (by the manifest or gpui).
+            if let Err(e) = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) {
+                log::debug!("DPI awareness stays as it was set before: {e}");
+            }
         }
     });
 }
@@ -143,7 +146,9 @@ fn physical_monitors() -> Vec<Mon> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     // SAFETY: callback only pushes into the Vec we pass by pointer.
     unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(monitor_cb), LPARAM(&mut handles as *mut _ as isize));
+        if !EnumDisplayMonitors(None, None, Some(monitor_cb), LPARAM(&mut handles as *mut _ as isize)).as_bool() {
+            log::warn!("Windows did not list the monitors");
+        }
     }
     let mut mons: Vec<Mon> = handles
         .into_iter()
@@ -188,7 +193,7 @@ fn share_units(mons: &mut [Mon]) {
 /// BitBlt a virtual-screen rectangle into an RGBA image.
 fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
     if r.is_empty() || r.w > 32768 || r.h > 32768 {
-        bail!("invalid capture rectangle");
+        bail!("invalid capture rectangle ({})", crate::util::rect_text(&r));
     }
     // SAFETY: standard GDI capture sequence; every handle is released below.
     unsafe {
@@ -199,11 +204,21 @@ fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
         let mem = CreateCompatibleDC(Some(screen));
         let bmp = CreateCompatibleBitmap(screen, r.w, r.h);
         let old = SelectObject(mem, bmp.into());
-        let ok = BitBlt(mem, 0, 0, r.w, r.h, Some(screen), r.x, r.y, SRCCOPY | CAPTUREBLT).is_ok();
+        let blt = BitBlt(mem, 0, 0, r.w, r.h, Some(screen), r.x, r.y, SRCCOPY | CAPTUREBLT);
+        if let Err(e) = &blt {
+            log::debug!("BitBlt of {} failed: {e}", crate::util::rect_text(&r));
+        }
+        let ok = blt.is_ok();
         if ok && cursor {
             let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-            if GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING {
-                let _ = DrawIconEx(mem, ci.ptScreenPos.x - r.x, ci.ptScreenPos.y - r.y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+            match GetCursorInfo(&mut ci) {
+                Ok(()) if ci.flags == CURSOR_SHOWING => {
+                    if let Err(e) = DrawIconEx(mem, ci.ptScreenPos.x - r.x, ci.ptScreenPos.y - r.y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL) {
+                        log::warn!("the cursor could not be drawn into the capture: {e}");
+                    }
+                }
+                Ok(()) => log::debug!("the cursor is hidden now: not in the capture"),
+                Err(e) => log::warn!("the cursor is missing in the capture: {e}"),
             }
         }
         let mut bi = BITMAPINFO {
@@ -224,6 +239,9 @@ fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
+        if ok && lines == 0 {
+            log::debug!("GetDIBits of {} gave no lines", crate::util::rect_text(&r));
+        }
         if !ok || lines == 0 {
             bail!("BitBlt/GetDIBits failed");
         }
@@ -369,8 +387,11 @@ fn windows_list(mons: &[Mon]) -> Vec<WindowInfo> {
     let mut hwnds: Vec<HWND> = Vec::new();
     // SAFETY: callback only pushes handles; EnumWindows enumerates top-down in z-order.
     unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut hwnds as *mut _ as isize));
+        if let Err(e) = EnumWindows(Some(enum_cb), LPARAM(&mut hwnds as *mut _ as isize)) {
+            log::warn!("Windows did not list every window: {e}");
+        }
     }
+    let found = hwnds.len();
     let active = unsafe { GetForegroundWindow() };
     let mut names = HashMap::new();
     let mut out: Vec<WindowInfo> = Vec::new();
@@ -383,6 +404,7 @@ fn windows_list(mons: &[Mon]) -> Vec<WindowInfo> {
         }
         out.push(w);
     }
+    log::debug!("{found} top-level window(s), {} of them can be picked", out.iter().filter(|w| !w.part).count());
     for w in &mut out {
         w.logical = to_logical(mons, w.logical);
     }
@@ -464,6 +486,7 @@ pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
         let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: delta as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() } } };
         // SAFETY: one well-formed INPUT.
         let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        log::debug!("scrolling by {notches} at {},{} with the real wheel", p.x, p.y);
         std::thread::sleep(std::time::Duration::from_millis(30));
         let _ = unsafe { SetCursorPos(old.x, old.y) };
         if sent != 1 {
@@ -478,6 +501,7 @@ pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
     }
     let wparam = windows::Win32::Foundation::WPARAM((delta as i16 as u16 as usize) << 16);
     let lparam = LPARAM(((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize));
+    log::debug!("scrolling by {notches} at {},{} with wheel messages to window {:#x} ({})", p.x, p.y, hwnd.0 as usize, class_name(hwnd));
     unsafe { PostMessageW(Some(hwnd), WM_MOUSEWHEEL, wparam, lparam) }.context("posting the wheel message")?;
     Ok(())
 }
@@ -574,7 +598,9 @@ fn raise_over(hwnd: HWND, area: Option<Rect>) {
         } else {
             flags |= SWP_NOMOVE;
         }
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
+        if let Err(e) = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags) {
+            log::warn!("an overlay window could not be put in front: {e}");
+        }
         // Windows 11 draws a 1 px border over the top row of such windows and rounds their
         // corners: neither belongs on a screen overlay. (Earlier versions ignore both.)
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
@@ -681,7 +707,9 @@ pub fn force_foreground(hwnd: isize) {
         let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
         let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = BringWindowToTop(hwnd);
-        let _ = SetForegroundWindow(hwnd);
+        if !SetForegroundWindow(hwnd).as_bool() {
+            log::debug!("Windows did not bring a window to the front");
+        }
         if attached {
             let _ = AttachThreadInput(me, fg_thread, false);
         }
@@ -698,8 +726,20 @@ pub(crate) fn dxgi_outputs() -> Vec<Rect> {
     let mut v = Vec::new();
     // SAFETY: plain DXGI enumeration; every interface is released when dropped.
     unsafe {
-        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return v };
-        let Ok(adapter) = factory.EnumAdapters1(0) else { return v };
+        let factory = match CreateDXGIFactory1::<IDXGIFactory1>() {
+            Ok(f) => f,
+            Err(e) => {
+                log::warn!("DXGI is not available, so neither is Desktop Duplication: {e}");
+                return v;
+            }
+        };
+        let adapter = match factory.EnumAdapters1(0) {
+            Ok(a) => a,
+            Err(e) => {
+                log::warn!("no graphics adapter for Desktop Duplication: {e}");
+                return v;
+            }
+        };
         let mut i = 0;
         while let Ok(output) = adapter.EnumOutputs(i) {
             i += 1;
@@ -711,6 +751,7 @@ pub(crate) fn dxgi_outputs() -> Vec<Rect> {
             v.push(if d.AttachedToDesktop.as_bool() { Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top) } else { Rect::new(0, 0, 0, 0) });
         }
     }
+    log::debug!("outputs of the first graphics adapter: {}", v.iter().map(crate::util::rect_text).collect::<Vec<_>>().join("; "));
     v
 }
 
@@ -758,9 +799,13 @@ fn make_passive(hwnd: HWND, hide_from_capture: bool) {
         SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0) as i32);
         // A layered window stays invisible until it has attributes: fully opaque (the
         // content's own alpha does the fading).
-        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        if let Err(e) = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) {
+            log::warn!("an overlay window may stay invisible: {e}");
+        }
         if hide_from_capture {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+                log::warn!("cannot hide an overlay window from capture: {e}");
+            }
         }
     }
 }
@@ -838,6 +883,7 @@ pub fn print_file(path: &Path) -> Result<()> {
     let (verb, target) = (wide("print"), wide(&path.to_string_lossy()));
     // SAFETY: NUL-terminated wide strings that outlive the call.
     let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    log::debug!("printing {}: ShellExecuteW gave {}", path.display(), r.0 as isize);
     match r.0 as isize {
         n if n > 32 => Ok(()),
         // SE_ERR_NOASSOC / SE_ERR_ASSOCINCOMPLETE

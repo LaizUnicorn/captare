@@ -26,7 +26,7 @@ pub(super) fn gdrive_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEn
     let direct = ctx.opt_bool("direct", false);
     let mut out = Vec::new();
     let mut page: Option<String> = None;
-    for _ in 0..100 {
+    for n in 1..=100 {
         ctx.check_cancel()?;
         let mut u = format!(
             "{api}/drive/v3/files?q={}&fields={}&pageSize=1000&orderBy=folder,name&supportsAllDrives=true&includeItemsFromAllDrives=true",
@@ -64,6 +64,7 @@ pub(super) fn gdrive_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEn
         if page.is_none() {
             break;
         }
+        next_page("google_drive", n, out.len());
     }
     Ok(out)
 }

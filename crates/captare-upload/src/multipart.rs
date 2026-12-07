@@ -66,6 +66,11 @@ impl Multipart {
         &self.boundary
     }
 
+    /// Field names, for the log.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        self.parts.iter().map(|p| p.name.as_str()).collect()
+    }
+
     pub fn content_type(&self) -> String {
         format!("multipart/form-data; boundary={}", self.boundary)
     }

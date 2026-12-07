@@ -5,13 +5,13 @@
 //!   credentials are dropped when a redirect changes origin.
 //! * Response bodies are capped at [`MAX_RESPONSE`] bytes.
 //! * Upload progress is reported and uploads can be cancelled.
-//! * Error messages never contain header values or URL query strings (which may hold
-//!   API keys).
+//! * Error and log messages never contain header values, URL query strings or path parts
+//!   that look like keys.
 
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use ureq::http;
@@ -130,11 +130,15 @@ pub fn check_redirect(from: &Url, location: &str, allow_insecure: bool) -> Resul
     Ok(next)
 }
 
-/// Strip query, fragment and userinfo from a URL for display.
+/// Strip query, fragment, userinfo and keys in the path from a URL for display.
 pub fn redact_url(raw: &str) -> String {
     match Url::parse(raw) {
         Ok(mut u) => {
             let had_query = u.query().is_some();
+            if !u.cannot_be_a_base() {
+                let path = mask_path(u.host_str().unwrap_or_default(), u.path());
+                u.set_path(&path);
+            }
             u.set_query(None);
             u.set_fragment(None);
             let _ = u.set_username("");
@@ -147,13 +151,185 @@ pub fn redact_url(raw: &str) -> String {
         }
         Err(_) => {
             let cut = raw.find(['?', '#']).unwrap_or(raw.len());
-            let mut s: String = raw[..cut].chars().take(200).collect();
+            let mut s: String = mask_path("", &raw[..cut]).chars().take(200).collect();
             if cut < raw.len() {
                 s.push_str("?…");
             }
             s
         }
     }
+}
+
+/// `path` without the segments that are keys (webhooks, bot tokens) or look like one
+/// (upload sessions, ids of unlisted files).
+fn mask_path(host: &str, path: &str) -> String {
+    let (mut rest, mut next) = (false, false);
+    let mut out = Vec::new();
+    for seg in path.split('/') {
+        let low = seg.to_ascii_lowercase();
+        let bot = low.strip_prefix("bot").is_some_and(|b| b.starts_with(|c: char| c.is_ascii_digit()));
+        out.push(if !seg.is_empty() && (rest || next || bot || looks_like_key(seg)) { "[hidden]" } else { seg });
+        rest |= low.starts_with("webhook")
+            || matches!(low.as_str(), "hook" | "hooks" | "token" | "key" | "apikey" | "api_key" | "secret")
+            || (low == "services" && host == "hooks.slack.com");
+        next = (low == "videos" && host.ends_with("streamable.com")) || (low == "items" && host == "graph.microsoft.com");
+    }
+    out.join("/")
+}
+
+/// A long random-looking path segment; file names, words and dates are not.
+fn looks_like_key(seg: &str) -> bool {
+    let seg = seg.replace("%20", "-");
+    if seg.len() < 16 || !seg.chars().all(|c| c.is_ascii_alphanumeric() || "_-:=~+!.%".contains(c)) {
+        return false;
+    }
+    if seg.rsplit_once('.').is_some_and(|(_, ext)| (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return false;
+    }
+    let digits = seg.chars().filter(char::is_ascii_digit).count();
+    let mixed_case = seg.contains(|c: char| c.is_ascii_lowercase()) && seg.contains(|c: char| c.is_ascii_uppercase());
+    // `Captures-2026-12`: every piece is a word or a number.
+    let readable = seg
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .all(|p| p.chars().all(|c| c.is_ascii_digit()) || p.chars().all(|c| c.is_ascii_alphabetic()));
+    if readable {
+        return seg.len() >= 32 && mixed_case && !seg.contains(['-', '_', '.']);
+    }
+    digits >= 3 || mixed_case || seg.len() >= 32
+}
+
+/// What went wrong with a connection, in words that tell the usual causes apart.
+pub(crate) fn io_problem(e: &io::Error) -> &'static str {
+    if let Some(inner) = e.get_ref() {
+        if let Some(t) = inner.downcast_ref::<rustls::Error>() {
+            return tls_problem(t);
+        }
+        if let Some(u) = inner.downcast_ref::<ureq::Error>() {
+            return http_problem(u);
+        }
+    }
+    use io::ErrorKind::*;
+    match e.kind() {
+        ConnectionRefused => "connection refused",
+        TimedOut | WouldBlock => "timeout",
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof | NotConnected => "connection lost",
+        HostUnreachable | NetworkUnreachable | NetworkDown => "network unreachable",
+        PermissionDenied => "blocked by the system or a firewall",
+        // Windows' name lookup errors; the others only have a text.
+        _ if matches!(e.raw_os_error(), Some(11001..=11004)) || e.to_string().contains("lookup address") => "name not found (DNS)",
+        _ => "input/output error",
+    }
+}
+
+fn tls_problem(e: &rustls::Error) -> &'static str {
+    match e {
+        rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented => "certificate problem",
+        _ => "TLS problem",
+    }
+}
+
+fn http_problem(e: &ureq::Error) -> &'static str {
+    match e {
+        ureq::Error::Io(e) => io_problem(e),
+        ureq::Error::HostNotFound => "name not found (DNS)",
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::ConnectionFailed => "connection failed",
+        ureq::Error::Tls(_) => "TLS problem",
+        ureq::Error::Rustls(e) => tls_problem(e),
+        ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => "proxy problem",
+        _ => "request problem",
+    }
+}
+
+/// [`http_problem`] with the whole chain of causes.
+fn describe_error(e: &ureq::Error) -> String {
+    let mut s = format!("{}: {}", http_problem(e), sanitize_error(&e.to_string()));
+    let mut cause = match e {
+        ureq::Error::Io(e) => {
+            s.push_str(&format!(" ({:?})", e.kind()));
+            std::error::Error::source(e)
+        }
+        _ => None,
+    };
+    while let Some(c) = cause {
+        let text = sanitize_error(&c.to_string());
+        if !s.contains(&text) {
+            s.push_str(&format!(": {text}"));
+        }
+        cause = c.source();
+    }
+    s
+}
+
+/// Key names of a JSON answer (two levels), never its values.
+pub(crate) fn json_shape(body: &str) -> Option<String> {
+    use serde_json::Value;
+    fn shape(v: &Value, depth: u8) -> String {
+        match v {
+            Value::Object(m) if depth < 2 => {
+                let mut keys: Vec<String> = m
+                    .iter()
+                    .take(20)
+                    .map(|(k, v)| {
+                        // Anything but a plain name may be content.
+                        let plain = k.len() <= 40 && !looks_like_key(k) && k.chars().all(|c| c.is_ascii_alphanumeric() || "_-.@$".contains(c));
+                        let inner = if matches!(v, Value::Object(_) | Value::Array(_)) { shape(v, depth + 1) } else { String::new() };
+                        format!("{}{inner}", if plain { k } else { "…" })
+                    })
+                    .collect();
+                if m.len() > 20 {
+                    keys.push(format!("{} more", m.len() - 20));
+                }
+                format!("{{{}}}", keys.join(", "))
+            }
+            Value::Object(_) => "{…}".into(),
+            Value::Array(a) => format!("[{}]", a.len()),
+            Value::String(_) => "text".into(),
+            _ => "value".into(),
+        }
+    }
+    if body.len() > 256 * 1024 || !body.trim_start().starts_with(['{', '[']) {
+        return None;
+    }
+    serde_json::from_str::<Value>(body).ok().map(|v| shape(&v, 0))
+}
+
+/// Answer headers that explain a refusal.
+fn useful_headers<'a>(headers: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut out = String::new();
+    for (k, v) in headers {
+        let k = k.to_ascii_lowercase();
+        let id = matches!(k.as_str(), "x-request-id" | "request-id" | "x-amz-request-id" | "x-amz-id-2" | "x-ms-request-id" | "x-dropbox-request-id" | "cf-ray" | "x-goog-request-id");
+        let v = match k.as_str() {
+            // Only the scheme: the rest can hold a nonce.
+            "www-authenticate" | "proxy-authenticate" => v.split([' ', ',']).next().unwrap_or_default(),
+            "server" | "retry-after" | "allow" | "via" | "x-ms-error-code" | "cf-mitigated" => v,
+            _ if id || k.starts_with("x-ratelimit") || k.starts_with("ratelimit") || k.starts_with("x-rate-limit") => v,
+            _ => continue,
+        };
+        out.push_str(&format!(", {k}: {}", snippet(v)));
+    }
+    out
+}
+
+fn log_answer(call: &Call, status: u16, headers: &[(String, String)], body: &[u8]) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let get = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
+    let mut s = format!("#{}: HTTP {status} after {} ms, {} bytes", call.id, call.start.elapsed().as_millis(), body.len());
+    if let Some(ct) = get("content-type") {
+        s.push_str(&format!(" of {}", snippet(ct)));
+    }
+    if (200..300).contains(&status) {
+        if let Some(shape) = std::str::from_utf8(body).ok().and_then(json_shape) {
+            s.push_str(&format!(", keys {shape}"));
+        }
+    } else {
+        s.push_str(&useful_headers(headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))));
+        s.push_str(&format!(": {}", sanitize_error(&snippet(&String::from_utf8_lossy(body)))));
+    }
+    log::debug!("{s}");
 }
 
 /// Request body. Re-creatable so 307/308 redirects can replay it.
@@ -255,6 +431,25 @@ pub(crate) fn stall_timeout(settings: &captare_core::config::UploadSettings) -> 
     Duration::from_secs(settings.timeout_secs.clamp(5, 3600))
 }
 
+/// One request for the log: its number tells requests running side by side apart.
+struct Call {
+    id: u64,
+    start: Instant,
+    /// Redirected after a POST: the address can be the link to what was uploaded.
+    result_link: bool,
+}
+
+impl Call {
+    fn new() -> Call {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Call { id: NEXT.fetch_add(1, Ordering::Relaxed), start: Instant::now(), result_link: false }
+    }
+
+    fn shown(&self, url: &Url) -> String {
+        if self.result_link { format!("{}://{}/…", url.scheme(), url.host_str().unwrap_or_default()) } else { redact_url(url.as_str()) }
+    }
+}
+
 pub struct Http {
     agent: ureq::Agent,
     timeout: Duration,
@@ -299,7 +494,7 @@ impl Http {
     }
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
-        self.send_with(req, mon, false, |resp, url| {
+        self.send_with(req, mon, false, |resp, url, call| {
             let mut resp = resp;
             let status = resp.status().as_u16();
             let headers = header_list(&resp);
@@ -308,7 +503,11 @@ impl Http {
                 .with_config()
                 .limit(MAX_RESPONSE)
                 .read_to_vec()
-                .map_err(|e| anyhow!("reading response failed: {}", sanitize_error(&e.to_string())))?;
+                .map_err(|e| {
+                    log::debug!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
+                    anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
+                })?;
+            log_answer(call, status, &headers, &bytes);
             Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string() })
         })
     }
@@ -317,10 +516,12 @@ impl Http {
     /// `dest`, failing when it exceeds `max` bytes. Progress is reported while reading.
     /// The file is written to a temporary sibling first and only renamed on success.
     pub fn download(&self, req: Request, mon: &Monitor, dest: &std::path::Path, max: u64) -> Result<u64> {
-        self.send_with(req, mon, true, |mut resp, _url| {
+        self.send_with(req, mon, true, |mut resp, _url, call| {
             let status = resp.status().as_u16();
             if !(200..300).contains(&status) {
+                let headers = header_list(&resp);
                 let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
+                log_answer(call, status, &headers, &body);
                 bail!("server returned HTTP {status}: {}", snippet(&String::from_utf8_lossy(&body)));
             }
             let total = resp
@@ -329,6 +530,7 @@ impl Http {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .unwrap_or(0);
+            log::debug!("#{}: HTTP {status} after {} ms, downloading {total} bytes (0: size unknown), room for {max}", call.id, call.start.elapsed().as_millis());
             if total > max {
                 return Err(no_room(total, max));
             }
@@ -342,15 +544,17 @@ impl Http {
         mut req: Request,
         mon: &Monitor,
         download: bool,
-        mut finish: impl FnMut(http::Response<ureq::Body>, &Url) -> Result<R>,
+        mut finish: impl FnMut(http::Response<ureq::Body>, &Url, &Call) -> Result<R>,
     ) -> Result<R> {
+        let mut call = Call::new();
         let mut url = validate_url(&req.url, self.allow_insecure)?;
         let origin = url.origin();
         for _hop in 0..=MAX_REDIRECTS {
             if mon.cancel.load(Ordering::Relaxed) {
+                log::debug!("#{}: cancelled before sending", call.id);
                 bail!("upload cancelled");
             }
-            let resp = self.send_once(&req, &url, mon, download)?;
+            let resp = self.send_once(&req, &url, mon, download, &call)?;
             let status = resp.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 let loc = resp
@@ -359,6 +563,9 @@ impl Http {
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| anyhow!("redirect without Location"))?
                     .to_string();
+                call.result_link |= !matches!(req.method, http::Method::GET | http::Method::HEAD);
+                let to = url.join(&loc).map_or_else(|_| "an invalid address".to_string(), |u| call.shown(&u));
+                log::debug!("#{}: HTTP {status} after {} ms, redirect to {to}", call.id, call.start.elapsed().as_millis());
                 let next = check_redirect(&url, &loc, self.allow_insecure)?;
                 if next.origin() != origin {
                     // Never leak credentials to another origin: custom auth headers
@@ -368,9 +575,16 @@ impl Http {
                     if matches!(status, 307 | 308) && !matches!(req.body, Body::Empty) {
                         bail!("refusing to resend the request body to another host ({})", redact_url(next.as_str()));
                     }
+                    let dropped: Vec<&str> = req.headers.iter().map(|(k, _)| k.as_str()).filter(|k| !is_cross_origin_safe_header(k)).collect();
+                    if !dropped.is_empty() {
+                        log::debug!("#{}: another host, headers dropped: {}", call.id, dropped.join(", "));
+                    }
                     req.headers.retain(|(k, _)| is_cross_origin_safe_header(k));
                 }
                 if matches!(status, 301..=303) && req.method != http::Method::HEAD {
+                    if req.method != http::Method::GET {
+                        log::debug!("#{}: the redirect turns {} into GET without a body", call.id, req.method);
+                    }
                     req.method = http::Method::GET;
                     req.body = Body::Empty;
                     req.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"));
@@ -378,12 +592,42 @@ impl Http {
                 url = next;
                 continue;
             }
-            return finish(resp, &url);
+            return finish(resp, &url, &call);
         }
         bail!("too many redirects")
     }
 
-    fn send_once(&self, req: &Request, url: &Url, mon: &Monitor, download: bool) -> Result<http::Response<ureq::Body>> {
+    /// The proxy `url` is reached through, without its sign-in.
+    fn proxy_for(&self, url: &Url) -> Option<String> {
+        let p = self.agent.config().proxy()?;
+        if url.as_str().parse::<http::Uri>().is_ok_and(|u| p.is_no_proxy(&u)) {
+            return None;
+        }
+        let from = if p.is_from_env() { " from the system" } else { "" };
+        Some(format!("{:?} proxy {}:{}{from}", p.protocol(), p.host(), p.port()))
+    }
+
+    fn log_request(&self, req: &Request, url: &Url, len: u64, call: &Call) {
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
+        let body = match &req.body {
+            Body::Empty => "no body".to_string(),
+            Body::Bytes(_) => format!("{len} bytes"),
+            Body::File(p) => format!("{len} bytes from {}", p.display()),
+            Body::Multipart(m) => format!("{len} bytes of multipart ({})", m.names().join(", ")),
+        };
+        let headers: Vec<String> = req
+            .headers
+            .iter()
+            .map(|(k, v)| if k.eq_ignore_ascii_case("content-type") { format!("{k} {}", v.split(';').next().unwrap_or_default()) } else { k.clone() })
+            .collect();
+        let headers = if headers.is_empty() { "none".to_string() } else { headers.join(", ") };
+        let proxy = self.proxy_for(url).unwrap_or_else(|| "no proxy".into());
+        log::debug!("#{}: {} {}, {body}, headers: {headers}; {proxy}", call.id, req.method, call.shown(url));
+    }
+
+    fn send_once(&self, req: &Request, url: &Url, mon: &Monitor, download: bool, call: &Call) -> Result<http::Response<ureq::Body>> {
         let mut b = http::Request::builder().method(req.method.clone()).uri(url.as_str());
         for (k, v) in &req.headers {
             let name = http::HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| anyhow!("invalid header name {k:?}"))?;
@@ -403,6 +647,8 @@ impl Http {
                 (Some(m.reader()?), len)
             }
         };
+        self.log_request(req, url, len, call);
+        let mut sent = 0;
         // A download has no total limit at all, an upload only for its (short) answer.
         let total = (!download && len <= TRANSFER_SIZE).then_some(self.timeout);
         let answer = (!download).then_some(self.timeout);
@@ -418,13 +664,19 @@ impl Http {
                 let mut pr = ProgressReader { inner: reader, sent: 0, total: len, mon_progress: mon.progress, cancel: mon.cancel };
                 let body = ureq::SendBody::from_reader(&mut pr);
                 let r = b.body(body).map_err(|e| anyhow!("invalid request: {e}"))?;
-                self.agent.run(self.agent.configure_request(r).timeout_global(total).timeout_recv_body(answer).build())
+                let result = self.agent.run(self.agent.configure_request(r).timeout_global(total).timeout_recv_body(answer).build());
+                sent = pr.sent;
+                result
             }
         };
         result.map_err(|e| {
+            let ms = call.start.elapsed().as_millis();
             if mon.cancel.load(Ordering::Relaxed) {
+                log::debug!("#{}: cancelled after {ms} ms, {sent} of {len} bytes sent", call.id);
                 anyhow!("upload cancelled")
             } else {
+                let via = self.proxy_for(url).map(|p| format!(", through the {p}")).unwrap_or_default();
+                log::debug!("#{}: {} failed after {ms} ms, {sent} of {len} bytes sent{via}: {}", call.id, url.host_str().unwrap_or_default(), describe_error(&e));
                 anyhow!("request to {} failed: {}", redact_url(url.as_str()), sanitize_error(&e.to_string()))
             }
         })
@@ -457,6 +709,7 @@ pub fn copy_capped(
     use std::io::Write;
     let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination path"))?.to_string_lossy().into_owned();
     let tmp = dest.with_file_name(format!(".{name}.part"));
+    let start = Instant::now();
     let res = (|| -> Result<u64> {
         let mut f = captare_core::fsutil::create_private_file(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
         let mut buf = vec![0u8; 64 * 1024];
@@ -468,7 +721,10 @@ pub fn copy_capped(
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(anyhow!("download failed: {}", sanitize_error(&e.to_string()))),
+                Err(e) => {
+                    log::debug!("download of {name} stopped after {done} of {total} bytes: {}", io_problem(&e));
+                    return Err(anyhow!("download failed: {}", sanitize_error(&e.to_string())));
+                }
             };
             if n == 0 {
                 break;
@@ -481,16 +737,23 @@ pub fn copy_capped(
             progress(done, total.max(done));
         }
         f.flush()?;
-        f.sync_all().ok();
+        if let Err(e) = f.sync_all() {
+            log::debug!("cannot flush {} to disk: {e}", tmp.display());
+        }
         Ok(done)
     })();
     match res {
         Ok(n) => {
             std::fs::rename(&tmp, dest).with_context(|| format!("cannot write {}", dest.display()))?;
+            log::debug!("downloaded {n} bytes to {} ({} ms)", dest.display(), start.elapsed().as_millis());
             Ok(n)
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            if let Err(e) = std::fs::remove_file(&tmp)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                log::warn!("cannot remove the unfinished download {}: {e}", tmp.display());
+            }
             Err(e)
         }
     }
@@ -680,6 +943,44 @@ mod tests {
         assert!(is_sensitive_header("Authorization"));
         assert!(is_sensitive_header("X-API-Key"));
         assert!(!is_sensitive_header("Content-Type"));
+    }
+
+    #[test]
+    fn keys_in_paths_are_hidden() {
+        for (url, shown) in [
+            ("https://discord.com/api/webhooks/1234/S3cret", "https://discord.com/api/webhooks/[hidden]/[hidden]"),
+            ("https://hooks.slack.com/services/T0/B0/Xy", "https://hooks.slack.com/services/[hidden]/[hidden]/[hidden]"),
+            ("https://api.telegram.org/bot123:AAE-x/sendPhoto", "https://api.telegram.org/[hidden]/sendPhoto"),
+            ("https://x.office.com/webhookb2/a@b/c", "https://x.office.com/webhookb2/[hidden]/[hidden]"),
+            ("https://s.example/seafhttp/upload-api/2f1c0e9a-12ab-4c3d-9e8f-0a1b2c3d4e5f", "https://s.example/seafhttp/upload-api/[hidden]"),
+            ("https://h.example/u/aB3dE5gH7jK9mN1p?sig=x", "https://h.example/u/[hidden]?…"),
+            ("example.com/hook/abc?x=1", "example.com/hook/[hidden]?…"),
+        ] {
+            assert_eq!(redact_url(url), shown);
+        }
+        for url in [
+            "https://api.backblazeb2.com/b2api/v3/b2_authorize_account",
+            "https://api.dropboxapi.com/2/sharing/create_shared_link_with_settings",
+            "https://graph.microsoft.com/v1.0/me/drive/root:/Captures/a.png:/createUploadSession",
+            "https://dav.example/My%20Captures%202026/Captures-2026-12-07/Captare_2026-12-07_10-20-30.png",
+            "https://www.flickr.com/services/oauth/access_token",
+        ] {
+            assert_eq!(redact_url(url), url);
+        }
+    }
+
+    #[test]
+    fn log_texts_name_the_problem_and_no_values() {
+        let io = |k| ureq::Error::Io(io::Error::from(k));
+        assert_eq!(http_problem(&io(io::ErrorKind::ConnectionRefused)), "connection refused");
+        assert_eq!(http_problem(&ureq::Error::HostNotFound), "name not found (DNS)");
+        let cert = rustls::Error::InvalidCertificate(rustls::CertificateError::Expired);
+        let e = ureq::Error::Io(io::Error::new(io::ErrorKind::InvalidData, cert));
+        assert!(describe_error(&e).starts_with("certificate problem: "), "{}", describe_error(&e));
+        assert_eq!(json_shape(r#"{"a":{"link":"L"},"b":[1,2],"c d":1}"#).unwrap(), "{a{link}, b[2], …}");
+        assert_eq!(json_shape("https://x"), None);
+        let h = useful_headers([("WWW-Authenticate", "Digest nonce=N"), ("Set-Cookie", "c"), ("Retry-After", "5")].into_iter());
+        assert_eq!(h, ", www-authenticate: Digest, retry-after: 5");
     }
 
     #[test]

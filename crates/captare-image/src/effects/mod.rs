@@ -38,7 +38,32 @@ use geometry::*;
 
 /// Apply effects in order.
 pub fn apply(img: RgbaImage, effects: &[ImageEffect]) -> RgbaImage {
-    effects.iter().fold(img, apply_one)
+    let start = std::time::Instant::now();
+    let (w, h) = img.dimensions();
+    let out = effects.iter().fold(img, |img, e| {
+        let one = std::time::Instant::now();
+        let out = apply_one(img, e);
+        // The name only: the values can hold text.
+        log::trace!("effect {}: now {}×{} ({} ms)", effect_name(e), out.width(), out.height(), one.elapsed().as_millis());
+        out
+    });
+    // The effects window's preview applies them while a slider moves.
+    let ms = start.elapsed().as_millis();
+    if !effects.is_empty() {
+        log::log!(
+            if ms >= 100 { log::Level::Debug } else { log::Level::Trace },
+            "{} effects applied ({}): {w}×{h} became {}×{} ({ms} ms)",
+            effects.len(),
+            effects.iter().map(effect_name).collect::<Vec<_>>().join(", "),
+            out.width(),
+            out.height()
+        );
+    }
+    out
+}
+
+fn effect_name(e: &ImageEffect) -> String {
+    format!("{e:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
 }
 
 /// Apply a single effect. Never panics; effects that cannot apply return the input.

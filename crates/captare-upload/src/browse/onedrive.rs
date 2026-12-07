@@ -11,7 +11,7 @@ pub(super) fn onedrive_list(ctx: &UploadContext, dir: &str) -> Result<Vec<Remote
     let graph = ctx.api("https://graph.microsoft.com");
     let mut url = format!("{}/children?$top=500", onedrive_item(&graph, dir));
     let mut out = Vec::new();
-    for _ in 0..100 {
+    for n in 1..=100 {
         ctx.check_cancel()?;
         let r = ctx.send(Request::get(url.clone()).header("Authorization", auth.clone()))?;
         if !r.is_success() {
@@ -33,8 +33,13 @@ pub(super) fn onedrive_list(ctx: &UploadContext, dir: &str) -> Result<Vec<Remote
         // Only follow paging links on the API host (they carry our bearer token).
         match v["@odata.nextLink"].as_str() {
             Some(next) if next.starts_with(&format!("{graph}/")) => url = next.to_string(),
-            _ => break,
+            Some(next) => {
+                log::warn!("onedrive: the listing stops after page {n}, the next one is on another host: {}", crate::http::redact_url(next));
+                break;
+            }
+            None => break,
         }
+        next_page("onedrive", n, out.len());
     }
     Ok(out)
 }

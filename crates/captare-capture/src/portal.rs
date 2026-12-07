@@ -20,6 +20,26 @@ pub fn is_safe_uri(uri: &str) -> bool {
         && !uri.chars().any(|c| c.is_control())
 }
 
+/// What a link is, for log messages: its scheme and host, never the rest.
+fn uri_text(uri: &str) -> String {
+    match uri.trim().split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+            format!("{scheme} link to {}", host.rsplit('@').next().unwrap_or_default())
+        }
+        None => "mail link".into(),
+    }
+}
+
+/// Log what a file dialog gave.
+fn note_dialog(what: &str, picked: &[PathBuf]) {
+    match picked {
+        [] => log::debug!("{what} dialog: cancelled"),
+        [one] => log::debug!("{what} dialog: {}", one.display()),
+        many => log::debug!("{what} dialog: {} items, the first is {}", many.len(), many[0].display()),
+    }
+}
+
 /// Whether Captare runs in a Flatpak sandbox (no host files, programs or session
 /// services beyond what the manifest grants; portals instead).
 pub fn sandboxed() -> bool {
@@ -36,6 +56,7 @@ pub fn request_autostart(on: bool) -> Result<bool> {
         Background::request().reason("Start Captare when you log in").auto_start(on).command(["captare", "--background"]).dbus_activatable(false).send().await?.response()
     })
     .map_err(|e| anyhow::anyhow!("background portal: {e}"))?;
+    log::debug!("background portal: autostart asked {on}, answered {}", r.auto_start());
     Ok(r.auto_start())
 }
 
@@ -61,6 +82,7 @@ pub fn open_uri(uri: &str) -> Result<()> {
     if !is_safe_uri(uri) {
         bail!("refusing to open URI with unsupported scheme");
     }
+    log::debug!("opening a {}", uri_text(uri));
     #[cfg(target_os = "linux")]
     {
         let parsed = ashpd::Uri::parse(uri).map_err(|e| anyhow::anyhow!("invalid URI: {e}"))?;
@@ -91,6 +113,7 @@ pub fn open_uri(uri: &str) -> Result<()> {
 /// folder) with its default handler. Never call this with paths from remote data.
 pub fn open_path(path: &Path) -> Result<()> {
     let path = std::path::absolute(path)?;
+    log::debug!("opening {}", path.display());
     #[cfg(target_os = "linux")]
     {
         open_file_linux(&path)
@@ -107,6 +130,7 @@ pub fn open_path(path: &Path) -> Result<()> {
 
 /// Show a file in the file manager, selected when supported.
 pub fn open_directory(path: &Path) -> Result<()> {
+    log::debug!("showing {} in the file manager", path.display());
     #[cfg(target_os = "linux")]
     {
         // The picked file manager, or the default one when it runs (or is the only one
@@ -161,17 +185,31 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
     {
         use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
         if !file_chooser_portal() {
-            return helper_dialog(&DialogSpec { title, save: true, suggested_name, multiple: false, directory: false, filters }).map(|v| v.into_iter().next());
+            return helper_dialog(&DialogSpec { title, save: true, suggested_name, multiple: false, directory: false, filters }).map(|v| {
+                note_dialog("save", &v);
+                v.into_iter().next()
+            });
         }
         let ff: Vec<FileFilter> = filters.iter().map(|(l, globs)| portal_globs(globs).iter().fold(FileFilter::new(l), |f, g| f.glob(g))).collect();
         let r = smol::block_on(async {
             SelectedFiles::save_file().title(title).modal(true).current_name(suggested_name).filters(ff).send().await?.response()
         });
         match r {
-            Ok(sel) => Ok(sel.uris().first().and_then(|u| crate::util::path_from_file_uri(u.as_str()))),
+            Ok(sel) => {
+                let picked = sel.uris().first().and_then(|u| crate::util::path_from_file_uri(u.as_str()));
+                if picked.is_none() {
+                    log::warn!("the save dialog's answer has no local file ({} given)", sel.uris().len());
+                } else {
+                    note_dialog("save", picked.as_slice());
+                }
+                Ok(picked)
+            }
             // xdg-desktop-portal-gtk answers "other" (2) when the dialog is closed with
             // Escape or the window's close button: that is a cancel too.
-            Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled | ashpd::desktop::ResponseError::Other)) => Ok(None),
+            Err(e @ ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled | ashpd::desktop::ResponseError::Other)) => {
+                log::debug!("save dialog: cancelled ({e})");
+                Ok(None)
+            }
             Err(e) => Err(anyhow::anyhow!("file chooser portal: {e}")),
         }
     }
@@ -182,7 +220,9 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
             let exts: Vec<&str> = globs.iter().map(|g| g.trim_start_matches("*.").trim_start_matches('.')).collect();
             d = d.add_filter(*l, &exts);
         }
-        Ok(d.save_file())
+        let picked = d.save_file();
+        note_dialog("save", picked.as_slice());
+        Ok(picked)
     }
 }
 
@@ -192,7 +232,7 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
     {
         use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
         if !file_chooser_portal() {
-            return helper_dialog(&DialogSpec { title, save: false, suggested_name: "", multiple, directory, filters });
+            return helper_dialog(&DialogSpec { title, save: false, suggested_name: "", multiple, directory, filters }).inspect(|v| note_dialog("open", v));
         }
         let ff: Vec<FileFilter> = filters.iter().map(|(l, globs)| portal_globs(globs).iter().fold(FileFilter::new(l), |f, g| f.glob(g))).collect();
         let r = smol::block_on(async {
@@ -207,9 +247,19 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
                 .response()
         });
         match r {
-            Ok(sel) => Ok(sel.uris().iter().filter_map(|u| crate::util::path_from_file_uri(u.as_str())).collect()),
+            Ok(sel) => {
+                let picked: Vec<PathBuf> = sel.uris().iter().filter_map(|u| crate::util::path_from_file_uri(u.as_str())).collect();
+                if picked.len() < sel.uris().len() {
+                    log::warn!("{} of the {} picked items are not local files: left out", sel.uris().len() - picked.len(), sel.uris().len());
+                }
+                note_dialog("open", &picked);
+                Ok(picked)
+            }
             // Closed with Escape / the close button (portal-gtk: response "other"): cancelled.
-            Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled | ashpd::desktop::ResponseError::Other)) => Ok(Vec::new()),
+            Err(e @ ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled | ashpd::desktop::ResponseError::Other)) => {
+                log::debug!("open dialog: cancelled ({e})");
+                Ok(Vec::new())
+            }
             Err(e) => Err(anyhow::anyhow!("file chooser portal: {e}")),
         }
     }
@@ -220,12 +270,14 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
             let exts: Vec<&str> = globs.iter().map(|g| g.trim_start_matches("*.").trim_start_matches('.')).collect();
             d = d.add_filter(*l, &exts);
         }
-        Ok(match (directory, multiple) {
+        let picked: Vec<PathBuf> = match (directory, multiple) {
             (true, true) => d.pick_folders().unwrap_or_default(),
             (true, false) => d.pick_folder().into_iter().collect(),
             (false, true) => d.pick_files().unwrap_or_default(),
             (false, false) => d.pick_file().into_iter().collect(),
-        })
+        };
+        note_dialog("open", &picked);
+        Ok(picked)
     }
 }
 
@@ -377,7 +429,10 @@ fn open_with_helpers(target: &str) -> Result<()> {
         let mut argv: Vec<&str> = args.to_vec();
         argv.push(target);
         match spawn_detached(program, &argv) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                log::debug!("handed to {program}");
+                return Ok(());
+            }
             Err(e) => log::debug!("{program} failed: {e}"),
         }
     }
@@ -389,8 +444,12 @@ fn open_with_helpers(target: &str) -> Result<()> {
 pub(crate) fn spawn_detached(program: &str, args: &[&str]) -> Result<()> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
+    // Only the program's name: an argument can be a link.
+    let name = program.to_string();
+    std::thread::spawn(move || match child.wait() {
+        Ok(s) if s.success() => log::debug!("{name} ended"),
+        Ok(s) => log::warn!("{name} failed ({s})"),
+        Err(e) => log::debug!("waiting for {name}: {e}"),
     });
     Ok(())
 }

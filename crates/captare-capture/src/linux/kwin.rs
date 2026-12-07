@@ -79,6 +79,7 @@ impl KwinBackend {
     where
         A: CaptureArgs,
     {
+        let t = std::time::Instant::now();
         let (read_fd, write_fd) = pipe()?;
         // Read concurrently: KWin may write before or after replying.
         let reader = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
@@ -95,6 +96,7 @@ impl KwinBackend {
             Err(e) => {
                 let _ = reader.join();
                 let s = e.to_string();
+                log::debug!("KWin {method} failed after {} ms: {s}", t.elapsed().as_millis());
                 if s.contains("NoAuthorized") || s.contains("AccessDenied") {
                     return Err(NotAuthorized(s).into());
                 }
@@ -110,6 +112,14 @@ impl KwinBackend {
             bail!("KWin image exceeds size limit");
         }
         let img = decode(&meta, &data)?;
+        log::debug!(
+            "KWin {method}: {}x{}, QImage format {}, {} bytes ({} ms)",
+            img.width(),
+            img.height(),
+            meta_u32(&meta, "format").unwrap_or(0),
+            data.len(),
+            t.elapsed().as_millis()
+        );
         Ok((img, meta))
     }
 
@@ -171,7 +181,10 @@ impl Backend for KwinBackend {
     }
 
     fn capture_active_window(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
-        let info = super::active_window().ok().flatten();
+        let info = super::active_window()
+            .map_err(|e| log::warn!("the active window's name is unknown: {e:#}"))
+            .ok()
+            .flatten();
         let (image, meta) = self.call_capture("CaptureActiveWindow", &(), show_cursor, decorations, false)?;
         Ok(WindowShot { info, scale: meta_scale(&meta, &image), image })
     }
@@ -322,6 +335,7 @@ struct Receiver {
 impl Receiver {
     fn report(&self, json: String) {
         if json.len() > 4 << 20 {
+            log::warn!("the window list from the KWin script is too large ({} bytes)", json.len());
             return;
         }
         if let Some(tx) = self.tx.lock().ok().and_then(|mut g| g.take()) {
@@ -361,6 +375,7 @@ pub(crate) fn script_report() -> Result<ScriptReport> {
 static SCRIPT_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
+    let t = std::time::Instant::now();
     let n = SCRIPT_COUNTER.fetch_add(1, Ordering::Relaxed);
     let obj_path = format!("/io/github/captare/Capture{n}");
     let service = conn.unique_name().ok_or_else(|| anyhow!("no unique bus name"))?.to_string();
@@ -382,7 +397,8 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
         }
         // Plasma 6 uses /Scripting/Script<id>; Plasma 5 used /<id>.
         let run6 = conn.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{id}").as_str(), Some("org.kde.kwin.Script"), "run", &());
-        if run6.is_err() {
+        if let Err(e) = &run6 {
+            log::debug!("running the KWin script the Plasma 6 way failed ({e}); trying Plasma 5's");
             conn.call_method(Some("org.kde.KWin"), format!("/{id}").as_str(), Some("org.kde.kwin.Script"), "run", &())?;
         }
         let json = rx.recv_timeout(Duration::from_secs(3)).context("KWin script did not report")?;
@@ -407,6 +423,10 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
     })();
 
     let _ = conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "unloadScript", &(plugin.as_str(),));
+    match &result {
+        Ok(r) => log::debug!("KWin script: {} window(s), cursor {} ({} ms)", r.windows.len(), if r.cursor.is_some() { "known" } else { "unknown" }, t.elapsed().as_millis()),
+        Err(_) => log::debug!("KWin script failed after {} ms", t.elapsed().as_millis()),
+    }
     let _ = std::fs::remove_file(&script_path);
     let _ = conn.object_server().remove::<Receiver, _>(obj_path.as_str());
     result

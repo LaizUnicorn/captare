@@ -106,7 +106,9 @@ impl Track {
         if let Some(Ok(Err(e))) = self.thread.take().map(|t| t.join()) {
             log::warn!("recording audio ended early: {e:#}");
         }
-        std::fs::metadata(&self.path).is_ok_and(|m| m.len() > 0)
+        let bytes = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        log::debug!("{:?} sound: {bytes} bytes recorded", self.source);
+        bytes > 0
     }
 
     /// Save the ended track as a WAV file beside `output`; the raw file stays if that fails.
@@ -251,7 +253,7 @@ fn mux(video: &Path, tracks: &[Track], output: &Path, format: VideoFormat) -> Re
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = c.output().context("starting ffmpeg")?;
+    let out = super::run_logged(&mut c)?;
     if !out.status.success() {
         bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -363,6 +365,15 @@ impl Wasapi {
             let cap: IAudioCaptureClient = client.GetService()?;
             let block = f.block;
             client.Start()?;
+            log::debug!(
+                "{} opened: device {}, {} Hz, {} channel(s), {}{}",
+                if loopback { "system sound" } else { "microphone" },
+                String::from_utf16_lossy(&id),
+                f.raw.rate,
+                f.raw.channels,
+                f.raw.sample_fmt,
+                if format.is_some() { " (converted by Windows)" } else { "" }
+            );
             Ok((Wasapi { client, cap, block, loopback, enumerator, id }, own))
         }
     }
@@ -443,6 +454,7 @@ fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mu
     let mut last = Instant::now();
     let rate = rate as u64;
     let mut written: u64 = 0;
+    let mut padded: u64 = 0;
     let zeros = vec![0u8; block * 4800];
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
@@ -497,8 +509,10 @@ fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mu
             let pad = expected - written - rate / 50;
             write_zeros(out, &zeros, pad as usize * block)?;
             written += pad;
+            padded += pad;
         }
     }
+    log::debug!("sound ended: {:.1} s, {:.1} s of it silence filled in", written as f64 / rate as f64, padded as f64 / rate as f64);
     Ok(())
 }
 

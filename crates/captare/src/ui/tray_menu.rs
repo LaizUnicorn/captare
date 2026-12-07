@@ -206,7 +206,7 @@ impl Render for TrayMenu {
                     let d = row_base(id, &t).child(icon(ic, t.text_muted, 16.0)).child(div().flex_1().truncate().child(label.clone()));
                     if *enabled {
                         d.on_click(move |_, window, cx| {
-                            AppState::get(cx).commands.send(cmd.clone());
+                            AppState::get(cx).commands.from("the tray menu").send(cmd.clone());
                             TrayMenu::close(window);
                         })
                         .into_any_element()
@@ -223,7 +223,7 @@ impl Render for TrayMenu {
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let mut tasks = AppState::config(cx).task.after_capture.clone();
                             crate::tray::toggle_task(&mut tasks, task);
-                            AppState::get(cx).commands.send(Command::SetAfterCapture { tasks });
+                            AppState::get(cx).commands.from("the tray menu").send(Command::SetAfterCapture { tasks });
                             cx.notify();
                         }))
                         .into_any_element()
@@ -297,7 +297,7 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
                 .child(icon(crate::ui::main_window::action_icon(&a), color, 18.0))
                 .child(div().text_xs().text_color(t.text_muted).child(label))
                 .on_click(move |_, window, cx| {
-                    AppState::get(cx).commands.send(cmd.clone());
+                    AppState::get(cx).commands.from("the tray menu").send(cmd.clone());
                     TrayMenu::close(window);
                 }),
         );

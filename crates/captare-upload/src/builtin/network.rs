@@ -2,7 +2,7 @@
 //! NFS, sshfs, …) and email (SMTP).
 
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::Secrets;
@@ -101,15 +101,36 @@ impl Uploader for Smb {
             domain: ctx.opt("domain"),
             ..Default::default()
         };
+        let start = Instant::now();
+        let ms = || start.elapsed().as_millis();
+        let account = if cfg.username.is_empty() { "a guest" } else { &cfg.username };
+        let domain = if cfg.domain.is_empty() { "no domain".to_string() } else { format!("domain {}", cfg.domain) };
+        log::debug!("smb: connecting to {} as {account} ({domain}, {} password)", cfg.addr, if cfg.password.is_empty() { "without a" } else { "with a" });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let target = rt.block_on(async {
-            let mut client = smb2::SmbClient::connect(cfg).await.map_err(|e| anyhow!("SMB connect/login failed: {e}"))?;
-            let tree = client.connect_share(&share).await.map_err(|e| anyhow!("cannot open share {share:?}: {e}"))?;
+            let mut client = smb2::SmbClient::connect(cfg)
+                .await
+                .inspect_err(|e| log::debug!("smb: connecting or signing in failed after {} ms ({:?})", ms(), e.kind()))
+                .map_err(|e| anyhow!("SMB connect/login failed: {e}"))?;
+            if let Some(p) = client.params() {
+                let s = client.session();
+                log::debug!("smb: signed in after {} ms, {}, signing {}, encryption {} ({:?})", ms(), p.dialect, s.should_sign, s.should_encrypt, p.cipher);
+            }
+            let tree = client
+                .connect_share(&share)
+                .await
+                .inspect_err(|e| log::debug!("smb: share {share} refused ({:?})", e.kind()))
+                .map_err(|e| anyhow!("cannot open share {share:?}: {e}"))?;
+            log::debug!("smb: share {share} open");
             let mut dir = String::new();
             for s in &segs {
                 dir = if dir.is_empty() { s.clone() } else { format!("{dir}/{s}") };
                 // Ignore "already exists".
-                let _ = client.create_directory(&tree, &dir).await;
+                match client.create_directory(&tree, &dir).await {
+                    Ok(_) => log::debug!("smb: created folder {dir}"),
+                    Err(e) if e.kind() == smb2::ErrorKind::AlreadyExists => log::debug!("smb: folder {dir} exists"),
+                    Err(e) => log::debug!("smb: creating folder {dir} failed, going on: {e}"),
+                }
             }
             let path = if dir.is_empty() { file.clone() } else { format!("{dir}/{file}") };
             let mut sent = 0u64;
@@ -133,8 +154,17 @@ impl Uploader for Smb {
                     }
                 }
             };
-            client.write_file_streamed(&tree, &path, &mut next).await.map_err(|e| anyhow!("SMB write failed: {e}"))?;
-            let _ = client.disconnect_share(&tree).await;
+            log::debug!("smb: storing {path} ({total} bytes)");
+            let written = client
+                .write_file_streamed(&tree, &path, &mut next)
+                .await
+                .inspect_err(|e| log::debug!("smb: writing failed after {} ms ({:?})", ms(), e.kind()))
+                .map_err(|e| anyhow!("SMB write failed: {e}"))?;
+            log::debug!("smb: {written} bytes stored after {} ms", ms());
+            match client.disconnect_share(&tree).await {
+                Ok(_) => log::debug!("smb: disconnected"),
+                Err(e) => log::debug!("smb: disconnecting failed: {e}"),
+            }
             if let Some(e) = err {
                 return Err(e.into());
             }
@@ -233,14 +263,54 @@ impl Uploader for Email {
         } else {
             SmtpTransport::starttls_relay(server.trim())?
         };
-        if let Ok(p) = ctx.opt("port").trim().parse::<u16>() {
+        let port = ctx.opt("port");
+        if let Ok(p) = port.trim().parse::<u16>() {
             t = t.port(p);
+        } else if !port.trim().is_empty() {
+            log::warn!("smtp: port {port:?} is not a port number, using the default one");
         }
         let user = ctx.opt("username");
+        log::debug!(
+            "smtp: connecting to {} (port {}, {security}, {}), {n} recipients, attachment of {} bytes",
+            server.trim(),
+            if port.trim().is_empty() { "default" } else { port.trim() },
+            if user.trim().is_empty() { "no sign-in".to_string() } else { format!("signing in as {user}") },
+            data.len().unwrap_or(0)
+        );
         if !user.trim().is_empty() {
             t = t.credentials(Credentials::new(user, ctx.secret("email", "password").unwrap_or("").to_string()));
         }
-        t.timeout(Some(Duration::from_secs(ctx.settings.timeout_secs.clamp(5, 600)))).build().send(&msg).map_err(|e| anyhow!("sending mail failed: {e}"))?;
+        let start = Instant::now();
+        let answer = t
+            .timeout(Some(Duration::from_secs(ctx.settings.timeout_secs.clamp(5, 600))))
+            .build()
+            .send(&msg)
+            .inspect_err(|e| {
+                let code = e.status().map_or("no reply code".to_string(), |c| format!("reply code {c}"));
+                let kind = if e.is_tls() {
+                    "TLS problem"
+                } else if e.is_timeout() {
+                    "timeout"
+                } else if e.is_transient() {
+                    "refused for now"
+                } else if e.is_permanent() {
+                    "refused"
+                } else {
+                    let mut cause = std::error::Error::source(e);
+                    loop {
+                        match cause {
+                            Some(c) => match c.downcast_ref::<std::io::Error>() {
+                                Some(io) => break crate::http::io_problem(io),
+                                None => cause = c.source(),
+                            },
+                            None => break "connection problem",
+                        }
+                    }
+                };
+                log::debug!("smtp: failed after {} ms, {kind} ({code})", start.elapsed().as_millis());
+            })
+            .map_err(|e| anyhow!("sending mail failed: {e}"))?;
+        log::debug!("smtp: sent in {} ms, reply {} {}", start.elapsed().as_millis(), answer.code(), crate::http::snippet(answer.first_line().unwrap_or_default()));
         Ok(UploadResult { host: "Email".into(), response: format!("Sent to {n} recipient(s)"), ..Default::default() })
     }
 }

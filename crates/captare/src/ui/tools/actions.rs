@@ -2,6 +2,7 @@
 //! pinning, QR scanning, auto and scrolling capture, monitor test).
 
 use super::*;
+use crate::trail::Task;
 
 #[derive(Clone, Copy, Debug)]
 pub enum RegionUse {
@@ -12,10 +13,12 @@ pub enum RegionUse {
 }
 
 pub fn region_then(u: RegionUse, workflow: Option<String>, cx: &mut App) {
+    let t = Task::start();
     if AppState::get(cx).overlay_open {
-        return;
+        return log::warn!("{t}{u:?} not started: a capture overlay is already open");
     }
-    cx.spawn(async move |cx| {
+    log::info!("{t}selecting a region for {u:?}{}", crate::trail::workflow(workflow.as_deref()));
+    t.spawn(cx, async move |cx| {
         let (shots, windows) = match pipeline::grab(cx, !matches!(u, RegionUse::Ruler)).await {
             Ok(v) => v,
             Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
@@ -62,7 +65,9 @@ pub fn screen_color_picker(cx: &mut App) {
         let fmt = cx.update(|cx| AppState::config(cx).region.color_format.clone());
         let text = col.format(if fmt.trim().is_empty() { "$hex" } else { &fmt });
         let t2 = text.clone();
-        cx.background_spawn(async move { captare_capture::clipboard::set_text(t2) }).await.ok();
+        if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(t2) }).await {
+            return cx.update(|cx| pipeline::error(tr("Cannot copy to the clipboard"), &e, cx));
+        }
         cx.update(|cx| pipeline::notify_text(trf!("Copied {color}", color = text), format!("{} · {} · {}", col.hex(), col.rgb_string(), col.name()), cx));
     })
     .detach();
@@ -72,6 +77,7 @@ pub fn screen_color_picker(cx: &mut App) {
 pub fn pick_color_reply(reply: Option<crate::command::Responder>, cx: &mut App) {
     use crate::command::Reply;
     if AppState::get(cx).overlay_open {
+        log::warn!("color picker not started: a capture overlay is already open");
         return crate::command::reply(reply, Reply::error("a capture overlay is already open"));
     }
     cx.spawn(async move |cx| {
@@ -164,6 +170,7 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
     let start = want.unwrap_or(!running);
     if !start {
         if flag.swap(false, Ordering::SeqCst) {
+            log::info!("auto capture stopped");
             pipeline::notify_text(tr("Auto capture stopped"), "", cx);
         }
         return;
@@ -173,6 +180,7 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
     }
     flag.store(true, Ordering::SeqCst);
     let ac = AppState::config(cx).auto_capture.clone();
+    log::info!("auto capture started: {:?} every {} s, limit {}", ac.kind, ac.interval_secs, ac.repeat_limit);
     pipeline::notify_text(tr("Auto capture started"), trf!("Every {seconds} s · run the action again to stop", seconds = format!("{:.0}", ac.interval_secs)), cx);
     cx.spawn(async move |cx| {
         let mut n = 0u32;
@@ -180,6 +188,7 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
             cx.update(|cx| pipeline::capture(ac.kind, None, cx));
             n += 1;
             if ac.repeat_limit > 0 && n >= ac.repeat_limit {
+                log::info!("auto capture ended after {n} captures");
                 flag.store(false, Ordering::SeqCst);
                 break;
             }

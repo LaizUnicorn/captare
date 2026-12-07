@@ -16,6 +16,7 @@ use crate::command::{Reply, Responder};
 use crate::state::AppState;
 use crate::i18n::tr;
 use crate::theme::{Theme, with_alpha};
+use crate::trail::{Task, ms};
 use crate::ui::overlay::OverlayMode;
 use crate::ui::widgets::icon_button;
 
@@ -37,6 +38,8 @@ struct RecordingGlobal {
     bar: Option<WindowHandle<Bar>>,
     border: Option<WindowHandle<Border>>,
     workflow: Option<String>,
+    /// For the log.
+    task: Option<Task>,
 }
 impl Global for RecordingGlobal {}
 
@@ -110,6 +113,7 @@ pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
+    log::info!("quitting waits for a recording and its tasks");
     cx.spawn(async move |cx| {
         let begun = Instant::now();
         let mut saved = begun;
@@ -164,17 +168,20 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
     }
     // The hotkey again during the countdown cancels it.
     if toggle && STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
+        log::info!("record pressed again: the recording being started is cancelled");
         CANCEL.store(true, Ordering::SeqCst);
         return crate::command::reply(reply, Reply::cancelled());
     }
     // Ignore the action while a capture overlay is open or another recording is starting
     // (a second recorder would replace, and kill, the first).
     if AppState::get(cx).overlay_open || STARTING.swap(true, Ordering::SeqCst) {
-        log::debug!("recording not started: an overlay is open or a recording is starting");
+        log::warn!("recording not started: an overlay is open or a recording is starting");
         return crate::command::reply(reply, Reply::error("an overlay is open or a recording is starting"));
     }
     CANCEL.store(false, Ordering::SeqCst);
-    cx.spawn(async move |cx| {
+    let t = Task::start();
+    log::info!("{t}recording {target:?}{}{}", if gif { " as GIF" } else { "" }, crate::trail::workflow(workflow.as_deref()));
+    t.spawn(cx, async move |cx| {
         let _starting = StartingGuard;
         let fail = |e: &anyhow::Error, reply: Option<Responder>, cx: &mut gpui::AsyncApp| {
             cx.update(|cx| crate::pipeline::error(tr("Cannot start recording"), e, cx));
@@ -185,6 +192,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
         // The hotkey again while ffmpeg was downloading.
         if CANCEL.load(Ordering::SeqCst) {
+            log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
         }
         let (region, window) = match target {
@@ -194,6 +202,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     Err(e) => return fail(&e, reply, cx),
                 };
                 let Some(res) = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
+                    log::info!("{t}recording cancelled: no region selected");
                     return crate::command::reply(reply, Reply::cancelled());
                 };
                 cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
@@ -212,6 +221,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                             Err(e) => return fail(&e, reply, cx),
                         };
                         let Some(res) = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
+                            log::info!("{t}recording cancelled: no region selected");
                             return crate::command::reply(reply, Reply::cancelled());
                         };
                         cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
@@ -228,6 +238,19 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Err(e) => return fail(&e, reply, cx),
         };
         let output = opts.output.clone();
+        log::info!(
+            "{t}recording {} to {}: {:?}, {} frames/s, quality {}, encoder {:?}, cursor {}, system sound {}, microphone {}, limit {}",
+            opts.region.map_or(if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
+            output.display(),
+            opts.format,
+            opts.fps,
+            opts.quality,
+            opts.encoder,
+            opts.show_cursor,
+            opts.system_audio,
+            opts.microphone,
+            if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
+        );
         let (countdown, max) = cx.update(|cx| {
             let r = &AppState::config(cx).recording;
             (r.countdown.min(30), r.max_duration)
@@ -250,12 +273,14 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
         if CANCEL.load(Ordering::SeqCst) {
+            log::info!("{t}recording cancelled during the countdown");
             close(cx);
             return crate::command::reply(reply, Reply::cancelled());
         }
         let watch_slot = slot.clone();
+        let begun = Instant::now();
         let started = cx
-            .background_spawn(async move {
+            .background_spawn(t.follow(async move {
                 let rec = Recorder::start(opts)?;
                 // Cancelled while ffmpeg was starting.
                 if CANCEL.load(Ordering::SeqCst) {
@@ -265,11 +290,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 let missing = rec.missing_sound().to_vec();
                 *slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))? = Some(rec);
                 anyhow::Ok(Some(missing))
-            })
+            }))
             .await;
         match started {
             Ok(Some(missing)) => cx.update(|cx| {
+                log::info!("{t}recording runs after {} ms", ms(begun));
                 for s in missing {
+                    log::warn!("{t}{s:?} sound is not recorded: no device works");
                     let what = match s {
                         SoundSource::System => tr("The system sound is not being recorded: no output device works."),
                         SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
@@ -289,12 +316,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, border, workflow });
+                cx.set_global(RecordingGlobal { active: true, bar, border, workflow, task: Some(t) });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
             }),
             Ok(None) => {
+                log::info!("{t}recording cancelled while it started");
                 close(cx);
                 crate::command::reply(reply, Reply::cancelled());
             }
@@ -377,9 +405,11 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     if !is_recording(cx) {
         // During the countdown: cancel it.
         if STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
+            log::info!("the recording being started is cancelled");
             CANCEL.store(true, Ordering::SeqCst);
             return crate::command::reply(reply, Reply::cancelled());
         }
+        log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
     let Some(g) = cx.try_global::<RecordingGlobal>() else {
@@ -387,7 +417,9 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     };
     let (bar, border) = (g.bar, g.border);
     let workflow = g.workflow.clone();
-    cx.set_global(RecordingGlobal { active: false, bar: None, border: None, workflow: None });
+    let t = g.task.unwrap_or_else(Task::start);
+    log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
+    cx.set_global(RecordingGlobal { active: false, bar: None, border: None, workflow: None, task: None });
     if let Some(h) = bar {
         let _ = h.update(cx, |_, w, _| w.remove_window());
     }
@@ -398,10 +430,11 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let writing = Counted::new(&WRITING);
-    cx.spawn(async move |cx| {
+    t.spawn(cx, async move |cx| {
         // Off the UI thread: a pause in progress holds the lock until ffmpeg finishes.
         let rec = cx.background_spawn(async move { slot.lock().ok().and_then(|mut s| s.take()) }).await;
         let Some(rec) = rec else {
+            log::warn!("{t}the recording had already ended");
             return crate::command::reply(reply, Reply::error("the recording already ended"));
         };
         if abort {
@@ -410,13 +443,16 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
             return crate::command::reply(reply, Reply::ok());
         }
         cx.update(|cx| crate::pipeline::notify_text(tr("Finishing recording…"), "", cx));
-        let res = cx.background_spawn(async move { rec.stop() }).await;
+        let begun = Instant::now();
+        let res = cx.background_spawn(t.follow(async move { rec.stop() })).await;
         let _processing = Counted::new(&PROCESSING);
         drop(writing);
         captare_tools::sound::play(captare_tools::sound::Sound::RecordStop);
         match res {
             Ok(done) => {
+                log::info!("{t}recording finished in {} ms: {}, {} bytes", ms(begun), done.file.display(), std::fs::metadata(&done.file).map(|m| m.len()).unwrap_or(0));
                 if !done.separate_sound.is_empty() {
+                    log::warn!("{t}the sound could not be added to the video; saved separately: {}", record::list(&done.separate_sound));
                     cx.update(|cx| crate::pipeline::notify_text(tr("The sound could not be added to the video"), trf!("It was saved separately: {files}", files = record::list(&done.separate_sound)), cx));
                 }
                 let path = done.file;
@@ -430,9 +466,9 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
             Err(e) => {
                 cx.update(|cx| match e.downcast_ref::<record::Kept>() {
                     Some(k) => {
-                        log::error!("{e:#}");
+                        log::error!("{t}recording not finished: {e:#}; kept: {}", k.list());
                         let text = trf!("What was recorded is kept: {files}", files = k.list());
-                        crate::pipeline::error(tr("Recording not finished"), &anyhow::anyhow!(text), cx)
+                        crate::pipeline::show_error(tr("Recording not finished"), &anyhow::anyhow!(text), cx)
                     }
                     None => crate::pipeline::error(tr("Recording failed"), &e, cx),
                 });
@@ -447,10 +483,12 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
 /// answering `reply` with whether it is paused.
 pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
     if !is_recording(cx) {
+        log::info!("nothing to pause: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
     let slot = AppState::get(cx).recorder.clone();
-    cx.spawn(async move |cx| {
+    let t = cx.try_global::<RecordingGlobal>().and_then(|g| g.task).unwrap_or_else(Task::start);
+    t.spawn(cx, async move |cx| {
         let res = cx
             .background_spawn(async move {
                 let mut g = slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))?;
@@ -465,6 +503,7 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
             .await;
         cx.update(|cx| match res {
             Ok(paused) => {
+                log::info!("{t}recording {}", if paused { "paused" } else { "goes on" });
                 if let Some(g) = cx.try_global::<RecordingGlobal>() {
                     let (bar, border) = (g.bar, g.border);
                     if let Some(h) = bar {

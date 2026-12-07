@@ -310,10 +310,10 @@ impl Editor {
             let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
             use captare_capture::clipboard::ClipboardContent as C;
             let image = match content {
-                Ok(C::Image { data, .. }) => cx.background_spawn(async move { captare_image::encode::decode(&data).ok() }).await,
+                Ok(C::Image { data, .. }) => Some(cx.background_spawn(async move { captare_image::encode::decode(&data) }).await),
                 Ok(C::Files(f)) if !f.is_empty() => {
                     let p = f[0].clone();
-                    cx.background_spawn(async move { captare_image::encode::open(&p).ok() }).await
+                    Some(cx.background_spawn(async move { captare_image::encode::open(&p) }).await)
                 }
                 Ok(C::Text(t)) if !t.trim().is_empty() => {
                     let _ = this.update(cx, |e, cx| {
@@ -323,15 +323,18 @@ impl Editor {
                     });
                     None
                 }
-                Err(_) => {
+                Err(err) => {
+                    log::debug!("paste: the clipboard can't be read, using the editor's own copy: {err:#}");
                     let _ = this.update(cx, |e, cx| e.paste_shapes_local(cx));
                     None
                 }
                 _ => None,
             };
-            if let Some(img) = image {
-                let _ = this.update(cx, |e, cx| e.insert_image(&img, None, false, cx));
-            }
+            let _ = this.update(cx, |e, cx| match image {
+                Some(Ok(img)) => e.insert_image(&img, None, false, cx),
+                Some(Err(err)) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
+                None => {}
+            });
         })
         .detach();
     }
@@ -429,6 +432,7 @@ impl Editor {
                 let _ = this.update(cx, |e, cx| {
                     // Drawn on (or undone) while the window was open: keep that work.
                     if e.revision != revision {
+                        log::info!("image operation not applied: the image was edited while it ran");
                         crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
                         return;
                     }
@@ -483,6 +487,7 @@ impl Editor {
                 let _ = this.update(cx, |e, cx| {
                     e.op_busy = false;
                     if e.revision != revision {
+                        log::info!("image operation not applied: the image was edited while it ran");
                         crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
                         return;
                     }
@@ -552,6 +557,7 @@ impl Editor {
                 if e.revision == revision {
                     e.replace_base(out, cx);
                 } else {
+                    log::info!("image operation not applied: the image was edited while it ran");
                     crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
                 }
             });

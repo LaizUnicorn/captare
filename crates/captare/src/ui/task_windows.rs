@@ -485,7 +485,7 @@ pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mu
             if let Some(p) = image {
                 cx.spawn(async move |cx| {
                     let thumb = cx
-                        .background_spawn(async move { captare_image::encode::open(&p).ok().map(|i| crate::images::to_render(&captare_image::encode::thumbnail(&i, 400, 280))) })
+                        .background_spawn(async move { captare_image::encode::open(&p).inspect_err(|e| log::debug!("no preview of {}: {e:#}", p.display())).ok().map(|i| crate::images::to_render(&captare_image::encode::thumbnail(&i, 400, 280))) })
                         .await;
                     let _ = h.update(cx, |v, _, cx| {
                         v.image = thumb;

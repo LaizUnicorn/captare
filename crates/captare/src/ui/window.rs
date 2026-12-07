@@ -129,6 +129,7 @@ fn open_with<V: 'static + gpui::Render>(
     if grown && let Some(WindowBounds::Windowed(b)) = &mut opts.window_bounds {
         b.size.height += px(crate::ui::csd::BAR_H);
     }
+    log::debug!("{}window \"{title}\" opens", crate::trail::current());
     cx.open_window(opts, move |window, cx| {
         crate::ui::csd::register(window, title, grown, cx);
         build(window, cx)

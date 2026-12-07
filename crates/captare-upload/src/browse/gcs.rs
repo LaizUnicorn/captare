@@ -29,7 +29,7 @@ pub(super) fn gcs_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry
     let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
     let mut out = Vec::new();
     let mut page: Option<String> = None;
-    for _ in 0..100 {
+    for n in 1..=100 {
         ctx.check_cancel()?;
         let mut u = format!("{api}/storage/v1/b/{}/o?delimiter=%2F&prefix={}", pct(&bucket), pct(&prefix));
         if let Some(p) = &page {
@@ -64,6 +64,7 @@ pub(super) fn gcs_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry
         if page.is_none() {
             break;
         }
+        next_page("gcs", n, out.len());
     }
     Ok(out)
 }

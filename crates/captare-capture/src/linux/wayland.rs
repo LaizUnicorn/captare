@@ -222,6 +222,7 @@ impl Wayland {
             frame.destroy();
             bail!("the compositor offered no shared-memory format we can read");
         };
+        log::debug!("screencopy of {}: {format:?} {width}x{height}, stride {stride}, transform {:?}, v{}", info.name, info.transform, mgr.version());
         let (file, size) = match shm_file(width, height, stride) {
             Ok(f) => f,
             Err(e) => {
@@ -245,6 +246,9 @@ impl Wayland {
         let mut data = vec![0u8; size];
         file.read_exact_at(&mut data, 0)?;
         let img = convert_shm(&data, format, width, height, stride as usize)?;
+        if self.state.frame.y_invert {
+            log::debug!("the frame of {} is upside down: flipped", info.name);
+        }
         let img = if self.state.frame.y_invert { image::imageops::flip_vertical(&img) } else { img };
         // wlr-screencopy delivers the output's framebuffer, i.e. with the output transform
         // applied.
@@ -290,6 +294,7 @@ impl Wayland {
             bail!("the compositor offered no shared-memory format we can read ({:?})", self.state.frame.formats);
         };
         let stride = width.saturating_mul(4);
+        log::debug!("image copy of {}: {format:?} of {:?}, {width}x{height}", self.state.outputs[idx].1.name, self.state.frame.formats);
         let (file, size) = match shm_file(width, height, stride) {
             Ok(f) => f,
             Err(e) => {
@@ -306,6 +311,7 @@ impl Wayland {
         let r = self.dispatch_until(deadline, "image copy", |s| s.frame.ready || s.frame.failed.is_some());
         let failed = self.state.frame.failed.take();
         let transform = self.state.frame.transform.unwrap_or(wl_output::Transform::Normal);
+        log::debug!("image copy: transform {transform:?}");
         frame.destroy();
         buffer.destroy();
         pool.destroy();

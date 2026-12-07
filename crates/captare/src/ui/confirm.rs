@@ -4,7 +4,9 @@
 use futures::channel::oneshot;
 use gpui::{App, Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
+use crate::i18n::tr;
 use crate::theme::Theme;
+use crate::ui::changelog::changelog_link;
 use crate::ui::scroll::scrolls;
 use crate::ui::widgets::*;
 
@@ -15,6 +17,8 @@ pub struct Confirm {
     pub message: String,
     /// Extra lines shown in a muted box under the message (e.g. file names).
     pub details: Vec<String>,
+    /// What an update changes, in a scrolling box that takes the window's spare height.
+    pub changes: Vec<crate::changelog::Version>,
     pub confirm: String,
     pub cancel: String,
     /// The confirm button is red (destructive actions).
@@ -47,6 +51,7 @@ struct ConfirmView {
 impl ConfirmView {
     fn finish(&mut self, confirmed: bool, dismissed: bool, window: &mut Window) {
         if let Some(tx) = self.done.take() {
+            log::debug!("\"{}\": {}{}", self.spec.heading, if dismissed { "closed" } else if confirmed { &self.spec.confirm } else { &self.spec.cancel }, if self.checked && !dismissed { ", with the switch on" } else { "" });
             let _ = tx.send(Answer { confirmed, dismissed, checked: self.checked && !dismissed });
         }
         window.remove_window();
@@ -82,12 +87,38 @@ impl ConfirmView {
             }
             body = body.child(scrolls("confirm-details", list));
         }
+        if !s.changes.is_empty() {
+            let list = div()
+                .id("confirm-changes")
+                .flex_1()
+                .min_h_0()
+                .p_4()
+                .rounded(px(t.radius + 4.0))
+                .bg(t.surface)
+                .border_1()
+                .border_color(crate::theme::with_alpha(t.border, 0.6))
+                .child(crate::ui::changelog::versions(&s.changes, None, &t));
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .pt_2()
+                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("What's New")))
+                        .child(changelog_link("confirm-changelog", &t)),
+                )
+                .child(scrolls("confirm-changes", list));
+        }
         if let Some(label) = &s.checkbox {
             let on = self.checked;
             body = body.child(
                 div()
                     .id("confirm-check")
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap_2()
                     .pt_1()
@@ -109,7 +140,8 @@ impl ConfirmView {
                 _ => {}
             }))
             // Long texts (other languages) scroll; the buttons stay.
-            .child(scrolls("confirm-body", body))
+            // With a changelog only that scrolls (the wheel would move both at once).
+            .child(if s.changes.is_empty() { scrolls("confirm-body", body).into_any_element() } else { body.overflow_hidden().into_any_element() })
             .child(
                 div()
                     .flex()
@@ -134,7 +166,9 @@ pub async fn ask(spec: Confirm, cx: &mut gpui::AsyncApp) -> Answer {
 pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     let (tx, rx) = oneshot::channel();
     let h = 190.0 + if spec.details.is_empty() { 0.0 } else { 90.0 } + if spec.checkbox.is_some() { 34.0 } else { 0.0 };
-    let opts = crate::ui::window::tool_window_options(&spec.title, 460.0, h, (360.0, 180.0), cx);
+    let (w, h, min) = if spec.changes.is_empty() { (460.0, h, (360.0, 180.0)) } else { (560.0, h + 330.0, (420.0, 400.0)) };
+    let opts = crate::ui::window::tool_window_options(&spec.title, w, h, min, cx);
+    log::debug!("{}asking: {}", crate::trail::current(), spec.heading);
     let res = crate::ui::window::open(cx, opts, move |window, cx| {
         let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();

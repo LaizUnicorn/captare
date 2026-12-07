@@ -44,7 +44,15 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     let task = task_for(&config, cli.workflow.as_deref())?;
     let config = config.with_task(&task);
     let cursor = o.cursor().unwrap_or(config.capture.show_cursor || task.show_cursor);
+    let t = std::time::Instant::now();
     let (image, window) = acquire(kind, o.geometry, o.delay, cursor, &config)?;
+    log::info!(
+        "captured {kind:?}, {}×{} in {} ms{}",
+        image.width(),
+        image.height(),
+        crate::trail::ms(t),
+        window.as_ref().map(|w| format!("; window \"{}\" ({})", w.title, w.app_id)).unwrap_or_default()
+    );
 
     // Format: --format, else the -o extension, else PNG for stdout / the configured one.
     let format = match (&o.format, &o.output) {
@@ -54,6 +62,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         (None, None) => config.output.format,
     };
     let bytes = Arc::new(headless::encode_as(&image, &config, format)?);
+    log::debug!("encoded as {}, {} bytes", format.extension(), bytes.len());
     let ctx = NameContext {
         window_title: window.as_ref().map(|w| w.title.clone()),
         process_name: window.as_ref().map(|w| w.app_id.clone()),
@@ -74,7 +83,9 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         }
         None if o.no_tasks || o.format.is_some() || o.geometry.is_some() => {
             let path = headless::output_path(&task, &ctx, format.extension(), &config.output.screenshots_dir)?;
-            file = Some(captare_core::fsutil::write_unique(&path, &bytes)?);
+            let p = captare_core::fsutil::write_unique(&path, &bytes)?;
+            log::info!("saved to {}", p.display());
+            file = Some(p);
         }
         None => {}
     }
@@ -197,6 +208,7 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
     };
     let rect = geometry.or(stored.map(Rect::from_array));
     if interactive(kind) && rect.is_none() || matches!(kind, CaptureKind::LastRegion | CaptureKind::CustomRegion) && rect.is_none() {
+        log::debug!("{kind:?} needs a selection: asking the app");
         return select_via_app(kind, delay, cursor).map(|i| (i, None));
     }
     if let Some(d) = delay.filter(|d| *d > 0.0) {
@@ -204,6 +216,7 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
     }
     wait_for_overlay();
     let c = Capturer::new(config.capture.backend).context("starting the capture backend")?;
+    log::debug!("capturing with {} (setting {:?})", c.backend_name(), config.capture.backend);
     let deco = config.capture.window_decorations;
     if let Some(r) = rect {
         let shots = c.capture_monitors(cursor)?;
@@ -258,7 +271,10 @@ fn wait_for_overlay() {
 fn active_window(c: &Capturer) -> Option<captare_capture::WindowInfo> {
     // Not `windows()`: that leaves out windows without a position, and desktops that only
     // name windows (labwc, river, …) still say which is active.
-    c.active_window().ok().flatten()
+    c.active_window().unwrap_or_else(|e| {
+        log::info!("the file name can't have the window's name: {e:#}");
+        None
+    })
 }
 
 /// Interactive selection in the running app; the image comes back as a private file.

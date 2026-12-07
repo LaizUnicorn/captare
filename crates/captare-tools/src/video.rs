@@ -57,11 +57,22 @@ fn parse_rate(s: &str) -> f64 {
 
 pub fn probe(path: &Path) -> Result<ProbeInfo> {
     let input = input_arg(path)?;
-    match proc::find_executable("ffprobe") {
+    let info = match proc::find_executable("ffprobe") {
         Some(p) => probe_with_ffprobe(&p, &input),
         // Captare's Windows installers (and ShareX) bring ffmpeg alone.
         None => probe_with_ffmpeg(&ffmpeg()?, &input),
-    }
+    }?;
+    log::debug!(
+        "{}: {}×{}, {:.2} fps, {:.2} s, {}, {}",
+        path.display(),
+        info.width,
+        info.height,
+        info.fps,
+        info.duration_secs,
+        info.codec,
+        if info.has_audio { "with sound" } else { "no sound" }
+    );
+    Ok(info)
 }
 
 /// What `ffmpeg -i` prints about a file.
@@ -342,6 +353,7 @@ fn with_libaom(mut args: Vec<String>) -> Vec<String> {
 
 /// Convert `input` to `output`. `progress` receives 0.0-1.0.
 pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<()> {
+    let started = std::time::Instant::now();
     let in_arg = input_arg(input)?;
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !parent.is_dir() {
@@ -352,13 +364,23 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
     }
     let out_arg = file_arg(output)?;
     let total = {
-        let d = probe(input).map(|p| p.duration_secs).unwrap_or(0.0);
+        let d = probe(input).map(|p| p.duration_secs).unwrap_or_else(|e| {
+            log::warn!("{}: its length is unknown, so there is no progress: {e:#}", input.display());
+            0.0
+        });
         let start = opts.start_secs.unwrap_or(0.0).max(0.0);
         let end = opts.end_secs.filter(|e| *e > start).unwrap_or(d);
         (end - start).max(0.0)
     };
     let ffmpeg = ffmpeg()?;
     let hw = if opts.hardware && matches!(opts.preset, ConvertPreset::Mp4H264 | ConvertPreset::Mp4H265) { vaapi_device() } else { None };
+    log::info!("converting {} to {} ({:?})", input.display(), output.display(), opts.preset);
+    if opts.hardware {
+        match &hw {
+            Some(d) => log::debug!("converting with the graphics card ({})", d.display()),
+            None => log::debug!("converting without the graphics card: not for this format, or no VA-API device"),
+        }
+    }
 
     let attempt = |hw: Option<&Path>, aom: bool| -> Result<proc::Output> {
         let mut c = proc::tool_command(&ffmpeg);
@@ -378,6 +400,7 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
 
     let mut out = attempt(hw.as_deref(), false)?;
     if !out.status.success() && opts.preset == ConvertPreset::WebmAv1 && String::from_utf8_lossy(&out.stderr).contains("Unknown encoder") {
+        log::warn!("this ffmpeg has no SVT-AV1; using libaom");
         out = attempt(None, true)?;
     }
     if !out.status.success() && hw.is_some() {
@@ -388,6 +411,7 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
         let _ = std::fs::remove_file(output);
         bail!("ffmpeg failed: {}", out.stderr_tail());
     }
+    log::info!("converted to {}: {} bytes ({} ms)", output.display(), std::fs::metadata(output).map(|m| m.len()).unwrap_or(0), started.elapsed().as_millis());
     progress(1.0);
     Ok(())
 }
@@ -445,6 +469,7 @@ pub fn extract_frames(input: &Path, opts: &ThumbnailOptions) -> Result<Vec<(f64,
     if frames.is_empty() {
         bail!("could not extract any frames");
     }
+    log::debug!("{} of {count} frames taken from {}", frames.len(), input.display());
     Ok(frames)
 }
 

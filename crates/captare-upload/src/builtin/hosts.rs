@@ -45,6 +45,7 @@ impl Uploader for Imgur {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut updated = vec![];
+        log::debug!("imgur: uploading {}", if ctx.secret("imgur", "access_token").is_some() { "to the signed-in account" } else { "anonymously" });
         let auth = if ctx.secret("imgur", "access_token").is_some() {
             let (t, u) = crate::oauth::bearer(ctx, "imgur", &crate::oauth::IMGUR)?;
             updated = u;
@@ -186,6 +187,8 @@ impl Uploader for ZeroXZero {
         let url = base(&ctx.opt_or("instance", "https://0x0.st"));
         let resp = ctx.send(Request::post(url).header("User-Agent", crate::http::USER_AGENT).multipart(m))?;
         let token = resp.header("x-token").map(str::to_string);
+        log::debug!("0x0: {} management token in the answer", if token.is_some() { "a" } else { "no" });
+        captare_core::logs::hide_values(token.as_deref());
         let mut r = plain_url("0x0.st", resp)?;
         if let Some(t) = token {
             // 0x0 has no deletion URL; keep the management token in the response.

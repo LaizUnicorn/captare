@@ -107,7 +107,7 @@ pub(super) fn watermark_image(img: RgbaImage, path: &str, anchor: Anchor, margin
     let mark = match crate::encode::open(std::path::Path::new(path)) {
         Ok(m) => m,
         Err(e) => {
-            log::warn!("watermark image {path}: {e}");
+            log::warn!("watermark left out: {e:#}");
             return img;
         }
     };
@@ -191,7 +191,7 @@ pub(super) fn load_image(path: &str) -> Option<RgbaImage> {
     match crate::encode::open(std::path::Path::new(path)) {
         Ok(i) => Some(i),
         Err(e) => {
-            log::warn!("image effect: cannot load {path}: {e}");
+            log::warn!("image effect left out: {e:#}");
             None
         }
     }
@@ -466,7 +466,7 @@ pub(super) fn particles(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     };
     let mut sprites: Vec<RgbaImage> = Vec::new();
     if !folder.trim().is_empty()
-        && let Ok(rd) = std::fs::read_dir(folder)
+        && let Ok(rd) = std::fs::read_dir(folder).inspect_err(|e| log::warn!("particles: the folder {folder} can't be read ({e}); drawing plain ones"))
     {
         let mut files: Vec<_> = rd
             .filter_map(|e| e.ok())
@@ -477,9 +477,13 @@ pub(super) fn particles(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
             .collect();
         files.sort();
         for f in files.into_iter().take(64) {
-            if let Ok(i) = crate::encode::open(&f) {
-                sprites.push(i);
+            match crate::encode::open(&f) {
+                Ok(i) => sprites.push(i),
+                Err(e) => log::warn!("particles: skipping a picture: {e:#}"),
             }
+        }
+        if sprites.is_empty() {
+            log::warn!("particles: no pictures in {folder}; drawing plain ones");
         }
     }
     let (cw, ch) = img.dimensions();

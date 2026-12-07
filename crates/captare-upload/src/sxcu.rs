@@ -461,10 +461,12 @@ pub fn import_into(path: &Path, dir: &Path) -> Result<PathBuf> {
         let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
         let same_name = existing.iter().find(|f| f.uploader.as_ref().is_ok_and(|o| o.name == u.name));
         if let Some(f) = same_name.filter(|f| f.uploader.as_ref().is_ok_and(|o| export(o) == export(&u))) {
+            log::info!("{}: the same uploader is already there as {}", path.display(), f.path.display());
             return Ok(f.path.clone());
         }
         if same_name.is_none() && !file.exists() {
             captare_core::fsutil::atomic_write(&file, export(&u).as_bytes(), 0o600)?;
+            log::info!("{} imported as {:?} ({})", path.display(), u.name, file.display());
             return Ok(file);
         }
         n += 1;
@@ -494,6 +496,21 @@ pub fn sharex_issues(u: &CustomUploader) -> Vec<(String, String)> {
     out
 }
 
+/// An error for the log: what doesn't fit in an uploader's JSON is not quoted, as it can be
+/// a key or a password.
+pub fn without_quotes(e: &anyhow::Error) -> String {
+    match e.chain().find_map(|c| c.downcast_ref::<serde_json::Error>()) {
+        Some(j) => format!("the JSON is not valid ({:?} error at line {}, column {})", j.classify(), j.line(), j.column()),
+        None => {
+            let text = format!("{e:#}");
+            match (text.find('"'), text.rfind('"')) {
+                (Some(a), Some(b)) if a < b => format!("{}…{}", &text[..=a], &text[b..]),
+                _ => text,
+            }
+        }
+    }
+}
+
 /// Load every valid `*.sxcu` in `dir`; invalid files are logged and skipped.
 pub fn load_dir(dir: &Path) -> Vec<CustomUploader> {
     let mut out: Vec<CustomUploader> = Vec::new();
@@ -501,9 +518,10 @@ pub fn load_dir(dir: &Path) -> Vec<CustomUploader> {
         match f.uploader {
             Ok(u) if out.iter().all(|o| o.name != u.name) => out.push(u),
             Ok(u) => log::warn!("duplicate custom uploader name {:?} in {}", u.name, f.path.display()),
-            Err(e) => log::warn!("skipping {}: {e:#}", f.path.display()),
+            Err(e) => log::warn!("skipping {}: {}", f.path.display(), without_quotes(&e)),
         }
     }
+    log::debug!("{} custom uploaders in {}", out.len(), dir.display());
     out
 }
 
@@ -516,9 +534,20 @@ pub struct CustomUploaderFile {
 
 /// Every `*.sxcu` file in `dir`, sorted by path, with its parse result.
 pub fn list_dir(dir: &Path) -> Vec<CustomUploaderFile> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("cannot read the custom uploaders in {}: {e}", dir.display());
+            }
+            return Vec::new();
+        }
+    };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sxcu"))).collect();
     paths.sort();
+    if paths.len() > 500 {
+        log::warn!("{} custom uploaders in {}, only the first 500 are used", paths.len(), dir.display());
+    }
     paths
         .into_iter()
         .take(500)
@@ -553,8 +582,11 @@ pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(Cus
         bail!("another custom uploader is already named {:?}", u.name);
     }
     captare_core::fsutil::atomic_write(&file, export(&u).as_bytes(), 0o600)?;
-    if let Some(p) = previous.filter(|p| *p != file) {
-        let _ = std::fs::remove_file(p);
+    log::info!("custom uploader {:?} saved as {}", u.name, file.display());
+    if let Some(p) = previous.filter(|p| *p != file)
+        && let Err(e) = std::fs::remove_file(p)
+    {
+        log::warn!("the old file {} of the renamed uploader stays behind: {e}", p.display());
     }
     Ok((u, file))
 }
@@ -662,6 +694,20 @@ impl Uploader for CustomUploader {
     }
 }
 
+/// Keys written into an uploader are not among the saved secrets: keep those whose name
+/// gives them away out of the log (a server may repeat them in an error).
+fn hide_keys(pairs: &[(String, String)]) {
+    let values = pairs.iter().filter(|(k, v)| {
+        let n = k.to_ascii_lowercase();
+        v.len() >= 8 && (h::is_sensitive_header(k) || ["pass", "auth", "cookie", "signature"].iter().any(|w| n.contains(w)))
+    });
+    captare_core::logs::hide_values(values.map(|(_, v)| match v.split_once(' ') {
+        // "Bearer …"
+        Some((scheme, rest)) if scheme.chars().all(|c| c.is_ascii_alphabetic()) => rest,
+        _ => v.as_str(),
+    }));
+}
+
 impl CustomUploader {
     /// Send the request. `sharing`: a URL sharing service, where a successful answer is
     /// the result and no link is expected back (ShareX's `IsURLExpected = false`).
@@ -674,6 +720,17 @@ impl CustomUploader {
             _ => None,
         };
         let pre = Ctx { filename: Some(&filename), input: input.as_deref(), interact: ctx.interact, ..Default::default() };
+        log::debug!(
+            "{}: {} with {:?} body, {} parameters, {} headers, {} arguments, file field {:?}{}",
+            self.name,
+            self.method(),
+            self.body_type(),
+            self.parameters.len(),
+            self.headers.len(),
+            self.arguments.len(),
+            self.file_form_name,
+            if sharing { ", sharing a link" } else { "" }
+        );
 
         // URL + query parameters. Like ShareX, `{filename}` and `{input}` are
         // percent-encoded in the request URL, so a file name with `?`, `#`, `/` or `@`
@@ -685,14 +742,20 @@ impl CustomUploader {
             for (k, v) in &self.parameters {
                 evaluated.push((k.clone(), self.eval_value(v, &pre)?));
             }
+            hide_keys(&evaluated);
             url.query_pairs_mut().extend_pairs(evaluated);
         }
         let mut req = Request::new(self.method(), url.to_string());
         for (k, v) in &self.headers {
             req = req.header(k.clone(), self.eval_value(v, &pre)?);
         }
+        hide_keys(&req.headers);
         let has_ct = self.headers.keys().any(|k| k.eq_ignore_ascii_case("content-type"));
-        let args = || -> Result<Vec<(String, String)>> { self.arguments.iter().map(|(k, v)| Ok((k.clone(), self.eval_value(v, &pre)?))).collect() };
+        let args = || -> Result<Vec<(String, String)>> {
+            let a = self.arguments.iter().map(|(k, v)| Ok((k.clone(), self.eval_value(v, &pre)?))).collect::<Result<Vec<_>>>()?;
+            hide_keys(&a);
+            Ok(a)
+        };
 
         req = match self.body_type() {
             BodyType::None => req,
@@ -762,6 +825,7 @@ impl CustomUploader {
                 },
             }
         };
+        log::debug!("{}: the link is {}", self.name, if self.url.trim().is_empty() { "the whole answer".to_string() } else { format!("from \"URL\", {} characters", main.chars().count()) });
         if main.is_empty() {
             // `"URL": "{outputbox:…}"` only shows the response (ShareX: no URL expected).
             if self.url.to_ascii_lowercase().contains("{outputbox:") {
@@ -780,7 +844,12 @@ impl CustomUploader {
                 return None;
             }
             match syntax::eval(t, &with_out) {
-                Ok(v) => Some(v.trim().to_string()).filter(|s| !s.is_empty()),
+                Ok(v) => {
+                    if v.trim().is_empty() {
+                        log::debug!("{}: {what} gave nothing", self.name);
+                    }
+                    Some(v.trim().to_string()).filter(|s| !s.is_empty())
+                }
                 Err(e) => {
                     log::warn!("{}: cannot parse {what}: {e}", self.name);
                     None

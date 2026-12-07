@@ -16,6 +16,7 @@ use crate::i18n::tr;
 use crate::pipeline;
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
+use crate::trail::{self, Task};
 use crate::ui::overlay::OverlayMode;
 use crate::ui::widgets::*;
 
@@ -36,20 +37,25 @@ impl Drop for RunningGuard {
 /// Start a scrolling capture; while one runs, the same command stops it.
 pub fn start(workflow: Option<String>, cx: &mut App) {
     if RUNNING.load(Ordering::SeqCst) {
+        log::info!("scrolling capture: asked to stop");
         STOP.store(true, Ordering::SeqCst);
         return;
     }
     if AppState::get(cx).overlay_open {
+        log::info!("scrolling capture not started: an overlay is already open");
         return;
     }
     RUNNING.store(true, Ordering::SeqCst);
     STOP.store(false, Ordering::SeqCst);
     CANCEL.store(false, Ordering::SeqCst);
     FRAMES.store(0, Ordering::SeqCst);
-    cx.spawn(async move |cx| run(workflow, RunningGuard, cx).await).detach();
+    let t = Task::start();
+    log::info!("{t}scrolling capture starts{}", trail::workflow(workflow.as_deref()));
+    t.spawn(cx, async move |cx| run(workflow, RunningGuard, cx).await).detach();
 }
 
 async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp) {
+    let t = trail::current();
     let test_region = crate::debug_hooks::value(crate::debug_hooks::SCROLL_REGION).and_then(|v| {
         let n: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         (n.len() == 4).then(|| Rect::new(n[0], n[1], n[2].max(1), n[3].max(1)))
@@ -72,6 +78,22 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
     let s = cx.update(|cx| AppState::config(cx).with_task(&task).scrolling.clone());
     let mut auto = s.auto_scroll && captare_capture::can_auto_scroll();
+    log::info!(
+        "{t}scrolling capture of {}×{} at {},{}: {}",
+        region.w,
+        region.h,
+        region.x,
+        region.y,
+        if auto {
+            "scrolled by Captare"
+        } else if s.auto_scroll {
+            "scrolled by the user (this desktop doesn't let Captare scroll)"
+        } else {
+            "scrolled by the user (automatic scrolling is off)"
+        }
+    );
+    log::debug!("{t}scroll amount {}, delay {} ms, at most {} frames, to the top first: {}, real wheel: {}", s.scroll_amount, s.scroll_delay_ms, s.max_frames, s.scroll_to_top, s.real_wheel);
+    let began = std::time::Instant::now();
     let bar = cx.update(|cx| open_bar(region, cx));
     if !auto {
         cx.update(|cx| pipeline::notify_text(tr("Scrolling capture"), tr("Scroll the content slowly. Capture finishes when it stops moving."), cx));
@@ -92,7 +114,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                 break;
             }
             if let Err(e) = captare_capture::scroll_area(region, -25, s.real_wheel) {
-                log::info!("scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
                 break;
             }
@@ -135,6 +157,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                     if frames.len() == 1 {
                         // Nothing moved at all: this window ignores scrolling from
                         // outside. Let the user scroll it instead.
+                        log::warn!("{t}scrolling capture: nothing moved, the window ignores scrolling from outside; the user scrolls instead");
                         auto = false;
                         unchanged = 0;
                         cx.update(|cx| {
@@ -155,7 +178,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
         }
         if auto {
             if let Err(e) = captare_capture::scroll_area(region, s.scroll_amount.clamp(1, 20) as i32, s.real_wheel) {
-                log::info!("scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
                 continue;
             }
@@ -167,6 +190,18 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
         let _ = bar.update(cx, |_, window, _| window.remove_window());
     }
     let cancelled = CANCEL.load(Ordering::SeqCst);
+    let why = if cancelled {
+        "cancelled"
+    } else if failed.is_some() {
+        "a frame failed"
+    } else if STOP.load(Ordering::SeqCst) {
+        "stopped by the user"
+    } else if frames.len() >= max_frames {
+        "the frame limit is reached"
+    } else {
+        "nothing moves any more"
+    };
+    log::info!("{t}scrolling capture ends with {} frames after {} ms: {why}", frames.len(), trail::ms(began));
     // From here on the hotkey starts another capture.
     drop(running);
     if cancelled {
@@ -181,14 +216,15 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
         return;
     }
     let img = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
+    log::debug!("{t}frames joined to {}×{}", img.width(), img.height());
     let img = if s.show_result {
         match cx.update(|cx| result_window(img, cx)).await {
             Ok(Choice::Use(img)) => img,
             Ok(Choice::Edit(img)) => match cx.update(|cx| crate::ui::editor::open(img, crate::ui::editor::EditorMode::Pipeline, cx)).await {
                 Ok(Some(img)) => img,
-                _ => return,
+                _ => return log::info!("{t}scrolling capture dropped: the editor was cancelled"),
             },
-            _ => return,
+            _ => return log::info!("{t}scrolling capture dropped: the result window was closed"),
         }
     } else {
         img

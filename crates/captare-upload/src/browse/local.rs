@@ -33,20 +33,32 @@ pub(super) fn local_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEnt
     let d = confined(&root, dir)?;
     let mut out = Vec::new();
     for e in std::fs::read_dir(&d).with_context(|| format!("cannot read {}", d.display()))? {
-        let Ok(e) = e else { continue };
+        let e = match e {
+            Ok(e) => e,
+            Err(e) => {
+                log::debug!("{}: an entry cannot be read: {e}", d.display());
+                continue;
+            }
+        };
         let name = e.file_name().to_string_lossy().into_owned();
         if name.ends_with(".part") && name.starts_with('.') {
             continue;
         }
-        let Ok(lmeta) = e.path().symlink_metadata() else { continue };
+        let Ok(lmeta) = e.path().symlink_metadata().inspect_err(|err| log::debug!("{} left out: {err}", e.path().display())) else { continue };
         let meta = if lmeta.file_type().is_symlink() {
             // Only show links that stay inside the root.
             match e.path().canonicalize() {
                 Ok(real) if real.starts_with(&root) => match real.metadata() {
                     Ok(m) => m,
-                    Err(_) => continue,
+                    Err(err) => {
+                        log::debug!("{} left out: {err}", e.path().display());
+                        continue;
+                    }
                 },
-                _ => continue,
+                _ => {
+                    log::debug!("{} left out: a link to nothing or to outside the folder", e.path().display());
+                    continue;
+                }
             }
         } else {
             lmeta

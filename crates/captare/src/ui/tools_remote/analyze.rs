@@ -97,6 +97,7 @@ impl Analyze {
                 match r {
                     Ok((img, png)) => v.set_image(img, png, path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
                     Err(e) => {
+                        crate::trail::error("image analysis: cannot open the image", &e);
                         v.error = true;
                         v.status = trf!("Cannot open image: {error}", error = format!("{e:#}"));
                     }
@@ -117,6 +118,7 @@ impl Analyze {
                     }
                 }
                 Err(e) => {
+                    crate::trail::error("file dialog failed", &e);
                     v.error = true;
                     v.status = format!("{e:#}");
                     cx.notify();
@@ -128,12 +130,14 @@ impl Analyze {
 
     fn capture_region(&mut self, cx: &mut Context<Self>) {
         if AppState::get(cx).overlay_open {
+            log::info!("image analysis: no capture, an overlay is already open");
             return;
         }
         cx.spawn(async move |this, cx| {
             let (shots, windows) = match crate::pipeline::grab(cx, true).await {
                 Ok(v) => v,
                 Err(e) => {
+                    crate::trail::error("image analysis: capture failed", &e);
                     let _ = this.update(cx, |v, cx| {
                         v.error = true;
                         v.status = trf!("Capture failed: {error}", error = format!("{e:#}"));
@@ -157,6 +161,7 @@ impl Analyze {
                 match r {
                     Ok((img, png)) => v.set_image(img, png, tr("Captured Region").into()),
                     Err(e) => {
+                        crate::trail::error("image analysis: cannot use the captured region", &e);
                         v.error = true;
                         v.status = format!("{e:#}");
                     }
@@ -245,10 +250,16 @@ impl Analyze {
         let host = host_of(&settings.base_url);
         self.busy = true;
         self.error = false;
+        log::info!("image analysis: sending {} bytes to {host} ({}, model {})", png.len(), settings.provider, settings.model);
         self.status = trf!("Sending image to {host}…", host);
         cx.notify();
+        let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { captare_upload::ai::describe_image(&settings, &key, &http, &png, &prompt) }).await;
+            match &r {
+                Ok(text) => log::info!("image analysis: answered with {} characters in {} ms", text.chars().count(), crate::trail::ms(at)),
+                Err(e) => crate::trail::error(&format!("image analysis failed after {} ms", crate::trail::ms(at)), e),
+            }
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
                 match r {
@@ -412,7 +423,7 @@ impl Analyze {
                 |d| {
                     d.child(icon_text_button("an-copy", "copy", tr("Copy"), ButtonKind::Ghost, t).h(px(26.0)).on_click(move |_, _, cx| {
                         let s = result_copy.clone();
-                        cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                        cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                     }))
                 },
             ))

@@ -11,7 +11,7 @@ pub(super) fn dropbox_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteE
     let api = ctx.api("https://api.dropboxapi.com");
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
-    for _ in 0..100 {
+    for n in 1..=100 {
         ctx.check_cancel()?;
         let req = match &cursor {
             None => Request::post(format!("{api}/2/files/list_folder")).json(&serde_json::json!({"path": dropbox_path(dir), "limit": 2000})),
@@ -43,8 +43,10 @@ pub(super) fn dropbox_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteE
         }
         cursor = v["cursor"].as_str().map(str::to_string);
         if cursor.is_none() {
+            log::warn!("dropbox: there are more entries, but no way to get them was sent");
             break;
         }
+        next_page("dropbox", n, out.len());
     }
     Ok(out)
 }

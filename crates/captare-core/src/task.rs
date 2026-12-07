@@ -709,14 +709,14 @@ where
     #[serde(untagged)]
     enum Item<T> {
         Known(T),
-        Unknown(serde::de::IgnoredAny),
+        Unknown(serde_json::Value),
     }
     Ok(Vec::<Item<T>>::deserialize(d)?
         .into_iter()
         .filter_map(|i| match i {
             Item::Known(t) => Some(t),
-            Item::Unknown(_) => {
-                log::warn!("ignoring an unknown task in the config");
+            Item::Unknown(v) => {
+                log::warn!("ignoring a task in the settings that this version doesn't know: {v}");
                 None
             }
         })

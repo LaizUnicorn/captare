@@ -124,6 +124,8 @@ pub struct Recorder {
     /// A process of this recording failed or had to be killed: its file is checked before
     /// it counts as saved.
     failed: Option<String>,
+    /// The file with ffmpeg's messages, quoted in the log when it fails.
+    messages: Option<PathBuf>,
     /// Sound sources asked for that could not be started.
     missing_sound: Vec<SoundSource>,
     /// Keeps platform session state (portal session/connection) alive.
@@ -147,6 +149,25 @@ pub(crate) enum StopMode {
 
 impl Recorder {
     pub fn start(opts: RecordingOptions) -> Result<Recorder> {
+        log::debug!(
+            "starting a recording: {}, {:?} ({:?}, encoder {:?}), {} fps, quality {}, cursor: {}, system sound: {}, microphone: {}, at most {} s (0: no limit), to {}",
+            match (&opts.region, &opts.monitor) {
+                (Some(r), _) => format!("area {}", crate::util::rect_text(r)),
+                (None, _) if opts.window => "a window".into(),
+                (None, Some(m)) => format!("monitor {m}"),
+                (None, None) => "the screen".into(),
+            },
+            opts.format,
+            opts.codec,
+            opts.encoder,
+            opts.fps,
+            opts.quality,
+            opts.show_cursor,
+            opts.system_audio,
+            opts.microphone,
+            opts.max_duration_secs,
+            opts.output.display()
+        );
         if opts.fps == 0 || opts.fps > 240 {
             bail!("invalid frame rate {}", opts.fps);
         }
@@ -188,6 +209,7 @@ impl Recorder {
             intermediate,
             stopping: false,
             failed: None,
+            messages: None,
             missing_sound: Vec::new(),
             keepalive,
             stop_mode,
@@ -247,10 +269,17 @@ impl Recorder {
             let ended = wait_writer(&mut c);
             self.note_end(ended);
         }
+        log::info!("recording paused after {:.1} s", self.elapsed().as_secs_f64());
         Ok(())
     }
 
     fn note_end(&mut self, ended: Option<std::process::ExitStatus>) {
+        log::debug!("a recording process ended: {}", ended.map(|s| s.to_string()).unwrap_or_else(|| "killed, it did not respond".into()));
+        if let Some(text) = self.messages.as_ref().and_then(|p| std::fs::read(p).ok()).map(|b| crate::util::last_lines(&String::from_utf8_lossy(&b)))
+            && !text.is_empty()
+        {
+            log::warn!("ffmpeg's last messages: {text}");
+        }
         let why = match ended {
             Some(st) if st.success() => return,
             Some(st) => st.to_string(),
@@ -285,6 +314,7 @@ impl Recorder {
         self.segments.push(seg);
         self.paused_total += at.elapsed();
         self.paused_at = None;
+        log::info!("recording resumed after a pause of {:.1} s (part {})", at.elapsed().as_secs_f64(), self.segments.len());
         Ok(())
     }
 
@@ -299,6 +329,7 @@ impl Recorder {
             return !self.stopping;
         }
         if self.opts.max_duration_secs > 0 && !self.stopping && self.elapsed().as_secs() >= self.opts.max_duration_secs as u64 {
+            log::info!("recording stops: the limit of {} s is reached", self.opts.max_duration_secs);
             self.request_stop();
             self.stopping = true;
         }
@@ -334,6 +365,9 @@ impl Recorder {
     /// Stop gracefully and return the finished file. When it can't be finished, what was
     /// recorded is kept beside the output and the error is a [`Kept`].
     pub fn stop(mut self) -> Result<Finished> {
+        let recorded = self.elapsed().as_secs_f64();
+        let stopped = Instant::now();
+        log::info!("stopping the recording after {recorded:.1} s");
         if !self.stopping && self.paused_at.is_none() {
             self.request_stop();
         }
@@ -397,6 +431,13 @@ impl Recorder {
         if let Some(a) = self.audio.take() {
             separate_sound = a.finish(&self.opts.output, self.opts.format)?;
         }
+        log::info!(
+            "recording saved to {}: {} bytes, {recorded:.1} s (finished in {} ms)",
+            self.opts.output.display(),
+            std::fs::metadata(&self.opts.output).map(|m| m.len()).unwrap_or(0),
+            stopped.elapsed().as_millis()
+        );
+        finish::log_contents(&self.opts.output, recorded, self.opts.fps);
         Ok(Finished { file: self.opts.output.clone(), separate_sound })
     }
 
@@ -416,6 +457,7 @@ impl Recorder {
 
     /// Stop immediately and delete any output.
     pub fn abort(mut self) {
+        log::debug!("recording given up after {:.1} s: its files are removed", self.elapsed().as_secs_f64());
         for c in self.procs.iter_mut() {
             let _ = c.kill();
             let _ = c.wait();
@@ -440,6 +482,7 @@ impl Drop for Recorder {
         // Never leave encoders running if the caller forgets to stop.
         for c in self.procs.iter_mut() {
             if matches!(c.try_wait(), Ok(None)) {
+                log::warn!("a recording was not stopped: ending its process (PID {})", c.id());
                 let _ = c.kill();
                 let _ = c.wait();
             }
@@ -497,7 +540,8 @@ fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result
     }
     c.arg(path_arg(&tmp)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     no_window(&mut c);
-    let out = c.output().context("running ffmpeg");
+    log::debug!("joining {} parts of the recording", parts.len());
+    let out = run_logged(&mut c);
     let _ = std::fs::remove_file(&list);
     let out = out?;
     if !out.status.success() || !std::fs::metadata(&tmp).is_ok_and(|m| m.len() > 0) {
@@ -509,6 +553,15 @@ fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result
         let _ = std::fs::remove_file(&tmp);
     }
     r
+}
+
+/// Run ffmpeg to its end, with the command line, time and result in the log.
+fn run_logged(c: &mut Command) -> Result<std::process::Output> {
+    log::debug!("running {}", crate::util::command_text(c));
+    let t = Instant::now();
+    let out = c.output().context("running ffmpeg")?;
+    log::debug!("ffmpeg ended: {} ({} ms) {}", out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
+    Ok(out)
 }
 
 /// Windows: run a console tool without flashing a console window.
@@ -549,7 +602,7 @@ pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat,
     }
     cmd.arg(path_arg(output)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     no_window(&mut cmd);
-    let out = cmd.output().context("running ffmpeg")?;
+    let out = run_logged(&mut cmd)?;
     if !out.status.success() {
         bail!("ffmpeg conversion failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
     }

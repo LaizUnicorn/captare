@@ -27,7 +27,7 @@ impl MainWindow {
             let center = window.bounds().center();
             let on = window.display(cx).map(|d| d.id());
             cx.spawn(async move |_, cx| {
-                let layout = cx.background_spawn(async move { AppState::with_capturer(&cap, backend, |c| c.layout()) }).await.ok();
+                let layout = cx.background_spawn(async move { AppState::with_capturer(&cap, backend, |c| c.layout()) }).await.inspect_err(|e| log::debug!("full-screen preview: monitor layout unavailable: {e:#}")).ok();
                 cx.update(|cx| open_surface(main, layout, center, on, cx));
             })
             .detach();

@@ -25,6 +25,7 @@ pub fn pushbullet_link(settings: &captare_core::config::UploadSettings, token: &
     if let Some(d) = device_iden.filter(|d| !d.trim().is_empty()) {
         body["device_iden"] = d.trim().into();
     }
+    log::debug!("pushbullet: pushing a link to {}", if body.get("device_iden").is_some() { "one device" } else { "all devices" });
     let http = crate::http::Http::new(settings)?;
     static NOOP: fn(u64, u64) = |_, _| {};
     let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -33,6 +34,7 @@ pub fn pushbullet_link(settings: &captare_core::config::UploadSettings, token: &
         &crate::http::Monitor { progress: &NOOP, cancel: &cancel },
     )?
     .error_for_status()?;
+    log::info!("pushbullet: link pushed");
     Ok(())
 }
 

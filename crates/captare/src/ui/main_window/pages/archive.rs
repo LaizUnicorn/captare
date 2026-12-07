@@ -213,7 +213,11 @@ impl MainWindow {
                             mw.archive_key_draft.clear();
                             mw.archive_key_error = None;
                         }
-                        Err(e) => mw.archive_key_error = Some(format!("{e:#}")),
+                        Err(e) => {
+                            // Not the error: it could quote a private key pasted by mistake.
+                            log::error!("archive: the typed public key was refused ({} characters)", k.chars().count());
+                            mw.archive_key_error = Some(format!("{e:#}"))
+                        }
                     }
                     cx.notify();
                 }))),
@@ -240,6 +244,9 @@ impl MainWindow {
                 .child(button("arch-key-pick", tr("Choose…"), ButtonKind::Normal, t).on_click(cx.listener(|_, _, _, cx| {
                     cx.spawn(async move |_, cx| {
                         let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
+                        if let Err(e) = &r {
+                            cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), e, cx));
+                        }
                         if let Ok(Some(f)) = r.map(|v| v.into_iter().next()) {
                             cx.update(|cx| {
                                 AppState::update_config(cx, |c| c.archive.key_file = Some(f));
@@ -286,6 +293,7 @@ impl MainWindow {
             let _ = this.update(cx, |mw, cx| {
                 match r {
                     Ok(Some((public, path))) => {
+                        log::info!("archive: new key pair, the private key is in {}", path.display());
                         AppState::update_config(cx, |c| {
                             c.archive.public_keys.push(public);
                             if c.archive.key_file.is_none() {
@@ -295,7 +303,10 @@ impl MainWindow {
                         page_notice(Page::Settings, trf!("Private key saved to {path}. Keep a copy somewhere safe", path = path.display().to_string()), false, cx);
                     }
                     Ok(None) => {}
-                    Err(e) => mw.archive_key_error = Some(format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot create the archive key", &e);
+                        mw.archive_key_error = Some(format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });

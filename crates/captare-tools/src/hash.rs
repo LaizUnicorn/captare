@@ -97,6 +97,7 @@ pub fn hash_bytes(a: Algorithm, data: &[u8]) -> String {
 
 /// Stream a file through the hasher. `progress(done, total)` is called per 1 MiB chunk.
 pub fn hash_file(a: Algorithm, path: &Path, progress: &dyn Fn(u64, u64), cancel: &AtomicBool) -> Result<String> {
+    let start = std::time::Instant::now();
     let mut f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let meta = f.metadata()?;
     if !meta.is_file() {
@@ -118,6 +119,7 @@ pub fn hash_file(a: Algorithm, path: &Path, progress: &dyn Fn(u64, u64), cancel:
         done += n as u64;
         progress(done, total);
     }
+    log::debug!("{} of {}: {done} bytes ({} ms)", a.name(), path.display(), start.elapsed().as_millis());
     Ok(h.finish())
 }
 

@@ -576,10 +576,15 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
                     })
                     .detach();
                 }
+                let (m, r) = (&shot.monitor, &shot.monitor.logical);
+                log::debug!("{}{mode:?} overlay on {} ({}×{} at {},{}, scale {}, {:?})", crate::trail::current(), m.name, r.w, r.h, r.x, r.y, m.scale, captare_capture::overlay_surface());
                 handles.push(h.into())
             }
             Err(e) => log::error!("cannot open overlay on {}: {e:#}", shot.monitor.name),
         }
+    }
+    if handles.is_empty() {
+        log::error!("{}the {mode:?} overlay is on no monitor ({} captured)", crate::trail::current(), shots.len());
     }
     // Debug builds: move the pointer along a line from inside the app (no input
     // injection needed) to measure the overlay's frame rate.

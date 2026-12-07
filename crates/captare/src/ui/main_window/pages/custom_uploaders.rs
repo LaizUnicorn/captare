@@ -66,6 +66,11 @@ fn dir() -> PathBuf {
 /// Reload the uploader registry after a change on disk, and repoint destinations that
 /// used a renamed or deleted uploader.
 pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Option<String>)>, cx: &mut App) {
+    match &renamed {
+        Some((old, Some(new))) if old != new => log::info!("custom uploader {old} is now {new}; the settings follow"),
+        Some((old, None)) => log::info!("custom uploader {old} is gone; the settings that used it go back to the default"),
+        _ => log::debug!("reloading the list of destinations"),
+    }
     let registry = captare_upload::Registry::load(AppState::config(cx));
     AppState::get_mut(cx).registry = Arc::new(registry);
     if let Some((old, new)) = renamed.filter(|(o, n)| Some(o) != n.as_ref()) {
@@ -162,6 +167,19 @@ fn summarize(r: &UploadResult) -> Vec<(&'static str, String)> {
     v
 }
 
+/// `sxcu::import_files`, with each failure in the log (the error returned is only to be shown:
+/// it can quote the file).
+pub(super) fn import_files(files: &[PathBuf]) -> (usize, Option<anyhow::Error>) {
+    let mut failed = Vec::new();
+    for p in files {
+        if let Err(e) = sxcu::import_into(p, &dir()) {
+            log::error!("cannot import the custom uploader {}: {}", p.display(), sxcu::without_quotes(&e));
+            failed.push(format!("{}: {e:#}", p.display()));
+        }
+    }
+    (files.len() - failed.len(), (!failed.is_empty()).then(|| anyhow::anyhow!(failed.join("\n"))))
+}
+
 impl MainWindow {
     fn load_custom(&mut self, cx: &mut Context<Self>) {
         if self.custom.loading {
@@ -243,12 +261,16 @@ impl MainWindow {
             let _ = this.update(cx, |mw, cx| {
                 match r {
                     Ok((u, path)) => {
+                        log::info!("custom uploader saved to {}", path.display());
                         reload_registry(old_id.map(|o| (o, Some(u.id()))), cx);
                         mw.custom.editing = None;
                         mw.custom.status = Some(Status::Ok(trf!("Saved {name} to {path}", name = u.name, path = path.display()), sharex_notes(&u)));
                         mw.custom.invalidate();
                     }
-                    Err(e) => mw.custom.status = Some(Status::Err(trf!("Not saved: {error}", error = format!("{e:#}")))),
+                    Err(e) => {
+                        crate::trail::error("custom uploader not saved", &sxcu::without_quotes(&e));
+                        mw.custom.status = Some(Status::Err(trf!("Not saved: {error}", error = format!("{e:#}"))))
+                    }
                 }
                 cx.notify();
             });
@@ -264,11 +286,13 @@ impl MainWindow {
             let st = AppState::get(cx);
             (st.config.uploader_options(&id), st.secrets.clone(), st.config.upload.clone())
         };
+        let task = crate::trail::Task::start();
+        log::info!("{task}test of the custom uploader {id}");
         cx.spawn(async move |this, cx| {
             let name = u.name.clone();
             let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
             let r = cx
-                .background_spawn(async move {
+                .background_spawn(task.follow(async move {
                     let data = test_data(&u)?;
                     // Test the uploader as written, even before it is saved or registered.
                     let registry = captare_upload::Registry::new(vec![u]);
@@ -276,13 +300,16 @@ impl MainWindow {
                     let progress = |_: u64, _: u64| {};
                     let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
                     let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel, interact: Some(&interact) };
-                    let r = captare_upload::upload(&registry, &id, &ctx, &data);
+                    let r = crate::headless::logged(&id, &crate::headless::describe(&data), || captare_upload::upload(&registry, &id, &ctx, &data));
                     if let UploadData::File { path, .. } = &data {
                         let _ = std::fs::remove_file(path);
                     }
                     r
-                })
+                }))
                 .await;
+            if let Err(e) = &r {
+                task.run(|| crate::trail::error("test upload failed", e));
+            }
             let _ = this.update(cx, |mw, cx| {
                 mw.custom.status = Some(match r {
                     Ok(r) => Status::Ok(trf!("{name}: test upload succeeded", name), summarize(&r)),
@@ -302,6 +329,7 @@ impl MainWindow {
                 heading: trf!("Delete \"{name}\"?", name),
                 message: tr("The .sxcu file is removed from the uploaders folder.").into(),
                 details: vec![row.path.display().to_string()],
+                changes: Vec::new(),
                 confirm: tr("Delete").into(),
                 cancel: tr("Cancel").into(),
                 danger: true,
@@ -325,7 +353,10 @@ impl MainWindow {
                         mw.custom.status = Some(Status::Ok(trf!("Deleted {name}", name), vec![]));
                         mw.custom.invalidate();
                     }
-                    Err(e) => mw.custom.status = Some(Status::Err(trf!("Cannot delete {path}: {error}", path = row.path.display(), error = e))),
+                    Err(e) => {
+                        crate::trail::error("cannot delete the custom uploader", &e);
+                        mw.custom.status = Some(Status::Err(trf!("Cannot delete {path}: {error}", path = row.path.display(), error = e)))
+                    }
                 }
                 cx.notify();
             });
@@ -338,13 +369,17 @@ impl MainWindow {
             let r = cx
                 .background_spawn(async {
                     let files = crate::ui::dialogs::open_file_dialog(tr("Import custom uploader"), true, false, &[(tr("ShareX custom uploader"), &["sxcu", "json"])])?;
-                    anyhow::Ok(sxcu::import_files(&files))
+                    anyhow::Ok(import_files(&files))
                 })
                 .await;
-            let (n, failed) = r.unwrap_or_else(|e| (0, Some(e)));
+            let (n, failed) = r.unwrap_or_else(|e| {
+                crate::trail::error("file dialog failed", &e);
+                (0, Some(e))
+            });
             let _ = this.update(cx, |mw, cx| {
                 let imported = trn!("Imported {n} custom uploader", "Imported {n} custom uploaders", n);
                 if n > 0 {
+                    log::info!("imported {n} custom uploader(s)");
                     reload_registry(None, cx);
                     mw.custom.invalidate();
                 }
@@ -376,7 +411,10 @@ impl MainWindow {
                 match r {
                     Ok(Some(p)) => mw.custom.status = Some(Status::Ok(trf!("Exported to {path}", path = p.display()), vec![])),
                     Ok(None) => {}
-                    Err(e) => mw.custom.status = Some(Status::Err(trf!("Export failed: {error}", error = format!("{e:#}")))),
+                    Err(e) => {
+                        crate::trail::error("cannot export the custom uploader", &e);
+                        mw.custom.status = Some(Status::Err(trf!("Export failed: {error}", error = format!("{e:#}"))))
+                    }
                 }
                 cx.notify();
             });
@@ -413,7 +451,7 @@ impl MainWindow {
             .child(icon_text_button("cu-import", "upload", tr("Import .sxcu…"), ButtonKind::Normal, t).on_click(cx.listener(|mw, _, _, cx| mw.import_custom(cx))))
             .child(icon_text_button("cu-folder", "folder", tr("Uploaders Folder"), ButtonKind::Ghost, t).on_click(|_, _, cx| {
                 let d = dir();
-                let _ = captare_core::fsutil::ensure_private_dir(&d);
+                crate::trail::failed("cannot create the uploaders folder", captare_core::fsutil::ensure_private_dir(&d).map_err(Into::into));
                 AppState::get(cx).commands.send(Command::OpenPath { path: d });
             }))
             .child(icon_text_button("cu-reload", "rotate-right", tr("Reload"), ButtonKind::Ghost, t).on_click(cx.listener(|mw, _, _, cx| {
@@ -531,8 +569,14 @@ impl MainWindow {
                                         .gap_1()
                                         .pt_1()
                                         .child(button(ElementId::Name(format!("cu-fix-{i}").into()), tr("Edit"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
-                                            let text = std::fs::read_to_string(&path).unwrap_or_default();
-                                            mw.edit_custom(Some(path.clone()), text, cx);
+                                            match std::fs::read_to_string(&path) {
+                                                Ok(text) => mw.edit_custom(Some(path.clone()), text, cx),
+                                                Err(e) => {
+                                                    log::error!("cannot read {}: {e}", path.display());
+                                                    mw.custom.status = Some(Status::Err(trf!("Cannot open {name}: {error}", name = path.display(), error = e)));
+                                                    cx.notify();
+                                                }
+                                            }
                                         })))
                                         .child(
                                             button(ElementId::Name(format!("cu-del-{i}").into()), tr("Delete"), ButtonKind::Ghost, t)
@@ -618,6 +662,7 @@ impl MainWindow {
                         .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(s_test.read(cx).as_str()) {
                             Ok(u) => mw.test_custom(u, cx),
                             Err(e) => {
+                                crate::trail::error("custom uploader not tested", &sxcu::without_quotes(&e));
                                 mw.custom.status = Some(Status::Err(format!("{e:#}")));
                                 cx.notify();
                             }
@@ -919,4 +964,17 @@ pub fn import_paths(paths: Vec<PathBuf>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logged_errors_quote_nothing() {
+        for json in [r#"{"Name":"x","Headers":"Bearer hunter2"}"#, r#"{"Name":"x","Headers":{"X: \"hunter2\"":"v"}}"#, r#"{"Name":"x","RequestMethod":"hunter2"}"#, r#"{"Name":"x","Body":"hunter2"}"#] {
+            let e = sxcu::parse(json).unwrap_err();
+            assert!(!sxcu::without_quotes(&e).to_lowercase().contains("hunter2"), "{}", sxcu::without_quotes(&e));
+        }
+    }
 }

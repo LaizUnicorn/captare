@@ -117,8 +117,10 @@ pub fn prepare(action: &CustomAction, input: &Path, url: Option<&str>) -> Result
 /// or its program still runs after `wait` (it may be an editor in use: it is left alone).
 pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, wait: Duration) -> Result<Option<PathBuf>> {
     if !applies_to(action, input) {
+        log::debug!("action {:?} is not for files like {}", action.name, input.display());
         return Ok(None);
     }
+    log::info!("action {:?} on {}", action.name, input.display());
     proc::require_file(input)?;
     let (program, args, output) = prepare(action, input, url)?;
     let mut cmd = proc::minimal_command(&program);
@@ -129,6 +131,12 @@ pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, wait: Duratio
     let Some(out) = proc::run_or_leave(cmd, wait)? else { return Ok(None) };
     if !out.status.success() {
         bail!("action {:?} failed ({}): {}", action.name, out.status, out.stderr_tail());
+    }
+    if let Some(p) = &output {
+        match p.metadata() {
+            Ok(m) if m.is_file() => log::debug!("action {:?} made {} ({} bytes)", action.name, p.display(), m.len()),
+            _ => log::warn!("action {:?} ended well but didn't make {}; going on with the original", action.name, p.display()),
+        }
     }
     Ok(output.filter(|p| p.is_file()))
 }

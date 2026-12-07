@@ -217,8 +217,11 @@ impl MainWindow {
                     let hist = AppState::get(cx).history.clone();
                     cx.spawn(async move |mw, cx| {
                         let h2 = hist.clone();
-                        let n = cx.background_spawn(async move { h2.lock().ok().and_then(|h| h.count().ok()).unwrap_or(0) }).await;
+                        let n = cx
+                            .background_spawn(async move { h2.lock().ok().and_then(|h| h.count().inspect_err(|e| log::error!("cannot count the history: {e:#}")).ok()).unwrap_or(0) })
+                            .await;
                         if n == 0 {
+                            log::info!("clear history: nothing to clear");
                             return;
                         }
                         let answer = crate::ui::confirm::ask(
@@ -231,6 +234,7 @@ impl MainWindow {
                                     n
                                 ),
                                 details: Vec::new(),
+                                changes: Vec::new(),
                                 confirm: tr("Clear History").into(),
                                 cancel: tr("Cancel").into(),
                                 danger: true,
@@ -254,6 +258,8 @@ impl MainWindow {
                             if let Err(e) = r {
                                 crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
                                 mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
+                            } else {
+                                log::info!("history cleared ({n} entries)");
                             }
                             mw.close_preview();
                             mw.history.clear();

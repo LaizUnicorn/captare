@@ -5,7 +5,7 @@ use std::io::Read;
 use suppaftp::{FtpError, FtpResult, RustlsFtpStream, Status};
 
 use super::*;
-use crate::builtin::ftp::{ftp_connect, is_absolute, limit_stalls, public_url, sftp_connect, Protocol, Target};
+use crate::builtin::ftp::{ftp_connect, ftp_quit, is_absolute, limit_stalls, log_data_tls, log_ftp_error, public_url, sftp_connect, Protocol, Target};
 
 fn url_for(ctx: &UploadContext, host: &str, path: &str) -> String {
     let segs: Vec<String> = segments(&parent(path)).unwrap_or_default();
@@ -64,6 +64,7 @@ fn list_lines(ftp: &mut RustlsFtpStream, command: &str, target: Option<&str>, ct
     let (_, mut data) = ftp.custom_data_command(command, &[Status::AboutToSend, Status::AlreadyOpen])?;
     limit_stalls(data.get_ref().get_ref(), ctx).map_err(FtpError::ConnectionError)?;
     let lines = RustlsFtpStream::get_lines_from_stream(&mut std::io::BufReader::new(&mut data));
+    log_data_tls(data.get_mut());
     let end = data.finish();
     let lines = lines?;
     end?;
@@ -87,7 +88,10 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
                 if meta.is_symlink() {
                     match sftp.metadata(sftp_path(ctx, &path)).await {
                         Ok(m) => meta = m,
-                        Err(_) => continue,
+                        Err(e) => {
+                            log::debug!("sftp: link {path} left out, its target cannot be read: {e}");
+                            continue;
+                        }
                     }
                 }
                 let is_dir = meta.is_dir();
@@ -108,15 +112,24 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
     let target = Some(target.as_str()).filter(|t| !t.is_empty());
     let (lines, mlsd) = match list_lines(&mut ftp, "MLSD", target, ctx) {
         // Servers without MLSD.
-        Err(FtpError::UnexpectedResponse(_)) => (list_lines(&mut ftp, "LIST", target, ctx), false),
+        Err(e @ FtpError::UnexpectedResponse(_)) => {
+            log_ftp_error("MLSD", &e);
+            log::debug!("ftp: listing with LIST instead");
+            (list_lines(&mut ftp, "LIST", target, ctx), false)
+        }
         r => (r, true),
     };
-    let lines = lines.map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?;
-    let _ = ftp.quit();
+    let lines = lines.inspect_err(|e| log_ftp_error("listing", e)).map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?;
+    ftp_quit(&mut ftp);
+    let total = lines.len();
+    let mut unread = 0;
     let mut out = Vec::new();
     for line in lines {
         let parsed = if mlsd { suppaftp::list::ListParser::parse_mlsd(&line) } else { suppaftp::list::File::try_from(line.as_str()) };
-        let Ok(f) = parsed else { continue };
+        let Ok(f) = parsed else {
+            unread += 1;
+            continue;
+        };
         let name = f.name().to_string();
         if name == "." || name == ".." || name.is_empty() || name.contains('/') {
             continue;
@@ -131,6 +144,10 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
             size: if is_dir { None } else { Some(f.size() as u64) },
             modified: from_system(f.modified()),
         });
+    }
+    if unread > 0 {
+        // "total 12" is normal with LIST.
+        log::debug!("ftp: {unread} of {total} lines of the listing are not understood");
     }
     Ok(out)
 }
@@ -147,8 +164,8 @@ pub(super) fn delete(ctx: &UploadContext, path: &str) -> Result<()> {
         });
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
-    let r = ftp.rm(ftp_path(ctx, path)).map_err(|e| anyhow!("cannot delete {path:?}: {e}"));
-    let _ = ftp.quit();
+    let r = ftp.rm(ftp_path(ctx, path)).inspect_err(|e| log_ftp_error("DELE", e)).map_err(|e| anyhow!("cannot delete {path:?}: {e}"));
+    ftp_quit(&mut ftp);
     r
 }
 
@@ -157,7 +174,8 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     if t.proto == Protocol::Sftp {
         return with_sftp(ctx, &t, async |sftp| {
             use tokio::io::AsyncReadExt;
-            let total = sftp.metadata(sftp_path(ctx, path)).await.ok().and_then(|m| m.size).unwrap_or(0);
+            let meta = sftp.metadata(sftp_path(ctx, path)).await.inspect_err(|e| log::debug!("sftp: size of {path} unknown: {e}"));
+            let total = meta.ok().and_then(|m| m.size).unwrap_or(0);
             let max = max_download(dest);
             if total > max {
                 return Err(crate::http::no_room(total, max));
@@ -179,16 +197,17 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
     let remote = ftp_path(ctx, path);
-    let total = ftp.size(&remote).map(|s| s as u64).unwrap_or(0);
+    let total = ftp.size(&remote).inspect_err(|e| log_ftp_error("SIZE", e)).map(|s| s as u64).unwrap_or(0);
     let max = max_download(dest);
     if total > max {
         return Err(crate::http::no_room(total, max));
     }
-    let mut stream = ftp.retr_as_stream(&remote).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
+    let mut stream = ftp.retr_as_stream(&remote).inspect_err(|e| log_ftp_error("RETR", e)).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
     limit_stalls(stream.get_ref().get_ref(), ctx)?;
     let r = copy_capped((&mut stream).take(max + 1), dest, max, total, ctx.progress, ctx.cancel);
-    let fin = stream.finish().map_err(|e| anyhow!("FTP transfer failed: {e}"));
-    let _ = ftp.quit();
+    log_data_tls(stream.get_mut());
+    let fin = stream.finish().inspect_err(|e| log_ftp_error("end of the transfer", e)).map_err(|e| anyhow!("FTP transfer failed: {e}"));
+    ftp_quit(&mut ftp);
     r?;
     fin
 }
@@ -220,17 +239,22 @@ impl PartFile {
         Ok(())
     }
     fn commit(mut self) -> Result<()> {
-        if let Some(f) = self.f.take() {
-            f.sync_all().ok();
+        if let Some(Err(e)) = self.f.take().map(|f| f.sync_all()) {
+            log::debug!("cannot flush {} to disk: {e}", self.tmp.display());
         }
-        std::fs::rename(&self.tmp, &self.dest).with_context(|| format!("cannot write {}", self.dest.display()))
+        std::fs::rename(&self.tmp, &self.dest).with_context(|| format!("cannot write {}", self.dest.display()))?;
+        log::debug!("sftp: {} bytes written to {}", self.written, self.dest.display());
+        Ok(())
     }
 }
 
 impl Drop for PartFile {
     fn drop(&mut self) {
         if self.f.is_some() {
-            let _ = std::fs::remove_file(&self.tmp);
+            log::debug!("sftp: download stopped after {} bytes", self.written);
+            if let Err(e) = std::fs::remove_file(&self.tmp) {
+                log::debug!("the unfinished download {} is not removed: {e}", self.tmp.display());
+            }
         }
     }
 }

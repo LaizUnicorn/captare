@@ -2,6 +2,7 @@
 //! every embedded PNG again. Entries are keyed by the PNG buffer's address and dropped
 //! once no shape holds that buffer any more.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use tiny_skia::Pixmap;
@@ -17,7 +18,18 @@ pub(super) fn pixmap(png: &Arc<Vec<u8>>) -> Option<Arc<Pixmap>> {
     {
         return Some(pm.clone());
     }
-    let img = crate::encode::decode(png).ok()?;
+    let img = match crate::encode::decode(png) {
+        Ok(i) => i,
+        Err(e) => {
+            // Once, not at every render.
+            static FAILED: AtomicUsize = AtomicUsize::new(0);
+            let this = Arc::as_ptr(png) as usize;
+            if FAILED.swap(this, Ordering::Relaxed) != this {
+                log::warn!("an inserted image can't be drawn: {e:#}");
+            }
+            return None;
+        }
+    };
     let pm = Arc::new(crate::to_pixmap(&img)?);
     if let Ok(mut c) = CACHE.lock() {
         c.retain(|(w, _)| w.strong_count() > 0);

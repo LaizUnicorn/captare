@@ -241,6 +241,7 @@ fn download(e: HistoryEntry, cx: &mut App) {
             .await;
         cx.update(|cx| match r {
             Ok(path) => {
+                log::info!("history: an upload was downloaded to {}", path.display());
                 let picture = is_picture(&path).then(|| path.clone());
                 let actions = vec![(Command::OpenPath { path: path.clone() }, tr("Open")), (Command::RevealPath { path: path.clone() }, tr("Show in Folder"))];
                 pipeline::notify(tr("Downloaded"), path.display().to_string(), picture, actions, cx);

@@ -166,7 +166,15 @@ fn path() -> std::path::PathBuf {
 
 impl Prefs {
     pub(super) fn load() -> Prefs {
-        let mut p: Prefs = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut p: Prefs = match std::fs::read_to_string(path()) {
+            Ok(s) => serde_json::from_str(&s).inspect_err(|e| log::warn!("the editor options in {} are not valid, using the defaults: {e}", path().display())).unwrap_or_default(),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("cannot read the editor options in {}, using the defaults: {e}", path().display());
+                }
+                Prefs::default()
+            }
+        };
         p.normalize();
         if !p.remember {
             // Options persist; tool styles start fresh.

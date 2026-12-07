@@ -81,7 +81,7 @@ pub fn recipients(keys: &[String], preferred: KeyKind) -> Result<(KeyKind, Vec<B
         .iter()
         .map(|k| k.trim())
         .filter(|k| !k.is_empty())
-        .filter_map(|k| parse_public(k).ok().map(|kind| (kind, k)))
+        .filter_map(|k| parse_public(k).inspect_err(|e| log::warn!("archive encryption: leaving out a key: {e}")).ok().map(|kind| (kind, k)))
         .collect();
     let has = |kind| parsed.iter().any(|(k, _)| *k == kind);
     let kind = if has(preferred) {
@@ -100,6 +100,7 @@ pub fn recipients(keys: &[String], preferred: KeyKind) -> Result<(KeyKind, Vec<B
             KeyKind::Classic => out.push(Box::new(age::x25519::Recipient::from_str(k).map_err(|e| anyhow!("{e}"))?)),
         }
     }
+    log::debug!("archive encryption: {} {kind:?} keys", out.len());
     Ok((kind, out))
 }
 
@@ -113,6 +114,7 @@ pub fn load_identities(path: &Path) -> Result<Vec<Box<dyn age::Identity + Send +
     if ids.is_empty() {
         bail!("the key file has no private key");
     }
+    log::debug!("{} private keys in {}", ids.len(), path.display());
     Ok(ids)
 }
 

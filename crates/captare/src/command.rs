@@ -64,6 +64,10 @@ pub enum Command {
     ShowStats,
     /// Open the Archive viewer.
     ShowArchive,
+    /// Open the Debug Log.
+    ShowDebugLog,
+    /// Open Display Diagnostics.
+    ShowDisplayDiagnostics,
     ReloadConfig,
     /// Tray icon primary click: runs the configured tray action.
     TrayClick,
@@ -245,22 +249,87 @@ impl Command {
     }
 }
 
+/// What it does, for the log: never clipboard text or whole links.
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let wf = |w: &Option<String>| crate::trail::workflow(w.as_deref());
+        match self {
+            Command::Run { action, workflow } => write!(f, "run {}{}", action.id(), wf(workflow)),
+            Command::UploadPaths { paths } => match &paths[..] {
+                [p] => write!(f, "upload {}", p.display()),
+                _ => write!(f, "upload {} files or folders", paths.len()),
+            },
+            Command::EditImage { path } => write!(f, "edit {}", path.display()),
+            Command::PinImage { path } => write!(f, "pin {}", path.display()),
+            Command::ImportUploaders { paths } => write!(f, "import {} custom uploader file(s)", paths.len()),
+            Command::OpenUrl { url } => write!(f, "open {}", crate::trail::link(url)),
+            Command::OpenPath { path } => write!(f, "open {}", path.display()),
+            Command::RevealPath { path } => write!(f, "show {} in its folder", path.display()),
+            Command::CopyText { text } => write!(f, "copy text ({} characters)", text.chars().count()),
+            Command::ShowMain { page: Some(p) } => write!(f, "show the main window ({p:?})"),
+            Command::ShowMain { page: None } => f.write_str("show the main window"),
+            Command::ShowMessage { heading, .. } => write!(f, "show the message \"{heading}\""),
+            Command::Toast { .. } => f.write_str("show a notification"),
+            Command::SetAfterCapture { tasks } => write!(f, "set the after-capture tasks to {tasks:?}"),
+            Command::Capture { kind, workflow, delay, cursor } => {
+                write!(f, "capture {}{}", HotkeyAction::Capture(*kind).id(), wf(workflow))?;
+                delay.map_or(Ok(()), |d| write!(f, ", delay {d} s"))?;
+                cursor.map_or(Ok(()), |c| write!(f, ", cursor {}", if c { "on" } else { "off" }))
+            }
+            Command::Select { kind, .. } => write!(f, "select {}", HotkeyAction::Capture(*kind).id()),
+            Command::RecordStart { gif, target, workflow } => write!(f, "start recording {target:?}{}{}", if *gif { " as GIF" } else { "" }, wf(workflow)),
+            // Only a name, numbers or settings.
+            Command::ShowStats
+            | Command::ShowArchive
+            | Command::ShowDebugLog
+            | Command::ShowDisplayDiagnostics
+            | Command::ReloadConfig
+            | Command::TrayClick
+            | Command::TrayMiddleClick
+            | Command::TrayMenu { .. }
+            | Command::SetTrayStyle { .. }
+            | Command::Quit
+            | Command::ReloadSecrets
+            | Command::Status
+            | Command::RecordStop { .. }
+            | Command::RecordPause { .. }
+            | Command::PickColor
+            | Command::WaitForOverlay => write!(f, "{self:?}"),
+        }
+    }
+}
+
+/// A command on its way to the UI thread: where its reply goes, and who sent it.
+pub type Sent = (Command, Option<Responder>, &'static str);
+
 /// Cloneable, thread-safe sender used by every integration.
 #[derive(Clone)]
-pub struct Commands(pub UnboundedSender<(Command, Option<Responder>)>);
+pub struct Commands {
+    tx: UnboundedSender<Sent>,
+    from: &'static str,
+}
 
 impl Commands {
+    pub fn new(tx: UnboundedSender<Sent>) -> Commands {
+        Commands { tx, from: "a window" }
+    }
+
+    /// The same for another sender (named in the log).
+    pub fn from(&self, from: &'static str) -> Commands {
+        Commands { tx: self.tx.clone(), from }
+    }
+
     pub fn send(&self, c: Command) {
-        if self.0.unbounded_send((c, None)).is_err() {
-            log::warn!("command channel closed");
+        if let Err(e) = self.tx.unbounded_send((c, None, self.from)) {
+            log::warn!("Captare is closing; dropped a command from {}: {}", self.from, e.into_inner().0);
         }
     }
 
     /// Send a command whose [`Reply`] goes to `r`.
     pub fn send_with_reply(&self, c: Command, r: Responder) {
-        if let Err(e) = self.0.unbounded_send((c, Some(r))) {
+        if let Err(e) = self.tx.unbounded_send((c, Some(r), self.from)) {
             // Dropping the responder here would answer "ok"; say what happened instead.
-            if let (_, Some(r)) = e.into_inner() {
+            if let (_, Some(r), _) = e.into_inner() {
                 r.send(Reply::error("Captare is shutting down"));
             }
         }

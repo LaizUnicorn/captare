@@ -33,8 +33,13 @@ pub fn sync_tray_workflows(cx: &App) {
 /// Run the app (tray, hotkeys, IPC). `background`: never open the main window on start.
 /// `replace`: take over the control socket even while another instance holds it.
 pub fn run(initial: Option<Command>, background: bool, replace: bool) {
-    let (tx, mut rx) = futures::channel::mpsc::unbounded::<(Command, Option<crate::command::Responder>)>();
-    let commands = Commands(tx);
+    captare_core::logs::is_app();
+    crate::trail::is_app();
+    let started = std::time::Instant::now();
+    let about = crate::diagnostics::about();
+    log::info!("{about}\nStarted {}{}", if background { "in the background" } else { "by the user" }, if replace { ", replacing the running copy" } else { "" });
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<crate::command::Sent>();
+    let commands = Commands::new(tx);
 
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
@@ -47,7 +52,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         let mut problems: Vec<String> = config.load_error.iter().chain(&secrets.load_error).map(unreadable_text).collect();
         let history = History::open_default()
             .or_else(|e| {
-                log::error!("history database unavailable ({e}); using an in-memory history");
+                log::error!("history database unavailable ({e:#}); using an in-memory history");
                 problems.push(trf!("The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived.", error = e));
                 History::open_in_memory()
             })
@@ -89,6 +94,9 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         cx.background_spawn(async {
             let icon = captare_core::paths::data_dir().join("notification-icon.png");
             let icon = (icon.exists() || std::fs::create_dir_all(captare_core::paths::data_dir()).is_ok() && crate::icon::draw(256, false).save(&icon).is_ok()).then_some(icon);
+            if icon.is_none() {
+                log::warn!("Windows notifications have no icon: it can't be written to {}", captare_core::paths::data_dir().display());
+            }
             if let Err(e) = captare_capture::notify::register_app_id(icon.as_deref()) {
                 log::warn!("cannot register for Windows notifications: {e:#}");
             }
@@ -98,6 +106,18 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
 
         if let Err(e) = crate::ipc::serve(commands.clone(), replace) {
             log::error!("IPC unavailable, `captare <action>` will start new instances: {e:#}");
+        }
+        // Only now: a second copy that just hands over a command isn't a run of its own.
+        let last_run = crate::crash::begin(&about);
+        crate::debug_hooks::crash_soon();
+        log::info!("settings in use:\n{}", crate::diagnostics::settings(AppState::config(cx)));
+        {
+            let config = AppState::config(cx).clone();
+            cx.background_spawn(async move {
+                log::info!("surroundings:\n{}", crate::diagnostics::surroundings(&config));
+                captare_core::logs::clean_up(config.logging.keep_days);
+            })
+            .detach();
         }
 
         cx.set_global(TrayGlobal(None));
@@ -110,8 +130,8 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
 
         // Command loop.
         cx.spawn(async move |cx| {
-            while let Some((cmd, reply)) = rx.next().await {
-                cx.update(|cx| dispatch(cmd, reply, cx));
+            while let Some((cmd, reply, from)) = rx.next().await {
+                cx.update(|cx| dispatch(cmd, reply, from, cx));
             }
         })
         .detach();
@@ -144,7 +164,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             commands.send(Command::ShowMessage { heading: tr("Captare Couldn't Read Its Files").into(), message: problems.join("\n\n") });
         }
         match initial {
-            Some(c) => commands.send(c),
+            Some(c) => commands.from("the command line").send(c),
             None if first_run => {
                 // After an update the window comes to the front, unless the user is busy
                 // in another app: then it opens behind it and a notification says so.
@@ -158,6 +178,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                     false
                 };
                 if busy {
+                    log::debug!("another program is in use: the window opens behind it");
                     ui::main_window::open_next_behind();
                     #[cfg(windows)]
                     ui::main_window::keep_behind(captare_capture::foreground_window(), cx);
@@ -189,6 +210,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         if wait_for_tray {
             watch_for_tray(nothing_to_show, cx);
         }
+        if let Some(captare_core::logs::LastRun::Crashed(report)) = last_run {
+            ui::debug::tell_about_crash(report, cx);
+        }
+        log::info!("ready after {} ms", started.elapsed().as_millis());
     });
 }
 
@@ -233,7 +258,11 @@ fn warm_up_capturer(cx: &mut App) {
             Ok((name, layout)) => {
                 log::debug!("capture backend ready: {name}");
                 match layout {
-                    Ok(l) => crate::ui::window::remember_layout(&l),
+                    Ok(l) => {
+                        log::info!("capture backend {name}, monitors:
+{}", crate::diagnostics::monitors(&l));
+                        crate::ui::window::remember_layout(&l)
+                    }
                     Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
                 }
             }
@@ -285,6 +314,7 @@ pub fn hotkeys_pending(cx: &App) -> bool {
 /// Turn hotkeys on or off (ShareX "Disable hotkeys"), registering them if needed.
 pub fn set_hotkeys_enabled(on: bool, cx: &mut App) {
     AppState::update_config(cx, |c| c.general.hotkeys_enabled = on);
+    log::info!("global shortcuts turned {}", if on { "on" } else { "off" });
     let portal = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name()) == Some("portal");
     if let Some(h) = &AppState::get(cx).hotkeys {
         h.set_enabled(on);
@@ -318,16 +348,19 @@ pub fn start_hotkeys(cx: &mut App) {
     let st = AppState::get(cx);
     let cfg = &st.config;
     if cfg.general.hotkey_backend == captare_core::config::HotkeyBackend::None {
+        log::info!("global shortcuts are off (backend \"None\")");
         stop_hotkeys(cx);
         return;
     }
     if !cfg.general.hotkeys_enabled {
+        log::info!("global shortcuts are paused; not registered");
         return;
     }
     let bindings = hotkey_bindings(&cfg.workflows);
+    log::debug!("global shortcuts to register ({:?}): {}", cfg.general.hotkey_backend, bindings.iter().map(|b| format!("{} = {}", b.accelerator, b.id)).collect::<Vec<_>>().join(", "));
     set_applied(bindings.clone());
     let backend = cfg.general.hotkey_backend;
-    let commands = st.commands.clone();
+    let commands = st.commands.from("a global shortcut");
     if let Some(h) = AppState::get(cx).hotkeys.clone() {
         // The portal may show a dialog: never wait for it on the UI thread. Refresh once
         // it answered, so Hotkey Settings shows the keys the desktop actually kept.
@@ -451,12 +484,14 @@ fn watch_for_tray(open_main: bool, cx: &mut App) {
 fn show_no_tray_hint_once(cx: &mut App) {
     let marker = captare_core::paths::data_dir().join("no-tray-hint-shown");
     if marker.exists() {
-        return;
+        return log::debug!("the hint about a missing system tray was shown before");
     }
     if let Some(dir) = marker.parent() {
         let _ = captare_core::fsutil::ensure_dir(dir, 0o700);
     }
-    let _ = std::fs::write(&marker, b"");
+    if let Err(e) = std::fs::write(&marker, b"") {
+        log::warn!("cannot write {} (the hint will show again): {e}", marker.display());
+    }
     ui::dialogs::show_message(tr("No System Tray"), &crate::tray::no_tray_hint(), cx);
 }
 
@@ -478,14 +513,16 @@ pub fn set_tray_visible(on: bool, cx: &mut App) {
         return;
     }
     if !on {
+        log::info!("tray icon removed");
         cx.global_mut::<TrayGlobal>().0 = None;
         return;
     }
     let cfg = AppState::config(cx);
     let mono = (cfg.general.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color);
     let (after, workflows) = (cfg.task.after_capture.clone(), workflow_names(&cfg.workflows));
-    match crate::tray::spawn(AppState::get(cx).commands.clone(), after, mono, workflows) {
+    match crate::tray::spawn(AppState::get(cx).commands.from("the tray icon"), after, mono, workflows) {
         Ok(t) => {
+            log::info!("tray icon shown ({}{})", t.kind(), if mono.is_some() { ", monochrome" } else { "" });
             if ui::recording::is_recording(cx) {
                 t.set_recording(true);
             }
@@ -536,6 +573,7 @@ pub fn set_file_manager(id: &str) {
 }
 
 pub fn apply_config(cx: &mut App) {
+    captare_core::logs::configure(AppState::config(cx).logging.clone());
     let g = AppState::config(cx).general.clone();
     let def = captare_core::config::General::default().accent;
     cx.set_global(Theme::detect(g.theme, cx.window_appearance(), (g.accent != def).then(|| crate::theme::from_core(g.accent))));
@@ -577,9 +615,9 @@ pub fn restart_watchers(cx: &mut App) {
 fn start_watchers(cx: &mut App) {
     let folders = AppState::config(cx).watch_folders.clone();
     if folders.is_empty() {
-        return;
+        return log::debug!("no watch folders");
     }
-    let commands = AppState::get(cx).commands.clone();
+    let commands = AppState::get(cx).commands.from("a watch folder");
     let (missing_tx, mut missing) = futures::channel::mpsc::unbounded::<std::path::PathBuf>();
     let on_missing = move |p| {
         let _ = missing_tx.unbounded_send(p);
@@ -591,6 +629,7 @@ fn start_watchers(cx: &mut App) {
     // Ends with the watcher, which holds the sender.
     cx.spawn(async move |cx| {
         while let Some(p) = missing.next().await {
+            log::warn!("watch folder {} is missing; it is watched once it is there", p.display());
             cx.update(|cx| pipeline::notify_text(tr("Watch folder not found"), trf!("{path} will be watched once it is there.", path = p.display()), cx));
         }
     })
@@ -603,11 +642,20 @@ impl AppState {
     }
 }
 
-pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, cx: &mut App) {
+/// `from`: who sent it, for the log.
+pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &str, cx: &mut App) {
     crate::ui::window::mark_command();
+    // What Captare does by itself, and what a script asks again and again, only in detail.
+    let quiet = matches!(cmd, Command::Toast { .. } | Command::ShowMessage { .. } | Command::TrayMenu { .. } | Command::Status | Command::WaitForOverlay);
+    log::log!(if quiet { log::Level::Debug } else { log::Level::Info }, "command from {from}: {cmd}");
     let started = std::time::Instant::now();
     dispatch_inner(cmd, reply, cx);
-    log::debug!(target: "captare::timing", "command handled on the UI thread in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(1000) {
+        log::warn!(target: "captare::timing", "a command kept the windows from reacting for {} ms", took.as_millis());
+    } else {
+        log::debug!(target: "captare::timing", "command handled on the UI thread in {:.1} ms", took.as_secs_f64() * 1000.0);
+    }
 }
 
 /// Do `work` in the background and say so when it fails, so a click never does nothing.
@@ -624,11 +672,6 @@ fn report_failure(title: &'static str, work: impl FnOnce() -> anyhow::Result<()>
 /// for the others, dropping it answers "ok" once the command has been dispatched.
 fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &mut App) {
     use crate::command::Reply;
-    // Only the variant: payloads can hold clipboard text, URLs and file paths.
-    if log::log_enabled!(log::Level::Debug) {
-        let full = format!("{cmd:?}");
-        log::debug!("command: {}", full.split([' ', '{', '(']).next().unwrap_or_default());
-    }
     match cmd {
         // Asked for by a script: run a workflow, reporting a capture's result.
         Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
@@ -655,10 +698,15 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::ShowMain { page } => ui::main_window::show(page, cx),
         Command::ShowStats => ui::history_window::open_stats(cx),
         Command::ShowArchive => ui::archive_window::open(cx),
+        Command::ShowDebugLog => ui::debug::open_log(cx),
+        Command::ShowDisplayDiagnostics => ui::debug::open_displays(cx),
         Command::ReloadConfig => {
             // A file that can't be read changes nothing: the settings in use stay.
             match Config::load_strict() {
                 Ok(c) => {
+                    for change in c.changes_from(AppState::config(cx)) {
+                        log::info!("setting changed in the file: {change}");
+                    }
                     AppState::get_mut(cx).config = c;
                     apply_config(cx);
                 }
@@ -692,7 +740,10 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         }
         Command::Quit => quit(cx),
         Command::ReloadSecrets => match Secrets::load_strict() {
-            Ok(s) => AppState::get_mut(cx).secrets = s,
+            Ok(s) => {
+                log::info!("saved passwords and keys read again");
+                AppState::get_mut(cx).secrets = s
+            }
             Err(e) => pipeline::error(tr("Saved passwords and keys can't be read; the current ones stay in use"), &e.into(), cx),
         },
         Command::Status => {
@@ -743,13 +794,22 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
 fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx: &mut App) {
     let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
     match wf {
-        Some(w) if !w.enabled => crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" is disabled"))),
+        Some(w) if !w.enabled => {
+            log::warn!("workflow {name} not run: it is turned off");
+            crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" is disabled")))
+        }
         Some(w) => match w.action {
             HotkeyAction::Capture(kind) => pipeline::capture_with(kind, Some(w.name), pipeline::CaptureOverrides::default(), reply, cx),
-            HotkeyAction::RunWorkflow(_) => crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" runs another workflow, which isn't allowed"))),
+            HotkeyAction::RunWorkflow(_) => {
+                log::warn!("workflow {name} not run: it runs another workflow");
+                crate::command::reply(reply, crate::command::Reply::error(format!("workflow \"{name}\" runs another workflow, which isn't allowed")))
+            }
             action => run_action(action, Some(w.name), cx),
         },
-        None => crate::command::reply(reply, crate::command::Reply::error(format!("no workflow named \"{name}\" (see `captare workflow list`)"))),
+        None => {
+            log::warn!("no workflow named {name}");
+            crate::command::reply(reply, crate::command::Reply::error(format!("no workflow named \"{name}\" (see `captare workflow list`)")))
+        }
     }
 }
 
@@ -761,12 +821,14 @@ pub(crate) fn quit_app(cx: &mut App) {
 }
 
 fn quit(cx: &mut App) {
+    log::info!("quitting");
     // Now, in case saving a recording takes long, and again for edits made meanwhile.
     ui::main_window::flush_edits(cx);
     ui::recording::finish_then(
         |cx| {
             crate::ipc::begin_shutdown();
             ui::main_window::flush_edits(cx);
+            crate::crash::end();
             cx.quit();
         },
         cx,
@@ -788,6 +850,7 @@ fn tray_click(cx: &mut App) {
             return;
         }
         let clicks = COUNT.swap(0, Ordering::SeqCst);
+        log::debug!("tray icon: {clicks} click(s)");
         cx.update(|cx| {
             let g = &AppState::config(cx).general;
             let action = match clicks {
@@ -809,6 +872,9 @@ pub fn set_tray_recording(recording: bool, cx: &App) {
 
 pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) {
     use HotkeyAction as A;
+    if !matches!(action, A::RunWorkflow(_)) {
+        log::info!("action {}{}", action.id(), crate::trail::workflow(workflow.as_deref()));
+    }
     match action {
         A::Capture(kind) => pipeline::capture(kind, workflow, cx),
         A::AutoCapture => ui::tools::set_auto_capture(None, cx),
@@ -838,7 +904,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
                     Ok(paths) if !paths.is_empty() => cx.update(|cx| {
                         pipeline::upload_files(paths, workflow, cx)
                     }),
-                    Ok(_) => {}
+                    Ok(_) => log::info!("nothing uploaded: no file was chosen"),
                     Err(e) => cx.update(|cx| pipeline::error(tr("File dialog failed"), &e, cx)),
                 }
             })
@@ -926,13 +992,17 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
             let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
             match wf {
                 Some(w) if !matches!(w.action, A::RunWorkflow(_)) => run_action(w.action, Some(w.name), cx),
-                Some(_) => crate::pipeline::notify_text(trf!("Workflow \"{name}\" can't run", name), tr("It runs another workflow, which isn't allowed."), cx),
+                Some(_) => {
+                    log::error!("workflow {name} can't run: it runs another workflow");
+                    crate::pipeline::notify_text(trf!("Workflow \"{name}\" can't run", name), tr("It runs another workflow, which isn't allowed."), cx)
+                }
                 None => {
                     // Bindings registered before a rename: treat the id as an action id.
                     if let Some(a) = HotkeyAction::from_id(&name).filter(|a| !matches!(a, A::RunWorkflow(_))) {
+                        log::debug!("no workflow {name}; it is the name of an action");
                         run_action(a, None, cx);
                     } else {
-                        log::warn!("unknown workflow {name}");
+                        log::error!("no workflow named {name}");
                         crate::pipeline::notify_text(trf!("No workflow named \"{name}\"", name), tr("Check the name in Workflows."), cx);
                     }
                 }

@@ -243,7 +243,14 @@ impl ToolView {
                 self.s.image_raw = Some(Arc::new(img));
                 self.s.status.clear();
             }
-            Err(e) => self.s.status = format!("{e:#}"),
+            Err(e) => {
+                let text = format!("{e:#}");
+                // Made again with every key typed: logged once.
+                if self.s.status != text {
+                    crate::trail::error("cannot make the QR code", &e);
+                }
+                self.s.status = text;
+            }
         }
         cx.notify();
     }
@@ -283,7 +290,10 @@ impl ToolView {
                                 v.s.image = Some(render);
                                 v.s.image_raw = Some(Arc::new(img));
                             }
-                            Err(e) => v.s.status = trf!("Image ({mime}) could not be decoded: {error}", mime, error = format!("{e:#}")),
+                            Err(e) => {
+                                crate::trail::error("cannot decode the clipboard image", &e);
+                                v.s.status = trf!("Image ({mime}) could not be decoded: {error}", mime, error = format!("{e:#}"))
+                            }
                         }
                     }
                     Ok((C::Files(f), _)) => {
@@ -294,7 +304,10 @@ impl ToolView {
                         v.s.status = tr("Clipboard is empty").into();
                         v.s.result.clear();
                     }
-                    Err(e) => v.s.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("cannot read the clipboard", &e);
+                        v.s.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -317,7 +330,10 @@ impl ToolView {
                         v.s.result.clear();
                     }
                     Ok(_) => {}
-                    Err(e) => v.s.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("file dialog failed", &e);
+                        v.s.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -341,8 +357,10 @@ impl ToolView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.s.cancel = cancel.clone();
         cx.notify();
+        let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { work(cancel) }).await;
+            log::debug!("tool job {} after {} ms", if r.is_ok() { "done" } else { "failed" }, crate::trail::ms(at));
             let _ = this.update(cx, |v, cx| {
                 v.s.busy = false;
                 v.s.progress = None;
@@ -351,7 +369,10 @@ impl ToolView {
                         v.s.status.clear();
                         done(v, t, cx)
                     }
-                    Err(e) => v.s.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("tool failed", &e);
+                        v.s.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -462,6 +483,7 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
     for _ in 0..6 {
         let resp = agent.get(current.as_str()).config().http_status_as_error(false).build().call()?;
         let status = resp.status().as_u16();
+        log::debug!("{}download: {} answered HTTP {status}", crate::trail::current(), crate::trail::link(current.as_str()));
         if (300..400).contains(&status) {
             let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| anyhow::anyhow!("redirect without location"))?;
             current = captare_upload::http::check_redirect(&current, loc, settings.allow_insecure_http)?;
@@ -475,6 +497,7 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
         let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
         let mut body = resp.into_body();
         let bytes = body.with_config().limit(MAX).read_to_vec()?;
+        log::debug!("{}downloaded {} bytes ({})", crate::trail::current(), bytes.len(), content_type.as_deref().unwrap_or("no type"));
         // A name without an extension ("…/image?id=3") gets one from the content, so the
         // file is routed to the right destination (image host vs file host).
         if std::path::Path::new(&name).extension().is_none()

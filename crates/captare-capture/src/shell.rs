@@ -255,6 +255,7 @@ pub fn program(which: Integration, places: &Places) -> Option<PathBuf> {
 pub fn set(which: Integration, on: bool, exe: &Path, labels: &Labels, places: &Places) -> Result<()> {
     #[cfg(windows)]
     {
+        log::debug!("Explorer integration: switching {which:?} {} for {}", if on { "on" } else { "off" }, exe.display());
         let icon = format!("{},0", quoted(exe));
         match (which, on) {
             (Integration::ContextMenu, true) => {
@@ -289,11 +290,14 @@ pub fn set(which: Integration, on: bool, exe: &Path, labels: &Labels, places: &P
                 // Leave `.sxcu` alone when another program (ShareX) owns it now.
                 if imp::read(places, SXCU_EXT).as_deref() == Some(SXCU_CLASS) {
                     imp::delete(places, SXCU_EXT)?;
+                } else {
+                    log::debug!("Explorer integration: .sxcu files belong to another program: left alone");
                 }
                 imp::delete(places, SXCU_CLASS)?;
                 imp::assoc_changed();
             }
         }
+        log::info!("Explorer integration: {which:?} is {}", if on { "on" } else { "off" });
         Ok(())
     }
     #[cfg(not(windows))]

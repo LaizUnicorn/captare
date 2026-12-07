@@ -46,10 +46,10 @@ fn luma(img: &RgbaImage) -> GrayImage {
 fn scan(gray: &GrayImage, out: &mut Vec<String>) {
     let mut prep = rqrr::PreparedImage::prepare(gray.clone());
     for grid in prep.detect_grids() {
-        if let Ok((_, content)) = grid.decode()
-            && !out.contains(&content)
-        {
-            out.push(content);
+        match grid.decode() {
+            Ok((_, content)) if !out.contains(&content) => out.push(content),
+            Ok(_) => {}
+            Err(e) => log::debug!("what looks like a QR code can't be read: {e}"),
         }
     }
 }
@@ -61,6 +61,7 @@ pub fn decode(img: &RgbaImage) -> Vec<String> {
     if img.width() == 0 || img.height() == 0 {
         return out;
     }
+    let start = std::time::Instant::now();
     // Bound the work for huge multi-monitor screenshots.
     let mut gray = luma(img);
     let max_dim = gray.width().max(gray.height());
@@ -78,6 +79,7 @@ pub fn decode(img: &RgbaImage) -> Vec<String> {
         let up = imageops::resize(&gray, gray.width() * 3, gray.height() * 3, imageops::FilterType::Nearest);
         scan(&up, &mut out);
     }
+    log::debug!("{} QR codes found in {}×{} ({} ms)", out.len(), img.width(), img.height(), start.elapsed().as_millis());
     out
 }
 

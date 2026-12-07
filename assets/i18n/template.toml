@@ -58,7 +58,7 @@
 # crates/captare/src/app.rs
 "Cannot open the file or folder" = "Cannot open the file or folder"
 
-# crates/captare/src/app.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/tools/actions.rs
 "Cannot copy to the clipboard" = "Cannot copy to the clipboard"
 
 # crates/captare/src/app.rs
@@ -73,7 +73,7 @@
 # crates/captare/src/app.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Upload Files" = "Upload Files"
 
-# crates/captare/src/app.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/actions.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
 "File dialog failed" = "File dialog failed"
 
 # crates/captare/src/app.rs
@@ -368,10 +368,10 @@
 # crates/captare/src/pipeline.rs
 "Larger than {limit} MB. The limit can be changed in Settings." = "Larger than {limit} MB. The limit can be changed in Settings."
 
-# crates/captare/src/pipeline.rs, crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/tray.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
 "Cancel" = "Cancel"
 
 # crates/captare/src/pipeline.rs
@@ -644,6 +644,30 @@
 # crates/captare/src/ui/archive_window.rs
 "Show Archive" = "Show Archive"
 
+# crates/captare/src/ui/changelog.rs
+"Added" = "Added"
+
+# crates/captare/src/ui/changelog.rs
+"Improved" = "Improved"
+
+# crates/captare/src/ui/changelog.rs
+"Fixed" = "Fixed"
+
+# crates/captare/src/ui/changelog.rs, captare-upload: uploader setting (Destination Settings)
+"Security" = "Security"
+
+# crates/captare/src/ui/changelog.rs
+"Removed" = "Removed"
+
+# crates/captare/src/ui/changelog.rs
+"View on GitHub" = "View on GitHub"
+
+# crates/captare/src/ui/changelog.rs
+"Installed" = "Installed"
+
+# crates/captare/src/ui/confirm.rs
+"What's New" = "What's New"
+
 # crates/captare/src/ui/csd.rs
 "Minimize" = "Minimize"
 
@@ -653,14 +677,128 @@
 # crates/captare/src/ui/csd.rs
 "Maximize" = "Maximize"
 
-# crates/captare/src/ui/csd.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/uploader_prompt.rs
+# crates/captare/src/ui/csd.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/uploader_prompt.rs
 "Close" = "Close"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Debug Log" = "Debug Log"
+
+# crates/captare/src/ui/debug.rs
+"Upload the Log?" = "Upload the Log?"
+
+# crates/captare/src/ui/debug.rs
+"The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there." = "The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there."
+
+# crates/captare/src/ui/debug.rs
+"Search the log" = "Search the log"
+
+# crates/captare/src/ui/debug.rs
+"Errors" = "Errors"
+
+# crates/captare/src/ui/debug.rs
+"Warnings" = "Warnings"
+
+# crates/captare/src/ui/debug.rs
+"Information" = "Information"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Everything" = "Everything"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
+"Copy All" = "Copy All"
+
+# crates/captare/src/ui/debug.rs
+"Copied" = "Copied"
+
+# crates/captare/src/ui/debug.rs
+"Open Log File" = "Open Log File"
+
+# crates/captare/src/ui/debug.rs
+"There is no log file: Write Log Files is off in Settings." = "There is no log file: Write Log Files is off in Settings."
+
+# crates/captare/src/ui/debug.rs
+"Save Report…" = "Save Report…"
+
+# crates/captare/src/ui/debug.rs
+"Upload…" = "Upload…"
+
+# crates/captare/src/ui/debug.rs
+"Clear This List" = "Clear This List"
+
+# crates/captare/src/ui/debug.rs
+"No messages match" = "No messages match"
+
+# crates/captare/src/ui/debug.rs
+"Error" = "Error"
+
+# crates/captare/src/ui/debug.rs
+"Warning" = "Warning"
+
+# crates/captare/src/ui/debug.rs
+"Info" = "Info"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/tools_more/photo.rs
+"Detail" = "Detail"
+
+# crates/captare/src/ui/debug.rs
+"Trace" = "Trace"
+
+# crates/captare/src/ui/debug.rs
+"{shown} of {total} messages" = "{shown} of {total} messages"
+
+# crates/captare/src/ui/debug.rs
+"Save Report" = "Save Report"
+
+# crates/captare/src/ui/debug.rs
+"Crash Report" = "Crash Report"
+
+# crates/captare/src/ui/debug.rs
+"Captare Closed Unexpectedly" = "Captare Closed Unexpectedly"
+
+# crates/captare/src/ui/debug.rs
+"The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report." = "The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report."
+
+# crates/captare/src/ui/debug.rs
+"Show Report" = "Show Report"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Test Image Upload" = "Test Image Upload"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Test Text Upload" = "Test Text Upload"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Test File Upload" = "Test File Upload"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Test URL Shortener" = "Test URL Shortener"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Test URL Sharing" = "Test URL Sharing"
+
+# crates/captare/src/ui/debug.rs
+"To delete it: {url}" = "To delete it: {url}"
+
+# crates/captare/src/ui/debug.rs
+"{destination} works. It took {seconds} seconds." = "{destination} works. It took {seconds} seconds."
+
+# crates/captare/src/ui/debug.rs
+"{destination} did not work: {error}\n\nThe Debug Log shows every step." = "{destination} did not work: {error}\n\nThe Debug Log shows every step."
+
+# crates/captare/src/ui/debug.rs
+"Display Diagnostics" = "Display Diagnostics"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_remote/browser.rs
+"Refresh" = "Refresh"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/tools_extra/panels.rs
+"Save…" = "Save…"
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools/color_picker.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/analyze.rs
+"Copy" = "Copy"
 
 # crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/uploader_prompt.rs
 "OK" = "OK"
-
-# crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools/color_picker.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/analyze.rs
-"Copy" = "Copy"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
 "Transparent" = "Transparent"
@@ -1106,7 +1244,7 @@
 # crates/captare/src/ui/editor/output.rs
 "Image saved" = "Image saved"
 
-# crates/captare/src/ui/editor/output.rs
+# crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/body.rs
 "Save failed" = "Save failed"
 
 # crates/captare/src/ui/editor/output.rs
@@ -1124,7 +1262,7 @@
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Open Image" = "Open Image"
 
-# crates/captare/src/ui/editor/output.rs
+# crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/pin.rs
 "Copy failed" = "Copy failed"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
@@ -1352,7 +1490,7 @@
 # crates/captare/src/ui/effects.rs
 "Cannot save the preset: {error}" = "Cannot save the preset: {error}"
 
-# crates/captare/src/ui/effects.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot open {name}: {error}" = "Cannot open {name}: {error}"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/body.rs
@@ -1418,7 +1556,7 @@
 # crates/captare/src/ui/effects.rs
 "Add Effect" = "Add Effect"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/tools/actions.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/pin.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/tools/actions.rs
 "Task failed" = "Task failed"
 
 # crates/captare/src/ui/effects.rs
@@ -1807,9 +1945,6 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Statistics for the whole history" = "Statistics for the whole history"
-
-# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_remote/browser.rs
-"Refresh" = "Refresh"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect parameter (Image Effects), captare-upload: uploader setting (Destination Settings)
 "From" = "From"
@@ -2208,7 +2343,25 @@
 "Archive…" = "Archive…"
 
 # crates/captare/src/ui/main_window/mod.rs
+"Debug" = "Debug"
+
+# crates/captare/src/ui/main_window/mod.rs
 "About…" = "About…"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Debug Log…" = "Debug Log…"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Display Diagnostics…" = "Display Diagnostics…"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Save Debug Report…" = "Save Debug Report…"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Open Log Folder" = "Open Log Folder"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Report a Problem…" = "Report a Problem…"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Popular" = "Popular"
@@ -2230,6 +2383,9 @@
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Other" = "Other"
+
+# crates/captare/src/ui/main_window/pages/about.rs
+"Changelog" = "Changelog"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Not started" = "Not started"
@@ -2423,7 +2579,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Fast" = "Fast"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Normal" = "Normal"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -3145,6 +3301,39 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Check for Updates" = "Check for Updates"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Write Log Files" = "Write Log Files"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Keep Log Files" = "Keep Log Files"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Older logs and crash reports are deleted" = "Older logs and crash reports are deleted"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 week" = "1 week"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 weeks" = "2 weeks"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"30 days" = "30 days"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"90 days" = "90 days"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Level of Detail" = "Level of Detail"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Detailed adds every request and decision; Everything also what repeats many times a second" = "Detailed adds every request and decision; Everything also what repeats many times a second"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Detailed" = "Detailed"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "In use: {backend}" = "In use: {backend}"
@@ -4632,9 +4821,6 @@
 "Padding (px)" = "Padding (px)"
 
 # crates/captare/src/ui/tools_extra/panels.rs
-"Save…" = "Save…"
-
-# crates/captare/src/ui/tools_extra/panels.rs
 "Choose an image to beautify" = "Choose an image to beautify"
 
 # crates/captare/src/ui/tools_extra/panels.rs
@@ -4672,9 +4858,6 @@
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Create Icon…" = "Create Icon…"
-
-# crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
-"Copy All" = "Copy All"
 
 # crates/captare/src/ui/tools_extra/panels.rs
 "Save a Copy Without Metadata" = "Save a Copy Without Metadata"
@@ -5107,9 +5290,6 @@
 
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Hue" = "Hue"
-
-# crates/captare/src/ui/tools_more/photo.rs
-"Detail" = "Detail"
 
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Vignette" = "Vignette"
@@ -6640,9 +6820,6 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "SMTP server" = "SMTP server"
-
-# captare-upload: uploader setting (Destination Settings)
-"Security" = "Security"
 
 # captare-upload: uploader setting (Destination Settings)
 "Subject" = "Subject"

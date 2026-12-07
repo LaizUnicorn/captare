@@ -11,6 +11,7 @@ pub(super) fn data_control_available() -> bool {
 }
 
 pub(super) fn set(entries: Vec<(String, Vec<u8>)>) -> Result<()> {
+    log::debug!("clipboard (Wayland): offering {}", super::entries_text(&entries));
     let sources = entries
         .into_iter()
         .map(|(mime, data)| MimeSource { source: Source::Bytes(data.into_boxed_slice()), mime_type: copy::MimeType::Specific(mime) })
@@ -23,6 +24,7 @@ pub(super) fn set(entries: Vec<(String, Vec<u8>)>) -> Result<()> {
 }
 
 pub(super) fn serve_blocking(entries: Vec<(String, Vec<u8>)>, ready: impl FnOnce()) -> Result<()> {
+    log::debug!("clipboard (Wayland): offering until it is replaced: {}", super::entries_text(&entries));
     let sources = entries
         .into_iter()
         .map(|(mime, data)| MimeSource { source: Source::Bytes(data.into_boxed_slice()), mime_type: copy::MimeType::Specific(mime) })
@@ -41,6 +43,7 @@ pub(super) fn get(mimes: &[&str], limit: usize) -> Result<Option<(String, Vec<u8
         Err(paste::Error::ClipboardEmpty) | Err(paste::Error::NoSeats) => return Ok(None),
         Err(e) => return Err(e).context("reading Wayland clipboard"),
     };
+    log::debug!("clipboard (Wayland): {} format(s) offered", available.len());
     let Some(mime) = mimes.iter().find(|m| available.contains(**m)) else { return Ok(None) };
     let (pipe, mime) = match paste::get_contents(ClipboardType::Regular, Seat::Unspecified, paste::MimeType::Specific(mime)) {
         Ok(v) => v,

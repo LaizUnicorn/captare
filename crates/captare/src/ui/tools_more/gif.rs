@@ -155,7 +155,10 @@ impl GifTrimmer {
                         v.frames = Some(Arc::new(frames));
                         v.refresh(cx);
                     }
-                    Err(e) => v.status = trf!("Cannot open GIF: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot open the GIF", &e);
+                        v.status = trf!("Cannot open GIF: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -224,7 +227,10 @@ impl GifTrimmer {
                 v.status = match r {
                     Ok(Some((p, n))) => trf!("Saved {path} ({size})", path = p.display(), size = human_size(n as u64)),
                     Ok(None) => String::new(),
-                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot save the GIF", &e);
+                        trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 };
                 cx.notify();
             });

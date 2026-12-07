@@ -25,6 +25,7 @@ use captare_upload::{Registry, UploadContext, UploadData};
 use chrono::{Datelike, Local, TimeZone};
 
 use crate::archiving::{kind_of, ArchivedBefore, Summary};
+use crate::trail::{level, ms};
 
 /// Folders deeper than this below the start folder are left alone.
 const MAX_DEPTH: usize = 16;
@@ -66,7 +67,10 @@ impl Env {
     /// Download an archive kept on a destination to `dest`.
     pub fn download(&self, r: &RemoteArchive, dest: &Path) -> Result<()> {
         let cancel = AtomicBool::new(false);
-        self.with(&r.dest, None, &cancel, |reg, ctx| browse::download(reg, &r.dest, ctx, &r.path, dest))
+        let t = std::time::Instant::now();
+        self.with(&r.dest, None, &cancel, |reg, ctx| browse::download(reg, &r.dest, ctx, &r.path, dest))?;
+        log::debug!("archive on {} downloaded to {} in {} ms", r.dest, dest.display(), ms(t));
+        Ok(())
     }
 }
 
@@ -249,7 +253,11 @@ fn is_candidate(name: &str) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn walk(env: &Env, id: &str, cancel: &AtomicBool, dir: &Dir, is_root: bool, depth: usize, cutoff: SystemTime, ours: &Ours, out: &mut Vec<RemoteGroup>, seen: &mut usize) -> Result<()> {
-    if depth > MAX_DEPTH || *seen > MAX_ENTRIES || cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    if depth > MAX_DEPTH || *seen > MAX_ENTRIES {
+        log::log!(level(log::Level::Warn), "folder /{} on {id} left out: {}", dir.display, if depth > MAX_DEPTH { format!("more than {MAX_DEPTH} levels down") } else { format!("more than {MAX_ENTRIES} entries were listed") });
         return Ok(());
     }
     let entries = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &dir.path))?;
@@ -260,6 +268,13 @@ fn walk(env: &Env, id: &str, cancel: &AtomicBool, dir: &Dir, is_root: bool, dept
     let all_files = files.len();
     let files: Vec<RemoteEntry> = files.into_iter().filter(|f| is_candidate(&f.name) && is_dated(f) && f.size.is_some() && !ours.ids(f).is_empty()).collect();
     let old = |f: &RemoteEntry| f.modified.is_some_and(|m| SystemTime::from(m) < cutoff);
+    log::debug!(
+        "folder /{} on {id}: {all_files} files and {} folders; {} files are Captare's uploads, {} of them old enough",
+        dir.display,
+        subdirs.len(),
+        files.len(),
+        files.iter().filter(|f| old(f)).count()
+    );
     if !is_root && subdirs.is_empty() && !files.is_empty() && files.len() == all_files && files.iter().all(old) {
         let parent = Dir { path: browse::parent(&dir.path), display: dir.display.rsplit_once('/').map(|(a, _)| a.to_string()).unwrap_or_default() };
         // Google Drive paths are IDs: the parent is not known from the path, so the
@@ -375,6 +390,7 @@ fn split_archived(env: &Env, id: &str, g: &RemoteGroup, known: &ArchivedBefore, 
 /// Archive the old files Captare uploaded to destination `id`.
 pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<History>, cancel: &AtomicBool, progress: &dyn Fn(&str), s: &mut Summary) {
     let dest_name = env.name(id);
+    let t = std::time::Instant::now();
     let fail = |s: &mut Summary, what: &str, e: anyhow::Error| {
         log::error!("archiving on {id}: {what}: {e:#}");
         s.errors.push(format!("{dest_name}: {what}: {e:#}"));
@@ -393,6 +409,7 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
     if let Err(e) = walk(env, id, cancel, &root, true, 0, cutoff, &ours, &mut groups, &mut 0) {
         return fail(s, "listing", e);
     }
+    log::info!("archiving on {id} from folder /{}: {} archive(s) to make (listed in {} ms)", root.display, groups.len(), ms(t));
     let work = crate::archiving::scratch_dir().join("remote-work");
     for g in groups {
         let label = if g.dir.display.is_empty() { g.stem.clone() } else { format!("{}/{}", g.dir.display, g.stem) };
@@ -409,12 +426,17 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
             s.not_deleted += r.failed;
         };
         if !again.is_empty() {
+            log::info!("{label} on {id}: {} files are in an archive already; only deleting them", again.len());
             count(s, delete_originals(env, id, &g.from, &again, cancel));
         }
         let (parts, too_large) = parts(new, MAX_GROUP);
         s.too_large += too_large;
+        if too_large > 0 {
+            log::log!(level(log::Level::Warn), "{label} on {id}: {too_large} files are over {MAX_GROUP} bytes and stay as they are");
+        }
         for members in parts {
             if cancel.load(Ordering::Relaxed) {
+                log::info!("archiving was cancelled before {label} on {id}");
                 s.errors.push(crate::i18n::tr("Cancelled").to_string());
                 let _ = std::fs::remove_dir_all(&work);
                 return;
@@ -441,6 +463,8 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
 
 #[allow(clippy::too_many_arguments)]
 fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mutex<History>, ours: &Ours, cancel: &AtomicBool, work: &Path) -> Result<(archive::Archived, Removed, u64)> {
+    let t = std::time::Instant::now();
+    log::debug!("downloading {} files ({} bytes) of {} from {id}", g.members.len(), g.members.iter().filter_map(|e| e.size).sum::<u64>(), g.stem);
     let files_dir = work.join("files");
     let out_dir = work.join("out");
     captare_core::fsutil::ensure_private_dir(&files_dir)?;
@@ -478,8 +502,10 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
         n += 1;
     }
     let group = Group { dir: out_dir.clone(), stem, members, folder: None };
+    log::debug!("{} files downloaded after {} ms; packing them", group.members.len(), ms(t));
     let made = archive::make(&group, opts, cancel)?;
     let archive_name = made.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    log::debug!("{archive_name} made ({} bytes) after {} ms; uploading it to {id}", made.size, ms(t));
     // Upload next to the files and check it arrived whole.
     let options = browse::upload_options(id, &env.config.uploader_options(id), &g.dir.path).ok_or_else(|| anyhow!("this destination can't upload into a chosen folder"))?;
     let data = UploadData::File { path: made.path.clone(), name: archive_name.clone(), mime: "application/octet-stream".into() };
@@ -492,6 +518,7 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     if up.size.is_some_and(|s| s != made.size) {
         bail!("the uploaded archive {archive_name} has the wrong size; the originals were kept");
     }
+    log::debug!("{archive_name} is on {id}, {}", if up.size.is_some() { "with the right size" } else { "which doesn't tell its size" });
     // Record where every file went, then delete the originals.
     let display = archive_key(id, &g.dir, &archive_name);
     let remote = RemoteArchive { dest: id.to_string(), path: up.path.clone() };
@@ -517,12 +544,15 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     let recorded = history.lock().map_err(|_| anyhow!("the history database is unavailable")).and_then(|h| Ok(h.add_archived(&rows)?));
     if let Err(e) = recorded {
         // Nothing would find the files in it: the next run makes it again.
-        let _ = env.with(id, None, cancel, |reg, ctx| browse::delete(reg, id, ctx, &up.path));
+        if let Err(e) = env.with(id, None, cancel, |reg, ctx| browse::delete(reg, id, ctx, &up.path)) {
+            log::log!(level(log::Level::Warn), "the unrecorded archive {archive_name} is still on {id}: {e:#}");
+        }
         return Err(e);
     }
     crate::archiving::set_has_archives();
     let removed = delete_originals(env, id, &g.from, &g.members, cancel);
     let bytes = group.bytes();
+    log::info!("archived {} files on {id} into {archive_name}: {bytes} → {} bytes in {} ms; originals: {} deleted, {} changed and kept, {} not deleted", group.members.len(), made.size, ms(t), removed.files, removed.kept, removed.failed);
     let _ = std::fs::remove_file(&made.path);
     Ok((made, removed, bytes))
 }

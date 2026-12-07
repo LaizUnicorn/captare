@@ -7,7 +7,6 @@
 //! [`crate::desktop()`]; [`current`] adds the X11 window manager's name when the
 //! environment says nothing (bspwm or Openbox started from `startx`).
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::desktop::Desktop;
@@ -75,26 +74,22 @@ pub fn x11_wm_name() -> Option<String> {
     None
 }
 
-/// Find a program on `PATH`.
-pub fn which(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(program)).find(|p| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        }
-        #[cfg(not(unix))]
-        p.is_file()
-    })
-}
+pub use crate::util::which;
 
 /// Run a program (no shell) and return its trimmed stdout when it succeeds within
 /// `timeout`; a program that hangs is killed.
 pub fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let t = std::time::Instant::now();
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| log::debug!("{program} did not start: {e}"))
+        .ok()?;
     let mut out = child.stdout.take()?;
     // Read on a thread with a channel: a grandchild that keeps the pipe open (a D-Bus
     // daemon autolaunched by gsettings) must not block us either.
@@ -116,6 +111,10 @@ pub fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option
             }
         }
     };
+    match &status {
+        Some(s) => log::debug!("{program} {}: {s} ({} ms)", args.join(" "), t.elapsed().as_millis()),
+        None => log::warn!("{program} {} was ended after {} ms without an answer", args.join(" "), t.elapsed().as_millis()),
+    }
     status.filter(|s| s.success())?;
     let text = rx.recv_timeout(Duration::from_millis(500)).ok()?;
     Some(text.trim().to_string())
@@ -314,7 +313,10 @@ pub fn wait_for_portal() {
         if name_has_owner(PORTAL_DEST) != Some(false) {
             return;
         }
-        let Ok(bus) = zbus::blocking::connection::Builder::session().and_then(|b| b.method_timeout(PORTAL_START_TIMEOUT).build()) else { return };
+        let Ok(bus) = zbus::blocking::connection::Builder::session().and_then(|b| b.method_timeout(PORTAL_START_TIMEOUT).build()) else {
+            log::debug!("no D-Bus connection to wait for the desktop portal on");
+            return;
+        };
         let t = std::time::Instant::now();
         log::info!("Waiting for the desktop portal…");
         match bus.call_method(Some(PORTAL_DEST), "/org/freedesktop/portal/desktop", Some("org.freedesktop.DBus.Peer"), "Ping", &()) {

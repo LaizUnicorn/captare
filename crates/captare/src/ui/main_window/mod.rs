@@ -348,6 +348,7 @@ enum Flyout {
     Destinations,
     Tools,
     Workflows,
+    Debug,
 }
 
 #[derive(Clone, PartialEq)]
@@ -417,12 +418,33 @@ fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
         (Nav::Call(crate::ui::history_window::open_stats), "grid", tr("Stats…")),
         // Shown only while archiving is on or something was archived.
         (Nav::Call(crate::ui::archive_window::open), "archive", tr("Archive…")),
+        (Nav::Flyout(Flyout::Debug), "bug", tr("Debug")),
         (Nav::Page(Page::About), "info", tr("About…")),
     ]
 }
 
 fn nav_index(f: Flyout) -> usize {
     nav_items().iter().position(|(n, _, _)| matches!(n, Nav::Flyout(x) if *x == f)).unwrap_or(0)
+}
+
+/// ShareX's Debug menu, with the folder, the report and the way to report a problem.
+fn debug_menu() -> Vec<MenuItem> {
+    use crate::ui::debug::{self, Test};
+    let test = |label: &'static str, ic: &'static str, t: Test| MenuItem::action(label, move |_, cx| debug::test_upload(t, cx)).icon(ic);
+    vec![
+        MenuItem::action(tr("Debug Log…"), |_, cx| debug::open_log(cx)).icon("bug"),
+        MenuItem::action(tr("Display Diagnostics…"), |_, cx| debug::open_displays(cx)).icon("monitor"),
+        MenuItem::Separator,
+        test(tr("Test Image Upload"), "image", Test::Image),
+        test(tr("Test Text Upload"), "text", Test::Text),
+        test(tr("Test File Upload"), "file", Test::File),
+        test(tr("Test URL Shortener"), "link", Test::Shorten),
+        test(tr("Test URL Sharing"), "share", Test::Share),
+        MenuItem::Separator,
+        MenuItem::action(tr("Save Debug Report…"), |_, cx| debug::save_report(cx)).icon("save"),
+        MenuItem::action(tr("Open Log Folder"), |_, cx| AppState::get(cx).commands.send(Command::OpenPath { path: captare_core::logs::dir() })).icon("folder"),
+        MenuItem::action(tr("Report a Problem…"), |_, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: debug::ISSUES_URL.into() })).icon("open"),
+    ]
 }
 
 fn menu_state(mw: &mut MainWindow) -> &mut MenuState<MenuKey> {
@@ -456,6 +478,7 @@ fn category(c: captare_upload::Category) -> (u8, &'static str) {
 /// file can't be deleted stays.
 fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
     let hist = AppState::get(cx).history.clone();
+    let total = entries.len();
     cx.spawn(async move |cx| {
         let failed: Vec<String> = cx
             .background_spawn(async move {
@@ -468,6 +491,7 @@ fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
                     }
                     if let Ok(h) = hist.lock() {
                         h.delete(id)?;
+                        log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
                     }
                     let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
                     anyhow::Ok(())
@@ -475,6 +499,7 @@ fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
                 entries.into_iter().filter_map(|(id, file)| delete(id, file).err()).map(|e| format!("{e:#}")).collect()
             })
             .await;
+        log::info!("history: {} of {total} entries removed on the Home page", total - failed.len());
         cx.update(|cx| {
             if !failed.is_empty() {
                 let e = anyhow::anyhow!(failed.join("; "));
@@ -552,6 +577,7 @@ impl MainWindow {
             "destinations-image" => (Flyout::Destinations, Some(0)),
             "tools" => (Flyout::Tools, sub),
             "workflows" => (Flyout::Workflows, sub),
+            "debug" => (Flyout::Debug, sub),
             "language" => {
                 self.menu.show(MenuKey::Language, Anchor::Point(gpui::point(px(560.0), px(120.0))));
                 self.test_menu = None;
@@ -579,6 +605,7 @@ impl MainWindow {
             Flyout::Destinations => self.destinations_menu(cx),
             Flyout::Tools => self.tools_menu(cx),
             Flyout::Workflows => self.workflows_menu(cx),
+            Flyout::Debug => debug_menu(),
         }
     }
 }
@@ -765,7 +792,7 @@ impl Render for MainWindow {
             Page::CustomUploaders => self.page_custom_uploaders(&t, window, cx),
             Page::Effects => self.page_effects(&t, window, cx),
             Page::Settings => self.page_settings(&t, window, cx),
-            Page::About => self.page_about(&t, cx),
+            Page::About => self.page_about(&t, window, cx),
         };
         // Every page other than the history grid is reached from a menu: offer a way back.
         // The history grid uses the whole width; settings pages stay at a readable width.

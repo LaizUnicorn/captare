@@ -16,6 +16,9 @@ use super::{even, ffmpeg, ffmpeg_output_args, is_animated_image, Recorder, Recor
 use crate::util::which;
 
 pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
+    if opts.codec == captare_core::config::VideoCodec::Hevc && matches!(opts.format, VideoFormat::Mp4 | VideoFormat::Mkv) {
+        log::warn!("recordings on Linux are always H.264: the HEVC setting is ignored");
+    }
     match crate::session_kind() {
         crate::SessionKind::Wayland => start_wayland(opts),
         _ => start_x11(opts),
@@ -70,9 +73,29 @@ fn save_tokens(t: &BTreeMap<String, String>) {
     let dir = captare_core::paths::config_dir();
     if captare_core::fsutil::ensure_private_dir(&dir).is_ok()
         && let Ok(s) = serde_json::to_string(t)
+        && captare_core::fsutil::atomic_write(&tokens_path(), s.as_bytes(), 0o600).is_ok()
     {
-        let _ = captare_core::fsutil::atomic_write(&tokens_path(), s.as_bytes(), 0o600);
+        return;
     }
+    log::warn!("the screen-cast permission could not be remembered: the desktop will ask again");
+}
+
+/// Log the last lines `child` writes to its (piped) stderr once it ends.
+fn log_messages(child: &mut std::process::Child, name: &'static str) {
+    use std::io::BufRead;
+    let Some(err) = child.stderr.take() else { return };
+    let _ = std::thread::Builder::new().name("captare-rec-messages".into()).spawn(move || {
+        let mut last = std::collections::VecDeque::new();
+        for line in std::io::BufReader::new(err).split(b'\n').map_while(Result::ok) {
+            if last.len() == 5 {
+                last.pop_front();
+            }
+            last.push_back(String::from_utf8_lossy(&line).trim().to_string());
+        }
+        if !last.is_empty() {
+            log::debug!("{name}'s last messages: {}", Vec::from(last).join(" | "));
+        }
+    });
 }
 
 struct Cast {
@@ -89,6 +112,9 @@ const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
     let mut tokens = load_tokens();
     let token = tokens.get(token_key).cloned();
+    captare_core::logs::hide_values(token.as_deref());
+    log::debug!("screen-cast portal: asking for a {} (cursor: {cursor}, permission remembered: {})", if window { "window" } else { "monitor" }, token.is_some());
+    let t = std::time::Instant::now();
     let session_closed = std::sync::atomic::AtomicBool::new(false);
     let r = smol::block_on(async {
         let conn = ashpd::zbus::Connection::session().await?;
@@ -139,6 +165,9 @@ fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
         let fd = proxy.open_pipe_wire_remote(&session, OpenPipeWireRemoteOptions::default()).await?;
         Ok::<_, ashpd::Error>((proxy, session, node, position, size, fd, new_token))
     });
+    if let Err(e) = &r {
+        log::debug!("screen-cast portal: {e} (after {} ms, session closed: {})", t.elapsed().as_millis(), session_closed.load(std::sync::atomic::Ordering::Relaxed));
+    }
     let (proxy, session, node, position, size, fd, new_token) = r.map_err(|e| match e {
         ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => anyhow!("recording cancelled"),
         // The backend refused (no PipeWire, compositor error) or closed the session.
@@ -149,6 +178,8 @@ fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
         ),
         e => anyhow!("screencast portal: {e}"),
     })?;
+    log::debug!("screen-cast portal: started after {} ms", t.elapsed().as_millis());
+    captare_core::logs::hide_values(new_token.as_deref());
     if let Some(t) = new_token {
         tokens.insert(token_key.to_string(), t);
         save_tokens(&tokens);
@@ -305,7 +336,9 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
     if opts.window && source_types & 2 == 0 {
         bail!("the desktop portal on {} cannot share single windows; record a region or a screen instead", crate::desktop().name());
     }
-    let layout = super::super::linux::session_layout().unwrap_or_default();
+    let layout = super::super::linux::session_layout()
+        .map_err(|e| log::warn!("no monitor layout for the recording: {e:#}"))
+        .unwrap_or_default();
     // Which monitor do we need? The region's monitor, the requested one, or let the user pick.
     let target_monitor = opts
         .region
@@ -327,18 +360,20 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
         log::warn!("portal shared a different monitor than the selected region; recording the shared one");
     }
     let (fw, fh, crop) = stream_crop(&layout, stream_rect, opts.region);
+    log::debug!("frames of {fw}x{fh}, cut to {}", crop.as_ref().map(crate::util::rect_text).unwrap_or_else(|| "nothing (whole)".into()));
     if fw < 2 || fh < 2 {
         bail!("invalid stream size");
     }
     let intermediate = intermediate_path(&opts)?;
     let encoder = gst_encoder(opts.encoder, opts.quality, opts.fps, intermediate.is_some())?;
+    log::info!("recording with GStreamer, encoder {}", encoder.split(' ').next().unwrap_or_default());
     let audio = !is_animated_image(opts.format) && (opts.system_audio || opts.microphone);
     let args = gst_pipeline(cast.fd, cast.node, (fw, fh), crop, opts.fps, &encoder, audio && opts.system_audio, audio && opts.microphone);
     log::debug!("gst-launch-1.0 {}", args.join(" "));
 
     let fd = cast.fd;
     let mut gst_cmd = Command::new(gst);
-    gst_cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    gst_cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // SAFETY: only async-signal-safe fcntl in the child, clearing CLOEXEC on the
     // PipeWire remote fd so gst-launch inherits exactly that descriptor.
     unsafe {
@@ -350,15 +385,20 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
         });
     }
     let mut gst_child = gst_cmd.spawn().context("starting gst-launch-1.0")?;
+    log_messages(&mut gst_child, "gst-launch-1.0");
     let pipe = gst_child.stdout.take().ok_or_else(|| anyhow!("no gst stdout"))?;
 
     let out_path = intermediate.clone().unwrap_or_else(|| opts.output.clone());
     let mut ff = Command::new(ffmpeg()?);
     ff.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i", "pipe:0"]);
     ff.args(ffmpeg_output_args(if intermediate.is_some() { VideoFormat::Gif } else { opts.format }, opts.quality, audio));
-    ff.arg(super::path_arg(&out_path)).stdin(Stdio::from(pipe)).stdout(Stdio::null()).stderr(Stdio::null());
+    ff.arg(super::path_arg(&out_path)).stdin(Stdio::from(pipe)).stdout(Stdio::null()).stderr(Stdio::piped());
+    log::debug!("running {}", crate::util::command_text(&ff));
     let ff_child = match ff.spawn() {
-        Ok(c) => c,
+        Ok(mut c) => {
+            log_messages(&mut c, "ffmpeg");
+            c
+        }
         Err(e) => {
             let _ = gst_child.kill();
             return Err(e).context("starting ffmpeg");
@@ -423,7 +463,10 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
         c.args(["-video_size", &format!("{}x{}", phys.w, phys.h), "-i", &format!("{display}+{},{}", phys.x, phys.y)]);
         let mut n_audio = 0;
         if audio && opts.system_audio {
-            let monitor = default_sink_monitor().unwrap_or_else(|| "default".into());
+            let monitor = default_sink_monitor().unwrap_or_else(|| {
+                log::warn!("the default sound output is unknown (pactl): recording the default input as system sound");
+                "default".into()
+            });
             c.args(["-f", "pulse", "-i", &monitor]);
             n_audio += 1;
         }
@@ -459,22 +502,29 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
                 _ => &mut c,
             };
         }
-        c.arg(intermediate.as_ref().unwrap_or(&opts.output));
+        c.arg(super::path_arg(intermediate.as_ref().unwrap_or(&opts.output)));
         let stderr = std::fs::File::create(&err_log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
         c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(stderr);
+        log::debug!("running {}", crate::util::command_text(&c));
         Ok(c)
     };
 
     let want_vaapi = matches!(opts.encoder, VideoEncoder::Vaapi)
         || (matches!(opts.encoder, VideoEncoder::Auto | VideoEncoder::Amf | VideoEncoder::Qsv) && std::path::Path::new("/dev/dri/renderD128").exists() && opts.format != VideoFormat::Webm);
+    if opts.encoder == VideoEncoder::Nvenc {
+        log::warn!("NVENC is not used for recordings on X11: encoding in software");
+    }
+    log::debug!("recording {} (pixels {}) of {display}, VA-API: {want_vaapi}", crate::util::rect_text(&logical), crate::util::rect_text(&phys));
     let mut child = build(want_vaapi)?.spawn().context("starting ffmpeg")?;
     std::thread::sleep(std::time::Duration::from_millis(500));
     if !matches!(child.try_wait(), Ok(None)) && want_vaapi {
         log::info!("VA-API encoding failed; falling back to libx264");
+        log::debug!("ffmpeg's last messages: {}", crate::util::last_lines(&std::fs::read_to_string(&err_log).unwrap_or_default()));
         child = build(false)?.spawn().context("starting ffmpeg")?;
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     let mut rec = Recorder::from_parts(vec![child], opts, intermediate, None, StopMode::FfmpegQ);
+    rec.messages = Some(err_log.clone());
     if !rec.is_running() {
         rec.abort();
         let log = std::fs::read_to_string(&err_log).unwrap_or_default();

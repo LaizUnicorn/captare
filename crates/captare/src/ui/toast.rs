@@ -307,7 +307,7 @@ fn is_image(p: &Path) -> bool {
 /// Carry out a click action on what the notification is about.
 fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
     use ToastClickAction as A;
-    let commands = AppState::get(cx).commands.clone();
+    let commands = AppState::get(cx).commands.from("a notification");
     let file = spec.file.clone().filter(|f| f.exists());
     let image_file = file.clone().filter(|f| is_image(f));
     let cmd = match action {
@@ -324,7 +324,7 @@ fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
             if let Some(f) = file.clone() {
                 std::thread::spawn(move || {
                     if let Err(e) = captare_capture::clipboard::set_files(vec![f]) {
-                        log::warn!("copying the file failed: {e:#}");
+                        log::error!("copying the file failed: {e:#}");
                     }
                 });
             }
@@ -340,7 +340,7 @@ fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
                         captare_capture::clipboard::set_image_png(png)
                     })();
                     if let Err(e) = r {
-                        log::warn!("copying the image failed: {e:#}");
+                        log::error!("copying the image failed: {e:#}");
                     }
                 });
             }
@@ -415,7 +415,7 @@ impl Render for Toast {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            AppState::get(cx).commands.send(cmd.clone());
+                            AppState::get(cx).commands.from("a notification").send(cmd.clone());
                             this.close(cx);
                         }),
                     ),

@@ -140,17 +140,41 @@ pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime) -> Vec<Group> {
         }
     }
     let mut out = Vec::new();
+    let start = std::time::Instant::now();
+    for r in roots.iter().filter(|r| !r.is_dir()) {
+        log::debug!("nothing to archive in {}: it isn't there", r.display());
+    }
     for (_, root) in picked {
+        log::debug!("looking for old files in {}", root.display());
         visit(&root, true, cutoff, &mut out, 0);
+    }
+    let before: chrono::DateTime<Local> = cutoff.into();
+    log::debug!(
+        "{} archives to make of files from before {}: {} files, {} bytes ({} ms)",
+        out.len(),
+        before.format("%Y-%m-%d %H:%M"),
+        out.iter().map(|g| g.members.len()).sum::<usize>(),
+        out.iter().map(Group::bytes).sum::<u64>(),
+        start.elapsed().as_millis()
+    );
+    for g in &out {
+        log::debug!("to archive: {} ({} files, {} bytes{})", g.dir.join(&g.stem).display(), g.members.len(), g.bytes(), if g.folder.is_some() { ", a whole folder" } else { "" });
     }
     out
 }
 
 fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, depth: usize) {
     if depth > MAX_DEPTH {
+        log::debug!("{} is too deep inside other folders; not archiving it", dir.display());
         return;
     }
-    let Ok(rd) = fs::read_dir(dir) else { return };
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            log::warn!("can't look for old files in {}: {e}", dir.display());
+            return;
+        }
+    };
     let mut subdirs = Vec::new();
     let mut files = Vec::new();
     for e in rd.flatten() {
@@ -158,6 +182,7 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
         let name = e.file_name().to_string_lossy().into_owned();
         if meta.file_type().is_symlink() {
+            log::debug!("not archiving {}: it is a link", e.path().display());
             continue;
         }
         if meta.is_dir() {
@@ -165,9 +190,12 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         } else if meta.is_file() && is_candidate(&name) {
             let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             if modified < cutoff && is_private_key(&e.path(), meta.len()) {
+                log::info!("not archiving {}: it holds a private key", e.path().display());
                 continue;
             }
             files.push(Member { path: e.path(), name, size: meta.len(), modified });
+        } else {
+            log::trace!("not archiving {}: hidden, a system file or an archive", e.path().display());
         }
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -189,6 +217,8 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         let month_end = Local.with_ymd_and_hms(ny, nm, 1, 0, 0, 0).earliest().map(SystemTime::from);
         if month_end.is_some_and(|end| end <= cutoff) {
             out.push(Group { dir: dir.to_path_buf(), stem: format!("{y}-{m:02}"), members, folder: None });
+        } else {
+            log::debug!("{}: {} files from {y}-{m:02} wait until the whole month is old", dir.display(), members.len());
         }
     }
     for s in subdirs {
@@ -284,8 +314,16 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
         Lock::Keys { keys, preferred } => Some(keys::recipients(keys, *preferred)?),
         _ => None,
     };
+    let start = std::time::Instant::now();
     let ext = extension(opts);
     let final_path = free_name(&group.dir, &group.stem, &ext);
+    let lock = match (&opts.lock, &recipients) {
+        (Lock::None, _) => "not encrypted".to_string(),
+        (Lock::Password(_), _) if tar => "locked with a password (age, scrypt)".into(),
+        (Lock::Password(_), _) => "locked with a password (AES-256)".into(),
+        (Lock::Keys { .. }, r) => format!("locked to {} keys (age, {:?})", r.as_ref().map_or(0, |(_, r)| r.len()), r.as_ref().map(|(k, _)| *k).unwrap_or(KeyKind::PostQuantum)),
+    };
+    log::info!("archiving {} files ({} bytes) into {}, {:?} level, {lock}", group.members.len(), group.bytes(), final_path.display(), opts.level);
     let tmp = with_suffix(&final_path, ".partial");
     let mut cleanup = Cleanup(vec![tmp.clone()]);
 
@@ -295,12 +333,16 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
             _ => None,
         };
         let hashed = formats::write(fmt, opts.level, pw, &group.members, &tmp, cancel)?;
+        log::debug!("{} files packed ({} ms); reading the archive back", hashed.len(), start.elapsed().as_millis());
         formats::verify(&hashed, |f| formats::read_file(fmt, &tmp, pw, f)).context("the archive didn't read back correctly")?;
+        log::debug!("every file in the archive matches its original ({} ms)", start.elapsed().as_millis());
     } else {
         let inner = with_suffix(&final_path, INNER);
         cleanup.0.push(inner.clone());
         let hashed = formats::write(fmt, opts.level, None, &group.members, &inner, cancel)?;
+        log::debug!("{} files packed ({} ms); reading the archive back", hashed.len(), start.elapsed().as_millis());
         formats::verify(&hashed, |f| formats::read_file(fmt, &inner, None, f)).context("the archive didn't read back correctly")?;
+        log::debug!("every file in the archive matches its original ({} ms); encrypting it", start.elapsed().as_millis());
         let encryptor = match (&opts.lock, &recipients) {
             (Lock::Password(p), _) => age::Encryptor::with_user_passphrase(p.clone()),
             (_, Some((_, r))) => age::Encryptor::with_recipients(r.iter().map(|b| b.as_ref() as &dyn age::Recipient)).map_err(|e| anyhow!("{e}"))?,
@@ -317,6 +359,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
             Lock::Password(p) => {
                 let r = decrypt_reader(&tmp, &Unlock { password: Some(p.clone()), key_file: None })?;
                 formats::verify(&hashed, |f| formats::read_stream(fmt, r, f)).context("the encrypted archive didn't read back correctly")?;
+                log::debug!("the encrypted archive opens with the password and every file matches ({} ms)", start.elapsed().as_millis());
             }
             // Only the key's owner can decrypt: check the age header and that the
             // ciphertext covers the archive checked above.
@@ -325,6 +368,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
                 if fs::metadata(&tmp)?.len() < fs::metadata(&inner)?.len() {
                     bail!("the encrypted archive is shorter than the archive");
                 }
+                log::debug!("the encrypted archive is complete; only the key's owner can check what is in it ({} ms)", start.elapsed().as_millis());
             }
         }
     }
@@ -334,6 +378,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
     fs::rename(&tmp, &final_path)?;
     let size = fs::metadata(&final_path)?.len();
     drop(cleanup);
+    log::info!("made and checked {}: {size} bytes ({} ms)", final_path.display(), start.elapsed().as_millis());
     Ok(Archived { path: final_path, size, key_kind: recipients.map(|(k, _)| k) })
 }
 
@@ -366,6 +411,7 @@ pub fn remove_originals(group: &Group) -> Removed {
     for m in &group.members {
         let same = fs::symlink_metadata(&m.path).is_ok_and(|meta| meta.is_file() && meta.len() == m.size && meta.modified().ok() == Some(m.modified));
         if !same {
+            log::warn!("{} changed or went away since it was archived; not deleting it", m.path.display());
             r.kept += 1;
         } else if let Err(e) = fs::remove_file(&m.path) {
             log::warn!("can't delete {}: {e}", m.path.display());
@@ -380,9 +426,15 @@ pub fn remove_originals(group: &Group) -> Removed {
             for e in left {
                 let _ = fs::remove_file(e.path());
             }
-            let _ = fs::remove_dir(folder);
+            match fs::remove_dir(folder) {
+                Ok(()) => log::debug!("removed the empty folder {}", folder.display()),
+                Err(e) => log::warn!("can't remove the folder {}: {e}", folder.display()),
+            }
+        } else {
+            log::debug!("{} stays: there are {} other things in it", folder.display(), left.len());
         }
     }
+    log::debug!("originals of {}: {} deleted, {} kept, {} couldn't be deleted", group.stem, r.files, r.kept, r.failed);
     r
 }
 
@@ -459,6 +511,7 @@ fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(Arc
     let key = blake3::hash(archive.to_string_lossy().as_bytes()).to_hex();
     let copy = scratch.join(format!("{}.{}", &key[..16], fmt.extension()));
     if !copy.exists() {
+        log::debug!("decrypting {} to look into it", archive.display());
         let mut r = decrypt_reader(archive, unlock)?;
         let part = with_suffix(&copy, ".partial");
         let cleanup = Cleanup(vec![part.clone()]);
@@ -488,6 +541,7 @@ pub fn list(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<Vec<(Stri
         out.push((name.to_string(), io::copy(data, &mut io::sink())?));
         Ok(true)
     })?;
+    log::debug!("{} lists {} files", archive.display(), out.len());
     Ok(out)
 }
 
@@ -506,6 +560,7 @@ pub fn extract(archive: &Path, member: &str, unlock: &Unlock, scratch: &Path, de
         io::copy(data, &mut w)?;
         w.flush()?;
         cleanup.0.clear();
+        log::debug!("took {member} out of {} to {}", archive.display(), path.display());
         done = Some(path);
         Ok(false)
     })?;
@@ -549,7 +604,9 @@ pub fn extract_all(archive: &Path, unlock: &Unlock, scratch: &Path, dest_dir: &P
         cleanup.0.clear();
         count += 1;
         Ok(true)
-    })?;
+    })
+    .inspect_err(|_| log::warn!("only some files of {} were taken out; they are in {}", archive.display(), folder.display()))?;
+    log::info!("took {count} files out of {} to {}", archive.display(), folder.display());
     Ok((folder, count))
 }
 

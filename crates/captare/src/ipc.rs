@@ -273,7 +273,10 @@ pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {
         Err(_) => {
             return match holder {
                 // Starting up (lock taken, token not written yet) or quitting.
-                Some(_) => Ok(Delivery::Closing),
+                Some(pid) => {
+                    log::trace!("IPC: instance {pid} has no token yet");
+                    Ok(Delivery::Closing)
+                }
                 None => Ok(Delivery::NotRunning),
             };
         }
@@ -300,10 +303,13 @@ pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {
     let activation = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty());
     let mut line = serde_json::to_string(&Envelope { token, command: cmd.clone(), wait, activation })?;
     line.push('\n');
+    log::debug!("IPC: sending to Captare (pid {}): {cmd}{}", holder.unwrap_or(0), if wait { ", waiting for its answer" } else { "" });
+    let sent = Instant::now();
     conn.write_all(line.as_bytes()).context("sending the command to Captare")?;
     let mut reader = BufReader::new(conn);
     let mut ack = String::new();
     (&mut reader).take(256).read_line(&mut ack).context("waiting for Captare to accept the command")?;
+    log::debug!("IPC: answered {:?} after {} ms", ack.trim(), sent.elapsed().as_millis());
     match ack.trim() {
         "ok" => {}
         a if a.starts_with("closing") => return Ok(Delivery::Closing),
@@ -326,6 +332,7 @@ pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {
         bail!("Captare's answer was too large or cut off");
     }
     let reply: Reply = serde_json::from_str(&buf).context("reading Captare's answer")?;
+    log::debug!("IPC: finished after {} ms: {:?}", sent.elapsed().as_millis(), reply.status);
     Ok(Delivery::Delivered(Some(reply)))
 }
 
@@ -367,7 +374,9 @@ pub fn spawn_instance() -> anyhow::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    c.spawn().context("starting Captare")
+    let child = c.spawn().context("starting Captare")?;
+    log::info!("Captare isn't running: started it in the background (pid {})", child.id());
+    Ok(child)
 }
 
 /// Send a command, starting a background instance first when none runs. Used by the
@@ -443,6 +452,7 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
         Ok(None) => bail!("another Captare instance (pid {}) is running", running_pid().map(|p| p.to_string()).unwrap_or_else(|| "?".into())),
         Err(e) => log::warn!("instance lock unavailable: {e}"),
     }
+    let commands = commands.from("the command line (IPC)");
     let mut bytes = [0u8; 32];
     rand::Rng::fill(&mut rand::rng(), &mut bytes[..]);
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -467,16 +477,26 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
 
     std::thread::Builder::new().name("captare-ipc".into()).spawn(move || {
         for conn in listener.incoming() {
-            let Ok(conn) = conn else { continue };
+            let conn = match conn {
+                Ok(c) => c,
+                Err(e) => {
+                    log::debug!("IPC: a connection failed: {e}");
+                    continue;
+                }
+            };
             let _ = conn.set_recv_timeout(Some(IO_TIMEOUT));
             let _ = conn.set_send_timeout(Some(IO_TIMEOUT));
             let mut reader = BufReader::new(conn);
             let mut line = String::new();
             let res = (&mut reader).take(MAX_MESSAGE).read_line(&mut line);
+            // Not the parser's own words: they can quote the message (which has the token).
+            let problem = res.as_ref().err().map(|e| e.to_string());
             let env = res.ok().and_then(|_| serde_json::from_str::<Envelope>(&line).ok());
             if let Err(reply) = ack_for(env.as_ref(), &token) {
                 if reply == "denied" {
                     log::warn!("IPC: rejected message with bad token");
+                } else {
+                    log::warn!("IPC: a message of {} bytes was not understood ({})", line.len(), problem.as_deref().unwrap_or("from another version of Captare, or too long"));
                 }
                 let _ = reader.get_mut().write_all(format!("{reply}\n").as_bytes());
                 continue;
@@ -487,6 +507,7 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
                 captare_capture::hotkeys::set_activation_token(t.clone());
             }
             if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                log::info!("IPC: not done, Captare is quitting: {}", env.command);
                 let _ = reader.get_mut().write_all(format!("closing {}\n", std::process::id()).as_bytes());
                 continue;
             }
@@ -502,13 +523,15 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
             }
             if WAITERS.fetch_add(1, Ordering::SeqCst) >= MAX_WAITERS {
                 WAITERS.fetch_sub(1, Ordering::SeqCst);
+                log::warn!("IPC: refused, {MAX_WAITERS} commands already wait for an answer: {}", env.command);
                 let _ = reader.get_mut().write_all(b"busy\n");
                 continue;
             }
             let (responder, rx) = Responder::new();
             commands.send_with_reply(env.command, responder);
             let mut conn = reader.into_inner();
-            if conn.write_all(b"ok\n").is_err() {
+            if let Err(e) = conn.write_all(b"ok\n") {
+                log::debug!("IPC: the sender went away: {e}");
                 WAITERS.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
@@ -516,14 +539,19 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
                 let reply = futures::executor::block_on(rx).unwrap_or_else(|_| Reply::error("Captare dropped the command"));
                 let mut s = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"status\":\"error\"}".into());
                 s.push('\n');
-                let _ = conn.write_all(s.as_bytes());
+                match conn.write_all(s.as_bytes()) {
+                    Ok(()) => log::debug!("IPC: answered {:?}", reply.status),
+                    Err(e) => log::debug!("IPC: the sender didn't wait for its answer ({:?}): {e}", reply.status),
+                }
                 WAITERS.fetch_sub(1, Ordering::SeqCst);
             });
-            if spawned.is_err() {
+            if let Err(e) = spawned {
+                log::warn!("IPC: cannot answer: {e}");
                 WAITERS.fetch_sub(1, Ordering::SeqCst);
             }
         }
     })?;
+    log::debug!("IPC: listening in {}", d.display());
     Ok(())
 }
 

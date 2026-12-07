@@ -413,6 +413,9 @@ impl HistoryWindow {
                     }
                 })
                 .await;
+            if let Err(e) = &st {
+                crate::trail::error("cannot read the history statistics", e);
+            }
             let _ = this.update(cx, |hw, cx| {
                 hw.stats = Some(st);
                 cx.notify();
@@ -590,6 +593,7 @@ impl HistoryWindow {
                             _ => gone.push(e.id),
                         }
                     }
+                    log::info!("history: deleted the files of {} entries, {} failed", gone.len(), failed.len());
                     self.forget(gone, cx);
                     if !failed.is_empty() {
                         let e = anyhow::anyhow!("{}", failed.join("; "));
@@ -607,6 +611,7 @@ impl HistoryWindow {
         if ids.is_empty() {
             return;
         }
+        log::info!("history: removing {} entries", ids.len());
         for id in &ids {
             let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(*id));
         }
@@ -722,6 +727,7 @@ impl HistoryWindow {
                 fh.focus(window, cx);
             }
             Action::Remove => {
+                log::info!("history: entry {id} removed, its file stays");
                 self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
                 let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
                 self.entries.retain(|x| x.id != id);
@@ -744,6 +750,7 @@ impl HistoryWindow {
                         cx.notify();
                         return;
                     }
+                    log::info!("history: entry {id} removed, its file deleted");
                     self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
                     let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
                     self.entries.retain(|x| x.id != id);
@@ -780,6 +787,7 @@ impl HistoryWindow {
         };
         match r {
             Ok(()) => {
+                log::info!("history: renamed {} to {}", old.display(), new.display());
                 let p = new.clone();
                 self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
                 if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
@@ -813,10 +821,13 @@ impl HistoryWindow {
     fn with_history(&self, cx: &mut Context<Self>, f: impl FnOnce(&captare_core::history::History) -> anyhow::Result<()> + Send + 'static) {
         let hist = AppState::get(cx).history.clone();
         cx.background_spawn(async move {
-            if let Ok(h) = hist.lock()
-                && let Err(e) = f(&h)
-            {
-                log::error!("history: {e:#}");
+            match hist.lock() {
+                Ok(h) => {
+                    if let Err(e) = f(&h) {
+                        log::error!("history: {e:#}");
+                    }
+                }
+                Err(_) => log::error!("history: not changed, the database is unavailable"),
             }
         })
         .detach();

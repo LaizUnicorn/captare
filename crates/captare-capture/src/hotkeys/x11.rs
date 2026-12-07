@@ -107,11 +107,13 @@ fn grab_all(conn: &RustConnection, root: Window, bindings: &[Binding], grabs: &m
                 .grab_key(false, root, ModMask::from(mods | ign), code, GrabMode::ASYNC, GrabMode::ASYNC)
                 .map_err(anyhow::Error::from)
                 .and_then(|c| c.check().map_err(anyhow::Error::from));
-            if r.is_err() {
+            if let Err(e) = r {
+                log::debug!("grabbing {} (key code {code}, modifiers {:#x}) failed: {e:#}", b.accelerator, mods | ign);
                 ok = false;
             }
         }
         if ok {
+            log::debug!("hotkey {} (key code {code}) registered for {}", b.accelerator, b.id);
             grabs.insert((code, mods), b.id.clone());
         } else {
             // Release the variants that did succeed so the key isn't half-grabbed.

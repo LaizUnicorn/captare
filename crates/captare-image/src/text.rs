@@ -9,7 +9,7 @@
 //! symbols, plus Segoe/Microsoft fonts on Windows and Apple fonts on macOS - `fontdb`'s
 //! system discovery works on all three). Synthetic bold/italic is applied when the family has no such face.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use captare_core::Rect;
@@ -91,6 +91,8 @@ struct Fonts {
     resolved: HashMap<(String, bool, bool), Option<ID>>,
     fallback_chars: HashMap<char, Option<ID>>,
     fallback_ids: Option<Vec<ID>>,
+    /// Said once each.
+    unreadable: HashSet<ID>,
     shape: ShapeContext,
     scale: ScaleContext,
 }
@@ -98,18 +100,28 @@ struct Fonts {
 fn fonts() -> &'static Mutex<Fonts> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     FONTS.get_or_init(|| {
+        let start = std::time::Instant::now();
         let mut db = Database::new();
         db.load_system_fonts();
         let pick = |db: &Database, list: &[&str]| {
             list.iter().find(|n| db.faces().any(|f| f.families.iter().any(|(fam, _)| fam == *n))).map(|s| s.to_string())
         };
-        if let Some(n) = pick(&db, SANS_CANDIDATES) {
+        let (sans, serif, mono) = (pick(&db, SANS_CANDIDATES), pick(&db, SERIF_CANDIDATES), pick(&db, MONO_CANDIDATES));
+        log::debug!(
+            "{} fonts found ({} ms); sans-serif {}, serif {}, monospace {}",
+            db.len(),
+            start.elapsed().as_millis(),
+            sans.as_deref().unwrap_or("none"),
+            serif.as_deref().unwrap_or("none"),
+            mono.as_deref().unwrap_or("none")
+        );
+        if let Some(n) = sans {
             db.set_sans_serif_family(n);
         }
-        if let Some(n) = pick(&db, SERIF_CANDIDATES) {
+        if let Some(n) = serif {
             db.set_serif_family(n);
         }
-        if let Some(n) = pick(&db, MONO_CANDIDATES) {
+        if let Some(n) = mono {
             db.set_monospace_family(n);
         }
         Mutex::new(Fonts {
@@ -118,6 +130,7 @@ fn fonts() -> &'static Mutex<Fonts> {
             resolved: HashMap::new(),
             fallback_chars: HashMap::new(),
             fallback_ids: None,
+            unreadable: HashSet::new(),
             shape: ShapeContext::new(),
             scale: ScaleContext::new(),
         })
@@ -148,15 +161,36 @@ impl Fonts {
             return *id;
         }
         let id = self.query(family, bold, italic);
+        let got = id.map(|id| self.family_name(id));
+        let generic = matches!(family.trim().to_ascii_lowercase().as_str(), "" | "sans-serif" | "sans" | "serif" | "monospace" | "mono" | "cursive" | "fantasy");
+        match &got {
+            None => log::warn!("there are no fonts: text can't be drawn"),
+            Some(g) if !generic && !id.is_some_and(|id| self.is_family(id, family)) => log::warn!("the font {family} isn't installed; using {g}"),
+            Some(g) => log::debug!("font {family:?} (bold {bold}, italic {italic}): {g}"),
+        }
         self.resolved.insert(key, id);
         id
+    }
+
+    fn family_name(&self, id: ID) -> String {
+        self.db.face(id).and_then(|f| f.families.first().map(|(n, _)| n.clone())).unwrap_or_else(|| "an unnamed font".into())
+    }
+
+    fn is_family(&self, id: ID, family: &str) -> bool {
+        self.db.face(id).is_some_and(|f| f.families.iter().any(|(n, _)| n == family))
     }
 
     fn face(&mut self, id: ID, bold: bool, italic: bool) -> Option<FaceData> {
         let data = match self.loaded.get(&id) {
             Some(d) => d.clone(),
             None => {
-                let d = Arc::new(self.db.with_face_data(id, |data, _| data.to_vec())?);
+                let Some(d) = self.db.with_face_data(id, |data, _| data.to_vec()) else {
+                    if self.unreadable.insert(id) {
+                        log::warn!("the font {} can't be read", self.family_name(id));
+                    }
+                    return None;
+                };
+                let d = Arc::new(d);
                 self.loaded.insert(id, d.clone());
                 d
             }
@@ -192,6 +226,11 @@ impl Fonts {
         }
         let ids = self.fallback_ids.clone().unwrap_or_default();
         let found = ids.into_iter().find(|id| self.has_char(*id, ch));
+        // Never which character: it is what the user typed.
+        match found {
+            Some(id) => log::debug!("a character the chosen font lacks is drawn with {}", self.family_name(id)),
+            None => log::debug!("no font here has one of the characters; it is drawn as an empty box"),
+        }
         self.fallback_chars.insert(ch, found);
         found
     }

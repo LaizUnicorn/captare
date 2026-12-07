@@ -17,13 +17,15 @@ pub fn languages() -> Result<Vec<String>> {
     let out = proc::run(c, None, Duration::from_secs(15), None, None)?;
     // Older versions print the list on stderr.
     let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
-    Ok(String::from_utf8_lossy(&text)
+    let found: Vec<String> = String::from_utf8_lossy(&text)
         .lines()
         .skip_while(|l| l.starts_with("List of"))
         .map(str::trim)
         .filter(|l| !l.is_empty() && valid_languages(l))
         .map(str::to_string)
-        .collect())
+        .collect();
+    log::debug!("Tesseract's languages: {}", found.join(", "));
+    Ok(found)
 }
 
 /// Language strings may only contain `[a-z0-9_]` codes joined with `+` (e.g. `chi_sim+eng`).
@@ -56,14 +58,20 @@ pub fn engine_available(choice: captare_core::config::OcrEngine) -> bool {
 
 /// Recognise text in `img` with the configured recognizer.
 pub fn recognize(img: &image::RgbaImage, settings: &captare_core::config::OcrSettings, languages: &str, single_line: bool) -> Result<String> {
-    match resolve(settings.engine) {
+    let start = std::time::Instant::now();
+    let engine = resolve(settings.engine);
+    let language = if engine == captare_core::config::OcrEngine::Windows { &settings.windows_language } else { languages };
+    log::debug!("text recognition of {}×{} with {engine:?} (setting {:?}), language {language:?}", img.width(), img.height(), settings.engine);
+    let text = match engine {
         captare_core::config::OcrEngine::Windows => crate::ocr_windows::recognize(img, &settings.windows_language, single_line),
         _ => {
             let mut png = Vec::new();
             image::DynamicImage::ImageRgba8(img.clone()).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
             recognize_png(&png, languages, single_line)
         }
-    }
+    }?;
+    log::info!("text recognition: {} characters found ({} ms)", text.chars().count(), start.elapsed().as_millis());
+    Ok(text)
 }
 
 /// Recognise text in a PNG. The image is piped through stdin, nothing touches disk.

@@ -324,7 +324,10 @@ impl PixelEditor {
                         v.status.clear();
                         v.large = Some((p, Arc::new(img)));
                     }
-                    Err(e) => v.status = trf!("Cannot open image: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot open the image", &e);
+                        v.status = trf!("Cannot open image: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -508,7 +511,10 @@ impl PixelEditor {
                         v.status = tr("Pasted · drag to move, Enter to apply").into();
                     }
                     Ok(_) => v.status = trf!("The pasted image is larger than {max} px", max = MAX_SIDE),
-                    Err(e) => v.status = trf!("Cannot paste: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot paste", &e);
+                        v.status = trf!("Cannot paste: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -666,7 +672,10 @@ impl PixelEditor {
                         v.status = trf!("Saved {path}", path = p.display());
                     }
                     Ok(None) => {}
-                    Err(e) => v.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot export", &e);
+                        v.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -699,7 +708,10 @@ impl PixelEditor {
                         }
                         s
                     }
-                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot save", &e);
+                        trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 };
                 cx.notify();
             });
@@ -723,7 +735,10 @@ impl PixelEditor {
                         }
                         tr("Copied to clipboard").into()
                     }
-                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot copy", &e);
+                        trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 };
                 cx.notify();
             });

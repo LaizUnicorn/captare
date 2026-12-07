@@ -36,8 +36,9 @@ pub fn set(which: Integration, on: bool, cx: &mut App) {
             })
             .await;
         cx.update(|cx| {
-            if let Err(e) = r {
-                crate::pipeline::error(tr("Cannot change the Explorer integration"), &e, cx);
+            match r {
+                Ok(_) => log::info!("Explorer integration {which:?} turned {}", if on { "on" } else { "off" }),
+                Err(e) => crate::pipeline::error(tr("Cannot change the Explorer integration"), &e, cx),
             }
             cx.refresh_windows();
         });
@@ -53,16 +54,20 @@ pub fn repair(cx: &App) {
         return;
     }
     cx.background_spawn(async move {
-        let Ok(exe) = std::env::current_exe() else { return };
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(e) => return log::warn!("the Explorer integration isn't checked, Captare can't tell where it runs: {e}"),
+        };
         let places = places();
         for which in [Integration::ContextMenu, Integration::SendTo, Integration::Sxcu] {
             if !shell::is_on(which, &places) {
                 continue;
             }
-            if shell::program(which, &places).is_some_and(|p| !p.exists())
-                && let Err(e) = shell::set(which, true, &exe, &labels(), &places)
-            {
-                log::warn!("repairing the {which:?} integration: {e:#}");
+            if let Some(gone) = shell::program(which, &places).filter(|p| !p.exists()) {
+                match shell::set(which, true, &exe, &labels(), &places) {
+                    Ok(_) => log::info!("the {which:?} integration pointed at {}, which is gone; now at {}", gone.display(), exe.display()),
+                    Err(e) => log::warn!("repairing the {which:?} integration: {e:#}"),
+                }
             }
         }
     })

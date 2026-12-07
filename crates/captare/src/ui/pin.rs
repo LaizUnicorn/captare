@@ -53,9 +53,9 @@ impl Pin {
 
     fn copy(&self, cx: &mut Context<Self>) {
         let img = self.image.clone();
-        cx.background_spawn(async move {
-            if let Err(e) = captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) {
-                log::error!("copy: {e:#}");
+        cx.spawn(async move |_, cx| {
+            if let Err(e) = cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).await {
+                cx.update(|cx| crate::pipeline::error(tr("Copy failed"), &e, cx));
             }
         })
         .detach();
@@ -66,7 +66,9 @@ impl Pin {
         let mut task = crate::state::AppState::config(cx).task.clone();
         task.after_capture = vec![captare_core::AfterCaptureTask::SaveImageToFileAs];
         cx.spawn(async move |_, cx| {
-            let _ = crate::pipeline::process_image(img, Default::default(), task, cx).await;
+            if let Err(e) = crate::pipeline::process_image(img, Default::default(), task, cx).await {
+                cx.update(|cx| crate::pipeline::error(tr("Save failed"), &e, cx));
+            }
         })
         .detach();
     }
@@ -84,7 +86,9 @@ impl Pin {
                 if let Ok(Some(img)) = rx.await {
                     let mut t = task;
                     t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AnnotateImage);
-                    let _ = crate::pipeline::process_image(img, Default::default(), t, cx).await;
+                    if let Err(e) = crate::pipeline::process_image(img, Default::default(), t, cx).await {
+                        cx.update(|cx| crate::pipeline::error(tr("Task failed"), &e, cx));
+                    }
                 }
             })
             .detach();
@@ -203,6 +207,7 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         ..Default::default()
     };
     let render = shown(&image);
+    log::debug!("{}pinning an image of {iw}×{ih}", crate::trail::current());
     let res = cx.open_window(opts, move |window, cx| {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -226,6 +231,7 @@ thread_local! {
 /// Close every pinned image.
 pub fn close_all(cx: &mut App) {
     let pins = PINS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    log::debug!("closing every pinned image");
     for h in pins {
         let _ = h.update(cx, |_, w, _| w.remove_window());
     }

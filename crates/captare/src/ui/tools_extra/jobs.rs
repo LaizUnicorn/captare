@@ -18,7 +18,10 @@ impl ExtraView {
                 match r {
                     Ok(files) if !files.is_empty() => v.picked(slot, files, cx),
                     Ok(_) => {}
-                    Err(e) => v.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("file dialog failed", &e);
+                        v.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -67,7 +70,10 @@ impl ExtraView {
                                 v.cmp[i] = Some(Arc::new(img));
                                 v.compute_diff(cx);
                             }
-                            Err(e) => v.status = format!("{e:#}"),
+                            Err(e) => {
+                                crate::trail::error("cannot open the image to compare", &e);
+                                v.status = format!("{e:#}")
+                            }
                         }
                         cx.notify();
                     });
@@ -89,7 +95,10 @@ impl ExtraView {
                         v.source = Some(Arc::new(img));
                         v.refresh_preview(cx);
                     }
-                    Err(e) => v.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("cannot open the image", &e);
+                        v.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -209,7 +218,10 @@ impl ExtraView {
                             v.strip_single(cx);
                         }
                     }
-                    Err(e) => v.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("cannot read the metadata", &e);
+                        v.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -238,7 +250,10 @@ impl ExtraView {
                             v.trim(cx);
                         }
                     }
-                    Err(e) => v.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("cannot read the video", &e);
+                        v.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });
@@ -259,7 +274,8 @@ impl ExtraView {
             if this.update(cx, |v, _| v.frame_gen != generation).unwrap_or(true) {
                 return;
             }
-            let frames = cx.background_spawn(async move { [frame_at(&p, s, 480).ok(), frame_at(&p, e, 480).ok()] }).await;
+            let frame = |p: &Path, at: f64| frame_at(p, at, 480).inspect_err(|e| log::debug!("no video frame at {at:.2} s: {e:#}")).ok();
+            let frames = cx.background_spawn(async move { [frame(&p, s), frame(&p, e)] }).await;
             let _ = this.update(cx, |v, cx| {
                 if v.frame_gen == generation {
                     let [a, b] = frames;
@@ -303,7 +319,9 @@ impl ExtraView {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let at = std::time::Instant::now();
             let r = cx.background_spawn(async move { work(cancel, count) }).await;
+            log::debug!("tool job {} after {} ms", if r.is_ok() { "done" } else { "failed" }, crate::trail::ms(at));
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
                 match r {
@@ -311,7 +329,10 @@ impl ExtraView {
                         v.status.clear();
                         done(v, t, cx)
                     }
-                    Err(e) => v.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("tool failed", &e);
+                        v.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -351,6 +372,7 @@ impl ExtraView {
         {
             Ok(p) => p,
             Err(e) => {
+                crate::trail::error("tool failed", &e);
                 self.status = format!("{e:#}");
                 return;
             }
@@ -494,6 +516,7 @@ impl ExtraView {
         let out = match self.output_path_for(&input, "_clean", &ext_of(&input)) {
             Ok(o) => o,
             Err(e) => {
+                crate::trail::error("cannot name the copy without metadata", &e);
                 self.status = format!("{e:#}");
                 return;
             }

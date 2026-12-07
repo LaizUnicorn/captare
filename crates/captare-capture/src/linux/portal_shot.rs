@@ -84,6 +84,10 @@ fn missing_portal(iface_short: &str, err: &anyhow::Error) -> anyhow::Error {
 fn probe(iface: &'static str, short: &str) -> std::result::Result<u32, (String, bool)> {
     crate::services::wait_for_portal();
     let r = bus().and_then(|c| portal_version(&c, iface));
+    match &r {
+        Ok(v) => log::debug!("portal {iface}: version {v}"),
+        Err(e) => log::debug!("portal {iface}: {e:#}"),
+    }
     r.map_err(|e| (missing_portal(short, &e).to_string(), crate::services::is_timeout(&format!("{e:#}"))))
 }
 
@@ -111,29 +115,39 @@ pub(crate) fn require_screenshot_portal() -> Result<()> {
 pub(crate) fn require_screencast_portal() -> Result<u32> {
     crate::services::wait_for_portal();
     let conn = bus()?;
-    portal_version(&conn, "org.freedesktop.portal.ScreenCast").map_err(|e| missing_portal("screen recording (ScreenCast)", &e))?;
+    let version = portal_version(&conn, "org.freedesktop.portal.ScreenCast").map_err(|e| {
+        log::debug!("portal ScreenCast: {e:#}");
+        missing_portal("screen recording (ScreenCast)", &e)
+    })?;
     let types = conn
         .call_method(Some(PORTAL_DEST), PORTAL_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &("org.freedesktop.portal.ScreenCast", "AvailableSourceTypes"))
         .ok()
         .and_then(|r| r.body().deserialize::<zbus::zvariant::OwnedValue>().ok())
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(0b11);
+    log::debug!("portal ScreenCast: version {version}, source types {types:#05b} (1 monitor, 2 window, 4 virtual)");
     Ok(types)
 }
 
 pub(crate) fn portal_screenshot(interactive: bool) -> Result<RgbaImage> {
+    log::debug!("asking the portal for a screenshot (interactive: {interactive})");
+    let t = std::time::Instant::now();
     let uri = smol::block_on(async {
         let req = Screenshot::request().interactive(interactive).modal(true).send().await?;
         req.response().map(|r| r.uri().as_str().to_string())
     })
-    .map_err(|e| match e {
-        ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => anyhow!("capture cancelled"),
-        e => anyhow!("screenshot portal: {e}"),
+    .map_err(|e| {
+        log::debug!("the screenshot portal answered after {} ms: {e}", t.elapsed().as_millis());
+        match e {
+            ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => anyhow!("capture cancelled"),
+            e => anyhow!("screenshot portal: {e}"),
+        }
     })?;
     let path = crate::util::path_from_file_uri(&uri).ok_or_else(|| anyhow!("portal returned non-file URI"))?;
     // Remove the portal's copy even when decoding fails, so a private capture is never
     // left behind in the user's Pictures folder.
     let img = load_bounded(&path);
+    log::debug!("the portal's screenshot {} ({} ms)", path.display(), t.elapsed().as_millis());
     remove_portal_file(&path);
     img
 }
@@ -160,8 +174,10 @@ fn remove_portal_file(path: &Path) {
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age < Duration::from_secs(30));
-    if fresh {
-        let _ = std::fs::remove_file(path);
+    if !fresh {
+        log::debug!("{} is not new: left in place", path.display());
+    } else if let Err(e) = std::fs::remove_file(path) {
+        log::warn!("the portal's copy of the screenshot stays in {}: {e}", path.display());
     }
 }
 
@@ -199,7 +215,9 @@ impl Backend for PortalBackend {
     }
 
     fn capture_monitors(&self, _show_cursor: bool) -> Result<Vec<MonitorShot>> {
-        let layout = super::session_layout().unwrap_or_default();
+        let layout = super::session_layout()
+            .map_err(|e| log::warn!("no monitor layout: {e:#}"))
+            .unwrap_or_default();
         let img = self.whole(false)?;
         Ok(crate::split_workspace_image(&img, &layout))
     }

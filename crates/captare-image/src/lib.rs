@@ -34,11 +34,15 @@ pub fn size_ok(w: u32, h: u32) -> bool {
 
 /// Clamp requested output dimensions into the allowed range (at least 1×1).
 pub(crate) fn clamp_size(w: u64, h: u64) -> (u32, u32) {
+    let asked = (w, h);
     let mut w = w.clamp(1, MAX_DIMENSION as u64);
     let mut h = h.clamp(1, MAX_DIMENSION as u64);
     while w * h > MAX_PIXELS {
         w = (w / 2).max(1);
         h = (h / 2).max(1);
+    }
+    if w < asked.0 || h < asked.1 {
+        log::debug!("an image of {}×{} would be too large; limited to {w}×{h}", asked.0, asked.1);
     }
     (w as u32, h as u32)
 }

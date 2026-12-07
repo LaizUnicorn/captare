@@ -58,6 +58,7 @@ async fn bind(portal: &GlobalShortcuts, bindings: &[Binding]) -> Result<Session<
         .await
         .context("GlobalShortcuts.BindShortcuts")?;
     let bound = req.response().context("GlobalShortcuts.BindShortcuts response")?;
+    log::debug!("GlobalShortcuts portal: {} of {} shortcut(s) bound", bound.shortcuts().len(), shortcuts.len());
     for s in bound.shortcuts() {
         log::debug!("bound shortcut {} -> {}", s.id(), s.trigger_description());
     }
@@ -118,7 +119,9 @@ async fn run(bindings: Vec<Binding>, cb: Callback, rx: smol::channel::Receiver<C
                 return;
             }
             Ev::Cmd(Some(Cmd::Rebind(new, reply))) => {
-                let _ = session.close().await;
+                if let Err(e) = session.close().await {
+                    log::debug!("closing the old GlobalShortcuts session: {e}");
+                }
                 match bind(&portal, &new).await {
                     Ok(s) => {
                         session = s;

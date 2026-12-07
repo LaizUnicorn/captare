@@ -256,6 +256,7 @@ impl Uploader for Bitly {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let token = ctx.secret("bitly", "access_token").or(ctx.secret("bitly", "token")).ok_or_else(|| anyhow!("sign in to Bitly or enter a token"))?;
+        log::debug!("bitly: using the {}", if ctx.secret("bitly", "access_token").is_some() { "Bitly sign-in" } else { "token from the settings" });
         let resp = ctx.send(
             Request::post(format!("{}/v4/shorten", ctx.api("https://api-ssl.bitly.com")))
                 .header("Authorization", format!("Bearer {token}"))

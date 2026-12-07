@@ -226,6 +226,50 @@ impl MainWindow {
                     t,
                 )),
         );
+        let logging = AppState::config(cx).logging.clone();
+        let log_fold = fold("set-logging", logging.enabled, window, cx);
+        cards.push(
+            card(Some(tr("Debug Log")), t)
+                .child(row(
+                    tr("Write Log Files"),
+                    Some(tr("What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens")),
+                    self.toggle("log-files", logging.enabled, |c| c.logging.enabled = !c.logging.enabled, t),
+                    t,
+                ))
+                .group(log_fold, false, |d| {
+                    d.child(row(
+                        tr("Keep Log Files"),
+                        Some(tr("Older logs and crash reports are deleted")),
+                        segmented(
+                            "log-days",
+                            &[(7u32, tr("1 week")), (14, tr("2 weeks")), (30, tr("30 days")), (90, tr("90 days"))],
+                            &logging.keep_days,
+                            |v, cx| {
+                                AppState::update_config(cx, |c| c.logging.keep_days = v);
+                                cx.refresh_windows();
+                            },
+                            t,
+                        ),
+                        t,
+                    ))
+                })
+                .child(row(
+                    tr("Level of Detail"),
+                    Some(tr("Detailed adds every request and decision; Everything also what repeats many times a second")),
+                    segmented(
+                        "log-detail",
+                        &[(captare_core::logs::Detail::Normal, tr("Normal")), (captare_core::logs::Detail::Detailed, tr("Detailed")), (captare_core::logs::Detail::Everything, tr("Everything"))],
+                        &logging.detail,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.logging.detail = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(tr("Debug Log"), None, button("open-debug-log", tr("Open"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::debug::open_log(cx)), t)),
+        );
         cards.push(
             card(Some(tr("Capture")), t)
                 .child(row(

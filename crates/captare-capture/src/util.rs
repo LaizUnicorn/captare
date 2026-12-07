@@ -106,6 +106,26 @@ pub fn bgra_to_rgba(data: &[u8], width: u32, height: u32, stride: usize, premult
     image::RgbaImage::from_raw(width, height, out)
 }
 
+/// `r` for log messages.
+pub(crate) fn rect_text(r: &captare_core::Rect) -> String {
+    format!("{}x{} at {},{}", r.w, r.h, r.x, r.y)
+}
+
+/// The command line of `c` for log messages (only for programs run without secrets).
+pub(crate) fn command_text(c: &std::process::Command) -> String {
+    let quoted = |s: &std::ffi::OsStr| {
+        let s = s.to_string_lossy();
+        if s.is_empty() || s.contains(' ') { format!("\"{s}\"") } else { s.into_owned() }
+    };
+    std::iter::once(c.get_program()).chain(c.get_args()).map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// The last lines of a program's messages, on one line.
+pub(crate) fn last_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(5)..].join(" | ")
+}
+
 /// Wait up to `timeout_ms` for `fd` to become readable.
 #[cfg(unix)]
 pub(crate) fn poll_readable(fd: std::os::fd::RawFd, timeout_ms: i32) -> bool {

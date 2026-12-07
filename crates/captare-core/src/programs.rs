@@ -3,9 +3,10 @@
 //! One search for every crate, so the recorder and the video tools never disagree about
 //! whether ffmpeg is there.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 type Fetch = fn() -> Result<PathBuf, String>;
 static FETCH_FFMPEG: OnceLock<Fetch> = OnceLock::new();
@@ -27,8 +28,12 @@ pub fn ffmpeg() -> Result<PathBuf, String> {
     }
     let error = match FETCH_FFMPEG.get() {
         Some(fetch) if !(FAILED.load(Ordering::Relaxed) && find("ffmpeg").is_some()) => match fetch() {
-            Ok(p) => return Ok(p),
+            Ok(p) => {
+                log::debug!("ffmpeg: using the fetched {}", p.display());
+                return Ok(p);
+            }
             Err(e) => {
+                log::warn!("ffmpeg couldn't be fetched: {e}");
                 FAILED.store(true, Ordering::Relaxed);
                 e
             }
@@ -36,12 +41,33 @@ pub fn ffmpeg() -> Result<PathBuf, String> {
         _ if cfg!(windows) => "FFmpeg is missing. Reinstall Captare with its installer, which includes it.".into(),
         _ => "FFmpeg is missing. Install your system's ffmpeg package.".into(),
     };
-    find("ffmpeg").ok_or(error)
+    let other = find("ffmpeg");
+    if let Some(p) = &other {
+        log::warn!("ffmpeg: neither the system's nor Captare's own is there; using {}", p.display());
+    }
+    other.ok_or(error)
+}
+
+/// Log where a program was found, only when that changed: some are looked up all the time.
+fn note(what: &'static str, name: &str, found: Option<&Path>) {
+    static LAST: Mutex<BTreeMap<(&'static str, String), Option<PathBuf>>> = Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (what, name.to_string());
+    if last.get(&key).is_some_and(|l| l.as_deref() == found) {
+        return;
+    }
+    match found {
+        Some(p) => log::debug!("{name}{what}: {}", p.display()),
+        None => log::debug!("{name}{what}: not found"),
+    }
+    last.insert(key, found.map(Path::to_path_buf));
 }
 
 /// The system's ffmpeg, else Captare's own copy. Never fetches one.
 pub fn installed_ffmpeg() -> Option<PathBuf> {
-    search("ffmpeg", system_ffmpeg_dirs().into_iter().chain(own_dirs()))
+    let found = search("ffmpeg", system_ffmpeg_dirs().into_iter().chain(own_dirs()));
+    note(" (the system's or Captare's own)", "ffmpeg", found.as_deref());
+    found
 }
 
 /// Where a downloaded ffmpeg goes: a folder of its own in Captare's data folder.
@@ -88,7 +114,9 @@ pub fn find(name: &str) -> Option<PathBuf> {
         return None;
     }
     let system = if name == "ffmpeg" { system_ffmpeg_dirs() } else { vec![] };
-    search(name, system.into_iter().chain(dirs()))
+    let found = search(name, system.into_iter().chain(dirs()));
+    note("", name, found.as_deref());
+    found
 }
 
 /// Where ffmpeg is when it was installed for the whole system. Only folders that need an

@@ -195,6 +195,7 @@ pub fn probe(cx: &mut App) {
     let task = cx.background_spawn(async { captare_capture::services::probe_look() });
     cx.spawn(async move |cx| {
         let l = task.await;
+        log::debug!("the desktop's look: {l:?}");
         let changed = look().as_ref() != Some(&l);
         if let Ok(mut g) = LOOK.write() {
             *g = Some(l);

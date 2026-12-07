@@ -9,7 +9,11 @@ use image::RgbaImage;
 pub fn languages() -> Vec<(String, String)> {
     #[cfg(windows)]
     {
-        imp::languages().unwrap_or_default()
+        imp::languages().unwrap_or_else(|e| {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| log::warn!("Windows doesn't tell its text recognition languages: {e:#}"));
+            Vec::new()
+        })
     }
     #[cfg(not(windows))]
     {
@@ -79,6 +83,7 @@ mod imp {
         let img = if img.width() > max || img.height() > max {
             let s = max as f32 / img.width().max(img.height()) as f32;
             let (w, h) = (((img.width() as f32 * s) as u32).max(1), ((img.height() as f32 * s) as u32).max(1));
+            log::debug!("too large for Windows text recognition (at most {max} pixels a side): {}×{} scaled to {w}×{h}", img.width(), img.height());
             image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle)
         } else {
             img.clone()

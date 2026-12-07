@@ -152,7 +152,9 @@ mod dbus {
             if let Some(shortcut) = activate {
                 // Give KWin a moment to register the effect's shortcuts.
                 std::thread::sleep(Duration::from_millis(300));
-                let _ = conn.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(shortcut,));
+                if let Err(e) = conn.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(shortcut,)) {
+                    log::warn!("the {name} effect is loaded but could not be switched on: {e}");
+                }
             }
         } else {
             conn.call_method(Some("org.kde.KWin"), "/Effects", Some("org.kde.kwin.Effects"), "unloadEffect", &(name,))?;
@@ -282,7 +284,10 @@ impl WindowsView {
                             v.toggle("border", cx);
                         }
                     }
-                    Err(e) => v.status = trf!("Cannot list windows: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot list the windows", &e);
+                        v.status = trf!("Cannot list windows: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -297,6 +302,7 @@ impl WindowsView {
         let script = match toggle_script(&id, what) {
             Ok(s) => s,
             Err(e) => {
+                crate::trail::error("cannot change the window", &e);
                 self.status = format!("{e:#}");
                 return;
             }
@@ -318,7 +324,10 @@ impl WindowsView {
                         v.extras.insert(w.id.clone(), w);
                     }
                     Ok(None) => v.status = tr("That window no longer exists").into(),
-                    Err(e) => v.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot change the window", &e);
+                        v.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -441,7 +450,7 @@ impl WindowsView {
                             .when(self.mode == WinMode::Inspect, |d| {
                                 d.child(icon_button("copy", tr("Copy"), &t).id(ElementId::Name(format!("cp-{i}").into())).size(px(26.0)).on_click(move |_, _, cx| {
                                     let s = copy_val.clone();
-                                    cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                                    cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                                 }))
                             }),
                     );
@@ -498,7 +507,7 @@ impl WindowsView {
                     .when(self.mode == WinMode::Inspect, |d| {
                         d.child(div().flex().child(icon_text_button("copy-all", "copy", tr("Copy All"), ButtonKind::Normal, &t).on_click(move |_, _, cx| {
                             let s = all.clone();
-                            cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                            cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                         })))
                     })).into_any_element()
             }
@@ -593,6 +602,7 @@ impl MouseHighlighter {
             let _ = this.update(cx, |v, cx| {
                 let [a, b] = r;
                 if let Err(e) = &a {
+                    crate::trail::error("mouse highlighter: cannot reach KWin", e);
                     v.status = trf!("Cannot reach KWin: {error}", error = format!("{e:#}"));
                 }
                 v.state = [a.ok(), b.ok()];
@@ -621,7 +631,10 @@ impl MouseHighlighter {
                         crate::pipeline::notify_text(tr("Mouse Highlighter"), msg.clone(), cx);
                         v.status = msg;
                     }
-                    Err(e) => v.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot switch the mouse highlighter", &e);
+                        v.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });

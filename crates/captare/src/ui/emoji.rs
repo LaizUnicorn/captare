@@ -89,7 +89,15 @@ fn load_usage() -> Vec<(&'static str, u32, u64)> {
     #[cfg(test)]
     let file = UsageFile::default();
     #[cfg(not(test))]
-    let file: UsageFile = std::fs::read(usage_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let file: UsageFile = match std::fs::read(usage_file()) {
+        Ok(b) => serde_json::from_slice(&b).inspect_err(|e| log::warn!("the emoji usage in {} is not valid, starting over: {e}", usage_file().display())).unwrap_or_default(),
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("cannot read the emoji usage in {}: {e}", usage_file().display());
+            }
+            UsageFile::default()
+        }
+    };
     file.entries.into_iter().filter_map(|u| emojis::get(&u.emoji).map(|e| (e.as_str(), u.count, u.last))).take(MAX_TRACKED).collect()
 }
 

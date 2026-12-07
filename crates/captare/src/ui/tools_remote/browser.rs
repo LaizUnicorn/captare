@@ -125,7 +125,8 @@ impl Browser {
         let Some(env) = self.job_env(cx) else { return };
         self.busy = true;
         self.error = false;
-        self.status = label.to_string();
+        let label = label.to_string();
+        self.status = label.clone();
         cx.notify();
         // Repaint while busy so the progress line moves.
         cx.spawn(async move |this, cx| {
@@ -142,7 +143,12 @@ impl Browser {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let (id, at) = (env.id.clone(), std::time::Instant::now());
             let r = cx.background_spawn(async move { work(&env) }).await;
+            match &r {
+                Ok(_) => log::debug!("remote files on {id}: \"{label}\" done in {} ms", crate::trail::ms(at)),
+                Err(e) => crate::trail::error(&format!("remote files on {id}: \"{label}\" failed after {} ms", crate::trail::ms(at)), e),
+            }
             let _ = this.update(cx, |v, cx| {
                 save_secrets(browse::take_updated_secrets(), cx);
                 v.busy = false;
@@ -228,7 +234,7 @@ impl Browser {
         };
         cx.background_spawn(async move {
             if let Err(e) = captare_capture::portal::open_uri(&url) {
-                log::warn!("open URL: {e:#}");
+                log::error!("cannot open the file's link: {e:#}");
             }
         })
         .detach();
@@ -238,10 +244,21 @@ impl Browser {
         let Some(url) = self.selected_url() else {
             return;
         };
-        self.status = tr("URL copied to the clipboard").into();
-        self.error = false;
-        cx.background_spawn(async move { captare_capture::clipboard::set_text(url) }).detach();
-        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { captare_capture::clipboard::set_text(url) }).await;
+            if let Err(e) = &r {
+                crate::trail::error("cannot copy the file's link", e);
+            }
+            let _ = this.update(cx, |v, cx| {
+                v.error = r.is_err();
+                v.status = match r {
+                    Ok(()) => tr("URL copied to the clipboard").into(),
+                    Err(e) => format!("{e:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn download(&mut self, cx: &mut Context<Self>) {
@@ -260,6 +277,7 @@ impl Browser {
             },
             |v, dest: Option<PathBuf>, _| {
                 if let Some(d) = dest {
+                    log::info!("remote files: saved {}", d.display());
                     v.status = trf!("Saved to {path}", path = d.display());
                 }
             },
@@ -276,6 +294,7 @@ impl Browser {
             cx,
             move |j| j.run(None, |r, ctx| browse::delete(r, &j.id, ctx, &e.path)).map(|_| e.name),
             |v, name, cx| {
+                log::info!("remote files: deleted {name}");
                 v.refresh(cx);
                 v.status = trf!("Deleted {name}", name);
             },
@@ -303,6 +322,7 @@ impl Browser {
                 if n == 0 {
                     return;
                 }
+                log::info!("remote files: uploaded {n} file(s) {}", if here { "into the open folder" } else { "to the default folder" });
                 v.refresh(cx);
                 v.status = match (urls.last(), here) {
                     (Some(u), true) => trn!("Uploaded {n} file into this folder: {url}", "Uploaded {n} files into this folder: {url}", n, url = u),
