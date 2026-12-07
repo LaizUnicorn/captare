@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.5
+Version:        0.1.6
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sun Dec 06 2026 Captare contributors - 0.1.6-1
+- Search in Settings, scroll bars everywhere and smoother collapsible sections
+- Starting Captare by hand opens its window in front
+- Running recordings are saved when quitting or updating
+- Damaged settings and secrets files are never overwritten
+- Many fixes in archiving, uploads, the editors and cut-off text
+
 * Sun Dec 06 2026 Captare contributors - 0.1.5-1
 - Archive old captures, in local folders and on upload destinations, with a viewer
 - Several accounts per upload destination; fallback destinations per workflow
