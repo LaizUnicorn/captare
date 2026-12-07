@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context as _, Result};
 use captare_core::config::VideoFormat;
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
@@ -290,6 +290,9 @@ trait Packets {
     /// Hand every waiting packet to `sink` (`None`: silence) with its length in bytes.
     /// An error means the device is gone.
     fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()>;
+    /// Windows uses another device by default now (a headset was plugged in, or the user
+    /// chose one), though this one still works.
+    fn replaced(&self) -> bool;
 }
 
 /// The format a track is recorded in: the first device's mix format.
@@ -305,6 +308,26 @@ struct Wasapi {
     client: IAudioClient,
     cap: IAudioCaptureClient,
     block: usize,
+    loopback: bool,
+    enumerator: IMMDeviceEnumerator,
+    /// The device's ID.
+    id: Vec<u16>,
+}
+
+/// The default device, for sound or (with `loopback`) what is played.
+fn default_device(enumerator: &IMMDeviceEnumerator, loopback: bool) -> windows::core::Result<IMMDevice> {
+    // SAFETY: a plain COM call.
+    unsafe { enumerator.GetDefaultAudioEndpoint(if loopback { eRender } else { eCapture }, eConsole) }
+}
+
+fn device_id(device: &IMMDevice) -> windows::core::Result<Vec<u16>> {
+    // SAFETY: GetId returns a NUL-terminated string to be freed with CoTaskMemFree.
+    unsafe {
+        let id = device.GetId()?;
+        let v = id.as_wide().to_vec();
+        CoTaskMemFree(Some(id.0 as *const _));
+        Ok(v)
+    }
 }
 
 impl Wasapi {
@@ -316,7 +339,8 @@ impl Wasapi {
         // passed to Initialize outlives the call.
         unsafe {
             let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let device = enumerator.GetDefaultAudioEndpoint(if loopback { eRender } else { eCapture }, eConsole).context("no default audio device")?;
+            let device = default_device(&enumerator, loopback).context("no default audio device")?;
+            let id = device_id(&device)?;
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             let mut flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
             let own = match format {
@@ -339,7 +363,7 @@ impl Wasapi {
             let cap: IAudioCaptureClient = client.GetService()?;
             let block = f.block;
             client.Start()?;
-            Ok((Wasapi { client, cap, block }, own))
+            Ok((Wasapi { client, cap, block, loopback, enumerator, id }, own))
         }
     }
 }
@@ -368,6 +392,11 @@ impl Packets for Wasapi {
             }
         }
         Ok(())
+    }
+
+    fn replaced(&self) -> bool {
+        // No default at the moment: stay with this one while it works.
+        default_device(&self.enumerator, self.loopback).and_then(|d| device_id(&d)).is_ok_and(|id| id != self.id)
     }
 }
 
@@ -399,12 +428,13 @@ fn capture(loopback: bool, path: &Path, stop: &AtomicBool, paused: &AtomicBool, 
     Ok(r?)
 }
 
-/// How often a lost device is looked for.
+/// How often a lost device, or a new default one, is looked for.
 const REOPEN_EVERY: Duration = Duration::from_millis(500);
 
 /// Write `device`'s sound to `out` until `stop`, in step with the clock. When the device
 /// goes away (a headset is unplugged) recording goes on with the one `reopen` finds, and
-/// silence until then.
+/// silence until then. When another becomes the default (a headset is plugged in) it goes
+/// on with that one.
 fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mut impl std::io::Write, (rate, block): (u32, usize), stop: &AtomicBool, paused: &AtomicBool) -> std::io::Result<()> {
     let mut device = Some(device);
     let mut look_at = Instant::now();
@@ -438,6 +468,17 @@ fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mu
             if let Err(e) = read {
                 log::warn!("the audio device went away ({e:#}); looking for another");
                 device = None;
+            } else if now >= look_at {
+                if d.replaced() {
+                    match reopen() {
+                        Ok(new) => {
+                            log::info!("recording audio from the new default device");
+                            device = Some(new);
+                        }
+                        Err(e) => log::debug!("the new default audio device can't be used yet: {e:#}"),
+                    }
+                }
+                look_at = Instant::now() + REOPEN_EVERY;
             }
         } else if now >= look_at {
             match reopen() {
@@ -485,6 +526,48 @@ mod tests {
             }
             if self.1 { bail!("device invalidated") } else { Ok(()) }
         }
+        fn replaced(&self) -> bool {
+            false
+        }
+    }
+
+    /// Keeps sending `0`; another device is the default once `1` is set.
+    struct Steady<'a>(u8, Option<&'a AtomicBool>);
+    impl Packets for Steady<'_> {
+        fn read(&mut self, sink: &mut dyn FnMut(Option<&[u8]>, usize)) -> Result<()> {
+            sink(Some(&[self.0; 8]), 8);
+            Ok(())
+        }
+        fn replaced(&self) -> bool {
+            self.1.is_some_and(|r| r.load(Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn a_new_default_device_is_followed_while_the_old_one_works() {
+        let (stop, paused, plugged) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        let mut out = Vec::new();
+        let mut tries = 0;
+        let reopen = || {
+            tries += 1;
+            // Not ready at first: the old device goes on meanwhile.
+            if tries == 1 {
+                bail!("device in use")
+            }
+            Ok(Steady(2, None))
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(REOPEN_EVERY / 2);
+                plugged.store(true, Ordering::SeqCst);
+                std::thread::sleep(REOPEN_EVERY * 4);
+                stop.store(true, Ordering::SeqCst);
+            });
+            record(Steady(1, Some(&plugged)), reopen, &mut out, (1000, 2), &stop, &paused).unwrap();
+        });
+        assert_eq!(tries, 2);
+        let first_new = out.iter().position(|b| *b == 2).expect("the new device was not used");
+        assert!(out[..first_new].contains(&1) && !out[first_new..].contains(&1));
     }
 
     #[test]

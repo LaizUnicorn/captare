@@ -103,7 +103,7 @@ pub fn show(spec: Spec, cx: &mut App) {
         + image_h.map(|h| h + 8.0).unwrap_or(0.0)
         + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
-    let area = screen_area(s.screen, cx);
+    let (area, display_id) = screen_area(s.screen, cx);
     // Below (or above) the pop-ups still open in this corner.
     let mut open = std::mem::take(&mut cx.default_global::<Open>().0);
     open.retain(|(h, _, _)| h.update(cx, |_, _, _| ()).is_ok());
@@ -146,7 +146,7 @@ pub fn show(spec: Spec, cx: &mut App) {
         is_resizable: false,
         is_minimizable: false,
         app_id: Some(format!("{}.Notification", captare_core::APP_ID)),
-        display_id: None,
+        display_id,
         window_decorations: Some(gpui::WindowDecorations::Client),
         #[cfg(windows)]
         windows_window_background: gpui::WindowsWindowBackground::Transparent,
@@ -183,29 +183,24 @@ fn body_lines(body: &str, width: f32, error: bool) -> usize {
     lines.clamp(2, 8)
 }
 
-/// The work area (without the taskbar) of the chosen screen, logical.
-fn screen_area(screen: ToastScreen, cx: &App) -> Bounds<Pixels> {
-    let b = |r: captare_core::Rect| Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32)));
+/// The work area (without the taskbar) of the chosen screen, logical, and its display.
+fn screen_area(screen: ToastScreen, cx: &App) -> (Bounds<Pixels>, Option<gpui::DisplayId>) {
     #[cfg(windows)]
     {
         let areas = captare_capture::work_areas();
-        let at_pointer = || {
-            let (x, y) = captare_capture::cursor_logical()?;
-            areas.iter().find(|(r, _)| r.contains(x, y)).map(|(r, _)| *r)
-        };
         let chosen = match screen {
-            ToastScreen::Pointer => at_pointer(),
+            ToastScreen::Pointer => areas.iter().find(|a| a.pointer),
             ToastScreen::Primary => None,
         };
-        if let Some(r) = chosen.or_else(|| areas.iter().find(|(_, p)| *p).map(|(r, _)| *r)).or_else(|| areas.first().map(|(r, _)| *r)) {
-            return b(r);
+        if let Some(a) = chosen.or_else(|| areas.iter().find(|a| a.monitor.primary)).or(areas.first()) {
+            let r = a.area;
+            let area = Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32)));
+            return (area, crate::ui::overlay::match_display(&cx.displays(), &a.monitor));
         }
     }
     #[cfg(not(windows))]
-    {
-        let _ = (screen, &b);
-    }
-    crate::ui::window::primary_area(cx).unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0))))
+    let _ = screen;
+    (crate::ui::window::primary_area(cx).unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)))), None)
 }
 
 pub struct Toast {

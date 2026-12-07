@@ -44,8 +44,16 @@ use s3::*;
 use webdav::*;
 use xml::*;
 
-/// Downloads larger than this are refused.
-pub const MAX_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024;
+/// The largest file a download to `dest` may be: what its disk has room for.
+fn max_download(dest: &Path) -> u64 {
+    room(dest.parent().and_then(captare_core::fsutil::free_space))
+}
+
+/// How much of `free` bytes a download may fill: the system keeps a twentieth, at most
+/// 512 MB. Unknown free space is no limit.
+fn room(free: Option<u64>) -> u64 {
+    free.map(|f| f - (f / 20).min(512 << 20)).unwrap_or(u64::MAX - 1)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteEntry {
@@ -252,7 +260,7 @@ pub fn delete(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) ->
     }
 }
 
-/// Download the file at `path` into `dest` (streamed, capped at [`MAX_DOWNLOAD`]).
+/// Download the file at `path` into `dest` (streamed, as large as the disk has room for).
 pub fn download(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
     if let Some(base) = account_base(id) {
         return via_account(id, base, ctx, |c| download(registry, base, c, path, dest));
@@ -278,7 +286,7 @@ pub fn download(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, 
 }
 
 fn http_download(ctx: &UploadContext, req: Request, dest: &Path) -> Result<()> {
-    ctx.http()?.download(req, &ctx.monitor(), dest, MAX_DOWNLOAD)?;
+    ctx.http()?.download(req, &ctx.monitor(), dest, max_download(dest))?;
     Ok(())
 }
 
@@ -550,6 +558,15 @@ mod tests {
         assert_eq!(v[1].size, Some(7));
         assert_eq!(v[1].public_url.as_deref(), Some("https://storage.googleapis.com/bk/2026/a.png"));
         assert!(rx.recv().unwrap().path.contains("prefix=2026%2F"));
+    }
+
+    #[test]
+    fn downloads_are_limited_by_the_disk_only() {
+        // An archive over 2 GB fits on a disk with 10 GB free, not on one with 2.
+        assert!(room(Some(10 << 30)) > 9 << 30);
+        assert!(room(Some(2 << 30)) < 2 << 30);
+        assert_eq!(room(Some(0)), 0);
+        assert!(room(None) > 1 << 60);
     }
 
     #[test]

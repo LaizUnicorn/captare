@@ -366,11 +366,18 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
     #[cfg(not(windows))]
     let h = (max_height(&all, 0) + HEADER).min(MAX_H);
     let (x, y) = (x as f32, y as f32);
-    let display = cx.displays().into_iter().find(|d| {
+    let displays = cx.displays();
+    let holds = |d: &&std::rc::Rc<dyn gpui::PlatformDisplay>| {
         let b = d.bounds();
         let (l, t) = (f32::from(b.origin.x), f32::from(b.origin.y));
         x >= l && y >= t && x < l + f32::from(b.size.width) && y < t + f32::from(b.size.height)
-    });
+    };
+    // The clicked monitor first: with different scaling the position can be on two.
+    #[cfg(windows)]
+    let clicked = captare_capture::work_areas().iter().find(|a| a.pointer).and_then(|a| crate::ui::overlay::match_display(&displays, &a.monitor));
+    #[cfg(not(windows))]
+    let clicked = None;
+    let display = displays.iter().filter(|d| Some(d.id()) == clicked).find(holds).or_else(|| displays.iter().find(holds)).cloned();
     let (dl, dt, dr, db) = display
         .as_ref()
         .map(|d| {

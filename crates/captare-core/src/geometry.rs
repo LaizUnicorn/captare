@@ -83,7 +83,8 @@ pub struct Monitor {
     pub name: String,
     /// Model / description for display in the UI.
     pub description: String,
-    /// Position and size in the global logical space.
+    /// Position and size in the global logical space. (Windows with differently scaled
+    /// monitors: the desktop's pixels, see [`Monitor::units_per_window_px`].)
     pub logical: Rect,
     /// Framebuffer size in physical pixels.
     pub physical_width: u32,
@@ -101,6 +102,19 @@ impl Monitor {
         let sx = if self.logical.w > 0 { self.physical_width as f64 / self.logical.w as f64 } else { self.scale };
         let sy = if self.logical.h > 0 { self.physical_height as f64 / self.logical.h as f64 } else { self.scale };
         (sx, sy)
+    }
+
+    /// Units of the global logical space per pixel of a window on this monitor. 1 except on
+    /// Windows with differently scaled monitors: there a window measures in its own
+    /// monitor's scaling, and areas in those units would overlap or leave gaps between
+    /// monitors, so the global space is the desktop's pixels.
+    pub fn units_per_window_px(&self) -> f64 {
+        if !cfg!(windows) {
+            return 1.0;
+        }
+        let k = self.scale / self.scale_xy().0.max(0.01);
+        // (Whole logical sizes: 3840 pixels at 175 % are 2194, not 2194.3.)
+        if (k - 1.0).abs() < 0.01 { 1.0 } else { k }
     }
 
     /// Map a logical rectangle (global) to physical pixels within this monitor's image,

@@ -40,12 +40,23 @@ pub fn known_layout() -> Option<captare_core::geometry::Layout> {
     LAYOUT.read().ok().and_then(|l| l.clone())
 }
 
+/// Where `r` (global logical) is for a window on monitor `m`, in gpui's units.
+pub fn window_area(m: &captare_core::Monitor, r: captare_core::Rect) -> Bounds<Pixels> {
+    let f = |v: i32| px((f64::from(v) / m.units_per_window_px()) as f32);
+    Bounds::new(point(f(r.x), f(r.y)), size(f(r.w), f(r.h)))
+}
+
+/// The bounds of a window covering monitor `m`.
+pub fn monitor_area(m: &captare_core::Monitor) -> Bounds<Pixels> {
+    window_area(m, m.logical)
+}
+
 /// The primary monitor's area in logical pixels.
 pub fn primary_area(cx: &App) -> Option<Bounds<Pixels>> {
     let from_layout = LAYOUT.read().ok().and_then(|l| {
         let l = l.as_ref()?;
         let m = l.monitors.iter().find(|m| m.primary).or(l.monitors.first())?;
-        Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32))))
+        Some(monitor_area(m))
     });
     from_layout.or_else(|| cx.primary_display().map(|d| d.bounds()))
 }

@@ -75,37 +75,7 @@ fn phys_rect(m: &Monitor, img: &RgbaImage, r: &Rect) -> Option<Rect> {
 
 /// Stitch the whole desktop (bounding box of all monitors).
 pub fn stitch_all(shots: &[MonitorShot]) -> RgbaImage {
-    // Windows: logical rectangles of monitors with different scaling overlap or leave gaps
-    // (each is divided by its own scale), but the desktop's pixels fit together.
-    #[cfg(windows)]
-    if shots.windows(2).any(|w| w[0].monitor.scale != w[1].monitor.scale)
-        && let Some(img) = stitch_pixels(shots, &crate::win::screen_rects())
-    {
-        return img;
-    }
     stitch(shots, layout_of(shots).bounds())
-}
-
-/// Put every shot at its monitor's place in `rects` (name, physical rectangle). `None`
-/// when they don't belong together (the monitors changed since the capture).
-#[cfg(windows)]
-fn stitch_pixels(shots: &[MonitorShot], rects: &[(String, Rect)]) -> Option<RgbaImage> {
-    let placed: Vec<(&MonitorShot, Rect)> = shots
-        .iter()
-        .map(|s| {
-            let r = rects.iter().find(|(n, _)| *n == s.monitor.name)?.1;
-            ((r.w as u32, r.h as u32) == s.image.dimensions()).then_some((s, r))
-        })
-        .collect::<Option<_>>()?;
-    let all = placed.iter().fold(Rect::default(), |acc, (_, r)| acc.union(r));
-    if all.is_empty() {
-        return None;
-    }
-    let mut out = RgbaImage::new(all.w as u32, all.h as u32);
-    for (s, r) in placed {
-        imageops::replace(&mut out, &s.image, (r.x - all.x) as i64, (r.y - all.y) as i64);
-    }
-    Some(out)
 }
 
 /// Split a single "whole workspace" image (as returned by the screenshot portal or
@@ -210,24 +180,6 @@ mod tests {
     fn whole_desktop() {
         let img = stitch_all(&shots());
         assert_eq!(img.dimensions(), (400, 160));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn desktop_with_different_scaling_has_no_gap_or_overlap() {
-        let shot = |name: &str, logical, scale, w, h, c| MonitorShot { image: RgbaImage::from_pixel(w, h, Rgba([c, 0, 0, 255])), monitor: mon(name, logical, scale) };
-        // 100 % left, 150 % right (logical x 192 / 1.5 = 128 is inside the left one).
-        let s = [shot("A", Rect::new(0, 0, 192, 108), 1.0, 192, 108, 1), shot("B", Rect::new(128, 0, 128, 72), 1.5, 192, 108, 2)];
-        let rects = [("B".to_string(), Rect::new(192, 0, 192, 108)), ("A".to_string(), Rect::new(0, 0, 192, 108))];
-        let img = stitch_pixels(&s, &rects).unwrap();
-        assert_eq!(img.dimensions(), (384, 108));
-        assert!(img.enumerate_pixels().all(|(x, _, p)| p.0 == [if x < 192 { 1 } else { 2 }, 0, 0, 255]));
-        // Left of and above the main monitor: negative positions.
-        let rects = [("A".to_string(), Rect::new(0, 0, 192, 108)), ("B".to_string(), Rect::new(-192, -8, 192, 108))];
-        let img = stitch_pixels(&s, &rects).unwrap();
-        assert_eq!((img.dimensions(), img.get_pixel(0, 0)[0], img.get_pixel(192, 8)[0]), ((384, 116), 2, 1));
-        // A monitor changed meanwhile.
-        assert!(stitch_pixels(&s, &rects[..1]).is_none());
     }
 
     #[test]

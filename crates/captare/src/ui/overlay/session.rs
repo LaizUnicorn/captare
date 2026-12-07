@@ -8,6 +8,12 @@ impl Session {
         self.shots.iter().find(|s| s.monitor.logical.contains(x.floor() as i32, y.floor() as i32))
     }
 
+    /// Global units per window pixel on the monitor at `p`: sizes meant for the eye or the
+    /// hand (stroke widths, text, grab distances) are multiplied by it.
+    pub(super) fn units_at(&self, p: (f32, f32)) -> f32 {
+        self.shot_for(p.0, p.1).map(|s| s.monitor.units_per_window_px() as f32).unwrap_or(1.0)
+    }
+
     /// Color of the physical pixel under a global logical point.
     pub(super) fn pixel_at(&self, x: f32, y: f32) -> Option<[u8; 4]> {
         let shot = self.shot_for(x, y)?;
@@ -31,7 +37,7 @@ impl Session {
 
     pub(super) fn handle_at(&self, p: (f32, f32)) -> Option<Handle> {
         let s = self.selection?;
-        let tol = 8.0;
+        let tol = 8.0 * self.units_at(p);
         let near = |a: f32, b: f32| (a - b).abs() <= tol;
         let (l, t, r, b) = (s.x, s.y, s.x + s.w, s.y + s.h);
         let in_x = p.0 >= l - tol && p.0 <= r + tol;
@@ -248,7 +254,7 @@ impl Session {
                     if modifiers.alt && !self.settings.snap_sizes.is_empty() {
                         // Snap to the nearest preset size (physical pixels on the monitor
                         // under the anchor), keeping the drag direction.
-                        let scale = self.layout.monitor_at(anchor.0 as i32, anchor.1 as i32).map(|m| m.scale as f32).unwrap_or(1.0).max(0.1);
+                        let scale = self.layout.monitor_at(anchor.0 as i32, anchor.1 as i32).map(|m| m.scale_xy().0 as f32).unwrap_or(1.0).max(0.1);
                         let (dx, dy) = (p.0 - anchor.0, p.1 - anchor.1);
                         let (w, h) = snap_size((dx.abs(), dy.abs()), &self.settings.snap_sizes, scale);
                         b = (anchor.0 + w * if dx < 0.0 { -1.0 } else { 1.0 }, anchor.1 + h * if dy < 0.0 { -1.0 } else { 1.0 });

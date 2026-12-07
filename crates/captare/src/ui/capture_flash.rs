@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 use captare_core::Rect;
-use gpui::{App, Bounds, Context, IntoElement, Pixels, Render, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, size};
+use gpui::{App, Bounds, Context, IntoElement, Pixels, Render, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, prelude::*, px};
 
 use crate::theme::{Theme, with_alpha};
 
@@ -85,12 +85,12 @@ pub fn show(areas: &[Rect], on: bool, cx: &mut App) {
         let local: Vec<Bounds<Pixels>> = areas
             .iter()
             .filter_map(|a| a.intersect(&m))
-            .map(|r| Bounds::new(point(px((r.x - m.x) as f32), px((r.y - m.y) as f32)), size(px(r.w as f32), px(r.h as f32))))
+            .map(|r| crate::ui::window::window_area(mon, Rect::new(r.x - m.x, r.y - m.y, r.w, r.h)))
             .collect();
         if local.is_empty() {
             continue;
         }
-        let bounds = Bounds::new(point(px(m.x as f32), px(m.y as f32)), size(px(m.w as f32), px(m.h as f32)));
+        let bounds = crate::ui::window::monitor_area(mon);
         let opts = options(bounds, crate::ui::overlay::match_display(&displays, mon));
         let opened = cx.open_window(opts, |window, cx| {
             window.set_background_appearance(WindowBackgroundAppearance::Transparent);

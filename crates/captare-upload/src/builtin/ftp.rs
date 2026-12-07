@@ -239,12 +239,30 @@ pub(crate) fn limit_stalls(s: &std::net::TcpStream, ctx: &UploadContext) -> std:
     s.set_write_timeout(t)
 }
 
+/// [`limit_stalls`] on every connection before its TLS handshake: in active mode the library
+/// accepts the data connection itself, without limits.
+#[derive(Debug)]
+struct LimitedTls {
+    inner: suppaftp::RustlsConnector,
+    stall: Duration,
+}
+
+impl suppaftp::TlsConnector for LimitedTls {
+    type Stream = <suppaftp::RustlsConnector as suppaftp::TlsConnector>::Stream;
+
+    fn connect(&self, domain: &str, s: std::net::TcpStream) -> suppaftp::FtpResult<Self::Stream> {
+        s.set_read_timeout(Some(self.stall)).and_then(|()| s.set_write_timeout(Some(self.stall))).map_err(suppaftp::FtpError::ConnectionError)?;
+        self.inner.connect(domain, s)
+    }
+}
+
 /// Connect, secure (FTPS), set the transfer mode, log in and switch to binary.
 pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
     use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
     crate::http::guard_test_host(host)?;
     let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.next().ok_or_else(|| anyhow!("cannot resolve {host}"))?;
-    let tls = RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false)));
+    let stall = crate::http::stall_timeout(ctx.settings);
+    let tls = LimitedTls { inner: RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false))), stall };
     let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
     limit_stalls(&s, ctx)?;
     let mut ftp = match proto {
@@ -260,7 +278,6 @@ pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port
             }
         }
     };
-    let stall = crate::http::stall_timeout(ctx.settings);
     ftp = ftp.passive_stream_builder(move |addr| {
         let open = || {
             let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))?;
@@ -599,6 +616,93 @@ mod tests {
             let _ = tx.send(Ftp.upload(&env.ctx(), &UploadData::Text { text: "x".into(), name: "a.txt".into() }).is_err());
         });
         assert_eq!(rx.recv_timeout(Duration::from_secs(30)), Ok(true));
+    }
+
+    /// An active-mode server for one session: connects back for each transfer command and
+    /// sends `listing`, or with `None` nothing, holding the connection open.
+    fn active_ftp(listing: Option<&'static str>) -> u16 {
+        use std::io::{BufRead, BufReader, Write};
+        let ctrl = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ctrl.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (s, _) = ctrl.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let (mut back, mut held) = (0u16, Vec::new());
+            w.write_all(b"220 mock\r\n").unwrap();
+            for line in BufReader::new(s).lines().map_while(Result::ok) {
+                let reply: &[u8] = match line.split(' ').next().unwrap_or("") {
+                    "USER" => b"331 pw\r\n",
+                    "PASS" => b"230 ok\r\n",
+                    "TYPE" => b"200 ok\r\n",
+                    "PORT" => {
+                        let n: Vec<u16> = line[5..].split(',').map(|n| n.trim().parse().unwrap()).collect();
+                        back = n[4] * 256 + n[5];
+                        b"200 ok\r\n"
+                    }
+                    "MLSD" if listing.is_some() => b"500 what\r\n",
+                    "LIST" | "MLSD" => {
+                        w.write_all(b"150 go\r\n").unwrap();
+                        let mut d = std::net::TcpStream::connect(("127.0.0.1", back)).unwrap();
+                        match listing {
+                            Some(l) => {
+                                d.write_all(l.as_bytes()).unwrap();
+                                drop(d);
+                                b"226 done\r\n"
+                            }
+                            None => {
+                                held.push(d);
+                                continue;
+                            }
+                        }
+                    }
+                    _ => b"221 bye\r\n",
+                };
+                if w.write_all(reply).is_err() {
+                    break;
+                }
+            }
+        });
+        port
+    }
+
+    fn list_active(port: u16) -> Result<Vec<String>> {
+        let mut env = ftp_env(port, "");
+        env.options.insert("active_mode".into(), true.into());
+        env.settings.timeout_secs = 5;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = crate::browse::list(&crate::Registry::new(vec![]), "ftp", &env.ctx(), "shots");
+            let _ = tx.send(r.map(|l| l.into_iter().map(|e| e.name).collect()));
+        });
+        rx.recv_timeout(Duration::from_secs(40)).expect("the listing never ended")
+    }
+
+    #[test]
+    fn active_mode_lists_without_mlsd() {
+        let port = active_ftp(Some("-rw-rw-r-- 1 0 1 8192 Nov 5 2018 a b.png\r\ndrwxr-xr-x 2 0 1 4096 Nov 5 2018 old\r\n"));
+        let mut names = list_active(port).unwrap();
+        names.sort();
+        assert_eq!(names, ["a b.png", "old"]);
+    }
+
+    #[test]
+    fn active_mode_listing_from_a_silent_server_ends() {
+        assert!(list_active(active_ftp(None)).is_err());
+    }
+
+    /// The handshake on an accepted (active mode) connection has a limit too.
+    #[test]
+    fn tls_with_a_silent_server_ends() {
+        use suppaftp::{TlsConnector as _, TlsStream as _};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let tls = LimitedTls { inner: suppaftp::RustlsConnector::from(tls_config(false)), stall: Duration::from_millis(300) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = tls.connect("localhost", s).unwrap();
+            let _ = tx.send(s.mut_ref().read(&mut [0; 8]).is_err());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(true));
     }
 
     #[test]

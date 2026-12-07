@@ -43,7 +43,7 @@ mod win;
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
 #[cfg(windows)]
 pub use win::{
-    animations_enabled, cursor_logical, exclude_from_capture, force_foreground, foreground_window, fullscreen_in_front, light_taskbar, passive_frame, passive_overlay, pressed_special_key, print_file, raise_overlay, scroll_area, toast_window,
+    WorkArea, animations_enabled, cursor_logical, exclude_from_capture, force_foreground, foreground_window, fullscreen_in_front, light_taskbar, passive_frame, passive_overlay, pressed_special_key, print_file, raise_overlay, scroll_area, toast_window,
     user_busy, work_areas,
 };
 

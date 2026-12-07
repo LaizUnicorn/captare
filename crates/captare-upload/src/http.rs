@@ -330,7 +330,7 @@ impl Http {
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .unwrap_or(0);
             if total > max {
-                bail!("file is too large ({total} bytes, limit {max})");
+                return Err(no_room(total, max));
             }
             let reader = resp.into_body().into_reader();
             copy_capped(reader, dest, max, total, mon.progress, mon.cancel)
@@ -438,6 +438,12 @@ fn header_list(resp: &http::Response<ureq::Body>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A download of `size` bytes does not fit in the `max` bytes there is room for.
+pub(crate) fn no_room(size: u64, max: u64) -> anyhow::Error {
+    let mb = |n: u64| n.div_ceil(1 << 20);
+    anyhow!("not enough free disk space: the file has {} MB, there is room for {} MB", mb(size), max >> 20)
+}
+
 /// Stream `reader` into `dest` (via a `.part` sibling renamed on success), at most `max`
 /// bytes, reporting progress against `total` (0 = unknown) and honouring `cancel`.
 pub fn copy_capped(
@@ -469,7 +475,7 @@ pub fn copy_capped(
             }
             done += n as u64;
             if done > max {
-                bail!("file is larger than the {max}-byte download limit");
+                return Err(no_room(total.max(done), max));
             }
             f.write_all(&buf[..n])?;
             progress(done, total.max(done));

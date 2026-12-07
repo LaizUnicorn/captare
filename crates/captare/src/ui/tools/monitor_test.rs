@@ -76,7 +76,7 @@ fn open(monitors: Vec<Monitor>, cx: &mut App) {
     let model = cx.new(|_| Model { pattern: Pattern::default(), controls: true, windows: Vec::new() });
     let displays = cx.displays();
     for (i, mon) in monitors.into_iter().enumerate() {
-        let bounds = gpui::Bounds::new(gpui::point(px(mon.logical.x as f32), px(mon.logical.y as f32)), gpui::size(px(mon.logical.w as f32), px(mon.logical.h as f32)));
+        let bounds = crate::ui::window::monitor_area(&mon);
         let mut opts = crate::ui::overlay::overlay_window_options(bounds, crate::ui::overlay::match_display(&displays, &mon));
         opts.app_id = Some(format!("{}.MonitorTest", captare_core::APP_ID));
         let model2 = model.clone();

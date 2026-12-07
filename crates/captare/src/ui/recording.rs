@@ -565,6 +565,14 @@ impl Render for Bar {
     }
 }
 
+/// The place of a `w`×`h` bar just above region `r` on monitor `m`, or below it when there is
+/// no room, in the bar's own units.
+pub(crate) fn bar_position(m: Option<&captare_core::Monitor>, r: Rect, (w, h): (f32, f32)) -> (f32, f32) {
+    let k = m.map(|m| m.units_per_window_px()).unwrap_or(1.0) as f32;
+    let (left, top, width, bottom) = (r.x as f32 / k, r.y as f32 / k, r.w as f32 / k, r.bottom() as f32 / k);
+    (left + (width - w) / 2.0, if top > 60.0 { top - h - 12.0 } else { bottom + 12.0 })
+}
+
 fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
     let w = 260.0;
     let h = 44.0;
@@ -572,13 +580,12 @@ fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: In
     // the region's monitor: layer surfaces are positioned relative to their output).
     let region_monitor = region.and_then(|r| crate::ui::window::known_layout()?.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned());
     let disp = match &region_monitor {
-        Some(m) => Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32)))),
+        Some(m) => Some(crate::ui::window::monitor_area(m)),
         None => crate::ui::window::primary_area(cx),
     };
     let display_id = region_monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
     let (x, y) = match (region, disp) {
-        (Some(r), _) if r.y > 60 => (r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 - h - 12.0),
-        (Some(r), _) => (r.x as f32 + (r.w as f32 - w) / 2.0, r.bottom() as f32 + 12.0),
+        (Some(r), _) => bar_position(region_monitor.as_ref(), r, (w, h)),
         (None, Some(b)) => (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0),
         _ => (100.0, 12.0),
     };
@@ -687,7 +694,14 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
     {
         let r = region?;
         let b = BORDER;
-        let bounds = Bounds::new(point(px(r.x as f32 - b), px(r.y as f32 - b)), size(px(r.w as f32 + 2.0 * b), px(r.h as f32 + 2.0 * b)));
+        // Opened on its monitor, so it has that monitor's scaling from the start.
+        let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned());
+        let bounds = match &monitor {
+            Some(m) => crate::ui::window::window_area(m, r),
+            None => Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32))),
+        }
+        .dilate(px(b));
+        let display_id = monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
@@ -698,6 +712,7 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
             is_resizable: false,
             is_minimizable: false,
             app_id: Some(captare_core::APP_ID.to_string()),
+            display_id,
             windows_window_background: gpui::WindowsWindowBackground::Transparent,
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()

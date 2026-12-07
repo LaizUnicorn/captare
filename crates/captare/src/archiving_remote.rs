@@ -30,9 +30,10 @@ use crate::archiving::{kind_of, ArchivedBefore, Summary};
 const MAX_DEPTH: usize = 16;
 /// Listing stops after this many entries per destination.
 const MAX_ENTRIES: usize = 50_000;
-/// The most one archive holds, so that it can be downloaded again ([`browse::MAX_DOWNLOAD`])
-/// even when nothing in it gets smaller.
-const MAX_GROUP: u64 = browse::MAX_DOWNLOAD / 16 * 15;
+/// The most one archive holds: opening a file in it downloads the whole archive. Captare
+/// before 0.1.6 opens none over 2 GB, so it stays below that even when nothing in it gets
+/// smaller.
+const MAX_GROUP: u64 = (2 << 30) / 16 * 15;
 /// Originals deleted between two checks that they are unchanged.
 const DELETE_BATCH: usize = 25;
 
@@ -478,9 +479,6 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     }
     let group = Group { dir: out_dir.clone(), stem, members, folder: None };
     let made = archive::make(&group, opts, cancel)?;
-    if made.size > browse::MAX_DOWNLOAD {
-        bail!("the archive is too large to be downloaded again; the originals were kept");
-    }
     let archive_name = made.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Upload next to the files and check it arrived whole.
     let options = browse::upload_options(id, &env.config.uploader_options(id), &g.dir.path).ok_or_else(|| anyhow!("this destination can't upload into a chosen folder"))?;

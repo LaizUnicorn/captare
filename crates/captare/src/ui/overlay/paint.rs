@@ -3,15 +3,15 @@
 
 use super::*;
 
-pub(super) fn mag_origin(cur: Point<Pixels>, mag: f32, mon: Rect) -> (f32, f32) {
+pub(super) fn mag_origin(cur: Point<Pixels>, mag: f32, view: gpui::Size<Pixels>) -> (f32, f32) {
     let cx: f32 = cur.x.into();
     let cy: f32 = cur.y.into();
     let mut x = cx + 24.0;
     let mut y = cy + 24.0;
-    if x + mag > mon.w as f32 - 4.0 {
+    if x + mag > f32::from(view.width) - 4.0 {
         x = cx - 24.0 - mag;
     }
-    if y + mag + 34.0 > mon.h as f32 - 4.0 {
+    if y + mag + 34.0 > f32::from(view.height) - 4.0 {
         y = cy - 24.0 - mag - 34.0;
     }
     (x.max(2.0), y.max(2.0))
@@ -56,8 +56,7 @@ pub(super) fn paint_handles(window: &mut Window, s: Bounds<Pixels>, accent: Rgba
 pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: Point<Pixels>, pixels: &[Option<[u8; 4]>], n: u32, zoom: u32, accent: Rgba, circle: bool) {
     let cell = zoom as f32;
     let total = n as f32 * cell;
-    let mon = Rect::new(0, 0, f32::from(bounds.size.width) as i32, f32::from(bounds.size.height) as i32);
-    let (ox, oy) = mag_origin(cur, total, mon);
+    let (ox, oy) = mag_origin(cur, total, bounds.size);
     let frame = Bounds::new(point(px(ox), px(oy)), size(px(total), px(total)));
     let radius = total / 2.0;
     let (cxm, cym) = (ox + radius, oy + radius);

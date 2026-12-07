@@ -242,12 +242,11 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
     let (w, h) = (300.0, 44.0);
     let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(region.x + region.w / 2, region.y + region.h / 2).cloned());
     let disp = match &monitor {
-        Some(m) => Some(Bounds::new(point(px(m.logical.x as f32), px(m.logical.y as f32)), size(px(m.logical.w as f32), px(m.logical.h as f32)))),
+        Some(m) => Some(crate::ui::window::monitor_area(m)),
         None => crate::ui::window::primary_area(cx),
     };
     let display_id = monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
-    let x = region.x as f32 + (region.w as f32 - w) / 2.0;
-    let y = if region.y > 60 { region.y as f32 - h - 12.0 } else { region.bottom() as f32 + 12.0 };
+    let (x, y) = crate::ui::recording::bar_position(monitor.as_ref(), region, (w, h));
     let (x, y) = match disp {
         Some(b) => {
             let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));

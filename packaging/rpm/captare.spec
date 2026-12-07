@@ -69,6 +69,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 - Starting Captare by hand opens its window in front
 - Running recordings are saved when quitting or updating
 - Damaged settings and secrets files are never overwritten
+- Remote archives over 2 GB open; recordings follow a newly plugged audio device
 - Many fixes in archiving, uploads, the editors and cut-off text
 
 * Sun Dec 06 2026 Captare contributors - 0.1.5-1

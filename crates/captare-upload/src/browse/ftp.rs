@@ -2,6 +2,8 @@
 
 use std::io::Read;
 
+use suppaftp::{FtpError, FtpResult, RustlsFtpStream, Status};
+
 use super::*;
 use crate::builtin::ftp::{ftp_connect, is_absolute, limit_stalls, public_url, sftp_connect, Protocol, Target};
 
@@ -55,6 +57,19 @@ fn with_sftp<R>(
     r
 }
 
+/// The lines of a folder listing. (Not the library's own `mlsd` and `list`: in active mode
+/// they wait forever on a server that opens the connection and then says nothing.)
+fn list_lines(ftp: &mut RustlsFtpStream, command: &str, target: Option<&str>, ctx: &UploadContext) -> FtpResult<Vec<String>> {
+    let command = target.map(|t| format!("{command} {t}")).unwrap_or_else(|| command.to_string());
+    let (_, mut data) = ftp.custom_data_command(command, &[Status::AboutToSend, Status::AlreadyOpen])?;
+    limit_stalls(data.get_ref().get_ref(), ctx).map_err(FtpError::ConnectionError)?;
+    let lines = RustlsFtpStream::get_lines_from_stream(&mut std::io::BufReader::new(&mut data));
+    let end = data.finish();
+    let lines = lines?;
+    end?;
+    Ok(lines)
+}
+
 pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
     let t = Target::from_ctx(ctx)?;
     if t.proto == Protocol::Sftp {
@@ -91,10 +106,12 @@ pub(super) fn list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
     let target = ftp_path(ctx, dir);
     let target = Some(target.as_str()).filter(|t| !t.is_empty());
-    let (lines, mlsd) = match ftp.mlsd(target) {
-        Ok(l) => (l, true),
-        Err(_) => (ftp.list(target).map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?, false),
+    let (lines, mlsd) = match list_lines(&mut ftp, "MLSD", target, ctx) {
+        // Servers without MLSD.
+        Err(FtpError::UnexpectedResponse(_)) => (list_lines(&mut ftp, "LIST", target, ctx), false),
+        r => (r, true),
     };
+    let lines = lines.map_err(|e| anyhow!("cannot list {dir:?}: {e}"))?;
     let _ = ftp.quit();
     let mut out = Vec::new();
     for line in lines {
@@ -141,11 +158,12 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
         return with_sftp(ctx, &t, async |sftp| {
             use tokio::io::AsyncReadExt;
             let total = sftp.metadata(sftp_path(ctx, path)).await.ok().and_then(|m| m.size).unwrap_or(0);
-            if total > MAX_DOWNLOAD {
-                bail!("file is too large");
+            let max = max_download(dest);
+            if total > max {
+                return Err(crate::http::no_room(total, max));
             }
             let mut f = sftp.open(sftp_path(ctx, path)).await.map_err(|e| anyhow!("cannot open {path:?}: {e}"))?;
-            let mut part = PartFile::create(dest)?;
+            let mut part = PartFile::create(dest, max)?;
             let mut buf = vec![0u8; 64 * 1024];
             loop {
                 ctx.check_cancel()?;
@@ -162,12 +180,13 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
     let remote = ftp_path(ctx, path);
     let total = ftp.size(&remote).map(|s| s as u64).unwrap_or(0);
-    if total > MAX_DOWNLOAD {
-        bail!("file is too large");
+    let max = max_download(dest);
+    if total > max {
+        return Err(crate::http::no_room(total, max));
     }
     let mut stream = ftp.retr_as_stream(&remote).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
     limit_stalls(stream.get_ref().get_ref(), ctx)?;
-    let r = copy_capped((&mut stream).take(MAX_DOWNLOAD + 1), dest, MAX_DOWNLOAD, total, ctx.progress, ctx.cancel);
+    let r = copy_capped((&mut stream).take(max + 1), dest, max, total, ctx.progress, ctx.cancel);
     let fin = stream.finish().map_err(|e| anyhow!("FTP transfer failed: {e}"));
     let _ = ftp.quit();
     r?;
@@ -180,20 +199,22 @@ struct PartFile {
     dest: PathBuf,
     f: Option<std::fs::File>,
     written: u64,
+    /// The most there is room for.
+    max: u64,
 }
 
 impl PartFile {
-    fn create(dest: &Path) -> Result<PartFile> {
+    fn create(dest: &Path, max: u64) -> Result<PartFile> {
         let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination"))?.to_string_lossy().into_owned();
         let tmp = dest.with_file_name(format!(".{name}.part"));
         let f = captare_core::fsutil::create_private_file(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-        Ok(PartFile { tmp, dest: dest.to_path_buf(), f: Some(f), written: 0 })
+        Ok(PartFile { tmp, dest: dest.to_path_buf(), f: Some(f), written: 0, max })
     }
     fn write(&mut self, b: &[u8]) -> Result<()> {
         use std::io::Write;
         self.written += b.len() as u64;
-        if self.written > MAX_DOWNLOAD {
-            bail!("file is larger than the download limit");
+        if self.written > self.max {
+            return Err(crate::http::no_room(self.written, self.max));
         }
         self.f.as_mut().ok_or_else(|| anyhow!("closed"))?.write_all(b)?;
         Ok(())
