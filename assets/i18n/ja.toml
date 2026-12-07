@@ -24,6 +24,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare が {version} に更新されました"
+"FFmpeg was updated to {version}" = "FFmpeg が {version} に更新されました"
+"Cannot update FFmpeg" = "FFmpeg を更新できません"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "ウィンドウは作業中の画面の後ろに開いています。"
@@ -6782,7 +6784,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "メインウィンドウを閉じても Captare はトレイで動作し続けます。オフにすると Captare を終了します"
 "Updates" = "アップデート"
 "Check for Updates Automatically" = "アップデートを自動確認"
-"Once a day; Captare asks before downloading and installing anything" = "1 日 1 回。ダウンロードやインストールの前に必ず確認します"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "1 日 1 回。Captare 自体の更新前には確認します。Captare 専用の FFmpeg は確認なしで更新されます"
 "Check At" = "確認する時刻"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 時間表記（例: 深夜 0 時は 00:00）。その時刻にコンピューターがオフなら、次回起動時に確認します"
 "Not a valid time; checking at 00:00 instead." = "時刻が正しくありません。代わりに 00:00 に確認します。"

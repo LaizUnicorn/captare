@@ -9,6 +9,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare가 {version}(으)로 업데이트되었습니다"
+"FFmpeg was updated to {version}" = "FFmpeg이 {version}(으)로 업데이트되었습니다"
+"Cannot update FFmpeg" = "FFmpeg을 업데이트할 수 없습니다"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "창이 작업 중인 화면 뒤에 열려 있습니다."
@@ -6767,7 +6769,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "메인 창을 닫아도 Captare가 트레이에서 계속 실행됩니다. 끄면 Captare가 종료됩니다"
 "Updates" = "업데이트"
 "Check for Updates Automatically" = "자동으로 업데이트 확인"
-"Once a day; Captare asks before downloading and installing anything" = "하루에 한 번. 다운로드하거나 설치하기 전에 항상 묻습니다"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "하루에 한 번. Captare 자체를 업데이트하기 전에는 묻고, Captare 전용 FFmpeg은 묻지 않고 업데이트합니다"
 "Check At" = "확인 시각"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24시간 형식(예: 자정은 00:00). 그때 컴퓨터가 꺼져 있으면 다음 실행 시 확인합니다"
 "Not a valid time; checking at 00:00 instead." = "올바른 시각이 아닙니다. 대신 00:00에 확인합니다."

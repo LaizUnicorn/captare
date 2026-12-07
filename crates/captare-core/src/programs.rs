@@ -49,11 +49,34 @@ pub fn downloads_dir() -> PathBuf {
     crate::paths::data_dir().join("ffmpeg")
 }
 
+/// The FFmpeg version the Windows installers bring along.
+pub const BUNDLED_FFMPEG: &str = "9.1";
+
+/// The file in [`downloads_dir`] that says which version is there.
+pub const FFMPEG_VERSION_FILE: &str = "FFmpeg-VERSION.txt";
+
+fn downloaded_version() -> Option<String> {
+    let v = std::fs::read_to_string(downloads_dir().join(FFMPEG_VERSION_FILE)).ok()?;
+    Some(v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The version of Captare's own copy, when that is the one in use ([`installed_ffmpeg`]).
+/// `None` for the system's, which the system updates.
+pub fn own_ffmpeg_version() -> Option<String> {
+    let used = installed_ffmpeg()?;
+    let dir = used.parent()?;
+    if dir == downloads_dir() {
+        // Without the file: a copy whose installation was cut short.
+        return Some(downloaded_version().unwrap_or_else(|| "0".into()));
+    }
+    own_dirs().iter().any(|d| d == dir).then(|| BUNDLED_FFMPEG.to_string())
+}
+
 /// Locate the program `name` (a bare name, without `.exe`), in this order:
 ///
 /// 1. ffmpeg only: the system's program folders ([`system_ffmpeg_dirs`]).
 /// 2. Captare's own folders: where the Windows installers put `ffmpeg.exe`, then
-///    [`downloads_dir`].
+///    [`downloads_dir`] (the other way round once that has a newer ffmpeg).
 /// 3. `PATH`. Relative entries (`""`, `.`) are ignored, so a program in the current
 ///    directory is never picked up.
 /// 4. Windows: the `PATH` saved in the registry. A running app keeps the `PATH` it was
@@ -116,7 +139,11 @@ fn own_dirs() -> Vec<PathBuf> {
         return vec![downloads_dir()];
     }
     let installed = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
-    installed.into_iter().chain([downloads_dir()]).collect()
+    let mut dirs: Vec<PathBuf> = installed.into_iter().chain([downloads_dir()]).collect();
+    if downloaded_version().is_some_and(|v| crate::version::is_newer(&v, BUNDLED_FFMPEG)) {
+        dirs.reverse();
+    }
+    dirs
 }
 
 /// Install folders searched after `PATH`, for programs whose installers don't add
@@ -245,7 +272,7 @@ mod tests {
         assert!(system.iter().chain(&own).all(|d| d.is_absolute()), "{system:?} {own:?}");
         let expected = if cfg!(windows) { PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join("ffmpeg").join("bin") } else { "/usr/local/bin".into() };
         assert!(system.contains(&expected), "{system:?}");
-        assert_eq!(own.last(), Some(&downloads_dir()));
+        assert!(own.contains(&downloads_dir()));
         // Whatever is installed here: the full search finds the same one first.
         if let Some(p) = installed_ffmpeg() {
             assert_eq!(find("ffmpeg"), Some(p));

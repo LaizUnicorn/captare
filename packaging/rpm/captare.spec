@@ -70,7 +70,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 - Much larger right-click menu on Home and in History, with shortcuts
 - Select several items on Home
 - Ten archive formats to choose from, among them tar.gz, tar.bz2, tar.lz4 and plain tar
-- The AppImage and Flatpak download their own ffmpeg when the system has none
+- The AppImage and Flatpak download their own ffmpeg when the system has none, and the
+  update check keeps it up to date
 - Captare starts on systems without any of the usual fonts
 
 * Sun Dec 06 2026 Captare contributors - 0.1.6-1

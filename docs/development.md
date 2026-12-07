@@ -70,7 +70,7 @@ work on:
 | Feature | Programs |
 |---|---|
 | Screen recording on Wayland | GStreamer with its PipeWire plugin (`gst-plugin-pipewire` / `gstreamer1.0-pipewire`), plus `gst-plugins-base` |
-| Screen recording, GIF export, video tools | `ffmpeg`. One in the system's program folders is used first, then Captare's own copy, which is downloaded the first time it is needed |
+| Screen recording, GIF export, video tools | `ffmpeg`. One in the system's program folders is used first, then Captare's own copy, which is downloaded the first time it is needed and kept up to date by the update check |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 

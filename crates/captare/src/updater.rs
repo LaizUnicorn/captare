@@ -1,5 +1,6 @@
 //! Updates: once a day (when on in Settings) and on "Check Now", ask GitHub for the
-//! latest release; when it is newer, offer to download and install it.
+//! latest release; when it is newer, offer to download and install it. The same check keeps
+//! Captare's own FFmpeg up to date (see [`crate::ffmpeg`]).
 //!
 //! How it installs depends on how Captare was installed:
 //! * AppImage: the new AppImage replaces the running one, then Captare restarts.
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use captare_core::version::is_newer;
 use gpui::{App, AppContext as _, AsyncApp};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +57,9 @@ struct UpdateState {
     last_run_version: String,
     /// The newer version the last check found (empty: none), for the tray badge.
     available: String,
+    /// The FFmpeg version that could not be installed last, and when.
+    ffmpeg_failed: String,
+    ffmpeg_failed_at: u64,
 }
 
 fn state_file() -> PathBuf {
@@ -77,6 +82,20 @@ fn save_state(s: &UpdateState) {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Whether installing this FFmpeg version failed in the last day: automatic checks, which
+/// also run whenever the window opens, don't download it again and again.
+pub(crate) fn ffmpeg_failed_lately(version: &str) -> bool {
+    let s = load_state();
+    s.ffmpeg_failed == version && now().saturating_sub(s.ffmpeg_failed_at) < 24 * 60 * 60
+}
+
+pub(crate) fn note_ffmpeg_failed(version: &str) {
+    let mut s = load_state();
+    s.ffmpeg_failed = version.to_string();
+    s.ffmpeg_failed_at = now();
+    save_state(&s);
 }
 
 /// Whether this version hasn't opened its window yet (a new install or an update).
@@ -126,30 +145,6 @@ fn last_due(now: chrono::DateTime<chrono::Local>, minutes: u32) -> Option<chrono
 /// last check. A computer that was off or asleep then checks once it runs again.
 fn due(last_check: u64, now: chrono::DateTime<chrono::Local>, minutes: u32) -> bool {
     last_due(now, minutes).is_some_and(|t| (last_check as i64) < t.timestamp())
-}
-
-// ---------------------------------------------------------------------------------------
-// Versions
-
-/// `"v1.2.3"` / `"1.2.3-1"` → `[1, 2, 3]`.
-fn parse_version(v: &str) -> Option<Vec<u64>> {
-    let v = v.trim().trim_start_matches(['v', 'V']);
-    let core = v.split(['-', '+']).next()?;
-    let parts: Option<Vec<u64>> = core.split('.').map(|p| p.parse().ok()).collect();
-    parts.filter(|p| !p.is_empty())
-}
-
-/// Whether `candidate` is newer than `current`.
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    match (parse_version(candidate), parse_version(current)) {
-        (Some(mut a), Some(mut b)) => {
-            let n = a.len().max(b.len());
-            a.resize(n, 0);
-            b.resize(n, 0);
-            a > b
-        }
-        _ => false,
-    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -257,15 +252,18 @@ fn detect_kind(_exe: Option<&Path>) -> InstallKind {
 // GitHub
 
 #[derive(Debug, Clone, Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
+pub(crate) struct GhAsset {
+    pub(crate) name: String,
+    pub(crate) browser_download_url: String,
     #[serde(default)]
     size: u64,
+    /// `sha256:…`, worked out by GitHub when the file was uploaded.
+    #[serde(default)]
+    pub(crate) digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct GhRelease {
+pub(crate) struct GhRelease {
     tag_name: String,
     html_url: String,
     #[serde(default)]
@@ -275,7 +273,7 @@ struct GhRelease {
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
-    assets: Vec<GhAsset>,
+    pub(crate) assets: Vec<GhAsset>,
 }
 
 #[derive(Debug, Clone)]
@@ -303,17 +301,21 @@ pub(crate) fn agent(settings: &captare_core::config::UploadSettings, timeout: Du
         .into())
 }
 
-/// The latest published release.
-fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Release> {
-    let agent = agent(settings, Duration::from_secs(30))?;
-    let rel: GhRelease = agent
-        .get(LATEST_API)
+/// Ask GitHub's API.
+pub(crate) fn github<T: serde::de::DeserializeOwned>(settings: &captare_core::config::UploadSettings, url: &str) -> Result<T> {
+    agent(settings, Duration::from_secs(30))?
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
         .context("asking GitHub for the latest release")?
         .body_mut()
         .read_json()
-        .context("reading GitHub's answer")?;
+        .context("reading GitHub's answer")
+}
+
+/// The latest published release.
+fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Release> {
+    let rel: GhRelease = github(settings, LATEST_API)?;
     if rel.draft || rel.prerelease {
         bail!("the latest release is not final");
     }
@@ -506,6 +508,9 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
         cx.update(|cx| set_available(show, cx));
     }
     save_state(&state);
+    if result.is_ok() {
+        cx.update(|cx| crate::ffmpeg::check_for_update(manual, cx));
+    }
     match result {
         Err(e) => {
             log::warn!("update check failed: {e:#}");
@@ -851,17 +856,6 @@ mod tests {
         }
         drop(locked);
         std::fs::remove_file(&f).unwrap();
-    }
-
-    #[test]
-    fn versions_compare_numerically() {
-        assert!(is_newer("0.1.10", "0.1.9"));
-        assert!(is_newer("v0.2.0", "0.1.1"));
-        assert!(is_newer("1.0", "0.9.9"));
-        assert!(!is_newer("0.1.1", "0.1.1"));
-        assert!(!is_newer("0.1.1-2", "0.1.1"));
-        assert!(!is_newer("0.1.0", "0.1.1"));
-        assert!(!is_newer("garbage", "0.1.1"));
     }
 
     #[test]

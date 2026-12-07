@@ -36,7 +36,7 @@ a full command line.
   draws at your monitor's full refresh rate.
 - **Private by default.** No account and no telemetry: nothing leaves your computer
   unless you upload something. On its own, Captare only checks for updates (which you can
-  turn off) and downloads ffmpeg if it's missing. [More below](#privacy).
+  turn off) and downloads ffmpeg if its own copy is missing or outdated. [More below](#privacy).
 - **Compatible with ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
 
 ## Features
@@ -161,7 +161,8 @@ Download a package from the [Releases page](../../releases):
 it, and the Arch, Debian and Fedora packages install it along with Captare. Captare uses an
 ffmpeg installed in the system's program folders first (such as `/usr/bin` or
 `C:\Program Files\ffmpeg`), then its own copy. If there is neither, it downloads its own
-copy the first time one is needed and checks it against a known SHA-256 checksum.
+copy the first time one is needed and checks it against a known SHA-256 checksum. The
+update check keeps that copy up to date; an ffmpeg from your system is left to the system.
 
 **Optional helpers**, used when installed: GStreamer with PipeWire (screen recording on
 Wayland), `tesseract` (text recognition on Linux; Windows has its own) and your desktop's
@@ -208,23 +209,27 @@ From a terminal: `captare region`, `captare fullscreen`, `captare upload file.pn
 Captare doesn't collect anything, and has nothing to collect it with.
 
 - **No account, telemetry, analytics or crash reporting.** The app makes two requests on
-  its own. One is the ffmpeg download from GitHub, once, if recording or a video tool needs
-  it and it's missing. The other is the update check: once a day (at midnight by default) it asks
-  GitHub for the latest release of Captare, sending nothing but Captare's version in
-  the User-Agent. Turn it off in Application Settings → Updates. Updates are downloaded
-  and installed only when you agree, and only when the release's checksums carry both
-  of Captare's signatures (Ed25519 and post-quantum ML-DSA) and the download matches them.
+  its own. One is the ffmpeg download from GitHub, once, if recording or a video tool
+  needs it and it's missing. The other is the update check: once a day (at midnight by
+  default) it asks GitHub for the latest release of Captare, sending nothing but Captare's
+  version in the User-Agent. If Captare uses its own ffmpeg, the same check asks GitHub
+  for a newer ffmpeg release and installs it without asking, after comparing it with the
+  SHA-256 checksum GitHub lists and trying it out. Turn the check off in Application
+  Settings → Updates. Updates of Captare itself are downloaded and installed only when you
+  agree, and only when the release's checksums carry both of Captare's signatures (Ed25519
+  and post-quantum ML-DSA) and the download matches them.
 - **Post-quantum encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
   offers the hybrid post-quantum key exchange X25519MLKEM768 first, and SFTP offers
   mlkem768x25519; servers that don't support it yet fall back to X25519.
 - **Network access only when you ask for it:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
   image with an AI model you configured yourself (with your own key, or a local model).
-- **Your data stays on your computer:** settings in `~/.config/captare/config.toml`
-  (under `%APPDATA%` on Windows), passwords and API keys in a separate `secrets.toml` that only you can read (encrypted
-  for your account on Windows; the command line never prints them), and the history in
-  a local database you can turn off, prune or clear. Uploaded files get random names by
-  default, so they don't reveal the program or the time of a capture.
+- **Your data stays on your computer:** settings in `~/.config/captare/config.toml` (under
+  `%APPDATA%` on Windows), passwords and API keys in a separate `secrets.toml` that only
+  you can read (encrypted for your account on Windows; the command line never prints
+  them), and the history in a local database you can turn off, prune or clear. Uploaded
+  files get random names by default, so they don't reveal the program or the time of a
+  capture.
 - **Saved passwords stay with their server:** with "Allow insecure HTTP" on, a destination
   with a saved password or key still only uses https (plain http only to your own
   computer or local network), and an imported settings file can't point saved

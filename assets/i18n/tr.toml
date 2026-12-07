@@ -9,6 +9,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare {version} sürümüne güncellendi"
+"FFmpeg was updated to {version}" = "FFmpeg {version} sürümüne güncellendi"
+"Cannot update FFmpeg" = "FFmpeg güncellenemiyor"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Penceresi, çalıştığınız pencerelerin arkasında açık."
@@ -6766,7 +6768,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Ana pencereyi kapatmak Captare'yi tepside çalışır durumda bırakır; kapalıysa Captare'den çıkar"
 "Updates" = "Güncellemeler"
 "Check for Updates Automatically" = "Güncellemeleri otomatik denetle"
-"Once a day; Captare asks before downloading and installing anything" = "Günde bir kez; Captare bir şey indirip kurmadan önce sorar"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Günde bir kez. Captare kendini güncellemeden önce sorar; kendi FFmpeg kopyası sorulmadan güncellenir"
 "Check At" = "Denetleme saati"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 saat biçimi, ör. gece yarısı için 00:00; bilgisayar o sırada kapalıysa Captare bir sonraki çalışmasında denetler"
 "Not a valid time; checking at 00:00 instead." = "Geçerli bir saat değil; bunun yerine 00:00'da denetlenecek."

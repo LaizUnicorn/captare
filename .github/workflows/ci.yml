@@ -35,7 +35,7 @@ jobs:
           components: clippy
       - run: cargo test --workspace --locked
       # The ffmpeg the app fetches when there is none: still there, and it runs.
-      - run: cargo test -p captare --locked downloads_a_working_ffmpeg -- --ignored
+      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   arch:
@@ -168,7 +168,7 @@ jobs:
       # tests. Report every failing test, not just the first crate's.
       - run: cargo test --workspace --locked --no-fail-fast
       # Captare's own download of a missing ffmpeg, for real.
-      - run: cargo test -p captare --locked downloads_a_working_ffmpeg -- --ignored
+      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
 
   # ---- Install each package on a clean system and start it ----
 

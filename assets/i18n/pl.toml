@@ -9,6 +9,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare zaktualizowano do wersji {version}"
+"FFmpeg was updated to {version}" = "FFmpeg zaktualizowano do wersji {version}"
+"Cannot update FFmpeg" = "Nie można zaktualizować FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Jego okno jest otwarte w tle, za oknami, w których pracujesz."
@@ -6766,7 +6768,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Zamknięcie okna głównego pozostawia Captare w zasobniku; po wyłączeniu zamyka Captare"
 "Updates" = "Aktualizacje"
 "Check for Updates Automatically" = "Automatycznie sprawdzaj aktualizacje"
-"Once a day; Captare asks before downloading and installing anything" = "Raz dziennie; Captare pyta przed pobraniem i instalacją czegokolwiek"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Raz dziennie. Captare pyta przed aktualizacją samego siebie; własna kopia FFmpeg jest aktualizowana bez pytania"
 "Check At" = "Sprawdzaj o"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "Format 24-godzinny, np. 00:00 to północ; jeśli komputer jest wtedy wyłączony, Captare sprawdzi przy następnym uruchomieniu"
 "Not a valid time; checking at 00:00 instead." = "Nieprawidłowa godzina; sprawdzanie o 00:00."

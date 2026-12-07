@@ -24,6 +24,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare оновлено до версії {version}"
+"FFmpeg was updated to {version}" = "FFmpeg оновлено до версії {version}"
+"Cannot update FFmpeg" = "Не вдається оновити FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Його вікно відкрито позаду інших вікон."
@@ -6782,7 +6784,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Після закриття головного вікна Captare працює далі в лотку; якщо вимкнено, Captare завершує роботу"
 "Updates" = "Оновлення"
 "Check for Updates Automatically" = "Автоматично перевіряти оновлення"
-"Once a day; Captare asks before downloading and installing anything" = "Раз на день; Captare питає, перш ніж щось завантажувати й установлювати"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Раз на день. Captare питає, перш ніж оновитися; власна копія FFmpeg оновлюється без запитань"
 "Check At" = "Час перевірки"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-годинний формат, наприклад 00:00 - північ; якщо комп'ютер тоді вимкнено, Captare перевірить під час наступного запуску"
 "Not a valid time; checking at 00:00 instead." = "Неправильний час; перевірка буде о 00:00."

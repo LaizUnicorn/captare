@@ -154,6 +154,12 @@
 # crates/captare/src/ffmpeg.rs
 "FFmpeg is ready" = "FFmpeg is ready"
 
+# crates/captare/src/ffmpeg.rs
+"FFmpeg was updated to {version}" = "FFmpeg was updated to {version}"
+
+# crates/captare/src/ffmpeg.rs
+"Cannot update FFmpeg" = "Cannot update FFmpeg"
+
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (the fallback destinations failed too: {names})"
 
@@ -3108,7 +3114,7 @@
 "Check for Updates Automatically" = "Check for Updates Automatically"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day; Captare asks before downloading and installing anything" = "Once a day; Captare asks before downloading and installing anything"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Check At" = "Check At"

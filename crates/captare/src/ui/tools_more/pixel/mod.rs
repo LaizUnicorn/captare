@@ -158,10 +158,11 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let res = crate::ui::window::open(cx, opts, |window, cx| {
         let view = cx.new(|cx| {
             let mut v = PixelEditor::new(cx);
-            if let Some(f) = file {
-                v.load(f, cx);
-            } else if crate::debug_hooks::flag(crate::debug_hooks::PIXEL_DEMO) {
-                v.demo();
+            match file {
+                Some(f) => v.load(f, cx),
+                #[cfg(debug_assertions)]
+                None if crate::debug_hooks::flag(crate::debug_hooks::PIXEL_DEMO) => v.demo(),
+                None => {}
             }
             v
         });

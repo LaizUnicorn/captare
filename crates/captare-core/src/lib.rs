@@ -15,6 +15,7 @@ pub mod paths;
 pub mod programs;
 pub mod result_format;
 pub mod task;
+pub mod version;
 
 pub use config::Config;
 pub use error::{Error, Result};

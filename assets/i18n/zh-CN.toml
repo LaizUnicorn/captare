@@ -24,6 +24,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare 已更新到 {version}"
+"FFmpeg was updated to {version}" = "FFmpeg 已更新到 {version}"
+"Cannot update FFmpeg" = "无法更新 FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
@@ -6782,7 +6784,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "关闭主窗口后 Captare 仍在托盘中运行；关闭此项则退出 Captare"
 "Updates" = "更新"
 "Check for Updates Automatically" = "自动检查更新"
-"Once a day; Captare asks before downloading and installing anything" = "每天一次；下载和安装前都会先询问"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "每天一次。Captare 更新自身前会先询问；其自带的 FFmpeg 会直接更新，不再询问"
 "Check At" = "检查时间"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 小时制，例如午夜为 00:00；如果届时电脑关机，Captare 会在下次运行时检查"
 "Not a valid time; checking at 00:00 instead." = "时间无效；将改为在 00:00 检查。"
