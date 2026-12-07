@@ -219,7 +219,7 @@ pub(super) fn build_gif(files: &[PathBuf], delay_ms: u32, scale: u32, looping: b
 }
 
 pub(super) fn ffmpeg() -> anyhow::Result<PathBuf> {
-    captare_tools::proc::find_executable("ffmpeg").ok_or_else(|| anyhow::anyhow!("ffmpeg is not installed"))
+    captare_tools::video::ffmpeg()
 }
 
 /// `file:` URL-style argument so names starting with `-` or containing `:` are never

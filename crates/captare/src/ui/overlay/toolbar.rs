@@ -23,8 +23,10 @@ impl OverlayView {
                     let origin = this.tb_bounds.map(|b| b.origin).unwrap_or(ev.position);
                     let g = this.global(origin);
                     let m = this.global(ev.position);
+                    let end = this.tb_bounds.map(|b| this.global(b.bottom_right())).unwrap_or(g);
                     this.session.update(cx, |s, cx| {
                         s.toolbar_pos = Some(g);
+                        s.toolbar_size = (end.0 - g.0, end.1 - g.1);
                         s.toolbar_grab = Some((m.0 - g.0, m.1 - g.1));
                         cx.notify();
                     });

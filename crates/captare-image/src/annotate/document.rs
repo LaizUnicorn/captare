@@ -197,8 +197,8 @@ impl Document {
         (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
     }
 
-    /// Exact output pixels of `shapes` drawn over `under` — this document rendered at
-    /// `scale` without them ([`Document::render_pixmap_without`]) — limited to the
+    /// Exact output pixels of `shapes` drawn over `under` - this document rendered at
+    /// `scale` without them ([`Document::render_pixmap_without`]) - limited to the
     /// area they affect and to `clip` (output pixels). Effects (blur, pixelate, magnify)
     /// sample `under`, so the patch matches the final render pixel for pixel.
     pub fn render_patch(&self, shapes: &[Shape], scale: f32, under: &Pixmap, clip: Option<Rect>) -> Option<Patch> {

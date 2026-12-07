@@ -1566,7 +1566,7 @@ async fn confirm_batch(files: &[PathBuf], settings: &UploadSettings, cx: &mut As
         (
             trn!("Upload {n} large file?", "Upload {n} large files?", large.len()),
             trf!("Larger than {limit} MB. The limit can be changed in Settings.", limit = mb_limit),
-            large.iter().map(|(p, n)| format!("{} — {:.1} MB", name(p), *n as f64 / 1048576.0)).collect(),
+            large.iter().map(|(p, n)| format!("{} - {:.1} MB", name(p), *n as f64 / 1048576.0)).collect(),
         )
     };
     let answer = crate::ui::confirm::ask(

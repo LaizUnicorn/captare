@@ -45,9 +45,9 @@ pub enum Rule {
     OneOther,
     /// one: 0 and 1 (French, Brazilian Portuguese).
     ZeroOneOther,
-    /// one: 1, 21, 31…; few: 2–4, 22–24…; many: the rest (Russian, Ukrainian).
+    /// one: 1, 21, 31…; few: 2-4, 22-24…; many: the rest (Russian, Ukrainian).
     EastSlavic,
-    /// one: 1; few: 2–4, 22–24…; many: the rest (Polish).
+    /// one: 1; few: 2-4, 22-24…; many: the rest (Polish).
     Polish,
     /// No plural forms (Chinese, Japanese, Korean, Turkish).
     Invariant,

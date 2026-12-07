@@ -163,7 +163,7 @@ fn jpeg_segments(b: &[u8]) -> Option<Vec<Segment>> {
 fn is_jpeg_metadata(b: &[u8], s: &Segment) -> bool {
     let data = &b[s.data.0..s.data.1];
     match s.marker {
-        // APP1 (EXIF, XMP), APP3–APP13 (Meta, IPTC/Photoshop, …), APP15, comments.
+        // APP1 (EXIF, XMP), APP3-APP13 (Meta, IPTC/Photoshop, …), APP15, comments.
         0xE1 | 0xE3..=0xED | 0xEF | 0xFE => true,
         // APP2 carries the ICC color profile (kept) but also FlashPix / MPF data.
         0xE2 => !data.starts_with(b"ICC_PROFILE\0"),
@@ -171,7 +171,7 @@ fn is_jpeg_metadata(b: &[u8], s: &Segment) -> bool {
     }
 }
 
-/// EXIF orientation (1–8) of a JPEG, if present.
+/// EXIF orientation (1-8) of a JPEG, if present.
 fn jpeg_orientation(b: &[u8]) -> Option<u16> {
     let exif = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(b)).ok()?;
     let f = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?;

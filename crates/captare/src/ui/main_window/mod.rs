@@ -64,6 +64,8 @@ pub struct MainWindow {
     nav_scroll: ScrollHandle,
     /// "Delete file" was clicked once in the history context menu.
     delete_confirm: bool,
+    /// Home: the cards selected with Ctrl or Shift and a click, the last one last.
+    marked: Vec<i64>,
     /// Image Effects page: the preset being renamed, and the last rename error.
     effects_rename: Option<(String, Option<String>)>,
     /// A result or error of a background action, shown at the top of its page
@@ -199,6 +201,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 menu: MenuState::new(),
                 nav_scroll: ScrollHandle::new(),
                 delete_confirm: false,
+                marked: vec![],
                 effects_rename: None,
                 notice: None,
                 custom: Default::default(),
@@ -373,6 +376,8 @@ enum ChoiceMenu {
     WorkflowDest(u16, u8),
     /// A workflow's fallback destinations for a kind (same numbering): ticks add or remove.
     WorkflowFallback(u16, u8),
+    /// The format of new archives.
+    ArchiveFormat,
     /// A workflow's image effects preset.
     WorkflowEffects(u16),
 }
@@ -434,10 +439,6 @@ fn run_item(label: &str, a: HotkeyAction, ic: &'static str, cx: &App) -> MenuIte
     MenuItem::action(label.to_string(), move |_, cx| AppState::get(cx).commands.send(Command::run(a.clone()))).icon(ic).shortcut(sc)
 }
 
-fn send_item(label: &str, ic: &'static str, c: Command) -> MenuItem {
-    MenuItem::action(label.to_string(), move |_, cx| AppState::get(cx).commands.send(c.clone())).icon(ic)
-}
-
 fn category(c: captare_upload::Category) -> (u8, &'static str) {
     use captare_upload::Category as C;
     match c {
@@ -451,31 +452,32 @@ fn category(c: captare_upload::Category) -> (u8, &'static str) {
     }
 }
 
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-/// Delete a history entry (and optionally its file) off the UI thread.
-fn delete_entry(id: i64, file: Option<PathBuf>, cx: &mut App) {
+/// Delete history entries (and their files, where given) off the UI thread. An entry whose
+/// file can't be deleted stays.
+fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
     let hist = AppState::get(cx).history.clone();
     cx.spawn(async move |cx| {
-        let r = cx
+        let failed: Vec<String> = cx
             .background_spawn(async move {
-                if let Some(p) = &file
-                    && let Err(e) = std::fs::remove_file(p)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(anyhow::anyhow!("{}: {e}", p.display()));
-                }
-                if let Ok(h) = hist.lock() {
-                    h.delete(id)?;
-                }
-                let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
-                anyhow::Ok(())
+                let delete = |id: i64, file: Option<PathBuf>| {
+                    if let Some(p) = &file
+                        && let Err(e) = std::fs::remove_file(p)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(anyhow::anyhow!("{}: {e}", p.display()));
+                    }
+                    if let Ok(h) = hist.lock() {
+                        h.delete(id)?;
+                    }
+                    let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                    anyhow::Ok(())
+                };
+                entries.into_iter().filter_map(|(id, file)| delete(id, file).err()).map(|e| format!("{e:#}")).collect()
             })
             .await;
         cx.update(|cx| {
-            if let Err(e) = r {
+            if !failed.is_empty() {
+                let e = anyhow::anyhow!(failed.join("; "));
                 crate::pipeline::error(tr("Cannot delete file"), &e, cx);
                 page_notice(Page::History, trf!("Cannot delete the file: {error}", error = format!("{e:#}")), true, cx);
             }
@@ -514,6 +516,10 @@ impl MainWindow {
 
     fn open_history_menu(&mut self, id: i64, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.delete_confirm = false;
+        // A card outside the selection: the menu is for that one alone.
+        if !self.marked.contains(&id) {
+            self.marked.clear();
+        }
         self.menu.show(MenuKey::History(id), Anchor::Point(at));
         self.focus.focus(window, cx);
         cx.notify();
@@ -624,6 +630,7 @@ impl MainWindow {
                 // Keep the previewed entry when the list reloads under it.
                 let shown = mw.preview.and_then(|i| mw.history.get(i)).map(|e| e.id);
                 mw.history = entries;
+                mw.marked.retain(|id| mw.history.iter().any(|e| e.id == *id));
                 mw.thumbs = thumbs;
                 if let Some(id) = shown {
                     match mw.history.iter().position(|e| e.id == id) {
@@ -813,9 +820,13 @@ impl Render for MainWindow {
         let root = div()
             .id("main-root")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|mw, ev: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|mw, ev: &gpui::KeyDownEvent, window, cx| {
                 // Hotkey Settings is recording a hotkey: every key goes to it.
                 if mw.record_key(&ev.keystroke, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if mw.history_key(&ev.keystroke, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -828,6 +839,10 @@ impl Render for MainWindow {
                     return;
                 }
                 if mw.preview.is_none() {
+                    if ev.keystroke.key == "escape" && !mw.marked.is_empty() {
+                        mw.marked.clear();
+                        cx.notify();
+                    }
                     return;
                 }
                 if mw.preview_key(ev.keystroke.key.as_str()) {

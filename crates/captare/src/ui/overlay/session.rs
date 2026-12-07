@@ -222,11 +222,27 @@ impl Session {
         cx.notify();
     }
 
+    /// Keep the annotation toolbar on the monitor the mouse is on. Where the user dragged
+    /// it on the last monitor, it goes to the same place on the next one.
+    fn toolbar_follow(&mut self, p: (f32, f32)) {
+        let Some(to) = self.shots.iter().position(|s| s.monitor.logical.contains(p.0 as i32, p.1 as i32)) else { return };
+        let from = self.toolbar_monitor.replace(to);
+        // While it is being dragged, it is wherever the mouse takes it.
+        if from == Some(to) || self.toolbar_grab.is_some() {
+            return;
+        }
+        if let Some(pos) = self.toolbar_pos {
+            let at = |i: usize| self.shots.get(i).map(|s| s.monitor.logical);
+            let old = self.layout.monitor_at(pos.0 as i32 + 20, pos.1 as i32 + 10).map(|m| m.logical).or_else(|| from.and_then(at));
+            if let (Some(old), Some(new)) = (old, at(to)) {
+                self.toolbar_pos = Some(same_place(pos, self.toolbar_size, old, new));
+            }
+        }
+    }
+
     pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
         self.cursor = p;
-        if self.toolbar_monitor.is_none() {
-            self.toolbar_monitor = self.shots.iter().position(|s| s.monitor.logical.contains(p.0 as i32, p.1 as i32));
-        }
+        self.toolbar_follow(p);
         if let Some(g) = self.toolbar_grab {
             self.toolbar_pos = Some((p.0 - g.0, p.1 - g.1));
             cx.notify();
@@ -456,8 +472,34 @@ pub(super) fn snap_size(dragged: (f32, f32), sizes: &[[u32; 2]], scale: f32) -> 
         .unwrap_or(dragged)
 }
 
+/// Where a box of `size` at `pos` on monitor `old` goes on monitor `new`: as far from the
+/// edges in proportion (a box in a corner stays in that corner), and never past them.
+fn same_place(pos: (f32, f32), size: (f32, f32), old: captare_core::Rect, new: captare_core::Rect) -> (f32, f32) {
+    let axis = |pos: f32, size: f32, (old_at, old_len): (i32, i32), (new_at, new_len): (i32, i32)| {
+        let room = |len: i32| (len as f32 - size).max(0.0);
+        let part = if room(old_len) > 0.0 { ((pos - old_at as f32) / room(old_len)).clamp(0.0, 1.0) } else { 0.0 };
+        new_at as f32 + part * room(new_len)
+    };
+    (axis(pos.0, size.0, (old.x, old.w), (new.x, new.w)), axis(pos.1, size.1, (old.y, old.h), (new.y, new.h)))
+}
+
 #[cfg(test)]
 mod snap_tests {
+    #[test]
+    fn a_dragged_toolbar_keeps_its_place_on_the_next_monitor() {
+        use captare_core::Rect;
+        let (a, b) = (Rect::new(0, 0, 1920, 1080), Rect::new(-1280, 200, 1280, 720));
+        let size = (720.0, 80.0);
+        // Corners stay corners, the middle stays the middle.
+        assert_eq!(super::same_place((0.0, 0.0), size, a, b), (-1280.0, 200.0));
+        assert_eq!(super::same_place((1200.0, 1000.0), size, a, b), (-720.0, 840.0));
+        assert_eq!(super::same_place((600.0, 500.0), size, a, b), (-1000.0, 520.0));
+        // Dragged partly off the screen: fully visible on the next one.
+        assert_eq!(super::same_place((1800.0, -30.0), size, a, b), (-720.0, 200.0));
+        // Wider than the monitor: from its left edge.
+        assert_eq!(super::same_place((600.0, 0.0), (1500.0, 80.0), a, b).0, -1280.0);
+    }
+
     #[test]
     fn snaps_to_the_nearest_preset_in_physical_pixels() {
         let sizes = [[1280, 720], [1920, 1080], [800, 600]];

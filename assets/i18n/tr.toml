@@ -1382,67 +1382,16 @@
 "Copy URL" = "URL'yi kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "Kısa URL'yi kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "Küçük resim URL'sini kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "Silme URL'sini kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Markdown görüntüsü kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Markdown bağlantısı kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "HTML görüntüsü kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "HTML bağlantısı kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "BBCode görüntüsü kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "BBCode bağlantısı kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Bağlantılı Markdown küçük resmi kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "Bağlantılı HTML küçük resmi kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "Bağlantılı BBCode küçük resmi kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "Dosya yolunu kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "Dosya URI'sini kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "Dosya adını kopyala"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Etiketleri düzenle…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Dosyayı yeniden adlandır…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "Silme URL'sini aç"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "Geçmişten kaldır"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Dosyayı diskten sil…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "{name} kopyala"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Tüm sunucular"
@@ -1523,7 +1472,7 @@
 "No entries match the search or filters." = "Aramayla veya filtrelerle eşleşen kayıt yok."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "Henüz geçmiş yok — yakalamalar ve yüklemeler burada görünür."
+"No history yet - captures and uploads appear here." = "Henüz geçmiş yok - yakalamalar ve yüklemeler burada görünür."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Yükleniyor…"
@@ -1580,7 +1529,7 @@
 "No entries match the search or filter." = "Aramayla veya filtreyle eşleşen kayıt yok."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "Burada henüz bir şey yok — yakalamalarınız ve yüklemeleriniz burada görünecek."
+"Nothing here yet - your captures and uploads will appear here." = "Burada henüz bir şey yok - yakalamalarınız ve yüklemeleriniz burada görünecek."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Ana sayfa"
@@ -4693,9 +4642,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "512 px'e sığdır"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg yüklü değil"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "Video oynatıcı"
 
@@ -4787,7 +4733,7 @@
 "The description will appear here." = "Açıklama burada görünecek."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (kayıtlı — değiştirmek için yazın)"
+"•••••••• (stored - type to replace)" = "•••••••• (kayıtlı - değiştirmek için yazın)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "API anahtarınızı yapıştırın"
@@ -5812,7 +5758,7 @@
 "API key" = "API anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "Sona erme (saniye, 60–15552000, isteğe bağlı)"
+"Expiration (seconds, 60-15552000, optional)" = "Sona erme (saniye, 60-15552000, isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "Kullanıcı adı / e-posta"
@@ -5860,7 +5806,7 @@
 "API key (optional)" = "API anahtarı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "Dosya kimliği uzunluğu (8–32)"
+"File ID length (8-32)" = "Dosya kimliği uzunluğu (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Alan adı"
@@ -6307,7 +6253,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "Klasör şablonu; %y, %mo, %d gibi ad belirteçleri desteklenir."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "ör. https://cdn.example.com – nesne anahtarı sona eklenir."
+"e.g. https://cdn.example.com - the object key is appended." = "ör. https://cdn.example.com - nesne anahtarı sona eklenir."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "Özel kovalar için süre sınırlı, önceden imzalanmış bir GET bağlantısı döndür (en fazla 604800 = 7 gün)."
@@ -6352,7 +6298,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (SMB2/3, imzalama ve şifreleme desteklenir)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "ör. https://files.example.com – alt klasör ve dosya adı sona eklenir."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "ör. https://files.example.com - alt klasör ve dosya adı sona eklenir."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "ör. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub veya bir NFS bağlama noktası"
@@ -6370,10 +6316,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "ör. https://files.example/{path} – {path}, yüklenen yoldur."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "ör. https://files.example/{path} - {path}, yüklenen yoldur."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "ör. https://cloud.example – düz WebDAV için boş bırakın."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "ör. https://cloud.example - düz WebDAV için boş bırakın."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "ör. https://seafile.example.com"
@@ -6421,13 +6367,13 @@
 "From https://paste.ee/account/api" = "https://paste.ee/account/api adresinden"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "ör. https://hastebin.example – belgeler /documents adresine POST ile gönderilir."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "ör. https://hastebin.example - belgeler /documents adresine POST ile gönderilir."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/ adresinde bir OAuth uygulaması kaydedin — veya oturum açmayı atlayıp aşağıya genel bir erişim belirteci yapıştırın."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/ adresinde bir OAuth uygulaması kaydedin - veya oturum açmayı atlayıp aşağıya genel bir erişim belirteci yapıştırın."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "ör. https://sho.rt – API /yourls-api.php adresindedir"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "ör. https://sho.rt - API /yourls-api.php adresindedir"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "ör. https://polr.example.com"
@@ -6848,3 +6794,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "Güncelleme, kayıt bitince yüklenir."
 "Update installed" = "Güncelleme kuruldu"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "Görüntüleri birleştir"
+"Copying failed" = "Kopyalama başarısız"
+"Download" = "İndir"
+"Download failed" = "İndirme başarısız"
+"Downloaded" = "İndirildi"
+"Downloading FFmpeg…" = "FFmpeg indiriliyor…"
+"FFmpeg is ready" = "FFmpeg hazır"
+"File Name with Extension" = "Uzantılı dosya adı"
+"Image Dimensions" = "Görüntü boyutları"
+"Recording and the video tools need it. This happens only once." = "Kayıt ve video araçları için gereklidir. Bu yalnızca bir kez olur."
+"Resize Image" = "Görüntüyü yeniden boyutlandır"
+"Resize Images" = "Görüntüleri yeniden boyutlandır"
+"Run Action" = "Eylem çalıştır"
+"Search with Bing Visual Search" = "Bing Visual Search ile ara"
+"Search with Google Lens" = "Google Lens ile ara"
+"Short link copied" = "Kısa bağlantı kopyalandı"
+"Trim GIF" = "GIF'i kırp"
+"Trim Video" = "Videoyu kırp"
+"Markdown Linked Thumbnail" = "Markdown bağlantılı küçük resim"
+"HTML Linked Thumbnail" = "HTML bağlantılı küçük resim"
+"BBCode Linked Thumbnail" = "BBCode bağlantılı küçük resim"
+"File URI" = "Dosya URI'si"
+"Delete {n} file from disk?" = { other = "{n} dosya diskten silinsin mi?" }

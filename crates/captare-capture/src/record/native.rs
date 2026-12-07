@@ -207,7 +207,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         return Ok(rec);
     }
     let _ = std::fs::remove_file(&base.log);
-    Err(last_err.context("cannot start recording"))
+    Err(last_err)
 }
 
 /// The ways to record, best first: each source with the hardware encoder, then, when the
@@ -288,7 +288,8 @@ fn resolve_hw(enc: VideoEncoder, codec: VideoCodec) -> Result<Option<Hw>> {
 
 /// Test the hardware encoders in the background, so the first recording starts at once.
 pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
-    if enc == VideoEncoder::Software {
+    // A test alone is no reason to download ffmpeg.
+    if enc == VideoEncoder::Software || captare_core::programs::installed_ffmpeg().is_none() {
         return;
     }
     let _ = std::thread::Builder::new().name("captare-encoder-probe".into()).spawn(move || {

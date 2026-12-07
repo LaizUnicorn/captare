@@ -987,6 +987,7 @@ impl MainWindow {
                 .checked(n.placement == p)
             })
             .collect(),
+            ChoiceMenu::ArchiveFormat => self.archive_format_menu(cx),
             ChoiceMenu::WorkflowDest(..) | ChoiceMenu::WorkflowFallback(..) | ChoiceMenu::WorkflowEffects(_) => self.workflow_choice_menu(which, cx),
             ChoiceMenu::Click(button) => {
                 let current = [n.left_click, n.right_click, n.middle_click][button.min(2) as usize];

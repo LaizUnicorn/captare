@@ -42,7 +42,7 @@ pub(super) fn glow(img: &RgbaImage, size: u32, strength: f32, color: Rgba, gradi
     out
 }
 
-/// Exact Euclidean distance transform (Felzenszwalb–Huttenlocher), squared distances.
+/// Exact Euclidean distance transform (Felzenszwalb-Huttenlocher), squared distances.
 pub(super) fn edt(inside: &[bool], w: usize, h: usize) -> Vec<f32> {
     const INF: f32 = 1e20;
     let mut f: Vec<f32> = inside.iter().map(|&b| if b { 0.0 } else { INF }).collect();

@@ -141,7 +141,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
         Hue { degrees } => hue_rotate(img, finite(*degrees, 0.0)),
         Invert => map_rgb(img, |c| 255 - c),
         MatrixColor { rr, rg, rb, ra, ro, gr, gg, gb, ga, go, br, bg, bb, ba, bo, ar, ag, ab, aa, ao } => {
-            // Rows: output channel; columns: R, G, B, A, offset (offset in 0–1 units).
+            // Rows: output channel; columns: R, G, B, A, offset (offset in 0-1 units).
             let m = [[*rr, *rg, *rb, *ra, *ro], [*gr, *gg, *gb, *ga, *go], [*br, *bg, *bb, *ba, *bo], [*ar, *ag, *ab, *aa, *ao]];
             color_matrix(img, &m)
         }

@@ -2,12 +2,12 @@
 //!
 //! Two kinds of invocation share one parser:
 //!
-//! * **App commands** – `captare` (start the tray service), the original
+//! * **App commands** - `captare` (start the tray service), the original
 //!   `captare <action>` forms (`region`, `monitor-1`, `workflow:Name`, `upload FILE…`,
 //!   `edit FILE`, window names) and bare `capture` / `history` / `destinations` / `ocr`:
 //!   handed to the running instance (started if needed), returning at once, exactly as
 //!   before. See [`legacy`].
-//! * **Scripted commands** – `captare capture fullscreen -o -`, `upload --print`,
+//! * **Scripted commands** - `captare capture fullscreen -o -`, `upload --print`,
 //!   `history list --json`, … run in this process: they work without the app where
 //!   they can (headless capture, upload, history, tools, config) and otherwise ask the
 //!   running instance and wait for its answer (interactive selection, recording, color

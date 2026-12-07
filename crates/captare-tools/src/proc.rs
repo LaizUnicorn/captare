@@ -13,90 +13,18 @@ use anyhow::{bail, Context, Result};
 /// Default cap on captured stdout/stderr.
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
-/// Extra install locations searched after `$PATH` for well-known tools.
-fn extra_dirs() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        let mut v = Vec::new();
-        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(pf) = std::env::var_os(var) {
-                let pf = PathBuf::from(pf);
-                v.push(pf.join("Tesseract-OCR"));
-                v.push(pf.join("ffmpeg").join("bin"));
-            }
-        }
-        v.push(PathBuf::from(r"C:\Program Files\Tesseract-OCR"));
-        // No `C:\ffmpeg\bin`: any local user may create folders in `C:\`, so a binary
-        // planted there would run as whoever starts Captare.
-        v
-    }
-    #[cfg(target_os = "macos")]
-    {
-        vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin"), PathBuf::from("/opt/local/bin")]
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        vec![PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")]
-    }
-}
-
-fn is_executable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else { return false };
-    if !m.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-/// Candidate file names for `base` (on Windows, every `PATHEXT` extension).
-fn candidates(base: &Path) -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        if base.extension().is_some() {
-            return vec![base.to_path_buf()];
-        }
-        let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        exts.split(';')
-            .filter(|e| !e.is_empty())
-            .map(|e| {
-                let mut s = base.as_os_str().to_owned();
-                s.push(e);
-                PathBuf::from(s)
-            })
-            .collect()
-    }
-    #[cfg(not(windows))]
-    {
-        vec![base.to_path_buf()]
-    }
-}
-
 /// Locate an executable: paths containing a separator are checked directly, bare
-/// names are searched in `$PATH` (honouring `PATHEXT` on Windows) and then in the
-/// usual per-OS install locations. Relative `$PATH` entries are ignored.
+/// names are searched by [`captare_core::programs::find`].
 pub fn find_executable(name: &str) -> Option<PathBuf> {
+    use captare_core::programs;
     if name.is_empty() || name.contains('\0') {
         return None;
     }
     let has_sep = name.contains('/') || (cfg!(windows) && name.contains('\\'));
     if has_sep {
-        return candidates(Path::new(name)).into_iter().find(|p| is_executable(p));
+        return programs::candidates(Path::new(name)).into_iter().find(|p| programs::is_executable(p));
     }
-    let default_path = if cfg!(windows) { "" } else { "/usr/local/bin:/usr/bin:/bin" };
-    let path = std::env::var_os("PATH").unwrap_or_else(|| default_path.into());
-    std::env::split_paths(&path)
-        .chain(extra_dirs())
-        .filter(|d| d.is_absolute())
-        .flat_map(|d| candidates(&d.join(name)))
-        .find(|p| is_executable(p))
+    programs::find(name)
 }
 
 pub fn has(name: &str) -> bool {

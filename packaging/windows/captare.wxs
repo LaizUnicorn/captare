@@ -40,6 +40,14 @@
       <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="App" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
+    <!-- Screen recording and the video tools (fetch-ffmpeg.ps1 puts it into BinDir). -->
+    <Component Id="FFmpeg" Directory="INSTALLFOLDER" Guid="F583682E-567F-4CB5-875F-08E66D779883">
+      <File Id="FFmpegExe" Source="$(var.BinDir)\ffmpeg.exe" />
+      <File Id="FFmpegLicense" Source="$(var.BinDir)\FFmpeg-LICENSE.txt" />
+      <File Id="FFmpegReadme" Source="$(var.BinDir)\FFmpeg-README.txt" />
+      <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="FFmpeg" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenu" Guid="2BC0C496-0951-4008-8A58-635909AAE229">
         <Shortcut Id="StartMenuShortcut" Name="Captare" Description="Screenshots, screen recording, annotation and sharing"
@@ -65,6 +73,7 @@
 
     <Feature Id="Main">
       <ComponentRef Id="App" />
+      <ComponentRef Id="FFmpeg" />
       <ComponentRef Id="StartMenu" />
       <ComponentRef Id="ContextMenu" />
     </Feature>

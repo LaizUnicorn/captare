@@ -153,14 +153,12 @@ pub(super) struct PixelEditor {
     focus: FocusHandle,
 }
 
-pub(super) fn open(cx: &mut App) {
+pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Pixel Editor"), 1080.0, 740.0, (680.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |window, cx| {
         let view = cx.new(|cx| {
-            #[allow(unused_mut)]
             let mut v = PixelEditor::new(cx);
-            #[cfg(debug_assertions)]
-            if let Some(f) = test_files().into_iter().next() {
+            if let Some(f) = file {
                 v.load(f, cx);
             } else if crate::debug_hooks::flag(crate::debug_hooks::PIXEL_DEMO) {
                 v.demo();

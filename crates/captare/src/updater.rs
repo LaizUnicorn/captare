@@ -286,7 +286,7 @@ pub struct Release {
     assets: Vec<GhAsset>,
 }
 
-fn agent(settings: &captare_core::config::UploadSettings, timeout: Duration) -> Result<ureq::Agent> {
+pub(crate) fn agent(settings: &captare_core::config::UploadSettings, timeout: Duration) -> Result<ureq::Agent> {
     // The user's proxy applies here too, like every other request.
     let proxy = match settings.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => Some(ureq::Proxy::new(p).map_err(|e| anyhow!("invalid proxy: {e}"))?),
@@ -325,13 +325,10 @@ fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Relea
     })
 }
 
-/// Download `asset` into `dest`, checking its size and SHA-256.
-fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> Result<()> {
+/// Download `url` (called `name` in errors) into `dest`, checking its SHA-256.
+pub(crate) fn download(agent: &ureq::Agent, name: &str, url: &str, sha256: &str, dest: &Path) -> Result<()> {
     use sha2::{Digest, Sha256};
-    if asset.size > MAX_DOWNLOAD {
-        bail!("{} is unexpectedly large", asset.name);
-    }
-    let mut resp = agent.get(&asset.browser_download_url).call().with_context(|| format!("downloading {}", asset.name))?;
+    let mut resp = agent.get(url).call().with_context(|| format!("downloading {name}"))?;
     let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
     // A fresh file: never written through an existing file or a link put in its place.
     let _ = std::fs::remove_file(dest);
@@ -339,7 +336,7 @@ fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> 
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        let n = reader.read(&mut buf).with_context(|| format!("downloading {}", asset.name))?;
+        let n = reader.read(&mut buf).with_context(|| format!("downloading {name}"))?;
         if n == 0 {
             break;
         }
@@ -350,7 +347,7 @@ fn download(agent: &ureq::Agent, asset: &GhAsset, sha256: &str, dest: &Path) -> 
     let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if !got.eq_ignore_ascii_case(sha256) {
         let _ = std::fs::remove_file(dest);
-        bail!("{} doesn't match its checksum; nothing was installed", asset.name);
+        bail!("{name} doesn't match its checksum; nothing was installed");
     }
     Ok(())
 }
@@ -664,7 +661,10 @@ fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::Up
             dir.join(&asset.name)
         }
     };
-    download(&agent, asset, &sha, &dest)?;
+    if asset.size > MAX_DOWNLOAD {
+        bail!("{} is unexpectedly large", asset.name);
+    }
+    download(&agent, &asset.name, &asset.browser_download_url, &sha, &dest)?;
     Ok((dest, sha))
 }
 
@@ -709,6 +709,8 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
                 InstallKind::Arch => c.args(["pacman", "-U", "--noconfirm"]),
                 InstallKind::Deb => c.args(["apt-get", "install", "-y"]),
                 _ if which("dnf") => c.args(["dnf", "install", "-y"]),
+                // openSUSE (plain `rpm` doesn't install what a package requires).
+                _ if which("zypper") => c.args(["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"]),
                 _ => c.args(["rpm", "-U"]),
             };
             run(&mut c).map_err(|e| if which("pkexec") { e } else { anyhow!("pkexec is missing, so the package can't be installed from Captare. Install {} yourself.", file.display()) })?;

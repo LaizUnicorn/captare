@@ -1,4 +1,4 @@
-//! Network shares and mail: native SMB2/3, shared folders (any mounted path — SMB,
+//! Network shares and mail: native SMB2/3, shared folders (any mounted path - SMB,
 //! NFS, sshfs, …) and email (SMTP).
 
 use std::io::Read;
@@ -74,7 +74,7 @@ impl Uploader for Smb {
             SettingField::new("password", "Password", Secret),
             SettingField::new("domain", "Domain / workgroup (optional)", Text),
             SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo"),
-            SettingField::new("http_home", "Public URL of the share (optional)", Text).help("e.g. https://files.example.com – sub-folder and file name are appended."),
+            SettingField::new("http_home", "Public URL of the share (optional)", Text).help("e.g. https://files.example.com - sub-folder and file name are appended."),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {

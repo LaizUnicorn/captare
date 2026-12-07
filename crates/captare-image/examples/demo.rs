@@ -33,7 +33,7 @@ fn backdrop(w: u32, h: u32) -> RgbaImage {
         "API key: sk-live-9f8a7b6c5d4e3f2a1b0c",
         "Card ending in 4242 · expires 12/29",
         "The quick brown fox jumps over the lazy dog.",
-        "Résumé naïve café — ünïcödé ✓ 漢字 → ←",
+        "Résumé naïve café - ünïcödé ✓ 漢字 → ←",
     ];
     for (i, l) in lines.iter().enumerate() {
         text::draw_text(&mut pm, l, 90.0, 110.0 + i as f32 * 40.0, 20.0, Rgba([30, 30, 40, 255]), "sans-serif", false, false);

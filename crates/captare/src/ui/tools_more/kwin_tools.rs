@@ -331,7 +331,7 @@ impl WindowsView {
         let mut v = vec![
             (tr("Title"), w.title.clone()),
             (tr("App ID"), w.app_id.clone()),
-            (tr("PID"), w.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".into())),
+            (tr("PID"), w.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into())),
             (tr("Position"), format!("{}, {}", r.x, r.y)),
             (tr("Size"), format!("{} × {}", r.w, r.h)),
             (tr("Active"), if w.active { tr("Yes") } else { tr("No") }.into()),

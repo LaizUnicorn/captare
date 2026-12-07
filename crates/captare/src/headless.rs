@@ -124,6 +124,10 @@ pub fn is_video(p: &Path) -> bool {
 /// One frame from the middle of a video (ffmpeg), or `None` without ffmpeg or a
 /// readable video stream.
 pub fn video_frame(p: &Path) -> Option<RgbaImage> {
+    // A thumbnail alone is no reason to download ffmpeg.
+    if !captare_tools::video::ffmpeg_available() {
+        return None;
+    }
     let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
     match captare_tools::video::extract_frames(p, &opts) {
         Ok(mut frames) => frames.pop().map(|(_, img)| img),

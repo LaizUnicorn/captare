@@ -81,6 +81,11 @@ impl ExtraTool {
 use crate::ui::dialogs::{IMAGE_FILTER, VIDEO_FILTER};
 
 pub fn open(tool: ExtraTool, cx: &mut App) {
+    open_files(tool, vec![], cx);
+}
+
+/// Open `tool` with `files` loaded.
+pub fn open_files(tool: ExtraTool, files: Vec<PathBuf>, cx: &mut App) {
     if tool == ExtraTool::ClassicRuler {
         open_ruler(cx);
         return;
@@ -93,7 +98,7 @@ pub fn open(tool: ExtraTool, cx: &mut App) {
             let mut v = ExtraView::new(tool);
             // Debug builds only (empty in release): preload files for visual checks
             // without file dialogs.
-            let files = crate::debug_hooks::files();
+            let files = if files.is_empty() { crate::debug_hooks::files() } else { files };
             if !files.is_empty() {
                 match tool {
                     ExtraTool::ImageComparer => {

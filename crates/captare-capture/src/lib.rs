@@ -4,14 +4,14 @@
 //! All APIs are blocking; callers run them on background threads.
 //!
 //! Backends:
-//! * **Linux / Wayland** – KWin `ScreenShot2` (KDE), `wlr-screencopy` (Sway, Hyprland,
+//! * **Linux / Wayland** - KWin `ScreenShot2` (KDE), `wlr-screencopy` (Sway, Hyprland,
 //!   Wayfire, labwc, niri, …), `ext-image-copy-capture` (COSMIC, newer wlroots), GNOME
 //!   Shell screenshot, `xdg-desktop-portal` fallback. Monitor layout via `xdg-output`.
 //!   Window lists from KWin scripts or compositor IPC (Hyprland, sway, niri, Wayfire),
 //!   else foreign-toplevel names. See [`desktop`] and `docs/desktops.md`.
-//! * **Linux / X11** – core `GetImage` + RandR + EWMH.
-//! * **Windows** – GDI `BitBlt` per monitor at physical resolution, per-monitor-v2 DPI.
-//! * **macOS** – CoreGraphics display/window images.
+//! * **Linux / X11** - core `GetImage` + RandR + EWMH.
+//! * **Windows** - GDI `BitBlt` per monitor at physical resolution, per-monitor-v2 DPI.
+//! * **macOS** - CoreGraphics display/window images.
 
 use anyhow::Result;
 use captare_core::config::CaptureBackend;

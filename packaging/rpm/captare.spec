@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.6
+Version:        0.1.7
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -24,7 +24,7 @@ BuildRequires:  pkgconfig(freetype2)
 BuildRequires:  desktop-file-utils
 Requires:       xdg-desktop-portal
 Requires:       vulkan-loader
-Recommends:     ffmpeg-free
+Requires:       (ffmpeg-free or ffmpeg)
 Recommends:     gstreamer1-plugins-base
 Recommends:     pipewire-gstreamer
 Recommends:     tesseract
@@ -64,6 +64,15 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Mon Dec 07 2026 Captare contributors - 0.1.7-1
+- Recording works out of the box: ffmpeg is now required by the package
+- The capture toolbar follows the mouse to other monitors
+- Much larger right-click menu on Home and in History, with shortcuts
+- Select several items on Home
+- Ten archive formats to choose from, among them tar.gz, tar.bz2, tar.lz4 and plain tar
+- The AppImage and Flatpak download their own ffmpeg when the system has none
+- Captare starts on systems without any of the usual fonts
+
 * Sun Dec 06 2026 Captare contributors - 0.1.6-1
 - Search in Settings, scroll bars everywhere and smoother collapsible sections
 - Starting Captare by hand opens its window in front

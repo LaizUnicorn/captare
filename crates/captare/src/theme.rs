@@ -58,7 +58,7 @@ pub fn from_core(c: captare_core::effects::Rgba) -> Rgba {
 }
 
 impl Theme {
-    /// Breeze Dark–like defaults.
+    /// Breeze Dark-like defaults.
     pub fn dark_default() -> Theme {
         let accent = hex(0x3daee9);
         Theme {
@@ -83,7 +83,7 @@ impl Theme {
         }
     }
 
-    /// Breeze Light–like defaults.
+    /// Breeze Light-like defaults.
     pub fn light_default() -> Theme {
         let accent = hex(0x3daee9);
         Theme {

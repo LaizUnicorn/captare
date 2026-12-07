@@ -1,7 +1,7 @@
 //! Emoji picker shared by the capture overlay and the editor.
 //!
 //! The grid shows the same color glyphs that end up in the image (rendered with the
-//! system's color emoji font — Noto Color Emoji on Linux, Segoe UI Emoji on Windows,
+//! system's color emoji font - Noto Color Emoji on Linux, Segoe UI Emoji on Windows,
 //! Apple Color Emoji on macOS) instead of relying on UI text fallback, which can pick
 //! a monochrome symbol font. Glyphs are rendered once per process and cached.
 //! The list is the complete Unicode emoji set (via the `emojis` crate).

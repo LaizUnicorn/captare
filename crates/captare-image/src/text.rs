@@ -6,7 +6,7 @@
 //! outlined, shadowed and transformed exactly like every other annotation shape.
 //!
 //! Missing glyphs fall back to a list of common coverage fonts (Noto, DejaVu, CJK,
-//! symbols, plus Segoe/Microsoft fonts on Windows and Apple fonts on macOS — `fontdb`'s
+//! symbols, plus Segoe/Microsoft fonts on Windows and Apple fonts on macOS - `fontdb`'s
 //! system discovery works on all three). Synthetic bold/italic is applied when the family has no such face.
 
 use std::collections::HashMap;
@@ -398,12 +398,12 @@ pub fn layout_aligned(text: &str, size: f32, family: &str, bold: bool, italic: b
 
 const EMOJI_FAMILIES: &[&str] = &["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", "Twemoji", "Twitter Color Emoji", "JoyPixels", "EmojiOne Color", "Noto Emoji"];
 
-/// Keycaps (#️⃣, 0️⃣–9️⃣) only ligate into one glyph without the variation selector.
+/// Keycaps (#️⃣, 0️⃣-9️⃣) only ligate into one glyph without the variation selector.
 fn normalize_emoji(emoji: &str) -> std::borrow::Cow<'_, str> {
     if emoji.ends_with('\u{20e3}') && emoji.contains('\u{fe0f}') { emoji.replace('\u{fe0f}', "").into() } else { emoji.into() }
 }
 
-/// Whether an installed color emoji font draws `emoji` as a single glyph — false for
+/// Whether an installed color emoji font draws `emoji` as a single glyph - false for
 /// emoji newer than the font (which would show as a box or as separate pieces).
 pub fn emoji_supported(emoji: &str) -> bool {
     let emoji = &*normalize_emoji(emoji);

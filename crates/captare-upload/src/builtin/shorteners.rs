@@ -164,7 +164,7 @@ impl Uploader for Yourls {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("instance", "YOURLS URL", Text).help("e.g. https://sho.rt – the API is /yourls-api.php"),
+            SettingField::new("instance", "YOURLS URL", Text).help("e.g. https://sho.rt - the API is /yourls-api.php"),
             SettingField::new("signature", "Signature token", Secret),
         ]
     }
@@ -246,7 +246,7 @@ impl Uploader for Bitly {
         Some(crate::oauth::Flow::OAuth2(&crate::oauth::BITLY))
     }
     fn fields(&self) -> Vec<SettingField> {
-        let mut f = crate::oauth::client_fields("Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below.", true);
+        let mut f = crate::oauth::client_fields("Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below.", true);
         f.push(SettingField::new("token", "Generic access token (alternative)", Secret).help("https://app.bitly.com/settings/api/"));
         f.push(SettingField::new("domain", "Custom domain (optional)", Text).default("bit.ly"));
         f

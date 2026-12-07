@@ -4,18 +4,17 @@
 #   sudo pacman -U ../../../target/arch/captare-*.pkg.tar.zst
 # (For a from-source release package use ../PKGBUILD.)
 pkgname=captare
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64')
 url="https://github.com/LaizUnicorn/captare"
 license=('GPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal' 'ffmpeg')
 optdepends=(
   'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
   'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'
   'xdg-desktop-portal-wlr: screen recording on wlroots compositors'
-  'ffmpeg: screen recording, GIF export and video tools'
   'gst-plugin-pipewire: screen recording on Wayland'
   'gst-plugins-base: screen recording on Wayland (videoconvert)'
   'gst-plugin-va: hardware-accelerated recording'

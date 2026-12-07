@@ -1398,67 +1398,16 @@
 "Copy URL" = "URL kopiëren"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "Korte URL kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "Miniatuur-URL kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "Verwijder-URL kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Markdown-afbeelding kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Markdown-link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "HTML-afbeelding kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "HTML-link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "BBCode-afbeelding kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "BBCode-link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Markdown-miniatuur met link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "HTML-miniatuur met link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "BBCode-miniatuur met link kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "Bestandspad kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "Bestands-URI kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "Bestandsnaam kopiëren"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Labels bewerken…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Bestand hernoemen…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "Verwijder-URL openen"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "Verwijderen uit geschiedenis"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Bestand van schijf verwijderen…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "{name} kopiëren"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Alle hosts"
@@ -1539,7 +1488,7 @@
 "No entries match the search or filters." = "Geen items komen overeen met de zoekopdracht of filters."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "Nog geen geschiedenis — opnamen en uploads verschijnen hier."
+"No history yet - captures and uploads appear here." = "Nog geen geschiedenis - opnamen en uploads verschijnen hier."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Laden…"
@@ -1596,7 +1545,7 @@
 "No entries match the search or filter." = "Geen items komen overeen met de zoekopdracht of het filter."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "Nog niets hier — je opnamen en uploads verschijnen hier."
+"Nothing here yet - your captures and uploads will appear here." = "Nog niets hier - je opnamen en uploads verschijnen hier."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Start"
@@ -4709,9 +4658,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "Passend op 512 px"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg is niet geïnstalleerd"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "Videospeler"
 
@@ -4803,7 +4749,7 @@
 "The description will appear here." = "De beschrijving verschijnt hier."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (opgeslagen — typ om te vervangen)"
+"•••••••• (stored - type to replace)" = "•••••••• (opgeslagen - typ om te vervangen)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "Plak je API-sleutel"
@@ -5828,7 +5774,7 @@
 "API key" = "API-sleutel"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "Verlooptijd (seconden, 60–15552000, optioneel)"
+"Expiration (seconds, 60-15552000, optional)" = "Verlooptijd (seconden, 60-15552000, optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "Gebruikersnaam / e-mail"
@@ -5876,7 +5822,7 @@
 "API key (optional)" = "API-sleutel (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "Lengte bestands-ID (8–32)"
+"File ID length (8-32)" = "Lengte bestands-ID (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Domein"
@@ -6323,7 +6269,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "Mapsjabloon; naamtokens zoals %y, %mo, %d worden ondersteund."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "bijv. https://cdn.example.com – de objectsleutel wordt toegevoegd."
+"e.g. https://cdn.example.com - the object key is appended." = "bijv. https://cdn.example.com - de objectsleutel wordt toegevoegd."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "Geeft een tijdelijk geldige, vooraf ondertekende GET-link terug (max. 604800 = 7 dagen) voor privébuckets."
@@ -6368,7 +6314,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optioneel/pad (SMB2/3, ondertekening en versleuteling ondersteund)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "bijv. https://files.example.com – submap en bestandsnaam worden toegevoegd."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "bijv. https://files.example.com - submap en bestandsnaam worden toegevoegd."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "bijv. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub of een NFS-koppelpunt"
@@ -6386,10 +6332,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "bijv. https://files.example/{path} – {path} is het geüploade pad."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "bijv. https://files.example/{path} - {path} is het geüploade pad."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "bijv. https://cloud.example – laat leeg voor gewone WebDAV."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "bijv. https://cloud.example - laat leeg voor gewone WebDAV."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "bijv. https://seafile.example.com"
@@ -6437,13 +6383,13 @@
 "From https://paste.ee/account/api" = "Van https://paste.ee/account/api"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "bijv. https://hastebin.example – documenten worden via POST naar /documents gestuurd."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "bijv. https://hastebin.example - documenten worden via POST naar /documents gestuurd."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "Registreer een OAuth-app op https://app.bitly.com/settings/api/oauth/ — of sla het aanmelden over en plak hieronder een generiek toegangstoken."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "Registreer een OAuth-app op https://app.bitly.com/settings/api/oauth/ - of sla het aanmelden over en plak hieronder een generiek toegangstoken."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "bijv. https://sho.rt – de API is /yourls-api.php"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "bijv. https://sho.rt - de API is /yourls-api.php"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "bijv. https://polr.example.com"
@@ -6864,3 +6810,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "De update wordt geïnstalleerd zodra de opname klaar is."
 "Update installed" = "Update geïnstalleerd"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "Afbeeldingen combineren"
+"Copying failed" = "Kopiëren mislukt"
+"Download" = "Downloaden"
+"Download failed" = "Downloaden mislukt"
+"Downloaded" = "Gedownload"
+"Downloading FFmpeg…" = "FFmpeg downloaden…"
+"FFmpeg is ready" = "FFmpeg is klaar"
+"File Name with Extension" = "Bestandsnaam met extensie"
+"Image Dimensions" = "Afmetingen van afbeelding"
+"Recording and the video tools need it. This happens only once." = "Opnemen en de videohulpmiddelen hebben het nodig. Dit gebeurt maar één keer."
+"Resize Image" = "Formaat van afbeelding wijzigen"
+"Resize Images" = "Formaat van afbeeldingen wijzigen"
+"Run Action" = "Actie uitvoeren"
+"Search with Bing Visual Search" = "Zoeken met Bing Visual Search"
+"Search with Google Lens" = "Zoeken met Google Lens"
+"Short link copied" = "Korte link gekopieerd"
+"Trim GIF" = "GIF bijknippen"
+"Trim Video" = "Video bijknippen"
+"Markdown Linked Thumbnail" = "Gelinkte Markdown-miniatuur"
+"HTML Linked Thumbnail" = "Gelinkte HTML-miniatuur"
+"BBCode Linked Thumbnail" = "Gelinkte BBCode-miniatuur"
+"File URI" = "Bestands-URI"
+"Delete {n} file from disk?" = { one = "{n} bestand van de schijf verwijderen?", other = "{n} bestanden van de schijf verwijderen?" }

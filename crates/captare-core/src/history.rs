@@ -362,7 +362,7 @@ impl History {
         let mut sql = format!("SELECT {COLS} FROM history WHERE 1=1");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(s) = q.search.as_ref().filter(|s| !s.is_empty()) {
-            // Parameterized LIKE with escaped wildcards – no SQL injection, no wildcard abuse.
+            // Parameterized LIKE with escaped wildcards - no SQL injection, no wildcard abuse.
             let pat = format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
             sql.push_str(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')");
             args.extend([pat.clone().into(), pat.clone().into(), pat.into()]);

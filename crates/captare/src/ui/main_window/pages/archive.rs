@@ -7,12 +7,7 @@ use super::setting_rows::{Rows, block, card, row, segmented};
 use crate::ui::main_window::*;
 
 fn format_label(f: ArchiveFormat) -> &'static str {
-    match f {
-        ArchiveFormat::SevenZ => "7z",
-        ArchiveFormat::Zip => "Zip",
-        ArchiveFormat::TarZst => "tar.zst",
-        ArchiveFormat::TarXz => "tar.xz",
-    }
+    if f == ArchiveFormat::Zip { "Zip" } else { f.extension() }
 }
 
 impl MainWindow {
@@ -20,8 +15,7 @@ impl MainWindow {
         let a = AppState::config(cx).archive.clone();
         let ent = cx.entity();
         let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
-        let (r1, r2, r3, r4) = (refresh.clone(), refresh.clone(), refresh.clone(), refresh.clone());
-        let formats: Vec<(ArchiveFormat, &'static str)> = ArchiveFormat::ALL.iter().map(|f| (*f, format_label(*f))).collect();
+        let (r1, r3, r4) = (refresh.clone(), refresh.clone(), refresh.clone());
         let locked = crate::ui::motion::fold("set-encrypt", a.encrypt, window, cx);
         card(Some(tr("Archive")), t)
             .child(row(
@@ -48,19 +42,10 @@ impl MainWindow {
             .child(row(
                 tr("Format"),
                 Some(tr("Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest")),
-                segmented(
-                    "arch-format",
-                    &formats,
-                    &a.format,
-                    move |v, cx| {
-                        AppState::update_config(cx, |c| c.archive.format = v);
-                        r2(cx);
-                    },
-                    t,
-                ),
+                self.choice_picker(ChoiceMenu::ArchiveFormat, format_label(a.format), t, cx),
                 t,
             ))
-            .child(row(
+            .children(a.format.has_levels().then(|| row(
                 tr("Compression"),
                 Some(tr("Higher is smaller and slower; nothing is lost at any level")),
                 segmented(
@@ -74,7 +59,7 @@ impl MainWindow {
                     t,
                 ),
                 t,
-            ))
+            )))
             .child(row(tr("Screenshots"), Some(tr("Archive the screenshots folder")), self.toggle("arch-shots", a.include_screenshots, |c| c.archive.include_screenshots = !c.archive.include_screenshots, t), t))
             .child(row(tr("Recordings"), Some(tr("Archive the recordings folder")), self.toggle("arch-recs", a.include_recordings, |c| c.archive.include_recordings = !c.archive.include_recordings, t), t))
             .children({
@@ -146,6 +131,22 @@ impl MainWindow {
                 .child(icon_text_button("arch-now", "archive", tr("Archive Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::archiving::run(true, cx)))
                 .child(icon_text_button("arch-view", "folder", tr("Open Archive Viewer"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::archive_window::open(cx))),
         ))
+    }
+
+    /// The archive formats, the system's default one marked.
+    pub(in crate::ui::main_window) fn archive_format_menu(&self, cx: &App) -> Vec<MenuItem> {
+        let now = AppState::config(cx).archive.format;
+        ArchiveFormat::ALL
+            .into_iter()
+            .map(|f| {
+                let item = MenuItem::action(format_label(f), move |_, cx| {
+                    AppState::update_config(cx, |c| c.archive.format = f);
+                    cx.refresh_windows();
+                })
+                .checked(f == now);
+                if f == ArchiveFormat::default() { item.detail(tr("Default")) } else { item }
+            })
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]

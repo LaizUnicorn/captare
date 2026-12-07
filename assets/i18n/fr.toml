@@ -1397,67 +1397,16 @@
 "Copy URL" = "Copier l'URL"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "Copier l'URL courte"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "Copier l'URL de la miniature"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "Copier l'URL de suppression"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Copier l'image Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Copier le lien Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "Copier l'image HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "Copier le lien HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "Copier l'image BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "Copier le lien BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Copier la miniature liée Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "Copier la miniature liée HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "Copier la miniature liée BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "Copier le chemin du fichier"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "Copier l'URI du fichier"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "Copier le nom du fichier"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Modifier les étiquettes…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Renommer le fichier…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "Ouvrir l'URL de suppression"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "Retirer de l'historique"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Supprimer le fichier du disque…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "Copier {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Tous les hébergeurs"
@@ -1538,7 +1487,7 @@
 "No entries match the search or filters." = "Aucune entrée ne correspond à la recherche ou aux filtres."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "Pas encore d'historique — les captures et envois apparaissent ici."
+"No history yet - captures and uploads appear here." = "Pas encore d'historique - les captures et envois apparaissent ici."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Chargement…"
@@ -1595,7 +1544,7 @@
 "No entries match the search or filter." = "Aucune entrée ne correspond à la recherche ou au filtre."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "Rien pour l'instant — vos captures et envois apparaîtront ici."
+"Nothing here yet - your captures and uploads will appear here." = "Rien pour l'instant - vos captures et envois apparaîtront ici."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Accueil"
@@ -4708,9 +4657,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "Ajuster à 512 px"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg n'est pas installé"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "Lecteur vidéo"
 
@@ -4802,7 +4748,7 @@
 "The description will appear here." = "La description apparaîtra ici."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (enregistrée — saisissez pour remplacer)"
+"•••••••• (stored - type to replace)" = "•••••••• (enregistrée - saisissez pour remplacer)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "Collez votre clé d'API"
@@ -5827,7 +5773,7 @@
 "API key" = "Clé d'API"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "Expiration (secondes, 60–15552000, facultatif)"
+"Expiration (seconds, 60-15552000, optional)" = "Expiration (secondes, 60-15552000, facultatif)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "Nom d'utilisateur / e-mail"
@@ -5875,7 +5821,7 @@
 "API key (optional)" = "Clé d'API (facultatif)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "Longueur de l'ID de fichier (8–32)"
+"File ID length (8-32)" = "Longueur de l'ID de fichier (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Domaine"
@@ -6322,7 +6268,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "Modèle de dossier ; les jetons de nom comme %y, %mo, %d sont pris en charge."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "p. ex. https://cdn.example.com – la clé de l'objet est ajoutée à la fin."
+"e.g. https://cdn.example.com - the object key is appended." = "p. ex. https://cdn.example.com - la clé de l'objet est ajoutée à la fin."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "Renvoyer un lien GET présigné à durée limitée (max. 604800 = 7 jours) pour les buckets privés."
@@ -6367,7 +6313,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (SMB2/3, signature et chiffrement pris en charge)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "p. ex. https://files.example.com – le sous-dossier et le nom du fichier sont ajoutés à la fin."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "p. ex. https://files.example.com - le sous-dossier et le nom du fichier sont ajoutés à la fin."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "p. ex. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, ou un point de montage NFS"
@@ -6385,10 +6331,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud : https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "p. ex. https://files.example/{path} – {path} est le chemin envoyé."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "p. ex. https://files.example/{path} - {path} est le chemin envoyé."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "p. ex. https://cloud.example – laissez vide pour du WebDAV simple."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "p. ex. https://cloud.example - laissez vide pour du WebDAV simple."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "p. ex. https://seafile.example.com"
@@ -6436,13 +6382,13 @@
 "From https://paste.ee/account/api" = "Depuis https://paste.ee/account/api"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "p. ex. https://hastebin.example – les documents sont envoyés par POST à /documents."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "p. ex. https://hastebin.example - les documents sont envoyés par POST à /documents."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "Enregistrez une application OAuth sur https://app.bitly.com/settings/api/oauth/ — ou ignorez la connexion et collez un jeton d'accès générique ci-dessous."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "Enregistrez une application OAuth sur https://app.bitly.com/settings/api/oauth/ - ou ignorez la connexion et collez un jeton d'accès générique ci-dessous."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "p. ex. https://sho.rt – l'API est /yourls-api.php"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "p. ex. https://sho.rt - l'API est /yourls-api.php"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "p. ex. https://polr.example.com"
@@ -6863,3 +6809,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "La mise à jour sera installée une fois l'enregistrement terminé."
 "Update installed" = "Mise à jour installée"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "Combiner les images"
+"Copying failed" = "Échec de la copie"
+"Download" = "Télécharger"
+"Download failed" = "Échec du téléchargement"
+"Downloaded" = "Téléchargé"
+"Downloading FFmpeg…" = "Téléchargement de FFmpeg…"
+"FFmpeg is ready" = "FFmpeg est prêt"
+"File Name with Extension" = "Nom du fichier avec extension"
+"Image Dimensions" = "Dimensions de l'image"
+"Recording and the video tools need it. This happens only once." = "L'enregistrement et les outils vidéo en ont besoin. Cela n'arrive qu'une fois."
+"Resize Image" = "Redimensionner l'image"
+"Resize Images" = "Redimensionner les images"
+"Run Action" = "Exécuter une action"
+"Search with Bing Visual Search" = "Rechercher avec Bing Visual Search"
+"Search with Google Lens" = "Rechercher avec Google Lens"
+"Short link copied" = "Lien court copié"
+"Trim GIF" = "Couper le GIF"
+"Trim Video" = "Couper la vidéo"
+"Markdown Linked Thumbnail" = "Miniature liée Markdown"
+"HTML Linked Thumbnail" = "Miniature liée HTML"
+"BBCode Linked Thumbnail" = "Miniature liée BBCode"
+"File URI" = "URI du fichier"
+"Delete {n} file from disk?" = { one = "Supprimer {n} fichier du disque ?", other = "Supprimer {n} fichiers du disque ?" }

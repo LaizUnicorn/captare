@@ -930,7 +930,7 @@
 "Color" = "Колір"
 
 # crates/captare/src/ui/editor/panels.rs
-"Click a shape to select it · Ctrl+click or drag a box to select several · double-click text to edit" = "Клацніть фігуру, щоб виділити її · Ctrl+клацання або рамка — виділити кілька · подвійне клацання на тексті — редагувати"
+"Click a shape to select it · Ctrl+click or drag a box to select several · double-click text to edit" = "Клацніть фігуру, щоб виділити її · Ctrl+клацання або рамка - виділити кілька · подвійне клацання на тексті - редагувати"
 
 # crates/captare/src/ui/editor/panels.rs
 "Drag to crop the image · Image → Remove Crop to undo" = "Перетягніть, щоб обрізати зображення · Зображення → Скасувати обрізання, щоб скасувати"
@@ -1116,7 +1116,7 @@
 "Ctrl+S: Save · Esc: Close · Right-Click: Delete Shape · Middle-Drag: Pan · Ctrl+Wheel: Zoom" = "Ctrl+S: зберегти · Esc: закрити · клацання правою: видалити фігуру · середня кнопка: панорамування · Ctrl+коліщатко: масштаб"
 
 # crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/overlay/view.rs
-"Type text · Ctrl+Enter to finish" = "Введіть текст · Ctrl+Enter — завершити"
+"Type text · Ctrl+Enter to finish" = "Введіть текст · Ctrl+Enter - завершити"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools_extra/mod.rs
 "Indigo" = "Індиго"
@@ -1398,67 +1398,16 @@
 "Copy URL" = "Копіювати URL"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "Копіювати короткий URL"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "Копіювати URL мініатюри"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "Копіювати URL видалення"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Копіювати зображення Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Копіювати посилання Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "Копіювати зображення HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "Копіювати посилання HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "Копіювати зображення BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "Копіювати посилання BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Копіювати мініатюру з посиланням Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "Копіювати мініатюру з посиланням HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "Копіювати мініатюру з посиланням BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "Копіювати шлях до файлу"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "Копіювати URI файлу"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "Копіювати назву файлу"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Змінити мітки…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Перейменувати файл…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "Відкрити URL видалення"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "Прибрати з історії"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Видалити файл із диска…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "Копіювати {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Усі хости"
@@ -1539,7 +1488,7 @@
 "No entries match the search or filters." = "Немає записів, що відповідають пошуку чи фільтрам."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "Історія поки порожня — тут з'являться знімки й вивантаження."
+"No history yet - captures and uploads appear here." = "Історія поки порожня - тут з'являться знімки й вивантаження."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Завантаження…"
@@ -1596,7 +1545,7 @@
 "No entries match the search or filter." = "Немає записів, що відповідають пошуку чи фільтру."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "Тут поки порожньо — тут з'являться ваші знімки й вивантаження."
+"Nothing here yet - your captures and uploads will appear here." = "Тут поки порожньо - тут з'являться ваші знімки й вивантаження."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Головна"
@@ -2028,7 +1977,7 @@
 "Command Line" = "Командний рядок"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Screenshots, recordings, annotation and sharing, written in Rust with gpui." = "Знімки екрана, запис, анотації та поширення — на Rust із gpui."
+"Screenshots, recordings, annotation and sharing, written in Rust with gpui." = "Знімки екрана, запис, анотації та поширення - на Rust із gpui."
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "About" = "Про програму"
@@ -2280,7 +2229,7 @@
 "Add a Public Key" = "Додати відкритий ключ"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
-"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "Вставте відкритий ключ age (age1pq1… — постквантовий, age1… — класичний)"
+"Paste an age public key (age1pq1… post-quantum, or age1… classic)" = "Вставте відкритий ключ age (age1pq1… - постквантовий, age1… - класичний)"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Змінити власний вивантажувач"
@@ -2616,7 +2565,7 @@
 "Quality" = "Якість"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Lower is better and makes bigger files (0-51, 23 by default)" = "Менше — краща якість і більші файли (0-51, типово 23)"
+"Lower is better and makes bigger files (0-51, 23 by default)" = "Менше - краща якість і більші файли (0-51, типово 23)"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "Програмний"
@@ -2925,7 +2874,7 @@
 "My Languages" = "Мої мови"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Мої мови — мови вашого профілю Windows. Додати: Настройки > Час і мова > Мова й регіон"
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Мої мови - мови вашого профілю Windows. Додати: Настройки > Час і мова > Мова й регіон"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Інтеграція з Windows"
@@ -2958,7 +2907,7 @@
 "Compression" = "Стиснення"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
-"Higher is smaller and slower; nothing is lost at any level" = "Вищий рівень — менший розмір і повільніше; втрат немає на жодному рівні"
+"Higher is smaller and slower; nothing is lost at any level" = "Вищий рівень - менший розмір і повільніше; втрат немає на жодному рівні"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Fast" = "Швидке"
@@ -2994,7 +2943,7 @@
 "Lock With" = "Чим блокувати"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
-"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Гібридний постквантовий ключ (ML-KEM-768 + X25519). Архіви — це файли age: Captare, age 1.3+ і rage відкривають їх закритим ключем"
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Гібридний постквантовий ключ (ML-KEM-768 + X25519). Архіви - це файли age: Captare, age 1.3+ і rage відкривають їх закритим ключем"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "Класичний ключ X25519 для інструментів age без постквантової підтримки. Не захищений від майбутніх квантових комп'ютерів"
@@ -3057,7 +3006,7 @@
 "Link Format" = "Формат посилання"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result — коротке посилання, інакше посилання, інакше файл. Також: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, коди дати з назв файлів і %n для нового рядка."
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result - коротке посилання, інакше посилання, інакше файл. Також: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, коди дати з назв файлів і %n для нового рядка."
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Copied to the Clipboard" = "Копіювання до буфера обміну"
@@ -3306,22 +3255,22 @@
 "High" = "Висока"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Тягніть для виділення · Shift: квадрат · Alt: готові розміри · Клацніть вікно чи екран · Enter — захопити · Esc — скасувати"
+"Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Тягніть для виділення · Shift: квадрат · Alt: готові розміри · Клацніть вікно чи екран · Enter - захопити · Esc - скасувати"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel" = "Тягніть для виділення · Shift: квадрат · Клацніть вікно чи екран · Enter — захопити · Esc — скасувати"
+"Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel" = "Тягніть для виділення · Shift: квадрат · Клацніть вікно чи екран · Enter - захопити · Esc - скасувати"
 
 # crates/captare/src/ui/overlay/view.rs
-"Draw a shape around the area · Esc to cancel" = "Обведіть потрібну ділянку · Esc — скасувати"
+"Draw a shape around the area · Esc to cancel" = "Обведіть потрібну ділянку · Esc - скасувати"
 
 # crates/captare/src/ui/overlay/view.rs
-"Click a window to capture it · Esc to cancel" = "Клацніть вікно, щоб захопити його · Esc — скасувати"
+"Click a window to capture it · Esc to cancel" = "Клацніть вікно, щоб захопити його · Esc - скасувати"
 
 # crates/captare/src/ui/overlay/view.rs
-"Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel" = "Клацніть, щоб взяти колір · Стрілки — зсув на піксель · Коліщатко — масштаб · Esc — скасувати"
+"Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel" = "Клацніть, щоб взяти колір · Стрілки - зсув на піксель · Коліщатко - масштаб · Esc - скасувати"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Тягніть для вимірювання · Shift — прив'язка кута · Ctrl+C — копіювати · Esc — закрити"
+"Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Тягніть для вимірювання · Shift - прив'язка кута · Ctrl+C - копіювати · Esc - закрити"
 
 # crates/captare/src/ui/overlay/view.rs, crates/captare/src/ui/pin.rs
 "Annotate (Ctrl+E)" = "Анотувати (Ctrl+E)"
@@ -3345,7 +3294,7 @@
 "Cancel (Esc)" = "Скасувати (Esc)"
 
 # crates/captare/src/ui/overlay/view.rs
-"Balloon text · Ctrl+Enter to finish" = "Текст виноски · Ctrl+Enter — завершити"
+"Balloon text · Ctrl+Enter to finish" = "Текст виноски · Ctrl+Enter - завершити"
 
 # crates/captare/src/ui/pin.rs
 "Save as… (Ctrl+S)" = "Зберегти як… (Ctrl+S)"
@@ -3786,7 +3735,7 @@
 "Task Failed" = "Помилка завдання"
 
 # crates/captare/src/ui/tools/monitor_test.rs
-"{pattern} · H or right click shows the controls · Esc closes" = "{pattern} · H або клацання правою — елементи керування · Esc — закрити"
+"{pattern} · H or right click shows the controls · Esc closes" = "{pattern} · H або клацання правою - елементи керування · Esc - закрити"
 
 # crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect parameter (Image Effects), captare-upload: uploader setting (Destination Settings)
 "From" = "Від"
@@ -4518,7 +4467,7 @@
 "Open an Image to Start Editing" = "Відкрийте зображення, щоб почати редагування"
 
 # crates/captare/src/ui/tools_more/photo.rs
-"Drag to choose the area · Enter applies · Esc cancels" = "Тягніть, щоб вибрати ділянку · Enter — застосувати · Esc — скасувати"
+"Drag to choose the area · Enter applies · Esc cancels" = "Тягніть, щоб вибрати ділянку · Enter - застосувати · Esc - скасувати"
 
 # crates/captare/src/ui/tools_more/photo.rs
 "Save Copy" = "Зберегти копію"
@@ -4563,7 +4512,7 @@
 "the clipboard has no image" = "у буфері обміну немає зображення"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
-"Pasted · drag to move, Enter to apply" = "Вставлено · тягніть, щоб перемістити, Enter — застосувати"
+"Pasted · drag to move, Enter to apply" = "Вставлено · тягніть, щоб перемістити, Enter - застосувати"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
 "The pasted image is larger than {max} px" = "Вставлене зображення більше за {max} px"
@@ -4605,7 +4554,7 @@
 "Paste" = "Вставити"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
-"Ctrl+A Selects All · Arrows Move · Enter Applies" = "Ctrl+A — виділити все · стрілки — переміщення · Enter — застосувати"
+"Ctrl+A Selects All · Arrows Move · Enter Applies" = "Ctrl+A - виділити все · стрілки - переміщення · Enter - застосувати"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Mirror Drawing Horizontally" = "Дзеркальне малювання горизонтально"
@@ -4674,7 +4623,7 @@
 "Selection {w} × {h}" = "Виділення {w} × {h}"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
-"Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size" = "Права кнопка — додатковий колір · середня кнопка — панорамування · Ctrl+коліщатко — масштаб · [ ] — розмір пензля"
+"Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size" = "Права кнопка - додатковий колір · середня кнопка - панорамування · Ctrl+коліщатко - масштаб · [ ] - розмір пензля"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "New Canvas" = "Нове полотно"
@@ -4708,9 +4657,6 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "Вмістити в 512 px"
-
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg не встановлено"
 
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "Відеопрогравач"
@@ -4803,7 +4749,7 @@
 "The description will appear here." = "Тут з'явиться опис."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (збережено — введіть, щоб замінити)"
+"•••••••• (stored - type to replace)" = "•••••••• (збережено - введіть, щоб замінити)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "Вставте ключ API"
@@ -4827,10 +4773,10 @@
 "Remove Key" = "Вилучити ключ"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Приватність: коли ви натискаєте «Аналізувати», зображення й запит надсилаються налаштованому постачальнику. До цього нічого не надсилається, а без ключа API — взагалі нічого."
+"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Приватність: коли ви натискаєте «Аналізувати», зображення й запит надсилаються налаштованому постачальнику. До цього нічого не надсилається, а без ключа API - взагалі нічого."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Приватність: коли ви натискаєте «Аналізувати», зображення й запит надсилаються на {host}. До цього нічого не надсилається, а без ключа API — взагалі нічого."
+"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Приватність: коли ви натискаєте «Аналізувати», зображення й запит надсилаються на {host}. До цього нічого не надсилається, а без ключа API - взагалі нічого."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "Запит"
@@ -5828,7 +5774,7 @@
 "API key" = "Ключ API"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "Термін дії (секунди, 60–15552000, необов'язково)"
+"Expiration (seconds, 60-15552000, optional)" = "Термін дії (секунди, 60-15552000, необов'язково)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "Ім'я користувача / email"
@@ -5876,7 +5822,7 @@
 "API key (optional)" = "Ключ API (необов'язково)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "Довжина ID файлу (8–32)"
+"File ID length (8-32)" = "Довжина ID файлу (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Домен"
@@ -6323,7 +6269,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "Шаблон теки; підтримуються токени назви на кшталт %y, %mo, %d."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "наприклад, https://cdn.example.com — до нього додається ключ об'єкта."
+"e.g. https://cdn.example.com - the object key is appended." = "наприклад, https://cdn.example.com - до нього додається ключ об'єкта."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "Повертати підписане GET-посилання з обмеженим терміном (макс. 604800 = 7 днів) для приватних бакетів."
@@ -6350,7 +6296,7 @@
 "OpenSSH private key file; used instead of the password." = "Файл закритого ключа OpenSSH; використовується замість пароля."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Тека на сервері; працюють коди імен, як-от %y, %mo, %d і %host. Починається в теці входу, а з початковим / — у корені сервера."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Тека на сервері; працюють коди імен, як-от %y, %mo, %d і %host. Починається в теці входу, а з початковим / - у корені сервера."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = домашній шлях HTTP + підтека + назва файлу. Порожньо = <protocol>://host/sub-folder/file. %host = хост."
@@ -6368,7 +6314,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (підтримуються SMB2/3, підписування та шифрування)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "наприклад, https://files.example.com — додаються підтека й назва файлу."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "наприклад, https://files.example.com - додаються підтека й назва файлу."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "наприклад, /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub або точка монтування NFS"
@@ -6386,10 +6332,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "наприклад, https://files.example/{path} — {path} це шлях вивантаженого файлу."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "наприклад, https://files.example/{path} - {path} це шлях вивантаженого файлу."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "наприклад, https://cloud.example — залиште порожнім для звичайного WebDAV."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "наприклад, https://cloud.example - залиште порожнім для звичайного WebDAV."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "наприклад, https://seafile.example.com"
@@ -6437,13 +6383,13 @@
 "From https://paste.ee/account/api" = "З https://paste.ee/account/api"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "наприклад, https://hastebin.example — документи надсилаються POST-запитом на /documents."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "наприклад, https://hastebin.example - документи надсилаються POST-запитом на /documents."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "Зареєструйте програму OAuth на https://app.bitly.com/settings/api/oauth/ — або пропустіть вхід і вставте універсальний токен доступу нижче."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "Зареєструйте програму OAuth на https://app.bitly.com/settings/api/oauth/ - або пропустіть вхід і вставте універсальний токен доступу нижче."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "наприклад, https://sho.rt — API розташовано за адресою /yourls-api.php"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "наприклад, https://sho.rt - API розташовано за адресою /yourls-api.php"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "наприклад, https://polr.example.com"
@@ -6624,7 +6570,7 @@
 "With JSON or XML: the body text. {input} and {filename} are filled in." = "Для JSON або XML: текст тіла запиту. Підставляються {input} і {filename}."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Where the link is in the answer, such as {json:data.link}. Leave it empty when the answer is just the link." = "Де у відповіді посилання, наприклад {json:data.link}. Залиште порожнім, якщо відповідь — це саме посилання."
+"Where the link is in the answer, such as {json:data.link}. Leave it empty when the answer is just the link." = "Де у відповіді посилання, наприклад {json:data.link}. Залиште порожнім, якщо відповідь - це саме посилання."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Optional thumbnail and deletion links, found the same way." = "Необов'язкові посилання на мініатюру й видалення, знаходяться так само."
@@ -6648,7 +6594,7 @@
 "Headers sends your API key with every upload." = "Headers надсилає ваш ключ API під час кожного вивантаження."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"FileFormName is the form field the service reads the file from." = "FileFormName — поле форми, з якого сервіс читає файл."
+"FileFormName is the form field the service reads the file from." = "FileFormName - поле форми, з якого сервіс читає файл."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL and DeletionURL pick the links out of the answer." = "URL і DeletionURL видобувають посилання з відповіді."
@@ -6660,7 +6606,7 @@
 "Save and Test" = "Збережіть і перевірте"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Click Save, then Test. Captare uploads a small sample and shows the links it found or the server's answer. HTTP 401 or 403 usually means a wrong API key, 404 a wrong address, and \"JSON path not found\" a path that does not match the answer shown." = "Натисніть «Зберегти», а потім «Перевірити». Captare вивантажить невеликий зразок і покаже знайдені посилання або відповідь сервера. HTTP 401 або 403 зазвичай означає неправильний ключ API, 404 — неправильну адресу, а «JSON path not found» — шлях, що не збігається з показаною відповіддю."
+"Click Save, then Test. Captare uploads a small sample and shows the links it found or the server's answer. HTTP 401 or 403 usually means a wrong API key, 404 a wrong address, and \"JSON path not found\" a path that does not match the answer shown." = "Натисніть «Зберегти», а потім «Перевірити». Captare вивантажить невеликий зразок і покаже знайдені посилання або відповідь сервера. HTTP 401 або 403 зазвичай означає неправильний ключ API, 404 - неправильну адресу, а «JSON path not found» - шлях, що не збігається з показаною відповіддю."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Use It" = "Використовуйте його"
@@ -6708,7 +6654,7 @@
 "Text or Paste Upload" = "Вивантаження тексту або вставки"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Sends text as a form field; the answer is the link." = "Надсилає текст як поле форми; відповідь — це посилання."
+"Sends text as a form field; the answer is the link." = "Надсилає текст як поле форми; відповідь - це посилання."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "The whole answer." = "Уся відповідь."
@@ -6838,7 +6784,7 @@
 "Check for Updates Automatically" = "Автоматично перевіряти оновлення"
 "Once a day; Captare asks before downloading and installing anything" = "Раз на день; Captare питає, перш ніж щось завантажувати й установлювати"
 "Check At" = "Час перевірки"
-"24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-годинний формат, наприклад 00:00 — північ; якщо комп'ютер тоді вимкнено, Captare перевірить під час наступного запуску"
+"24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-годинний формат, наприклад 00:00 - північ; якщо комп'ютер тоді вимкнено, Captare перевірить під час наступного запуску"
 "Not a valid time; checking at 00:00 instead." = "Неправильний час; перевірка буде о 00:00."
 "Update Badge" = "Значок оновлення"
 "Show a \"!\" on the tray icon while an update is available" = "Показувати «!» на піктограмі в лотку, коли є оновлення"
@@ -6864,3 +6810,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "Оновлення буде встановлено після завершення запису."
 "Update installed" = "Оновлення встановлено"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "Об'єднати зображення"
+"Copying failed" = "Не вдалося скопіювати"
+"Download" = "Завантажити"
+"Download failed" = "Не вдалося завантажити"
+"Downloaded" = "Завантажено"
+"Downloading FFmpeg…" = "Завантаження FFmpeg…"
+"FFmpeg is ready" = "FFmpeg готовий"
+"File Name with Extension" = "Ім'я файлу з розширенням"
+"Image Dimensions" = "Розміри зображення"
+"Recording and the video tools need it. This happens only once." = "Він потрібен для запису та інструментів відео. Це відбувається лише один раз."
+"Resize Image" = "Змінити розмір зображення"
+"Resize Images" = "Змінити розмір зображень"
+"Run Action" = "Виконати дію"
+"Search with Bing Visual Search" = "Шукати в Bing Visual Search"
+"Search with Google Lens" = "Шукати в Google Lens"
+"Short link copied" = "Коротке посилання скопійовано"
+"Trim GIF" = "Обрізати GIF"
+"Trim Video" = "Обрізати відео"
+"Markdown Linked Thumbnail" = "Мініатюра з посиланням Markdown"
+"HTML Linked Thumbnail" = "Мініатюра з посиланням HTML"
+"BBCode Linked Thumbnail" = "Мініатюра з посиланням BBCode"
+"File URI" = "URI файлу"
+"Delete {n} file from disk?" = { one = "Видалити {n} файл з диска?", few = "Видалити {n} файли з диска?", many = "Видалити {n} файлів з диска?" }

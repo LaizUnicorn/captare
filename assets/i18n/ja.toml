@@ -1398,67 +1398,16 @@
 "Copy URL" = "URL をコピー"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "短縮 URL をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "サムネイル URL をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "削除用 URL をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Markdown 画像をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Markdown リンクをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "HTML 画像をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "HTML リンクをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "BBCode 画像をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "BBCode リンクをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Markdown リンク付きサムネイルをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "HTML リンク付きサムネイルをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "BBCode リンク付きサムネイルをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "ファイルパスをコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "ファイル URI をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "ファイル名をコピー"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "タグを編集…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "ファイル名の変更…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "削除用 URL を開く"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "履歴から削除"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "ディスクからファイルを削除…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "{name} をコピー"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "すべてのホスト"
@@ -1539,7 +1488,7 @@
 "No entries match the search or filters." = "検索またはフィルターに一致する項目はありません。"
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "履歴はまだありません — キャプチャとアップロードがここに表示されます。"
+"No history yet - captures and uploads appear here." = "履歴はまだありません - キャプチャとアップロードがここに表示されます。"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "読み込み中…"
@@ -1596,7 +1545,7 @@
 "No entries match the search or filter." = "検索またはフィルターに一致する項目はありません。"
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "まだ何もありません — キャプチャとアップロードがここに表示されます。"
+"Nothing here yet - your captures and uploads will appear here." = "まだ何もありません - キャプチャとアップロードがここに表示されます。"
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "ホーム"
@@ -4709,9 +4658,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "512 px に合わせる"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg がインストールされていません"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "ビデオプレーヤー"
 
@@ -4803,7 +4749,7 @@
 "The description will appear here." = "説明がここに表示されます。"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (保存済み — 入力すると置き換えます)"
+"•••••••• (stored - type to replace)" = "•••••••• (保存済み - 入力すると置き換えます)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "API キーを貼り付け"
@@ -5828,7 +5774,7 @@
 "API key" = "API キー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "有効期限 (秒、60–15552000、任意)"
+"Expiration (seconds, 60-15552000, optional)" = "有効期限 (秒、60-15552000、任意)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "ユーザー名 / メールアドレス"
@@ -5876,7 +5822,7 @@
 "API key (optional)" = "API キー (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "ファイル ID の長さ (8–32)"
+"File ID length (8-32)" = "ファイル ID の長さ (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "ドメイン"
@@ -6323,7 +6269,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "フォルダーのテンプレート。%y、%mo、%d などの名前トークンが使えます。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "例: https://cdn.example.com – オブジェクトキーが付加されます。"
+"e.g. https://cdn.example.com - the object key is appended." = "例: https://cdn.example.com - オブジェクトキーが付加されます。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "非公開バケット用に、期限付きの署名付き GET リンクを返します (最大 604800 = 7 日)。"
@@ -6368,7 +6314,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (SMB2/3、署名と暗号化に対応)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "例: https://files.example.com – サブフォルダーとファイル名が付加されます。"
+"e.g. https://files.example.com - sub-folder and file name are appended." = "例: https://files.example.com - サブフォルダーとファイル名が付加されます。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "例: /mnt/nas/screenshots、/run/user/1000/gvfs/smb-share:server=nas,share=pub、または NFS のマウントポイント"
@@ -6386,10 +6332,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "例: https://files.example/{path} – {path} はアップロードされたパスです。"
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "例: https://files.example/{path} - {path} はアップロードされたパスです。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "例: https://cloud.example – 通常の WebDAV の場合は空のままにします。"
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "例: https://cloud.example - 通常の WebDAV の場合は空のままにします。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "例: https://seafile.example.com"
@@ -6437,13 +6383,13 @@
 "From https://paste.ee/account/api" = "https://paste.ee/account/api から取得"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "例: https://hastebin.example – ドキュメントは /documents に POST されます。"
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "例: https://hastebin.example - ドキュメントは /documents に POST されます。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/ で OAuth アプリを登録してください — サインインせずに下に汎用アクセストークンを貼り付けることもできます。"
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/ で OAuth アプリを登録してください - サインインせずに下に汎用アクセストークンを貼り付けることもできます。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "例: https://sho.rt – API は /yourls-api.php です"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "例: https://sho.rt - API は /yourls-api.php です"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "例: https://polr.example.com"
@@ -6864,3 +6810,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "アップデートは録画の完了後にインストールされます。"
 "Update installed" = "アップデートをインストールしました"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "画像を結合"
+"Copying failed" = "コピーに失敗しました"
+"Download" = "ダウンロード"
+"Download failed" = "ダウンロードに失敗しました"
+"Downloaded" = "ダウンロードしました"
+"Downloading FFmpeg…" = "FFmpeg をダウンロード中…"
+"FFmpeg is ready" = "FFmpeg の準備ができました"
+"File Name with Extension" = "拡張子付きのファイル名"
+"Image Dimensions" = "画像のサイズ"
+"Recording and the video tools need it. This happens only once." = "録画と動画ツールに必要です。ダウンロードは一度だけです。"
+"Resize Image" = "画像のサイズを変更"
+"Resize Images" = "画像のサイズを変更"
+"Run Action" = "アクションを実行"
+"Search with Bing Visual Search" = "Bing Visual Search で検索"
+"Search with Google Lens" = "Google Lens で検索"
+"Short link copied" = "短縮リンクをコピーしました"
+"Trim GIF" = "GIF をトリミング"
+"Trim Video" = "動画をトリミング"
+"Markdown Linked Thumbnail" = "Markdown リンク付きサムネイル"
+"HTML Linked Thumbnail" = "HTML リンク付きサムネイル"
+"BBCode Linked Thumbnail" = "BBCode リンク付きサムネイル"
+"File URI" = "ファイル URI"
+"Delete {n} file from disk?" = { other = "{n} 個のファイルをディスクから削除しますか?" }

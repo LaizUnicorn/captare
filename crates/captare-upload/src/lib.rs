@@ -499,7 +499,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
         ctx
     };
     if !up.is_configured(ctx.options, ctx.secrets) {
-        bail!("uploader \"{}\" is not configured – open its settings first", up.name());
+        bail!("uploader \"{}\" is not configured - open its settings first", up.name());
     }
     let kinds = up.kinds();
     let kind = data.kind();
@@ -592,7 +592,7 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
         ctx
     };
     if !up.is_configured(ctx.options, ctx.secrets) {
-        bail!("share service \"{}\" is not configured – open its settings first", up.name());
+        bail!("share service \"{}\" is not configured - open its settings first", up.name());
     }
     up.share(ctx, url).map_err(|e| hide_secrets(e, ctx.secrets, id))
 }
@@ -685,6 +685,9 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "tar" => "application/x-tar",
         "gz" | "tgz" => "application/gzip",
         "xz" => "application/x-xz",
+        "bz2" => "application/x-bzip2",
+        "lz4" => "application/x-lz4",
+        "lz" => "application/x-lzip",
         "zst" => "application/zstd",
         "rar" => "application/vnd.rar",
         _ => "application/octet-stream",

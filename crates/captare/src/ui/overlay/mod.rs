@@ -53,7 +53,7 @@ pub enum OverlayMode {
     Window,
     ColorPicker,
     Ruler,
-    /// Region for OCR / QR / recording / pin – same UI as Region but no toolbar.
+    /// Region for OCR / QR / recording / pin - same UI as Region but no toolbar.
     Select,
     /// Region over the *live* desktop: transparent surfaces that only draw the dim,
     /// border, handles and size label (no frozen screenshot, magnifier, crosshair or
@@ -355,7 +355,10 @@ pub struct Session {
     /// of `toolbar_monitor`.
     toolbar_pos: Option<(f32, f32)>,
     toolbar_grab: Option<(f32, f32)>,
+    /// The monitor the mouse is on (index into `shots`).
     toolbar_monitor: Option<usize>,
+    /// The dragged toolbar's size (global logical).
+    toolbar_size: (f32, f32),
     layers: Vec<Layer>,
     /// Surfaces are temporarily closed (a file dialog is open).
     suspended: bool,
@@ -418,6 +421,8 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
             busy: false,
         })
         .collect();
+    // Only Windows tells where the mouse is before it moves.
+    let toolbar_monitor = if cfg!(windows) { shots.iter().position(|s| s.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32)) } else { None };
     let annotate = settings.annotation_toolbar && matches!(mode, OverlayMode::Region | OverlayMode::Freehand);
     let style = Style { stroke: crgba(0xef4444, 255), shadow: true, ..Default::default() };
     let session = cx.new(|_| Session {
@@ -455,7 +460,8 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         emoji_at: None,
         toolbar_pos: None,
         toolbar_grab: None,
-        toolbar_monitor: None,
+        toolbar_monitor,
+        toolbar_size: (0.0, 0.0),
         layers,
         suspended: false,
     });

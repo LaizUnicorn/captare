@@ -170,6 +170,57 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
             let w = write_tar(w, members, cancel, &mut hashed)?;
             w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         }
+        ArchiveFormat::TarLz => {
+            use lzma_rust2::{LzipOptions, LzipWriter};
+            let preset = match level {
+                ArchiveLevel::Fast => 1,
+                ArchiveLevel::Normal => 6,
+                ArchiveLevel::Best => 9,
+            };
+            let w = LzipWriter::new(BufWriter::new(file), LzipOptions::with_preset(preset));
+            let w = write_tar(w, members, cancel, &mut hashed)?;
+            w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        ArchiveFormat::TarGz => {
+            let level = match level {
+                ArchiveLevel::Fast => 1,
+                ArchiveLevel::Normal => 6,
+                ArchiveLevel::Best => 9,
+            };
+            let w = flate2::write::GzEncoder::new(BufWriter::new(file), flate2::Compression::new(level));
+            let w = write_tar(w, members, cancel, &mut hashed)?;
+            w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        ArchiveFormat::TarBz2 => {
+            let level = match level {
+                ArchiveLevel::Fast => 1,
+                ArchiveLevel::Normal => 6,
+                ArchiveLevel::Best => 9,
+            };
+            let w = bzip2::write::BzEncoder::new(BufWriter::new(file), bzip2::Compression::new(level));
+            let w = write_tar(w, members, cancel, &mut hashed)?;
+            w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        ArchiveFormat::TarLz4 => {
+            let info = lz4_flex::frame::FrameInfo::new().content_checksum(true);
+            let w = lz4_flex::frame::FrameEncoder::with_frame_info(info, BufWriter::new(file));
+            let w = write_tar(w, members, cancel, &mut hashed)?;
+            w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        ArchiveFormat::TarBr => {
+            let level = match level {
+                ArchiveLevel::Fast => 3,
+                ArchiveLevel::Normal => 6,
+                ArchiveLevel::Best => 11,
+            };
+            let w = brotli::CompressorWriter::new(BufWriter::new(file), 64 * 1024, level, 22);
+            let w = write_tar(w, members, cancel, &mut hashed)?;
+            w.into_inner().into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        ArchiveFormat::Tar => {
+            let w = write_tar(BufWriter::new(file), members, cancel, &mut hashed)?;
+            w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
     }
     Ok(hashed)
 }
@@ -239,7 +290,7 @@ pub(crate) fn read_file(format: ArchiveFormat, path: &Path, password: Option<&st
                 }
             }
         }
-        ArchiveFormat::TarZst | ArchiveFormat::TarXz => read_stream(format, Box::new(BufReader::new(File::open(path)?)), f)?,
+        _ => read_stream(format, Box::new(BufReader::new(File::open(path)?)), f)?,
     }
     Ok(())
 }
@@ -249,7 +300,13 @@ pub(crate) fn read_stream(format: ArchiveFormat, input: Box<dyn Read + '_>, f: &
     let decoded: Box<dyn Read> = match format {
         ArchiveFormat::TarZst => Box::new(zstd::Decoder::new(input)?),
         ArchiveFormat::TarXz => Box::new(lzma_rust2::XzReader::new(input, true)),
-        _ => bail!("{} archives can't be read as a stream", format.extension()),
+        ArchiveFormat::TarLz => Box::new(lzma_rust2::LzipReader::new(input)),
+        ArchiveFormat::TarGz => Box::new(flate2::read::MultiGzDecoder::new(input)),
+        ArchiveFormat::TarBz2 => Box::new(bzip2::read::MultiBzDecoder::new(input)),
+        ArchiveFormat::TarLz4 => Box::new(lz4_flex::frame::FrameDecoder::new(input)),
+        ArchiveFormat::TarBr => Box::new(brotli::Decompressor::new(input, 64 * 1024)),
+        ArchiveFormat::Tar => input,
+        ArchiveFormat::SevenZ | ArchiveFormat::Zip => bail!("{} archives can't be read as a stream", format.extension()),
     };
     let mut a = tar::Archive::new(decoded);
     for entry in a.entries()? {

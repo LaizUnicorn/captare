@@ -138,6 +138,8 @@ impl LinuxCommon {
                 "Noto Sans",
                 "DejaVu Sans",
                 "Arial",
+                // Whatever the system has: gpui panics when no family resolves.
+                ".SystemUIFont",
             ]),
         );
         #[cfg(not(any(feature = "wayland", feature = "x11")))]

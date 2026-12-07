@@ -320,136 +320,124 @@ impl MainWindow {
     }
 
     /// ShareX-style history context menu. Entries whose data is missing are omitted.
+    /// The entries the menu of card `id` is for: every selected one when it is among them.
+    pub(super) fn menu_entries(&self, id: i64) -> Vec<HistoryEntry> {
+        let all = self.marked.contains(&id);
+        self.history.iter().filter(|e| if all { self.marked.contains(&e.id) } else { e.id == id }).cloned().collect()
+    }
+
     pub(super) fn history_menu(&self, id: i64, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
-        let e = self.history.iter().find(|e| e.id == id)?.clone();
-        let file = e.file_path.clone().filter(|p| p.exists());
-        let folder = file.as_ref().and_then(|p| p.parent().map(|p| p.to_path_buf()));
-        let is_image = e.kind == EntryKind::Image && file.is_some();
-        let urls = [(tr("URL"), e.url.clone()), (tr("Short URL"), e.short_url.clone()), (tr("Thumbnail URL"), e.thumbnail_url.clone()), (tr("Deletion URL"), e.deletion_url.clone())];
-        let copy = |label: &str, ic: &'static str, text: String| send_item(label, ic, Command::CopyText { text });
+        let entries = self.menu_entries(id);
+        if entries.is_empty() {
+            return None;
+        }
+        let ids: Vec<i64> = entries.iter().map(|e| e.id).collect();
+        let files: Vec<(i64, Option<PathBuf>)> = entries.iter().map(|e| (e.id, e.file_path.clone().filter(|p| p.exists()))).collect();
 
-        let mut open = Vec::new();
-        for (l, u) in &urls {
-            if let Some(u) = u {
-                open.push(send_item(l, "link", Command::OpenUrl { url: u.clone() }));
-            }
-        }
-        if let Some(f) = &file {
-            open.push(send_item(tr("File"), "open", Command::OpenPath { path: f.clone() }));
-        }
-        if let Some(d) = &folder {
-            open.push(send_item(tr("Folder"), "folder", Command::OpenPath { path: d.clone() }));
-        }
-
-        let mut copies = Vec::new();
-        for (l, u) in &urls {
-            if let Some(u) = u {
-                copies.push(copy(l, "link", u.clone()));
-            }
-        }
-        if !copies.is_empty() {
-            copies.push(MenuItem::Separator);
-        }
-        if let Some(f) = file.clone().filter(|_| is_image) {
-            copies.push(
-                MenuItem::action(tr("Image"), move |_, cx| {
-                    let f = f.clone();
-                    cx.background_spawn(async move {
-                        let r = captare_image::encode::open(&f).and_then(|img| captare_image::encode::encode_png(&img)).and_then(captare_capture::clipboard::set_image_png);
-                        if let Err(e) = r {
-                            log::error!("copy image: {e:#}");
-                        }
-                    })
-                    .detach();
+        let fav = !entries.iter().all(|e| e.favorite);
+        let ids2 = ids.clone();
+        let favorite = MenuItem::action(if fav { tr("Add to Favorites") } else { tr("Remove from Favorites") }, move |_, cx| {
+            let (hist, ids) = (AppState::get(cx).history.clone(), ids2.clone());
+            cx.spawn(async move |cx| {
+                cx.background_spawn(async move {
+                    if let Ok(h) = hist.lock()
+                        && let Err(e) = ids.iter().try_for_each(|id| h.set_favorite(*id, fav))
+                    {
+                        log::error!("history: {e:#}");
+                    }
                 })
-                .icon("image"),
-            );
-        }
-        if let Some(f) = file.clone() {
-            let f2 = f.clone();
-            copies.push(
-                MenuItem::action(tr("File"), move |_, cx| {
-                    let f = f2.clone();
-                    cx.background_spawn(async move {
-                        if let Err(e) = captare_capture::clipboard::set_files(vec![f]) {
-                            log::error!("copy file: {e:#}");
-                        }
-                    })
-                    .detach();
-                })
-                .icon("file"),
-            );
-            copies.push(copy(tr("File Path"), "file", f.display().to_string()));
-        }
-        copies.push(copy(tr("File Name"), "file", e.file_name.clone()));
-        if let Some(d) = &folder {
-            copies.push(copy(tr("Folder Path"), "folder", d.display().to_string()));
-        }
-        if let Some(u) = e.url.clone().or(e.short_url.clone()) {
-            let name = e.file_name.replace(']', "\\]");
-            let hname = html_escape(&e.file_name);
-            let hu = html_escape(&u);
-            copies.push(MenuItem::Separator);
-            copies.push(copy(tr("Markdown Image"), "text", format!("![{name}]({u})")));
-            copies.push(copy(tr("Markdown Link"), "text", format!("[{name}]({u})")));
-            copies.push(copy(tr("HTML Image"), "text", format!("<img src=\"{hu}\" alt=\"{hname}\">")));
-            copies.push(copy(tr("HTML Link"), "text", format!("<a href=\"{hu}\">{hname}</a>")));
-            copies.push(copy(tr("BBCode Image"), "text", format!("[img]{u}[/img]")));
-            copies.push(copy(tr("BBCode Link"), "text", format!("[url={u}]{}[/url]", e.file_name)));
-        }
-
-        let mut items = Vec::new();
-        if !open.is_empty() {
-            items.push(MenuItem::submenu(tr("Open"), open).icon("open"));
-        }
-        items.push(MenuItem::submenu(tr("Copy"), copies).icon("copy"));
-        if let Some(f) = &file {
-            let f2 = f.clone();
-            items.push(MenuItem::action(tr("Upload File"), move |_, cx| crate::pipeline::upload_files(vec![f2.clone()], None, cx)).icon("upload"));
-            if is_image {
-                items.push(send_item(tr("Edit Image"), "edit", Command::EditImage { path: f.clone() }));
-                items.push(send_item(tr("Pin to Screen"), "pin", Command::PinImage { path: f.clone() }));
-            }
-            items.push(send_item(tr("Show in Folder"), "folder", Command::RevealPath { path: f.clone() }));
-        }
-        let fav = !e.favorite;
-        items.push(
-            MenuItem::action(if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, move |_, cx| {
-                let hist = AppState::get(cx).history.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_spawn(async move {
-                        if let Ok(h) = hist.lock()
-                            && let Err(e) = h.set_favorite(id, fav)
-                        {
-                            log::error!("history: {e:#}");
-                        }
-                    })
-                    .await;
-                    cx.update(refresh_history);
-                })
-                .detach();
+                .await;
+                cx.update(refresh_history);
             })
-            .icon("star"),
-        );
-        items.push(MenuItem::Separator);
-        let mut del = vec![MenuItem::action(tr("Remove from History"), move |_, cx| delete_entry(id, None, cx)).icon("close")];
-        if let Some(f) = file {
+            .detach();
+        })
+        .icon("star");
+
+        let mut delete = vec![
+            MenuItem::action(tr("Remove from History"), move |_, cx| delete_entries(ids.iter().map(|id| (*id, None)).collect(), cx)).icon("close").shortcut(Some("Del")),
+        ];
+        if files.iter().any(|(_, f)| f.is_some()) {
             let confirm = self.delete_confirm;
             let ent = cx.entity();
-            del.push(
+            delete.push(
                 MenuItem::action(if confirm { tr("Click again to confirm") } else { tr("Delete File and Remove from History") }, move |_, cx| {
                     if confirm {
-                        delete_entry(id, Some(f.clone()), cx);
+                        delete_entries(files.clone(), cx);
                     } else {
                         ent.update(cx, |mw, _| mw.delete_confirm = true);
                     }
                 })
                 .icon("trash")
+                .shortcut(Some("Shift+Del"))
                 .danger(true)
                 .keep_open(!confirm),
             );
         }
-        items.push(MenuItem::submenu(tr("Delete"), del).icon("trash"));
-        Some(items)
+        Some(crate::ui::entry_menu::items(entries, vec![favorite], delete, cx))
     }
+
+    /// The keys of the history menu, on the entry whose menu or preview is open, else on
+    /// the selected ones. True when `k` was one of them.
+    pub(super) fn history_key(&mut self, k: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::History || !self.focus.is_focused(window) {
+            return false;
+        }
+        let previewed = self.preview.and_then(|i| self.history.get(i)).map(|e| e.id);
+        let entries = match (&self.menu.open, previewed) {
+            (Some(MenuKey::History(id)), _) => self.menu_entries(*id),
+            (Some(_), _) => return false,
+            (None, Some(id)) => self.history.iter().filter(|e| e.id == id).cloned().collect(),
+            (None, None) => self.history.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect(),
+        };
+        if entries.is_empty() {
+            return false;
+        }
+        let m = &k.modifiers;
+        let done = if k.key == "delete" && !m.control && !m.alt && !m.platform && previewed.is_none() {
+            if m.shift {
+                ask_delete_files(entries, window, cx);
+            } else {
+                delete_entries(entries.iter().map(|e| (e.id, None)).collect(), cx);
+            }
+            true
+        } else {
+            crate::ui::entry_menu::Key::of(k).is_some_and(|key| crate::ui::entry_menu::run(key, &entries, cx))
+        };
+        if done {
+            self.menu.close();
+            cx.notify();
+        }
+        done
+    }
+
+    /// Ctrl+click adds or removes a card, Shift+click selects up to it from the last one.
+    pub(super) fn mark(&mut self, id: i64, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pos = |id: i64| self.history.iter().position(|e| e.id == id);
+        if shift && let (Some(a), Some(b)) = (self.marked.last().copied().and_then(pos), pos(id)) {
+            // The card clicked first stays last, so another Shift+click starts there again.
+            let anchor = self.history[a].id;
+            self.marked = self.history[a.min(b)..=a.max(b)].iter().map(|e| e.id).filter(|x| *x != anchor).chain([anchor]).collect();
+        } else if let Some(i) = self.marked.iter().position(|x| *x == id) {
+            self.marked.remove(i);
+        } else {
+            self.marked.push(id);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+}
+
+/// Shift+Delete: ask, then delete the files and their entries.
+fn ask_delete_files(entries: Vec<HistoryEntry>, window: &mut Window, cx: &mut App) {
+    let files: Vec<(i64, Option<PathBuf>)> = entries.iter().map(|e| (e.id, e.file_path.clone())).collect();
+    let names = entries.iter().take(10).map(|e| e.file_name.clone()).collect::<Vec<_>>().join("\n");
+    let names = if entries.len() > 10 { format!("{names}\n…") } else { names };
+    let question = trn!("Delete {n} file from disk?", "Delete {n} files from disk?", entries.len());
+    let answer = window.prompt(gpui::PromptLevel::Warning, &question, Some(&names), &[tr("Delete"), tr("Cancel")], cx);
+    cx.spawn(async move |cx| {
+        if answer.await.ok() == Some(0) {
+            cx.update(|cx| delete_entries(files, cx));
+        }
+    })
+    .detach();
 }

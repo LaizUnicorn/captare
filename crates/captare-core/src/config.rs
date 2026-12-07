@@ -1,6 +1,6 @@
 //! User configuration, stored as TOML in `$XDG_CONFIG_HOME/captare/config.toml`.
 //!
-//! Secrets (API keys, tokens, passwords) never go in this file – they live in
+//! Secrets (API keys, tokens, passwords) never go in this file - they live in
 //! `secrets.toml` (mode 0600), see [`Secrets`].
 
 use std::collections::BTreeMap;
@@ -461,7 +461,7 @@ impl Default for CaptureSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RegionSettings {
-    /// Opacity of the dimming over unselected areas, 0–1.
+    /// Opacity of the dimming over unselected areas, 0-1.
     pub dim_opacity: f32,
     pub show_magnifier: bool,
     pub magnifier_shape: MagnifierShape,
@@ -605,7 +605,7 @@ pub struct RecordingSettings {
     pub codec: VideoCodec,
     pub fps: u32,
     pub gif_fps: u32,
-    /// x264/x265 CRF-like quality, lower is better (0–51).
+    /// x264/x265 CRF-like quality, lower is better (0-51).
     pub quality: u32,
     pub show_cursor: bool,
     pub record_system_audio: bool,
@@ -720,7 +720,7 @@ impl Default for OutputSettings {
 ///
 /// The program is executed directly (never through a shell). Each argument may contain
 /// `$input`, `$output`, `$dir`, `$name`, `$stem`, `$ext`, `$url` placeholders which are
-/// substituted as whole values – they cannot inject extra arguments.
+/// substituted as whole values - they cannot inject extra arguments.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomAction {
     pub name: String,
@@ -1015,6 +1015,18 @@ pub enum ArchiveFormat {
     TarZst,
     /// tar + xz (smallest, slowest).
     TarXz,
+    /// tar + gzip (opens on every Unix system and in Windows 11).
+    TarGz,
+    /// tar + bzip2.
+    TarBz2,
+    /// tar + LZ4 (fastest, largest of the compressed ones).
+    TarLz4,
+    /// tar + lzip (as small as xz, made for long-term storage).
+    TarLz,
+    /// tar + Brotli.
+    TarBr,
+    /// tar without compression.
+    Tar,
 }
 
 impl Default for ArchiveFormat {
@@ -1024,7 +1036,28 @@ impl Default for ArchiveFormat {
 }
 
 impl ArchiveFormat {
-    pub const ALL: [ArchiveFormat; 4] = [Self::SevenZ, Self::Zip, Self::TarZst, Self::TarXz];
+    pub const ALL: [ArchiveFormat; 10] = [
+        Self::SevenZ,
+        Self::Zip,
+        Self::TarZst,
+        Self::TarXz,
+        Self::TarGz,
+        Self::TarBz2,
+        Self::TarLz4,
+        Self::TarLz,
+        Self::TarBr,
+        Self::Tar,
+    ];
+
+    /// A tar archive: read as a stream, and locked by wrapping it in age.
+    pub fn is_tar(self) -> bool {
+        !matches!(self, Self::SevenZ | Self::Zip)
+    }
+
+    /// Whether [`ArchiveLevel`] makes a difference.
+    pub fn has_levels(self) -> bool {
+        !matches!(self, Self::Tar | Self::TarLz4)
+    }
 
     /// File extension without the leading dot (`7z`, `tar.zst`…).
     pub fn extension(self) -> &'static str {
@@ -1033,6 +1066,12 @@ impl ArchiveFormat {
             Self::Zip => "zip",
             Self::TarZst => "tar.zst",
             Self::TarXz => "tar.xz",
+            Self::TarGz => "tar.gz",
+            Self::TarBz2 => "tar.bz2",
+            Self::TarLz4 => "tar.lz4",
+            Self::TarLz => "tar.lz",
+            Self::TarBr => "tar.br",
+            Self::Tar => "tar",
         }
     }
 

@@ -1,7 +1,7 @@
-//! ShareX custom uploaders (`.sxcu`) — Captare's custom uploader format *is* ShareX's.
+//! ShareX custom uploaders (`.sxcu`) - Captare's custom uploader format *is* ShareX's.
 //!
 //! Reading accepts every file ShareX accepts, and more: modern files (ShareX 13.7.2 and
-//! later, `{json:…}` syntax), files from ShareX 12.4–13.7.1 (`$json:…$` syntax), and
+//! later, `{json:…}` syntax), files from ShareX 12.4-13.7.1 (`$json:…$` syntax), and
 //! even pre-12.4 files (`RequestType`, `ResponseType`, `RegexList`, `$regex:1,1$`),
 //! which current ShareX rejects. Old syntax is converted on load, the way ShareX's
 //! `CheckBackwardCompatibility` does it.
@@ -842,7 +842,7 @@ pub(crate) mod tests {
       "ThumbnailURL": "https://old.example.net/t/$regex:1,1$.jpg"
     }"#;
 
-    /// ShareX 12.4–13.7.1 format: `Version`, `RequestMethod`, `Body`, `$…$` syntax.
+    /// ShareX 12.4-13.7.1 format: `Version`, `RequestMethod`, `Body`, `$…$` syntax.
     pub const V13_OLD_SYNTAX: &str = r#"{
       "Version": "13.1.0",
       "Name": "Thirteen",

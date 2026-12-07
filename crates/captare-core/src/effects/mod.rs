@@ -1,4 +1,4 @@
-//! Image effect definitions (data only – applied by `captare-image`).
+//! Image effect definitions (data only - applied by `captare-image`).
 
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +65,7 @@ pub enum Anchor {
     BottomRight,
 }
 
-/// A gradient fill: color stops at positions 0–1 along `angle` degrees
+/// A gradient fill: color stops at positions 0-1 along `angle` degrees
 /// (0 = left→right, 90 = top→bottom).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Gradient {
@@ -281,7 +281,7 @@ pub enum ImageEffect {
         size_mode: ImageSizeMode,
         width: i32,
         height: i32,
-        /// 0–100.
+        /// 0-100.
         opacity: u32,
         tile: bool,
         auto_hide: bool,
@@ -535,14 +535,14 @@ pub enum ImageEffect {
         blue: Channel,
     },
     Vignette {
-        /// 0–1.
+        /// 0-1.
         strength: f32,
-        /// Radius of the clear area as a fraction of the half-diagonal (0–1).
+        /// Radius of the clear area as a fraction of the half-diagonal (0-1).
         size: f32,
         color: Rgba,
     },
     AddNoise {
-        /// 0–1.
+        /// 0-1.
         amount: f32,
         monochrome: bool,
         seed: u32,
@@ -556,7 +556,7 @@ pub enum ImageEffect {
     },
     UnsharpMask {
         radius: f32,
-        /// 0–5.
+        /// 0-5.
         amount: f32,
         threshold: u8,
     },

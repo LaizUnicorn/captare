@@ -930,7 +930,7 @@
 "Color" = "Цвет"
 
 # crates/captare/src/ui/editor/panels.rs
-"Click a shape to select it · Ctrl+click or drag a box to select several · double-click text to edit" = "Нажмите на фигуру, чтобы выделить её · Ctrl+щелчок или рамка — выделить несколько · двойной щелчок по тексту — редактировать"
+"Click a shape to select it · Ctrl+click or drag a box to select several · double-click text to edit" = "Нажмите на фигуру, чтобы выделить её · Ctrl+щелчок или рамка - выделить несколько · двойной щелчок по тексту - редактировать"
 
 # crates/captare/src/ui/editor/panels.rs
 "Drag to crop the image · Image → Remove Crop to undo" = "Перетащите, чтобы обрезать изображение · Изображение → Отменить обрезку, чтобы отменить"
@@ -1116,7 +1116,7 @@
 "Ctrl+S: Save · Esc: Close · Right-Click: Delete Shape · Middle-Drag: Pan · Ctrl+Wheel: Zoom" = "Ctrl+S: сохранить · Esc: закрыть · правый щелчок: удалить фигуру · средняя кнопка: прокрутка · Ctrl+колесо: масштаб"
 
 # crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/overlay/view.rs
-"Type text · Ctrl+Enter to finish" = "Введите текст · Ctrl+Enter — завершить"
+"Type text · Ctrl+Enter to finish" = "Введите текст · Ctrl+Enter - завершить"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools_extra/mod.rs
 "Indigo" = "Индиго"
@@ -1398,67 +1398,16 @@
 "Copy URL" = "Копировать URL"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "Копировать короткий URL"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "Копировать URL миниатюры"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "Копировать URL удаления"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Копировать изображение Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Копировать ссылку Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "Копировать изображение HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "Копировать ссылку HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "Копировать изображение BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "Копировать ссылку BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Копировать миниатюру со ссылкой Markdown"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "Копировать миниатюру со ссылкой HTML"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "Копировать миниатюру со ссылкой BBCode"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "Копировать путь к файлу"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "Копировать URI файла"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "Копировать имя файла"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "Изменить теги…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Переименовать файл…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "Открыть URL удаления"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "Убрать из истории"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "Удалить файл с диска…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "Копировать {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "Все хосты"
@@ -1539,7 +1488,7 @@
 "No entries match the search or filters." = "Нет записей, соответствующих поиску или фильтрам."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "История пока пуста — здесь появятся снимки и загрузки."
+"No history yet - captures and uploads appear here." = "История пока пуста - здесь появятся снимки и загрузки."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Загрузка…"
@@ -1596,7 +1545,7 @@
 "No entries match the search or filter." = "Нет записей, соответствующих поиску или фильтру."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "Здесь пока пусто — тут появятся ваши снимки и загрузки."
+"Nothing here yet - your captures and uploads will appear here." = "Здесь пока пусто - тут появятся ваши снимки и загрузки."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Главная"
@@ -2028,7 +1977,7 @@
 "Command Line" = "Командная строка"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Screenshots, recordings, annotation and sharing, written in Rust with gpui." = "Снимки экрана, запись, аннотации и обмен — на Rust с gpui."
+"Screenshots, recordings, annotation and sharing, written in Rust with gpui." = "Снимки экрана, запись, аннотации и обмен - на Rust с gpui."
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "About" = "О программе"
@@ -2616,7 +2565,7 @@
 "Quality" = "Качество"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Lower is better and makes bigger files (0-51, 23 by default)" = "Меньше — лучше качество и больше файлы (0-51, по умолчанию 23)"
+"Lower is better and makes bigger files (0-51, 23 by default)" = "Меньше - лучше качество и больше файлы (0-51, по умолчанию 23)"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Software" = "Программный"
@@ -2925,7 +2874,7 @@
 "My Languages" = "Мои языки"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Мои языки — языки вашего профиля Windows. Добавить: Параметры > Время и язык > Язык и регион"
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Мои языки - языки вашего профиля Windows. Добавить: Параметры > Время и язык > Язык и регион"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Интеграция с Windows"
@@ -2994,7 +2943,7 @@
 "Lock With" = "Блокировать с помощью"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
-"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Гибридный постквантовый ключ (ML-KEM-768 + X25519). Архивы — это файлы age: Captare, age 1.3+ и rage открывают их закрытым ключом"
+"Hybrid post-quantum key (ML-KEM-768 + X25519). Archives are age files: Captare, age 1.3+ and rage open them with the private key" = "Гибридный постквантовый ключ (ML-KEM-768 + X25519). Архивы - это файлы age: Captare, age 1.3+ и rage открывают их закрытым ключом"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Classic X25519 key, for age tools without post-quantum support. Not safe against future quantum computers" = "Классический ключ X25519 для инструментов age без постквантовой поддержки. Не защищён от будущих квантовых компьютеров"
@@ -3057,7 +3006,7 @@
 "Link Format" = "Формат ссылки"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result — короткая ссылка, иначе ссылка, иначе файл. Также: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, коды даты из имён файлов и %n для новой строки."
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result - короткая ссылка, иначе ссылка, иначе файл. Также: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, коды даты из имён файлов и %n для новой строки."
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Copied to the Clipboard" = "Копирование в буфер обмена"
@@ -3306,22 +3255,22 @@
 "High" = "Высокая"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Тяните для выделения · Shift: квадрат · Alt: готовые размеры · Щелчок по окну или экрану · Enter — захват · Esc — отмена"
+"Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Тяните для выделения · Shift: квадрат · Alt: готовые размеры · Щелчок по окну или экрану · Enter - захват · Esc - отмена"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel" = "Тяните для выделения · Shift: квадрат · Щелчок по окну или экрану · Enter — захват · Esc — отмена"
+"Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel" = "Тяните для выделения · Shift: квадрат · Щелчок по окну или экрану · Enter - захват · Esc - отмена"
 
 # crates/captare/src/ui/overlay/view.rs
-"Draw a shape around the area · Esc to cancel" = "Обведите нужную область · Esc — отмена"
+"Draw a shape around the area · Esc to cancel" = "Обведите нужную область · Esc - отмена"
 
 # crates/captare/src/ui/overlay/view.rs
-"Click a window to capture it · Esc to cancel" = "Щёлкните по окну, чтобы захватить его · Esc — отмена"
+"Click a window to capture it · Esc to cancel" = "Щёлкните по окну, чтобы захватить его · Esc - отмена"
 
 # crates/captare/src/ui/overlay/view.rs
-"Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel" = "Щёлкните, чтобы взять цвет · Стрелки — сдвиг на пиксель · Колесо — масштаб · Esc — отмена"
+"Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel" = "Щёлкните, чтобы взять цвет · Стрелки - сдвиг на пиксель · Колесо - масштаб · Esc - отмена"
 
 # crates/captare/src/ui/overlay/view.rs
-"Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Тяните для измерения · Shift — привязка угла · Ctrl+C — копировать · Esc — закрыть"
+"Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Тяните для измерения · Shift - привязка угла · Ctrl+C - копировать · Esc - закрыть"
 
 # crates/captare/src/ui/overlay/view.rs, crates/captare/src/ui/pin.rs
 "Annotate (Ctrl+E)" = "Аннотировать (Ctrl+E)"
@@ -3345,7 +3294,7 @@
 "Cancel (Esc)" = "Отмена (Esc)"
 
 # crates/captare/src/ui/overlay/view.rs
-"Balloon text · Ctrl+Enter to finish" = "Текст выноски · Ctrl+Enter — завершить"
+"Balloon text · Ctrl+Enter to finish" = "Текст выноски · Ctrl+Enter - завершить"
 
 # crates/captare/src/ui/pin.rs
 "Save as… (Ctrl+S)" = "Сохранить как… (Ctrl+S)"
@@ -3786,7 +3735,7 @@
 "Task Failed" = "Ошибка задачи"
 
 # crates/captare/src/ui/tools/monitor_test.rs
-"{pattern} · H or right click shows the controls · Esc closes" = "{pattern} · H или правый щелчок — элементы управления · Esc — закрыть"
+"{pattern} · H or right click shows the controls · Esc closes" = "{pattern} · H или правый щелчок - элементы управления · Esc - закрыть"
 
 # crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect parameter (Image Effects), captare-upload: uploader setting (Destination Settings)
 "From" = "От"
@@ -4518,7 +4467,7 @@
 "Open an Image to Start Editing" = "Откройте изображение, чтобы начать редактирование"
 
 # crates/captare/src/ui/tools_more/photo.rs
-"Drag to choose the area · Enter applies · Esc cancels" = "Тяните, чтобы выбрать область · Enter — применить · Esc — отмена"
+"Drag to choose the area · Enter applies · Esc cancels" = "Тяните, чтобы выбрать область · Enter - применить · Esc - отмена"
 
 # crates/captare/src/ui/tools_more/photo.rs
 "Save Copy" = "Сохранить копию"
@@ -4563,7 +4512,7 @@
 "the clipboard has no image" = "в буфере обмена нет изображения"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
-"Pasted · drag to move, Enter to apply" = "Вставлено · тяните, чтобы переместить, Enter — применить"
+"Pasted · drag to move, Enter to apply" = "Вставлено · тяните, чтобы переместить, Enter - применить"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
 "The pasted image is larger than {max} px" = "Вставленное изображение больше {max} px"
@@ -4605,7 +4554,7 @@
 "Paste" = "Вставить"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
-"Ctrl+A Selects All · Arrows Move · Enter Applies" = "Ctrl+A — выделить всё · стрелки — перемещение · Enter — применить"
+"Ctrl+A Selects All · Arrows Move · Enter Applies" = "Ctrl+A - выделить всё · стрелки - перемещение · Enter - применить"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Mirror Drawing Horizontally" = "Зеркальное рисование по горизонтали"
@@ -4674,7 +4623,7 @@
 "Selection {w} × {h}" = "Выделение {w} × {h}"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
-"Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size" = "Правая кнопка — дополнительный цвет · средняя кнопка — прокрутка · Ctrl+колесо — масштаб · [ ] — размер кисти"
+"Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size" = "Правая кнопка - дополнительный цвет · средняя кнопка - прокрутка · Ctrl+колесо - масштаб · [ ] - размер кисти"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "New Canvas" = "Новый холст"
@@ -4708,9 +4657,6 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "Вписать в 512 px"
-
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg не установлен"
 
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "Видеоплеер"
@@ -4803,7 +4749,7 @@
 "The description will appear here." = "Здесь появится описание."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (сохранён — введите, чтобы заменить)"
+"•••••••• (stored - type to replace)" = "•••••••• (сохранён - введите, чтобы заменить)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "Вставьте ключ API"
@@ -4827,10 +4773,10 @@
 "Remove Key" = "Удалить ключ"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Конфиденциальность: при нажатии «Анализировать» изображение и запрос отправляются настроенному провайдеру. До этого ничего не отправляется, а без ключа API — вообще ничего."
+"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Конфиденциальность: при нажатии «Анализировать» изображение и запрос отправляются настроенному провайдеру. До этого ничего не отправляется, а без ключа API - вообще ничего."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Конфиденциальность: при нажатии «Анализировать» изображение и запрос отправляются на {host}. До этого ничего не отправляется, а без ключа API — вообще ничего."
+"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Конфиденциальность: при нажатии «Анализировать» изображение и запрос отправляются на {host}. До этого ничего не отправляется, а без ключа API - вообще ничего."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "Запрос"
@@ -5828,7 +5774,7 @@
 "API key" = "Ключ API"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "Срок действия (секунды, 60–15552000, необязательно)"
+"Expiration (seconds, 60-15552000, optional)" = "Срок действия (секунды, 60-15552000, необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "Имя пользователя / email"
@@ -5876,7 +5822,7 @@
 "API key (optional)" = "Ключ API (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "Длина ID файла (8–32)"
+"File ID length (8-32)" = "Длина ID файла (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Домен"
@@ -6323,7 +6269,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "Шаблон папки; поддерживаются токены имени вроде %y, %mo, %d."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "например, https://cdn.example.com — к нему добавляется ключ объекта."
+"e.g. https://cdn.example.com - the object key is appended." = "например, https://cdn.example.com - к нему добавляется ключ объекта."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "Возвращать подписанную GET-ссылку с ограниченным сроком (макс. 604800 = 7 дней) для приватных бакетов."
@@ -6350,7 +6296,7 @@
 "OpenSSH private key file; used instead of the password." = "Файл закрытого ключа OpenSSH; используется вместо пароля."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Папка на сервере; работают коды имён, такие как %y, %mo, %d и %host. Начинается в папке входа, а с начальным / — в корне сервера."
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "Папка на сервере; работают коды имён, такие как %y, %mo, %d и %host. Начинается в папке входа, а с начальным / - в корне сервера."
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = домашний путь HTTP + подпапка + имя файла. Пусто = <protocol>://host/sub-folder/file. %host = хост."
@@ -6368,7 +6314,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (поддерживаются SMB2/3, подпись и шифрование)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "например, https://files.example.com — добавляются подпапка и имя файла."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "например, https://files.example.com - добавляются подпапка и имя файла."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "например, /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub или точка монтирования NFS"
@@ -6386,10 +6332,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "например, https://files.example/{path} — {path} это путь загруженного файла."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "например, https://files.example/{path} - {path} это путь загруженного файла."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "например, https://cloud.example — оставьте пустым для обычного WebDAV."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "например, https://cloud.example - оставьте пустым для обычного WebDAV."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "например, https://seafile.example.com"
@@ -6437,13 +6383,13 @@
 "From https://paste.ee/account/api" = "С https://paste.ee/account/api"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "например, https://hastebin.example — документы отправляются POST-запросом на /documents."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "например, https://hastebin.example - документы отправляются POST-запросом на /documents."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "Зарегистрируйте приложение OAuth на https://app.bitly.com/settings/api/oauth/ — или пропустите вход и вставьте универсальный токен доступа ниже."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "Зарегистрируйте приложение OAuth на https://app.bitly.com/settings/api/oauth/ - или пропустите вход и вставьте универсальный токен доступа ниже."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "например, https://sho.rt — API находится по адресу /yourls-api.php"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "например, https://sho.rt - API находится по адресу /yourls-api.php"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "например, https://polr.example.com"
@@ -6624,7 +6570,7 @@
 "With JSON or XML: the body text. {input} and {filename} are filled in." = "При JSON или XML: текст тела запроса. Подставляются {input} и {filename}."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Where the link is in the answer, such as {json:data.link}. Leave it empty when the answer is just the link." = "Где в ответе ссылка, например {json:data.link}. Оставьте пустым, если ответ — это сама ссылка."
+"Where the link is in the answer, such as {json:data.link}. Leave it empty when the answer is just the link." = "Где в ответе ссылка, например {json:data.link}. Оставьте пустым, если ответ - это сама ссылка."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Optional thumbnail and deletion links, found the same way." = "Необязательные ссылки на миниатюру и удаление, находятся так же."
@@ -6648,7 +6594,7 @@
 "Headers sends your API key with every upload." = "Headers отправляет ваш ключ API при каждой загрузке."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"FileFormName is the form field the service reads the file from." = "FileFormName — поле формы, из которого сервис читает файл."
+"FileFormName is the form field the service reads the file from." = "FileFormName - поле формы, из которого сервис читает файл."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL and DeletionURL pick the links out of the answer." = "URL и DeletionURL извлекают ссылки из ответа."
@@ -6660,7 +6606,7 @@
 "Save and Test" = "Сохраните и проверьте"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Click Save, then Test. Captare uploads a small sample and shows the links it found or the server's answer. HTTP 401 or 403 usually means a wrong API key, 404 a wrong address, and \"JSON path not found\" a path that does not match the answer shown." = "Нажмите «Сохранить», затем «Проверить». Captare загрузит небольшой образец и покажет найденные ссылки или ответ сервера. HTTP 401 или 403 обычно означает неверный ключ API, 404 — неверный адрес, а «JSON path not found» — путь, который не совпадает с показанным ответом."
+"Click Save, then Test. Captare uploads a small sample and shows the links it found or the server's answer. HTTP 401 or 403 usually means a wrong API key, 404 a wrong address, and \"JSON path not found\" a path that does not match the answer shown." = "Нажмите «Сохранить», затем «Проверить». Captare загрузит небольшой образец и покажет найденные ссылки или ответ сервера. HTTP 401 или 403 обычно означает неверный ключ API, 404 - неверный адрес, а «JSON path not found» - путь, который не совпадает с показанным ответом."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Use It" = "Используйте его"
@@ -6708,7 +6654,7 @@
 "Text or Paste Upload" = "Загрузка текста или вставки"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Sends text as a form field; the answer is the link." = "Отправляет текст как поле формы; ответ — это ссылка."
+"Sends text as a form field; the answer is the link." = "Отправляет текст как поле формы; ответ - это ссылка."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "The whole answer." = "Весь ответ."
@@ -6838,7 +6784,7 @@
 "Check for Updates Automatically" = "Проверять обновления автоматически"
 "Once a day; Captare asks before downloading and installing anything" = "Раз в день; Captare спрашивает, прежде чем что-либо скачивать и устанавливать"
 "Check At" = "Время проверки"
-"24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-часовой формат, например 00:00 — полночь; если компьютер в это время выключен, Captare проверит при следующем запуске"
+"24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-часовой формат, например 00:00 - полночь; если компьютер в это время выключен, Captare проверит при следующем запуске"
 "Not a valid time; checking at 00:00 instead." = "Неверное время; проверка будет в 00:00."
 "Update Badge" = "Значок обновления"
 "Show a \"!\" on the tray icon while an update is available" = "Показывать «!» на значке в трее, когда доступно обновление"
@@ -6864,3 +6810,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "Обновление будет установлено после завершения записи."
 "Update installed" = "Обновление установлено"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "Объединить изображения"
+"Copying failed" = "Не удалось скопировать"
+"Download" = "Скачать"
+"Download failed" = "Не удалось скачать"
+"Downloaded" = "Скачано"
+"Downloading FFmpeg…" = "Скачивание FFmpeg…"
+"FFmpeg is ready" = "FFmpeg готов"
+"File Name with Extension" = "Имя файла с расширением"
+"Image Dimensions" = "Размеры изображения"
+"Recording and the video tools need it. This happens only once." = "Он нужен для записи и инструментов видео. Это происходит только один раз."
+"Resize Image" = "Изменить размер изображения"
+"Resize Images" = "Изменить размер изображений"
+"Run Action" = "Выполнить действие"
+"Search with Bing Visual Search" = "Искать в Bing Visual Search"
+"Search with Google Lens" = "Искать в Google Lens"
+"Short link copied" = "Короткая ссылка скопирована"
+"Trim GIF" = "Обрезать GIF"
+"Trim Video" = "Обрезать видео"
+"Markdown Linked Thumbnail" = "Миниатюра со ссылкой Markdown"
+"HTML Linked Thumbnail" = "Миниатюра со ссылкой HTML"
+"BBCode Linked Thumbnail" = "Миниатюра со ссылкой BBCode"
+"File URI" = "URI файла"
+"Delete {n} file from disk?" = { one = "Удалить {n} файл с диска?", few = "Удалить {n} файла с диска?", many = "Удалить {n} файлов с диска?" }

@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod history;
 pub mod naming;
 pub mod paths;
+pub mod programs;
 pub mod result_format;
 pub mod task;
 

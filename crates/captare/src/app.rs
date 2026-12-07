@@ -124,6 +124,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         // "Start Minimized to Tray" says, so a new install doesn't seem to do nothing.
         let first_run = crate::updater::first_run_of_this_version();
         crate::updater::start(cx);
+        crate::ffmpeg::announce(cx);
         ui::recording::warm_up(cx);
         #[cfg(windows)]
         cx.set_reduce_motion(!captare_capture::animations_enabled());
