@@ -17,12 +17,14 @@ copied from crates.io with these changes:
 3. `src/linux/x11/window.rs` + `src/linux/x11/client.rs`: `WindowKind::PopUp` windows
    (override-redirect) are created exactly at their bounds (no `+2` x offset, which shifted
    capture overlays by two pixels), and a popup opened with `focus: true` takes the keyboard
-   focus (`SetInputFocus`) on `MapNotify` — no window manager focuses override-redirect
+   focus (`SetInputFocus`) on `MapNotify` - no window manager focuses override-redirect
    windows, so Escape and tool keys never reached the overlay. Field `focus_on_map`.
 4. `src/linux/wayland/client.rs`: `wl_keyboard` `modifiers` / `key` events that arrive
    before any `keymap` are ignored instead of panicking (`unwrap` on the xkb state).
    Wayfire (and other compositors) with no keyboard attached yet send `enter` +
    `modifiers` without a keymap; the first virtual or hot-plugged keyboard brings it.
+5. `src/linux/platform.rs`: the system's own font (`.SystemUIFont`) ends the list of fallback
+   families. With none of the listed ones installed, the first window panicked.
 
 Drop this copy (and the `[patch.crates-io]` entry in the workspace `Cargo.toml`) once
 upstream ships these fixes.

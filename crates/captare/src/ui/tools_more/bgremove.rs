@@ -16,7 +16,7 @@ use crate::ui::widgets::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Params {
-    /// 0–100 (percent of the RGB cube diagonal).
+    /// 0-100 (percent of the RGB cube diagonal).
     tolerance: f32,
     /// Edge feather radius in pixels (scaled down for previews).
     feather: u32,
@@ -215,7 +215,7 @@ pub(super) struct BgRemover {
     busy: bool,
 }
 
-pub(super) fn open(cx: &mut App) {
+pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Background Remover"), 1040.0, 700.0, (720.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
@@ -236,8 +236,7 @@ pub(super) fn open(cx: &mut App) {
                 status: String::new(),
                 busy: false,
             };
-            #[cfg(debug_assertions)]
-            if let Some(f) = test_files().into_iter().next() {
+            if let Some(f) = file {
                 v.load(f, cx);
                 return v;
             }

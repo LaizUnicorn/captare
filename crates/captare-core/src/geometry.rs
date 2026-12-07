@@ -1,10 +1,10 @@
 //! Multi-monitor, mixed-DPI geometry.
 //!
 //! Coordinates come in two spaces:
-//! * **Logical** – the compositor's global desktop space (what Wayland calls the logical
+//! * **Logical** - the compositor's global desktop space (what Wayland calls the logical
 //!   layout, what X11 calls screen coordinates divided by the scale). Selections, window
 //!   rectangles and overlay positions use this space.
-//! * **Physical** – the actual pixels of one monitor's framebuffer.
+//! * **Physical** - the actual pixels of one monitor's framebuffer.
 //!
 //! Each [`Monitor`] knows its logical rectangle and its scale, so a logical region that
 //! spans monitors of different scale can be cut out of each monitor's image at that

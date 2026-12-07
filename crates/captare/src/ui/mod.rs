@@ -7,6 +7,7 @@ pub mod dialogs;
 pub mod editor;
 pub mod effects;
 pub mod emoji;
+pub mod entry_menu;
 pub mod history_window;
 pub mod main_window;
 pub mod menu;

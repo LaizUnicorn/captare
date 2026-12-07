@@ -438,7 +438,8 @@ fn extension_for(bytes: &[u8], content_type: Option<&str>) -> Option<&'static st
     })
 }
 
-fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyhow::Result<PathBuf> {
+/// Download `url` into a private temporary folder (kept for an hour).
+pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyhow::Result<PathBuf> {
     const MAX: u64 = 200 * 1024 * 1024;
     let mut current = captare_upload::http::validate_url(url, settings.allow_insecure_http)?;
     // Honour the user's proxy like every other request (a proxy/Tor user must not leak

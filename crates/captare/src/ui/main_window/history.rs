@@ -31,6 +31,7 @@ impl MainWindow {
             EntryKind::File => "file",
         };
         let menu_open = self.menu.open == Some(MenuKey::History(id));
+        let marked = self.marked.contains(&id);
         let group: SharedString = format!("hcard-{id}").into();
         let accent = t.accent;
         div()
@@ -60,11 +61,20 @@ impl MainWindow {
                     .overflow_hidden()
                     .bg(t.bg_alt)
                     .border_1()
-                    .border_color(if menu_open { accent } else { with_alpha(t.border, 0.6) })
+                    .border_color(if menu_open || marked { accent } else { with_alpha(t.border, 0.6) })
+                    .when(marked, |d| d.border_2())
                     // Highlight while the pointer is anywhere on the card, the "⋯" button included.
                     .group_hover(group.clone(), move |s| s.border_color(accent))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |mw, _, window, cx| mw.open_preview(i, window, cx)))
+                    .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
+                        let m = ev.modifiers();
+                        if m.control || m.platform || m.shift {
+                            mw.mark(id, m.shift, window, cx);
+                        } else {
+                            mw.marked.clear();
+                            mw.open_preview(i, window, cx);
+                        }
+                    }))
                     .child(match thumb {
                         Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
                         None => icon(kind_icon, t.text_muted, 32.0).into_any_element(),
@@ -119,7 +129,7 @@ impl MainWindow {
                     .px_1()
                     .text_sm()
                     .truncate()
-                    .text_color(if menu_open { t.accent } else { t.text })
+                    .text_color(if menu_open || marked { t.accent } else { t.text })
                     .tooltip(text_tooltip(e.file_name.clone()))
                     .child(e.file_name.clone()),
             )
@@ -185,7 +195,7 @@ impl MainWindow {
         let empty = (self.history.is_empty() && !self.history_loading).then(|| match &self.history_error {
             Some(err) => div().py_12().flex().justify_center().child(div().max_w(px(560.0)).text_sm().text_color(t.danger).child(trf!("Cannot read the history: {error}", error = err))),
             None => div().py_12().flex().justify_center().child(muted(
-                if filtered { tr("No entries match the search or filter.") } else { tr("Nothing here yet — your captures and uploads will appear here.") },
+                if filtered { tr("No entries match the search or filter.") } else { tr("Nothing here yet - your captures and uploads will appear here.") },
                 t,
             )),
         });

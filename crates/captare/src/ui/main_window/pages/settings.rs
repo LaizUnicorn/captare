@@ -187,7 +187,7 @@ impl MainWindow {
             card(Some(tr("Updates")), t)
                 .child(row(
                     tr("Check for Updates Automatically"),
-                    Some(tr("Once a day; Captare asks before downloading and installing anything")),
+                    Some(tr("Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking")),
                     self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
                     t,
                 ))
@@ -987,6 +987,7 @@ impl MainWindow {
                 .checked(n.placement == p)
             })
             .collect(),
+            ChoiceMenu::ArchiveFormat => self.archive_format_menu(cx),
             ChoiceMenu::WorkflowDest(..) | ChoiceMenu::WorkflowFallback(..) | ChoiceMenu::WorkflowEffects(_) => self.workflow_choice_menu(which, cx),
             ChoiceMenu::Click(button) => {
                 let current = [n.left_click, n.right_click, n.middle_click][button.min(2) as usize];

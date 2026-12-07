@@ -56,9 +56,9 @@ pub fn uri_encode(s: &str, keep_slash: bool) -> String {
 
 /// Compute the `Authorization` header value.
 ///
-/// * `canonical_uri` – already URI-encoded path (e.g. `/bucket/key%20name.png`).
-/// * `query` – decoded `(name, value)` pairs.
-/// * `headers` – every header to sign (must include `host` and `x-amz-date`).
+/// * `canonical_uri` - already URI-encoded path (e.g. `/bucket/key%20name.png`).
+/// * `query` - decoded `(name, value)` pairs.
+/// * `headers` - every header to sign (must include `host` and `x-amz-date`).
 pub fn authorization(
     creds: &Credentials,
     method: &str,

@@ -73,7 +73,7 @@ impl Editor {
         self.sel = (0..self.doc.shapes.len()).collect();
     }
 
-    /// Shapes whose bounds intersect the image rectangle `a`–`b`.
+    /// Shapes whose bounds intersect the image rectangle `a`-`b`.
     pub(super) fn shapes_in(&self, a: IPoint, b: IPoint) -> Vec<usize> {
         let (x0, y0, x1, y1) = (a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
         self.doc

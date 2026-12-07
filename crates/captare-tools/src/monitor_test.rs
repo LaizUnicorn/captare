@@ -142,7 +142,7 @@ pub fn render(p: &Pattern, w: u32, h: u32) -> RgbaImage {
             }
         }),
         Kind::Sharpness => RgbaImage::from_fn(w, h, |x, y| {
-            // Quadrants of 1–4 px alternating lines (vertical on the left half, horizontal
+            // Quadrants of 1-4 px alternating lines (vertical on the left half, horizontal
             // on the right): blur or scaling shows as gray.
             let quad = (if x < w / 2 { 0 } else { 1 }) + if y < h / 2 { 0 } else { 2 };
             let period = quad + 1;

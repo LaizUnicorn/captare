@@ -115,7 +115,7 @@ pub(super) fn rect_points(a: Px, b: Px, filled: bool) -> Vec<Px> {
     v
 }
 
-/// Ellipse inscribed in the box `a`–`b` (pixel-perfect, symmetric), outline or filled.
+/// Ellipse inscribed in the box `a`-`b` (pixel-perfect, symmetric), outline or filled.
 pub(super) fn ellipse_points(a: Px, b: Px, filled: bool) -> Vec<Px> {
     let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
     let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
@@ -233,7 +233,7 @@ pub(super) fn image_palette(img: &RgbaImage, max: usize) -> Vec<Color> {
     v.into_iter().take(max).map(|(c, _)| c).collect()
 }
 
-/// Copy of the `a`–`b` rectangle (inclusive), clipped to the image.
+/// Copy of the `a`-`b` rectangle (inclusive), clipped to the image.
 pub(super) fn copy_rect(img: &RgbaImage, a: Px, b: Px) -> Option<(Px, RgbaImage)> {
     let x0 = a.0.min(b.0).max(0);
     let y0 = a.1.min(b.1).max(0);

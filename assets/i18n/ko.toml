@@ -9,6 +9,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare가 {version}(으)로 업데이트되었습니다"
+"FFmpeg was updated to {version}" = "FFmpeg이 {version}(으)로 업데이트되었습니다"
+"Cannot update FFmpeg" = "FFmpeg을 업데이트할 수 없습니다"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "창이 작업 중인 화면 뒤에 열려 있습니다."
@@ -1383,67 +1385,16 @@
 "Copy URL" = "URL 복사"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "단축 URL 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "섬네일 URL 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "삭제 URL 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "Markdown 이미지 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "Markdown 링크 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "HTML 이미지 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "HTML 링크 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "BBCode 이미지 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "BBCode 링크 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "Markdown 링크 섬네일 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "HTML 링크 섬네일 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "BBCode 링크 섬네일 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "파일 경로 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "파일 URI 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "파일 이름 복사"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "태그 편집…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "파일 이름 바꾸기…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "삭제 URL 열기"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "기록에서 제거"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "디스크에서 파일 삭제…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "{name} 복사"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "모든 호스트"
@@ -1524,7 +1475,7 @@
 "No entries match the search or filters." = "검색어나 필터와 일치하는 항목이 없습니다."
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "아직 기록이 없습니다. 캡처와 업로드가 여기에 표시됩니다."
+"No history yet - captures and uploads appear here." = "아직 기록이 없습니다. 캡처와 업로드가 여기에 표시됩니다."
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "불러오는 중…"
@@ -1581,7 +1532,7 @@
 "No entries match the search or filter." = "검색어나 필터와 일치하는 항목이 없습니다."
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "아직 아무것도 없습니다. 캡처와 업로드가 여기에 표시됩니다."
+"Nothing here yet - your captures and uploads will appear here." = "아직 아무것도 없습니다. 캡처와 업로드가 여기에 표시됩니다."
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "홈"
@@ -4694,9 +4645,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "512px에 맞춤"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "FFmpeg가 설치되지 않음"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "동영상 플레이어"
 
@@ -4788,7 +4736,7 @@
 "The description will appear here." = "설명이 여기에 표시됩니다."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "•••••••• (저장됨 — 입력하면 교체됨)"
+"•••••••• (stored - type to replace)" = "•••••••• (저장됨 - 입력하면 교체됨)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "API 키를 붙여 넣으세요"
@@ -5813,7 +5761,7 @@
 "API key" = "API 키"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "만료 (초, 60–15552000, 선택 사항)"
+"Expiration (seconds, 60-15552000, optional)" = "만료 (초, 60-15552000, 선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "사용자 이름 / 이메일"
@@ -5861,7 +5809,7 @@
 "API key (optional)" = "API 키 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "파일 ID 길이 (8–32)"
+"File ID length (8-32)" = "파일 ID 길이 (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "도메인"
@@ -6308,7 +6256,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "폴더 템플릿입니다. %y, %mo, %d 같은 이름 토큰을 지원합니다."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "예: https://cdn.example.com – 객체 키가 뒤에 추가됩니다."
+"e.g. https://cdn.example.com - the object key is appended." = "예: https://cdn.example.com - 객체 키가 뒤에 추가됩니다."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "비공개 버킷용으로 기한이 있는 미리 서명된 GET 링크를 반환합니다 (최대 604800 = 7일)."
@@ -6353,7 +6301,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path (SMB2/3, 서명 및 암호화 지원)"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "예: https://files.example.com – 하위 폴더와 파일 이름이 뒤에 추가됩니다."
+"e.g. https://files.example.com - sub-folder and file name are appended." = "예: https://files.example.com - 하위 폴더와 파일 이름이 뒤에 추가됩니다."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "예: /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub 또는 NFS 마운트 지점"
@@ -6371,10 +6319,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud: https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "예: https://files.example/{path} – {path}는 업로드된 경로입니다."
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "예: https://files.example/{path} - {path}는 업로드된 경로입니다."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "예: https://cloud.example – 일반 WebDAV는 비워 두세요."
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "예: https://cloud.example - 일반 WebDAV는 비워 두세요."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "예: https://seafile.example.com"
@@ -6422,13 +6370,13 @@
 "From https://paste.ee/account/api" = "https://paste.ee/account/api에서 확인하세요"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "예: https://hastebin.example – 문서는 /documents로 POST됩니다."
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "예: https://hastebin.example - 문서는 /documents로 POST됩니다."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/에서 OAuth 앱을 등록하거나, 로그인을 건너뛰고 아래에 일반 액세스 토큰을 붙여 넣으세요."
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "https://app.bitly.com/settings/api/oauth/에서 OAuth 앱을 등록하거나, 로그인을 건너뛰고 아래에 일반 액세스 토큰을 붙여 넣으세요."
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "예: https://sho.rt – API는 /yourls-api.php입니다"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "예: https://sho.rt - API는 /yourls-api.php입니다"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "예: https://polr.example.com"
@@ -6821,7 +6769,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "메인 창을 닫아도 Captare가 트레이에서 계속 실행됩니다. 끄면 Captare가 종료됩니다"
 "Updates" = "업데이트"
 "Check for Updates Automatically" = "자동으로 업데이트 확인"
-"Once a day; Captare asks before downloading and installing anything" = "하루에 한 번. 다운로드하거나 설치하기 전에 항상 묻습니다"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "하루에 한 번. Captare 자체를 업데이트하기 전에는 묻고, Captare 전용 FFmpeg은 묻지 않고 업데이트합니다"
 "Check At" = "확인 시각"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24시간 형식(예: 자정은 00:00). 그때 컴퓨터가 꺼져 있으면 다음 실행 시 확인합니다"
 "Not a valid time; checking at 00:00 instead." = "올바른 시각이 아닙니다. 대신 00:00에 확인합니다."
@@ -6849,3 +6797,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "녹화가 끝나면 업데이트가 설치됩니다."
 "Update installed" = "업데이트 설치됨"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "이미지 합치기"
+"Copying failed" = "복사 실패"
+"Download" = "다운로드"
+"Download failed" = "다운로드 실패"
+"Downloaded" = "다운로드됨"
+"Downloading FFmpeg…" = "FFmpeg 다운로드 중…"
+"FFmpeg is ready" = "FFmpeg 준비 완료"
+"File Name with Extension" = "확장자를 포함한 파일 이름"
+"Image Dimensions" = "이미지 크기"
+"Recording and the video tools need it. This happens only once." = "녹화와 동영상 도구에 필요합니다. 한 번만 다운로드합니다."
+"Resize Image" = "이미지 크기 조정"
+"Resize Images" = "이미지 크기 조정"
+"Run Action" = "작업 실행"
+"Search with Bing Visual Search" = "Bing Visual Search로 검색"
+"Search with Google Lens" = "Google Lens로 검색"
+"Short link copied" = "짧은 링크 복사됨"
+"Trim GIF" = "GIF 자르기"
+"Trim Video" = "동영상 자르기"
+"Markdown Linked Thumbnail" = "Markdown 링크 썸네일"
+"HTML Linked Thumbnail" = "HTML 링크 썸네일"
+"BBCode Linked Thumbnail" = "BBCode 링크 썸네일"
+"File URI" = "파일 URI"
+"Delete {n} file from disk?" = { other = "디스크에서 파일 {n}개를 삭제할까요?" }

@@ -266,7 +266,7 @@ impl Uploader for Hastebin {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("url", "Server URL", Text).help("e.g. https://hastebin.example – documents are POSTed to /documents."),
+            SettingField::new("url", "Server URL", Text).help("e.g. https://hastebin.example - documents are POSTed to /documents."),
             SettingField::new("token", "Bearer token (optional)", Secret),
             SettingField::new("raw", "Return raw URL", Bool).default("false"),
         ]
@@ -369,7 +369,7 @@ impl Uploader for Slexy {
             ("tabtype", "real"),
         ]))?;
         if !resp.is_success() || !resp.url.contains("/view/") {
-            bail!("Slexy did not create a paste (HTTP {}) – the service may be discontinued", resp.status);
+            bail!("Slexy did not create a paste (HTTP {}) - the service may be discontinued", resp.status);
         }
         Ok(UploadResult::with_url("Slexy", resp.url.clone(), ""))
     }

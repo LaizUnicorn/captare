@@ -74,7 +74,7 @@ pub const PAGE_OFFSET: &str = "CAPTARE_TEST_PAGE_OFFSET";
 /// Home page: scroll the card grid to this row once the history has loaded.
 pub const HOME_SCROLL: &str = "CAPTARE_TEST_HOME_SCROLL";
 
-/// History window: `view[:index[:extra]]` once loaded — view `list`, `grid` or `stats`;
+/// History window: `view[:index[:extra]]` once loaded - view `list`, `grid` or `stats`;
 /// select entry `index` (or a range `a-b`); extra `menu` (context menu), `host` / `sort` (drop-downs),
 /// `tags` (tag editor) or `delete` (delete confirmation).
 pub const HISTORY_WINDOW: &str = "CAPTARE_TEST_HISTORY_WINDOW";

@@ -97,8 +97,8 @@ pub struct Style {
     pub bold: bool,
     pub italic: bool,
     pub corner_radius: f32,
-    /// Blur radius (Blur), block size (Pixelate), zoom factor 1–16 (Magnify),
-    /// dim strength 0–100 (Spotlight).
+    /// Blur radius (Blur), block size (Pixelate), zoom factor 1-16 (Magnify),
+    /// dim strength 0-100 (Spotlight).
     pub effect_strength: f32,
     /// Dashed outlines (rectangles, ellipses, lines, arrows). Kept for older documents;
     /// `border_style` is the full setting (a `Solid` style with `dashed` set draws `Dash`).
@@ -383,7 +383,7 @@ pub struct Shape {
     #[serde(default)]
     pub rotation: f32,
     /// Line/Arrow center point the line curves through (ShareX "center points"), in
-    /// segment-relative coordinates: `x` along start→end (0–1), `y` perpendicular as a
+    /// segment-relative coordinates: `x` along start→end (0-1), `y` perpendicular as a
     /// fraction of the length. Relative, so it survives moves and scaling unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bend: Option<Point>,

@@ -34,7 +34,7 @@ struct Analyze {
     error: bool,
 }
 
-pub fn open_analyze(cx: &mut App) {
+pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Analyze Image"), 940.0, 640.0, (620.0, 460.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
@@ -58,8 +58,7 @@ pub fn open_analyze(cx: &mut App) {
                 status: String::new(),
                 error: false,
             };
-            // Debug builds only (no-op in release): preload a file for visual checks.
-            if let Some(p) = crate::debug_hooks::files().into_iter().next() {
+            if let Some(p) = file {
                 a.load_file(p, cx);
             }
             a
@@ -367,7 +366,7 @@ impl Analyze {
             t,
         );
         let field = |label: &'static str, el: gpui::AnyElement| div().flex().flex_col().gap_1().child(div().text_xs().text_color(t.text_muted).child(label)).child(el);
-        let key_placeholder = if self.has_key { tr("•••••••• (stored — type to replace)") } else { tr("Paste your API key") };
+        let key_placeholder = if self.has_key { tr("•••••••• (stored - type to replace)") } else { tr("Paste your API key") };
         let host = host_of(&base);
         let settings = card(Some(tr("AI Image Analysis Settings")), t)
             .flex_none()

@@ -70,7 +70,7 @@ work on:
 | Feature | Programs |
 |---|---|
 | Screen recording on Wayland | GStreamer with its PipeWire plugin (`gst-plugin-pipewire` / `gstreamer1.0-pipewire`), plus `gst-plugins-base` |
-| GIF export, video tools | `ffmpeg` |
+| Screen recording, GIF export, video tools | `ffmpeg`. One in the system's program folders is used first, then Captare's own copy, which is downloaded the first time it is needed and kept up to date by the update check |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 
@@ -231,8 +231,8 @@ folder, out of the binary, and refuses a binary that still contains them.
 | Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs a source tarball in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
 | AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
-| Windows | `cargo build --release -p captare`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
-| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download) and a release build |
+| Windows | `cargo build --release -p captare`, `pwsh packaging\windows\fetch-ffmpeg.ps1 target\release`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
+| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download), a release build and `fetch-ffmpeg.ps1` as above |
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built
 on. Release AppImages are built on Ubuntu 22.04 (glibc 2.35), so one built on a newer

@@ -9,7 +9,7 @@
 //!   literal JSON such as `{"a":1}` passes through unchanged.
 //! * A backslash escapes only `{`, `}`, `|` and `\`; before any other character it is
 //!   kept (ShareX drops it). `\\w` therefore means `\w` in both programs, while `\w`
-//!   works in Captare only — [`crate::sxcu::sharex_issues`] reports such spots.
+//!   works in Captare only - [`crate::sxcu::sharex_issues`] reports such spots.
 //! * A missing `{json:…}`/`{xml:…}` value is an error (ShareX substitutes an empty
 //!   string), so a wrong path is reported instead of producing a broken URL.
 //!
@@ -1263,7 +1263,7 @@ mod tests {
         assert_eq!(convert_legacy("$header:Location$", &[]), "{header:Location}");
         assert_eq!(convert_legacy("cost $5 {x}", &[]), "cost $5 \\{x\\}");
         assert_eq!(convert_legacy("Basic $base64:u:p$", &[]), "Basic {base64:u:p}");
-        // ShareX 12.4–13.7 style: inline pattern.
+        // ShareX 12.4-13.7 style: inline pattern.
         assert_eq!(convert_legacy("$regex:id=(\\w+)|1$", &[]), "{regex:id=(\\w+)|1}");
         // Pre-12.4 style: an index into RegexList, inlined so the result is plain ShareX syntax.
         let list = vec!["id=(\\w+)".to_string(), "x(.)y|zzz".to_string()];

@@ -1,6 +1,6 @@
 //! User-defined actions (ShareX "Actions"): run an external program on a file.
 //!
-//! The program is executed directly with an explicit argv – never through a shell – so
+//! The program is executed directly with an explicit argv - never through a shell - so
 //! file names and URLs can never inject commands or extra arguments. Each configured
 //! argument stays exactly one argv element after placeholder substitution.
 
@@ -77,7 +77,8 @@ impl Placeholders {
     }
 }
 
-fn ext_matches(action: &CustomAction, input: &Path) -> bool {
+/// Whether `action` is for files like `input`.
+pub fn applies_to(action: &CustomAction, input: &Path) -> bool {
     if action.extensions.is_empty() {
         return true;
     }
@@ -115,7 +116,7 @@ pub fn prepare(action: &CustomAction, input: &Path, url: Option<&str>) -> Result
 /// extension and the file exists afterwards; `Ok(None)` when the action does not apply,
 /// or its program still runs after `wait` (it may be an editor in use: it is left alone).
 pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, wait: Duration) -> Result<Option<PathBuf>> {
-    if !ext_matches(action, input) {
+    if !applies_to(action, input) {
         return Ok(None);
     }
     proc::require_file(input)?;

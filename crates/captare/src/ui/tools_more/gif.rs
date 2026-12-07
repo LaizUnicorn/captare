@@ -97,7 +97,7 @@ pub(super) struct GifTrimmer {
     busy: bool,
 }
 
-pub(super) fn open(cx: &mut App) {
+pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("GIF Trimmer"), 820.0, 700.0, (600.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
@@ -114,8 +114,7 @@ pub(super) fn open(cx: &mut App) {
                 status: String::new(),
                 busy: false,
             };
-            #[cfg(debug_assertions)]
-            if let Some(f) = test_files().into_iter().next() {
+            if let Some(f) = file {
                 v.load(f, cx);
                 return v;
             }

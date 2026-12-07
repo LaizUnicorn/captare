@@ -24,6 +24,8 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare 已更新到 {version}"
+"FFmpeg was updated to {version}" = "FFmpeg 已更新到 {version}"
+"Cannot update FFmpeg" = "无法更新 FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
@@ -1398,67 +1400,16 @@
 "Copy URL" = "复制 URL"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Copy Short URL" = "复制短网址"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Thumbnail URL" = "复制缩略图 URL"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Deletion URL" = "复制删除 URL"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Image" = "复制 Markdown 图像"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Link" = "复制 Markdown 链接"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Image" = "复制 HTML 图像"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Link" = "复制 HTML 链接"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Image" = "复制 BBCode 图像"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Link" = "复制 BBCode 链接"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy Markdown Linked Thumbnail" = "复制 Markdown 带链接缩略图"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy HTML Linked Thumbnail" = "复制 HTML 带链接缩略图"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy BBCode Linked Thumbnail" = "复制 BBCode 带链接缩略图"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Path" = "复制文件路径"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File URI" = "复制文件 URI"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy File Name" = "复制文件名"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Edit Tags…" = "编辑标签…"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "重命名文件…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Open Deletion URL" = "打开删除 URL"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs
 "Remove from History" = "从历史记录中移除"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk…" = "从磁盘删除文件…"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Copy {name}" = "复制 {name}"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "所有主机"
@@ -1539,7 +1490,7 @@
 "No entries match the search or filters." = "没有符合搜索或筛选条件的条目。"
 
 # crates/captare/src/ui/history_window/views.rs
-"No history yet — captures and uploads appear here." = "还没有历史记录 — 捕获和上传的内容会显示在这里。"
+"No history yet - captures and uploads appear here." = "还没有历史记录 - 捕获和上传的内容会显示在这里。"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "正在加载…"
@@ -1596,7 +1547,7 @@
 "No entries match the search or filter." = "没有符合搜索或筛选条件的条目。"
 
 # crates/captare/src/ui/main_window/history.rs
-"Nothing here yet — your captures and uploads will appear here." = "这里还什么都没有 — 你的捕获和上传会显示在这里。"
+"Nothing here yet - your captures and uploads will appear here." = "这里还什么都没有 - 你的捕获和上传会显示在这里。"
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "主页"
@@ -4709,9 +4660,6 @@
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Fit 512 px" = "适应 512 px"
 
-# crates/captare/src/ui/tools_more/video.rs
-"FFmpeg is not installed" = "未安装 FFmpeg"
-
 # crates/captare/src/ui/tools_more/video.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Player" = "视频播放器"
 
@@ -4803,7 +4751,7 @@
 "The description will appear here." = "描述将显示在这里。"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored — type to replace)" = "••••••••（已保存 — 输入以替换）"
+"•••••••• (stored - type to replace)" = "••••••••（已保存 - 输入以替换）"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Paste your API key" = "粘贴你的 API 密钥"
@@ -5828,7 +5776,7 @@
 "API key" = "API 密钥"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expiration (seconds, 60–15552000, optional)" = "过期时间（秒，60–15552000，可选）"
+"Expiration (seconds, 60-15552000, optional)" = "过期时间（秒，60-15552000，可选）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username / email" = "用户名 / 电子邮件"
@@ -5876,7 +5824,7 @@
 "API key (optional)" = "API 密钥（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8–32)" = "文件 ID 长度（8–32）"
+"File ID length (8-32)" = "文件 ID 长度（8-32）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "域名"
@@ -6323,7 +6271,7 @@
 "Folder template; name tokens like %y, %mo, %d are supported." = "文件夹模板；支持 %y、%mo、%d 等名称标记。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cdn.example.com – the object key is appended." = "例如 https://cdn.example.com – 会追加对象键。"
+"e.g. https://cdn.example.com - the object key is appended." = "例如 https://cdn.example.com - 会追加对象键。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets." = "为私有存储桶返回有时限的预签名 GET 链接（最长 604800 = 7 天）。"
@@ -6368,7 +6316,7 @@
 "smb://server/share/optional/path (SMB2/3, signing and encryption supported)" = "smb://server/share/optional/path（SMB2/3，支持签名和加密）"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example.com – sub-folder and file name are appended." = "例如 https://files.example.com – 会追加子文件夹和文件名。"
+"e.g. https://files.example.com - sub-folder and file name are appended." = "例如 https://files.example.com - 会追加子文件夹和文件名。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. /mnt/nas/screenshots, /run/user/1000/gvfs/smb-share:server=nas,share=pub, or an NFS mount point" = "例如 /mnt/nas/screenshots、/run/user/1000/gvfs/smb-share:server=nas,share=pub 或 NFS 挂载点"
@@ -6386,10 +6334,10 @@
 "Nextcloud: https://cloud.example/remote.php/dav/files/<user>" = "Nextcloud：https://cloud.example/remote.php/dav/files/<user>"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://files.example/{path} – {path} is the uploaded path." = "例如 https://files.example/{path} – {path} 为上传后的路径。"
+"e.g. https://files.example/{path} - {path} is the uploaded path." = "例如 https://files.example/{path} - {path} 为上传后的路径。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://cloud.example – leave empty for plain WebDAV." = "例如 https://cloud.example – 普通 WebDAV 请留空。"
+"e.g. https://cloud.example - leave empty for plain WebDAV." = "例如 https://cloud.example - 普通 WebDAV 请留空。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://seafile.example.com" = "例如 https://seafile.example.com"
@@ -6437,13 +6385,13 @@
 "From https://paste.ee/account/api" = "从 https://paste.ee/account/api 获取"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://hastebin.example – documents are POSTed to /documents." = "例如 https://hastebin.example – 文档会以 POST 方式发送到 /documents。"
+"e.g. https://hastebin.example - documents are POSTed to /documents." = "例如 https://hastebin.example - 文档会以 POST 方式发送到 /documents。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ — or skip sign-in and paste a generic access token below." = "在 https://app.bitly.com/settings/api/oauth/ 注册 OAuth 应用 — 也可以跳过登录，在下方粘贴通用访问令牌。"
+"Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below." = "在 https://app.bitly.com/settings/api/oauth/ 注册 OAuth 应用 - 也可以跳过登录，在下方粘贴通用访问令牌。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"e.g. https://sho.rt – the API is /yourls-api.php" = "例如 https://sho.rt – API 为 /yourls-api.php"
+"e.g. https://sho.rt - the API is /yourls-api.php" = "例如 https://sho.rt - API 为 /yourls-api.php"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "例如 https://polr.example.com"
@@ -6836,7 +6784,7 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "关闭主窗口后 Captare 仍在托盘中运行；关闭此项则退出 Captare"
 "Updates" = "更新"
 "Check for Updates Automatically" = "自动检查更新"
-"Once a day; Captare asks before downloading and installing anything" = "每天一次；下载和安装前都会先询问"
+"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "每天一次。Captare 更新自身前会先询问；其自带的 FFmpeg 会直接更新，不再询问"
 "Check At" = "检查时间"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 小时制，例如午夜为 00:00；如果届时电脑关机，Captare 会在下次运行时检查"
 "Not a valid time; checking at 00:00 instead." = "时间无效；将改为在 00:00 检查。"
@@ -6864,3 +6812,28 @@
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "录制完成后将安装更新。"
 "Update installed" = "更新已安装"
+
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
+"Combine Images" = "合并图像"
+"Copying failed" = "复制失败"
+"Download" = "下载"
+"Download failed" = "下载失败"
+"Downloaded" = "已下载"
+"Downloading FFmpeg…" = "正在下载 FFmpeg…"
+"FFmpeg is ready" = "FFmpeg 已就绪"
+"File Name with Extension" = "带扩展名的文件名"
+"Image Dimensions" = "图像尺寸"
+"Recording and the video tools need it. This happens only once." = "录制和视频工具需要它。只需下载一次。"
+"Resize Image" = "调整图像大小"
+"Resize Images" = "调整图像大小"
+"Run Action" = "运行操作"
+"Search with Bing Visual Search" = "用 Bing Visual Search 搜索"
+"Search with Google Lens" = "用 Google Lens 搜索"
+"Short link copied" = "已复制短链接"
+"Trim GIF" = "剪辑 GIF"
+"Trim Video" = "剪辑视频"
+"Markdown Linked Thumbnail" = "Markdown 链接缩略图"
+"HTML Linked Thumbnail" = "HTML 链接缩略图"
+"BBCode Linked Thumbnail" = "BBCode 链接缩略图"
+"File URI" = "文件 URI"
+"Delete {n} file from disk?" = { other = "要从磁盘删除 {n} 个文件吗?" }

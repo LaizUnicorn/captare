@@ -19,6 +19,7 @@ use crate::command::Command;
 use crate::i18n::{n_, tr};
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::menu::{self, Anchor, MenuItem, MenuState};
 use crate::ui::scroll::{bar, scrolls};
 use crate::ui::widgets::*;
 
@@ -101,16 +102,6 @@ enum Copy {
     ShortUrl,
     ThumbnailUrl,
     DeletionUrl,
-    FilePath,
-    FileName,
-    Markdown,
-    Html,
-    BbCode,
-    /// A thumbnail linking to the file: 0 Markdown, 1 HTML, 2 forum code.
-    LinkedThumbnail(u8),
-    FileUri,
-    /// One of the user's own formats (Settings → After Upload), by index.
-    Custom(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +118,6 @@ enum Action {
     Rename,
     Remove,
     DeleteFile,
-    OpenDeletionUrl,
 }
 
 /// An action on every selected entry (when more than one is selected).
@@ -171,7 +161,7 @@ pub struct HistoryWindow {
     anchor: Option<i64>,
     /// Every selected entry, in the order they were picked.
     marked: Vec<i64>,
-    menu: Option<(i64, Point<Pixels>)>,
+    menu: MenuState<i64>,
     /// Open toolbar drop-down and where it was clicked.
     dropdown: Option<(Dropdown, Point<Pixels>)>,
     confirm_delete: bool,
@@ -282,7 +272,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 selected: None,
                 anchor: None,
                 marked: Vec::new(),
-                menu: None,
+                menu: MenuState::new(),
                 dropdown: None,
                 confirm_delete: false,
                 editing_tags: false,
@@ -531,13 +521,24 @@ impl HistoryWindow {
         self.renaming = false;
     }
 
+    fn open_menu(&mut self, id: i64, at: Point<Pixels>) {
+        self.menu.show(id, Anchor::Point(at));
+    }
+
+    /// Close the context menu and the drop-downs; false when none was open.
+    fn close_menus(&mut self) -> bool {
+        let open = self.menu.is_open();
+        self.menu.close();
+        self.dropdown.take().is_some() || open
+    }
+
     /// The selected entries, in list order.
     fn marked_entries(&self) -> Vec<HistoryEntry> {
         self.entries.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect()
     }
 
     fn run_bulk(&mut self, action: Bulk, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.menu.close();
         let entries = self.marked_entries();
         let commands = AppState::get(cx).commands.clone();
         let files = || entries.iter().filter_map(|e| e.file_path.clone()).filter(|p| p.exists()).collect::<Vec<_>>();
@@ -640,7 +641,7 @@ impl HistoryWindow {
     }
 
     fn run(&mut self, id: i64, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.menu.close();
         let Some(e) = self.entries.iter().find(|e| e.id == id).cloned() else {
             return;
         };
@@ -660,33 +661,12 @@ impl HistoryWindow {
                     commands.send(Command::OpenUrl { url: u });
                 }
             }
-            Action::OpenDeletionUrl => {
-                if let Some(u) = e.deletion_url.clone() {
-                    commands.send(Command::OpenUrl { url: u });
-                }
-            }
             Action::Copy(what) => {
-                let main = e.url.clone().or(e.short_url.clone());
-                let image = e.kind == EntryKind::Image;
                 let text = match what {
-                    Copy::Url => main,
+                    Copy::Url => e.url.clone().or(e.short_url.clone()),
                     Copy::ShortUrl => e.short_url.clone(),
                     Copy::ThumbnailUrl => e.thumbnail_url.clone(),
                     Copy::DeletionUrl => e.deletion_url.clone(),
-                    Copy::FilePath => e.file_path.as_ref().map(|p| p.display().to_string()),
-                    Copy::FileName => Some(e.file_name.clone()),
-                    Copy::Markdown | Copy::Html | Copy::BbCode => main.map(|u| link_markup(what, image, &e.file_name, &u)),
-                    Copy::LinkedThumbnail(k) => {
-                        use captare_core::result_format::LinkFormat as L;
-                        [L::MarkdownLinkedThumbnail, L::HtmlLinkedThumbnail, L::ForumLinkedThumbnail][k.min(2) as usize].render(&result_vars(&e), image)
-                    }
-                    Copy::FileUri => e.file_path.as_deref().map(captare_core::result_format::file_uri),
-                    Copy::Custom(i) => AppState::config(cx)
-                        .upload
-                        .copy_formats
-                        .get(i as usize)
-                        .map(|f| captare_core::result_format::expand(&f.format, &result_vars(&e)))
-                        .filter(|s| !s.is_empty()),
                 };
                 if let Some(t) = text {
                     commands.send(Command::CopyText { text: t });
@@ -854,7 +834,7 @@ impl HistoryWindow {
             return;
         }
         if k == "escape" {
-            let closed = self.menu.take().is_some() | self.dropdown.take().is_some();
+            let closed = self.close_menus();
             if self.editing_tags || self.renaming {
                 self.editing_tags = false;
                 self.renaming = false;
@@ -933,23 +913,25 @@ impl HistoryWindow {
         if self.marked.len() > 1 {
             match k {
                 "delete" => self.run_bulk(if m.shift { Bulk::DeleteFiles } else { Bulk::Remove }, cx),
-                "c" if ctrl => {
-                    let any_url = self.marked_entries().iter().any(|e| e.best_url().is_some());
-                    self.run_bulk(if any_url { Bulk::CopyLinks } else { Bulk::CopyPaths }, cx)
-                }
-                _ => {}
+                _ => self.run_key(ev, cx),
             }
             return;
         }
         let Some(id) = self.selected else { return };
         match k {
             "delete" => self.run(id, if m.shift { Action::DeleteFile } else { Action::Remove }, window, cx),
-            "enter" => self.open_entry(id, window, cx),
-            "c" if ctrl => {
-                let has_url = self.selected_entry().and_then(|e| e.best_url()).is_some();
-                self.run(id, Action::Copy(if has_url { Copy::Url } else { Copy::FilePath }), window, cx)
-            }
-            _ => {}
+            "enter" if !m.shift => self.open_entry(id, window, cx),
+            _ => self.run_key(ev, cx),
+        }
+    }
+
+    /// The keys shown in the right-click menu, on the selected entries.
+    fn run_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if let Some(key) = crate::ui::entry_menu::Key::of(&ev.keystroke)
+            && crate::ui::entry_menu::run(key, &self.marked_entries(), cx)
+        {
+            self.menu.close();
+            cx.notify();
         }
     }
 
@@ -986,14 +968,21 @@ impl HistoryWindow {
             if let (Some(x), Some(y)) = (self.entries.get(a).map(|e| e.id), self.entries.get(b).map(|e| e.id)) {
                 self.select_range(x, y, false);
             }
-            if parts.next() == Some("menu") {
-                self.menu = self.selected.map(|id| (id, gpui::point(px(420.0), px(260.0))));
+            if parts.next() == Some("menu")
+                && let Some(id) = self.selected
+            {
+                self.open_menu(id, gpui::point(px(420.0), px(260.0)));
             }
         } else if let Some(i) = first.and_then(|i| i.parse::<usize>().ok()) {
             self.select_index(i, cx);
             let at = gpui::point(px(420.0), px(260.0));
             match parts.next() {
-                Some("menu") => self.menu = self.selected.map(|id| (id, at)),
+                Some("menu") => {
+                    if let Some(id) = self.selected {
+                        self.open_menu(id, at);
+                        self.menu.path = parts.next().and_then(|p| p.parse().ok()).into_iter().collect();
+                    }
+                }
                 Some("host") => self.dropdown = Some((Dropdown::Host, gpui::point(px(560.0), px(80.0)))),
                 Some("sort") => self.dropdown = Some((Dropdown::Sort, gpui::point(px(700.0), px(80.0)))),
                 Some("tags") => {
@@ -1006,31 +995,6 @@ impl HistoryWindow {
             }
         }
         cx.notify();
-    }
-}
-
-/// A history entry's values for the link formats.
-fn result_vars(e: &HistoryEntry) -> captare_core::result_format::ResultVars {
-    captare_core::result_format::ResultVars {
-        url: e.url.clone(),
-        short_url: e.short_url.clone(),
-        thumbnail_url: e.thumbnail_url.clone(),
-        deletion_url: e.deletion_url.clone(),
-        file: e.file_path.clone(),
-        file_name: Some(e.file_name.clone()).filter(|n| !n.is_empty()),
-        upload_time: Some(e.created),
-    }
-}
-
-/// Markdown / HTML / BBCode for a link: an embedded image for images, a link otherwise.
-fn link_markup(what: Copy, image: bool, name: &str, url: &str) -> String {
-    match (what, image) {
-        (Copy::Markdown, true) => format!("![{}]({url})", name.replace(']', "\\]")),
-        (Copy::Markdown, false) => format!("[{}]({url})", name.replace(']', "\\]")),
-        (Copy::Html, true) => format!("<img src=\"{}\" alt=\"{}\">", html_escape(url), html_escape(name)),
-        (Copy::Html, false) => format!("<a href=\"{}\">{}</a>", html_escape(url), html_escape(name)),
-        (_, true) => format!("[img]{url}[/img]"),
-        (_, false) => format!("[url={url}]{name}[/url]"),
     }
 }
 
@@ -1058,7 +1022,12 @@ impl HistoryWindow {
             View::Stats => self.stats_view(&t, cx),
         };
         let preview = selected.filter(|_| show_preview).map(|e| if bulk { self.bulk_panel(&t, cx) } else { self.preview(&e, &t, window, cx) });
-        let menu = self.menu.map(|(id, at)| self.context_menu(id, at, &t, window, cx));
+        let items = self.menu.open.and_then(|id| self.context_menu(id, cx));
+        if items.is_none() {
+            self.menu.close();
+        }
+        let ent = cx.entity();
+        let menu = items.map(|items| menu::render(&items, &self.menu, 0.0, window, &ent, |hw: &mut Self| &mut hw.menu, &t)).unwrap_or_default();
         let dropdown = self.dropdown.map(|(d, at)| self.dropdown_el(d, at, &t, window, cx));
         div()
             .id("history-window")
@@ -1075,7 +1044,7 @@ impl HistoryWindow {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|hw, _, _, cx| {
-                    if hw.menu.take().is_some() | hw.dropdown.take().is_some() {
+                    if hw.close_menus() {
                         cx.notify();
                     }
                 }),
@@ -1099,6 +1068,7 @@ impl HistoryWindow {
             }))
             .child(div().flex().flex_1().min_h_0().child(div().flex_1().min_w_0().h_full().child(body)).children(preview))
             .children(dropdown)
+            // Drawn last, above everything else.
             .children(menu)
     }
 }
@@ -1132,10 +1102,6 @@ fn grid_image(e: &HistoryEntry) -> Option<PathBuf> {
 
 fn small_file(p: &PathBuf) -> bool {
     std::fs::metadata(p).map(|m| m.len() < 8 * 1024 * 1024).unwrap_or(false)
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 impl HistoryWindow {
@@ -1227,17 +1193,6 @@ impl HistoryWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn link_markup_embeds_images_and_links_the_rest() {
-        let u = "https://x.invalid/a.png";
-        assert_eq!(link_markup(Copy::Markdown, true, "a]b.png", u), "![a\\]b.png](https://x.invalid/a.png)");
-        assert_eq!(link_markup(Copy::Markdown, false, "doc.pdf", u), "[doc.pdf](https://x.invalid/a.png)");
-        assert_eq!(link_markup(Copy::Html, true, "<a>", u), "<img src=\"https://x.invalid/a.png\" alt=\"&lt;a&gt;\">");
-        assert_eq!(link_markup(Copy::Html, false, "a&b", u), "<a href=\"https://x.invalid/a.png\">a&amp;b</a>");
-        assert_eq!(link_markup(Copy::BbCode, true, "a", u), "[img]https://x.invalid/a.png[/img]");
-        assert_eq!(link_markup(Copy::BbCode, false, "a", u), "[url=https://x.invalid/a.png]a[/url]");
-    }
 
     #[test]
     fn ranges_start_in_the_past() {

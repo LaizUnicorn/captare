@@ -57,7 +57,7 @@ impl HistoryWindow {
                 .child(icon("chevron-down", t.text_muted, 12.0))
                 .on_click(cx.listener(move |hw, ev: &gpui::ClickEvent, _, cx| {
                     hw.dropdown = if hw.dropdown.is_some_and(|(d, _)| d == which) { None } else { Some((which, ev.position())) };
-                    hw.menu = None;
+                    hw.menu.close();
                     cx.notify();
                 }))
         };
@@ -194,7 +194,7 @@ impl HistoryWindow {
             .items_center()
             .gap_1()
             .child(field("hw-from", &self.from_date.clone(), tr("From"), cx))
-            .child(div().text_sm().text_color(t.text_muted).child("–"))
+            .child(div().text_sm().text_color(t.text_muted).child("-"))
             .child(field("hw-to", &self.to_date.clone(), tr("To"), cx))
     }
 
@@ -302,7 +302,7 @@ impl HistoryWindow {
             .when(!sel, |d| d.hover(move |s| s.bg(hover)))
             .on_click(cx.listener(move |hw, ev: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                hw.menu = None;
+                hw.menu.close();
                 hw.dropdown = None;
                 hw.focus.focus(window, cx);
                 if ev.click_count() >= 2 {
@@ -320,7 +320,7 @@ impl HistoryWindow {
                         hw.select(id, cx);
                     }
                     hw.dropdown = None;
-                    hw.menu = Some((id, ev.position));
+                    hw.open_menu(id, ev.position);
                     cx.notify();
                 }),
             )
@@ -370,7 +370,7 @@ impl HistoryWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |hw, ev: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        hw.menu = None;
+                        hw.menu.close();
                         hw.dropdown = None;
                         hw.focus.focus(window, cx);
                         if ev.click_count() >= 2 {
@@ -388,7 +388,7 @@ impl HistoryWindow {
                                 hw.select(id, cx);
                             }
                             hw.dropdown = None;
-                            hw.menu = Some((id, ev.position));
+                            hw.open_menu(id, ev.position);
                             cx.notify();
                         }),
                     )
@@ -419,7 +419,7 @@ impl HistoryWindow {
         }
         if self.entries.is_empty() && !self.loading {
             let filtered = self.host.is_some() || self.favorites_only || self.range != Range::Any || self.kind.is_some() || !self.search.read(cx).as_str().trim().is_empty();
-            let msg = if filtered { tr("No entries match the search or filters.") } else { tr("No history yet — captures and uploads appear here.") };
+            let msg = if filtered { tr("No entries match the search or filters.") } else { tr("No history yet - captures and uploads appear here.") };
             return div().p_8().flex().justify_center().child(muted(msg, t)).into_any_element();
         }
         if !self.has_more {

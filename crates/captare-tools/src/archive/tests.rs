@@ -5,6 +5,9 @@ use std::time::{Duration, SystemTime};
 
 use super::*;
 
+/// Both with a password of their own, and tar, whose formats are all locked the same way
+/// (age makes every try slow on purpose).
+const PASSWORD_FORMATS: [ArchiveFormat; 4] = [ArchiveFormat::SevenZ, ArchiveFormat::Zip, ArchiveFormat::TarZst, ArchiveFormat::TarGz];
 const DAY: Duration = Duration::from_secs(86_400);
 
 fn file(path: &Path, data: &[u8], age: Duration) {
@@ -98,13 +101,40 @@ fn every_format_round_trips_unlocked() {
 }
 
 #[test]
+fn every_level_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    for format in ArchiveFormat::ALL {
+        for level in [ArchiveLevel::Normal, ArchiveLevel::Best] {
+            // `make` reads every file back before it returns.
+            let a = make(&g, &Options { format, level, lock: Lock::None }, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{format:?} {level:?}: {e:#}"));
+            assert_eq!(a.size < 300_000, format != ArchiveFormat::Tar, "{format:?} {level:?}: {}", a.size);
+        }
+    }
+}
+
+#[test]
+fn a_cut_off_archive_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut n = 1u32;
+    let noise: Vec<u8> = std::iter::repeat_with(|| { n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (n >> 24) as u8 }).take(400_000).collect();
+    file(&dir.path().join("2020-01/a.png"), &noise, 400 * DAY);
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    for format in ArchiveFormat::ALL {
+        let a = make(&g, &Options { format, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+        fs::File::options().write(true).open(&a.path).unwrap().set_len(a.size / 2).unwrap();
+        assert!(list(&a.path, &Unlock::default(), &dir.path().join("s")).is_err(), "{format:?} read as if it were whole");
+    }
+}
+
+#[test]
 fn every_format_round_trips_with_a_password() {
     let pw = || SecretString::from("correct horse".to_string());
-    for f in ArchiveFormat::ALL {
+    for f in PASSWORD_FORMATS {
         let (a, l, _dir) = roundtrip(f, Lock::Password(pw()), Unlock { password: Some(pw()), key_file: None });
         assert_eq!(l, Locked::Password, "{f:?}");
-        let tar = matches!(f, ArchiveFormat::TarZst | ArchiveFormat::TarXz);
-        assert_eq!(a.path.to_string_lossy().ends_with(".age"), tar);
+        assert_eq!(a.path.to_string_lossy().ends_with(".age"), f.is_tar());
     }
 }
 
@@ -113,7 +143,7 @@ fn wrong_or_missing_password_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     tree(dir.path());
     let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
-    for f in ArchiveFormat::ALL {
+    for f in PASSWORD_FORMATS {
         let a = make(&g, &Options { format: f, level: ArchiveLevel::Fast, lock: Lock::Password(SecretString::from("right".to_string())) }, &AtomicBool::new(false)).unwrap();
         let scratch = dir.path().join("s");
         assert!(list(&a.path, &Unlock::default(), &scratch).is_err(), "{f:?} opened without a password");

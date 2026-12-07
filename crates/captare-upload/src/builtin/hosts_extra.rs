@@ -552,7 +552,7 @@ impl Uploader for ImgFish {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("api_key", "API key (optional)", Secret),
-            SettingField::new("length", "File ID length (8–32)", Number).default("8"),
+            SettingField::new("length", "File ID length (8-32)", Number).default("8"),
         ]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {

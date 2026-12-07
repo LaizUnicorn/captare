@@ -57,7 +57,7 @@ impl Color {
         h * 60.0
     }
 
-    /// (hue 0–360, saturation 0–1, value 0–1)
+    /// (hue 0-360, saturation 0-1, value 0-1)
     pub fn hsv(&self) -> (f32, f32, f32) {
         let (r, g, b) = self.unit();
         let max = r.max(g).max(b);
@@ -67,7 +67,7 @@ impl Color {
         (Self::hue(r, g, b, max, d), s, max)
     }
 
-    /// (hue 0–360, saturation 0–1, lightness 0–1)
+    /// (hue 0-360, saturation 0-1, lightness 0-1)
     pub fn hsl(&self) -> (f32, f32, f32) {
         let (r, g, b) = self.unit();
         let max = r.max(g).max(b);
@@ -78,7 +78,7 @@ impl Color {
         (Self::hue(r, g, b, max, d), s, l)
     }
 
-    /// (c, m, y, k) each 0–1.
+    /// (c, m, y, k) each 0-1.
     pub fn cmyk(&self) -> (f32, f32, f32, f32) {
         let (r, g, b) = self.unit();
         let k = 1.0 - r.max(g).max(b);
@@ -233,7 +233,7 @@ impl Color {
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
 
-    /// WCAG contrast ratio, 1–21.
+    /// WCAG contrast ratio, 1-21.
     pub fn contrast_ratio(&self, other: &Color) -> f32 {
         let (a, b) = (self.luminance(), other.luminance());
         let (hi, lo) = if a > b { (a, b) } else { (b, a) };

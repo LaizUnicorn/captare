@@ -191,13 +191,12 @@ pub(super) struct PhotoEditor {
     focus: FocusHandle,
 }
 
-pub(super) fn open(cx: &mut App) {
+pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Photo Editor"), 1120.0, 760.0, (720.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |window, cx| {
         let view = cx.new(|cx| {
             let mut v = PhotoEditor::new(None, cx);
-            #[cfg(debug_assertions)]
-            if let Some(f) = test_files().into_iter().next() {
+            if let Some(f) = file {
                 v.load_path(f, cx);
                 return v;
             }

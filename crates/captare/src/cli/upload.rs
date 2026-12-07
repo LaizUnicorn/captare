@@ -1,4 +1,4 @@
-//! `captare upload`, `captare shorten`, `captare destinations list` – without the app.
+//! `captare upload`, `captare shorten`, `captare destinations list` - without the app.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};

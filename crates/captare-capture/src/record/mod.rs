@@ -53,7 +53,7 @@ pub struct RecordingOptions {
     /// MP4/MKV video codec.
     pub codec: VideoCodec,
     pub fps: u32,
-    /// CRF/QP-like quality, 0 (best) – 51.
+    /// CRF/QP-like quality, 0 (best) - 51.
     pub quality: u32,
     pub show_cursor: bool,
     pub system_audio: bool,
@@ -451,19 +451,19 @@ impl Drop for Recorder {
 }
 
 pub(crate) fn ffmpeg() -> Result<PathBuf> {
-    #[cfg(windows)]
-    {
-        if let Ok(exe) = std::env::current_exe() {
-            let side = exe.with_file_name("ffmpeg.exe");
-            if side.is_file() {
-                return Ok(side);
-            }
-        }
-        if let Some(p) = crate::util::which("ffmpeg.exe") {
-            return Ok(p);
-        }
+    captare_core::programs::ffmpeg().map_err(|e| anyhow!(e))
+}
+
+/// Check that recording can work before the user selects what to record (a missing ffmpeg
+/// is downloaded here, so this may take a while).
+pub fn check() -> Result<()> {
+    let found = ffmpeg();
+    // GStreamer records there: some formats do without ffmpeg.
+    #[cfg(target_os = "linux")]
+    if crate::session_kind() == crate::SessionKind::Wayland {
+        return Ok(());
     }
-    crate::util::which("ffmpeg").ok_or_else(|| anyhow!("ffmpeg not found in PATH (required for recording)"))
+    found.map(|_| ())
 }
 
 /// A file path as an ffmpeg argument: always absolute, so a relative output directory

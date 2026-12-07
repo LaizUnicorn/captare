@@ -279,7 +279,7 @@ impl Uploader for ImgBB {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("api_key", "API key", Secret).help("From https://api.imgbb.com/"),
-            SettingField::new("expiration", "Expiration (seconds, 60–15552000, optional)", Number),
+            SettingField::new("expiration", "Expiration (seconds, 60-15552000, optional)", Number),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {

@@ -30,6 +30,12 @@ use chrono::{Datelike, Local, TimeZone};
 pub use age::secrecy::{ExposeSecret, SecretString};
 pub use keys::KeyKind;
 
+/// Call `f` with the name and contents of each file in an unlocked archive; `false` stops.
+pub fn read(path: &Path, f: &mut dyn FnMut(&str, &mut dyn std::io::Read) -> Result<bool>) -> Result<()> {
+    let format = ArchiveFormat::from_file_name(&path.to_string_lossy()).ok_or_else(|| anyhow!("not an archive"))?;
+    formats::read_file(format, path, None, f)
+}
+
 /// Error text when an archive needs a password that wasn't given.
 pub const NEEDS_PASSWORD: &str = "this archive is locked with a password";
 /// Error text when the password doesn't open an archive.
@@ -247,7 +253,7 @@ fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 /// The extension archives get with these options (`7z`, `tar.zst.age`, …).
 pub fn extension(opts: &Options) -> String {
     let fmt = opts.format;
-    let tar = matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz);
+    let tar = fmt.is_tar();
     let wrap = match &opts.lock {
         Lock::None => false,
         Lock::Password(_) => tar,
@@ -267,7 +273,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
         bail!("nothing to archive");
     }
     let fmt = opts.format;
-    let tar = matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz);
+    let tar = fmt.is_tar();
     let wrap = match &opts.lock {
         Lock::None => false,
         Lock::Password(_) => tar,
@@ -446,7 +452,7 @@ fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(Arc
     if !name.to_ascii_lowercase().ends_with(".age") {
         return Ok((fmt, Some(archive.to_path_buf())));
     }
-    if matches!(fmt, ArchiveFormat::TarZst | ArchiveFormat::TarXz) {
+    if fmt.is_tar() {
         return Ok((fmt, None));
     }
     captare_core::fsutil::ensure_private_dir(scratch)?;

@@ -98,8 +98,8 @@ dragged size × scale, and errors name the missing package.
 
 ### X11 window managers
 
-Start an X server nested in the Wayland session — `Xephyr :2 -screen 1600x900 -resizeable`
-or a rootful Xwayland `Xwayland :2 -geometry 1600x900` — then the window manager on it,
+Start an X server nested in the Wayland session - `Xephyr :2 -screen 1600x900 -resizeable`
+or a rootful Xwayland `Xwayland :2 -geometry 1600x900` - then the window manager on it,
 and run Captare as an X11 client:
 
 ```sh

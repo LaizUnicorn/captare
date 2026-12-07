@@ -73,7 +73,7 @@ pub fn encode(img: &RgbaImage, o: &EncodeOptions) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// PNG with fast compression – used for clipboard and temporary files.
+/// PNG with fast compression - used for clipboard and temporary files.
 pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>> {
     encode(img, &EncodeOptions { format: ImageFormat::Png, jpeg_quality: 90, png_compression: PngCompression::Fast })
 }

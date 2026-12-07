@@ -326,7 +326,7 @@ impl Editor {
                     e.apply(
                         move |s| {
                             s.effect_strength = match g {
-                                // ShareX: 100–1000% in steps of 100.
+                                // ShareX: 100-1000% in steps of 100.
                                 Group::Magnify => (s.effect_strength + d as f32).clamp(1.0, 10.0),
                                 Group::Spotlight => (s.effect_strength + d as f32 * if shift { 25.0 } else { 5.0 }).clamp(15.0, 100.0),
                                 _ => (s.effect_strength + d as f32 * if shift { 10.0 } else { 1.0 }).clamp(1.0, 200.0),

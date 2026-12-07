@@ -64,7 +64,7 @@ Body types:
 
 | `Body` | Content-Type | What is sent |
 |---|---|---|
-| `None` | – | nothing (parameters only) |
+| `None` | - | nothing (parameters only) |
 | `MultipartFormData` | `multipart/form-data` | `Arguments` as fields + the file in `FileFormName` (text is sent as a `text/plain` file part) |
 | `FormURLEncoded` | `application/x-www-form-urlencoded` | `Arguments` |
 | `JSON` | `application/json` | `Data` (must be valid JSON after filling in) |
@@ -161,7 +161,7 @@ ShareX changed the syntax twice; Captare reads all three generations:
 | Version | Syntax | ShareX today | Captare |
 |---|---|---|---|
 | none / ≤ 12.3.1 (pre-12.4) | `RequestType`, `ResponseType`, `RegexList`, `$json:a.b$`, `$regex:1,1$` (index into `RegexList`) | refuses ("Unsupported custom uploader") | converted |
-| 12.4 – 13.7.1 | `RequestMethod`, `Body`, `$json:a.b$`, `$regex:pattern\|1$` | converted on import | converted |
+| 12.4 - 13.7.1 | `RequestMethod`, `Body`, `$json:a.b$`, `$regex:pattern\|1$` | converted on import | converted |
 | ≥ 13.7.2 | `{json:a.b}` | native | native |
 
 Conversion follows ShareX's `CheckBackwardCompatibility`: `$name:args$` becomes

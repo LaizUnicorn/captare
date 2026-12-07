@@ -110,7 +110,7 @@ impl ExtraView {
     pub(super) fn comparer_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let ent = cx.entity();
         let names: Vec<String> =
-            self.cmp_paths.iter().map(|p| p.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "—".into())).collect();
+            self.cmp_paths.iter().map(|p| p.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "-".into())).collect();
         let dims: Vec<String> = self.cmp.iter().map(|i| i.as_ref().map(|i| format!("{} × {}", i.width(), i.height())).unwrap_or_default()).collect();
         let header = div()
             .flex()
@@ -366,7 +366,7 @@ impl ExtraView {
                             .flex_col()
                             .gap_1()
                             .child(div().text_xs().text_color(t.text_muted).child(tr("Start Frame")))
-                            .child(div().flex_1().child(preview_box(self.frames[0].clone(), "—", t))),
+                            .child(div().flex_1().child(preview_box(self.frames[0].clone(), "-", t))),
                     )
                     .child(
                         div()
@@ -376,7 +376,7 @@ impl ExtraView {
                             .flex_col()
                             .gap_1()
                             .child(div().text_xs().text_color(t.text_muted).child(tr("End Frame")))
-                            .child(div().flex_1().child(preview_box(self.frames[1].clone(), "—", t))),
+                            .child(div().flex_1().child(preview_box(self.frames[1].clone(), "-", t))),
                     ),
             )
             .child(bar)

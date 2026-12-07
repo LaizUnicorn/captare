@@ -39,14 +39,21 @@ pub enum MoreTool {
 }
 
 pub fn open(tool: MoreTool, cx: &mut App) {
+    open_file(tool, None, cx);
+}
+
+/// Open `tool`, with `file` loaded when it is one that works on a file.
+pub fn open_file(tool: MoreTool, file: Option<PathBuf>, cx: &mut App) {
+    // Debug builds only (empty in release): a file for visual checks without dialogs.
+    let file = file.or_else(|| crate::debug_hooks::files().into_iter().next());
     match tool {
         MoreTool::RemoteStorageBrowser => crate::ui::tools_remote::open_remote_browser(cx),
-        MoreTool::AnalyzeImage => crate::ui::tools_remote::open_analyze(cx),
-        MoreTool::PhotoEditor => photo::open(cx),
-        MoreTool::PixelEditor => pixel::open(cx),
-        MoreTool::BackgroundRemover => bgremove::open(cx),
-        MoreTool::AnimatedGifTrimmer => gif::open(cx),
-        MoreTool::VideoPlayer => video::open(cx),
+        MoreTool::AnalyzeImage => crate::ui::tools_remote::open_analyze(file, cx),
+        MoreTool::PhotoEditor => photo::open(file, cx),
+        MoreTool::PixelEditor => pixel::open(file, cx),
+        MoreTool::BackgroundRemover => bgremove::open(file, cx),
+        MoreTool::AnimatedGifTrimmer => gif::open(file, cx),
+        MoreTool::VideoPlayer => video::open(file, cx),
         MoreTool::BorderlessWindow => kwin_tools::open_borderless(cx),
         MoreTool::InspectWindow => kwin_tools::open_inspect(cx),
         MoreTool::MouseHighlighter => kwin_tools::open_mouse_highlighter(cx),
@@ -67,13 +74,6 @@ use crate::ui::dialogs::IMAGE_FILTER;
 
 /// Standard tool window options, centred on the primary display.
 use crate::ui::window::tool_window_options as window_options;
-
-/// Debug builds only: files preloaded from `CAPTARE_TEST_FILES` (colon separated) so
-/// visual checks work without file dialogs.
-#[cfg(debug_assertions)]
-fn test_files() -> Vec<PathBuf> {
-    crate::debug_hooks::files()
-}
 
 /// Ask for one file with the portal dialog on a background thread; `then` runs on the
 /// view with the chosen path (nothing happens when the dialog is cancelled).

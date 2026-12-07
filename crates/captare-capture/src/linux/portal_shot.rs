@@ -153,7 +153,7 @@ fn load_bounded(path: &Path) -> Result<RgbaImage> {
 }
 
 /// The portal writes the capture to a file on our behalf; Captare manages saving itself,
-/// so remove the portal's copy – but only if it was just created (never touch older files).
+/// so remove the portal's copy - but only if it was just created (never touch older files).
 fn remove_portal_file(path: &Path) {
     let fresh = std::fs::metadata(path)
         .and_then(|m| m.modified())

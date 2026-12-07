@@ -1,4 +1,4 @@
-//! Captare – screenshot, screen recording, annotation and sharing.
+//! Captare - screenshot, screen recording, annotation and sharing.
 //!
 //! `captare` with no arguments starts the background service (tray icon, hotkeys).
 //! `captare <action>` triggers an action in the running instance (starting it if
@@ -14,6 +14,7 @@ mod archiving_remote;
 mod cli;
 mod command;
 mod debug_hooks;
+mod ffmpeg;
 mod headless;
 mod icon;
 mod icon_theme;
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
     };
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).format_timestamp_millis().init();
     harden_process();
+    ffmpeg::register();
 
     let result = match plan {
         Ok(cli::Plan::Script) => cli::run(&cli),

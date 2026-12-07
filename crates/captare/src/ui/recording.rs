@@ -180,6 +180,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             cx.update(|cx| crate::pipeline::error(tr("Cannot start recording"), e, cx));
             crate::command::reply(reply, Reply::error(format!("{e:#}")));
         };
+        if let Err(e) = cx.background_spawn(async { captare_capture::record::check() }).await {
+            return fail(&e, reply, cx);
+        }
+        // The hotkey again while ffmpeg was downloading.
+        if CANCEL.load(Ordering::SeqCst) {
+            return crate::command::reply(reply, Reply::cancelled());
+        }
         let (region, window) = match target {
             Target::Region => {
                 let (shots, windows) = match crate::pipeline::grab(cx, true).await {

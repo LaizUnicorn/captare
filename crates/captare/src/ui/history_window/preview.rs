@@ -293,186 +293,43 @@ impl HistoryWindow {
             .into_any_element()
     }
 
-    pub(super) fn context_menu(&self, id: i64, at: Point<Pixels>, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The right-click menu of entry `id`, or of every selected one when it is among them.
+    pub(super) fn context_menu(&self, id: i64, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
+        let ent = cx.entity();
         if self.marked.len() > 1 && self.is_marked(id) {
-            return self.bulk_menu(at, t, window, cx);
+            let entries = self.marked_entries();
+            let item = |label: &str, ic: &'static str, b: Bulk| {
+                let ent = ent.clone();
+                MenuItem::action(label.to_string(), move |_, cx| ent.update(cx, |hw, cx| hw.run_bulk(b, cx))).icon(ic)
+            };
+            let all_fav = entries.iter().all(|e| e.favorite);
+            let manage = vec![item(if all_fav { tr("Remove from Favorites") } else { tr("Add to Favorites") }, "star", Bulk::Favorite(!all_fav))];
+            let mut delete = vec![item(tr("Remove from History"), "close", Bulk::Remove).shortcut(Some("Del"))];
+            if entries.iter().any(|e| e.file_path.as_ref().is_some_and(|p| p.exists())) {
+                delete.push(item(tr("Delete Files from Disk…"), "trash", Bulk::DeleteFiles).shortcut(Some("Shift+Del")).danger(true));
+            }
+            return Some(crate::ui::entry_menu::items(entries, manage, delete, cx));
         }
-        let Some(e) = self.entries.iter().find(|e| e.id == id) else {
-            return div().into_any_element();
-        };
+        let e = self.entries.iter().find(|e| e.id == id)?.clone();
         let has_file = e.file_path.as_ref().is_some_and(|p| p.exists());
-        let has_url = e.best_url().is_some();
-        let is_image = e.kind == EntryKind::Image;
-        let mut items: Vec<Option<(&'static str, &'static str, Action)>> = Vec::new();
-        if !has_file && crate::ui::archive_window::is_archived(id, cx) {
-            items.push(Some(("archive", tr("Open from Archive"), Action::OpenFile)));
-        }
+        let item = |label: &str, ic: &'static str, a: Action| {
+            let ent = ent.clone();
+            MenuItem::action(label.to_string(), move |window, cx| ent.update(cx, |hw, cx| hw.run(id, a, window, cx))).icon(ic)
+        };
+        let mut manage = vec![
+            item(if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, "star", Action::ToggleFavorite),
+            item(tr("Edit Tags…"), "text", Action::EditTags),
+        ];
         if has_file {
-            items.push(Some(("open", tr("Open File"), Action::OpenFile)));
-            items.push(Some(("folder", tr("Show in Folder"), Action::Reveal)));
-            if is_image {
-                items.push(Some(("edit", tr("Open in Editor"), Action::Edit)));
-                items.push(Some(("pin", tr("Pin to Screen"), Action::Pin)));
-            }
-            items.push(Some(("upload", tr("Upload Again"), Action::Reupload)));
+            manage.push(item(tr("Rename File…"), "pen", Action::Rename));
         }
-        if has_url {
-            items.push(Some(("link", tr("Open URL"), Action::OpenUrl)));
-        }
-        if !items.is_empty() {
-            items.push(None);
-        }
-        if has_url {
-            items.push(Some(("copy", tr("Copy URL"), Action::Copy(Copy::Url))));
-            if e.short_url.is_some() {
-                items.push(Some(("copy", tr("Copy Short URL"), Action::Copy(Copy::ShortUrl))));
-            }
-            if e.thumbnail_url.is_some() {
-                items.push(Some(("copy", tr("Copy Thumbnail URL"), Action::Copy(Copy::ThumbnailUrl))));
-            }
-            if e.deletion_url.is_some() {
-                items.push(Some(("copy", tr("Copy Deletion URL"), Action::Copy(Copy::DeletionUrl))));
-            }
-            items.push(Some(("text", if is_image { tr("Copy Markdown Image") } else { tr("Copy Markdown Link") }, Action::Copy(Copy::Markdown))));
-            items.push(Some(("text", if is_image { tr("Copy HTML Image") } else { tr("Copy HTML Link") }, Action::Copy(Copy::Html))));
-            items.push(Some(("text", if is_image { tr("Copy BBCode Image") } else { tr("Copy BBCode Link") }, Action::Copy(Copy::BbCode))));
-            if e.thumbnail_url.is_some() {
-                items.push(Some(("text", tr("Copy Markdown Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(0)))));
-                items.push(Some(("text", tr("Copy HTML Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(1)))));
-                items.push(Some(("text", tr("Copy BBCode Linked Thumbnail"), Action::Copy(Copy::LinkedThumbnail(2)))));
-            }
-        }
-        if e.file_path.is_some() {
-            items.push(Some(("file", tr("Copy File Path"), Action::Copy(Copy::FilePath))));
-            items.push(Some(("file", tr("Copy File URI"), Action::Copy(Copy::FileUri))));
-        }
-        items.push(Some(("file", tr("Copy File Name"), Action::Copy(Copy::FileName))));
-        let custom_at = items.len();
-        items.push(None);
-        items.push(Some(("star", if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, Action::ToggleFavorite)));
-        items.push(Some(("text", tr("Edit Tags…"), Action::EditTags)));
+        let mut delete = vec![item(tr("Remove from History"), "close", Action::Remove).shortcut(Some("Del"))];
         if has_file {
-            items.push(Some(("pen", tr("Rename File…"), Action::Rename)));
+            delete.push(item(tr("Delete File from Disk…"), "trash", Action::DeleteFile).shortcut(Some("Shift+Del")).danger(true));
         }
-        if e.deletion_url.is_some() {
-            items.push(Some(("close", tr("Open Deletion URL"), Action::OpenDeletionUrl)));
-        }
-        items.push(Some(("close", tr("Remove from History"), Action::Remove)));
-        if has_file {
-            items.push(Some(("trash", tr("Delete File from Disk…"), Action::DeleteFile)));
-        }
-        // The user's own formats, after "Copy File Name" (their names are theirs, not
-        // translated).
-        let mut items: Vec<Option<(&'static str, gpui::SharedString, Action)>> = items.into_iter().map(|i| i.map(|(a, b, c)| (a, b.into(), c))).collect();
-        let own: Vec<_> = AppState::config(cx)
-            .upload
-            .copy_formats
-            .iter()
-            .enumerate()
-            .take(32)
-            .map(|(i, f)| {
-                let name = if f.name.trim().is_empty() { f.format.clone() } else { f.name.clone() };
-                Some(("text", gpui::SharedString::from(trf!("Copy {name}", name = name)), Action::Copy(Copy::Custom(i as u8))))
-            })
-            .collect();
-        items.splice(custom_at..custom_at, own);
-        let mut menu = div()
-            .id("hw-menu")
-            .w(px(240.0))
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .bg(t.bg)
-            .border_1()
-            .border_color(t.border)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let rows = items.iter().filter(|i| i.is_some()).count() as f32;
-        for (n, it) in items.into_iter().enumerate() {
-            match it {
-                None => menu = menu.child(div().h(px(1.0)).my_1().bg(t.border)),
-                Some((ic, label, a)) => {
-                    let hover = t.surface_hover;
-                    menu = menu.child(
-                        div()
-                            .id(ElementId::Name(format!("hw-mi-{n}").into()))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .h(px(28.0))
-                            .rounded_md()
-                            .text_sm()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(icon(ic, t.text_muted, 14.0))
-                            .child(div().flex_1().min_w_0().truncate().child(label))
-                            .on_click(cx.listener(move |hw, _, w, cx| hw.run(id, a, w, cx))),
-                    );
-                }
-            }
-        }
-        // Keep the menu inside the window.
-        let vs = window.viewport_size();
-        let est_h = rows * 28.0 + 24.0;
-        let x = f32::from(at.x).min(f32::from(vs.width) - 248.0).max(4.0);
-        let y = f32::from(at.y).min(f32::from(vs.height) - est_h - 4.0).max(4.0);
-        // More entries than fit (many copy formats, a low window): it scrolls.
-        let menu = scrolls("hw-menu", menu.max_h(vs.height - px(8.0)));
-        div().absolute().left(px(x)).top(px(y)).child(menu).into_any_element()
+        Some(crate::ui::entry_menu::items(vec![e], manage, delete, cx))
     }
 
-    /// The right-click menu for a multi-selection.
-    fn bulk_menu(&self, at: Point<Pixels>, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let items = self.bulk_items();
-        let mut menu = div()
-            .id("hw-menu")
-            .w(px(240.0))
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .bg(t.bg)
-            .border_1()
-            .border_color(t.border)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px_2().h(px(24.0)).flex().items_center().text_xs().text_color(t.text_muted).child(trn!("{n} item selected", "{n} items selected", self.marked.len())));
-        let rows = items.iter().filter(|i| i.is_some()).count() as f32 + 1.0;
-        for (k, it) in items.into_iter().enumerate() {
-            match it {
-                None => menu = menu.child(div().h(px(1.0)).my_1().bg(t.border)),
-                Some((ic, label, a)) => {
-                    let hover = t.surface_hover;
-                    menu = menu.child(
-                        div()
-                            .id(ElementId::Name(format!("hw-bmi-{k}").into()))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .h(px(28.0))
-                            .rounded_md()
-                            .text_sm()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(icon(ic, t.text_muted, 14.0))
-                            .child(div().flex_1().min_w_0().truncate().child(label))
-                            .on_click(cx.listener(move |hw, _, _, cx| hw.run_bulk(a, cx))),
-                    );
-                }
-            }
-        }
-        let vs = window.viewport_size();
-        let est_h = rows * 28.0 + 24.0;
-        let x = f32::from(at.x).min(f32::from(vs.width) - 248.0).max(4.0);
-        let y = f32::from(at.y).min(f32::from(vs.height) - est_h - 4.0).max(4.0);
-        div().absolute().left(px(x)).top(px(y)).child(scrolls("hw-menu", menu.max_h(vs.height - px(8.0)))).into_any_element()
-    }
-
-    /// The host or sort drop-down, under the point where its button was clicked.
     pub(super) fn dropdown_el(&self, which: Dropdown, at: Point<Pixels>, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut menu = div()
             .id("hw-dropdown")

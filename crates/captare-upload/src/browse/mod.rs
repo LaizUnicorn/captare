@@ -205,7 +205,7 @@ fn check(registry: &Registry, id: &str, ctx: &UploadContext) -> Result<()> {
         bail!("\"{}\" does not support browsing", up.name());
     }
     if !up.is_configured(ctx.options, ctx.secrets) {
-        bail!("\"{}\" is not configured – open its settings first", up.name());
+        bail!("\"{}\" is not configured - open its settings first", up.name());
     }
     Ok(())
 }

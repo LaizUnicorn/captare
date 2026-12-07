@@ -1,4 +1,4 @@
-//! `captare history …` – read straight from the history database (no app needed).
+//! `captare history …` - read straight from the history database (no app needed).
 
 use std::io::{BufRead, IsTerminal, Write};
 

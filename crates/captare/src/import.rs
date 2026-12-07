@@ -2,7 +2,7 @@
 //! folders, CLI) before they are uploaded as-is.
 //!
 //! Images carrying private metadata (GPS location, camera details, dates, names) are
-//! either cleaned automatically, left alone, or the user is asked — per
+//! either cleaned automatically, left alone, or the user is asked - per
 //! `general.import_metadata`. Cleaning works on a private copy; the user's original file
 //! is never modified. Images Captare made itself never carry metadata, so re-uploading
 //! them never asks.
@@ -158,7 +158,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
             } else {
                 (trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()), trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all)))
             };
-            let details = flagged.iter().map(|(p, r)| format!("{} — {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
+            let details = flagged.iter().map(|(p, r)| format!("{} - {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
             let answer = confirm::ask(
                 Confirm {
                     title: tr("Image Metadata").into(),

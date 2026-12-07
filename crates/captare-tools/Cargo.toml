@@ -28,7 +28,11 @@ zip = { version = "9", default-features = false, features = ["aes-crypto", "defl
 tar = "0.4"
 zstd = { version = "0.13", features = ["zstdmt"] }
 age = "0.13"
-lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "encoder", "optimization", "xz", "lzip"] }
+flate2 = "1"
+bzip2 = "0.6"
+lz4_flex = { version = "0.13", default-features = false, features = ["std", "safe-encode", "safe-decode", "frame"] }
+brotli = "9"
 zeroize = "1"
 chrono.workspace = true
 

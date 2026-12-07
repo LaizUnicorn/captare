@@ -61,7 +61,7 @@ impl Uploader for S3 {
             SettingField::new("access_key", "Access key ID", Secret),
             SettingField::new("secret_key", "Secret access key", Secret),
             SettingField::new("path", "Object path", Text).default("%y/%mo").help("Folder template; name tokens like %y, %mo, %d are supported."),
-            SettingField::new("public_url", "Public URL base (optional)", Text).help("e.g. https://cdn.example.com – the object key is appended."),
+            SettingField::new("public_url", "Public URL base (optional)", Text).help("e.g. https://cdn.example.com - the object key is appended."),
             SettingField::new("path_style", "Path-style requests", Bool).default("false"),
             SettingField::new("public_read", "Set public-read ACL", Bool).default("false"),
             SettingField::new("storage_class", "Storage class", Choice(vec!["".into(), "STANDARD".into(), "STANDARD_IA".into(), "ONEZONE_IA".into(), "INTELLIGENT_TIERING".into(), "REDUCED_REDUNDANCY".into(), "GLACIER_IR".into()])).default(""),
@@ -187,9 +187,9 @@ impl Uploader for WebDav {
             SettingField::new("password", "Password / app password", Secret),
             SettingField::new("path", "Folder", Text).default("Captare/%y-%mo"),
             SettingField::new("public_url", "Public URL template (optional)", Text)
-                .help("e.g. https://files.example/{path} – {path} is the uploaded path."),
+                .help("e.g. https://files.example/{path} - {path} is the uploaded path."),
             SettingField::new("nextcloud_server", "Nextcloud server (create share link)", Text)
-                .help("e.g. https://cloud.example – leave empty for plain WebDAV."),
+                .help("e.g. https://cloud.example - leave empty for plain WebDAV."),
             SettingField::new("nextcloud_direct", "Direct link to file (append /preview)", Bool).default("false"),
         ]
     }

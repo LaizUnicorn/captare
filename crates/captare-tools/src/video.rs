@@ -16,7 +16,7 @@ use image::{imageops, Rgba, RgbaImage};
 use crate::proc;
 
 pub fn ffmpeg_available() -> bool {
-    proc::has("ffmpeg") && proc::has("ffprobe")
+    proc::has("ffmpeg")
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -40,8 +40,9 @@ fn input_arg(p: &Path) -> Result<String> {
     file_arg(&p.canonicalize()?)
 }
 
-fn exe(name: &str) -> Result<PathBuf> {
-    proc::find_executable(name).ok_or_else(|| anyhow::anyhow!("{name} is not installed"))
+/// The ffmpeg to run; see [`captare_core::programs::ffmpeg`].
+pub fn ffmpeg() -> Result<PathBuf> {
+    captare_core::programs::ffmpeg().map_err(anyhow::Error::msg)
 }
 
 fn parse_rate(s: &str) -> f64 {
@@ -56,9 +57,81 @@ fn parse_rate(s: &str) -> f64 {
 
 pub fn probe(path: &Path) -> Result<ProbeInfo> {
     let input = input_arg(path)?;
-    let mut c = proc::tool_command(exe("ffprobe")?);
+    match proc::find_executable("ffprobe") {
+        Some(p) => probe_with_ffprobe(&p, &input),
+        // Captare's Windows installers (and ShareX) bring ffmpeg alone.
+        None => probe_with_ffmpeg(&ffmpeg()?, &input),
+    }
+}
+
+/// What `ffmpeg -i` prints about a file.
+fn probe_with_ffmpeg(ffmpeg: &Path, input: &str) -> Result<ProbeInfo> {
+    let mut c = proc::tool_command(ffmpeg);
+    c.args(["-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", input]);
+    // It exits with an error, as there is no output file: only the summary matters.
+    let out = proc::run(c, None, Duration::from_secs(30), None, None)?;
+    parse_summary(&String::from_utf8_lossy(&out.stderr)).ok_or_else(|| anyhow::anyhow!("ffmpeg failed: {}", out.stderr_tail()))
+}
+
+/// Read ffmpeg's summary of its input; `None` when it lists no stream.
+fn parse_summary(text: &str) -> Option<ProbeInfo> {
+    let mut info = ProbeInfo::default();
+    let (mut video, mut audio) = (false, false);
+    for line in text.lines().map(str::trim) {
+        if let Some(d) = line.strip_prefix("Duration: ") {
+            let hms: Vec<f64> = d.split(',').next().unwrap_or("").split(':').filter_map(|p| p.trim().parse().ok()).collect();
+            if let [h, m, s] = hms[..] {
+                info.duration_secs = h * 3600.0 + m * 60.0 + s;
+            }
+        } else if line.starts_with("Stream #") {
+            if let Some((_, v)) = line.split_once(" Video: ").filter(|_| !video) {
+                video = true;
+                info.codec = v.split([' ', ',']).next().unwrap_or("").to_string();
+                for part in split_fields(v) {
+                    let size = part.split(' ').next().unwrap_or("").split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    if let Some((w, h)) = size.filter(|_| info.width == 0) {
+                        (info.width, info.height) = (w, h);
+                    }
+                    if let Some(f) = part.strip_suffix(" fps") {
+                        info.fps = f.parse().unwrap_or(0.0);
+                    } else if let Some(f) = part.strip_suffix(" tbr").filter(|_| info.fps == 0.0) {
+                        info.fps = f.parse().unwrap_or(0.0);
+                    }
+                }
+            } else if let Some((_, a)) = line.split_once(" Audio: ") {
+                if !video && !audio {
+                    info.codec = a.split([' ', ',']).next().unwrap_or("").to_string();
+                }
+                audio = true;
+            }
+        }
+    }
+    info.has_audio = audio;
+    (video || audio).then_some(info)
+}
+
+/// `s` split at its commas, except those in parentheses ("yuv420p(tv, bt709)").
+fn split_fields(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut from) = (Vec::new(), 0i32, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth <= 0 => {
+                out.push(s[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[from..].trim());
+    out
+}
+
+fn probe_with_ffprobe(ffprobe: &Path, input: &str) -> Result<ProbeInfo> {
+    let mut c = proc::tool_command(ffprobe);
     c.args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json", "-show_format", "-show_streams"]);
-    c.arg(&input);
+    c.arg(input);
     let out = proc::run(c, None, Duration::from_secs(30), None, None)?;
     if !out.status.success() {
         bail!("ffprobe failed: {}", out.stderr_tail());
@@ -141,7 +214,7 @@ impl ConvertPreset {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConvertOptions {
     pub preset: ConvertPreset,
-    /// CRF-like quality, 0 (best) – 51 (worst).
+    /// CRF-like quality, 0 (best) - 51 (worst).
     pub quality: u32,
     pub fps: Option<u32>,
     pub width: Option<u32>,
@@ -255,7 +328,19 @@ pub fn build_convert_args(input: &str, output: &str, o: &ConvertOptions, hw: Opt
     a
 }
 
-/// Convert `input` to `output`. `progress` receives 0.0–1.0.
+/// The same conversion with libaom, for an ffmpeg built without SVT-AV1 (the smaller
+/// builds, like the one in Captare's Windows installers).
+fn with_libaom(mut args: Vec<String>) -> Vec<String> {
+    if let Some(i) = args.iter().position(|a| a == "libsvtav1") {
+        args[i] = "libaom-av1".into();
+        if let Some(p) = args.iter().position(|a| a == "-preset") {
+            args.splice(p..p + 2, ["-cpu-used", "6", "-row-mt", "1", "-b:v", "0"].map(String::from));
+        }
+    }
+    args
+}
+
+/// Convert `input` to `output`. `progress` receives 0.0-1.0.
 pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<()> {
     let in_arg = input_arg(input)?;
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -272,12 +357,13 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
         let end = opts.end_secs.filter(|e| *e > start).unwrap_or(d);
         (end - start).max(0.0)
     };
-    let ffmpeg = exe("ffmpeg")?;
+    let ffmpeg = ffmpeg()?;
     let hw = if opts.hardware && matches!(opts.preset, ConvertPreset::Mp4H264 | ConvertPreset::Mp4H265) { vaapi_device() } else { None };
 
-    let attempt = |hw: Option<&Path>| -> Result<proc::Output> {
+    let attempt = |hw: Option<&Path>, aom: bool| -> Result<proc::Output> {
         let mut c = proc::tool_command(&ffmpeg);
-        c.args(build_convert_args(&in_arg, &out_arg, opts, hw));
+        let args = build_convert_args(&in_arg, &out_arg, opts, hw);
+        c.args(if aom { with_libaom(args) } else { args });
         let cb = |line: &str| {
             if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
                 if let (Ok(us), true) = (v.trim().parse::<f64>(), total > 0.0) {
@@ -290,10 +376,13 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
         proc::run(c, None, Duration::from_secs(6 * 3600), Some(cancel), Some(&cb))
     };
 
-    let mut out = attempt(hw.as_deref())?;
+    let mut out = attempt(hw.as_deref(), false)?;
+    if !out.status.success() && opts.preset == ConvertPreset::WebmAv1 && String::from_utf8_lossy(&out.stderr).contains("Unknown encoder") {
+        out = attempt(None, true)?;
+    }
     if !out.status.success() && hw.is_some() {
         log::warn!("VA-API encode failed, retrying in software: {}", out.stderr_tail());
-        out = attempt(None)?;
+        out = attempt(None, false)?;
     }
     if !out.status.success() {
         let _ = std::fs::remove_file(output);
@@ -328,7 +417,7 @@ pub fn extract_frames(input: &Path, opts: &ThumbnailOptions) -> Result<Vec<(f64,
     let count = opts.count.clamp(1, 100);
     let width = opts.width.clamp(16, 7680);
     let in_arg = input_arg(input)?;
-    let ffmpeg = exe("ffmpeg")?;
+    let ffmpeg = ffmpeg()?;
     let dur = info.duration_secs.max(0.0);
     let mut frames = Vec::with_capacity(count as usize);
     for i in 0..count {
@@ -398,7 +487,7 @@ mod tests {
         }
         let d = tempfile::tempdir().unwrap().keep();
         let vid = d.join("test video -i.mp4");
-        let st = std::process::Command::new("ffmpeg")
+        let st = std::process::Command::new(ffmpeg().unwrap())
             .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25", "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
             .arg(&vid)
             .status()
@@ -450,6 +539,36 @@ mod tests {
         let out = vid.with_file_name("cancel.mp4");
         assert!(convert(&vid, &out, &ConvertOptions::default(), &|_| {}, &cancel).is_err());
         let _ = std::fs::remove_dir_all(vid.parent().unwrap());
+    }
+
+    #[test]
+    fn reads_ffmpegs_summary() {
+        let text = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'C:\\Video: x\\a 1x2, b.mp4':\n  Metadata:\n    encoder         : Lavf62\n  Duration: 01:02:03.50, start: 0.000000, bitrate: 134 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 42 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp, 70 kb/s (default)\nAt least one output file must be specified\n";
+        let i = parse_summary(text).unwrap();
+        assert_eq!((i.width, i.height, i.codec.as_str(), i.has_audio), (1920, 1080, "h264", true));
+        assert!((i.duration_secs - 3723.5).abs() < 1e-6 && (i.fps - 29.97).abs() < 1e-6, "{i:?}");
+        // Sound only, no known duration.
+        let i = parse_summary("  Duration: N/A, bitrate: N/A\n  Stream #0:0: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s\n").unwrap();
+        assert_eq!((i.width, i.codec.as_str(), i.has_audio, i.duration_secs), (0, "mp3", true, 0.0));
+        assert!(parse_summary("a.txt: Invalid data found when processing input\n").is_none());
+    }
+
+    #[test]
+    fn both_probes_agree() {
+        let Some(vid) = scratch() else { return };
+        let Some(ffprobe) = proc::find_executable("ffprobe") else { return };
+        let input = input_arg(&vid).unwrap();
+        let (a, b) = (probe_with_ffprobe(&ffprobe, &input).unwrap(), probe_with_ffmpeg(&ffmpeg().unwrap(), &input).unwrap());
+        assert_eq!((a.width, a.height, &a.codec, a.has_audio, a.fps), (b.width, b.height, &b.codec, b.has_audio, b.fps));
+        assert!((a.duration_secs - b.duration_secs).abs() < 0.02, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn av1_without_svt() {
+        let o = ConvertOptions { preset: ConvertPreset::WebmAv1, ..Default::default() };
+        let a = with_libaom(build_convert_args("file:/i", "file:/o", &o, None)).join(" ");
+        assert!(a.contains("-c:v libaom-av1 -cpu-used 6 -row-mt 1 -b:v 0 -crf 33"), "{a}");
+        assert!(!a.contains("-preset"), "{a}");
     }
 
     #[test]

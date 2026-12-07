@@ -24,7 +24,7 @@ Every probe has a timeout, and every failure names what is missing.
 | Desktop | Screenshot chain | Overlay | Window list (snapping, Pick Window, Active Window, `%pn`) | Recording | Install |
 |---|---|---|---|---|---|
 | **KDE Plasma** (KWin) | KWin `ScreenShot2` → portal | layer-shell | KWin script: positions, stacking, cursor | ScreenCast portal + PipeWire | `xdg-desktop-portal-kde` (recording); KWin needs Captare's `.desktop` file (`X-KDE-DBUS-Restricted-Interfaces`) for `ScreenShot2` |
-| **GNOME** (Mutter) | GNOME Shell `Screenshot` (allowed only for GNOME's own tools since GNOME 41; a refusal is remembered) → Screenshot portal | **fullscreen toplevel per monitor** (no layer-shell) | none — GNOME exposes no window list. Active Window and Pick Window open GNOME's screenshot UI through the portal (Escape there cancels); no snapping; `%pn` empty | ScreenCast portal | `xdg-desktop-portal-gnome` |
+| **GNOME** (Mutter) | GNOME Shell `Screenshot` (allowed only for GNOME's own tools since GNOME 41; a refusal is remembered) → Screenshot portal | **fullscreen toplevel per monitor** (no layer-shell) | none - GNOME exposes no window list. Active Window and Pick Window open GNOME's screenshot UI through the portal (Escape there cancels); no snapping; `%pn` empty | ScreenCast portal | `xdg-desktop-portal-gnome` |
 | **COSMIC** (cosmic-comp) | `ext-image-copy-capture` → wlr-screencopy (if offered) → portal | layer-shell | `ext-foreign-toplevel-list` + `zcosmic_toplevel_info_v1` (v2+): names, active window, rectangles per output (made global with xdg-output), windows on hidden workspaces left out (`ext-workspace`); no stacking order (the active window first) → snapping, Pick Window, Active Window (cropped from a screen grab), `%pn` | ScreenCast portal | `xdg-desktop-portal-cosmic` |
 | **Hyprland** | wlr-screencopy → ext-image-copy-capture → portal | layer-shell | Hyprland IPC socket (`j/clients`, `j/monitors`, `j/cursorpos`): positions, special workspaces, floating/fullscreen order, cursor | ScreenCast portal | `xdg-desktop-portal-hyprland` |
 | **Sway** | wlr-screencopy → ext-image-copy-capture → portal | layer-shell | sway IPC (`GET_TREE`): positions, floating above tiled; no cursor position (Active Monitor uses the focused window's monitor) | ScreenCast portal | `xdg-desktop-portal-wlr` |
@@ -107,8 +107,8 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   dialogs, task windows, Image Effects…) asks for server-side decorations
   (`xdg-decoration`). KDE, wlroots compositors (Sway, labwc, Wayfire, Hyprland), niri,
   COSMIC and X11 window managers grant them and nothing changes. Where the compositor
-  leaves them to the client — GNOME/Mutter, Weston, any compositor without
-  `xdg-decoration` — gpui reports client-side decorations and Captare draws a compact
+  leaves them to the client - GNOME/Mutter, Weston, any compositor without
+  `xdg-decoration` - gpui reports client-side decorations and Captare draws a compact
   title bar (app icon, title, minimize / maximize-restore / close in the order of
   GNOME's `button-layout`, read from the Settings portal; drag to move, double-click to
   maximize, right-click for the window menu), a 1 px border, rounded top corners and
@@ -137,7 +137,7 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
 - **Portal start-up**: when xdg-desktop-portal isn't running yet, the first portal call
   waits up to 25 s for it ("Waiting for the desktop portal…" in the log), always off
   the UI thread; with many backends installed its first start can take longer than the
-  usual 3–5 s timeouts. A portal that doesn't answer in time is asked again next time
+  usual 3-5 s timeouts. A portal that doesn't answer in time is asked again next time
   instead of being remembered as missing.
 - **Recording** on every Wayland desktop goes through the ScreenCast portal and needs
   `gst-plugin-pipewire`, an H.264 encoder (`gst-plugins-ugly` x264, `gst-plugin-va`, or
@@ -191,13 +191,13 @@ after 2 s, nothing blocks the UI thread).
 | Tray icon | StatusNotifierItem (`ksni`) | X11 only: XEmbed icon (`_NET_SYSTEM_TRAY_S<n>`), menu in a popup window | No "minimized to tray" start: the main window opens; a one-time window (and Settings) says how to get a tray on this desktop. Keeps probing for ~30 s after start (panels that start late), then every 10 s: a bar started or restarted later still gets the icon, and the "No System Tray" window closes by itself |
 | Mono tray color | Plasma: `kdeglobals` `[Colors:Complementary]`; GNOME / Budgie: white (dark top bar) | light/dark from portal `color-scheme`, else GSettings / xfconf / GTK theme name | white |
 | Global shortcuts | Wayland: GlobalShortcuts portal; X11: `XGrabKey` | Hotkey Settings → **Set Up Shortcuts in Your Desktop**: ready-to-paste lines for the detected desktop (any of 17 formats can be picked), built from the enabled workflows; Captare never writes these files | Keys taken by another X11 client are listed by name |
-| Notifications | `org.freedesktop.Notifications`; buttons only with the `actions` capability, markup only with `body-markup`, image via the `image-path` hint (ignored by servers that don't show images) | — | Logged once; **error** notifications open in a window instead; Settings warns |
+| Notifications | `org.freedesktop.Notifications`; buttons only with the `actions` capability, markup only with `body-markup`, image via the `image-path` hint (ignored by servers that don't show images) | - | Logged once; **error** notifications open in a window instead; Settings warns |
 | File dialogs | FileChooser portal (probed first, cached) | `zenity` (GTK desktops) / `kdialog` (KDE, LXQt) | Error naming `xdg-desktop-portal-gtk` / `zenity` |
 | Open link / file | OpenURI portal (30 s timeout) | `xdg-open` → `gio open` → `kde-open` | Error naming `xdg-utils` |
 | Open folder / reveal in file manager | The file manager from Settings → File Manager, else the default for `inode/directory` (`mimeapps.list`). When that one runs (or is the only `.service` that can start it) it gets `org.freedesktop.FileManager1.ShowFolders` / `ShowItems`: instant, and the file is selected. A picked one that isn't running is started from its desktop entry | portal OpenURI / `OpenDirectory` (starts the default) → `xdg-open` / `gio open` | as above |
-| Raising a window (tray click, second `captare`) | xdg-activation token from the panel (`ProvideXdgActivationToken`, Plasma) or `XDG_ACTIVATION_TOKEN` | plain activate (the compositor may only flash the taskbar entry) | — |
+| Raising a window (tray click, second `captare`) | xdg-activation token from the panel (`ProvideXdgActivationToken`, Plasma) or `XDG_ACTIVATION_TOKEN` | plain activate (the compositor may only flash the taskbar entry) | - |
 | Clipboard | Wayland: `ext-data-control-v1` / `wlr-data-control` (wl-clipboard-rs); X11: own selection owner (INCR) | Wayland without data-control (GNOME/Mutter): the X11 selection through Xwayland, which Mutter shares with Wayland apps | Error naming the missing protocol. The CLI hands copies to a detached helper (`captare __clipboard-serve`), so they outlive the command |
-| Autostart | `~/.config/autostart/io.github.captare.Captare.desktop` (`--background`) | Window managers: Settings → Start with the Desktop shows the line for their own startup file, with Copy | — |
+| Autostart | `~/.config/autostart/io.github.captare.Captare.desktop` (`--background`) | Window managers: Settings → Start with the Desktop shows the line for their own startup file, with Copy | - |
 | Theme | Plasma: `kdeglobals` scheme + accent; else portal `color-scheme` (live) + `accent-color` | portal "no preference" / no portal: GNOME & Cinnamon `color-scheme`, GTK theme name (GSettings, xfconf, `GTK_THEME`, `settings.ini`), `gtk-application-prefer-dark-theme` | light |
 | Icon theme ("System") | Plasma `kdeglobals` | GSettings (GNOME, Budgie, Cinnamon, MATE), xfconf (Xfce), GTK `settings.ini` | Breeze if installed, else built-in icons |
 

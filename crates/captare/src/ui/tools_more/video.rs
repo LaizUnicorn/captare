@@ -73,7 +73,7 @@ struct Decoder {
 impl Decoder {
     fn start(input: &Path, t: f64, size: (u32, u32), fps: f64) -> anyhow::Result<Decoder> {
         captare_tools::proc::require_file(input)?;
-        let ffmpeg = captare_tools::proc::find_executable("ffmpeg").ok_or_else(|| anyhow::anyhow!(tr("FFmpeg is not installed")))?;
+        let ffmpeg = captare_tools::video::ffmpeg()?;
         let mut c = captare_tools::proc::tool_command(ffmpeg);
         c.args(decode_args(input, t, size, fps)?).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = c.spawn()?;
@@ -134,7 +134,7 @@ pub(super) struct VideoPlayer {
     focus: FocusHandle,
 }
 
-pub(super) fn open(cx: &mut App) {
+pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Video Player"), 1000.0, 680.0, (560.0, 400.0), cx);
     let res = crate::ui::window::open(cx, opts, |window, cx| {
         let view = cx.new(|cx| {
@@ -158,8 +158,7 @@ pub(super) fn open(cx: &mut App) {
                 close: false,
                 focus: cx.focus_handle(),
             };
-            #[cfg(debug_assertions)]
-            if let Some(f) = test_files().into_iter().next() {
+            if let Some(f) = file {
                 v.load(f, cx);
                 // Debug builds only: close the window after N ms (decoder shutdown check).
                 if let Some(ms) = crate::debug_hooks::parse::<u64>(crate::debug_hooks::CLOSE_MS) {

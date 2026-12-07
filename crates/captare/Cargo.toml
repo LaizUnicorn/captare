@@ -81,8 +81,8 @@ maintainer = "Captare contributors"
 section = "graphics"
 priority = "optional"
 extended-description = "Captures regions, windows and monitors natively on Wayland and X11, records the screen, annotates screenshots and runs ShareX-style workflows (copy, save, upload, shorten, OCR, QR)."
-depends = "$auto, xdg-desktop-portal, libvulkan1"
-recommends = "ffmpeg, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
+depends = "$auto, xdg-desktop-portal, libvulkan1, ffmpeg"
+recommends = "gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
 assets = [
   ["target/release/captare", "usr/bin/", "755"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
