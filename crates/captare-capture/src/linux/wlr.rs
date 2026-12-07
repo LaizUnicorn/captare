@@ -50,8 +50,9 @@ impl Backend for ShmBackend {
         let mut g = self.wl.lock().map_err(|_| anyhow::anyhow!("wayland state poisoned"))?;
         // A fresh connection picks up hot-plugged outputs (and recovers from a compositor
         // restart).
-        if let Ok(fresh) = Wayland::connect() {
-            *g = fresh;
+        match Wayland::connect() {
+            Ok(fresh) => *g = fresh,
+            Err(e) => log::warn!("no new Wayland connection, using the old one: {e:#}"),
         }
         match self.protocol {
             Protocol::WlrScreencopy => g.screencopy_all(show_cursor),
@@ -61,8 +62,9 @@ impl Backend for ShmBackend {
 
     fn capture_monitor(&self, index: usize, show_cursor: bool) -> Result<MonitorShot> {
         let mut g = self.wl.lock().map_err(|_| anyhow::anyhow!("wayland state poisoned"))?;
-        if let Ok(fresh) = Wayland::connect() {
-            *g = fresh;
+        match Wayland::connect() {
+            Ok(fresh) => *g = fresh,
+            Err(e) => log::warn!("no new Wayland connection, using the old one: {e:#}"),
         }
         g.capture_one(index, self.protocol == Protocol::ExtImageCopy, show_cursor)
     }

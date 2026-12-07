@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use captare_core::config::Secrets;
+use captare_core::logs::hide_values;
 use ureq::http::Method;
 
 use super::{base, json_str, need};
@@ -66,7 +67,10 @@ impl Uploader for ImageShack {
             let r = ctx.send(Request::post(format!("{api}/v2/user/login")).multipart(
                 Multipart::new().text("user", &ctx.opt("username")).text("password", need(ctx.secret("imageshack", "password"), "password")?),
             ))?;
-            Ok(json_str(&r.json()?, &["result", "auth_token"]).ok_or_else(|| anyhow!("ImageShack login failed: {}", snippet(&r.body)))?.to_string())
+            let t = json_str(&r.json()?, &["result", "auth_token"]).ok_or_else(|| anyhow!("ImageShack login failed: {}", snippet(&r.body)))?.to_string();
+            hide_values([t.as_str()]);
+            log::debug!("imageshack: signed in");
+            Ok(t)
         };
         let send = |auth: &str| -> Result<(crate::http::Response, serde_json::Value)> {
             let m = Multipart::new()
@@ -95,6 +99,7 @@ impl Uploader for ImageShack {
                     (r, v)
                 } else {
                     // The remembered session may have expired: log in again once.
+                    log::warn!("imageshack: refused with the remembered session (HTTP {}), signing in again", r.status);
                     let t = login()?;
                     remember(&t);
                     send(&t)?
@@ -199,12 +204,16 @@ impl Uploader for Flickr {
             let mut all = oauth::oauth1_params("GET", rest, &q, key, secret, Some((token, token_secret)), &[]);
             all.extend(q);
             let qs = all.iter().map(|(k, v)| format!("{}={}", pct(k), pct(v))).collect::<Vec<_>>().join("&");
+            let page = url.clone();
             if let Ok(s) = ctx.send(Request::get(format!("{}/services/rest?{qs}", ctx.api("https://api.flickr.com"))))
                 && let Some(src) = s.json().ok().and_then(|v|
             {
                 v.pointer("/sizes/size").and_then(|a| a.as_array()).and_then(|a| a.last().cloned()).and_then(|x| x.get("source").and_then(|s| s.as_str()).map(str::to_string))
             }) {
                 url = src;
+            }
+            if url == page {
+                log::warn!("flickr: no direct link to the image, using the link to its page");
             }
         }
         Ok(UploadResult::with_url("Flickr", url, &r.body))
@@ -291,6 +300,8 @@ impl Uploader for Puush {
             if parts.len() < 2 || parts[0].parse::<i32>().unwrap_or(-1) < 0 {
                 bail!("puush login failed");
             }
+            hide_values([parts[1]]);
+            log::debug!("puush: signed in");
             updated.push(("puush.api_key".to_string(), parts[1].to_string()));
             updated.push(("puush.login".to_string(), super::login_mark(parts[1], &who)));
             Ok(parts[1].to_string())
@@ -302,7 +313,12 @@ impl Uploader for Puush {
             Some(k) => {
                 let r = send(k)?;
                 // -1: the key is not accepted (any more).
-                if can_login && r.body.trim().split(',').next() == Some("-1") { send(&login()?)? } else { r }
+                if can_login && r.body.trim().split(',').next() == Some("-1") {
+                    log::warn!("puush: the remembered key is not accepted, signing in again");
+                    send(&login()?)?
+                } else {
+                    r
+                }
             }
             None => send(&login()?)?,
         };
@@ -364,18 +380,23 @@ impl Uploader for MediaFire {
             ("response_format", "json"),
         ]))?;
         let session = json_str(&r.json()?, &["response", "session_token"]).ok_or_else(|| anyhow!("MediaFire login failed: {}", snippet(&r.body)))?.to_string();
+        hide_values([session.as_str()]);
+        log::debug!("mediafire: signed in");
         let path = ctx.opt_or("path", "Captare");
         let up = ctx.send(
             Request::post(format!("{api}/upload/simple.php?session_token={}&response_format=json&path={}", pct(&session), pct(&path)))
                 .multipart(Multipart::new().data("Filedata", data)),
         )?;
         let upload_key = json_str(&up.json()?, &["response", "doupload", "key"]).ok_or_else(|| anyhow!("MediaFire upload failed: {}", snippet(&up.body)))?.to_string();
+        hide_values([upload_key.as_str()]);
+        log::debug!("mediafire: file sent, waiting for it to be processed");
         let start = Instant::now();
         loop {
             ctx.check_cancel()?;
             let p = ctx.send(Request::post(format!("{api}/upload/poll_upload.php")).form(&[("session_token", &session), ("key", &upload_key), ("response_format", "json")]))?;
             let v = p.json()?;
             if let Some(q) = json_str(&v, &["response", "doupload", "quickkey"]).filter(|q| !q.is_empty()) {
+                log::debug!("mediafire: processed after {} ms", start.elapsed().as_millis());
                 return Ok(UploadResult::with_url("MediaFire", format!("https://www.mediafire.com/file/{}", pct(q)), &p.body));
             }
             // `fileerror` is a numeric code once processing failed (empty while running).
@@ -437,6 +458,10 @@ impl Uploader for Pushbullet {
         if let Some(fields) = v.get("data").and_then(|d| d.as_object()) {
             for (k, val) in fields {
                 if let Some(s) = val.as_str() {
+                    let n = k.to_ascii_lowercase();
+                    if crate::http::is_sensitive_header(k) || n == "policy" || n.contains("signature") {
+                        hide_values([s]);
+                    }
                     m = m.text(k, s);
                 }
             }
@@ -610,6 +635,7 @@ impl Uploader for Streamable {
         );
         let r = ctx.send(Request::post(format!("{api}/upload")).header("Authorization", auth.clone()).multipart(Multipart::new().data("file", data)))?;
         let code = json_str(&r.json()?, &["shortcode"]).ok_or_else(|| anyhow!("Streamable: {}", snippet(&r.body)))?.to_string();
+        log::debug!("streamable: file sent, waiting for it to be processed");
         let start = Instant::now();
         loop {
             ctx.check_cancel()?;
@@ -617,6 +643,7 @@ impl Uploader for Streamable {
             let v = s.json()?;
             match v.get("status").and_then(|x| x.as_i64()).unwrap_or(0) {
                 2 => {
+                    log::debug!("streamable: processed after {} ms", start.elapsed().as_millis());
                     let direct = v.pointer("/files/mp4/url").and_then(|u| u.as_str()).filter(|_| ctx.opt_bool("direct", false));
                     let url = direct.or(json_str(&v, &["url"])).map(https).unwrap_or_else(|| format!("https://streamable.com/{code}"));
                     return Ok(UploadResult::with_url("Streamable", url, &s.body));
@@ -628,6 +655,7 @@ impl Uploader for Streamable {
                 bail!("Streamable: processing timed out");
             }
             if let Some(p) = v.get("percent").and_then(|x| x.as_u64()) {
+                log::trace!("streamable: {p}% processed");
                 (ctx.progress)(p, 100);
             }
             std::thread::sleep(Duration::from_secs(2));
@@ -707,6 +735,8 @@ impl Uploader for TransferSh {
         for (opt, header) in [("max_days", "Max-Days"), ("max_downloads", "Max-Downloads")] {
             if let Ok(n) = ctx.opt(opt).trim().parse::<u32>() {
                 req = req.header(header, n.to_string());
+            } else if !ctx.opt(opt).trim().is_empty() {
+                log::warn!("transfersh: {opt} is not a number, ignored");
             }
         }
         let r = ctx.send(req)?;

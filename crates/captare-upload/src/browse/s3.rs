@@ -95,7 +95,7 @@ impl S3 {
         let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
         let mut out = Vec::new();
         let mut token: Option<String> = None;
-        for _page in 0..100 {
+        for n in 1..=100 {
             ctx.check_cancel()?;
             let mut q = vec![("delimiter", "/"), ("list-type", "2"), ("prefix", prefix.as_str())];
             if let Some(t) = token.as_deref() {
@@ -132,8 +132,12 @@ impl S3 {
             let truncated = root.text_of("IsTruncated").is_some_and(|t| t.eq_ignore_ascii_case("true"));
             token = root.text_of("NextContinuationToken").map(str::to_string);
             if !truncated || token.is_none() {
+                if truncated {
+                    log::warn!("s3: there are more entries, but no way to get them was sent");
+                }
                 break;
             }
+            next_page("s3", n, out.len());
         }
         Ok(out)
     }

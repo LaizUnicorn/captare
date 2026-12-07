@@ -126,7 +126,13 @@ impl Known {
 
     /// Remember the files in `dir` that would be reported if they were new.
     fn add_existing(&mut self, dir: &Path, cfg: &WatchFolder, stop: &AtomicBool, depth: usize) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                log::warn!("can't look through {}: {e}; files in it may be taken for new ones", dir.display());
+                return;
+            }
+        };
         for e in rd.flatten() {
             if stop.load(Ordering::Relaxed) {
                 return;
@@ -162,6 +168,7 @@ impl FolderWatcher {
         let watching = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         #[cfg(test)]
         let watching2 = watching.clone();
+        log::debug!("{} watch folders are set up", folders.len());
         std::thread::Builder::new().name("captare-watch".into()).spawn(move || {
             let mut folders: Vec<Folder> = folders.into_iter().map(|cfg| Folder { cfg, root: None, checking: false, last_check: Instant::now(), failures: 0 }).collect();
             let (check_tx, check_rx) = mpsc::channel::<(usize, std::io::Result<PathBuf>)>();
@@ -171,7 +178,8 @@ impl FolderWatcher {
                 let spawned = std::thread::Builder::new().name("captare-watch-check".into()).spawn(move || {
                     let _ = tx.send((i, path.canonicalize().and_then(|p| std::fs::read_dir(&p).map(|_| p))));
                 });
-                if spawned.is_err() {
+                if let Err(e) = spawned {
+                    log::warn!("can't check the watch folder {}: {e}", f.cfg.path.display());
                     f.checking = false;
                     f.last_check = Instant::now();
                 }
@@ -201,7 +209,10 @@ impl FolderWatcher {
                     if found.as_ref().ok() != f.root.as_ref()
                         && let Some(old) = f.root.take()
                     {
-                        log::info!("watch folder {} is gone", f.cfg.path.display());
+                        match &found {
+                            Ok(now) => log::info!("watch folder {} is now {}", f.cfg.path.display(), now.display()),
+                            Err(e) => log::info!("watch folder {} is gone: {e}", f.cfg.path.display()),
+                        }
                         let _ = watcher.unwatch(&old);
                     }
                     if f.root.is_some() {
@@ -221,6 +232,13 @@ impl FolderWatcher {
                                 }
                             }
                             f.failures = 0;
+                            log::info!(
+                                "watching {}{}, filter {:?}: {} files are there already",
+                                root.display(),
+                                if f.cfg.recursive { " with its subfolders" } else { "" },
+                                f.cfg.filter,
+                                known.0.keys().filter(|p| p.starts_with(&root)).count()
+                            );
                             f.root = Some(root);
                         }
                         Err(e) => {
@@ -262,6 +280,9 @@ impl FolderWatcher {
                         Some(RenameMode::Both) => ev.paths.first().is_some_and(|p| known.0.contains_key(p)),
                         _ => false,
                     };
+                    // Only these are logged: the log itself may be in a watched folder, and a
+                    // message for each change to a file would never end.
+                    let appeared = matches!(ev.kind, EventKind::Create(_)) || matches!(rename, Some(RenameMode::To | RenameMode::Both));
                     for p in ev.paths {
                         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let Some((root, folder)) = folder_for(&p) else { continue };
@@ -272,8 +293,29 @@ impl FolderWatcher {
                         };
                         if meta.is_dir() && matches!(rename, Some(RenameMode::To | RenameMode::Both)) && folder.recursive && !name.starts_with('.') {
                             // A renamed folder: the files in it aren't new.
+                            log::debug!("{} is a renamed folder: the files in it aren't new", p.display());
                             known.add_existing(&p, folder, &stop2, 0);
                             continue;
+                        }
+                        if appeared && !meta.is_dir() {
+                            let why = if !meta.is_file() {
+                                Some("it is a link")
+                            } else if is_temp(&name) {
+                                Some("it is hidden or temporary")
+                            } else if !matches_filter(&folder.filter, &name) {
+                                Some("the folder's filter leaves it out")
+                            } else if !inside_root(root, &p) {
+                                Some("it is in a hidden or linked folder")
+                            } else if known.0.contains_key(&p) {
+                                Some("it was there before")
+                            } else if was_known {
+                                Some("it was only renamed")
+                            } else {
+                                None
+                            };
+                            if let Some(why) = why {
+                                log::debug!("not a new file: {} ({why})", p.display());
+                            }
                         }
                         if !meta.is_file() || is_temp(&name) || !matches_filter(&folder.filter, &name) || !inside_root(root, &p) {
                             continue;
@@ -283,6 +325,9 @@ impl FolderWatcher {
                         } else if was_known {
                             known.0.insert(p, None);
                         } else {
+                            if !pending.contains_key(&p) {
+                                log::debug!("{} appeared; waiting until it is complete", p.display());
+                            }
                             pending.insert(p, Pending { size: meta.len(), changed: Instant::now() });
                         }
                     }
@@ -302,13 +347,18 @@ impl FolderWatcher {
                             true
                         }
                     }
-                    _ => false,
+                    _ => {
+                        log::debug!("{} was gone before it was complete", p.display());
+                        false
+                    }
                 });
                 for p in ready {
+                    log::info!("new file in a watch folder: {}", p.display());
                     known.0.insert(p.clone(), None);
                     on_new_file(p);
                 }
             }
+            log::debug!("no longer watching folders");
         })?;
         Ok(FolderWatcher {
             stop,

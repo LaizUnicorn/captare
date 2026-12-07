@@ -151,7 +151,12 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let find = |hw| sources(pixels, &crate::win::dxgi_outputs(), hw);
     #[cfg(target_os = "macos")]
     let find = |_| sources(region, &layout, &monitor);
+    #[cfg(windows)]
+    log::debug!("recording {} (pixels {})", crate::util::rect_text(&region), crate::util::rect_text(&pixels));
+    #[cfg(target_os = "macos")]
+    log::debug!("recording {} of {}", crate::util::rect_text(&region), monitor.name);
     let attempts = attempts(opts.encoder, hw, find);
+    log::debug!("ways to record, in order: {attempts:?}");
     let base = Plan {
         source: attempts[0].0.clone(),
         hw,
@@ -172,6 +177,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         let mut child = match spawn(&plan, &video_out) {
             Ok(c) => c,
             Err(e) => {
+                log::debug!("{:?} did not start: {e:#}", plan.source);
                 last_err = e;
                 continue;
             }
@@ -193,6 +199,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
         let mut rec = Recorder::from_parts(vec![child], opts.clone(), intermediate.clone(), None, StopMode::FfmpegQ);
         rec.id = id;
+        rec.messages = Some(plan.log.clone());
         #[cfg(windows)]
         {
             rec.missing_sound = missing;
@@ -293,7 +300,10 @@ pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
         return;
     }
     let _ = std::thread::Builder::new().name("captare-encoder-probe".into()).spawn(move || {
-        let _ = resolve_hw(enc, codec);
+        match resolve_hw(enc, codec) {
+            Ok(hw) => log::debug!("video encoder for recordings ({enc:?}, {codec:?}): {}", hw.map(|h| h.name()).unwrap_or("software")),
+            Err(e) => log::debug!("video encoder for recordings ({enc:?}, {codec:?}): {e:#}"),
+        }
     });
 }
 
@@ -307,9 +317,12 @@ fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
         let mut c = Command::new(ffmpeg()?);
         c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=256x256:r=30", "-frames:v", "3"]);
         c.args(video_args(Some(hw), codec, 23, 30, false));
-        c.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         no_window(&mut c);
-        Ok(c.status().context("starting ffmpeg")?.success())
+        let t = std::time::Instant::now();
+        let out = c.output().context("starting ffmpeg")?;
+        log::debug!("test of {}: {} ({} ms) {}", hw.encoder(codec), out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
+        Ok(out.status.success())
     })
 }
 
@@ -431,6 +444,7 @@ fn spawn(p: &Plan, out: &Path) -> Result<Child> {
     let log = std::fs::File::create(&p.log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log);
     no_window(&mut c);
+    log::debug!("running {}", crate::util::command_text(&c));
     c.spawn().context("starting ffmpeg")
 }
 

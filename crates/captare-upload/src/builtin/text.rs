@@ -54,6 +54,7 @@ impl Uploader for Gist {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let token = ctx.secret("gist", "access_token").or(ctx.secret("gist", "token")).ok_or_else(|| anyhow!("sign in to GitHub or enter a token"))?;
+        log::debug!("gist: using the {}", if ctx.secret("gist", "access_token").is_some() { "GitHub sign-in" } else { "token from the settings" });
         let name = data.name().to_string();
         let body = serde_json::json!({
             "description": "Uploaded with Captare",
@@ -146,6 +147,8 @@ impl Uploader for Pastebin {
                 bail!("Pastebin login: {}", snippet(&r.body));
             }
             let key = r.body.trim().to_string();
+            captare_core::logs::hide_values([key.as_str()]);
+            log::debug!("pastebin: signed in as {user}");
             updated.push(("pastebin.user_key".to_string(), key.clone()));
             updated.push(("pastebin.login".to_string(), super::login_mark(&key, &who)));
             Ok(key)
@@ -161,10 +164,18 @@ impl Uploader for Pastebin {
             Some(k) => {
                 let r = post(Some(k))?;
                 // "Bad API request, invalid or expired api_user_key"
-                if can_login && r.body.starts_with("Bad API request") && r.body.contains("api_user_key") { post(Some(&login()?))? } else { r }
+                if can_login && r.body.starts_with("Bad API request") && r.body.contains("api_user_key") {
+                    log::warn!("pastebin: the remembered session is not accepted, signing in again");
+                    post(Some(&login()?))?
+                } else {
+                    r
+                }
             }
             None if can_login => post(Some(&login()?))?,
-            None => post(None)?,
+            None => {
+                log::debug!("pastebin: no account, pasting as a guest");
+                post(None)?
+            }
         };
         if resp.body.starts_with("Bad API request") {
             bail!("Pastebin: {}", snippet(&resp.body));

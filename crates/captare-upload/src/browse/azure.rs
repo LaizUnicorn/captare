@@ -74,7 +74,7 @@ impl Azure {
         let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
         let mut out = Vec::new();
         let mut marker: Option<String> = None;
-        for _ in 0..100 {
+        for n in 1..=100 {
             ctx.check_cancel()?;
             let mut q = vec![("comp", "list"), ("delimiter", "/"), ("prefix", prefix.as_str()), ("restype", "container")];
             if let Some(m) = marker.as_deref() {
@@ -111,6 +111,7 @@ impl Azure {
             if marker.is_none() {
                 break;
             }
+            next_page("azure", n, out.len());
         }
         Ok(out)
     }

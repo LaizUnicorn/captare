@@ -328,7 +328,10 @@ impl PhotoEditor {
                             v.crop_drag = Some(((0.1, 0.1), (0.7, 0.55)));
                         }
                     }
-                    Err(e) => v.status = trf!("Cannot open image: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("photo editor: cannot open the image", &e);
+                        v.status = trf!("Cannot open image: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -451,6 +454,7 @@ impl PhotoEditor {
                 v.busy = false;
                 v.status.clear();
                 if let Err(e) = then(v, img, cx) {
+                    crate::trail::error("photo editor", &e);
                     v.status = trf!("Failed: {error}", error = format!("{e:#}"));
                 }
                 cx.notify();
@@ -477,7 +481,10 @@ impl PhotoEditor {
                         s
                     }
                     Ok(None) => String::new(),
-                    Err(e) => trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("photo editor: cannot write the image", &e);
+                        trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 };
                 cx.notify();
             });

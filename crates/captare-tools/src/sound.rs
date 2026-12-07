@@ -67,7 +67,10 @@ mod imp {
                     c.args(["-i", event_ids(s)[0]]);
                     c
                 }
-                None => return,
+                None => {
+                    log::debug!("no {s:?} sound: there is no sound file with a player (pw-play, paplay) and no canberra-gtk-play");
+                    return;
+                }
             },
         };
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -92,6 +95,7 @@ mod imp {
             Sound::RecordStop => "/System/Library/Sounds/Bottle.aiff".into(),
         };
         if !Path::new(&file).is_file() || !Path::new("/usr/bin/afplay").is_file() {
+            log::debug!("no {s:?} sound: {file} or afplay is missing");
             return;
         }
         let mut c = Command::new("/usr/bin/afplay");
@@ -120,27 +124,38 @@ mod imp {
             Sound::RecordStop => "DeviceDisconnect",
         };
         let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
-        let _ = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
+        let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
             let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the
             // (synchronous) call.
-            unsafe {
-                let _ = PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT);
+            let played = unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT) };
+            if !played.as_bool() {
+                log::debug!("the {s:?} sound wasn't played: the Windows sound {alias} isn't set, or there is no sound output");
             }
         });
+        if let Err(e) = started {
+            log::debug!("the {s:?} sound wasn't played: {e}");
+        }
     }
 }
 
 #[cfg(unix)]
 fn spawn_and_reap(mut cmd: std::process::Command) {
-    if let Ok(mut child) = cmd.spawn() {
+    if let Ok(mut child) = cmd.spawn().inspect_err(|e| log::debug!("a sound wasn't played: {} didn't start: {e}", cmd.get_program().to_string_lossy())) {
         let _ = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
             // Bound playback so a hung player never lingers.
             let start = std::time::Instant::now();
             loop {
                 match child.try_wait() {
-                    Ok(Some(_)) | Err(_) => break,
+                    Ok(Some(st)) => {
+                        if !st.success() {
+                            log::debug!("a sound wasn't played: its player ended with {st}");
+                        }
+                        break;
+                    }
+                    Err(_) => break,
                     Ok(None) if start.elapsed() > std::time::Duration::from_secs(10) => {
+                        log::debug!("a sound's player was ended after 10 s");
                         let _ = child.kill();
                         let _ = child.wait();
                         break;

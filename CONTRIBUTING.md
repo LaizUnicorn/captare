@@ -10,8 +10,8 @@ Open an issue with:
 - your Captare version (`captare --version`) and how you installed it (package, Flatpak,
   AppImage, built from source);
 - your operating system and desktop, and whether it's Wayland or X11;
-- the log, if there is one: start Captare from a terminal with `RUST_LOG=debug captare`
-  and reproduce the problem.
+- the debug report: reproduce the problem, then choose Debug → Save Debug Report. It has
+  the log, your settings without passwords, your monitors and the latest crash.
 
 Check logs and screenshots before attaching them: they can show file names, upload links
 or parts of your screen.

@@ -11,9 +11,12 @@ mod i18n;
 mod app;
 mod archiving;
 mod archiving_remote;
+mod changelog;
 mod cli;
 mod command;
+mod crash;
 mod debug_hooks;
+mod diagnostics;
 mod ffmpeg;
 mod headless;
 mod icon;
@@ -25,6 +28,7 @@ mod pipeline;
 mod shell_integration;
 mod state;
 mod theme;
+mod trail;
 mod tray;
 mod ui;
 mod updater;
@@ -53,7 +57,10 @@ fn main() -> ExitCode {
     } else {
         "error,captare=warn,captare_capture=warn,captare_upload=warn"
     };
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).format_timestamp_millis().init();
+    let stderr = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).format_timestamp_millis().build();
+    let level = stderr.filter();
+    captare_core::logs::init(Box::new(stderr), level, captare_core::logs::Logging::peek());
+    crash::install_hook();
     harden_process();
     ffmpeg::register();
 
@@ -66,6 +73,12 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::from(cli::code::OK),
         Err(e) => {
             let code = cli::exit_code(&e);
+            // Standard error already gets it below.
+            let text = match &cli.command {
+                Some(cli::Cmd::Shorten(a)) => trail::without_links(format!("{e:#}"), &a.urls),
+                _ => format!("{e:#}"),
+            };
+            log::info!("ends with code {code}: {text}");
             if code == cli::code::CANCELLED {
                 if !cli.quiet {
                     eprintln!("captare: cancelled");
@@ -85,7 +98,10 @@ fn run_app(command: Option<command::Command>, background: bool, replace: bool) -
     if let Some(cmd) = &command {
         // Deliver to a running instance when there is one.
         match ipc::send_to_running(cmd)? {
-            true => return Ok(()),
+            true => {
+                log::info!("handed to the running Captare: {cmd}");
+                return Ok(());
+            }
             // Commands that only make sense for a running instance: don't start one just
             // to run them (e.g. `captare stop-recording` when Captare isn't running).
             false if cli::legacy::only_for_running(cmd) => {
@@ -102,7 +118,10 @@ fn run_app(command: Option<command::Command>, background: bool, replace: bool) -
         if background {
             // `-b` (autostart) never opens the window, also not the running instance's.
             match ipc::send_to_running(&command::Command::Status) {
-                Ok(true) => return Ok(()),
+                Ok(true) => {
+                    log::info!("Captare already runs; nothing to start");
+                    return Ok(());
+                }
                 Ok(false) => {}
                 // An instance is there (an older version, or one not answering).
                 Err(e) => {
@@ -111,6 +130,7 @@ fn run_app(command: Option<command::Command>, background: bool, replace: bool) -
                 }
             }
         } else if ipc::send_to_running(&command::Command::ShowMain { page: None })? {
+            log::info!("Captare already runs; it opens its window");
             return Ok(());
         }
     }

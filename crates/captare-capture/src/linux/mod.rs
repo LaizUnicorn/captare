@@ -45,10 +45,12 @@ fn create_one(choice: CaptureBackend) -> Result<Box<dyn Backend>> {
 
 pub(crate) fn create_backend(choice: CaptureBackend) -> Result<Box<dyn Backend>> {
     if choice != CaptureBackend::Auto {
+        log::debug!("capture backend {choice:?} is set in the settings");
         return create_one(choice);
     }
     let session = session_kind();
     let chain = crate::desktop::screenshot_chain(session, desktop(), crate::wayland_globals());
+    log::debug!("capture backends to try on {} ({session:?}): {chain:?}", desktop().name());
     let mut errors = Vec::new();
     for b in &chain {
         match create_one(*b) {
@@ -125,6 +127,7 @@ pub(crate) fn capture_active_by_crop(backend: &dyn Backend, show_cursor: bool) -
             if active.app_id.is_empty() { active.title.as_str() } else { active.app_id.as_str() }
         );
     }
+    log::debug!("cutting the active window ({}) out of the screen", crate::util::rect_text(&active.logical));
     let shots = backend.capture_monitors(show_cursor)?;
     Ok(crop_window(&shots, active))
 }

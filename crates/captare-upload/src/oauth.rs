@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use captare_core::config::{Secrets, UploadSettings};
+use captare_core::logs::hide_values;
 use hmac::{Hmac, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
@@ -163,17 +164,41 @@ pub fn authorize(
     // The user's proxy/timeout settings apply to the token exchange too.
     let settings = settings.clone();
     let listener = bind_loopback(REDIRECT_PORT)?;
+    let start = Instant::now();
+    log::info!("{id}: sign-in started, waiting for the browser on 127.0.0.1:{REDIRECT_PORT}");
+    let r = run_flow(flow, id, &client_id, client_secret, listener, &settings, open_url, cancel);
+    let ms = start.elapsed().as_millis();
+    match &r {
+        Ok(_) => log::info!("{id}: signed in after {ms} ms"),
+        Err(e) if crate::is_cancelled(e) => log::info!("{id}: sign-in cancelled after {ms} ms"),
+        // The caller reports the error itself.
+        Err(_) => log::debug!("{id}: sign-in failed after {ms} ms"),
+    }
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_flow(
+    flow: Flow,
+    id: &str,
+    client_id: &str,
+    client_secret: Option<String>,
+    listener: TcpListener,
+    settings: &UploadSettings,
+    open_url: &dyn Fn(&str) -> Result<()>,
+    cancel: &AtomicBool,
+) -> Result<Vec<(String, String)>> {
     match flow {
         Flow::OAuth2(p) => {
             if p.secret_required && client_secret.is_none() {
                 bail!("{} requires a client secret", p.name);
             }
-            let tok = authorize_oauth2(p, p.auth_url, p.token_url, &client_id, client_secret.as_deref(), listener, REDIRECT_URI, &settings, open_url, cancel)?;
+            let tok = authorize_oauth2(p, p.auth_url, p.token_url, client_id, client_secret.as_deref(), listener, REDIRECT_URI, settings, open_url, cancel)?;
             Ok(tok.into_secrets(id))
         }
         Flow::Flickr => {
             let secret = client_secret.ok_or_else(|| anyhow!("Flickr requires the API secret"))?;
-            let t = flickr_authorize(FLICKR_OAUTH, &client_id, &secret, listener, REDIRECT_URI, &settings, open_url, cancel)?;
+            let t = flickr_authorize(FLICKR_OAUTH, client_id, &secret, listener, REDIRECT_URI, settings, open_url, cancel)?;
             Ok(vec![
                 (format!("{id}.oauth_token"), t.token),
                 (format!("{id}.oauth_token_secret"), t.token_secret),
@@ -186,9 +211,16 @@ pub fn authorize(
 /// Waits a little for the port: a sign-in that was just cancelled may still hold it.
 fn bind_loopback(port: u16) -> Result<TcpListener> {
     let deadline = Instant::now() + Duration::from_secs(6);
+    let mut waiting = false;
     loop {
         match TcpListener::bind(("127.0.0.1", port)) {
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => {
+                if !waiting {
+                    log::debug!("port {port} is in use, waiting up to 6 s for it");
+                    waiting = true;
+                }
+                std::thread::sleep(Duration::from_millis(100))
+            }
             r => return r.with_context(|| format!("cannot listen on 127.0.0.1:{port} for the sign-in redirect (is another sign-in running?)")),
         }
     }
@@ -257,6 +289,15 @@ pub(crate) fn authorize_oauth2(
             q.append_pair(k, v);
         }
     }
+    hide_values([state.as_str(), verifier.as_str()]);
+    log::debug!(
+        "{}: opening {} in the browser (scopes: {}; PKCE: {}; client secret: {})",
+        p.name,
+        crate::http::redact_url(auth_url),
+        if p.scopes.is_empty() { "default" } else { p.scopes },
+        p.pkce,
+        client_secret.is_some()
+    );
     open_url(url.as_str())?;
     // Only a callback carrying our `state` counts; anything else (another web page
     // poking the loopback port) is answered with 400 and ignored.
@@ -269,6 +310,8 @@ pub(crate) fn authorize_oauth2(
         bail!("{} sign-in was refused: {err} {}", p.name, get("error_description").unwrap_or_default());
     }
     let code = get("code").ok_or_else(|| anyhow!("sign-in returned no authorization code"))?;
+    hide_values([code.as_str()]);
+    log::debug!("{}: exchanging the code for tokens", p.name);
     let mut form: Vec<(&str, &str)> =
         vec![("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", redirect_uri), ("client_id", client_id)];
     if let Some(s) = client_secret {
@@ -301,6 +344,12 @@ fn parse_tokens(resp: &Response) -> Result<Tokens> {
     };
     match access {
         Some(a) if resp.is_success() && !a.is_empty() => {
+            hide_values(std::iter::once(a.as_str()).chain(refresh.as_deref()));
+            log::debug!(
+                "got an access token {}, {} refresh token",
+                expires_in.map_or("that does not expire".to_string(), |e| format!("for {e} s")),
+                if refresh.is_some() { "with a" } else { "without a" }
+            );
             Ok(Tokens { access_token: a, refresh_token: refresh, expires_at: expires_in.map(|e| now + e).unwrap_or(0) })
         }
         _ => bail!("token request failed (HTTP {}): {}", resp.status, error.unwrap_or_else(|| snippet(&resp.body))),
@@ -323,6 +372,7 @@ fn wait_for_redirect(listener: &TcpListener, cancel: &AtomicBool, accept: Accept
             return Err(crate::Cancelled("sign-in cancelled").into());
         }
         if Instant::now() > deadline {
+            log::debug!("no answer from the browser in {} s", TIMEOUT.as_secs());
             bail!("sign-in timed out after 5 minutes");
         }
         match listener.accept() {
@@ -330,7 +380,7 @@ fn wait_for_redirect(listener: &TcpListener, cancel: &AtomicBool, accept: Accept
                 match handle_redirect(stream, accept) {
                     Ok(Some(params)) => return Ok(params),
                     Ok(None) => {}
-                    Err(e) => log::debug!("ignoring loopback connection: {e}"),
+                    Err(e) => log::debug!("ignoring loopback connection: {e:#}"),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
@@ -349,25 +399,32 @@ fn handle_redirect(mut stream: TcpStream, accept: Accept) -> Result<Option<Vec<(
     let target = line.split_whitespace().nth(1).unwrap_or("");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if path != "/callback" {
+        log::debug!("ignoring a loopback request that is not the callback ({} bytes of path)", path.len());
         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return Ok(None);
     }
     let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+    // Names only: the values are codes and tokens.
+    let names = || params.iter().map(|(k, _)| snippet(k)).collect::<Vec<_>>().join(", ");
     if !accept(&params) {
+        log::warn!("sign-in callback refused: it does not belong to this sign-in (parameters: {})", names());
         let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return Ok(None);
     }
+    log::debug!("sign-in callback received (parameters: {})", names());
     let ok = !params.iter().any(|(k, _)| k == "error" || k == "denied");
     let body = if ok {
         "<!doctype html><meta charset=utf-8><title>Captare</title><body style=\"font-family:sans-serif;text-align:center;padding-top:15vh\"><h2>Signed in to Captare</h2><p>You can close this tab.</p>"
     } else {
         "<!doctype html><meta charset=utf-8><title>Captare</title><body style=\"font-family:sans-serif;text-align:center;padding-top:15vh\"><h2>Sign-in was cancelled</h2><p>You can close this tab.</p>"
     };
-    let _ = write!(
+    if let Err(e) = write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    );
+    ) {
+        log::debug!("cannot show the \"signed in\" page: {e}");
+    }
     Ok(Some(params))
 }
 
@@ -394,8 +451,12 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     let expires_at: i64 = ctx.secret(id, "expires_at").and_then(|v| v.parse().ok()).unwrap_or(0);
     let now = chrono::Utc::now().timestamp();
     if expires_at == 0 || expires_at > now + 60 {
+        if expires_at > 0 {
+            log::debug!("{id}: the access token is good for {} s", expires_at - now);
+        }
         return Ok((token.to_string(), vec![]));
     }
+    log::debug!("{id}: the access token {}, renewing it", if expires_at > now { "is about to expire" } else { "has expired" });
     let mut refresh = ctx
         .secret(id, "refresh_token")
         .ok_or_else(|| anyhow!("{} session expired; sign in again", p.name))?
@@ -410,6 +471,7 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     for _ in 0..=done.len() {
         let Some(t) = done.get(&key(&refresh)) else { break };
         if t.expires_at == 0 || t.expires_at > now + 60 {
+            log::debug!("{id}: using the token another upload already renewed");
             let t = t.clone();
             let changed = t.clone().into_secrets(id);
             CHANGED.with_borrow_mut(|c| c.extend(changed.clone()));
@@ -424,7 +486,8 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     if let Some(s) = secret.as_deref() {
         form.push(("client_secret", s));
     }
-    let mut t = token_request(&token_url, &form, ctx.settings, ctx.cancel)?;
+    let mut t = token_request(&token_url, &form, ctx.settings, ctx.cancel).inspect_err(|_| log::debug!("{id}: renewing the {} token failed", p.name))?;
+    log::info!("{id}: {} sign-in renewed", p.name);
     if t.refresh_token.is_none() {
         t.refresh_token = Some(refresh.clone());
     }
@@ -523,6 +586,8 @@ pub(crate) fn flickr_authorize(
     let g = |f: &[(String, String)], k: &str| f.iter().find(|(a, _)| a == k).map(|(_, b)| b.clone());
     let req_token = g(&form, "oauth_token").ok_or_else(|| anyhow!("Flickr: no request token"))?;
     let req_secret = g(&form, "oauth_token_secret").unwrap_or_default();
+    hide_values([req_token.as_str(), req_secret.as_str()]);
+    log::debug!("Flickr: got a request token, opening {} in the browser", urls.authorize);
     open_url(&format!("{}?oauth_token={}&perms=write", urls.authorize, pct(&req_token)))?;
     let tok = req_token.as_str();
     let cb = wait_for_redirect(&listener, cancel, &|q| param(q, "oauth_token") == Some(tok) || param(q, "denied") == Some(tok))?;
@@ -530,9 +595,12 @@ pub(crate) fn flickr_authorize(
         bail!("Flickr sign-in response did not match this request");
     }
     let verifier = g(&cb, "oauth_verifier").ok_or_else(|| anyhow!("Flickr sign-in was not approved"))?;
+    hide_values([verifier.as_str()]);
+    log::debug!("Flickr: exchanging the approval for an access token");
     let p = oauth1_params("POST", urls.access_token, &[], key, secret, Some((&req_token, &req_secret)), &[("oauth_verifier", &verifier)]);
     let r = http.send(Request::post(urls.access_token).header("Authorization", oauth1_header(&p)), &mon)?.error_for_status()?;
     let form: Vec<(String, String)> = url::form_urlencoded::parse(r.body.as_bytes()).into_owned().collect();
+    hide_values(form.iter().filter(|(k, _)| k.starts_with("oauth_token")).map(|(_, v)| v.as_str()));
     Ok(OAuth1Token {
         token: g(&form, "oauth_token").ok_or_else(|| anyhow!("Flickr: no access token"))?,
         token_secret: g(&form, "oauth_token_secret").unwrap_or_default(),

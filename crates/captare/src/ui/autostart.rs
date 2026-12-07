@@ -133,6 +133,7 @@ pub fn is_enabled() -> Option<bool> {
 pub fn set(on: bool) -> anyhow::Result<()> {
     if captare_capture::portal::sandboxed() {
         let now = captare_capture::portal::request_autostart(on)?;
+        log::info!("autostart: asked the desktop for {on}, it answered {now}");
         if now != on {
             anyhow::bail!("the desktop did not allow starting Captare when you log in");
         }
@@ -143,7 +144,10 @@ pub fn set(on: bool) -> anyhow::Result<()> {
     if !on {
         return match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow::Error::from(e).context(format!("removing {}", file.display()))),
-            _ => Ok(()),
+            _ => {
+                log::info!("autostart off: {} removed", file.display());
+                Ok(())
+            }
         };
     }
     captare_core::fsutil::ensure_dir(&dir, 0o755)?;
@@ -155,6 +159,7 @@ pub fn set(on: bool) -> anyhow::Result<()> {
         id = captare_core::APP_ID
     );
     captare_core::fsutil::atomic_write(&file, body.as_bytes(), 0o644)?;
+    log::info!("autostart on: {} starts {exe}", file.display());
     Ok(())
 }
 
@@ -163,8 +168,13 @@ pub fn set(on: bool) -> anyhow::Result<()> {
     let dir = captare_core::paths::home().join("Library/LaunchAgents");
     let file = dir.join(format!("{}.plist", captare_core::APP_ID));
     if !on {
-        let _ = std::fs::remove_file(&file);
-        return Ok(());
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow::Error::from(e).context(format!("removing {}", file.display()))),
+            _ => {
+                log::info!("autostart off: {} removed", file.display());
+                Ok(())
+            }
+        };
     }
     captare_core::fsutil::ensure_dir(&dir, 0o755)?;
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -174,6 +184,7 @@ pub fn set(on: bool) -> anyhow::Result<()> {
         esc(&exe()?)
     );
     captare_core::fsutil::atomic_write(&file, body.as_bytes(), 0o644)?;
+    log::info!("autostart on: {} written", file.display());
     Ok(())
 }
 
@@ -187,9 +198,16 @@ pub fn set(on: bool) -> anyhow::Result<()> {
         cmd.args(["delete", key, "/v", "Captare", "/f"]);
     }
     let st = cmd.status()?;
-    if !st.success() && on {
+    // Removing an entry that isn't there fails too: only one that is still there counts.
+    let still_there = || {
+        let mut query = std::process::Command::new("reg.exe");
+        query.args(["query", key, "/v", "Captare"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success())
+    };
+    if !st.success() && (on || still_there()?) {
+        log::debug!("autostart: reg.exe ended with {st}");
         anyhow::bail!("reg.exe failed");
     }
+    log::info!("autostart {}{}", if on { "on" } else { "off" }, if st.success() { "" } else { " (there was no entry)" });
     Ok(())
 }
 

@@ -23,12 +23,24 @@ fn translated<'a>(filters: &[(&'a str, &'a [&'a str])]) -> Vec<(&'a str, &'a [&'
 
 /// [`captare_capture::portal::open_file_dialog`] with translated filter names.
 pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &[(&str, &[&str])]) -> anyhow::Result<Vec<PathBuf>> {
-    captare_capture::portal::open_file_dialog(title, multiple, directory, &translated(filters))
+    let r = captare_capture::portal::open_file_dialog(title, multiple, directory, &translated(filters));
+    if let Ok(v) = &r {
+        match &v[..] {
+            [] => log::debug!("dialog \"{title}\": cancelled"),
+            [p] => log::debug!("dialog \"{title}\": {}", p.display()),
+            _ => log::debug!("dialog \"{title}\": {} chosen", v.len()),
+        }
+    }
+    r
 }
 
 /// [`captare_capture::portal::save_file_dialog`] with translated filter names.
 pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&str])]) -> anyhow::Result<Option<PathBuf>> {
-    captare_capture::portal::save_file_dialog(title, suggested_name, &translated(filters))
+    let r = captare_capture::portal::save_file_dialog(title, suggested_name, &translated(filters));
+    if let Ok(p) = &r {
+        log::debug!("dialog \"{title}\": {}", p.as_ref().map_or("cancelled".to_string(), |p| p.display().to_string()));
+    }
+    r
 }
 
 /// Close the message windows opened by [`show_message`] with this heading (e.g. a hint
@@ -54,6 +66,7 @@ pub fn show_message(heading: &str, message: &str, cx: &mut gpui::App) {
         cx.set_global(Open(Vec::new()));
     }
     let existing: Vec<WindowHandle<MessageView>> = cx.global::<Open>().0.iter().filter(|(h, _)| h == heading).map(|(_, w)| *w).collect();
+    log::debug!("message shown: {heading}");
     let (heading_s, message_s) = (heading.to_string(), message.to_string());
     for w in existing {
         let (h2, m2) = (heading_s.clone(), message_s.clone());

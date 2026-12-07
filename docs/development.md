@@ -167,7 +167,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 7. Debugging
 
-**Logs.** Captare logs to standard error. `RUST_LOG` gives more detail:
+**Logs.** Captare writes `captare-DATE.log` files to the `logs` folder in its data folder;
+Debug → Debug Log shows the messages live. The module docs of
+[`crates/captare-core/src/logs.rs`](../crates/captare-core/src/logs.rs) say which level a
+message gets. Never log passwords, tokens, what the user typed, copied or uploaded, or the
+links of uploads; known secrets are hidden anyway, but that's only the safety net. A crash
+leaves `crash-*.txt` in the same folder.
+
+Captare also logs to standard error. `RUST_LOG` gives more detail there:
 
 ```sh
 RUST_LOG=debug cargo run -p captare
@@ -252,7 +259,12 @@ request:
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.
 
-To publish a release, set the version in `Cargo.toml`, `packaging/rpm/captare.spec`
+Describe what users will notice under `## Unreleased` in `CHANGELOG.md`, with the headings
+Added, Improved, Fixed, Security and Removed. Captare shows the file on its About page and in
+the update window, and CI uses a version's section as its release notes.
+
+To publish a release, rename `## Unreleased` to `## VERSION - DATE` and set the version in
+`Cargo.toml`, `packaging/rpm/captare.spec`
 (with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
 and `packaging/windows/captare.iss`, then push a tag such
 as `v0.2.0`. When every check passes, CI publishes all packages, a `SHA256SUMS.txt` and

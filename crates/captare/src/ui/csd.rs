@@ -68,7 +68,9 @@ fn hook(cx: &mut App) {
         return;
     }
     cx.on_window_closed(|_, id| {
-        WINDOWS.with(|w| w.borrow_mut().remove(&id));
+        if let Some(i) = WINDOWS.with(|w| w.borrow_mut().remove(&id)).filter(|i| !i.title.is_empty()) {
+            log::debug!("window \"{}\" closed", i.title);
+        }
     })
     .detach();
 }

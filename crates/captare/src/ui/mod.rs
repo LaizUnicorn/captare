@@ -1,8 +1,10 @@
 pub mod archive_window;
 pub mod autostart;
 pub mod capture_flash;
+pub mod changelog;
 pub mod confirm;
 pub mod csd;
+pub mod debug;
 pub mod dialogs;
 pub mod editor;
 pub mod effects;

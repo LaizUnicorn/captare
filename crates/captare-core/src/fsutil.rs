@@ -101,6 +101,7 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     if let Ok(d) = fs::File::open(dir) {
         let _ = d.sync_all();
     }
+    log::debug!("{} written ({} bytes)", path.display(), data.len());
     Ok(())
 }
 
@@ -134,7 +135,12 @@ pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {
         };
         match secure_open(OpenOptions::new().write(true).create_new(true), 0o644).open(&candidate)
         {
-            Ok(f) => return Ok((candidate, f)),
+            Ok(f) => {
+                if i > 0 {
+                    log::debug!("{} is taken; using {}", path.display(), candidate.display());
+                }
+                return Ok((candidate, f));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(Error::io(&candidate, e)),
         }
@@ -149,6 +155,7 @@ pub fn write_unique(path: &Path, data: &[u8]) -> Result<PathBuf> {
     }
     let (p, mut f) = create_unique(path)?;
     f.write_all(data).map_err(|e| Error::io(&p, e))?;
+    log::debug!("{} written ({} bytes)", p.display(), data.len());
     Ok(p)
 }
 
@@ -218,7 +225,7 @@ pub fn free_space(dir: &Path) -> Option<u64> {
         let mut free = 0u64;
         let dir = windows::core::HSTRING::from(dir.as_os_str());
         // SAFETY: a NUL-terminated path and an out pointer that lives for the call.
-        unsafe { GetDiskFreeSpaceExW(&dir, Some(&mut free), None, None) }.ok()?;
+        unsafe { GetDiskFreeSpaceExW(&dir, Some(&mut free), None, None) }.inspect_err(|e| log::debug!("the free space of {dir} is unknown: {e}")).ok()?;
         Some(free)
     }
     #[cfg(unix)]

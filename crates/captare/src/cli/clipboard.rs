@@ -62,7 +62,10 @@ pub fn copy(payload: Payload) -> anyhow::Result<()> {
         let _ = tx.send(r);
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
-        Ok(Ok(l)) if l.trim() == "ok" => Ok(()),
+        Ok(Ok(l)) if l.trim() == "ok" => {
+            log::info!("copied to the clipboard: {kind}, {} bytes", bytes.len());
+            Ok(())
+        }
         Ok(Ok(l)) if !l.trim().is_empty() => bail!("clipboard: {}", l.trim()),
         Ok(_) => {
             let status = child.wait().ok();

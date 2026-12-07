@@ -88,6 +88,7 @@ impl Editor {
             // Reported even when the window is gone.
             cx.update(|cx| match res {
                 Ok(p) => {
+                    log::info!("editor: saved {}", p.display());
                     let all_saved = this.update(cx, |e, _| {
                         if own || matches!(e.mode, EditorMode::Untitled) {
                             e.mode = EditorMode::File(p.clone());
@@ -120,8 +121,12 @@ impl Editor {
             let chosen = cx
                 .background_spawn(async move { crate::ui::dialogs::save_file_dialog(tr("Save Image As"), &name, &[(tr("Images"), &["png", "jpg", "webp", "bmp", "tif", "gif"])]) })
                 .await;
-            if let Ok(Some(p)) = chosen {
-                let _ = handle.update(cx, |_, window, cx| this.update(cx, |e, cx| e.save_to(p, false, window, cx)));
+            match chosen {
+                Ok(Some(p)) => {
+                    let _ = handle.update(cx, |_, window, cx| this.update(cx, |e, cx| e.save_to(p, false, window, cx)));
+                }
+                Ok(None) => {}
+                Err(e) => cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), &e, cx)),
             }
         })
         .detach();
@@ -144,6 +149,7 @@ impl Editor {
     pub(super) fn action_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_text(cx);
         let img = self.output();
+        log::info!("editor: uploading the image ({}×{})", img.width(), img.height());
         if matches!(self.mode, EditorMode::Pipeline) || self.prefs.auto_close {
             self.close(None, window);
         }
@@ -190,7 +196,10 @@ impl Editor {
                 })
                 .await;
             cx.update(|cx| match res {
-                Ok(()) => crate::pipeline::notify_text(tr("Sent to the printer"), "", cx),
+                Ok(()) => {
+                    log::info!("editor: image sent to the printer");
+                    crate::pipeline::notify_text(tr("Sent to the printer"), "", cx)
+                }
                 Err(e) => crate::pipeline::error(tr("Print failed"), &e, cx),
             });
         })
@@ -201,11 +210,14 @@ impl Editor {
     pub(super) fn action_open(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |_, cx| {
             let files = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Open Image"), false, false, crate::ui::dialogs::INSERT_IMAGE_FILTER) }).await;
-            if let Ok(files) = files
-                && let Some(p) = files.into_iter().next()
-            {
-                cx.update(|cx| open_file(p, cx));
-            }
+            cx.update(|cx| match files {
+                Ok(files) => {
+                    if let Some(p) = files.into_iter().next() {
+                        open_file(p, cx);
+                    }
+                }
+                Err(e) => crate::pipeline::error(tr("File dialog failed"), &e, cx),
+            });
         })
         .detach();
     }
@@ -223,7 +235,10 @@ fn copy_image(img: RgbaImage, cx: &mut App, copied: impl FnOnce(&mut App) + 'sta
     cx.spawn(async move |cx| {
         let res = cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).await;
         cx.update(|cx| match res {
-            Ok(()) => copied(cx),
+            Ok(()) => {
+                log::info!("editor: image copied");
+                copied(cx)
+            }
             Err(e) => crate::pipeline::error(tr("Copy failed"), &e, cx),
         });
     })

@@ -109,6 +109,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
     let cancel = AtomicBool::new(false);
     let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress, cancel: &cancel };
     let mut results = Vec::new();
+    log::info!("{} file(s) to upload{}", files.len(), opts.destination.as_ref().map(|d| format!(" to {d}")).unwrap_or_default());
     for (input, f, removed) in files {
         let mut res = Uploaded { input: input.clone(), metadata_removed: *removed, ..Uploaded::default() };
         let r = (|| -> anyhow::Result<()> {
@@ -134,6 +135,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             // Refreshed sign-ins are kept whether or not the upload worked. Not being able to
             // save them doesn't undo an upload.
             if let Err(e) = persist_secrets(sent.as_ref().ok()) {
+                log::info!("the refreshed sign-in was not saved: {e:#}");
                 out.info(format!("captare: {e:#}"));
             }
             let mut r = sent?;
@@ -146,7 +148,10 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             {
                 match shorten_with_fallbacks(env, &ups, &u) {
                     Ok(s) => r.short_url = Some(s),
-                    Err(e) => out.info(format!("captare: shortening failed (the full link is used): {e:#}")),
+                    Err(e) => {
+                        log::info!("shortening failed, the full link is used: {e:#}");
+                        out.info(format!("captare: shortening failed (the full link is used): {e:#}"))
+                    }
                 }
             }
             headless::fill_urls(&mut entry, &r);
@@ -266,6 +271,7 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
                 if files.is_empty() {
                     bail!("{} has no files", f.display());
                 }
+                log::info!("folder {}: {} of {total} files", p.display(), files.len());
                 if total > files.len() {
                     eprintln!("captare: {}: uploading the first {} of {total} files", f.display(), files.len());
                 }
@@ -360,6 +366,7 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
             return Err(usage(format!("`{u}` is not an http(s) link")));
         }
     }
+    captare_core::logs::hide_values(a.urls.iter().map(String::as_str));
     let env = Env::load(cli.workflow.as_deref())?;
     let dest = a.destination.clone().unwrap_or_else(|| env.task.url_shortener.clone());
     let cancel = AtomicBool::new(false);

@@ -49,13 +49,17 @@ pub(super) fn propfind(ctx: &UploadContext, path: &str, depth: &str) -> Result<V
     let public_tpl = ctx.opt("public_url");
     let nextcloud = !ctx.opt("nextcloud_server").trim().is_empty();
     let mut out = Vec::new();
+    let mut outside = 0;
     for resp in doc.root().all("response") {
         let Some(href) = resp.text_of("href") else { continue };
         let href_path = match url::Url::parse(href) {
             Ok(u) => percent_decode(u.path()),
             Err(_) => percent_decode(href),
         };
-        let Some(rel) = href_path.strip_prefix(&root_path) else { continue };
+        let Some(rel) = href_path.strip_prefix(&root_path) else {
+            outside += 1;
+            continue;
+        };
         let rel = rel.trim_matches('/').to_string();
         if rel == path || segments(&rel).is_err() {
             continue;
@@ -81,6 +85,9 @@ pub(super) fn propfind(ctx: &UploadContext, path: &str, depth: &str) -> Result<V
             Some(public_tpl.replace("{path}", &encode_path(&rel)))
         };
         out.push(RemoteEntry { name: file_name_of(&rel), path: rel, is_dir, size: if is_dir { None } else { size }, modified, public_url });
+    }
+    if outside > 0 {
+        log::debug!("webdav: {outside} entries left out, their paths are not below the configured address");
     }
     Ok(out)
 }

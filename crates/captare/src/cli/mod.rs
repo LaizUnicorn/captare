@@ -788,6 +788,10 @@ pub enum OpenTarget {
     Stats,
     /// The Archive viewer (files packed away by archiving)
     Archive,
+    /// The Debug Log: what Captare did, and what went wrong
+    DebugLog,
+    /// The monitors as Captare sees them
+    DisplayDiagnostics,
     /// Old name of `history`
     #[value(hide = true)]
     HistoryWindow,
@@ -818,6 +822,8 @@ impl OpenTarget {
             OpenTarget::About => page(Page::About),
             OpenTarget::Stats => Command::ShowStats,
             OpenTarget::Archive => Command::ShowArchive,
+            OpenTarget::DebugLog => Command::ShowDebugLog,
+            OpenTarget::DisplayDiagnostics => Command::ShowDisplayDiagnostics,
             OpenTarget::ScreenshotsFolder => Command::run(A::OpenScreenshotsFolder),
         }
     }

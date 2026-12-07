@@ -1,6 +1,6 @@
 ; Inno Setup script - build with: iscc packaging\windows\captare.iss
 ; (after packaging\windows\fetch-ffmpeg.ps1 target\release, which adds ffmpeg.exe)
-#define AppVersion "0.1.7"
+#define AppVersion "0.1.8"
 [Setup]
 AppId={{6E2C8C0B-6B9B-4E0C-9F3B-0C6A3D9F2A11}
 AppName=Captare

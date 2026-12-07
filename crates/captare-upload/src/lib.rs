@@ -441,13 +441,19 @@ impl Registry {
     pub fn add_accounts<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         for id in ids {
             let Some((base, name)) = accounts::split(id) else { continue };
-            if self.get(id).is_some() || accounts::check_name(name).is_err() {
+            if self.get(id).is_some() {
+                continue;
+            }
+            if let Err(e) = accounts::check_name(name) {
+                log::warn!("account {id:?} ignored: {e:#}");
                 continue;
             }
             if let Some(b) = self.uploaders.iter().find(|u| u.id() == base).cloned()
                 && !b.fields().is_empty()
             {
                 self.uploaders.push(Arc::new(accounts::AccountUploader { base: b, name: name.to_string() }));
+            } else {
+                log::debug!("account {id:?} ignored: no destination {base:?} with settings");
             }
         }
     }
@@ -485,6 +491,38 @@ impl Registry {
 
 /// Upload `data` with the uploader `id`.
 pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+    let start = std::time::Instant::now();
+    let kind = data.kind();
+    let size = data.len().map_or("unknown size".to_string(), |n| format!("{n} bytes"));
+    match data {
+        // The "name" of a link is the link itself.
+        UploadData::Url(_) => log::debug!("{id}: starting with a link ({size})"),
+        _ => log::debug!("{id}: starting with {} ({kind:?}, {}, {size})", data.name(), data.mime()),
+    }
+    let r = upload_inner(registry, id, ctx, data);
+    let ms = start.elapsed().as_millis();
+    match &r {
+        Ok(r) => {
+            let got: Vec<&str> = [("link", &r.url), ("thumbnail link", &r.thumbnail_url), ("deletion link", &r.deletion_url), ("short link", &r.short_url)]
+                .into_iter()
+                .filter_map(|(what, link)| link.as_deref().is_some_and(|l| !l.is_empty()).then_some(what))
+                .collect();
+            let got = if got.is_empty() { "no link".to_string() } else { got.join(", ") };
+            let stored = r.remote_name.as_deref().map(|n| format!(", stored as {n}")).unwrap_or_default();
+            log::debug!("{id}: done in {ms} ms, got {got}{stored}");
+            if !r.updated_secrets.is_empty() {
+                let keys: Vec<&str> = r.updated_secrets.iter().map(|(k, _)| k.as_str()).collect();
+                log::debug!("{id}: changed values to save: {}", keys.join(", "));
+            }
+        }
+        Err(e) if is_cancelled(e) || ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) => log::info!("{id}: upload cancelled after {ms} ms"),
+        // The caller reports the error itself.
+        Err(_) => log::debug!("{id}: failed after {ms} ms"),
+    }
+    r
+}
+
+fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
     let up = registry.get(id).ok_or_else(|| anyhow!("unknown uploader {id:?}"))?;
     // "Allow insecure HTTP" is for destinations without credentials (old shorteners):
     // a saved password, key or token never goes out over plain http to the internet
@@ -492,6 +530,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     let strict;
     let guarded;
     let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
+        log::debug!("{id}: plain http is off despite \"Allow insecure HTTP\", it has saved credentials");
         strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
         guarded = UploadContext { settings: &strict, ..*ctx };
         &guarded
@@ -514,6 +553,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     let renamed;
     let data = if ctx.settings.random_file_name && !matches!(data, UploadData::Url(_)) {
         renamed = data.renamed(random_name(data.name()));
+        log::debug!("{id}: random file name {}", renamed.name());
         &renamed
     } else {
         data
@@ -523,6 +563,9 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
         // Tokens refreshed on the way are good even though the upload failed, and the old
         // ones may be spent: queue them for the app to save.
         let fresh = oauth::take_refreshed();
+        if !fresh.is_empty() {
+            log::debug!("{id}: keeping the tokens renewed before the failure");
+        }
         browse::queue_updated_secrets(match up.account() {
             Some((base, _)) => accounts::unmap(fresh, &base, id),
             None => fresh,
@@ -585,6 +628,7 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     let strict;
     let guarded;
     let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
+        log::debug!("{id}: plain http is off despite \"Allow insecure HTTP\", it has saved credentials");
         strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
         guarded = UploadContext { settings: &strict, ..*ctx };
         &guarded
@@ -594,7 +638,15 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     if !up.is_configured(ctx.options, ctx.secrets) {
         bail!("share service \"{}\" is not configured - open its settings first", up.name());
     }
-    up.share(ctx, url).map_err(|e| hide_secrets(e, ctx.secrets, id))
+    let start = std::time::Instant::now();
+    log::debug!("{id}: sharing a link ({} bytes)", url.len());
+    let r = up.share(ctx, url).map_err(|e| hide_secrets(e, ctx.secrets, id));
+    let ms = start.elapsed().as_millis();
+    match &r {
+        Ok(answer) => log::info!("{id}: link shared in {ms} ms ({} bytes of answer)", answer.len()),
+        Err(_) => log::debug!("{id}: sharing failed after {ms} ms"),
+    }
+    r
 }
 
 pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {

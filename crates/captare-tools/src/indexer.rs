@@ -72,6 +72,7 @@ impl Walker<'_> {
             && !self.visited.insert(c)
         {
             node.name.push_str(" (symlink loop)");
+            log::debug!("{} was listed already; not going into it again", path.display());
             return Ok(node);
         }
         if self.opts.max_depth != 0 && depth >= self.opts.max_depth {
@@ -148,7 +149,9 @@ pub fn build_tree(root: &Path, opts: &IndexOptions) -> Result<Node> {
 }
 
 pub fn index(root: &Path, opts: &IndexOptions) -> Result<String> {
+    let start = std::time::Instant::now();
     let mut tree = build_tree(root, opts)?;
+    log::debug!("indexed {} as {:?}: {} files, {} folders ({} ms)", root.display(), opts.format, tree.file_count, tree.dir_count, start.elapsed().as_millis());
     if !opts.show_sizes {
         strip_sizes(&mut tree);
     }

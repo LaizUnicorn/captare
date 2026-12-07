@@ -105,11 +105,20 @@ pub fn inspect(bytes: &[u8]) -> Report {
 /// Remove metadata losslessly. `None` when the format isn't supported or the file is
 /// malformed (callers then leave it alone or re-encode it).
 pub fn strip(bytes: &[u8]) -> Option<Vec<u8>> {
-    match format_of(bytes)? {
+    let Some(format) = format_of(bytes) else {
+        log::debug!("metadata can't be removed from this format without encoding it again");
+        return None;
+    };
+    let out = match format {
         Format::Jpeg => strip_jpeg(bytes),
         Format::Png => strip_png(bytes),
         Format::Webp => strip_webp(bytes),
+    };
+    match &out {
+        Some(o) => log::debug!("metadata removed from a {format:?}: {} bytes became {}", bytes.len(), o.len()),
+        None => log::warn!("metadata can't be removed: the {format:?} is malformed"),
     }
+    out
 }
 
 // ---------------------------------------------------------------- JPEG

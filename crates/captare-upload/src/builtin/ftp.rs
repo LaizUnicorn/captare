@@ -7,13 +7,13 @@
 
 use std::io::Read;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::Secrets;
 use captare_core::naming::{self, NameContext};
 
-use crate::http::pct;
+use crate::http::{io_problem, pct, snippet};
 use crate::FieldKind::*;
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
@@ -251,8 +251,44 @@ impl suppaftp::TlsConnector for LimitedTls {
     type Stream = <suppaftp::RustlsConnector as suppaftp::TlsConnector>::Stream;
 
     fn connect(&self, domain: &str, s: std::net::TcpStream) -> suppaftp::FtpResult<Self::Stream> {
+        log::debug!("ftp: starting TLS with {domain} ({})", s.peer_addr().map_or("unknown address".to_string(), |a| a.to_string()));
         s.set_read_timeout(Some(self.stall)).and_then(|()| s.set_write_timeout(Some(self.stall))).map_err(suppaftp::FtpError::ConnectionError)?;
         self.inner.connect(domain, s)
+    }
+}
+
+/// Say where an FTP session stopped and why.
+pub(crate) fn log_ftp_error(step: &str, e: &suppaftp::FtpError) {
+    use suppaftp::FtpError::*;
+    match e {
+        ConnectionError(io) => log::debug!("ftp: {step} failed, {}: {io}", io_problem(io)),
+        SecureError(t) => log::debug!("ftp: {step} failed, TLS problem: {t}"),
+        UnexpectedResponse(r) => log::debug!("ftp: {step} refused by the server: {}", snippet(&r.to_string())),
+        e => log::debug!("ftp: {step} failed: {e}"),
+    }
+}
+
+/// End an FTP session; what it was for is done by now.
+pub(crate) fn ftp_quit(ftp: &mut suppaftp::RustlsFtpStream) {
+    match ftp.quit() {
+        Ok(()) => log::debug!("ftp: disconnected"),
+        Err(e) => log_ftp_error("QUIT", &e),
+    }
+}
+
+/// The TLS version, cipher and key exchange of a data connection that was used.
+pub(crate) fn log_data_tls<T>(data: &mut suppaftp::DataStream<T>)
+where
+    T: suppaftp::TlsStream<InnerStream = rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>>,
+{
+    if let suppaftp::DataStream::Ssl(s) = data {
+        let c = &s.mut_ref().conn;
+        log::debug!(
+            "ftp: data connection secured with {:?}, {:?}, key exchange {:?}",
+            c.protocol_version(),
+            c.negotiated_cipher_suite().map(|s| s.suite()),
+            c.negotiated_key_exchange_group().map(|g| g.name())
+        );
     }
 }
 
@@ -260,25 +296,37 @@ impl suppaftp::TlsConnector for LimitedTls {
 pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
     use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
     crate::http::guard_test_host(host)?;
-    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.next().ok_or_else(|| anyhow!("cannot resolve {host}"))?;
+    let start = Instant::now();
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))
+        .inspect_err(|e| log::debug!("ftp: looking up {host} failed, {}: {e}", io_problem(e)))?
+        .next()
+        .ok_or_else(|| anyhow!("cannot resolve {host}"))?;
+    log::debug!("ftp: {host} is {addr}, connecting ({proto:?})");
+    if proto != Protocol::Ftp && ctx.opt_bool("accept_invalid_certs", false) {
+        log::warn!("ftp: the certificate of {host} is not checked (\"Accept invalid TLS certificates\" is on)");
+    }
     let stall = crate::http::stall_timeout(ctx.settings);
     let tls = LimitedTls { inner: RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false))), stall };
-    let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+    let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))
+        .inspect_err(|e| log::debug!("ftp: {addr} failed after {} ms, {}", start.elapsed().as_millis(), io_problem(e)))
+        .map_err(|e| anyhow!("FTP connect failed: {e}"))?;
     limit_stalls(&s, ctx)?;
     let mut ftp = match proto {
         Protocol::FtpsImplicit => {
-            RustlsFtpStream::connect_secure_implicit_with_stream(s, tls, host).map_err(|e| anyhow!("FTPS connect failed: {e}"))?
+            RustlsFtpStream::connect_secure_implicit_with_stream(s, tls, host).inspect_err(|e| log_ftp_error("implicit TLS", e)).map_err(|e| anyhow!("FTPS connect failed: {e}"))?
         }
         _ => {
-            let ftp = RustlsFtpStream::connect_with_stream(s).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+            let ftp = RustlsFtpStream::connect_with_stream(s).inspect_err(|e| log_ftp_error("greeting", e)).map_err(|e| anyhow!("FTP connect failed: {e}"))?;
             if proto == Protocol::FtpsExplicit {
-                ftp.into_secure(tls, host).map_err(|e| anyhow!("FTPS (AUTH TLS) failed: {e}"))?
+                ftp.into_secure(tls, host).inspect_err(|e| log_ftp_error("AUTH TLS", e)).map_err(|e| anyhow!("FTPS (AUTH TLS) failed: {e}"))?
             } else {
                 ftp
             }
         }
     };
+    log::debug!("ftp: {host}:{port} connected in {} ms, greeting: {}", start.elapsed().as_millis(), snippet(ftp.get_welcome_msg().unwrap_or("none")));
     ftp = ftp.passive_stream_builder(move |addr| {
+        log::debug!("ftp: opening the data connection to {addr}");
         let open = || {
             let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))?;
             s.set_read_timeout(Some(stall))?;
@@ -294,8 +342,11 @@ pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port
         ftp.set_passive_nat_workaround(true);
     }
     let pass = ctx.secret("ftp", "password").unwrap_or("");
-    ftp.login(user, pass).map_err(|e| anyhow!("FTP login failed: {e}"))?;
-    ftp.transfer_type(suppaftp::types::FileType::Binary).map_err(|e| anyhow!("{e}"))?;
+    let mode = if ctx.opt_bool("active_mode", false) { "active" } else { "passive" };
+    log::debug!("ftp: signing in as {user} ({} password), {mode} mode", if pass.is_empty() { "without a" } else { "with a" });
+    ftp.login(user, pass).inspect_err(|e| log_ftp_error("sign-in", e)).map_err(|e| anyhow!("FTP login failed: {e}"))?;
+    ftp.transfer_type(suppaftp::types::FileType::Binary).inspect_err(|e| log_ftp_error("binary mode", e)).map_err(|e| anyhow!("{e}"))?;
+    log::debug!("ftp: signed in after {} ms", start.elapsed().as_millis());
     Ok(ftp)
 }
 
@@ -307,15 +358,25 @@ fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user:
     }
     for s in segs {
         // Ignore "already exists"; the cwd that follows is authoritative.
-        let _ = ftp.mkdir(s);
+        match ftp.mkdir(s) {
+            Ok(()) => log::debug!("ftp: created folder {s}"),
+            Err(e) => log::debug!("ftp: folder {s} not created, it probably exists: {}", snippet(&e.to_string())),
+        }
         ftp.cwd(s).map_err(|e| anyhow!("cannot enter remote folder {s:?}: {e}"))?;
     }
     let mut r = Progress { inner: data_reader(data)?, sent: 0, total: data.len().unwrap_or(0), ctx };
-    let mut out = ftp.put_with_stream(file).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    let start = Instant::now();
+    log::debug!("ftp: storing {file} in {:?} ({} bytes)", segs.join("/"), r.total);
+    let mut out = ftp.put_with_stream(file).inspect_err(|e| log_ftp_error("STOR", e)).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
     limit_stalls(out.get_ref().get_ref(), ctx)?;
-    std::io::copy(&mut r, &mut out).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
-    out.finish().map_err(|e| anyhow!("FTP upload failed: {e}"))?;
-    let _ = ftp.quit();
+    let copied = std::io::copy(&mut r, &mut out);
+    copied
+        .inspect_err(|e| log::debug!("ftp: transfer stopped after {} of {} bytes ({} ms), {}", r.sent, r.total, start.elapsed().as_millis(), io_problem(e)))
+        .map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    log_data_tls(out.get_mut());
+    out.finish().inspect_err(|e| log_ftp_error("end of the transfer", e)).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    log::debug!("ftp: {} bytes stored in {} ms", r.sent, start.elapsed().as_millis());
+    ftp_quit(&mut ftp);
     Ok(())
 }
 
@@ -368,12 +429,30 @@ impl russh::client::Handler for HostKeyCheck {
     async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let fp = key.public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string();
         *self.seen.lock().map_err(|_| anyhow!("lock"))? = Some(fp.clone());
+        let known = match &self.expected {
+            None => "not seen before, it will be remembered",
+            Some(e) if e.trim() == fp => "known",
+            Some(_) => "NOT the one remembered",
+        };
+        // Public, but the remembered one is kept with the secrets: without its colon it is
+        // not blanked out.
+        log::debug!("sftp: host key {} {} ({known})", key.public_key().algorithm(), fp.replace(':', " "));
         match &self.expected {
             Some(e) if e.trim() != fp => {
                 bail!("SFTP host key changed! Expected {e}, server sent {fp}. If this is expected, clear the pinned fingerprint in the FTP settings.")
             }
             _ => Ok(true),
         }
+    }
+
+    async fn kex_done(&mut self, _shared_secret: Option<&[u8]>, names: &russh::Names, _session: &mut russh::client::Session) -> Result<(), Self::Error> {
+        log::debug!("sftp: key exchange {}, cipher {}", names.kex.as_ref(), names.cipher.as_ref());
+        Ok(())
+    }
+
+    async fn auth_banner(&mut self, banner: &str, _session: &mut russh::client::Session) -> Result<(), Self::Error> {
+        log::debug!("sftp: server message: {}", snippet(banner));
+        Ok(())
     }
 }
 
@@ -385,8 +464,13 @@ pub(crate) struct SftpConn {
 
 impl SftpConn {
     pub(crate) async fn close(self) {
-        let _ = self.sftp.close().await;
-        let _ = self.session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+        if let Err(e) = self.sftp.close().await {
+            log::debug!("sftp: closing the session failed: {e}");
+        }
+        match self.session.disconnect(russh::Disconnect::ByApplication, "", "en").await {
+            Ok(()) => log::debug!("sftp: disconnected"),
+            Err(e) => log::debug!("sftp: disconnecting failed: {e}"),
+        }
     }
 }
 
@@ -410,23 +494,40 @@ pub(crate) async fn sftp_connect(
     let key_path = ctx.opt("key_path");
     let passphrase = ctx.secret("ftp", "key_passphrase").map(str::to_string);
     let config = Arc::new(russh::client::Config { inactivity_timeout: Some(Duration::from_secs(60)), ..Default::default() });
+    let start = Instant::now();
+    log::debug!("sftp: connecting to {host}:{port}");
     let mut session = tokio::time::timeout(Duration::from_secs(20), russh::client::connect(config, (host, port), handler))
         .await
-        .map_err(|_| anyhow!("SFTP connect timed out"))??;
-    let ok = if !key_path.trim().is_empty() {
+        .map_err(|_| anyhow!("SFTP connect timed out"))?
+        .inspect_err(|e| {
+            let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>().or_else(|| match c.downcast_ref::<russh::Error>() {
+                Some(russh::Error::IO(io)) => Some(io),
+                _ => None,
+            }));
+            log::debug!("sftp: {host}:{port} failed after {} ms, {}", start.elapsed().as_millis(), io.map_or("SSH problem", io_problem));
+        })?;
+    log::debug!("sftp: {host}:{port} connected in {} ms", start.elapsed().as_millis());
+    let auth = if !key_path.trim().is_empty() {
         let path = captare_core::fsutil::expand_home(key_path.trim());
+        log::debug!("sftp: signing in as {user} with the key {} ({} passphrase)", path.display(), if passphrase.is_some() { "with a" } else { "without a" });
         let key = russh::keys::load_secret_key(&path, passphrase.as_deref()).map_err(|e| anyhow!("cannot load SSH key {}: {e}", path.display()))?;
         let hash = session.best_supported_rsa_hash().await?.flatten();
-        session.authenticate_publickey(user, russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?.success()
+        log::debug!("sftp: the key is {}, RSA hash {hash:?}", key.algorithm());
+        session.authenticate_publickey(user, russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?
     } else {
-        session.authenticate_password(user, password.unwrap_or_default()).await?.success()
+        log::debug!("sftp: signing in as {user} {} password", if password.is_some() { "with the" } else { "without a" });
+        session.authenticate_password(user, password.unwrap_or_default()).await?
     };
-    if !ok {
+    if let russh::client::AuthResult::Failure { remaining_methods, partial_success } = &auth {
+        log::debug!("sftp: sign-in refused, the server offers {remaining_methods:?}{}", if *partial_success { " as a second step" } else { "" });
+    }
+    if !auth.success() {
         bail!("SFTP authentication failed for user {user:?}");
     }
     let channel = session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
     let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await?;
+    log::debug!("sftp: signed in, file transfer ready after {} ms", start.elapsed().as_millis());
     Ok(SftpConn { session, sftp })
 }
 
@@ -445,11 +546,18 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
         let mut dir = String::from(if is_absolute(ctx.options) { "" } else { "." });
         for s in segs {
             dir = format!("{dir}/{s}");
-            if !sftp.try_exists(&dir).await.unwrap_or(false) {
+            let exists = sftp.try_exists(&dir).await.unwrap_or_else(|e| {
+                log::debug!("sftp: cannot tell whether {dir} exists, creating it: {e}");
+                false
+            });
+            if !exists {
                 sftp.create_dir(&dir).await.map_err(|e| anyhow!("cannot create remote folder {dir}: {e}"))?;
+                log::debug!("sftp: created folder {dir}");
             }
         }
         let target = format!("{dir}/{file}");
+        let start = Instant::now();
+        log::debug!("sftp: storing {target} ({total} bytes)");
         let mut f = sftp.create(&target).await.map_err(|e| anyhow!("cannot create {target}: {e}"))?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut sent = 0u64;
@@ -459,11 +567,12 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
             if n == 0 {
                 break;
             }
-            f.write_all(&buf[..n]).await?;
+            f.write_all(&buf[..n]).await.inspect_err(|e| log::debug!("sftp: transfer stopped after {sent} of {total} bytes: {e}"))?;
             sent += n as u64;
             (ctx.progress)(sent, total);
         }
         f.shutdown().await?;
+        log::debug!("sftp: {sent} bytes stored in {} ms", start.elapsed().as_millis());
         conn.close().await;
         Ok::<(), anyhow::Error>(())
     })?;

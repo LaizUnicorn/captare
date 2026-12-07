@@ -137,6 +137,13 @@ impl Uploader for S3 {
         for (k, v) in signed.iter().filter(|(k, _)| *k != "host") {
             req = req.header(*k, v.clone());
         }
+        log::debug!(
+            "s3: storing {} in bucket {bucket} at {host} (region {region}, {}, {} access, storage class {})",
+            enc,
+            if path_style { "bucket in the path" } else { "bucket in the host name" },
+            if ctx.opt_bool("public_read", false) { "public" } else { "default" },
+            if sc.trim().is_empty() { "default" } else { sc.trim() }
+        );
         let resp = ctx.send(req)?;
         if !resp.is_success() {
             let code = crate::syntax::xml_path(&resp.body, "//Message").unwrap_or_else(|_| snippet(&resp.body));
@@ -144,6 +151,9 @@ impl Uploader for S3 {
         }
         let public = ctx.opt("public_url");
         let expiry: u64 = ctx.opt("signed_url_expiry").trim().parse().unwrap_or(0);
+        if expiry > 0 {
+            log::debug!("s3: making a signed link that works for {} s", expiry.min(604_800));
+        }
         let final_url = if expiry > 0 {
             let host_header = parsed.host_str().unwrap_or_default().to_string()
                 + &parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
@@ -209,6 +219,11 @@ impl Uploader for WebDav {
             if !(r.is_success() || matches!(r.status, 405 | 409 | 301)) {
                 bail!("WebDAV: cannot create folder (HTTP {})", r.status);
             }
+            match r.status {
+                405 | 301 => log::debug!("webdav: folder {s} exists (HTTP {})", r.status),
+                409 => log::debug!("webdav: folder {s} not created, its parent is missing or cannot be changed (HTTP 409), going on"),
+                _ => log::debug!("webdav: created folder {s}"),
+            }
         }
         let rel = object_key(&ctx.opt_explicit("path", "Captare/%y-%mo"), data.name());
         let target = format!("{root}/{}", encode_key(&rel));
@@ -221,8 +236,10 @@ impl Uploader for WebDav {
         if !resp.is_success() {
             bail!("WebDAV upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
         }
+        log::debug!("webdav: stored {rel} (HTTP {})", resp.status);
         let server = ctx.opt("nextcloud_server");
         let url = if !server.trim().is_empty() {
+            log::debug!("webdav: asking Nextcloud for a share link");
             let share_api = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json", base(&server));
             let path = format!("/{rel}");
             let share = || -> Result<String> {
@@ -328,15 +345,22 @@ impl Uploader for LocalFolder {
         let rel = object_key(&ctx.opt("path"), data.name());
         let target = captare_core::fsutil::safe_join(&dir, &rel)?;
         if let Some(parent) = target.parent() {
+            if !parent.is_dir() {
+                log::debug!("{}: creating folder {}", self.id, parent.display());
+            }
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
         }
+        let start = std::time::Instant::now();
         let written = match data {
             UploadData::File { path, .. } => {
                 let (p, mut f) = captare_core::fsutil::create_unique(&target)?;
                 if let Err(e) = copy_file(ctx, path, &mut f) {
                     // Nothing half-written stays behind under the file's name.
                     drop(f);
-                    let _ = std::fs::remove_file(&p);
+                    log::debug!("{}: copying to {} stopped after {} ms", self.id, p.display(), start.elapsed().as_millis());
+                    if let Err(e) = std::fs::remove_file(&p) {
+                        log::warn!("{}: the unfinished copy {} stays behind: {e}", self.id, p.display());
+                    }
                     return Err(e);
                 }
                 p
@@ -345,6 +369,10 @@ impl Uploader for LocalFolder {
             UploadData::Text { text, .. } => captare_core::fsutil::write_unique(&target, text.as_bytes())?,
             UploadData::Url(_) => bail!("cannot store a URL"),
         };
+        log::debug!("{}: written to {} in {} ms", self.id, written.display(), start.elapsed().as_millis());
+        if written != target {
+            log::debug!("{}: {} was taken, another name is used", self.id, target.display());
+        }
         let rel_written = written.strip_prefix(&dir).unwrap_or(&written);
         let rel_url = rel_written
             .components()

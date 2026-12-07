@@ -42,7 +42,16 @@ impl AppState {
     /// Mutate the config and persist it.
     pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
         let st = cx.global_mut::<AppState>();
+        let before = log::log_enabled!(log::Level::Info).then(|| st.config.clone());
         f(&mut st.config);
+        if let Some(b) = before {
+            for c in st.config.changes_from(&b) {
+                log::info!("setting changed: {c}");
+            }
+            if st.config.logging != b.logging {
+                captare_core::logs::configure(st.config.logging.clone());
+            }
+        }
         let saved = st.config.save();
         crate::app::report_save(&saved, cx);
         crate::app::sync_tray_workflows(cx);

@@ -5,7 +5,7 @@
 %global debug_package %{nil}
 
 Name:           captare
-Version:        0.1.7
+Version:        0.1.8
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -64,6 +64,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Mon Dec 07 2026 Captare contributors - 0.1.8-1
+- Changelog in the app, Debug menu, log and crash reports
+
 * Mon Dec 07 2026 Captare contributors - 0.1.7-1
 - Recording works out of the box: ffmpeg is now required by the package
 - The capture toolbar follows the mouse to other monitors

@@ -165,12 +165,8 @@ pub fn check_for_update(manual: bool, cx: &mut App) {
         cx.update(|cx| match done {
             Ok(Some(v)) => crate::pipeline::notify_text(trf!("FFmpeg was updated to {version}", version = v.trim_start_matches('n')), "", cx),
             Ok(None) => {}
-            Err(e) => {
-                log::warn!("updating FFmpeg failed: {e:#}");
-                if manual {
-                    crate::pipeline::error(tr("Cannot update FFmpeg"), &e, cx);
-                }
-            }
+            Err(e) if manual => crate::pipeline::error(tr("Cannot update FFmpeg"), &e, cx),
+            Err(e) => log::warn!("updating FFmpeg failed: {e:#}"),
         });
     })
     .detach();
@@ -182,13 +178,19 @@ static ONE: Mutex<()> = Mutex::new(());
 /// Install a newer FFmpeg release; its version, or `None` when there is nothing to do.
 fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(have) = programs::own_ffmpeg_version() else { return Ok(None) };
+    let Some(have) = programs::own_ffmpeg_version() else {
+        log::debug!("no check for a newer FFmpeg: Captare's own copy isn't in use");
+        return Ok(None);
+    };
     let releases: Vec<GhRelease> = crate::updater::github(settings, RELEASES_API).context("looking for a newer FFmpeg")?;
-    let Some(build) = newest(&releases).filter(|b| is_newer(&b.version, &have)) else {
+    let newest = newest(&releases);
+    log::debug!("FFmpeg {have} is installed; newest of {} releases: {}", releases.len(), newest.as_ref().map_or("none for this system", |b| &b.file));
+    let Some(build) = newest.filter(|b| is_newer(&b.version, &have)) else {
         log::info!("update check: FFmpeg {have} is up to date");
         return Ok(None);
     };
     if !manual && crate::updater::ffmpeg_failed_lately(&build.version) {
+        log::info!("FFmpeg {} is not tried again yet: installing it failed less than a day ago", build.version);
         return Ok(None);
     }
     log::info!("updating FFmpeg {have} to {}", build.file);
@@ -196,6 +198,7 @@ fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
         crate::updater::note_ffmpeg_failed(&build.version);
         return Err(e);
     }
+    log::info!("FFmpeg was updated to {}", build.version);
     Ok(Some(build.version.into_owned()))
 }
 
@@ -209,7 +212,10 @@ fn fetch() -> Result<PathBuf> {
     let build = BUILD.context("there is no FFmpeg to download for this system")?;
     log::info!("FFmpeg is missing: downloading {}", build.file);
     tell(Progress::Started);
-    let settings = captare_core::Config::load_strict().map(|c| c.upload).unwrap_or_default();
+    let settings = captare_core::Config::load_strict().map(|c| c.upload).unwrap_or_else(|e| {
+        log::info!("downloading FFmpeg without the proxy settings, the settings can't be read: {e:#}");
+        Default::default()
+    });
     let exe = fetch_into(&build, &programs::downloads_dir(), &settings).context("FFmpeg is missing and could not be downloaded")?;
     log::info!("FFmpeg {} is in {}", build.version, exe.display());
     tell(Progress::Done);
@@ -226,9 +232,13 @@ fn fetch_into(build: &Build, dir: &Path, settings: &UploadSettings) -> Result<Pa
         let archive = new.join(&*build.file);
         let agent = crate::updater::agent(settings, Duration::from_secs(30 * 60))?;
         crate::updater::download(&agent, &build.file, &format!("{}/{}", build.url, build.file), &build.sha256, &archive)?;
+        let t = std::time::Instant::now();
         let exe = unpack(&archive, &new)?;
+        log::debug!("FFmpeg unpacked in {} ms", crate::trail::ms(t));
         std::fs::remove_file(&archive)?;
+        let t = std::time::Instant::now();
         try_out(&exe, &build.version)?;
+        log::debug!("the new FFmpeg runs and encodes video ({} ms)", crate::trail::ms(t));
         put_in_place(&new, dir, &build.version)
     })();
     let _ = std::fs::remove_dir_all(&new);
@@ -266,7 +276,8 @@ fn put_in_place(new: &Path, dir: &Path, version: &str) -> Result<PathBuf> {
     let (from, exe) = (new.join(PROGRAM), dir.join(PROGRAM));
     let old = dir.join("ffmpeg.old");
     let _ = std::fs::remove_file(&old);
-    if std::fs::rename(&from, &exe).is_err() {
+    if let Err(e) = std::fs::rename(&from, &exe) {
+        log::debug!("{} can't be replaced directly ({e}); moving the old one away first", exe.display());
         // Windows doesn't replace a running program (a recording), but renames it.
         std::fs::rename(&exe, &old).with_context(|| format!("replacing {}", exe.display()))?;
         if let Err(e) = std::fs::rename(&from, &exe) {

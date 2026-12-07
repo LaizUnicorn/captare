@@ -17,6 +17,7 @@ use gpui::{App, AppContext as _};
 
 use crate::i18n::tr;
 use crate::state::AppState;
+use crate::trail::{self, Task};
 use crate::ui::confirm::{self, Confirm};
 
 /// Largest file inspected (bigger files are passed through untouched).
@@ -42,8 +43,9 @@ impl Prepared {
         if self.path != self.original
             && let Some(dir) = self.path.parent()
             && dir.starts_with(clean_root())
+            && let Err(e) = std::fs::remove_dir_all(dir)
         {
-            let _ = std::fs::remove_dir_all(dir);
+            log::debug!("{}clean copy {} not removed yet: {e}", trail::current(), self.path.display());
         }
     }
 }
@@ -54,18 +56,27 @@ fn clean_root() -> PathBuf {
 
 /// The private metadata `p` carries, if it is an image Captare can clean.
 pub fn scan(p: &Path) -> Option<Report> {
-    let meta = std::fs::metadata(p).ok()?;
+    let t = trail::current();
+    let unread = |e: std::io::Error| log::debug!("{t}{} not checked for metadata: {e}", p.display());
+    let meta = std::fs::metadata(p).map_err(unread).ok()?;
     if !meta.is_file() || meta.len() > MAX_SCAN {
+        if meta.is_file() {
+            log::debug!("{t}{} not checked for metadata: {} bytes is over the limit", p.display(), meta.len());
+        }
         return None;
     }
     // Sniff the header first: videos and archives are not read whole.
     let mut head = [0u8; 16];
-    let n = std::io::Read::read(&mut std::fs::File::open(p).ok()?, &mut head).ok()?;
+    let n = std::io::Read::read(&mut std::fs::File::open(p).map_err(unread).ok()?, &mut head).map_err(unread).ok()?;
     if !metadata::can_strip(&head[..n]) {
         return None;
     }
-    let bytes = std::fs::read(p).ok()?;
-    metadata::can_strip(&bytes).then(|| metadata::inspect(&bytes)).filter(Report::any)
+    let bytes = std::fs::read(p).map_err(unread).ok()?;
+    let found = metadata::can_strip(&bytes).then(|| metadata::inspect(&bytes)).filter(Report::any);
+    if let Some(r) = &found {
+        log::debug!("{t}{} carries metadata: {}", p.display(), r.summary());
+    }
+    found
 }
 
 /// Write a metadata-free copy of `p` into a fresh private directory, same file name.
@@ -97,7 +108,10 @@ pub fn resolve(scanned: Vec<(PathBuf, Option<Report>)>, strip: bool) -> (Vec<Pre
         match r {
             // Never send a file the user asked to clean with its metadata intact.
             Some(_) => match clean_copy(&p) {
-                Ok(c) => ok.push(Prepared { path: c, original: p }),
+                Ok(c) => {
+                    log::debug!("{}{} is sent as a copy without metadata", trail::current(), p.display());
+                    ok.push(Prepared { path: c, original: p })
+                }
                 Err(e) => failed.push(format!("{}: {e:#}", p.display())),
             },
             None => ok.push(Prepared::same(p)),
@@ -127,9 +141,10 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
         then(paths.into_iter().map(Prepared::same).collect(), cx);
         return;
     }
-    cx.spawn(async move |cx| {
+    let t = Task::current_or_new();
+    t.spawn(cx, async move |cx| {
         let scanned: Vec<(PathBuf, Option<Report>)> = cx
-            .background_spawn(async move {
+            .background_spawn(t.follow(async move {
                 paths
                     .into_iter()
                     .map(|p| {
@@ -137,7 +152,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                         (p, r)
                     })
                     .collect()
-            })
+            }))
             .await;
         let flagged: Vec<(&PathBuf, Report)> = scanned.iter().filter_map(|(p, r)| r.map(|r| (p, r))).collect();
         let strip = if flagged.is_empty() {
@@ -165,6 +180,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                     heading,
                     message,
                     details,
+                    changes: Vec::new(),
                     confirm: tr("Remove Metadata").into(),
                     cancel: tr("Keep").into(),
                     danger: false,
@@ -174,7 +190,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
             )
             .await;
             if answer.dismissed {
-                return;
+                return log::info!("{t}nothing is uploaded: the question about metadata was closed");
             }
             if answer.checked {
                 let mode = if answer.confirmed { ImportMetadata::Strip } else { ImportMetadata::Keep };
@@ -182,7 +198,10 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
             }
             answer.confirmed
         };
-        let (prepared, failed) = cx.background_spawn(async move { resolve(scanned, strip) }).await;
+        if !flagged.is_empty() {
+            log::info!("{t}{} of {} files carry metadata: it is {} ({})", flagged.len(), scanned.len(), if strip { "removed" } else { "kept" }, if mode == ImportMetadata::Strip { "from the settings" } else { "as answered" });
+        }
+        let (prepared, failed) = cx.background_spawn(t.follow(async move { resolve(scanned, strip) })).await;
         cx.update(|cx| {
             if !failed.is_empty() {
                 crate::pipeline::error(tr("Could not remove metadata"), &anyhow::anyhow!("{}\n{}", tr("Not uploaded:"), failed.join("\n")), cx);

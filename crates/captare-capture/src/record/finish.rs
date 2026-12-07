@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 use super::{ffmpeg, no_window, path_arg};
+use crate::util::last_lines;
 
 /// The encoder is given up on after this long without reading or writing anything. (A
 /// large MP4 is rewritten once at the end, which takes minutes on a slow disk.)
@@ -98,6 +99,7 @@ fn wait_until(c: &mut Child, mut give_up: impl FnMut(&Child) -> bool) -> Option<
             Ok(Some(st)) => return Some(st),
             Ok(None) if !give_up(c) => std::thread::sleep(Duration::from_millis(30)),
             _ => {
+                log::warn!("a recording process (PID {}) does not end by itself: ending it", c.id());
                 let _ = c.kill();
                 let _ = c.wait();
                 return None;
@@ -134,9 +136,47 @@ pub(crate) fn playable(video: &Path) -> bool {
     let mut c = Command::new(ff);
     c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"]).arg(path_arg(video));
     c.args(["-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "null", "-"]);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     no_window(&mut c);
-    c.status().is_ok_and(|s| s.success())
+    match c.output() {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            log::debug!("{} can't be played ({}): {}", video.display(), out.status, last_lines(&String::from_utf8_lossy(&out.stderr)));
+            false
+        }
+        Err(e) => {
+            log::debug!("checking {} failed: {e}", video.display());
+            false
+        }
+    }
+}
+
+/// Files up to this size are read whole to count their frames.
+const COUNT_FRAMES_UP_TO: u64 = 200 << 20;
+
+/// Log what is in the finished `video`: duration, streams, and its frames next to the
+/// number `secs` at `fps` should give. Only with debug messages on.
+pub(crate) fn log_contents(video: &Path, secs: f64, fps: u32) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let Some(ff) = captare_core::programs::installed_ffmpeg() else { return };
+    let mut c = Command::new(ff);
+    c.args(["-hide_banner", "-nostdin", "-i"]).arg(path_arg(video));
+    // Without an output ffmpeg only prints what the file's header says.
+    if std::fs::metadata(video).is_ok_and(|m| m.len() <= COUNT_FRAMES_UP_TO) {
+        c.args(["-map", "0:v:0", "-c", "copy", "-f", "null", "-"]);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    no_window(&mut c);
+    let Ok(out) = c.output() else { return };
+    let text = String::from_utf8_lossy(&out.stderr);
+    let input = text.split("Output #0").next().unwrap_or_default();
+    let facts: Vec<&str> = input.lines().map(str::trim).filter(|l| l.starts_with("Duration:") || l.starts_with("Stream #")).collect();
+    log::debug!("the recording's file: {}", facts.join("; "));
+    if let Some(n) = text.rsplit_once("frame=").and_then(|(_, r)| r.split_whitespace().next()) {
+        log::debug!("the recording has {n} frames; {secs:.1} s at {fps} fps are about {:.0}", secs * fps as f64);
+    }
 }
 
 /// Move `from` over `to`, also across drives. `to` keeps its old content until the new

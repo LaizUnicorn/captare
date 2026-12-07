@@ -215,6 +215,7 @@ impl EffectsView {
                     v.rerender(cx);
                 }
                 Err(e) => {
+                    crate::trail::error("image effects: cannot open the preview image", &e);
                     v.error = Some(trf!("Cannot open {name}: {error}", name, error = format!("{e:#}")));
                     cx.notify();
                 }
@@ -347,6 +348,7 @@ impl EffectsView {
                                         }
                                     }
                                     Err(err) => {
+                                        crate::trail::error("file dialog failed", &err);
                                         e.error = Some(trf!("Cannot open the file dialog: {error}", error = format!("{err:#}")));
                                         cx.notify();
                                     }
@@ -582,6 +584,7 @@ impl EffectsView {
                                             }
                                         }
                                         Err(e) => {
+                                            crate::trail::error("file dialog failed", &e);
                                             let _ = this.update(cx, |v, cx| {
                                                 v.error = Some(trf!("Cannot open the file dialog: {error}", error = format!("{e:#}")));
                                                 cx.notify();
@@ -742,7 +745,7 @@ impl EffectsView {
             let path = cx
                 .background_spawn(async move {
                     let q = captare_core::history::HistoryQuery { kind: Some(captare_core::history::EntryKind::Image), limit: 20, ..Default::default() };
-                    let entries = hist.lock().ok()?.query(&q).ok()?;
+                    let entries = hist.lock().ok()?.query(&q).inspect_err(|e| log::debug!("image effects: no capture to preview on: {e:#}")).ok()?;
                     entries.into_iter().filter_map(|e| e.file_path).find(|p| p.is_file())
                 })
                 .await;

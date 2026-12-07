@@ -40,8 +40,17 @@ impl Interactor {
     /// Show `req` and wait for the answer (`None`: cancelled or closed).
     pub fn ask(&self, req: Interaction) -> Option<String> {
         let (tx, rx) = oneshot::channel();
+        let t = crate::trail::current();
+        let what = match &req {
+            Interaction::Input { .. } => "a text".to_string(),
+            Interaction::Select { choices } => format!("one of {} values", choices.len()),
+            Interaction::Output { .. } => "nothing, it shows a text".to_string(),
+        };
+        log::info!("{t}the custom uploader asks for {what}");
         self.tx.unbounded_send((req, tx)).ok()?;
-        futures::executor::block_on(rx).ok().flatten()
+        let answer = futures::executor::block_on(rx).ok().flatten();
+        log::info!("{t}the custom uploader's window was {}", if answer.is_some() { "answered" } else { "closed without an answer" });
+        answer
     }
 }
 

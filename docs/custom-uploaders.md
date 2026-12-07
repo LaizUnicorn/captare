@@ -152,7 +152,7 @@ but not in ShareX"), so a file you share behaves the same in ShareX.
 `"URL": "{outputbox:{response}}"` shows the response and finishes without a link (ShareX's
 "no URL expected"). Where no user interface is available (uploads run by the command line without the app),
 `{select}` takes its first value, `{inputbox:title|default}` its default (an `{inputbox}`
-without a default fails), and `{outputbox}` text goes to the log.
+without a default fails), and `{outputbox}` text is printed to standard error.
 
 ## Old files and `Version`
 

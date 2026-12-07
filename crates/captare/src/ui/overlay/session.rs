@@ -94,6 +94,7 @@ impl Session {
                 };
                 let region = self.layout.clamp(&region);
                 if region.is_empty() {
+                    log::debug!("overlay: the selection is outside every monitor, cancelled");
                     return self.cancel(cx);
                 }
                 let window = if self.selection.is_some() { None } else { window };
@@ -377,7 +378,7 @@ impl Session {
             "c" if ctrl => {
                 if self.mode == OverlayMode::Ruler {
                     if let Some(text) = self.ruler_text() {
-                        let _ = captare_capture::clipboard::set_text(text);
+                        crate::trail::failed("cannot copy the measurement", captare_capture::clipboard::set_text(text));
                     }
                     return self.cancel(cx);
                 }

@@ -58,7 +58,7 @@ pub struct Ctx<'a> {
     pub url_encode: bool,
     /// Dialogs for `{inputbox}`, `{select}` and `{outputbox}`. Without one, `{select}`
     /// takes its first choice, `{inputbox:title|default}` its default and `{outputbox}`
-    /// is only logged.
+    /// is only printed.
     pub interact: Option<InteractFn<'a>>,
 }
 
@@ -175,17 +175,26 @@ fn call(inner: &str, ctx: &Ctx, depth: usize) -> Result<String> {
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let response = || ctx.response.ok_or_else(|| anyhow!("{{{name}}} needs a response"));
     let encode = |v: &str| if ctx.url_encode { crate::http::pct(v) } else { v.to_string() };
+    // Which expression found nothing in the answer.
+    let found = |what: &str, r: Result<String>| {
+        match &r {
+            Ok(v) if v.is_empty() => log::debug!("{{{name}:{}}} gave nothing", crate::http::snippet(what)),
+            Err(e) => log::debug!("{{{name}:{}}} failed: {e:#}", crate::http::snippet(what)),
+            _ => {}
+        }
+        r
+    };
     match name.as_str() {
         "response" => Ok(response()?.to_string()),
         "responseurl" => Ok(ctx.response_url.unwrap_or_default().to_string()),
-        "header" => Ok(ctx.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(arg(0))).map(|(_, v)| v.clone()).unwrap_or_default()),
+        "header" => found(arg(0), Ok(ctx.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(arg(0))).map(|(_, v)| v.clone()).unwrap_or_default())),
         "json" => {
             let (input, path) = if args.len() >= 2 { (arg(0).to_string(), arg(1)) } else { (response()?.to_string(), arg(0)) };
-            json_path(&input, path)
+            found(path, json_path(&input, path))
         }
         "xml" => {
             let (input, path) = if args.len() >= 2 { (arg(0).to_string(), arg(1)) } else { (response()?.to_string(), arg(0)) };
-            xml_path(&input, path)
+            found(path, xml_path(&input, path))
         }
         "regex" => {
             let (input, pattern, group) = match args.len() {
@@ -194,7 +203,7 @@ fn call(inner: &str, ctx: &Ctx, depth: usize) -> Result<String> {
                 2 => (response()?.to_string(), arg(0), arg(1)),
                 _ => (arg(0).to_string(), arg(1), arg(2)),
             };
-            regex_match(&input, pattern, group)
+            found(pattern, regex_match(&input, pattern, group))
         }
         "filename" => Ok(encode(ctx.filename.unwrap_or_default())),
         "input" => Ok(encode(ctx.input.unwrap_or_default())),
@@ -232,7 +241,8 @@ fn call(inner: &str, ctx: &Ctx, depth: usize) -> Result<String> {
                     Some(f) => {
                         f(Interaction::Output { title: title.to_string(), text: text.to_string() });
                     }
-                    None => log::info!("{title}: {text}"),
+                    // Not into the log: it can be the whole answer.
+                    None => eprintln!("{title}: {text}"),
                 }
             }
             Ok(String::new())

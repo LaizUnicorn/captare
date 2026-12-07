@@ -133,6 +133,8 @@ test patterns, mouse highlighter and more.
 - File naming templates (`%y-%mo-%d_%h-%mi-%s` and friends) and folders by month, week or
   year.
 - A search box in the settings that finds any option by name.
+- A Debug menu for when something doesn't work: a live log of every step (connections,
+  server answers, programs, errors), crash reports, display diagnostics and test uploads.
 - 14 languages: English, Español, Português (Brasil), Français, Deutsch, Italiano,
   Nederlands, Polski, Русский, Українська, Türkçe, 简体中文, 日本語 and 한국어.
 
@@ -230,6 +232,9 @@ Captare doesn't collect anything, and has nothing to collect it with.
   them), and the history in a local database you can turn off, prune or clear. Uploaded
   files get random names by default, so they don't reveal the program or the time of a
   capture.
+- **Logs and crash reports stay on your computer too:** Captare keeps a log of what it did
+  for 14 days (you can change that or turn it off), without passwords, keys, tokens or
+  what you capture, copy or upload. It's only shared if you send it to someone.
 - **Saved passwords stay with their server:** with "Allow insecure HTTP" on, a destination
   with a saved password or key still only uses https (plain http only to your own
   computer or local network), and an imported settings file can't point saved

@@ -13,8 +13,26 @@ use crate::ipc::{self, Delivery};
 
 /// Run a scripted command (see [`super::plan`]).
 pub fn run(cli: &Cli) -> anyhow::Result<()> {
-    let out = Out::new(cli);
     let Some(cmd) = &cli.command else { unreachable!("planned as a script") };
+    let (name, t) = (name(&format!("{cmd:?}")), std::time::Instant::now());
+    log::info!("command line: {name}{}{}", crate::trail::workflow(cli.workflow.as_deref()), if cli.json { ", as JSON" } else { "" });
+    run_command(cli, cmd)?;
+    log::info!("command line: {name} done in {} ms", crate::trail::ms(t));
+    Ok(())
+}
+
+/// `Config Set` from `Config { cmd: Set { key: …`: the command without what was typed.
+fn name(debug: &str) -> String {
+    let word = |s: &str| s.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    let first = word(debug);
+    match debug[first.len()..].strip_prefix(" { cmd: ") {
+        Some(rest) => format!("{first} {}", word(rest.strip_prefix("Some(").unwrap_or(rest))),
+        None => first,
+    }
+}
+
+fn run_command(cli: &Cli, cmd: &Cmd) -> anyhow::Result<()> {
+    let out = Out::new(cli);
     match cmd {
         Cmd::Capture(a) => super::capture::run(cli, a, out),
         Cmd::Upload(a) => super::upload::upload(cli, a, out),

@@ -103,18 +103,26 @@ pub fn desktop() -> Desktop {
     *D.get_or_init(|| {
         let session = session_kind();
         let g = (session == SessionKind::Wayland).then(wayland_globals);
-        desktop::detect_desktop(session, &env_var, g)
+        let d = desktop::detect_desktop(session, &env_var, g);
+        log::debug!("desktop: {} ({session:?} session)", d.name());
+        d
     })
 }
 
 /// Where window lists come from on this desktop.
 pub fn window_source() -> WindowSource {
-    desktop::window_source(session_kind(), desktop(), &env_var, wayland_globals())
+    let source = desktop::window_source(session_kind(), desktop(), &env_var, wayland_globals());
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| log::debug!("window lists come from {source:?}"));
+    source
 }
 
 /// How the capture overlay is shown (layer-shell, fullscreen toplevel, X11 popup).
 pub fn overlay_surface() -> OverlaySurface {
-    desktop::overlay_surface(session_kind(), wayland_globals(), std::env::var("CAPTARE_OVERLAY").ok().as_deref())
+    let surface = desktop::overlay_surface(session_kind(), wayland_globals(), std::env::var("CAPTARE_OVERLAY").ok().as_deref());
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| log::debug!("the capture overlay is shown as {surface:?}"));
+    surface
 }
 
 /// Whether the compositor offers `zwlr_layer_shell_v1` (Wayland only).
@@ -128,7 +136,11 @@ pub fn supports_transparent_overlay() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *T.get_or_init(|| match session_kind() {
         #[cfg(target_os = "linux")]
-        SessionKind::X11 => linux::x11::compositing_manager_running().unwrap_or(false),
+        SessionKind::X11 => {
+            let on = linux::x11::compositing_manager_running().unwrap_or(false);
+            log::debug!("X11 compositing manager: {}", if on { "running" } else { "none, the overlay can't be see-through" });
+            on
+        }
         _ => true,
     })
 }
@@ -258,6 +270,16 @@ pub(crate) trait Backend: Send + Sync {
     }
 }
 
+/// Whether the image shows nothing: empty, or every pixel black or transparent. Stops at
+/// the first pixel that shows something.
+fn is_blank(img: &RgbaImage) -> bool {
+    img.as_raw().as_chunks::<4>().0.iter().all(|p| p[3] == 0 || p[..3] == [0, 0, 0])
+}
+
+fn yes_no(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
+
 /// Screen capturer; the backend is chosen at construction time.
 pub struct Capturer {
     inner: Box<dyn Backend>,
@@ -292,26 +314,88 @@ impl Capturer {
 
     /// Monitor layout: logical rectangles, physical sizes and scale per monitor.
     pub fn layout(&self) -> Result<Layout> {
-        self.inner.layout()
+        let layout = self.inner.layout()?;
+        if log::log_enabled!(log::Level::Debug) {
+            let list: Vec<String> = layout
+                .monitors
+                .iter()
+                .map(|m| format!("{} {} ({}x{} px, scale {}{})", m.name, util::rect_text(&m.logical), m.physical_width, m.physical_height, m.scale, if m.primary { ", primary" } else { "" }))
+                .collect();
+            log::debug!("{} monitor(s): {}", list.len(), list.join("; "));
+        }
+        Ok(layout)
+    }
+
+    /// Log what a monitor capture gave.
+    fn note_shots(&self, what: &str, show_cursor: bool, started: std::time::Instant, shots: Option<&[MonitorShot]>) {
+        let ms = started.elapsed().as_millis();
+        let Some(shots) = shots else {
+            log::debug!("capturing {what} with {} failed after {ms} ms", self.inner.name());
+            return;
+        };
+        if log::log_enabled!(log::Level::Debug) {
+            let list: Vec<String> = shots
+                .iter()
+                .map(|s| format!("{} {}, image {}x{}, scale {}", s.monitor.name, util::rect_text(&s.monitor.logical), s.image.width(), s.image.height(), s.monitor.scale))
+                .collect();
+            log::debug!("captured {what} with {} in {ms} ms (cursor: {}): {}", self.inner.name(), yes_no(show_cursor), list.join("; "));
+        }
+        for s in shots.iter().filter(|s| is_blank(&s.image)) {
+            log::warn!("the capture of monitor {} is completely black", s.monitor.name);
+        }
+    }
+
+    /// Log what a window capture gave.
+    fn note_window(&self, what: &str, show_cursor: bool, decorations: bool, started: std::time::Instant, shot: Option<&WindowShot>) {
+        let ms = started.elapsed().as_millis();
+        let Some(s) = shot else {
+            log::debug!("capturing {what} with {} failed after {ms} ms", self.inner.name());
+            return;
+        };
+        let window = s.info.as_ref().map(|w| format!("{:?} of {}, {}", w.title, w.app_id, util::rect_text(&w.logical))).unwrap_or_else(|| "unnamed".into());
+        log::debug!(
+            "captured {what} with {} in {ms} ms (cursor: {}, decorations: {}): {window}, image {}x{}, scale {}",
+            self.inner.name(),
+            yes_no(show_cursor),
+            yes_no(decorations),
+            s.image.width(),
+            s.image.height(),
+            s.scale
+        );
+        if is_blank(&s.image) {
+            log::warn!("the capture of {what} is completely black");
+        }
     }
 
     /// Capture every monitor at native resolution.
     pub fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
-        self.inner.capture_monitors(show_cursor)
+        let t = std::time::Instant::now();
+        let r = self.inner.capture_monitors(show_cursor);
+        self.note_shots("every monitor", show_cursor, t, r.as_deref().ok());
+        r
     }
 
     /// Capture one monitor (`index` in layout order, from 0), waiting only for that one.
     pub fn capture_monitor(&self, index: usize, show_cursor: bool) -> Result<MonitorShot> {
-        self.inner.capture_monitor(index, show_cursor)
+        let t = std::time::Instant::now();
+        let r = self.inner.capture_monitor(index, show_cursor);
+        self.note_shots(&format!("monitor-{index}"), show_cursor, t, r.as_ref().ok().map(std::slice::from_ref));
+        r
     }
 
     /// Capture every monitor without Captare's own windows (where supported).
     pub fn capture_monitors_without_own(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
-        self.inner.capture_monitors_without_own(show_cursor)
+        let t = std::time::Instant::now();
+        let r = self.inner.capture_monitors_without_own(show_cursor);
+        self.note_shots("every monitor without Captare's windows", show_cursor, t, r.as_deref().ok());
+        r
     }
 
     pub fn capture_active_window(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
-        self.inner.capture_active_window(show_cursor, decorations)
+        let t = std::time::Instant::now();
+        let r = self.inner.capture_active_window(show_cursor, decorations);
+        self.note_window("the active window", show_cursor, decorations, t, r.as_ref().ok());
+        r
     }
 
     /// Include window shadows in later window captures (where the backend supports it).
@@ -321,7 +405,11 @@ impl Capturer {
 
     /// Let the user click a window, then capture it.
     pub fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
-        self.inner.capture_window_interactive(show_cursor, decorations)
+        log::debug!("waiting for a window to be picked");
+        let t = std::time::Instant::now();
+        let r = self.inner.capture_window_interactive(show_cursor, decorations);
+        self.note_window("the picked window", show_cursor, decorations, t, r.as_ref().ok());
+        r
     }
 
     /// Visible windows in stacking order (topmost first), logical coordinates. Empty when
@@ -333,13 +421,24 @@ impl Capturer {
     /// [`Self::windows`] plus the areas inside them the region overlay snaps to
     /// ([`WindowInfo::part`], listed just before their window).
     pub fn snap_targets(&self) -> Result<Vec<WindowInfo>> {
-        Ok(self.inner.windows()?.into_iter().filter(|w| !w.logical.is_empty()).collect())
+        let t = std::time::Instant::now();
+        let all = self.inner.windows()?;
+        let total = all.len();
+        let placed: Vec<WindowInfo> = all.into_iter().filter(|w| !w.logical.is_empty()).collect();
+        let parts = placed.iter().filter(|w| w.part).count();
+        log::debug!("window list: {} window(s) and {parts} area(s) inside them, {} left out without a position ({} ms)", placed.len() - parts, total - placed.len(), t.elapsed().as_millis());
+        Ok(placed)
     }
 
     /// The focused window (title and program name; the rectangle may be empty), for
     /// `%pn` / `%t` file names. `None` when the desktop does not say.
     pub fn active_window(&self) -> Result<Option<WindowInfo>> {
-        self.inner.active_window()
+        let w = self.inner.active_window()?;
+        match &w {
+            Some(w) => log::debug!("active window: {:?} of {}", w.title, w.app_id),
+            None => log::debug!("active window: none reported"),
+        }
+        Ok(w)
     }
 
     /// Pointer position in global logical coordinates.

@@ -110,7 +110,11 @@ impl Uploader for Dropbox {
         if !resp.is_success() {
             bail!("Dropbox upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
         }
-        let stored = resp.json().ok().and_then(|m| json_str(&m, &["path_display"]).map(str::to_string)).unwrap_or(path);
+        let stored = resp.json().ok().and_then(|m| json_str(&m, &["path_display"]).map(str::to_string)).unwrap_or_else(|| {
+            log::debug!("dropbox: the answer does not say where the file is, taking the path that was asked for");
+            path.clone()
+        });
+        log::debug!("dropbox: stored as {stored}{}", if stored == path { "" } else { " (not the path that was asked for)" });
         let mut r = UploadResult { host: "Dropbox".into(), response: crate::truncate(&resp.body, 4096), updated_secrets: updated, ..Default::default() };
         // Dropbox may have renamed it ("autorename").
         r.remote_name = stored.rsplit('/').next().map(str::to_string);
@@ -125,6 +129,7 @@ impl Uploader for Dropbox {
             let link = if lr.is_success() {
                 json_str(&lr.json()?, &["url"]).map(str::to_string)
             } else if lr.body.contains("shared_link_already_exists") {
+                log::debug!("dropbox: the file has a share link already, looking it up");
                 let l2 = ctx.send(
                     Request::post(format!("{api}/2/sharing/list_shared_links"))
                         .header("Authorization", auth)
@@ -209,23 +214,28 @@ impl Uploader for OneDrive {
             let session = json_str(&s.json()?, &["uploadUrl"]).ok_or_else(|| anyhow!("OneDrive: no upload session: {}", snippet(&s.body)))?.to_string();
             // Chunks must be multiples of 320 KiB.
             const CHUNK: u64 = 320 * 1024 * 32;
+            log::debug!("onedrive: sending {size} bytes in {} parts", size.div_ceil(CHUNK));
             let mut off = 0;
             let mut last = None;
             while off < size {
                 ctx.check_cancel()?;
                 let len = CHUNK.min(size - off);
                 let chunk = read_range(data, off, len)?;
+                // The progress of the whole file, not of this part.
+                let progress = |sent: u64, _: u64| (ctx.progress)(off + sent.min(len), size);
                 // The session URL is pre-authorized: no Authorization header.
-                let r = ctx.send(
+                let r = ctx.http()?.send(
                     Request::put(session.clone())
                         .header("Content-Range", format!("bytes {off}-{}/{size}", off + len - 1))
                         .body(Body::Bytes(chunk)),
+                    &crate::http::Monitor { progress: &progress, cancel: ctx.cancel },
                 )?;
                 if !r.is_success() {
                     bail!("OneDrive chunk upload failed (HTTP {}): {}", r.status, snippet(&r.body));
                 }
                 (ctx.progress)(off + len, size);
                 off += len;
+                log::debug!("onedrive: {off} of {size} bytes accepted");
                 last = Some(r);
             }
             last.ok_or_else(|| anyhow!("empty upload"))?.json()?
@@ -243,7 +253,12 @@ impl Uploader for OneDrive {
         };
         if ctx.opt_bool("share", true) {
             match share() {
-                Ok(link) => res.url = link.or(res.url),
+                Ok(link) => {
+                    if link.is_none() {
+                        log::warn!("onedrive: no share link in the answer, the link only works for the account's owner");
+                    }
+                    res.url = link.or(res.url)
+                }
                 Err(e) => res.warn("creating the share link failed", &e),
             }
         }
@@ -267,6 +282,7 @@ fn google_resumable(ctx: &UploadContext, init_url: &str, auth: &str, meta: &serd
         bail!("upload session failed (HTTP {}): {}", r.status, snippet(&r.body));
     }
     let session = r.header("location").ok_or_else(|| anyhow!("no upload session URL"))?.to_string();
+    log::debug!("google: upload session open, sending {size} bytes");
     let up = ctx.send(Request::put(session).header("Content-Type", data.mime().to_string()).body(data.as_body()))?;
     if !up.is_success() {
         bail!("upload failed (HTTP {}): {}", up.status, snippet(&up.body));
@@ -330,6 +346,7 @@ impl Uploader for GoogleDrive {
         )
         .context("Google Drive")?;
         let id = json_str(&file, &["id"]).ok_or_else(|| anyhow!("Google Drive returned no file id"))?.to_string();
+        log::debug!("google_drive: stored {}, making it public: {}", if folder.trim().is_empty() { "in My Drive" } else { "in the configured folder" }, ctx.opt_bool("public", true));
         let shared = if ctx.opt_bool("public", true) {
             ctx.send(
                 Request::post(format!("{api}/drive/v3/files/{}/permissions?supportsAllDrives=true", pct(&id)))
@@ -549,7 +566,12 @@ impl Uploader for BoxCom {
         };
         if ctx.opt_bool("share", true) {
             match share() {
-                Ok(link) => res.url = link.or(res.url),
+                Ok(link) => {
+                    if link.is_none() {
+                        log::warn!("box: no share link in the answer, the link only works for the account's owner");
+                    }
+                    res.url = link.or(res.url)
+                }
                 Err(e) => res.warn("creating the share link failed", &e),
             }
         }

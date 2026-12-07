@@ -81,6 +81,7 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
         HistoryCmd::Delete { id } => {
             get(&h, *id)?;
             h.delete(*id)?;
+            log::info!("history entry {id} removed");
             let _ = std::fs::remove_file(headless::thumbnail_path(*id));
             out.info(format!("Removed history entry {id} (the file itself is kept)"));
         }
@@ -95,6 +96,7 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
             }
             h.clear()?;
             headless::remove_all_thumbnails();
+            log::info!("history cleared: {n} entries removed");
             out.info(format!("Removed {n} history entries"));
         }
     }
@@ -143,6 +145,7 @@ fn fields(e: &HistoryEntry) -> Vec<(&'static str, String)> {
 }
 
 fn print_list(entries: &[HistoryEntry], out: Out) {
+    log::debug!("{} history entries found", entries.len());
     if out.json {
         let v: Vec<Fields> = entries.iter().map(|entry| Fields { entry }).collect();
         return out.json(&v);

@@ -4,6 +4,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use captare_core::config::Secrets;
+use captare_core::logs::hide_values;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -86,6 +87,7 @@ impl Uploader for Azure {
         for (k, v) in ms {
             req = req.header(k, v);
         }
+        log::debug!("azure: storing {blob} in container {container}, signed with the {}", if ctx.secret("azure", "sas").is_some() { "SAS token" } else { "account key" });
         if let Some(sas) = ctx.secret("azure", "sas") {
             req_url = format!("{req_url}?{}", sas.trim_start_matches('?'));
             req.url = req_url;
@@ -170,12 +172,14 @@ impl Uploader for BackblazeB2 {
         }
         let av = a.json()?;
         let token = json_str(&av, &["authorizationToken"]).ok_or_else(|| anyhow!("B2: no token"))?.to_string();
+        hide_values([token.as_str()]);
         let api_url = json_str(&av, &["apiUrl"]).ok_or_else(|| anyhow!("B2: no apiUrl"))?.to_string();
         let download_url = json_str(&av, &["downloadUrl"]).unwrap_or_default().to_string();
         let account = json_str(&av, &["accountId"]).unwrap_or_default().to_string();
         let bucket_id = match json_str(&av, &["allowed", "bucketId"]) {
             Some(id) => id.to_string(),
             None => {
+                log::debug!("b2: the key is good for all buckets, looking up {bucket}");
                 let l = ctx.send(
                     Request::post(format!("{api_url}/b2api/v2/b2_list_buckets"))
                         .header("Authorization", token.clone())
@@ -192,7 +196,9 @@ impl Uploader for BackblazeB2 {
         let uv = u.json()?;
         let upload_url = json_str(&uv, &["uploadUrl"]).ok_or_else(|| anyhow!("B2: no upload URL: {}", snippet(&u.body)))?.to_string();
         let up_token = json_str(&uv, &["authorizationToken"]).unwrap_or_default().to_string();
+        hide_values([up_token.as_str()]);
         let name = object_key(&ctx.opt_explicit("path", "%y/%mo"), data.name());
+        log::debug!("b2: storing {name} in bucket {bucket}");
         let enc = encode_key(&name);
         let r = ctx.send(
             Request::post(upload_url)
@@ -252,12 +258,15 @@ impl Uploader for Seafile {
             let pass = need(Some(pass), "Seafile password")?;
             let r = ctx.send(Request::post(format!("{server}/api2/auth-token/")).form(&[("username", user.as_str()), ("password", pass)]))?;
             let t = json_str(&r.json()?, &["token"]).ok_or_else(|| anyhow!("Seafile login failed: {}", snippet(&r.body)))?.to_string();
+            hide_values([t.as_str()]);
+            log::debug!("seafile: signed in as {user}");
             updated.push(("seafile.token".to_string(), t.clone()));
             updated.push(("seafile.login".to_string(), super::login_mark(&t, &who)));
             Ok(format!("Token {t}"))
         };
         // A token from a login that was changed since is not used any more.
         let cached = ctx.secret("seafile", "token").filter(|t| !(can_login && super::from_other_login(ctx.secret("seafile", "login"), t, &who)));
+        log::debug!("seafile: {}", if cached.is_some() { "using the remembered token" } else { "no token for this login, signing in" });
         let mut auth = match cached {
             Some(t) => format!("Token {t}"),
             None => login()?,
@@ -269,12 +278,17 @@ impl Uploader for Seafile {
         let dir = format!("/{}", super::ftp::remote_segments(&ctx.opt_explicit("path", "/Captare"), "").join("/"));
         let upload_link = |auth: &str| {
             // Make sure the folder exists (ignore errors: it usually does).
-            let _ = ctx.send(Request::post(format!("{server}/api2/repos/{repo}/dir/?p={}", pct(&dir))).header("Authorization", auth).form(&[("operation", "mkdir"), ("create_parents", "true")]));
+            match ctx.send(Request::post(format!("{server}/api2/repos/{repo}/dir/?p={}", pct(&dir))).header("Authorization", auth).form(&[("operation", "mkdir"), ("create_parents", "true")])) {
+                Ok(r) if r.is_success() => log::debug!("seafile: created folder {dir}"),
+                Ok(r) => log::debug!("seafile: folder {dir} not created, it probably exists (HTTP {})", r.status),
+                Err(e) => log::debug!("seafile: creating folder {dir} failed, going on: {e:#}"),
+            }
             ctx.send(Request::get(format!("{server}/api2/repos/{repo}/upload-link/?p={}", pct(&dir))).header("Authorization", auth))
         };
         let mut l = upload_link(&auth)?;
         if cached.is_some() && can_login && matches!(l.status, 401 | 403) {
             // The remembered token is not accepted any more: log in again once.
+            log::warn!("seafile: the remembered token is not accepted (HTTP {}), signing in again", l.status);
             auth = login()?;
             l = upload_link(&auth)?;
         }
@@ -354,6 +368,7 @@ impl Uploader for Immich {
             bail!("Immich upload failed (HTTP {}): {}", r.status, snippet(&r.body));
         }
         let id = json_str(&r.json()?, &["id"]).ok_or_else(|| anyhow!("Immich returned no asset id"))?.to_string();
+        log::debug!("immich: {} (HTTP {})", if r.status == 200 { "the server has this file already" } else { "stored" }, r.status);
         let mut res = UploadResult::with_url("Immich", format!("{server}/photos/{}", pct(&id)), &r.body);
         let share = || -> Result<String> {
             let s = ctx.send(
@@ -362,6 +377,7 @@ impl Uploader for Immich {
                     .json(&serde_json::json!({"type": "INDIVIDUAL", "assetIds": [id], "allowUpload": false, "allowDownload": true, "showMetadata": ctx.opt_bool("show_metadata", false)})),
             )?;
             let k = json_str(&s.json()?, &["key"]).ok_or_else(|| anyhow!("Immich: shared link failed: {}", snippet(&s.body)))?.to_string();
+            hide_values([k.as_str()]);
             Ok(format!("{server}/share/{}", pct(&k)))
         };
         if ctx.opt_bool("share", true) {
@@ -438,6 +454,9 @@ impl Uploader for Plik {
             .and_then(|f| f.as_object().and_then(|o| o.values().next().cloned()).or_else(|| f.get(0).cloned()))
             .and_then(|f| f.get("id").and_then(|i| i.as_str()).map(str::to_string))
             .ok_or_else(|| anyhow!("Plik returned no file id"))?;
+        // The ids make up the link.
+        hide_values([token.as_str(), id.as_str(), file_id.as_str()]);
+        log::debug!("plik: upload created, kept for {ttl} s");
         let path = format!("/file/{}/{}/{}", pct(&id), pct(&file_id), pct(data.name()));
         let up = ctx.send(Request::post(format!("{server}{path}")).header("X-UploadToken", token).multipart(Multipart::new().data("file", data)))?;
         if !up.is_success() {

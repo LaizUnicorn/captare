@@ -36,6 +36,10 @@ fn as_i32(v: &Value) -> Option<i32> {
     v.as_f64().map(|f| f.round() as i32)
 }
 
+fn note_reply(what: &str, request: &str, bytes: usize, started: std::time::Instant) {
+    log::debug!("{what} IPC: {request} gave {bytes} bytes ({} ms)", started.elapsed().as_millis());
+}
+
 // ---------------------------------------------------------------- Hyprland
 
 fn hyprland_socket() -> Option<PathBuf> {
@@ -53,11 +57,13 @@ fn hyprland_socket() -> Option<PathBuf> {
 }
 
 fn hyprland_request(cmd: &str) -> Result<Value> {
+    let t = std::time::Instant::now();
     let sock = hyprland_socket().ok_or_else(|| anyhow!("Hyprland IPC socket not found"))?;
     let mut s = connect(&sock, "Hyprland")?;
     s.write_all(cmd.as_bytes())?;
     let mut buf = Vec::new();
     s.take(MAX_REPLY as u64).read_to_end(&mut buf)?;
+    note_reply("Hyprland", cmd, buf.len(), t);
     serde_json::from_slice(&buf).with_context(|| format!("parsing Hyprland's reply to {cmd}"))
 }
 
@@ -120,6 +126,7 @@ pub(crate) fn parse_hyprland(monitors: &Value, clients: &Value) -> Result<Vec<Wi
 // ---------------------------------------------------------------- sway (i3 IPC)
 
 pub(crate) fn sway_windows() -> Result<Vec<WindowInfo>> {
+    let t = std::time::Instant::now();
     let sock = env_socket("SWAYSOCK").ok_or_else(|| anyhow!("SWAYSOCK is not set"))?;
     let mut s = connect(&sock, "sway")?;
     let mut msg = b"i3-ipc".to_vec();
@@ -137,6 +144,7 @@ pub(crate) fn sway_windows() -> Result<Vec<WindowInfo>> {
     }
     let mut body = vec![0u8; len];
     s.read_exact(&mut body)?;
+    note_reply("sway", "GET_TREE", len, t);
     let tree: Value = serde_json::from_slice(&body).context("parsing the sway tree")?;
     Ok(parse_sway_tree(&tree))
 }
@@ -184,12 +192,14 @@ fn walk_sway(node: &Value, out: &mut Vec<WindowInfo>) {
 
 /// One niri IPC request (`"Windows"`, `"Workspaces"`, …) → the `Ok` payload.
 fn niri_request(request: &str) -> Result<Value> {
+    let t = std::time::Instant::now();
     let sock = env_socket("NIRI_SOCKET").ok_or_else(|| anyhow!("NIRI_SOCKET is not set"))?;
     let mut s = connect(&sock, "niri")?;
     s.write_all(format!("\"{request}\"\n").as_bytes())?;
     let _ = s.shutdown(std::net::Shutdown::Write);
     let mut line = String::new();
     BufReader::new(s.take(MAX_REPLY as u64)).read_line(&mut line)?;
+    note_reply("niri", request, line.len(), t);
     let v: Value = serde_json::from_str(&line).with_context(|| format!("parsing niri's reply to {request}"))?;
     niri_ok(v, request)
 }
@@ -271,6 +281,7 @@ pub(crate) fn parse_niri(windows: &Value, workspaces: &Value, outputs: &Value) -
 
 /// One Wayfire `ipc` plugin request (length-prefixed JSON both ways).
 fn wayfire_request(method: &str) -> Result<Value> {
+    let t = std::time::Instant::now();
     let sock = env_socket("WAYFIRE_SOCKET").ok_or_else(|| anyhow!("WAYFIRE_SOCKET is not set (enable Wayfire's ipc plugin)"))?;
     let mut s = connect(&sock, "Wayfire")?;
     let body = serde_json::to_vec(&serde_json::json!({ "method": method, "data": {} }))?;
@@ -284,6 +295,7 @@ fn wayfire_request(method: &str) -> Result<Value> {
     }
     let mut buf = vec![0u8; len];
     s.read_exact(&mut buf)?;
+    note_reply("Wayfire", method, len, t);
     let v: Value = serde_json::from_slice(&buf).with_context(|| format!("parsing Wayfire's reply to {method}"))?;
     if v.get("result").and_then(Value::as_str) == Some("error") || v.get("error").is_some() {
         bail!("Wayfire {method}: {}", v.get("error").and_then(Value::as_str).unwrap_or("error (is the window-rules plugin enabled?)"));
@@ -293,7 +305,10 @@ fn wayfire_request(method: &str) -> Result<Value> {
 
 pub(crate) fn wayfire_windows() -> Result<Vec<WindowInfo>> {
     let views = wayfire_request("window-rules/list-views")?;
-    let outputs = wayfire_request("window-rules/list-outputs").unwrap_or(Value::Null);
+    let outputs = wayfire_request("window-rules/list-outputs").unwrap_or_else(|e| {
+        log::warn!("window positions may be off, Wayfire did not list its outputs: {e:#}");
+        Value::Null
+    });
     Ok(parse_wayfire(&views, &outputs))
 }
 

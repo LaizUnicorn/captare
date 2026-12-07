@@ -17,6 +17,7 @@ fn layout_of(shots: &[MonitorShot]) -> Layout {
 /// upscaled with a Catmull-Rom filter. Areas not covered by any monitor are transparent.
 pub fn stitch(shots: &[MonitorShot], region: Rect) -> RgbaImage {
     if region.is_empty() {
+        log::warn!("the area to cut out is empty");
         return RgbaImage::new(1, 1);
     }
     // Per axis: with integer logical rectangles at a fractional scale (X11 at 1.5×) a
@@ -33,6 +34,14 @@ pub fn stitch(shots: &[MonitorShot], region: Rect) -> RgbaImage {
     // Fast path: the region lies on a single monitor whose scale equals the output scale.
     let touching: Vec<&MonitorShot> =
         shots.iter().filter(|s| s.monitor.logical.intersect(&region).is_some()).collect();
+    if touching.is_empty() {
+        log::warn!("the area {} is on no monitor: the image is empty", crate::util::rect_text(&region));
+    }
+    log::debug!(
+        "area {} cut out of {} as {out_w}x{out_h} px",
+        crate::util::rect_text(&region),
+        touching.iter().map(|s| s.monitor.name.as_str()).collect::<Vec<_>>().join(" + ")
+    );
     if touching.len() == 1 {
         let s = touching[0];
         if let Some(src) = phys_rect(&s.monitor, &s.image, &region)
@@ -57,6 +66,7 @@ pub fn stitch(shots: &[MonitorShot], region: Rect) -> RgbaImage {
         let piece = if piece.width() as i64 == dw && piece.height() as i64 == dh {
             piece
         } else {
+            log::debug!("the part from {} is resized from {}x{} to {dw}x{dh}", s.monitor.name, piece.width(), piece.height());
             imageops::resize(&piece, dw as u32, dh as u32, FilterType::CatmullRom)
         };
         imageops::replace(&mut out, &piece, dx, dy);
@@ -84,6 +94,7 @@ pub fn stitch_all(shots: &[MonitorShot]) -> RgbaImage {
 pub fn split_workspace_image(img: &RgbaImage, layout: &Layout) -> Vec<MonitorShot> {
     let b = layout.bounds();
     if b.is_empty() || layout.monitors.is_empty() {
+        log::warn!("the monitor layout is unknown: the {}x{} screenshot is taken as one monitor", img.width(), img.height());
         return vec![MonitorShot {
             monitor: Monitor {
                 name: "screen".into(),
@@ -100,6 +111,7 @@ pub fn split_workspace_image(img: &RgbaImage, layout: &Layout) -> Vec<MonitorSho
     }
     let fx = img.width() as f64 / b.w as f64;
     let fy = img.height() as f64 / b.h as f64;
+    log::debug!("a {}x{} screenshot of the desktop ({}) is split into {} monitor(s), {fx:.3} x {fy:.3} px per unit", img.width(), img.height(), crate::util::rect_text(&b), layout.monitors.len());
     layout
         .monitors
         .iter()
@@ -112,6 +124,7 @@ pub fn split_workspace_image(img: &RgbaImage, layout: &Layout) -> Vec<MonitorSho
             let image = if piece.width() == m.physical_width && piece.height() == m.physical_height {
                 piece
             } else if m.physical_width > 0 && m.physical_height > 0 {
+                log::debug!("the part for {} is resized from {}x{} to {}x{}", m.name, piece.width(), piece.height(), m.physical_width, m.physical_height);
                 imageops::resize(&piece, m.physical_width, m.physical_height, FilterType::CatmullRom)
             } else {
                 piece

@@ -102,15 +102,18 @@ pub(crate) fn list() -> Result<Vec<WindowInfo>> {
     let cosmic = find("zcosmic_toplevel_info_v1").filter(|(_, v)| *v >= 2);
     let ext_list = find("ext_foreign_toplevel_list_v1");
     if let (Some((info_name, info_version)), Some((list_name, _))) = (cosmic, ext_list) {
+        log::debug!("window list from zcosmic-toplevel-info v{info_version}");
         return cosmic_list(&conn, &mut queue, &registry, state, (info_name, info_version), list_name, deadline);
     }
     if let Some((name, version)) = find("zwlr_foreign_toplevel_manager_v1") {
+        log::debug!("window list from wlr-foreign-toplevel v{version} (names only)");
         let mgr: zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1 = registry.bind(name, version.min(3), &qh, ());
         // Toplevels arrive after the bind; their properties after a second round trip.
         roundtrip(&conn, &mut queue, &mut state, deadline)?;
         roundtrip(&conn, &mut queue, &mut state, deadline)?;
         mgr.stop();
     } else if let Some((name, _)) = ext_list {
+        log::debug!("window list from ext-foreign-toplevel-list (names only)");
         let list: ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1 = registry.bind(name, 1, &qh, ());
         roundtrip(&conn, &mut queue, &mut state, deadline)?;
         roundtrip(&conn, &mut queue, &mut state, deadline)?;

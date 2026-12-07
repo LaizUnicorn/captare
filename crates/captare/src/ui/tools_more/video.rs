@@ -218,7 +218,10 @@ impl VideoPlayer {
                         v.seek(0.0, cx);
                         v.set_playing(true, cx);
                     }
-                    Err(e) => v.status = trf!("Cannot read video: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("video player: cannot read the video", &e);
+                        v.status = trf!("Cannot read video: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -244,6 +247,7 @@ impl VideoPlayer {
         match Decoder::start(&path, t, self.size, self.fps()) {
             Ok(d) => self.decoder = Some(d),
             Err(e) => {
+                crate::trail::error("video player: cannot decode", &e);
                 self.status = trf!("Cannot decode: {error}", error = format!("{e:#}"));
                 self.playing = false;
                 return;
@@ -378,6 +382,7 @@ impl VideoPlayer {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { captare_capture::portal::open_path(&p) }).await;
             if let Err(e) = r {
+                crate::trail::error("cannot open the video in another app", &e);
                 let _ = this.update(cx, |v, cx| {
                     v.status = trf!("Cannot open: {error}", error = format!("{e:#}"));
                     cx.notify();

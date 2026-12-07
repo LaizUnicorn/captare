@@ -319,7 +319,7 @@ mod tests {
         assert!(super::manager_present());
 
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        let tray = super::spawn(crate::command::Commands(tx), Some([255, 255, 255]), false).expect("icon starts");
+        let tray = super::spawn(crate::command::Commands::new(tx), Some([255, 255, 255]), false).expect("icon starts");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let icon = loop {
             assert!(std::time::Instant::now() < deadline, "no dock request");
@@ -357,7 +357,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
             assert!(std::time::Instant::now() < deadline, "no TrayMenu command");
-            if let Ok((cmd, _)) = rx.try_recv() {
+            if let Ok((cmd, _, _)) = rx.try_recv() {
                 assert!(matches!(cmd, crate::command::Command::TrayMenu { x: 10, y: 12 }), "{cmd:?}");
                 break;
             }

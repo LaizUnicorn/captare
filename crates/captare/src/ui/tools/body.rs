@@ -60,7 +60,7 @@ impl ToolView {
                             })
                             .child(icon_text_button("cp", "copy", tr("Copy"), ButtonKind::Primary, &t).on_click(move |_, _, cx| {
                                 let s = text.clone();
-                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                                cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                             })),
                     )
                     .into_any_element()
@@ -94,7 +94,7 @@ impl ToolView {
                         d.child(card(Some(tr("Result")), &t).child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().child(breakable(&r))).child(
                             icon_button("copy", tr("Copy"), &t).on_click(move |_, _, cx| {
                                 let s = r.clone();
-                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                                cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                             }),
                         )))
                     })
@@ -212,7 +212,7 @@ impl ToolView {
                         d.child(card(Some(tr("Hash")), &t).child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family("monospace").child(breakable(&r))).child(
                             icon_button("copy", tr("Copy"), &t).on_click(move |_, _, cx| {
                                 let s = r.clone();
-                                cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                                cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                             }),
                         )))
                     })
@@ -336,10 +336,19 @@ impl ToolView {
                                 )
                                 .child(button("save", tr("Save As…"), ButtonKind::Normal, &t).on_click(move |_, _, cx| {
                                     let src = p2.clone();
-                                    cx.background_spawn(async move {
-                                        let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                                        if let Ok(Some(dst)) = crate::ui::dialogs::save_file_dialog(tr("Save Index"), &name, &[]) {
-                                            let _ = std::fs::copy(&src, dst);
+                                    cx.spawn(async move |cx| {
+                                        let r = cx
+                                            .background_spawn(async move {
+                                                let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                                                let dst = crate::ui::dialogs::save_file_dialog(tr("Save Index"), &name, &[]).map_err(|e| (tr("File dialog failed"), e))?;
+                                                match dst {
+                                                    Some(dst) => std::fs::copy(&src, dst).map(|_| ()).map_err(|e| (tr("Save failed"), e.into())),
+                                                    None => Ok(()),
+                                                }
+                                            })
+                                            .await;
+                                        if let Err((title, e)) = r {
+                                            cx.update(|cx| pipeline::error(title, &e, cx));
                                         }
                                     })
                                     .detach();
@@ -628,9 +637,12 @@ impl ToolView {
                     Ok(s) => {
                         v.s.status.clear();
                         v.s.result = s.clone();
-                        cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                        cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                     }
-                    Err(e) => v.s.status = trf!("Failed: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot shorten the link", &e);
+                        v.s.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -671,7 +683,10 @@ impl ToolView {
                     }
                     Ok(Some(_)) => v.s.status = tr("No QR code found").into(),
                     Ok(None) => {}
-                    Err(e) => v.s.status = format!("{e:#}"),
+                    Err(e) => {
+                        crate::trail::error("cannot decode the QR code", &e);
+                        v.s.status = format!("{e:#}")
+                    }
                 }
                 cx.notify();
             });

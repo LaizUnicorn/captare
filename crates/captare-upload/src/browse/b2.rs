@@ -28,12 +28,14 @@ impl B2 {
         }
         let av = a.json()?;
         let token = json_str(&av, &["authorizationToken"]).ok_or_else(|| anyhow!("B2: no token"))?.to_string();
+        captare_core::logs::hide_values([token.as_str()]);
         let api_url = json_str(&av, &["apiUrl"]).ok_or_else(|| anyhow!("B2: no apiUrl"))?.to_string();
         let download_url = json_str(&av, &["downloadUrl"]).unwrap_or_default().to_string();
         let account = json_str(&av, &["accountId"]).unwrap_or_default().to_string();
         let bucket_id = match json_str(&av, &["allowed", "bucketId"]) {
             Some(id) => id.to_string(),
             None => {
+                log::debug!("b2: the key is good for all buckets, looking up {bucket}");
                 let l = ctx.send(
                     Request::post(format!("{api_url}/b2api/v2/b2_list_buckets"))
                         .header("Authorization", token.clone())
@@ -63,7 +65,7 @@ impl B2 {
         let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
         let mut out = Vec::new();
         let mut start: Option<String> = None;
-        for _ in 0..100 {
+        for n in 1..=100 {
             ctx.check_cancel()?;
             let mut body = serde_json::json!({"bucketId": self.bucket_id, "prefix": prefix, "delimiter": "/", "maxFileCount": 1000});
             if let Some(s) = &start {
@@ -90,6 +92,7 @@ impl B2 {
             if start.is_none() {
                 break;
             }
+            next_page("b2", n, out.len());
         }
         Ok(out)
     }

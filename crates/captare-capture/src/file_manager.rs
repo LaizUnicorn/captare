@@ -93,7 +93,10 @@ pub fn current() -> Option<FileManager> {
 /// system default is wanted and it isn't running.
 pub fn open(dir: &Path, select: Option<&Path>) -> Result<bool> {
     let picked = preferred().is_some();
-    let Some(fm) = current() else { return Ok(false) };
+    let Some(fm) = current() else {
+        log::debug!("no default file manager is known: using the portal");
+        return Ok(false);
+    };
     // Fast route: the right file manager is running (or the only one D-Bus could start).
     if let Some(program) = fm.program()
         && file_manager1_is(&program)
@@ -103,13 +106,18 @@ pub fn open(dir: &Path, select: Option<&Path>) -> Result<bool> {
             None => file_manager1("ShowFolders", &crate::util::file_uri(dir)),
         };
         match r {
-            Ok(()) => return Ok(true),
+            Ok(()) => {
+                log::debug!("{} shown in {} through FileManager1", select.unwrap_or(dir).display(), fm.id);
+                return Ok(true);
+            }
             Err(e) => log::debug!("FileManager1 call failed ({e:#}); launching {}", fm.name),
         }
     }
     if !picked {
+        log::debug!("{} (the default file manager) can't be asked directly: using the portal", fm.id);
         return Ok(false);
     }
+    log::debug!("starting {} on {}", fm.id, dir.display());
     // A picked file manager that isn't running: start it on the folder.
     launch(&fm, dir)?;
     Ok(true)

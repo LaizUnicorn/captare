@@ -166,8 +166,16 @@ impl History {
         if let Some(dir) = path.parent() {
             fsutil::ensure_private_dir(dir)?;
         }
+        let start = std::time::Instant::now();
+        let new = !path.exists();
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        let h = Self::init(conn)?;
+        if log::log_enabled!(log::Level::Debug) {
+            let count = h.count().map(|n| n.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
+            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            log::debug!("{} {}: {count} entries, {size} bytes ({} ms)", path.display(), if new { "created" } else { "opened" }, start.elapsed().as_millis());
+        }
+        Ok(h)
     }
 
     pub fn open_in_memory() -> Result<History> {
@@ -232,6 +240,7 @@ impl History {
         };
         if !has_favorite {
             conn.execute_batch("ALTER TABLE history ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;")?;
+            log::debug!("history database: added the favorites");
         }
         let archive_cols: Vec<String> = {
             let mut stmt = conn.prepare("PRAGMA table_info(archive_files)")?;
@@ -245,9 +254,11 @@ impl History {
         };
         if !history_cols.iter().any(|c| c == "remote_name") {
             conn.execute_batch("ALTER TABLE history ADD COLUMN remote_name TEXT;")?;
+            log::debug!("history database: added the names on destinations");
         }
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
+            log::debug!("history database: added archives on destinations");
         }
         Ok(History { conn, temporary: false })
     }
@@ -275,12 +286,14 @@ impl History {
                 e.remote_name,
             ],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        log::debug!("entry {id} added: {} {}, {}", e.kind.as_str(), e.file_name, if e.url.is_some() { "with a link" } else { "no link" });
+        Ok(id)
     }
 
     /// Update URL fields of an entry after an upload completes.
     pub fn update_urls(&self, e: &HistoryEntry) -> Result<()> {
-        self.conn.execute(
+        let n = self.conn.execute(
             "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, host=?6,
                 file_path=?7, remote_name=?8 WHERE id=?1",
             params![
@@ -294,6 +307,11 @@ impl History {
                 e.remote_name
             ],
         )?;
+        if n == 0 {
+            log::warn!("entry {} is gone; its upload couldn't be recorded", e.id);
+        } else {
+            log::debug!("entry {} updated after its upload to {}", e.id, e.host.as_deref().unwrap_or("an unnamed destination"));
+        }
         Ok(())
     }
 
@@ -312,18 +330,21 @@ impl History {
     pub fn set_file_path(&self, id: i64, path: &Path) -> Result<()> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.conn.execute("UPDATE history SET file_path=?2, file_name=?3 WHERE id=?1", params![id, path.to_string_lossy().into_owned(), name])?;
+        log::debug!("entry {id}: its file is now {}", path.display());
         Ok(())
     }
 
     /// Forget an entry's local file (it was deleted, e.g. after uploading).
     pub fn clear_file_path(&self, id: i64) -> Result<()> {
         self.conn.execute("UPDATE history SET file_path=NULL WHERE id=?1", params![id])?;
+        log::debug!("entry {id}: its file is gone");
         Ok(())
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        log::debug!("entry {id} deleted");
         Ok(())
     }
 
@@ -331,9 +352,12 @@ impl History {
     /// is checkpointed and truncated so cleared URLs do not linger on disk. The caller
     /// removes the thumbnails.
     pub fn clear(&self) -> Result<()> {
-        self.conn.execute("DELETE FROM history", [])?;
+        let n = self.conn.execute("DELETE FROM history", [])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
-        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+            log::warn!("history cleared, but its write-ahead file couldn't be emptied: {e}");
+        }
+        log::info!("history cleared: {n} entries");
         Ok(())
     }
 
@@ -346,6 +370,7 @@ impl History {
         let ids = stmt.query_map(params![max], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         if !ids.is_empty() {
+            log::debug!("removed {} entries beyond the newest {max}", ids.len());
             self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id NOT IN (SELECT id FROM history)", [])?;
         }
         Ok(ids)
@@ -359,6 +384,7 @@ impl History {
     }
 
     pub fn query(&self, q: &HistoryQuery) -> Result<Vec<HistoryEntry>> {
+        let start = std::time::Instant::now();
         let mut sql = format!("SELECT {COLS} FROM history WHERE 1=1");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(s) = q.search.as_ref().filter(|s| !s.is_empty()) {
@@ -393,7 +419,10 @@ impl History {
         args.push(i64::from(q.offset).into());
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args), row_to_entry)?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let found = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let ms = start.elapsed().as_millis();
+        log::log!(if ms >= 250 { log::Level::Debug } else { log::Level::Trace }, "{} entries read ({ms} ms)", found.len());
+        Ok(found)
     }
 
     pub fn count(&self) -> Result<u64> {
@@ -497,6 +526,7 @@ impl History {
             }
         }
         tx.commit()?;
+        log::debug!("{} archived files recorded", files.len());
         Ok(())
     }
 
@@ -529,7 +559,8 @@ impl History {
 
     /// Forget an archive's files (the archive was deleted or moved away).
     pub fn forget_archive(&self, archive: &Path) -> Result<()> {
-        self.conn.execute("DELETE FROM archive_files WHERE archive=?1", params![archive.to_string_lossy()])?;
+        let n = self.conn.execute("DELETE FROM archive_files WHERE archive=?1", params![archive.to_string_lossy()])?;
+        log::debug!("forgot the {n} files of archive {}", archive.display());
         Ok(())
     }
 

@@ -276,7 +276,10 @@ impl ArchiveWindow {
                             w.view_file(id, cx);
                         }
                     }
-                    Err(e) => w.error = Some(format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("cannot list the archives", &e);
+                        w.error = Some(format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -337,7 +340,21 @@ impl ArchiveWindow {
         cx.spawn(async move |this, cx| {
             let job2 = job.clone();
             let archive2 = archive_path.clone();
+            let at = std::time::Instant::now();
+            let what = match (&job, &file) {
+                (Job::Preview(_), Some(f)) => format!("previewing {}", f.file_name()),
+                (Job::Open(_), Some(f)) => format!("opening {}", f.file_name()),
+                (_, Some(f)) => format!("saving {}", f.file_name()),
+                (_, None) => "extracting everything".to_string(),
+            };
+            let what = format!("{what} from the archive {}", archive_path.display());
             let res = cx.background_spawn(async move { do_job(&job2, file.as_ref(), &archive2, remote.as_ref(), &env, &unlock) }).await;
+            match &res {
+                Ok(Done::Saved(p)) => log::info!("{what}: saved {} in {} ms", p.display(), crate::trail::ms(at)),
+                Ok(Done::Extracted(p, n)) => log::info!("{what}: {n} files to {} in {} ms", p.display(), crate::trail::ms(at)),
+                Ok(_) => log::debug!("{what}: done in {} ms", crate::trail::ms(at)),
+                Err(_) => {}
+            }
             let _ = this.update(cx, |w, cx| {
                 if !matches!(job, Job::Preview(_)) {
                     w.busy = None;
@@ -376,12 +393,17 @@ impl ArchiveWindow {
                         match locked {
                             Some(l) => {
                                 let wrong = w.passwords.remove(&archive_path).is_some() || msg.contains(archive::WRONG_PASSWORD);
-                                if wrong || l == Locked::Key && AppState::config(cx).archive.key_file.is_some() {
+                                let refused = wrong || l == Locked::Key && AppState::config(cx).archive.key_file.is_some();
+                                log::log!(if refused { log::Level::Error } else { log::Level::Info }, "{what}: locked, asking for the {}: {msg}", if l == Locked::Key { "key" } else { "password" });
+                                if refused {
                                     w.notice = Some((msg, true));
                                 }
                                 w.asking = Some((archive_path, l, job));
                             }
-                            None => w.notice = Some((msg, true)),
+                            None => {
+                                log::error!("{what}: {msg}");
+                                w.notice = Some((msg, true))
+                            }
                         }
                     }
                 }
@@ -477,7 +499,10 @@ impl ArchiveWindow {
                         .into_iter()
                         .filter(|(f, _)| reachable(f))
                         // Locked archives without their password or key are skipped quietly.
-                        .filter_map(|(f, u)| extract_cached(&f, &env, &u).ok().and_then(|p| make_thumb(&f, &p)).map(|t| (f.id, t)))
+                        .filter_map(|(f, u)| {
+                            let file = extract_cached(&f, &env, &u).inspect_err(|e| log::debug!("no thumbnail for the archived {}: {e:#}", f.file_name())).ok()?;
+                            make_thumb(&f, &file).map(|t| (f.id, t))
+                        })
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -500,6 +525,7 @@ impl ArchiveWindow {
                     }
                 }
                 Err(e) => {
+                    crate::trail::error("file dialog failed", &e);
                     w.notice = Some((format!("{e:#}"), true));
                     cx.notify();
                 }
@@ -518,6 +544,7 @@ impl ArchiveWindow {
                     }
                 }
                 Err(e) => {
+                    crate::trail::error("file dialog failed", &e);
                     w.notice = Some((format!("{e:#}"), true));
                     cx.notify();
                 }
@@ -530,10 +557,17 @@ impl ArchiveWindow {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
             let _ = this.update(cx, |w, cx| {
-                if let Ok(Some(file)) = r.map(|f| f.into_iter().next()) {
-                    AppState::update_config(cx, |c| c.archive.key_file = Some(file));
-                    if let Some((_, _, job)) = w.asking.take() {
-                        w.run(job, cx);
+                match r.map(|f| f.into_iter().next()) {
+                    Ok(Some(file)) => {
+                        AppState::update_config(cx, |c| c.archive.key_file = Some(file));
+                        if let Some((_, _, job)) = w.asking.take() {
+                            w.run(job, cx);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        crate::trail::error("file dialog failed", &e);
+                        w.notice = Some((format!("{e:#}"), true));
                     }
                 }
                 cx.notify();
@@ -558,6 +592,7 @@ impl ArchiveWindow {
         if let Ok(h) = AppState::get(cx).history.lock()
             && let Err(e) = h.forget_archive(&archive)
         {
+            crate::trail::error("cannot take the archive off the list", &e);
             self.notice = Some((format!("{e:#}"), true));
         }
         self.reload(cx);

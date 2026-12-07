@@ -196,6 +196,9 @@ impl MainWindow {
                                 let id = id3.clone();
                                 cx.spawn(async move |cx| {
                                     let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Choose File"), false, false, &[]) }).await;
+                                    if let Err(e) = &r {
+                                        cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), e, cx));
+                                    }
                                     if let Some(p) = r.ok().and_then(|v| v.into_iter().next()) {
                                         cx.update(|cx| {
                                             AppState::update_config(cx, |c| {
@@ -259,6 +262,7 @@ impl MainWindow {
                     crate::pipeline::error(tr("Cannot add the account"), &e, cx);
                     return;
                 }
+                log::info!("new account {new_id}");
                 AppState::update_config(cx, |c| {
                     c.uploaders.insert(new_id.clone(), toml::Table::new());
                 });
@@ -354,12 +358,16 @@ impl MainWindow {
                             let r = cx
                                 .background_spawn(async {
                                     let files = crate::ui::dialogs::open_file_dialog(tr("Import Custom Uploader"), true, false, &[(tr("ShareX Custom Uploader"), &["sxcu", "json"])])?;
-                                    anyhow::Ok(captare_upload::sxcu::import_files(&files))
+                                    anyhow::Ok(super::custom_uploaders::import_files(&files))
                                 })
                                 .await;
-                            let (n, failed) = r.unwrap_or_else(|e| (0, Some(e)));
+                            let (n, failed) = r.unwrap_or_else(|e| {
+                                crate::trail::error("file dialog failed", &e);
+                                (0, Some(e))
+                            });
                             cx.update(|cx| {
                                 if n > 0 {
+                                    log::info!("imported {n} custom uploader(s)");
                                     let registry = captare_upload::Registry::load(AppState::config(cx));
                                     AppState::get_mut(cx).registry = std::sync::Arc::new(registry);
                                     // The Custom Uploaders page caches its file list.
@@ -368,7 +376,7 @@ impl MainWindow {
                                     cx.refresh_windows();
                                 }
                                 if let Some(e) = failed {
-                                    crate::pipeline::error(tr("Import failed"), &e, cx);
+                                    crate::pipeline::show_error(tr("Import failed"), &e, cx);
                                 }
                             });
                         })
@@ -379,7 +387,7 @@ impl MainWindow {
                     )
                     .child(icon_text_button("open-up-dir", "folder", tr("Uploaders Folder"), ButtonKind::Ghost, t).on_click(|_, _, cx| {
                         let d = captare_core::paths::custom_uploaders_dir();
-                        let _ = captare_core::fsutil::ensure_private_dir(&d);
+                        crate::trail::failed("cannot create the uploaders folder", captare_core::fsutil::ensure_private_dir(&d).map_err(Into::into));
                         AppState::get(cx).commands.send(Command::OpenPath { path: d });
                     })),
             )
@@ -409,7 +417,10 @@ fn sign_in(id: String, cx: &mut App) {
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(old) = SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).replace(cancel.clone()) {
         old.store(true, std::sync::atomic::Ordering::SeqCst);
+        log::debug!("an earlier sign-in is given up if it still waits");
     }
+    log::info!("signing in to {id} in the browser");
+    let at = std::time::Instant::now();
     crate::pipeline::notify_text(tr("Signing in…"), tr("Finish the sign-in in your browser."), cx);
     cx.spawn(async move |cx| {
         let id2 = id.clone();
@@ -420,6 +431,7 @@ fn sign_in(id: String, cx: &mut App) {
             .await;
         cx.update(|cx| match r {
             Ok(pairs) => {
+                log::info!("signed in to {id} after {} ms ({} values to keep)", crate::trail::ms(at), pairs.len());
                 let st = AppState::get_mut(cx);
                 for (k, v) in pairs {
                     st.secrets.set(k, v);
@@ -430,8 +442,11 @@ fn sign_in(id: String, cx: &mut App) {
                 cx.refresh_windows();
             }
             // Replaced by a newer sign-in.
-            Err(e) if captare_upload::is_cancelled(&e) => {}
-            Err(e) => crate::pipeline::error(tr("Sign-in failed"), &e, cx),
+            Err(e) if captare_upload::is_cancelled(&e) => log::info!("sign-in to {id} given up after {} ms", crate::trail::ms(at)),
+            Err(e) => {
+                log::debug!("sign-in to {id} ended after {} ms", crate::trail::ms(at));
+                crate::pipeline::error(tr("Sign-in failed"), &e, cx)
+            }
         });
     })
     .detach();

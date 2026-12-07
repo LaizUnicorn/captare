@@ -70,7 +70,7 @@ impl ToolView {
                 .child(div().flex_1().text_sm().font_family("monospace").child(value))
                 .child(icon_button("copy", tr("Copy"), t).id(gpui::ElementId::Name(format!("copy-{label}").into())).on_click(move |_, _, cx| {
                     let s = v2.clone();
-                    cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                    cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                 }))
         };
         let (hh, hs, hl) = col.hsl();

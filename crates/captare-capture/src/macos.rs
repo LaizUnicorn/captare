@@ -35,7 +35,8 @@ impl MacBackend {
         // SAFETY: plain CoreGraphics queries without arguments.
         unsafe {
             if !CGPreflightScreenCaptureAccess() {
-                CGRequestScreenCaptureAccess();
+                let granted = CGRequestScreenCaptureAccess();
+                log::warn!("the Screen Recording permission was missing; asked for it: {}", if granted { "granted" } else { "not granted (yet)" });
             }
         }
         Ok(MacBackend)
@@ -66,7 +67,10 @@ fn dict_str(d: &CFDictionary<CFString, CFType>, key: &str) -> Option<String> {
 
 fn window_list() -> Vec<(u32, WindowInfo)> {
     let opts = cgw::kCGWindowListOptionOnScreenOnly | cgw::kCGWindowListExcludeDesktopElements;
-    let Some(arr) = cgw::copy_window_info(opts, cgw::kCGNullWindowID) else { return Vec::new() };
+    let Some(arr) = cgw::copy_window_info(opts, cgw::kCGNullWindowID) else {
+        log::warn!("macOS gave no window list");
+        return Vec::new();
+    };
     // SAFETY: CGWindowListCopyWindowInfo returns a CFArray of CFDictionary.
     let arr: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_get_rule(arr.as_concrete_TypeRef()) };
     let mut out = Vec::new();

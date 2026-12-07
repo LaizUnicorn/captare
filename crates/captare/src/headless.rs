@@ -15,6 +15,8 @@ use captare_core::{Config, TaskSettings, fsutil, paths};
 use captare_upload::{DataKind, Registry, UploadContext, UploadData, UploadResult};
 use image::RgbaImage;
 
+use crate::trail;
+
 /// Encoded image ready to save/upload.
 pub struct Encoded {
     pub bytes: Arc<Vec<u8>>,
@@ -26,11 +28,14 @@ pub struct Encoded {
 pub fn encode(img: &RgbaImage, config: &Config) -> anyhow::Result<Encoded> {
     let o = &config.output;
     let mut opts = captare_image::encode::EncodeOptions { format: o.format, jpeg_quality: o.jpeg_quality, png_compression: o.png_compression };
+    let t = std::time::Instant::now();
     let mut bytes = captare_image::encode::encode(img, &opts)?;
     if o.large_image_threshold_kib > 0 && bytes.len() as u64 > o.large_image_threshold_kib as u64 * 1024 && o.large_image_format != o.format {
+        log::debug!("{}{} bytes as {} is over the limit of {} KiB: using {}", trail::current(), bytes.len(), o.format.extension(), o.large_image_threshold_kib, o.large_image_format.extension());
         opts.format = o.large_image_format;
         bytes = captare_image::encode::encode(img, &opts)?;
     }
+    log::debug!("{}{}×{} encoded as {}, {} bytes ({} ms)", trail::current(), img.width(), img.height(), opts.format.extension(), bytes.len(), trail::ms(t));
     Ok(Encoded { bytes: Arc::new(bytes), format: opts.format })
 }
 
@@ -81,13 +86,23 @@ pub fn remove_all_thumbnails() {
 /// Add `entry` to the history (honouring "history off" and the entry limit) and write
 /// its local thumbnail. Returns the entry id.
 pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettings, entry: &HistoryEntry, image: Option<&RgbaImage>) -> Option<i64> {
+    let t = trail::current();
     if !settings.enabled {
+        log::debug!("{t}not added to the history: it is turned off");
         return None;
     }
+    let missing = |e: &dyn std::fmt::Display| log::log!(trail::level(log::Level::Error), "{t}{} is not in the history: {e:#}", entry.file_name);
     let id = {
-        let h = hist.lock().ok()?;
-        let id = h.add(entry).ok()?;
-        let trimmed = h.trim(settings.max_entries).unwrap_or_default();
+        let h = hist.lock().map_err(|e| missing(&e)).ok()?;
+        let id = h.add(entry).map_err(|e| missing(&e)).ok()?;
+        log::debug!("{t}history entry {id} added");
+        let trimmed = h.trim(settings.max_entries).unwrap_or_else(|e| {
+            log::log!(trail::level(log::Level::Warn), "{t}old history entries not removed: {e:#}");
+            Default::default()
+        });
+        if !trimmed.is_empty() {
+            log::debug!("{t}{} old history entries removed (limit {})", trimmed.len(), settings.max_entries);
+        }
         for old in trimmed {
             let _ = std::fs::remove_file(thumbnail_path(old));
         }
@@ -105,11 +120,13 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
     };
     if let Some(img) = image.filter(|_| settings.keep_thumbnails) {
         let dir = paths::thumbnails_dir();
-        if fsutil::ensure_private_dir(&dir).is_ok() {
-            let t = captare_image::encode::thumbnail(img, 320, 200);
-            if let Ok(png) = captare_image::encode::encode_png(&t) {
-                let _ = fsutil::atomic_write(&dir.join(format!("{id}.png")), &png, 0o600);
-            }
+        let write = || -> anyhow::Result<()> {
+            fsutil::ensure_private_dir(&dir)?;
+            let png = captare_image::encode::encode_png(&captare_image::encode::thumbnail(img, 320, 200))?;
+            Ok(fsutil::atomic_write(&dir.join(format!("{id}.png")), &png, 0o600)?)
+        };
+        if let Err(e) = write() {
+            log::log!(trail::level(log::Level::Warn), "{t}history entry {id} has no thumbnail: {e:#}");
         }
     }
     Some(id)
@@ -126,13 +143,14 @@ pub fn is_video(p: &Path) -> bool {
 pub fn video_frame(p: &Path) -> Option<RgbaImage> {
     // A thumbnail alone is no reason to download ffmpeg.
     if !captare_tools::video::ffmpeg_available() {
+        log::debug!("{}no thumbnail for {}: there is no ffmpeg", trail::current(), p.display());
         return None;
     }
     let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
     match captare_tools::video::extract_frames(p, &opts) {
         Ok(mut frames) => frames.pop().map(|(_, img)| img),
         Err(e) => {
-            log::debug!("no thumbnail for {}: {e:#}", p.display());
+            log::debug!("{}no thumbnail for {}: {e:#}", trail::current(), p.display());
             None
         }
     }
@@ -184,11 +202,56 @@ pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, tas
             continue;
         }
         let opts = config.uploader_options(f);
-        if registry.get(f).is_some_and(|u| u.is_configured(&opts, secrets)) {
-            chain.push((f.clone(), opts));
+        match registry.get(f) {
+            Some(u) if u.is_configured(&opts, secrets) => chain.push((f.clone(), opts)),
+            Some(_) => log::debug!("{}fallback {f} left out: it isn't set up", trail::current()),
+            None => log::debug!("{}fallback {f} left out: there is no such destination", trail::current()),
         }
     }
+    log::debug!("{}{kind:?} destinations in order: {}", trail::current(), chain.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>().join(", "));
     chain
+}
+
+/// What is uploaded, for the log (never its content).
+pub fn describe(data: &UploadData) -> String {
+    match data {
+        UploadData::File { path, name, mime } => match std::fs::metadata(path) {
+            Ok(m) => format!("{name} ({mime}, {} bytes)", m.len()),
+            Err(e) => format!("{name} ({mime}, unreadable: {e})"),
+        },
+        UploadData::Bytes { data, name, mime } => format!("{name} ({mime}, {} bytes)", data.len()),
+        UploadData::Text { text, .. } => format!("text ({} bytes)", text.len()),
+        UploadData::Url(_) => "a link".into(),
+    }
+}
+
+/// Run the upload of `what` to `dest` and log how it went. The caller reports the error.
+pub fn logged(dest: &str, what: &str, f: impl FnOnce() -> anyhow::Result<UploadResult>) -> anyhow::Result<UploadResult> {
+    let (t, at) = (trail::current(), std::time::Instant::now());
+    log::info!("{t}uploading {what} to {dest}");
+    let r = f();
+    match &r {
+        Ok(r) => log::info!(
+            "{t}uploaded to {} in {} ms ({}{})",
+            r.host,
+            trail::ms(at),
+            if r.url.is_some() { "with a link" } else { "without a link" },
+            if r.deletion_url.is_some() { " and a deletion link" } else { "" }
+        ),
+        Err(e) => log::debug!("{t}{dest} failed after {} ms: {e:#}", trail::ms(at)),
+    }
+    r
+}
+
+/// [`logged`] for shortening.
+pub fn logged_shorten(dest: &str, f: impl FnOnce() -> anyhow::Result<String>) -> anyhow::Result<String> {
+    let (t, at) = (trail::current(), std::time::Instant::now());
+    let r = f();
+    match &r {
+        Ok(_) => log::info!("{t}link shortened with {dest} in {} ms", trail::ms(at)),
+        Err(e) => log::debug!("{t}shortening with {dest} failed after {} ms: {e:#}", trail::ms(at)),
+    }
+    r
 }
 
 /// Upload through `chain` in order until one destination succeeds; `one` uploads to a
@@ -205,21 +268,22 @@ pub fn upload_through(
     for (i, (dest, opts)) in chain.iter().enumerate() {
         if i > 0 {
             if stopped() {
+                log::debug!("{}uploads were stopped: no fallback is tried", trail::current());
                 break;
             }
-            log::warn!("trying fallback destination {dest}");
+            log::warn!("{}trying fallback destination {dest}", trail::current());
         }
         match one(dest, opts) {
             Ok(r) => {
                 if i > 0 {
-                    log::info!("uploaded to fallback destination {dest}");
+                    log::info!("{}uploaded to fallback destination {dest}", trail::current());
                 }
                 return Ok(r);
             }
             Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
             Err(e) => {
                 if i > 0 {
-                    log::warn!("fallback {dest} failed: {e:#}");
+                    log::warn!("{}fallback {dest} failed: {e:#}", trail::current());
                     failed.push(dest.clone());
                 }
                 first.get_or_insert(e);
@@ -266,9 +330,11 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
     let mut stack: Vec<std::path::PathBuf> = paths.iter().rev().cloned().collect();
     while let Some(p) = stack.pop() {
         if total >= COUNT_CAP {
+            log::debug!("stopped counting the files at {COUNT_CAP}");
             break;
         }
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            log::debug!("{} is missing or unreadable", p.display());
             // Kept, so the upload reports it as missing.
             total += 1;
             if out.len() < limit {
@@ -277,10 +343,13 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
             continue;
         };
         if meta.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                let mut children: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-                children.sort();
-                stack.extend(children.into_iter().rev());
+            match std::fs::read_dir(&p) {
+                Ok(rd) => {
+                    let mut children: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+                    children.sort();
+                    stack.extend(children.into_iter().rev());
+                }
+                Err(e) => log::log!(trail::level(log::Level::Warn), "folder {} left out: {e}", p.display()),
             }
         } else if meta.is_file() || meta.file_type().is_symlink() && paths.contains(&p) {
             total += 1;
@@ -321,6 +390,7 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
     entry.size = Some(meta.len());
     // Text files go to the text host only when they are small.
     let kind = if kind == DataKind::Text && meta.len() > 512 * 1024 { DataKind::File } else { kind };
+    log::debug!("{}{} ({mime}, {} bytes) is uploaded as {kind:?}", trail::current(), original.display(), meta.len());
     Ok(FileUpload { kind, entry, data: UploadData::File { path: path.to_path_buf(), name, mime } })
 }
 
@@ -365,14 +435,14 @@ impl Uploads<'_> {
     pub fn upload(&self, dest: &str, data: &UploadData) -> anyhow::Result<UploadResult> {
         let options = self.config.uploader_options(dest);
         let ctx = UploadContext { options: &options, secrets: self.secrets, settings: self.settings, progress: self.progress, cancel: self.cancel, interact: None };
-        captare_upload::upload(self.registry, dest, &ctx, data)
+        logged(dest, &describe(data), || captare_upload::upload(self.registry, dest, &ctx, data))
     }
 
     pub fn shorten(&self, dest: &str, url: &str) -> anyhow::Result<String> {
         let options = self.config.uploader_options(dest);
         let noop = |_: u64, _: u64| {};
         let ctx = UploadContext { options: &options, secrets: self.secrets, settings: self.settings, progress: &noop, cancel: self.cancel, interact: None };
-        captare_upload::shorten(self.registry, dest, &ctx, url)
+        logged_shorten(dest, || captare_upload::shorten(self.registry, dest, &ctx, url))
     }
 }
 
@@ -386,7 +456,9 @@ pub fn store_updated_secrets(updated: &[(String, String)]) -> anyhow::Result<()>
     for (k, v) in updated {
         s.set(k.clone(), v.clone());
     }
-    s.save().context("saving refreshed credentials")
+    s.save().context("saving refreshed credentials")?;
+    log::info!("refreshed credentials saved: {}", updated.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
+    Ok(())
 }
 
 /// Write an image file the user asked for (`-o FILE`): atomically, replacing an existing
@@ -395,7 +467,9 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         anyhow::ensure!(parent.is_dir(), "folder {} does not exist", parent.display());
     }
-    fsutil::atomic_write(path, bytes, 0o644).with_context(|| format!("writing {}", path.display()))
+    fsutil::atomic_write(path, bytes, 0o644).with_context(|| format!("writing {}", path.display()))?;
+    log::info!("{} bytes written to {}", bytes.len(), path.display());
+    Ok(())
 }
 
 #[cfg(test)]

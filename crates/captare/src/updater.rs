@@ -30,6 +30,7 @@ use crate::i18n::tr;
 use crate::state::AppState;
 
 const LATEST_API: &str = "https://api.github.com/repos/LaizUnicorn/captare/releases/latest";
+const CHANGELOG_API: &str = "https://api.github.com/repos/LaizUnicorn/captare/contents/CHANGELOG.md";
 /// The running version (debug builds: `CAPTARE_TEST_VERSION` overrides it).
 pub fn current() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -67,7 +68,12 @@ fn state_file() -> PathBuf {
 }
 
 fn load_state() -> UpdateState {
-    std::fs::read(state_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let read = || -> Result<UpdateState> { Ok(serde_json::from_slice(&std::fs::read(state_file())?)?) };
+    read().unwrap_or_else(|e| {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| log::log!(if state_file().exists() { crate::trail::level(log::Level::Warn) } else { log::Level::Debug }, "starting without {}: {e:#}", state_file().display()));
+        UpdateState::default()
+    })
 }
 
 fn save_state(s: &UpdateState) {
@@ -303,19 +309,23 @@ pub(crate) fn agent(settings: &captare_core::config::UploadSettings, timeout: Du
 
 /// Ask GitHub's API.
 pub(crate) fn github<T: serde::de::DeserializeOwned>(settings: &captare_core::config::UploadSettings, url: &str) -> Result<T> {
-    agent(settings, Duration::from_secs(30))?
+    let t = std::time::Instant::now();
+    let r = agent(settings, Duration::from_secs(30))?
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
         .context("asking GitHub for the latest release")?
         .body_mut()
         .read_json()
-        .context("reading GitHub's answer")
+        .context("reading GitHub's answer")?;
+    log::debug!("{} answered in {} ms", url.split('?').next().unwrap_or_default(), crate::trail::ms(t));
+    Ok(r)
 }
 
 /// The latest published release.
 fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Release> {
     let rel: GhRelease = github(settings, LATEST_API)?;
+    log::debug!("latest release: {} with {} files: {}", rel.tag_name, rel.assets.len(), rel.assets.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "));
     if rel.draft || rel.prerelease {
         bail!("the latest release is not final");
     }
@@ -327,9 +337,44 @@ fn fetch_latest(settings: &captare_core::config::UploadSettings) -> Result<Relea
     })
 }
 
+/// What the update to `version` changes: every version after the running one, from the
+/// changelog as released, else the release page's own `notes`.
+fn changes(version: &str, notes: &str, settings: &captare_core::config::UploadSettings) -> Vec<crate::changelog::Version> {
+    let list = match fetch_changelog(version, settings) {
+        Ok(text) => crate::changelog::between(crate::changelog::parse(&text), current(), version),
+        Err(e) => {
+            log::info!("no changelog for {version}: {e:#}");
+            Vec::new()
+        }
+    };
+    if list.is_empty() { crate::changelog::from_notes(version, notes).into_iter().collect() } else { list }
+}
+
+fn fetch_changelog(version: &str, settings: &captare_core::config::UploadSettings) -> Result<String> {
+    if let Some(file) = crate::debug_hooks::value(crate::debug_hooks::CHANGELOG) {
+        return Ok(std::fs::read_to_string(file)?);
+    }
+    if !version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
+        bail!("unexpected version {version:?}");
+    }
+    // The update window waits for this: give up soon.
+    agent(settings, Duration::from_secs(10))?
+        .get(format!("{CHANGELOG_API}?ref=v{version}"))
+        .header("Accept", "application/vnd.github.raw+json")
+        .call()
+        .context("downloading the changelog")?
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .context("reading the changelog")
+}
+
 /// Download `url` (called `name` in errors) into `dest`, checking its SHA-256.
 pub(crate) fn download(agent: &ureq::Agent, name: &str, url: &str, sha256: &str, dest: &Path) -> Result<()> {
     use sha2::{Digest, Sha256};
+    let t = std::time::Instant::now();
+    log::debug!("downloading {name} to {}", dest.display());
     let mut resp = agent.get(url).call().with_context(|| format!("downloading {name}"))?;
     let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
     // A fresh file: never written through an existing file or a link put in its place.
@@ -337,17 +382,21 @@ pub(crate) fn download(agent: &ureq::Agent, name: &str, url: &str, sha256: &str,
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dest).with_context(|| format!("creating {}", dest.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
+    let mut size = 0;
     loop {
         let n = reader.read(&mut buf).with_context(|| format!("downloading {name}"))?;
         if n == 0 {
             break;
         }
+        size += n;
         hasher.update(&buf[..n]);
         std::io::Write::write_all(&mut file, &buf[..n])?;
     }
     file.sync_all()?;
     let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if !got.eq_ignore_ascii_case(sha256) {
+    let matches = got.eq_ignore_ascii_case(sha256);
+    log::info!("downloaded {name}: {size} bytes in {} ms, SHA-256 {got} {}", crate::trail::ms(t), if matches { "as expected".to_string() } else { format!("instead of {sha256}") });
+    if !matches {
         let _ = std::fs::remove_file(dest);
         bail!("{name} doesn't match its checksum; nothing was installed");
     }
@@ -361,12 +410,17 @@ fn verify_signature(sums: &[u8], sig_hex: &str, mldsa_hex: &str) -> Result<()> {
     let key: [u8; 32] = hex::decode(RELEASE_KEY.trim()).ok().and_then(|k| k.try_into().ok()).ok_or_else(|| anyhow!("bad built-in release key"))?;
     let key = VerifyingKey::from_bytes(&key).map_err(|_| anyhow!("bad built-in release key"))?;
     let sig: [u8; 64] = hex::decode(sig_hex.trim()).ok().and_then(|s| s.try_into().ok()).ok_or_else(|| anyhow!("SHA256SUMS.txt.sig is not a signature"))?;
-    key.verify_strict(sums, &Signature::from_bytes(&sig)).map_err(|_| unsigned())?;
+    let checked = |name: &str, ok: bool| log::info!("SHA256SUMS.txt: the {name} signature is {}", if ok { "good" } else { "wrong" });
+    let classic = key.verify_strict(sums, &Signature::from_bytes(&sig));
+    checked("Ed25519", classic.is_ok());
+    classic.map_err(|_| unsigned())?;
     // Post-quantum: ML-DSA-65 over the same bytes, also required.
     use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
     let pq_key = hex::decode(RELEASE_KEY_MLDSA.trim()).map_err(|_| anyhow!("bad built-in release key"))?;
     let pq_sig = hex::decode(mldsa_hex.trim()).map_err(|_| anyhow!("SHA256SUMS.txt.mldsa.sig is not a signature"))?;
-    UnparsedPublicKey::new(&ML_DSA_65, pq_key).verify(sums, &pq_sig).map_err(|_| unsigned())
+    let pq = UnparsedPublicKey::new(&ML_DSA_65, pq_key).verify(sums, &pq_sig);
+    checked("ML-DSA-65", pq.is_ok());
+    pq.map_err(|_| unsigned())
 }
 
 /// SHA-256 of a file, as lowercase hex.
@@ -394,7 +448,14 @@ fn checksum_for(sums: &str, name: &str) -> Option<String> {
 /// Start the daily check (it does nothing while turned off in Settings), and show the
 /// badge for an update an earlier check found.
 pub fn start(cx: &mut App) {
-    let available = load_state().available;
+    let state = load_state();
+    let available = state.available;
+    log::debug!(
+        "updates: last check {}, known newer version {}, skipped version {}",
+        chrono::DateTime::from_timestamp(state.last_check as i64, 0).filter(|_| state.last_check > 0).map_or("never".to_string(), |t| t.to_rfc3339()),
+        if available.is_empty() { "none" } else { &available },
+        if state.skipped.is_empty() { "none" } else { &state.skipped }
+    );
     set_available(is_newer(&available, current()), cx);
     cx.spawn(async move |cx| {
         // Let the app settle (and the network come up at login) first.
@@ -405,6 +466,7 @@ pub fn start(cx: &mut App) {
                 (g.check_updates, parse_check_time(&g.update_check_time).unwrap_or(0))
             });
             if on && !failed_lately() && due(load_state().last_check, chrono::Local::now(), at) {
+                log::debug!("the daily update check is due");
                 check(false, cx).await;
             }
             cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -419,7 +481,7 @@ pub fn start(cx: &mut App) {
 /// for Updates".
 pub fn check_on_open(cx: &mut App) {
     if !AppState::config(cx).general.check_updates || failed_lately() || now().saturating_sub(load_state().last_check) < 10 * 60 {
-        return;
+        return log::debug!("no update check on opening: {}", if !AppState::config(cx).general.check_updates { "turned off" } else { "the last one was less than 10 minutes ago" });
     }
     cx.spawn(async move |cx| {
         // After the window's first frame, so opening stays instant.
@@ -464,6 +526,7 @@ fn set_available(on: bool, cx: &mut App) {
 pub fn apply_badge(cx: &mut App) {
     let on = update_available() && AppState::config(cx).general.update_badge;
     if on != crate::icon::badge_on() {
+        log::debug!("update badge {}", if on { "shown" } else { "hidden" });
         crate::icon::set_badge(on);
         if let Some(t) = cx.global::<crate::app::TrayGlobal>().0.as_ref() {
             t.refresh_icon();
@@ -496,7 +559,8 @@ impl Drop for Busy {
 }
 
 async fn check(manual: bool, cx: &mut AsyncApp) {
-    let Some(_busy) = Busy::take() else { return };
+    let Some(_busy) = Busy::take() else { return log::debug!("update check left out: one is running already") };
+    log::info!("{} update check (running {})", if manual { "manual" } else { "automatic" }, current());
     cx.update(|cx| cx.refresh_windows());
     let settings = cx.update(|cx| AppState::config(cx).upload.clone());
     let result = cx.background_spawn(async move { fetch_latest(&settings) }).await;
@@ -512,12 +576,8 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
         cx.update(|cx| crate::ffmpeg::check_for_update(manual, cx));
     }
     match result {
-        Err(e) => {
-            log::warn!("update check failed: {e:#}");
-            if manual {
-                cx.update(|cx| crate::pipeline::error(tr("Cannot check for updates"), &e, cx));
-            }
-        }
+        Err(e) if manual => cx.update(|cx| crate::pipeline::error(tr("Cannot check for updates"), &e, cx)),
+        Err(e) => log::warn!("update check failed, next try in {} minutes: {e:#}", RETRY_AFTER / 60),
         Ok(rel) if !is_newer(&rel.version, current()) => {
             log::info!("update check: {} is up to date (latest {})", current(), rel.version);
             if manual {
@@ -540,7 +600,14 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     let kind = install_kind();
     let asset_ok = rel.assets.iter().any(|a| kind.matches_asset(&a.name));
     let installs = kind.installs_itself() && asset_ok;
-    let details = note_lines(&rel.notes);
+    log::info!(
+        "offering Captare {} for a {kind:?} install: {}",
+        rel.version,
+        if installs { "Captare installs it" } else if asset_ok || !kind.installs_itself() { "only the download page, this kind can't be updated from Captare" } else { "only the download page, the release has no file for it" }
+    );
+    let settings = cx.update(|cx| AppState::config(cx).upload.clone());
+    let (version, notes) = (rel.version.clone(), rel.notes.clone());
+    let changes = cx.background_spawn(async move { changes(&version, &notes, &settings) }).await;
     let spec = crate::ui::confirm::Confirm {
         title: tr("Update").into(),
         heading: trf!("Captare {version} Is Available", version = rel.version),
@@ -549,13 +616,15 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         } else {
             trf!("You have {current}. Open the download page?", current = current())
         },
-        details,
+        details: Vec::new(),
+        changes,
         confirm: if installs { tr("Download and Install").into() } else { tr("Open Download Page").into() },
         cancel: tr("Later").into(),
         danger: false,
         checkbox: (!manual).then(|| tr("Skip this version").into()),
     };
     let answer = crate::ui::confirm::ask(spec, cx).await;
+    log::info!("update to {}: {}{}", rel.version, if answer.confirmed { "accepted" } else { "not now" }, if answer.checked { ", skip this version" } else { "" });
     if answer.checked {
         let mut s = load_state();
         s.skipped = rel.version.clone();
@@ -571,7 +640,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         }
         return;
     }
-    let Some(_busy) = Busy::take() else { return };
+    let Some(_busy) = Busy::take() else { return log::warn!("the update to {} is not downloaded: a check is running", rel.version) };
     cx.update(|cx| {
         crate::pipeline::notify_text(trf!("Downloading Captare {version}…", version = rel.version), "", cx);
         cx.refresh_windows();
@@ -590,7 +659,10 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
                     wait_for_recording(cx).await;
                     cx.update(|cx| restart(exe, cx))
                 }
-                Ok(Restart::ByInstaller) => cx.update(crate::app::quit_app),
+                Ok(Restart::ByInstaller) => {
+                    log::info!("the installer was started; quitting so it can replace Captare");
+                    cx.update(crate::app::quit_app)
+                }
                 Err(e) => cx.update(|cx| crate::pipeline::error(tr("Update failed"), &e, cx)),
             }
         }
@@ -603,6 +675,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
 async fn wait_for_recording(cx: &mut AsyncApp) {
     let busy = |cx: &mut AsyncApp| cx.update(|cx| crate::ui::recording::is_busy(cx));
     if busy(cx) {
+        log::info!("the update waits for the recording to finish");
         cx.update(|cx| crate::pipeline::notify_text(tr("Update"), tr("The update is installed when the recording is finished."), cx));
     }
     while busy(cx) {
@@ -610,30 +683,11 @@ async fn wait_for_recording(cx: &mut AsyncApp) {
     }
 }
 
-/// The first lines of the release notes as plain text (Markdown marks removed, the
-/// "Full Changelog" link left out).
-fn note_lines(notes: &str) -> Vec<String> {
-    notes
-        .lines()
-        .map(|l| {
-            let mut l = l.trim().trim_start_matches(['#', '*', '-', '>']).trim().replace("**", "").replace("__", "").replace('`', "");
-            // [text](url) → text
-            while let Some(open) = l.find('[') {
-                let Some(mid) = l[open..].find("](").map(|i| open + i) else { break };
-                let Some(close) = l[mid..].find(')').map(|i| mid + i) else { break };
-                l = format!("{}{}{}", &l[..open], &l[open + 1..mid], &l[close + 1..]);
-            }
-            l.trim().to_string()
-        })
-        .filter(|l| !l.is_empty() && !l.to_ascii_lowercase().starts_with("full changelog"))
-        .take(6)
-        .collect()
-}
-
 /// Download the release file for `kind` and verify it; returns where it is and its
 /// SHA-256 (checked again right before it runs).
 fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::UploadSettings) -> Result<(PathBuf, String)> {
     let asset = rel.assets.iter().find(|a| kind.matches_asset(&a.name)).ok_or_else(|| anyhow!("the release has no file for this kind of install"))?;
+    log::debug!("{} ({} bytes) is the file for {kind:?}", asset.name, asset.size);
     let named = |n: &str| rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| anyhow!("the release has no {n}"));
     let (sums_asset, sig_asset) = (named("SHA256SUMS.txt")?, named("SHA256SUMS.txt.sig").context("it isn't signed; nothing was installed")?);
     let pq_asset = named("SHA256SUMS.txt.mldsa.sig").context("it has no post-quantum signature; nothing was installed")?;
@@ -688,7 +742,9 @@ enum Restart {
 fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
     use std::process::Command;
     let run = |c: &mut Command| -> Result<()> {
+        let t = std::time::Instant::now();
         let st = c.status().with_context(|| format!("running {:?}", c.get_program()))?;
+        log::info!("{:?} ended with {st} after {} ms", c.get_program(), crate::trail::ms(t));
         if !st.success() {
             bail!("{:?} failed ({st}); the update was not installed", c.get_program());
         }
@@ -703,6 +759,7 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
                 std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
             }
             std::fs::rename(file, &current).with_context(|| format!("replacing {}", current.display()))?;
+            log::info!("{} replaced", current.display());
             Ok(Restart::Now(current))
         }
         InstallKind::Arch | InstallKind::Deb | InstallKind::Rpm => {
@@ -785,6 +842,7 @@ fn which(cmd: &str) -> bool {
 fn restart(exe: PathBuf, cx: &mut App) {
     // New `captare` processes stop handing their commands to this instance and wait
     // for it to exit (see main.rs).
+    log::info!("restarting as {}", exe.display());
     crate::ipc::begin_shutdown();
     let mut c = std::process::Command::new(&exe);
     // The AppImage runtime sets these for the old image; the new one sets its own.
@@ -800,13 +858,6 @@ fn restart(exe: PathBuf, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn release_notes_become_plain_lines() {
-        let notes = "## What's new\r\n* **Windows:** the [overlay](https://x/1) fits the screen\r\n\r\n**Full Changelog**: https://github.com/a/b/compare/v1...v2";
-        assert_eq!(note_lines(notes), ["What's new", "Windows: the overlay fits the screen"]);
-        assert!(note_lines("**Full Changelog**: https://x").is_empty());
-    }
 
     #[test]
     fn check_times() {

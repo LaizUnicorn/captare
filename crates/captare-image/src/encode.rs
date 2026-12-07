@@ -26,6 +26,7 @@ impl Default for EncodeOptions {
 
 /// Encode an image. JPEG and BMP have no alpha, so the image is composited on white.
 pub fn encode(img: &RgbaImage, o: &EncodeOptions) -> Result<Vec<u8>> {
+    let start = std::time::Instant::now();
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         bail!("cannot encode an empty image");
@@ -70,6 +71,12 @@ pub fn encode(img: &RgbaImage, o: &EncodeOptions) -> Result<Vec<u8>> {
             enc.encode(img.as_raw(), w, h, image::ExtendedColorType::Rgba8)?;
         }
     }
+    let how = match o.format {
+        ImageFormat::Png => format!(", {:?} compression", o.png_compression),
+        ImageFormat::Jpeg => format!(", quality {}", o.jpeg_quality),
+        _ => String::new(),
+    };
+    log::debug!("encoded {w}×{h} as {:?}{how}: {} bytes ({} ms)", o.format, out.len(), start.elapsed().as_millis());
     Ok(out)
 }
 
@@ -105,16 +112,28 @@ pub fn limits() -> Limits {
 /// upright: an EXIF orientation is applied (the encoders write none, so saving the result
 /// doesn't turn it again).
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
+    let start = std::time::Instant::now();
     let probe = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let format = probe.format();
     check_dims(probe)?;
-    finish(ImageReader::new(Cursor::new(bytes)).with_guessed_format()?)
+    let img = finish(ImageReader::new(Cursor::new(bytes)).with_guessed_format()?)?;
+    log::debug!("decoded {} ({} bytes): {}×{} ({} ms)", name(format), bytes.len(), img.width(), img.height(), start.elapsed().as_millis());
+    Ok(img)
+}
+
+fn name(format: Option<image::ImageFormat>) -> String {
+    format.map(|f| format!("{f:?}")).unwrap_or_else(|| "an unknown format".into())
 }
 
 /// Open and decode an image file with the same limits as [`decode`].
 pub fn open(path: &Path) -> Result<RgbaImage> {
+    let start = std::time::Instant::now();
     let probe = ImageReader::open(path).with_context(|| format!("open {}", path.display()))?.with_guessed_format()?;
-    check_dims(probe)?;
-    finish(ImageReader::open(path)?.with_guessed_format()?).with_context(|| format!("decode {}", path.display()))
+    let format = probe.format();
+    check_dims(probe).inspect_err(|e| log::debug!("{} ({}) is refused: {e:#}", path.display(), name(format)))?;
+    let img = finish(ImageReader::open(path)?.with_guessed_format()?).with_context(|| format!("decode {}", path.display()))?;
+    log::debug!("opened {} ({}): {}×{} ({} ms)", path.display(), name(format), img.width(), img.height(), start.elapsed().as_millis());
+    Ok(img)
 }
 
 fn check_dims<R: std::io::BufRead + std::io::Seek>(mut r: ImageReader<R>) -> Result<()> {
@@ -141,8 +160,14 @@ fn finish<R: std::io::BufRead + std::io::Seek>(mut r: ImageReader<R>) -> Result<
         left.reserve(decoder.total_bytes())?;
         decoder.set_limits(left)?;
         // Unreadable metadata is no reason to refuse the picture.
-        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let orientation = decoder.orientation().unwrap_or_else(|e| {
+            log::debug!("the picture's orientation can't be read ({e}); it stays as it is");
+            image::metadata::Orientation::NoTransforms
+        });
         let mut img = DynamicImage::from_decoder(decoder)?;
+        if orientation != image::metadata::Orientation::NoTransforms {
+            log::debug!("turning the picture upright: {orientation:?}");
+        }
         img.apply_orientation(orientation);
         Ok(img)
     };
@@ -173,7 +198,10 @@ pub fn holds_several(path: &Path) -> bool {
             _ => false,
         })
     };
-    check().unwrap_or(false)
+    check().unwrap_or_else(|e| {
+        log::debug!("can't tell whether {} holds several pictures: {e:#}", path.display());
+        false
+    })
 }
 
 /// Whether a (classic) TIFF's first page is followed by another.

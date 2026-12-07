@@ -212,6 +212,7 @@ pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
         footer += 1;
     }
     if header + footer >= hu {
+        log::debug!("scrolling capture: all {} frames are the same; nothing scrolled", frames.len());
         return frames[0].clone(); // every frame identical
     }
     // Don't treat long uniform runs at the edge of the content as "fixed" beyond reason.
@@ -220,6 +221,7 @@ pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
     let bottom = hu - footer;
 
     let mut rows: Vec<&[u8]> = Vec::new();
+    log::debug!("scrolling capture: joining {} frames of {w}×{h}, {header} rows fixed at the top and {footer} at the bottom", frames.len());
     let stride = w as usize * 4;
     for y in 0..bottom {
         rows.push(row_slice(frames[0].as_raw(), stride, y));
@@ -228,8 +230,12 @@ pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
         let new_rows = match find_shift(&hashes[i - 1], &hashes[i], header, bottom) {
             Some(0) => 0,
             Some(s) => s,
-            None => bottom - header, // no overlap: append the whole band
+            None => {
+                log::warn!("scrolling capture: frame {} doesn't overlap the one before; adding all of it", i + 1);
+                bottom - header // no overlap: append the whole band
+            }
         };
+        log::debug!("scrolling capture: frame {} adds {new_rows} rows", i + 1);
         for y in (bottom - new_rows)..bottom {
             rows.push(row_slice(frames[i].as_raw(), stride, y));
         }

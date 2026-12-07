@@ -93,7 +93,10 @@ fn pick_file<V: 'static>(
                         then(v, f, cx);
                     }
                 }
-                Err(e) => on_err(v, format!("{e:#}")),
+                Err(e) => {
+                    crate::trail::error("file dialog failed", &e);
+                    on_err(v, format!("{e:#}"))
+                }
             }
             cx.notify();
         });

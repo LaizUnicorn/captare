@@ -95,6 +95,7 @@ pub fn qr(cmd: &QrCmd, out: Out) -> anyhow::Result<()> {
 }
 
 fn print_codes(codes: Vec<String>, out: Out) -> anyhow::Result<()> {
+    log::debug!("{} QR code(s) found", codes.len());
     if out.json {
         out.json(&codes);
     } else {
@@ -130,6 +131,7 @@ pub fn ocr(a: &OcrArgs, out: Out) -> anyhow::Result<()> {
         return Err(usage(format!("invalid language list `{langs}` (e.g. eng or eng+deu)")));
     }
     let text = captare_tools::ocr::recognize(&img, &config.ocr, &langs, a.single_line || config.ocr.single_line)?;
+    log::info!("text recognized in {}×{}: {} characters", img.width(), img.height(), text.chars().count());
     if out.json {
         let windows = captare_tools::ocr::resolve(config.ocr.engine) == captare_core::config::OcrEngine::Windows;
         let (engine, languages) = if windows { ("windows", config.ocr.windows_language.clone()) } else { ("tesseract", langs) };
@@ -209,6 +211,7 @@ pub fn metadata(cmd: &MetadataCmd, out: Out) -> anyhow::Result<()> {
                 // Keep the file's permissions.
                 let mode = file_mode(file);
                 captare_core::fsutil::atomic_write(file, &clean, mode)?;
+                log::info!("{} replaced by a copy without metadata", file.display());
             } else {
                 write_to(&target, &clean)?;
             }

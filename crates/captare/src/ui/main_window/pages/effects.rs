@@ -61,7 +61,10 @@ impl MainWindow {
                                             crate::ui::effects::preset_renamed(&old, &new, cx);
                                             mw.effects_rename = None;
                                         }
-                                        Err(e) => mw.effects_rename = Some((old.clone(), Some(e))),
+                                        Err(e) => {
+                                            crate::trail::error("cannot rename the effect preset", &e);
+                                            mw.effects_rename = Some((old.clone(), Some(e)))
+                                        }
                                     }
                                     cx.notify();
                                 })))
@@ -191,6 +194,7 @@ fn delete(name: String, cx: &mut App) {
                 heading: trf!("Delete the preset \"{name}\"?", name),
                 message: tr("Tasks that use it switch to the first remaining preset.").into(),
                 details: Vec::new(),
+                changes: Vec::new(),
                 confirm: tr("Delete").into(),
                 cancel: tr("Cancel").into(),
                 danger: true,
@@ -254,14 +258,23 @@ fn import(cx: &mut App) {
             Ok(Some(text)) => {
                 let mut res = Ok(Vec::new());
                 AppState::update_config(cx, |c| res = import_presets(c, &text));
+                if let Ok(names) = &res {
+                    log::info!("imported {} effect preset(s)", names.len());
+                }
                 match res {
                     Ok(names) => page_notice(Page::Effects, trf!("Imported {names}.", names = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")), false, cx),
-                    Err(e) => page_notice(Page::Effects, trf!("Cannot import presets: {error}", error = e), true, cx),
+                    Err(e) => {
+                        crate::trail::error("cannot import effect presets", &e);
+                        page_notice(Page::Effects, trf!("Cannot import presets: {error}", error = e), true, cx)
+                    }
                 }
                 cx.refresh_windows();
             }
             Ok(None) => {}
-            Err(e) => page_notice(Page::Effects, trf!("Cannot import presets: {error}", error = format!("{e:#}")), true, cx),
+            Err(e) => {
+                crate::trail::error("cannot import effect presets", &e);
+                page_notice(Page::Effects, trf!("Cannot import presets: {error}", error = format!("{e:#}")), true, cx)
+            }
         });
     })
     .detach();

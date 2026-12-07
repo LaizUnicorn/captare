@@ -58,7 +58,8 @@ impl X11Backend {
         let (conn, screen) = x11rb::connect(None).context("connecting to the X server (is DISPLAY set?)")?;
         let root = conn.setup().roots[screen].root;
         let atoms = Atoms::new(&conn)?.reply()?;
-        let scale = scale_factor(&conn, root);
+        let (scale, from) = scale_factor(&conn, root);
+        note_scale(scale, from);
         Ok(X11Backend { conn, screen, root, atoms, scale })
     }
 
@@ -98,11 +99,13 @@ impl X11Backend {
         // RandR reports one output while Xinerama knows every screen.
         let xin = self.xinerama_screens();
         if xin.len() > out.len() {
+            log::debug!("RandR knows {} monitor(s), Xinerama {}: using Xinerama's", out.len(), xin.len());
             out = xin.into_iter().enumerate().map(|(i, phys)| (self.monitor(format!("screen-{i}"), phys, i == 0), phys)).collect();
         }
         if out.is_empty() {
             // No RandR 1.5 (Xvfb, Xephyr, old servers): one monitor = the whole screen.
             let phys = self.screen_rect();
+            log::debug!("the X server lists no monitors: the whole screen ({}) is one", crate::util::rect_text(&phys));
             out.push((self.monitor("screen".into(), phys, true), phys));
         }
         if !out.iter().any(|(m, _)| m.primary) {
@@ -168,8 +171,8 @@ impl X11Backend {
             image::imageops::replace(&mut out, &part, 0, y as i64);
             y += sh;
         }
-        if cursor {
-            let _ = self.overlay_cursor(&mut out, r);
+        if cursor && let Err(e) = self.overlay_cursor(&mut out, r) {
+            log::warn!("the cursor is missing in the capture: {e:#}");
         }
         Ok(out)
     }
@@ -264,6 +267,7 @@ impl X11Backend {
         let tree_order = self.stacking_clients();
         let clients = self.prop_u32s(self.root, self.atoms._NET_CLIENT_LIST, xproto::AtomEnum::WINDOW);
         if clients.is_empty() {
+            log::debug!("the window manager lists no windows: {} found by WM_STATE", tree_order.len());
             return tree_order;
         }
         order_by(&clients, &tree_order)
@@ -353,7 +357,9 @@ impl X11Backend {
                 Err(e) => break Err(e.into()),
             }
         };
-        let _ = cleanup();
+        if let Err(e) = cleanup() {
+            log::warn!("the pointer may still be held after picking a window: {e:#}");
+        }
         res
     }
 }
@@ -410,20 +416,31 @@ fn scale_rect(r: Rect, s: f64) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
+/// Log the scale when it changed (a connection is made for every window list).
+fn note_scale(scale: f64, from: &'static str) {
+    static LAST: std::sync::Mutex<Option<(f64, &str)>> = std::sync::Mutex::new(None);
+    if let Ok(mut last) = LAST.lock()
+        && *last != Some((scale, from))
+    {
+        log::debug!("X11 scale {scale} from {from}");
+        *last = Some((scale, from));
+    }
+}
+
 /// The window scale gpui uses on X11 (see `get_scale_factor` in the gpui Linux backend):
 /// `GPUI_X11_SCALE_FACTOR` (a number or `randr`), else `Xft.dpi / 96`, else the RandR DPI of
-/// the primary monitor, else 1.
-fn scale_factor(conn: &RustConnection, root: Window) -> f64 {
-    let randr = || randr_scale(conn, root);
+/// the primary monitor, else 1. With where it came from.
+fn scale_factor(conn: &RustConnection, root: Window) -> (f64, &'static str) {
+    let randr = || randr_scale(conn, root).map_or((1.0, "nothing (the default)"), |s| (s, "the primary monitor's size (RandR)"));
     match std::env::var("GPUI_X11_SCALE_FACTOR").ok().as_deref().map(str::trim) {
-        Some(v) if v.eq_ignore_ascii_case("randr") => return randr().unwrap_or(1.0),
-        Some(v) if v.parse::<f64>().is_ok_and(|s| s.is_normal() && s > 0.0) => return v.parse().unwrap_or(1.0),
+        Some(v) if v.eq_ignore_ascii_case("randr") => return randr(),
+        Some(v) if v.parse::<f64>().is_ok_and(|s| s.is_normal() && s > 0.0) => return (v.parse().unwrap_or(1.0), "GPUI_X11_SCALE_FACTOR"),
         _ => {}
     }
     if let Some(dpi) = xft_dpi(conn, root) {
-        return dpi / 96.0;
+        return (dpi / 96.0, "Xft.dpi");
     }
-    randr().unwrap_or(1.0)
+    randr()
 }
 
 fn xft_dpi(conn: &RustConnection, root: Window) -> Option<f64> {

@@ -76,6 +76,12 @@ fn text_entries(text: String) -> Vec<(String, Vec<u8>)> {
     ]
 }
 
+/// Formats and sizes for log messages, never the contents.
+#[cfg(target_os = "linux")]
+fn entries_text(entries: &[(String, Vec<u8>)]) -> String {
+    entries.iter().map(|(mime, data)| format!("{mime} ({} bytes)", data.len())).collect::<Vec<_>>().join(", ")
+}
+
 /// Own the clipboard from the calling thread until another client replaces it, for a
 /// process that would otherwise exit right after copying (on Wayland and X11 the data is
 /// served by its owner, it is not stored anywhere). `ready` runs once the clipboard is
@@ -154,17 +160,21 @@ pub fn get() -> Result<ClipboardContent> {
         if let Some((_, data)) = reader(&["text/uri-list"], MAX_TEXT)? {
             let files = parse_uri_list(&String::from_utf8_lossy(&data));
             if !files.is_empty() {
+                log::debug!("clipboard: read {} file(s)", files.len());
                 return Ok(ClipboardContent::Files(files));
             }
         }
         if let Some((mime, data)) =
             reader(&["image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif", "image/tiff"], MAX_IMAGE)?
         {
+            log::debug!("clipboard: read {mime}, {} bytes", data.len());
             return Ok(ClipboardContent::Image { data, mime });
         }
-        if let Some((_, data)) = reader(&["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"], MAX_TEXT)? {
+        if let Some((mime, data)) = reader(&["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"], MAX_TEXT)? {
+            log::debug!("clipboard: read {mime}, {} bytes", data.len());
             return Ok(ClipboardContent::Text(String::from_utf8_lossy(&data).into_owned()));
         }
+        log::debug!("clipboard: nothing in it that can be used");
         Ok(ClipboardContent::Empty)
     }
     #[cfg(any(windows, target_os = "macos"))]

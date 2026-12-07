@@ -45,6 +45,8 @@ pub struct Config {
     pub notifications: NotificationSettings,
     /// Archiving of old captures (off by default).
     pub archive: ArchiveSettings,
+    /// The debug log.
+    pub logging: crate::logs::Logging,
     /// Set when the settings file couldn't be read and these are the defaults: saving
     /// them never replaces that file.
     #[serde(skip)]
@@ -79,7 +81,10 @@ fn read_existing(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
             Ok(b) => return Ok(Some(b)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) if tries >= 5 => return Err(e),
-            Err(_) => {
+            Err(e) => {
+                if tries == 0 {
+                    log::warn!("{} can't be read right now ({e}); trying again", path.display());
+                }
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -97,13 +102,17 @@ fn keep_unreadable(path: &Path, reason: String) -> Unreadable {
             let to = PathBuf::from(name);
             match std::fs::read(&to) {
                 Ok(old) => (old == bytes).then_some(to),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fsutil::atomic_write(&to, &bytes, 0o600).is_ok().then_some(to),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fsutil::atomic_write(&to, &bytes, 0o600).inspect_err(|e| log::warn!("couldn't copy an unreadable file aside: {e}")).is_ok().then_some(to),
                 Err(_) => None,
             }
         })
     });
     let u = Unreadable { file: path.to_path_buf(), copy, reason };
     log::error!("{u}");
+    match &u.copy {
+        Some(c) => log::warn!("going on without {}; it is left as it is, with a copy in {}", path.display(), c.display()),
+        None => log::warn!("going on without {}; it is left as it is, without a copy", path.display()),
+    }
     u
 }
 
@@ -111,6 +120,7 @@ fn keep_unreadable(path: &Path, reason: String) -> Unreadable {
 /// failed to load into the values being saved (`load_error`), or is broken now (`broken`).
 fn save_readable(path: &Path, data: &[u8], load_error: Option<&Unreadable>, broken: impl Fn(&[u8]) -> Option<String>) -> Result<()> {
     let refuse = |reason: &str| {
+        log::warn!("not saving over {}, which can't be read", path.display());
         Err(Error::Config(format!("{} can't be read and was not replaced ({reason}). Repair, rename or delete it, then start Captare again", path.display())))
     };
     let there = std::fs::symlink_metadata(path).is_ok();
@@ -118,6 +128,7 @@ fn save_readable(path: &Path, data: &[u8], load_error: Option<&Unreadable>, brok
         let mut over = STARTED_OVER.lock().unwrap_or_else(|e| e.into_inner());
         if !there && !over.iter().any(|p| p == path) {
             over.push(path.to_path_buf());
+            log::info!("the unreadable {} is gone; starting a new one", path.display());
         } else if there && !over.iter().any(|p| p == path) {
             return refuse(&u.reason);
         }
@@ -997,6 +1008,7 @@ impl Default for Config {
             ai: AiSettings::default(),
             notifications: NotificationSettings::default(),
             archive: ArchiveSettings::default(),
+            logging: Default::default(),
             load_error: None,
         }
     }
@@ -1207,6 +1219,7 @@ impl Config {
         for t in tasks {
             if t.filename_template == OLD_FILENAME_TEMPLATE {
                 t.filename_template = DEFAULT_FILENAME_TEMPLATE.into();
+                log::debug!("settings from an earlier version: the old default file name became {DEFAULT_FILENAME_TEMPLATE}");
             }
         }
     }
@@ -1224,14 +1237,60 @@ impl Config {
 
     fn read(path: &Path) -> std::result::Result<Config, String> {
         match read_existing(path).map_err(|e| e.to_string())? {
-            Some(bytes) => Self::from_bytes(&bytes),
-            None => Ok(Config::default()),
+            Some(bytes) => {
+                let c = Self::from_bytes(&bytes)?;
+                log::debug!(
+                    "{} loaded ({} bytes): {} workflows, {} actions, {} watch folders, {} effect presets",
+                    path.display(),
+                    bytes.len(),
+                    c.workflows.len(),
+                    c.actions.len(),
+                    c.watch_folders.len(),
+                    c.effect_presets.len()
+                );
+                Ok(c)
+            }
+            None => {
+                log::info!("there is no {}; using the default settings", path.display());
+                Ok(Config::default())
+            }
         }
     }
 
     fn from_bytes(bytes: &[u8]) -> std::result::Result<Config, String> {
         let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
         Self::parse(text).map_err(|e| e.to_string().trim_end().to_string())
+    }
+
+    /// What differs from `old`, for the log: `general.theme: "dark" → "light"`. Values that
+    /// can be private (servers, accounts, commands, proxy) are left out.
+    pub fn changes_from(&self, old: &Config) -> Vec<String> {
+        fn walk(path: &str, a: Option<&toml::Value>, b: Option<&toml::Value>, out: &mut Vec<String>) {
+            if a == b {
+                return;
+            }
+            if let (Some(toml::Value::Table(a)), Some(toml::Value::Table(b))) = (a, b) {
+                let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+                for k in keys {
+                    walk(&if path.is_empty() { k.clone() } else { format!("{path}.{k}") }, a.get(k), b.get(k), out);
+                }
+                return;
+            }
+            let private = ["uploaders.", "upload.proxy", "ai.", "actions", "watch_folders"].iter().any(|p| path.starts_with(p));
+            let show = |v: Option<&toml::Value>| match v {
+                None => "unset".to_string(),
+                Some(v) => {
+                    let t = v.to_string();
+                    if t.chars().count() > 200 { format!("{}…", t.chars().take(200).collect::<String>()) } else { t }
+                }
+            };
+            out.push(if private { path.to_string() } else { format!("{path}: {} → {}", show(a), show(b)) });
+        }
+        let mut out = Vec::new();
+        if let (Ok(a), Ok(b)) = (toml::Value::try_from(old), toml::Value::try_from(self)) {
+            walk("", Some(&a), Some(&b), &mut out);
+        }
+        out
     }
 
     /// Load the config for the command line and for reloading: like [`Config::load`] but
@@ -1378,6 +1437,9 @@ impl Config {
             self.upload.allow_insecure_http = false;
             notes.push("\"Allow insecure HTTP\" was not imported".into());
         }
+        for n in &notes {
+            log::info!("importing settings: {n}");
+        }
         notes
     }
 
@@ -1442,10 +1504,15 @@ impl Secrets {
             use std::os::unix::fs::PermissionsExt;
             if meta.permissions().mode() & 0o077 != 0 {
                 log::warn!("{} had loose permissions; fixing to 0600", path.display());
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+                    log::warn!("couldn't change the permissions of {}: {e}", path.display());
+                }
             }
         }
-        let Some(mut bytes) = read_existing(path).map_err(|e| e.to_string())? else { return Ok(Secrets::default()) };
+        let Some(mut bytes) = read_existing(path).map_err(|e| e.to_string())? else {
+            log::debug!("there is no {}: no saved passwords, keys or tokens", path.display());
+            return Ok(Secrets::default());
+        };
         let parsed = Self::from_bytes(&bytes);
         // Written in plain text by an earlier version: encrypt it now.
         #[cfg(windows)]
@@ -1459,6 +1526,10 @@ impl Secrets {
             }
         }
         zeroize::Zeroize::zeroize(&mut bytes);
+        if let Ok(s) = &parsed {
+            crate::logs::hide_values(s.values.values().map(String::as_str));
+            log::debug!("{} loaded: {} saved passwords, keys and tokens", path.display(), s.values.len());
+        }
         parsed
     }
 
@@ -1511,6 +1582,7 @@ impl Secrets {
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let v = value.into();
         let k = key.into();
+        crate::logs::hide_values([v.as_str()]);
         let old = if v.is_empty() { self.values.remove(&k) } else { self.values.insert(k, v) };
         if let Some(mut old) = old {
             zeroize::Zeroize::zeroize(&mut old);

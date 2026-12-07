@@ -44,8 +44,13 @@ pub fn monitor_test(cx: &mut App) {
             }
             let monitors = match layout {
                 Ok(l) if !l.monitors.is_empty() => l.monitors,
-                Ok(_) | Err(_) => fallback_monitors(cx),
+                other => {
+                    let why = other.map_or_else(|e| format!("{e:#}"), |_| "no monitors listed".into());
+                    log::warn!("monitor test: the layout is unavailable ({why}); using the window system's displays");
+                    fallback_monitors(cx)
+                }
             };
+            log::debug!("monitor test on {} monitor(s)", monitors.len());
             open(monitors, cx);
         });
     })

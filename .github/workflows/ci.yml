@@ -354,6 +354,7 @@ jobs:
         with:
           path: src
           sparse-checkout: |
+            CHANGELOG.md
             packaging/update-signing.pub
             packaging/update-signing-mldsa.pub
             tools/release-sign
@@ -394,7 +395,16 @@ jobs:
           if [ "$("$sign" public "$seed")" != "$(tr -d ' \r\n' < src/packaging/update-signing-mldsa.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY_MLDSA doesn't match packaging/update-signing-mldsa.pub"; exit 1; fi
           "$sign" sign "$seed" dist/SHA256SUMS.txt > dist/SHA256SUMS.txt.mldsa.sig
           "$sign" verify src/packaging/update-signing-mldsa.pub dist/SHA256SUMS.txt dist/SHA256SUMS.txt.mldsa.sig
+      # The version's section of CHANGELOG.md (a test checks that there is one).
+      - name: Release notes
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' src/CHANGELOG.md > notes.md
+          if ! grep -q '^- ' notes.md; then echo "::error::CHANGELOG.md has nothing about $version"; exit 1; fi
+          printf '\n**Full changelog**: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: notes.md

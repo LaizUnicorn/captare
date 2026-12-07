@@ -99,9 +99,45 @@ fn remember(v: Vec<(String, String)>) {
     if v.is_empty() {
         return;
     }
+    log::debug!("changed values to save: {}", v.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
     if let Ok(mut u) = UPDATED.lock() {
         u.extend(v);
     }
+}
+
+/// A listing goes on after page `n`; after the hundredth it does not.
+fn next_page(service: &str, n: u32, entries: usize) {
+    if n == 100 {
+        log::warn!("{service}: the folder is too large, the listing stops after {n} pages ({entries} entries)");
+    } else {
+        log::debug!("{service}: {entries} entries after page {n}, getting the next one");
+    }
+}
+
+/// `path` for the log; Google Drive's are ids that may open the file.
+fn shown<'a>(id: &str, path: &'a str) -> &'a str {
+    match path {
+        "" => "the top folder",
+        _ if account_base(id).unwrap_or(id) == "google_drive" => "an item by its id",
+        p => p,
+    }
+}
+
+/// Log how `f` went; the caller reports the error itself.
+fn logged<R>(id: &str, what: &str, path: &str, done: impl FnOnce(&R) -> (log::Level, String), f: impl FnOnce() -> Result<R>) -> Result<R> {
+    let start = std::time::Instant::now();
+    let path = shown(id, path);
+    log::debug!("{id}: {what} {path}");
+    let r = f();
+    let ms = start.elapsed().as_millis();
+    match &r {
+        Ok(v) => {
+            let (level, text) = done(v);
+            log::log!(level, "{id}: {what} {path} done in {ms} ms{text}");
+        }
+        Err(_) => log::debug!("{id}: {what} {path} failed after {ms} ms"),
+    }
+    r
 }
 
 /// Add changed secrets to those [`take_updated_secrets`] returns.
@@ -130,6 +166,7 @@ pub fn upload_options(id: &str, options: &toml::Table, dir: &str) -> Option<toml
     };
     // `%` would be read as a name token by the uploaders' folder templates.
     if value.contains('%') {
+        log::debug!("{id}: the folder has a % in its name, uploading to the configured folder instead");
         return None;
     }
     o.insert(key.into(), toml::Value::String(value));
@@ -165,11 +202,15 @@ fn is_bidi_control(c: char) -> bool {
 /// segment (so the row shown is the file acted on), neutralise control/bidi characters
 /// in displayed names, and keep only web links as public URLs.
 fn sanitize_listing(id: &str, v: &mut Vec<RemoteEntry>) {
+    let all = v.len();
     v.retain(|e| {
         let bad_name = e.name.is_empty() || e.name == "." || e.name == ".." || e.name.contains(['/', '\\']);
         // Google Drive paths are opaque IDs and its names may contain slashes.
         id == "google_drive" || (!bad_name && clean(&e.path).is_ok())
     });
+    if v.len() < all {
+        log::debug!("{id}: {} entries left out, their names are not usable", all - v.len());
+    }
     for e in v.iter_mut() {
         if e.name.chars().any(|c| c.is_control() || is_bidi_control(c) || c == '/' || c == '\\') {
             e.name = e.name.chars().map(|c| if c.is_control() || is_bidi_control(c) || c == '/' || c == '\\' { '_' } else { c }).collect();
@@ -212,8 +253,16 @@ fn check(registry: &Registry, id: &str, ctx: &UploadContext) -> Result<()> {
 
 /// List the folder `dir` (folders first, then by name).
 pub fn list(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
+    let count = |v: &Vec<RemoteEntry>| {
+        let dirs = v.iter().filter(|e| e.is_dir).count();
+        (log::Level::Debug, format!(", {dirs} folders and {} files", v.len() - dirs))
+    };
+    logged(id, "listing", dir, count, || list_inner(registry, id, ctx, dir))
+}
+
+fn list_inner(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
     if let Some(base) = account_base(id) {
-        return via_account(id, base, ctx, |c| list(registry, base, c, dir));
+        return via_account(id, base, ctx, |c| list_inner(registry, base, c, dir));
     }
     check(registry, id, ctx)?;
     let dir = if id == "google_drive" { dir.trim().to_string() } else { clean(dir)? };
@@ -237,8 +286,12 @@ pub fn list(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Re
 
 /// Delete the file at `path` (folders are refused).
 pub fn delete(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) -> Result<()> {
+    logged(id, "deleting", path, |_| (log::Level::Info, String::new()), || delete_inner(registry, id, ctx, path))
+}
+
+fn delete_inner(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) -> Result<()> {
     if let Some(base) = account_base(id) {
-        return via_account(id, base, ctx, |c| delete(registry, base, c, path));
+        return via_account(id, base, ctx, |c| delete_inner(registry, base, c, path));
     }
     check(registry, id, ctx)?;
     let path = if id == "google_drive" { gdrive_id(path)? } else { clean(path)? };
@@ -262,8 +315,16 @@ pub fn delete(registry: &Registry, id: &str, ctx: &UploadContext, path: &str) ->
 
 /// Download the file at `path` into `dest` (streamed, as large as the disk has room for).
 pub fn download(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
+    let saved = |_: &()| {
+        let size = std::fs::metadata(dest).map_or("unknown size".to_string(), |m| format!("{} bytes", m.len()));
+        (log::Level::Info, format!(", {size} in {}", dest.display()))
+    };
+    logged(id, "downloading", path, saved, || download_inner(registry, id, ctx, path, dest))
+}
+
+fn download_inner(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
     if let Some(base) = account_base(id) {
-        return via_account(id, base, ctx, |c| download(registry, base, c, path, dest));
+        return via_account(id, base, ctx, |c| download_inner(registry, base, c, path, dest));
     }
     check(registry, id, ctx)?;
     let path = if id == "google_drive" { gdrive_id(path)? } else { clean(path)? };

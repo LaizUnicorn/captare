@@ -44,6 +44,9 @@ pub fn prepare_image(png: &[u8]) -> Result<Prepared> {
     }
     let resized = w.max(h) > MAX_SIDE;
     let img = if resized { img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle) } else { img };
+    if resized {
+        log::debug!("image scaled from {w}x{h} to {}x{} for the provider", img.width(), img.height());
+    }
     let is_png = png.starts_with(b"\x89PNG\r\n\x1a\n");
     if !resized && is_png && png.len() <= MAX_BYTES {
         return Ok(Prepared { mime: "image/png", data: png.to_vec(), width: w, height: h });
@@ -58,6 +61,7 @@ pub fn prepare_image(png: &[u8]) -> Result<Prepared> {
     for q in [90u8, 80, 70, 55, 40] {
         let mut jpg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, q).encode_image(&rgb).context("encoding JPEG")?;
+        log::debug!("the PNG is too large to send ({} bytes), JPEG quality {q}: {} bytes", out.len(), jpg.len());
         if jpg.len() <= MAX_BYTES {
             return Ok(Prepared { mime: "image/jpeg", data: jpg, width, height });
         }
@@ -78,6 +82,18 @@ pub fn describe_image(settings: &AiSettings, api_key: &str, http_settings: &Uplo
     let base = base.trim_end_matches('/');
     let max_tokens = settings.max_tokens.clamp(1, 32_000);
     let img = prepare_image(png)?;
+    captare_core::logs::hide_values([key]);
+    let start = std::time::Instant::now();
+    log::info!(
+        "asking {} ({}) with model {model}: {}x{} {} of {} bytes, prompt of {} characters, at most {max_tokens} tokens",
+        settings.provider,
+        crate::http::redact_url(base),
+        img.width,
+        img.height,
+        img.mime,
+        img.data.len(),
+        prompt.chars().count()
+    );
     let b64 = base64::engine::general_purpose::STANDARD.encode(&img.data);
 
     let (req, anthropic) = if settings.is_anthropic() {
@@ -124,7 +140,10 @@ pub fn describe_image(settings: &AiSettings, api_key: &str, http_settings: &Uplo
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let resp = http.send(req, &Monitor { progress: &noop, cancel: &cancel })?;
-    let v: serde_json::Value = serde_json::from_str(&resp.body).unwrap_or(serde_json::Value::Null);
+    let v: serde_json::Value = serde_json::from_str(&resp.body).unwrap_or_else(|e| {
+        log::debug!("the answer is not JSON: {e}");
+        serde_json::Value::Null
+    });
     if !resp.is_success() {
         let msg = v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_string).unwrap_or_else(|| snippet(&resp.body));
         bail!("the AI provider returned HTTP {}: {msg}", resp.status);
@@ -134,6 +153,15 @@ pub fn describe_image(settings: &AiSettings, api_key: &str, http_settings: &Uplo
     }
     let text = if anthropic { parse_anthropic(&v) } else { parse_openai(&v) };
     let text = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let why = v["stop_reason"].as_str().or_else(|| v.pointer("/choices/0/finish_reason")?.as_str()).unwrap_or("unknown");
+    let used = |a: &str, b: &str| v["usage"][a].as_u64().or_else(|| v["usage"][b].as_u64()).map_or("?".to_string(), |n| n.to_string());
+    log::info!(
+        "answer of {} characters in {} ms (ended by {why}; tokens: {} in, {} out)",
+        text.as_deref().map_or(0, |t| t.chars().count()),
+        start.elapsed().as_millis(),
+        used("input_tokens", "prompt_tokens"),
+        used("output_tokens", "completion_tokens")
+    );
     text.ok_or_else(|| anyhow!("the AI provider returned no text: {}", snippet(&resp.body)))
 }
 

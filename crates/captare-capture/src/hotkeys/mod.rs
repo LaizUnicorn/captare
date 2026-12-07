@@ -126,9 +126,14 @@ impl HotkeyManager {
         let flag = enabled.clone();
         let cb: Callback = Arc::new(move |id| {
             if flag.load(Ordering::Relaxed) {
+                log::debug!("hotkey for {id} pressed");
                 on_trigger(id)
+            } else {
+                log::debug!("hotkey for {id} pressed, but hotkeys are switched off");
             }
         });
+        let (count, with_key) = (bindings.len(), bindings.iter().filter(|b| !b.accelerator.trim().is_empty()).count());
+        log::debug!("starting hotkeys ({backend:?}, {:?} session): {count} action(s), {with_key} with a key", crate::session_kind());
         let imp = match backend {
             HotkeyBackend::None => Imp::None,
             #[cfg(target_os = "linux")]
@@ -145,11 +150,14 @@ impl HotkeyManager {
             #[cfg(any(windows, target_os = "macos"))]
             other => bail!("hotkey backend {other:?} is not available on this platform"),
         };
-        Ok(HotkeyManager { imp, enabled })
+        let m = HotkeyManager { imp, enabled };
+        log::info!("hotkeys started ({})", m.backend_name());
+        Ok(m)
     }
 
     /// Replace all bindings.
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
+        log::debug!("registering the hotkeys again ({}): {} action(s)", self.backend_name(), bindings.len());
         match &self.imp {
             #[cfg(target_os = "linux")]
             Imp::Portal(p) => p.rebind(bindings),
@@ -166,7 +174,9 @@ impl HotkeyManager {
 
     /// Temporarily ignore triggers (ShareX "Disable hotkeys").
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+        if self.enabled.swap(enabled, Ordering::Relaxed) != enabled {
+            log::info!("hotkeys switched {}", if enabled { "on" } else { "off" });
+        }
     }
 
     pub fn is_enabled(&self) -> bool {

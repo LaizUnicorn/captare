@@ -51,11 +51,17 @@ pub fn active_path(name: &str) -> Option<gpui::SharedString> {
 
 fn resolve_active() -> Option<String> {
     let t = CURRENT.read().map(|c| c.clone()).unwrap_or_default();
-    match t.as_str() {
+    let r = match t.as_str() {
         "" | BUILTIN => None,
         SYSTEM => system_theme(),
         other => Some(other.to_string()),
+    };
+    match &r {
+        None => log::debug!("icons: Captare's own (setting {t:?})"),
+        Some(n) if theme_dir(n).is_none() => log::warn!("icon theme {n} (setting {t:?}) isn't installed; Captare's own icons are used"),
+        Some(n) => log::debug!("icons: theme {n} (setting {t:?})"),
     }
+    r
 }
 
 /// [`system_theme`], re-read at most every few seconds (for UI that renders often).

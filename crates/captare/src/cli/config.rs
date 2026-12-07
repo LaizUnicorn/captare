@@ -164,6 +164,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
             let config = load_config()?;
             let new = set_value(&config, key, value)?;
             new.save().context("saving the settings")?;
+            log::info!("setting {key} changed");
             tell_running(Command::ReloadConfig);
             out.info(format!("{key} = {value}"));
             Ok(())
@@ -179,6 +180,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
                 Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
             };
             let warnings = check_text(&text).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+            log::debug!("{} is valid, with {} unknown settings", path.display(), warnings.len());
             for w in &warnings {
                 eprintln!("captare: warning: unknown setting `{w}` is ignored");
             }
@@ -230,6 +232,7 @@ fn edit(out: Out) -> anyhow::Result<()> {
     let args: Vec<&str> = words.collect();
     loop {
         let status = std::process::Command::new(program).args(&args).arg(&tmp).status().with_context(|| format!("starting the editor `{program}`"))?;
+        log::debug!("the editor {program} ended with {status}");
         if !status.success() {
             bail!("the editor exited with {status}; nothing was changed");
         }
@@ -245,11 +248,13 @@ fn edit(out: Out) -> anyhow::Result<()> {
                 }
                 fsutil::ensure_private_dir(&paths::config_dir())?;
                 fsutil::atomic_write(&path, text.as_bytes(), 0o600)?;
+                log::info!("settings edited and saved");
                 tell_running(Command::ReloadConfig);
                 out.info(format!("Saved {}", path.display()));
                 return Ok(());
             }
             Err(e) => {
+                log::info!("the edited settings are not valid");
                 eprintln!("captare: the settings are not valid: {e:#}");
                 eprint!("Edit again? [Y/n] ");
                 let mut answer = String::new();

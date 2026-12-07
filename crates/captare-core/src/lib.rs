@@ -10,6 +10,7 @@ pub mod error;
 pub mod fsutil;
 pub mod geometry;
 pub mod history;
+pub mod logs;
 pub mod naming;
 pub mod paths;
 pub mod programs;

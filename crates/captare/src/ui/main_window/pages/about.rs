@@ -7,6 +7,8 @@ use crate::ui::main_window::*;
 
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 const GPUI_URL: &str = "https://gpui-ce.github.io/";
+/// Versions listed under Changelog; GitHub has the older ones.
+const CHANGELOG_VERSIONS: usize = 10;
 
 /// Whether Tesseract and FFmpeg are installed. Looking them up walks `PATH`, so the
 /// answer is reused for a few seconds instead of being checked on every frame.
@@ -23,8 +25,38 @@ fn external_tools() -> (bool, bool) {
     }
 }
 
+/// The changelog, folded until its header is clicked.
+fn changelog_card(t: &Theme, window: &mut Window, cx: &mut Context<MainWindow>) -> gpui::Div {
+    let open = window.use_keyed_state("about-changelog-open", cx, |_, _| false);
+    let fold = crate::ui::motion::fold("about-changelog-fold", *open.read(cx), window, cx);
+    let header = div()
+        .id("about-changelog-toggle")
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .py_1()
+        .cursor_pointer()
+        .child(crate::ui::motion::fold_arrow("chevron-right", 0.5, fold.progress, t.text_muted, 16.0))
+        .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Changelog")))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            open.update(cx, |o, _| *o = !*o);
+            cx.notify();
+        }));
+    card(None, t)
+        .child(div().flex().items_center().gap_2().child(header).child(crate::ui::changelog::changelog_link("about-changelog-link", t)))
+        .children(fold.visible().then(|| {
+            // Part of the page, not a scrolling box: the wheel would move both at once.
+            let newest = crate::changelog::built_in();
+            let newest = &newest[..newest.len().min(CHANGELOG_VERSIONS)];
+            fold.wrap(4.0, div().pt_2().pr_4().pb_2().pl_6().child(crate::ui::changelog::versions(newest, Some(env!("CARGO_PKG_VERSION")), t)))
+        }))
+}
+
 impl MainWindow {
-    pub(in crate::ui::main_window) fn page_about(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(in crate::ui::main_window) fn page_about(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let changelog = changelog_card(t, window, cx);
         let st = AppState::get(cx);
         let backend = st.capturer.try_lock().ok().and_then(|g| g.as_ref().map(|c| pretty_backend(c.backend_name()))).unwrap_or_else(|| tr("Not started").into());
         let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not active").into());
@@ -102,6 +134,7 @@ impl MainWindow {
                     .child(row(tr("License"), None, div().flex().items_center().gap_2().child(text(env!("CARGO_PKG_LICENSE").to_string())).child(link("about-license", tr("View License"), LICENSE_URL)), t))
                     .child(row(tr("User Interface"), None, div().flex().items_center().gap_2().child(text(tr("gpui (community edition)").into())).child(link("about-gpui", tr("Website"), GPUI_URL)), t)),
             )
+            .child(changelog)
             .child(
                 card(Some(tr("Environment")), t)
                     .child(row(tr("Session"), None, text(session), t))

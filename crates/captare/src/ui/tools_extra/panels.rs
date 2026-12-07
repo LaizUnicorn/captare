@@ -295,7 +295,7 @@ impl ExtraView {
                     .when(!self.meta.is_empty(), |d| {
                         d.child(icon_text_button("copy", "copy", tr("Copy All"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
                             let s = all.clone();
-                            cx.background_spawn(async move { captare_capture::clipboard::set_text(s) }).detach();
+                            cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
                         }))
                         .child(icon_text_button("strip", "trash", tr("Save a Copy Without Metadata"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.strip_single(cx))))
                     }),

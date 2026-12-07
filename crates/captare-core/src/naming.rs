@@ -117,7 +117,21 @@ pub fn program_name(app_id: &str) -> String {
 pub fn file_name(template: &str, ctx: &NameContext) -> String {
     let expanded = expand(template, ctx);
     let tidy = expanded.trim_matches(|c: char| matches!(c, '_' | '-' | ' ' | '.'));
-    crate::fsutil::sanitize_file_name(if tidy.is_empty() { &expanded } else { tidy })
+    let name = crate::fsutil::sanitize_file_name(if tidy.is_empty() { &expanded } else { tidy });
+    if tidy.is_empty() {
+        note_empty(template, &name);
+    }
+    name
+}
+
+/// Logged once per template in a row: the settings page shows an example all the time.
+fn note_empty(template: &str, name: &str) {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() != Some(template) {
+        *last = Some(template.to_string());
+        log::debug!("the file name template {template:?} gives no name; using {name:?}");
+    }
 }
 
 /// Flatten an external string so it stays within one path segment.

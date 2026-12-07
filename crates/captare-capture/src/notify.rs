@@ -75,7 +75,6 @@ pub fn cached_available() -> Option<bool> {
     Some(true)
 }
 
-/// Show a notification. `on_action` is called at most once with the invoked action key.
 /// Windows shows notifications only from an app ID it knows; Captare's was never
 /// registered, so every notification (captures, uploads, errors) was dropped silently.
 /// Registers it for the current user, as a per-user `AppUserModelId` key with the name
@@ -85,6 +84,10 @@ pub fn cached_available() -> Option<bool> {
 pub fn register_app_id(icon: Option<&std::path::Path>) -> Result<()> {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW};
     use windows::core::HSTRING;
+    // The installed copy's entry has the same ID: a test copy must not take it over.
+    if captare_core::paths::is_test_copy() {
+        return Ok(());
+    }
     let path = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{}", captare_core::APP_ID));
     let mut key = HKEY::default();
     // SAFETY: a key under HKCU created/opened for writing and closed below; values are
@@ -103,9 +106,11 @@ pub fn register_app_id(icon: Option<&std::path::Path>) -> Result<()> {
         let _ = RegCloseKey(key);
         r?;
     }
+    log::debug!("notifications: app ID {} registered (icon: {})", captare_core::APP_ID, icon.map(|i| i.display().to_string()).unwrap_or_else(|| "none".into()));
     Ok(())
 }
 
+/// Show a notification. `on_action` is called at most once with the invoked action key.
 pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -125,19 +130,33 @@ pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) ->
             nr.action(k, l);
         }
         let handle = nr.show()?;
+        log::debug!("notification shown (image: {}, {} action(s))", if n.image.is_some() { "yes" } else { "no" }, n.actions.len());
         // Wait for a click (body or button) on a thread of its own: the handle blocks
         // until the notification is clicked or dismissed.
         std::thread::Builder::new().name("captare-notification".into()).spawn(move || {
             #[cfg(windows)]
-            let _ = handle.wait_for_response(move |r: &notify_rust::NotificationResponse| match r {
-                notify_rust::NotificationResponse::Default => on_action("default".into()),
-                notify_rust::NotificationResponse::Action(key) => on_action(key.clone()),
+            let waited = handle.wait_for_response(move |r: &notify_rust::NotificationResponse| match r {
+                notify_rust::NotificationResponse::Default => {
+                    log::debug!("notification clicked");
+                    on_action("default".into())
+                }
+                notify_rust::NotificationResponse::Action(key) => {
+                    log::debug!("notification button {key} clicked");
+                    on_action(key.clone())
+                }
                 _ => {}
             });
+            #[cfg(windows)]
+            if let Err(e) = waited {
+                log::warn!("clicks on a notification are not noticed: {e}");
+            }
             #[cfg(target_os = "macos")]
             handle.wait_for_action(move |key| match key {
                 "__closed" => {}
-                k => on_action(k.to_string()),
+                k => {
+                    log::debug!("notification action {k}");
+                    on_action(k.to_string())
+                }
             });
         })?;
         Ok(())
@@ -244,6 +263,7 @@ mod linux {
             Ok(r) => r,
             Err(e) => {
                 // The server went away: probe again next time.
+                log::debug!("the notification server did not take a notification: {e}");
                 if let Ok(mut p) = PROBE.lock() {
                     *p = None;
                 }
@@ -251,6 +271,7 @@ mod linux {
             }
         };
         let id: u32 = reply.body().deserialize()?;
+        log::debug!("notification {id} shown (image: {}, {} action(s){})", if image_uri.is_some() { "yes" } else { "no" }, n.actions.len(), if use_actions { "" } else { ", without buttons" });
         // Only the notification server that answered may trigger actions: any other
         // session-bus peer could otherwise forge `ActionInvoked` for our id.
         let server = reply.header().sender().map(|s| s.to_string());
@@ -271,6 +292,7 @@ mod linux {
                             if let Ok((nid, key)) = msg.body().deserialize::<(u32, String)>()
                                 && nid == id
                             {
+                                log::debug!("notification {id}: action {key}");
                                 on_action(key);
                                 break;
                             }

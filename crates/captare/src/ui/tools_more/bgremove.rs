@@ -275,7 +275,10 @@ impl BgRemover {
                         v.mode = Mode::Flood;
                         v.refresh(cx);
                     }
-                    Err(e) => v.status = trf!("Cannot open image: {error}", error = format!("{e:#}")),
+                    Err(e) => {
+                        crate::trail::error("background removal: cannot open the image", &e);
+                        v.status = trf!("Cannot open image: {error}", error = format!("{e:#}"))
+                    }
                 }
                 cx.notify();
             });
@@ -353,6 +356,7 @@ impl BgRemover {
                         v.refresh(cx);
                     }
                     Err(e) => {
+                        crate::trail::error("background removal: rembg failed", &e);
                         v.status = trf!("rembg failed: {error}", error = format!("{e:#}"));
                         v.mode = Mode::Flood;
                         v.refresh(cx);
@@ -396,7 +400,10 @@ impl BgRemover {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { work(img) }).await;
             let _ = this.update(cx, |v, cx| {
-                v.status = r.unwrap_or_else(|e| trf!("Failed: {error}", error = format!("{e:#}")));
+                v.status = r.unwrap_or_else(|e| {
+                    crate::trail::error("background removal: cannot write the image", &e);
+                    trf!("Failed: {error}", error = format!("{e:#}"))
+                });
                 cx.notify();
             });
         })

@@ -86,9 +86,24 @@ fn reader<R: Read + Send + 'static>(mut r: R, cap: usize) -> JoinHandle<Vec<u8>>
     })
 }
 
+/// The command line, for the log.
+fn command_line(cmd: &Command) -> String {
+    let mut s = cmd.get_program().to_string_lossy().into_owned();
+    for a in cmd.get_args() {
+        let a = a.to_string_lossy();
+        s.push(' ');
+        if a.is_empty() || a.contains(' ') {
+            s.push_str(&format!("\"{a}\""));
+        } else {
+            s.push_str(&a);
+        }
+    }
+    s
+}
+
 /// Run `cmd` with optional stdin data; kill it after `timeout` or when `cancel` is set.
 /// `on_stdout_line` (if given) receives stdout lines as they arrive (stdout is then not
-/// captured in the result).
+/// captured in the result). The arguments are logged: pass nothing private in them.
 pub fn run(
     mut cmd: Command,
     stdin: Option<Vec<u8>>,
@@ -100,12 +115,15 @@ pub fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let prog = cmd.get_program().to_string_lossy().into_owned();
+    log::debug!("running {}{}", command_line(&cmd), stdin.as_ref().map(|d| format!(" (with {} bytes of input)", d.len())).unwrap_or_default());
     let mut child: Child = cmd.spawn().with_context(|| format!("failed to start {prog}"))?;
 
     let writer = stdin.map(|data| {
         let mut si = child.stdin.take().expect("piped stdin");
         std::thread::spawn(move || {
-            let _ = si.write_all(&data);
+            if let Err(e) = si.write_all(&data) {
+                log::debug!("a program didn't take all of its input: {e}");
+            }
         })
     });
     let err_h = reader(child.stderr.take().expect("piped stderr"), 1024 * 1024);
@@ -147,8 +165,10 @@ pub fn run(
             let _ = child.kill();
             let _ = child.wait();
             if cancelled {
+                log::info!("{prog} was cancelled after {} ms", start.elapsed().as_millis());
                 bail!("{prog} was cancelled");
             }
+            log::warn!("{prog} took longer than {} s and was ended", timeout.as_secs());
             bail!("{prog} timed out after {}s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -163,14 +183,23 @@ pub fn run(
         }
     }
     let stderr = err_h.join().unwrap_or_default();
-    Ok(Output { status, stdout, stderr })
+    let out = Output { status, stdout, stderr };
+    let ms = start.elapsed().as_millis();
+    if out.status.success() {
+        log::debug!("{prog} finished ({ms} ms, {} bytes of output)", out.stdout.len());
+    } else {
+        log::debug!("{prog} ended with {} ({ms} ms): {}", out.status, out.stderr_tail());
+    }
+    Ok(out)
 }
 
 /// Run `cmd` and wait for it at most `wait`; a program still running then (an editor the
-/// user works in) is left running, and the answer is `None`.
+/// user works in) is left running, and the answer is `None`. The arguments are the user's
+/// own (they can hold passwords or links), so they are not logged.
 pub fn run_or_leave(mut cmd: Command, wait: Duration) -> Result<Option<Output>> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let prog = cmd.get_program().to_string_lossy().into_owned();
+    log::debug!("running {prog} with {} arguments", cmd.get_args().count());
     let mut child: Child = cmd.spawn().with_context(|| format!("failed to start {prog}"))?;
     // These keep reading for as long as the program runs, so it never blocks on a full pipe.
     let out_h = reader(child.stdout.take().expect("piped stdout"), 1024 * 1024);
@@ -188,6 +217,7 @@ pub fn run_or_leave(mut cmd: Command, wait: Duration) -> Result<Option<Output>> 
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    log::debug!("{prog} ended with {status} ({} ms)", start.elapsed().as_millis());
     // A program it started may hold the pipes open long after it: don't wait for that.
     let end = Instant::now() + Duration::from_secs(1);
     let finish = |h: JoinHandle<Vec<u8>>| {

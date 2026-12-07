@@ -108,14 +108,22 @@ unsafe impl Send for MacState {}
 pub(crate) static UNAVAILABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn register(manager: &GlobalHotKeyManager, registered: &mut Vec<HotKey>, ids: &mut HashMap<u32, String>, bindings: &[Binding]) -> Result<()> {
-    let _ = manager.unregister_all(registered);
+    if let Err(e) = manager.unregister_all(registered) {
+        log::warn!("the old hotkeys could not all be released: {e}");
+    }
     registered.clear();
     ids.clear();
     let mut errors = Vec::new();
     for (b, acc) in parse_bindings(bindings) {
-        let Some(hk) = acc.as_ref().and_then(to_hotkey) else { continue };
+        let Some(hk) = acc.as_ref().and_then(to_hotkey) else {
+            if acc.is_some() {
+                log::warn!("hotkey {} for {} is left out: this system has no such key", b.accelerator, b.id);
+            }
+            continue;
+        };
         match manager.register(hk) {
             Ok(()) => {
+                log::debug!("hotkey {} registered for {}", b.accelerator, b.id);
                 ids.insert(hk.id(), b.id.clone());
                 registered.push(hk);
             }
@@ -125,7 +133,13 @@ fn register(manager: &GlobalHotKeyManager, registered: &mut Vec<HotKey>, ids: &m
     if let Ok(mut u) = UNAVAILABLE.lock() {
         *u = errors.iter().map(|(a, _)| a.clone()).collect();
     }
-    let errors: Vec<String> = errors.into_iter().map(|(a, e)| format!("{a}: {e}")).collect();
+    let errors: Vec<String> = errors
+        .into_iter()
+        .map(|(a, e)| match e {
+            global_hotkey::Error::AlreadyRegistered(_) => format!("{a} (another program uses it)"),
+            e => format!("{a} ({e})"),
+        })
+        .collect();
     if !errors.is_empty() {
         log::warn!("some hotkeys could not be registered: {}", errors.join(", "));
     }

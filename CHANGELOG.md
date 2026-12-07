@@ -1,0 +1,124 @@
+# Changelog
+
+What changed in each version of Captare, newest first. Captare shows this list on its
+About page and, when there is an update, in the update window.
+
+## 0.1.8 - 2026-12-07
+
+### Added
+- The update window shows what changed in every version since yours
+- The About page has the changelog in a drop-down, with a link to it on GitHub
+- A Debug menu: the Debug Log, display diagnostics, a test upload for every kind of
+  destination, a report to save and the way to report a problem
+- A log of everything Captare does, live in the Debug Log window and in a file per day:
+  every connection and answer of an upload, captures, recordings, programs it runs,
+  settings and errors. Passwords, keys and tokens are left out
+- After a crash, Captare says so at the next start and has a report with the details
+
+### Fixed
+- Pinned images, the editor and other windows say so when copying, saving or opening
+  fails, and "copied" only appears when it worked
+- A custom uploader file that cannot be read no longer opens as an empty one
+- OneDrive uploads show the progress of the whole file
+
+## 0.1.7 - 2026-12-07
+
+### Added
+- Recording works out of the box: the Windows installers include FFmpeg, the Linux
+  packages require it, and Captare downloads its own copy when there is none
+- The update check keeps Captare's own FFmpeg up to date
+- A much larger right-click menu on Home and in History, with keyboard shortcuts
+- Select several items on Home with Ctrl or Shift and a click
+- Ten archive formats to choose from, among them tar.gz, tar.bz2, tar.lz4 and plain tar
+
+### Improved
+- The capture toolbar follows the mouse to other monitors
+
+### Fixed
+- Linux: Captare starts on systems without any of the usual fonts
+
+## 0.1.6 - 2026-12-07
+
+### Added
+- Search in Settings
+- Scroll bars on everything that scrolls, and smoother collapsible sections
+
+### Improved
+- Starting Captare by hand opens its window in front
+- Recordings are saved when Captare quits or updates, and follow a newly plugged-in
+  audio device
+- The editors ask before unsaved work is lost
+- Archives over 2 GB on upload destinations can be opened
+
+### Fixed
+- Settings and secrets files that can't be read are never overwritten
+- Regions across monitors with different scaling are exact on Windows
+- Crashes in the Before Upload window, the Pixel Editor and the Image Editor
+- Cut-off text and buttons in pages, dialogs and tool windows
+
+## 0.1.5 - 2026-12-06
+
+### Added
+- Archive old captures, in local folders and on upload destinations, with a viewer
+- Several accounts per upload destination, and fallback destinations per workflow
+- Scrolling capture, new notifications and more image effects
+- Recordings can include system sound and the microphone on Windows
+- Windows: Explorer integration, printing and built-in text recognition
+- A Most Used row in the emoji picker, and thumbnails for videos
+
+### Fixed
+- Uploads from the text, link and clipboard windows use the hotkey's workflow
+- The recording bar no longer appears in recordings
+- Notification buttons work on Windows
+
+### Removed
+- macOS packages, for now
+
+## 0.1.4 - 2026-12-05
+
+### Added
+- A capture animation, with a flash and an outline (can be turned off)
+- Windows: a title bar that matches the theme, and a larger icon
+
+### Fixed
+- The capture outline follows the monitor under the mouse
+- Windows: notifications appear, and the overlay lines up with the screen
+
+### Security
+- Updates must carry two valid signatures, a classic and a post-quantum one
+- Connections prefer post-quantum encryption
+- Saved passwords and keys are encrypted on Windows
+- Importing settings can't redirect saved passwords and keys
+
+## 0.1.3 - 2026-12-05
+
+### Improved
+- Hotkey Settings redone, with a task menu, click-to-record hotkeys and a status per row
+- Windows: the overlay finds windows under click-through overlays and covers the taskbar
+
+### Fixed
+- Windows: only one copy of Captare runs, and its window opens in front after installing
+
+## 0.1.2 - 2026-12-04
+
+### Added
+- A daily update check that offers to download and install new versions
+- An update badge on the tray icon
+- A Close to Tray setting
+
+### Fixed
+- Windows: the app icon, and the overlay at display scaling above 100%
+
+## 0.1.1 - 2026-12-03
+
+### Added
+- A Windows .msi installer
+- Hotkey Settings shows which keys the Linux desktop kept
+
+### Fixed
+- A crash when clearing the history
+
+## 0.1.0 - 2026-12-03
+
+### Added
+- The first version of Captare

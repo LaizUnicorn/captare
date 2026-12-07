@@ -582,6 +582,12 @@ fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOpti
 /// Open the editor. The receiver resolves with the final image, or `None` if cancelled.
 pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiver<Option<RgbaImage>> {
     let (tx, rx) = oneshot::channel();
+    let what = match &mode {
+        EditorMode::File(p) => p.display().to_string(),
+        EditorMode::Pipeline => "a capture".into(),
+        EditorMode::Untitled => "a new image".into(),
+    };
+    log::info!("{}editor opens {what} ({}×{})", crate::trail::current(), image.width(), image.height());
     let opts = window_options(image.width(), image.height(), &Prefs::load(), cx);
     let res = crate::ui::window::open_bare(cx, opts, move |window, cx| {
         crate::ui::window::trace_first_frame("Editor", window);
@@ -631,6 +637,7 @@ fn ask_discard(view: &Entity<Editor>, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         let answer = answer.await.ok();
+        log::debug!("editor: unsaved edits are {}", if answer == Some(0) { "discarded" } else { "kept" });
         cx.update(|cx| {
             view.update(cx, |e, _| {
                 e.asking_discard = false;
