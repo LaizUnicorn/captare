@@ -187,8 +187,10 @@ jobs:
         run: |
           # The video tests do nothing without ffmpeg.
           $env:PATH = "$PWD\target\release;$env:PATH"
-          ffmpeg -hide_banner -version | Select-Object -First 1
+          # Read to its end: Select-Object -First would stop ffmpeg early, as a failure.
+          $version = ffmpeg -hide_banner -version
           if ($LASTEXITCODE -ne 0) { throw "no ffmpeg for the tests" }
+          $version[0]
           cargo test --workspace --locked --no-fail-fast
       # Captare's own download of a missing ffmpeg, for real.
       - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
