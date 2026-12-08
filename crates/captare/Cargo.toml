@@ -73,7 +73,7 @@ raw-window-handle = "0.6"
 core-foundation = "0.10"
 
 # Debian/Ubuntu: `cargo install cargo-deb`, then
-#   scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
+#   scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
 # (gen-shell-files.sh writes the completions and man page listed in the assets below).
 [package.metadata.deb]
 name = "captare"
@@ -81,10 +81,13 @@ maintainer = "Captare contributors"
 section = "graphics"
 priority = "optional"
 extended-description = "Captures regions, windows and monitors natively on Wayland and X11, records the screen, annotates screenshots and runs ShareX-style workflows (copy, save, upload, shorten, OCR, QR)."
-depends = "$auto, xdg-desktop-portal, libvulkan1, ffmpeg"
+depends = "$auto, xdg-desktop-portal, libvulkan1"
 recommends = "gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
 assets = [
   ["target/release/captare", "usr/bin/", "755"],
+  ["target/release/ffmpeg/ffmpeg", "usr/lib/captare/", "755"],
+  ["target/release/ffmpeg/FFmpeg-LICENSE.txt", "usr/lib/captare/", "644"],
+  ["target/release/ffmpeg/FFmpeg-README.txt", "usr/lib/captare/", "644"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
   ["../../data/io.github.captare.Captare.metainfo.xml", "usr/share/metainfo/", "644"],
   ["../../assets/icons/captare.svg", "usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg", "644"],

@@ -1278,6 +1278,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Dosya yeniden adlandırılamıyor: {error}"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "Daha Büyük Pencerede Oynat"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Kapat"
 
@@ -1522,6 +1525,9 @@
 "Last 30 Days" = "Son 30 gün"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "bağlantı dosyanın kendisine değil, bir web sayfasına gidiyor"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "Diğer eylemler"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -1550,6 +1556,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Geçmiş temizlenemiyor: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "Bağlantıdan Yükle"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "Yüklenemiyor: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} / {count}"
@@ -1927,37 +1939,34 @@
 "Other" = "Diğer"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "Başlatılmadı"
+"Not Started" = "Başlatılmadı"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "Etkin değil"
+"Not Active" = "Etkin değil"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "Klasörü aç"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "Bir bölge yakala"
+"Capture a Region" = "Bir bölge yakala"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "Tüm ekranı yakala"
+"Capture the Whole Screen" = "Tüm ekranı yakala"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "Etkin pencereyi yakala"
+"Capture the Active Window" = "Etkin pencereyi yakala"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "Ekranın bir bölgesini kaydet"
+"Record a Region of the Screen" = "Ekranın bir bölgesini kaydet"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "Dosya yükle"
+"Open an Image in the Editor" = "Bir görüntüyü düzenleyicide aç"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "Bir görüntüyü düzenleyicide aç"
+"Open a Window or Page" = "Bir pencere veya sayfa aç"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "Bir pencere veya sayfa aç"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "Tüm komutlar ve seçenekler"
+"Every Command and Option" = "Tüm komutlar ve seçenekler"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "Komut satırı"
@@ -2005,7 +2014,7 @@
 "Available" = "Kullanılabilir"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "Yüklü değil"
+"Not Installed" = "Yüklü değil"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "Video araçları (FFmpeg)"
@@ -3288,6 +3297,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Özgün boyut (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "Bu dosya oynatılamıyor: {error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "okunabilen görüntü içermiyor"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "Kayıt tamamlanmadı"
 
@@ -3746,9 +3761,6 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Sonraki"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "Oynat"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "Denetimleri gizle (H)"
@@ -4651,25 +4663,22 @@
 "Open Video" = "Video aç"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "Video okunamıyor: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "Çözülemiyor: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "Açılamıyor: {error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "Video yok"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · ses çalınmıyor"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "Oynatmak için bir video açın"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Play / Pause (Space)" = "Oynat / duraklat (Boşluk)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "Sesi Aç (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "Sesi Kapat (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "Kırp…"

@@ -1,16 +1,16 @@
 # Local package of the working tree, for installing a build you made yourself:
-#   scripts/build-release.sh
+#   scripts/build-release.sh && scripts/fetch-ffmpeg.sh
 #   cd packaging/arch/local && makepkg -f
 #   sudo pacman -U ../../../target/arch/captare-*.pkg.tar.zst
 # (For a from-source release package use ../PKGBUILD.)
 pkgname=captare
-pkgver=0.1.8
+pkgver=0.1.9
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64')
 url="https://github.com/LaizUnicorn/captare"
 license=('GPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal' 'ffmpeg')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal')
 optdepends=(
   'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
   'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'

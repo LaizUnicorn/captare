@@ -1,10 +1,10 @@
-# Testing Captare on other desktops (nested sessions)
+# Testing Captare on Other Desktops (Nested Sessions)
 
 Every desktop in [desktops.md](desktops.md) can be checked from inside a normal KDE (or
 any Wayland) session by running its compositor **nested**, in a window, and pointing an
 isolated Captare at it. Nothing here touches the Captare you use day to day.
 
-## Packages (Arch-based distributions)
+## Packages (Arch-Based Distributions)
 
 Install only what you want to test.
 
@@ -76,7 +76,7 @@ Inside the nested session (its terminal, or `--exit-with-session`/`exec` scripts
 For unattended runs, `CAPTARE_TEST_OVERLAY_AUTOCONFIRM_MS=4000` (debug builds) confirms a
 400×300 selection after 4 s.
 
-## Per-desktop checklist
+## Per-Desktop Checklist
 
 For every desktop: the detection line shows the expected desktop/chain/overlay (see the
 matrix), the screenshot has the right size per monitor, the overlay covers each monitor
@@ -96,7 +96,7 @@ dragged size × scale, and errors name the missing package.
 | GNOME | headless (no window): `gnome-shell --headless --wayland-display=wayland-gn --virtual-monitor 1600x900 --virtual-monitor 1280x1024` (scale: `gdctl set --logical-monitor --primary --monitor Meta-0 --scale 1.25 --logical-monitor --monitor Meta-1 --right-of Meta-0`); windowed: GNOME ≥ 49 `gnome-shell --devkit --wayland`, older `--nested --wayland` | overlay is a fullscreen window per monitor (`Overlay: Fullscreen`); Shell screenshot refused once, then portal; Pick Window / Active Window open the GNOME picker; recording through the portal |
 | KDE (nested) | `env -u DISPLAY XDG_RUNTIME_DIR=/run/user/$UID/ctN dbus-run-session -- kwin_wayland --virtual --socket wl-nest --width 1600 --height 900 --output-count 2 --exit-with-session=./script.sh` | headless; `CAPTARE_OVERLAY=fullscreen` exercises the GNOME overlay path on KWin |
 
-### X11 window managers
+### X11 Window Managers
 
 Start an X server nested in the Wayland session - `Xephyr :2 -screen 1600x900 -resizeable`
 or a rootful Xwayland `Xwayland :2 -geometry 1600x900` - then the window manager on it,
@@ -135,7 +135,7 @@ split with RandR monitors: `Xephyr :2 -screen 2304x800`, then
 (`qtile start -b x11 -s /run/user/$UID/ctN/qtile.sock`) when `XDG_CACHE_HOME` is long.
 FFmpeg ≥ 9 rejects `-thread_queue_size` on inputs; Captare no longer passes it.
 
-## What was verified on the development machine (KDE Plasma 6 Wayland)
+## What Was Verified on the Development Machine (KDE Plasma 6 Wayland)
 
 - Detection, backend chains, window sources and overlay choice for every desktop in the
   matrix: unit tests (`desktop.rs`), plus IPC parsers (Hyprland, sway, niri, Wayfire),
@@ -152,9 +152,9 @@ FFmpeg ≥ 9 rejects `-thread_queue_size` on inputs; Captare no longer passes it
 - Not run anywhere yet: real wlroots/Hyprland/niri/COSMIC/GNOME compositors, Wayland
   recording through a portal (it would open a dialog on the real desktop).
 
-## Desktop integration (tray, shortcuts, notifications, dialogs, clipboard, autostart)
+## Desktop Integration (Tray, Shortcuts, Notifications, Dialogs, Clipboard, Autostart)
 
-### Extra packages
+### Extra Packages
 
 | Purpose | Packages |
 |---|---|
@@ -165,7 +165,7 @@ FFmpeg ≥ 9 rejects `-thread_queue_size` on inputs; Captare no longer passes it
 | Shortcut daemons | `sxhkd` (bspwm), `xfconf` (Xfce helper commands) |
 | X11 test helpers | `xorg-xprop`, `xdotool` (send keys to check `XGrabKey`), `xclip` (read the clipboard of the nested X server) |
 
-### Without touching the real session
+### Without Touching the Real Session
 
 The integration paths can be exercised from this KDE session on a **private, empty
 session bus** (no StatusNotifierWatcher, no notification daemon, no portal, nothing
@@ -201,7 +201,7 @@ DISPLAY=:97 cargo test -p captare xembed -- --ignored
 kill $X
 ```
 
-### Per desktop
+### Per Desktop
 
 | Desktop (nested as above) | Check |
 |---|---|
@@ -221,7 +221,7 @@ kill $X
 | Openbox / LXDE (lxpanel) | XEmbed icon in lxpanel's System Tray; `rc.xml` keybind lines; Openbox `autostart` line |
 | Qtile (X11 and Wayland) | `widget.Systray()` (XEmbed) / `widget.StatusNotifier()`; `Key(...)` lines; `startup_once` hook |
 
-### Verified here (KDE Plasma 6 Wayland)
+### Verified Here (KDE Plasma 6 Wayland)
 
 - Unit tests: desktop/WM-name detection, dark-mode source precedence, INI/GVariant
   parsing, helper process timeouts, every shortcut format (exact output per format; the
@@ -238,7 +238,7 @@ kill $X
   bridge, zenity/kdialog dialogs in practice, the XEmbed popup menu on a real X11 panel,
   pasting each helper snippet into its compositor.
 
-## Verified nested: niri, COSMIC, GNOME
+## Verified Nested: niri, COSMIC, GNOME
 
 Run on the development machine (Arch, KDE session) with niri 26.04 (winit window),
 cosmic-comp 1.0 (winit window) and GNOME Shell 51.1 (`--headless`, two virtual
@@ -289,7 +289,7 @@ Results:
 | File dialog / open | portal (Nautilus) ✓, Escape ✓; open folder ✓ | portal (COSMIC) ✓ | portal ✓; open folder ✓ |
 | Recording | dialog ✓; niri cannot cast nested → error, no hang | dialog ✓ (keyboard) → error naming the package | dialog ✓ → no answer without PipeWire: gives up after 180 s |
 
-## Verified nested: Sway, Wayfire, labwc, Hyprland
+## Verified Nested: Sway, Wayfire, labwc, Hyprland
 
 Run headless (nothing on the real screen) with sway 1.12, Wayfire 0.11.0, labwc 0.20.3
 (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) and Hyprland 0.57.2 (inside a headless
@@ -335,7 +335,7 @@ Setup notes:
 | Recording 2 s | portal-wlr ✓ 1920×1080 | ✓ | ✓ | xdph ✓ (1920×1080 after the pixel-size fix; was 2400×1350) |
 
 
-## Verified: client-side decorations
+## Verified: Client-Side Decorations
 
 GNOME Shell 51 headless (one 1600×900 virtual monitor, private bus/dconf, input through
 `org.gnome.Mutter.RemoteDesktop`): main window, editor, History window, Image Effects,

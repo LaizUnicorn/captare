@@ -3,6 +3,21 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.9 - 2026-12-08
+
+### Added
+- Videos play right in the previews, with sound: on Home, in History and in the Archive
+- GIFs, animated WebP and animated PNG files move in the previews
+- Preview files that are no longer on this computer, from their link or their archive
+
+### Improved
+- Every package carries Captare's own copy of FFmpeg, and Captare always uses that one
+- The Video Player has sound
+
+### Fixed
+- The recording bar goes away when you stop or discard a recording, for videos and GIFs
+- The recording bar no longer has white corners
+
 ## 0.1.8 - 2026-12-07
 
 ### Added

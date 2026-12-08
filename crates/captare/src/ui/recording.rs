@@ -259,16 +259,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         // The bar (with the countdown and Cancel) and the region's border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
         let (bar, border) = cx.update(|cx| (open_bar(region, slot.clone(), gif, max, starts_at, cx), open_border(region, cx)));
-        let close = move |cx: &mut gpui::AsyncApp| {
-            cx.update(|cx| {
-                if let Some(h) = bar {
-                    let _ = h.update(cx, |_, w, _| w.remove_window());
-                }
-                if let Some(h) = border {
-                    let _ = h.update(cx, |_, w, _| w.remove_window());
-                }
-            })
-        };
+        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, border, cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
@@ -333,6 +324,20 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
     })
     .detach();
+}
+
+/// Close the bar and the region's border once the current update ends: Stop and Discard are
+/// clicks on the bar, and a window can't be reached while it handles its own click (the bar
+/// then stayed on the screen until Captare was closed).
+fn close_windows(bar: Option<WindowHandle<Bar>>, border: Option<WindowHandle<Border>>, cx: &mut App) {
+    cx.defer(move |cx| {
+        let handles = [bar.map(gpui::AnyWindowHandle::from), border.map(Into::into)];
+        for h in handles.into_iter().flatten() {
+            if let Err(e) = h.update(cx, |_, w, _| w.remove_window()) {
+                log::debug!("a recording window was already closed: {e:#}");
+            }
+        }
+    });
 }
 
 /// Finish the recording when the recorder ends on its own: the maximum duration was
@@ -420,12 +425,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     let t = g.task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
     cx.set_global(RecordingGlobal { active: false, bar: None, border: None, workflow: None, task: None });
-    if let Some(h) = bar {
-        let _ = h.update(cx, |_, w, _| w.remove_window());
-    }
-    if let Some(h) = border {
-        let _ = h.update(cx, |_, w, _| w.remove_window());
-    }
+    close_windows(bar, border, cx);
     crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
@@ -677,6 +677,9 @@ fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: In
         app_id: Some(format!("{}.Recording", captare_core::APP_ID)),
         display_id,
         window_decorations: Some(gpui::WindowDecorations::Client),
+        // The bar is round: without this its corners are white.
+        #[cfg(windows)]
+        windows_window_background: gpui::WindowsWindowBackground::Transparent,
         #[cfg(target_os = "linux")]
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
@@ -702,7 +705,10 @@ fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: In
             // region it overlaps).
             #[cfg(windows)]
             if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
-                captare_capture::exclude_from_capture(hwnd);
+                cx.spawn(async move |_| captare_capture::frameless_window(hwnd)).detach();
+                if !crate::debug_hooks::flash_visible_to_capture() {
+                    captare_capture::exclude_from_capture(hwnd);
+                }
             }
             Some(h)
         }

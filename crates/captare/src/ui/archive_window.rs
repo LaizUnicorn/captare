@@ -52,8 +52,8 @@ enum Job {
 enum Preview {
     Loading,
     Image(PathBuf),
-    /// A frame from the middle of a video.
-    Frame(PathBuf),
+    /// A video, and a frame from its middle when there is one.
+    Video(PathBuf, Option<PathBuf>),
     Text(String),
     /// No in-app view for this kind of file.
     Nothing,
@@ -109,6 +109,8 @@ pub struct ArchiveWindow {
     previews: HashMap<i64, Preview>,
     /// The file shown full size inside the window.
     viewing: Option<i64>,
+    /// Plays the shown file when it moves.
+    player: Option<Entity<crate::ui::player::Player>>,
     /// Thumbnails being made for the grid, and files already tried.
     thumbs_running: bool,
     thumbs_tried: HashSet<i64>,
@@ -200,6 +202,7 @@ pub fn open(cx: &mut App) {
                 open_after_load: None,
                 previews: HashMap::new(),
                 viewing: None,
+                player: None,
                 thumbs_running: false,
                 thumbs_tried: HashSet::new(),
                 generation: 0,
@@ -455,6 +458,7 @@ impl ArchiveWindow {
             "escape" if self.asking.is_some() => self.asking = None,
             "escape" if self.menu.is_open() => self.menu.close(),
             "escape" if self.viewing.is_some() => self.viewing = None,
+            k if self.viewing.is_some() && self.player.clone().is_some_and(|p| p.update(cx, |p, cx| p.key(k, cx))) => {}
             "left" | "up" if self.viewing.is_some() => self.step(-1, cx),
             "right" | "down" if self.viewing.is_some() => self.step(1, cx),
             "enter" | "space" if self.viewing.is_none() => {
@@ -728,11 +732,11 @@ fn do_job(job: &Job, file: Option<&ArchivedFile>, archive: &Path, remote: Option
                         Some(frame) => {
                             let big = thumbs_dir().join(format!("{}-frame.png", f.id));
                             frame.save(&big)?;
-                            Done::Previewed(Preview::Frame(big), Some(t))
+                            Done::Previewed(Preview::Video(path, Some(big)), Some(t))
                         }
-                        None => Done::Previewed(Preview::Frame(t.clone()), Some(t)),
+                        None => Done::Previewed(Preview::Video(path, Some(t.clone())), Some(t)),
                     },
-                    None => Done::Previewed(Preview::Nothing, None),
+                    None => Done::Previewed(Preview::Video(path, None), None),
                 },
                 EntryKind::Text => {
                     let mut buf = Vec::new();
@@ -789,6 +793,7 @@ fn kind_icon(k: EntryKind) -> &'static str {
 impl Render for ArchiveWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
+        self.sync_player(cx);
         let width = f32::from(window.viewport_size().width);
         let selected = self.selected.and_then(|id| self.file(id).cloned());
         let shown = self.shown().len();
@@ -1197,18 +1202,31 @@ impl ArchiveWindow {
     }
 
     /// What is shown of a file: its picture, a video frame, its text, or a note.
-    fn shown_content(&self, f: &ArchivedFile, t: &Theme, big: bool) -> gpui::AnyElement {
+    fn shown_content(&self, f: &ArchivedFile, t: &Theme, big: bool, cx: &App) -> gpui::AnyElement {
         let fit = |p: &PathBuf| img(p.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element();
+        // The player's picture, when it plays this file.
+        let player = self.player_of(f.id, cx);
+        if let Some(p) = player
+            && let Some(picture) = p.picture()
+        {
+            return div()
+                .relative()
+                .size_full()
+                .child(img(picture).size_full().object_fit(ObjectFit::Contain))
+                .when(p.has_controls() && !p.is_playing(), |d| d.child(crate::ui::player::play_badge(if big { 36.0 } else { 22.0 })))
+                .into_any_element();
+        }
+        if let Some(e) = player.and_then(|p| p.error()) {
+            return div().p_4().text_sm().text_color(t.danger).child(e.to_string()).into_any_element();
+        }
         let note = |text: String, color: gpui::Rgba| div().p_4().text_sm().text_color(color).child(text).into_any_element();
         match self.previews.get(&f.id) {
             Some(Preview::Image(p)) => fit(p),
-            Some(Preview::Frame(p)) => div()
+            Some(Preview::Video(_, frame)) => div()
                 .relative()
                 .size_full()
-                .child(fit(p))
-                .child(div().absolute().inset_0().flex().items_center().justify_center().child(
-                    div().rounded_full().p_3().bg(with_alpha(gpui::rgba(0x000000ff), 0.55)).child(icon("play", gpui::rgba(0xffffffff), if big { 36.0 } else { 22.0 })),
-                ))
+                .children(frame.as_ref().map(fit))
+                .when(player.is_none(), |d| d.child(crate::ui::player::play_badge(if big { 36.0 } else { 22.0 })))
                 .into_any_element(),
             Some(Preview::Text(text)) => div()
                 .id(if big { "arch-text-big" } else { "arch-text" })
@@ -1252,6 +1270,28 @@ impl ArchiveWindow {
         }
     }
 
+    fn player_of<'a>(&self, id: i64, cx: &'a App) -> Option<&'a crate::ui::player::Player> {
+        let file = match self.previews.get(&id)? {
+            Preview::Image(p) | Preview::Video(p, _) => p,
+            _ => return None,
+        };
+        self.player.as_ref().map(|p| p.read(cx)).filter(move |p| p.path() == file)
+    }
+
+    /// Keep the player on the file that is shown: animated images play wherever they are
+    /// shown, videos in the full-size view.
+    fn sync_player(&mut self, cx: &mut Context<Self>) {
+        let file = self.viewing.or(self.selected).and_then(|id| self.previews.get(&id)).and_then(|p| match p {
+            Preview::Image(p) => Some(p),
+            Preview::Video(p, _) if self.viewing.is_some() => Some(p),
+            _ => None,
+        });
+        let file = file.filter(|p| crate::ui::player::plays(p)).cloned();
+        if self.player.as_ref().map(|p| p.read(cx).path().to_path_buf()) != file {
+            self.player = file.map(|f| crate::ui::player::Player::open(f, false, cx));
+        }
+    }
+
     /// The file full size over the window, with previous/next.
     fn full_view(&self, f: &ArchivedFile, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = f.id;
@@ -1261,7 +1301,7 @@ impl ArchiveWindow {
             Some(i) => format!("{} / {}", i + 1, ids.len()),
             None => String::new(),
         };
-        let is_video = f.kind == EntryKind::Video;
+        let moves = self.player_of(id, cx).is_some_and(|p| p.has_controls());
         div()
             .id("arch-full")
             .absolute()
@@ -1286,7 +1326,7 @@ impl ArchiveWindow {
                     .child(icon_button("chevron-left", tr("Previous"), t).on_click(cx.listener(|w, _, _, cx| w.step(-1, cx))))
                     .child(icon_button("chevron-right", tr("Next"), t).on_click(cx.listener(|w, _, _, cx| w.step(1, cx))))
                     .child(
-                        icon_text_button("arch-full-open", if is_video { "play" } else { "open" }, if is_video { tr("Play") } else { tr("Open With Default App") }, ButtonKind::Normal, t)
+                        icon_text_button("arch-full-open", "open", tr("Open With Default App"), ButtonKind::Normal, t)
                             .on_click(cx.listener(move |w, _, _, cx| w.run(Job::Open(id), cx))),
                     )
                     .child(icon_text_button("arch-full-save", "save", tr("Save To…"), ButtonKind::Normal, t).on_click(cx.listener(move |w, _, _, cx| w.save_to(id, cx))))
@@ -1303,10 +1343,17 @@ impl ArchiveWindow {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .when(is_video, |d| d.cursor_pointer().on_click(cx.listener(move |w, _, _, cx| w.run(Job::Open(id), cx))))
+                    .when(moves, |d| {
+                        d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
+                            if let Some(p) = &w.player {
+                                p.update(cx, |p, cx| p.toggle(cx));
+                            }
+                        }))
+                    })
                     // Absolutely placed so the picture fits the space instead of sizing it.
-                    .child(div().absolute().inset_0().p_4().flex().items_center().justify_center().child(self.shown_content(f, t, true))),
+                    .child(div().absolute().inset_0().p_4().flex().items_center().justify_center().child(self.shown_content(f, t, true, cx))),
             )
+            .children(self.player.clone().filter(|_| moves).map(|p| div().flex_none().px_4().py_1().border_t_1().border_color(t.border).child(p)))
             .child(
                 div()
                     .flex_none()
@@ -1375,7 +1422,7 @@ impl ArchiveWindow {
                     .bg(t.bg_alt)
                     .overflow_hidden()
                     .when(exists, |d| d.cursor_pointer().on_click(cx.listener(move |w, _, _, cx| w.view_file(id, cx))))
-                    .child(div().absolute().inset_0().p_2().flex().items_center().justify_center().child(self.shown_content(f, t, false))),
+                    .child(div().absolute().inset_0().p_2().flex().items_center().justify_center().child(self.shown_content(f, t, false, cx))),
             )
             .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(f.file_name())))
             .child(info(tr("Archive"), soft_wrap(&if f.remote.is_some() { label_of(&f.archive, f.remote.as_ref(), cx) } else { f.archive.display().to_string() })))

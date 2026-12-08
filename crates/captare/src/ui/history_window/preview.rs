@@ -3,14 +3,36 @@
 use super::*;
 
 impl HistoryWindow {
-    pub(super) fn preview(&self, e: &HistoryEntry, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn preview(&mut self, e: &HistoryEntry, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = e.id;
         let file = e.file_path.clone().filter(|p| p.exists());
         let thumb = crate::pipeline::thumbnail_path(id);
-        let image: gpui::AnyElement = if thumb.exists() {
+        // Animated images play at once, a video when its picture is clicked.
+        let playable = file.clone().filter(|f| crate::ui::player::plays(f));
+        let video = playable.as_ref().is_some_and(|f| crate::headless::is_video(f));
+        if self.player.as_ref().is_some_and(|p| Some(p.read(cx).path()) != playable.as_deref()) {
+            self.player = None;
+        }
+        if self.player.is_none() && !video {
+            self.player = playable.clone().map(|f| crate::ui::player::Player::open(f, false, cx));
+        }
+        let player = self.player.clone();
+        let (picture, moves, playing, failed) = match &player {
+            Some(p) => {
+                let p = p.read(cx);
+                (p.picture(), p.has_controls(), p.is_playing(), p.error().map(str::to_string))
+            }
+            None => (None, false, false, None),
+        };
+        let image: gpui::AnyElement = if let Some(p) = picture {
+            img(p).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element()
+        } else if thumb.exists() {
             img(thumb).max_w_full().max_h(px(200.0)).into_any_element()
         } else if e.kind == EntryKind::Image && file.as_ref().is_some_and(small_file) {
             img(file.clone().unwrap()).max_w_full().max_h(px(200.0)).into_any_element()
+        } else if video && player.is_none() {
+            // Only the play button over it.
+            div().into_any_element()
         } else {
             icon(kind_icon(e.kind), t.text_muted, 40.0).into_any_element()
         };
@@ -39,6 +61,14 @@ impl HistoryWindow {
         let is_image = e.kind == EntryKind::Image;
         let has_url = e.best_url().is_some();
         let mut actions = div().flex().flex_wrap().gap_0p5();
+        if let Some(f) = file.clone().filter(|_| moves || video) {
+            actions = actions.child(icon_button("fullscreen", tr("Play in a Larger Window"), t).on_click(cx.listener(move |hw, _, _, cx| {
+                // One of them is enough to hear.
+                hw.player = None;
+                crate::ui::tools_more::open_file(crate::ui::tools_more::MoreTool::VideoPlayer, Some(f.clone()), cx);
+                cx.notify();
+            })));
+        }
         if file.is_some() {
             actions = actions.child(act("open", tr("Open File"), Action::OpenFile, cx)).child(act("folder", tr("Show in Folder"), Action::Reveal, cx));
             if is_image {
@@ -70,7 +100,33 @@ impl HistoryWindow {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().h(px(200.0)).w_full().flex().items_center().justify_center().rounded(px(t.radius)).bg(t.surface).overflow_hidden().child(image))
+            .child(
+                div()
+                    .id("hw-picture")
+                    .relative()
+                    .h(px(200.0))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(t.radius))
+                    .bg(t.surface)
+                    .overflow_hidden()
+                    .child(image)
+                    .when(moves && !playing || video && player.is_none(), |d| d.child(crate::ui::player::play_badge(24.0)))
+                    .when(moves || video, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |hw, _, _, cx| {
+                            match (&hw.player, &playable) {
+                                (Some(p), _) => p.update(cx, |p, cx| p.toggle(cx)),
+                                (None, Some(f)) => hw.player = Some(crate::ui::player::Player::open(f.clone(), false, cx)),
+                                _ => {}
+                            }
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .children(player.filter(|_| moves))
+            .children(failed.map(|f| div().text_xs().text_color(t.danger).child(f)))
             .child(
                 div()
                     .flex()

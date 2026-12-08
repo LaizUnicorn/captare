@@ -11,6 +11,17 @@ BIN="${CAPTARE_BIN:-$ROOT/target/release/captare}"
 [ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
 
 install -Dm755 "$BIN" "$DEST$PREFIX/bin/captare"
+# Captare's own ffmpeg, out of the way of the system's. A package always has it; an install
+# from source without it downloads it when it is first needed.
+FFMPEG="${CAPTARE_FFMPEG:-$ROOT/target/release/ffmpeg}"
+if [ -x "$FFMPEG/ffmpeg" ]; then
+  install -Dm755 "$FFMPEG/ffmpeg" "$DEST$PREFIX/lib/captare/ffmpeg"
+  install -Dm644 "$FFMPEG/FFmpeg-LICENSE.txt" "$DEST$PREFIX/lib/captare/FFmpeg-LICENSE.txt"
+  install -Dm644 "$FFMPEG/FFmpeg-README.txt" "$DEST$PREFIX/lib/captare/FFmpeg-README.txt"
+elif [ -n "$DEST" ]; then
+  echo "no ffmpeg in $FFMPEG: run scripts/fetch-ffmpeg.sh" >&2
+  exit 1
+fi
 install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/share/applications/io.github.captare.Captare.desktop"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
 install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"

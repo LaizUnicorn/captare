@@ -1294,6 +1294,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Не удаётся переименовать файл: {error}"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "Воспроизвести в большом окне"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Скрыть"
 
@@ -1538,6 +1541,9 @@
 "Last 30 Days" = "Последние 30 дней"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "ссылка ведёт на веб-страницу, а не на сам файл"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "Другие действия"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -1566,6 +1572,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Не удаётся очистить историю: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "Загрузить по ссылке"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "Не удалось загрузить: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} из {count}"
@@ -1943,37 +1955,34 @@
 "Other" = "Другое"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "Не запущено"
+"Not Started" = "Не запущено"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "Не активно"
+"Not Active" = "Не активно"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "Открыть папку"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "Захватить область"
+"Capture a Region" = "Захватить область"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "Захватить весь экран"
+"Capture the Whole Screen" = "Захватить весь экран"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "Захватить активное окно"
+"Capture the Active Window" = "Захватить активное окно"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "Записать область экрана"
+"Record a Region of the Screen" = "Записать область экрана"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "Загрузить файлы"
+"Open an Image in the Editor" = "Открыть изображение в редакторе"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "Открыть изображение в редакторе"
+"Open a Window or Page" = "Открыть окно или страницу"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "Открыть окно или страницу"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "Все команды и параметры"
+"Every Command and Option" = "Все команды и параметры"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "Командная строка"
@@ -2021,7 +2030,7 @@
 "Available" = "Доступно"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "Не установлено"
+"Not Installed" = "Не установлено"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "Видеоинструменты (FFmpeg)"
@@ -3304,6 +3313,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Исходный размер (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "Не удалось воспроизвести этот файл: {error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "в нём нет изображений, которые можно прочитать"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "Запись не завершена"
 
@@ -3762,9 +3777,6 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Далее"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "Воспроизвести"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "Скрыть элементы управления (H)"
@@ -4667,25 +4679,22 @@
 "Open Video" = "Открыть видео"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "Не удаётся прочитать видео: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "Не удаётся декодировать: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "Не удаётся открыть: {error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "Нет видео"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · звук не воспроизводится"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "Откройте видео для воспроизведения"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Play / Pause (Space)" = "Воспроизведение / пауза (пробел)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "Включить звук (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "Выключить звук (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "Обрезать…"

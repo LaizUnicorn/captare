@@ -1,4 +1,4 @@
-//! Video conversion, probing and thumbnail extraction via `ffmpeg` / `ffprobe`.
+//! Video conversion, probing and thumbnail extraction via `ffmpeg`.
 //!
 //! Security notes: inputs/outputs are passed with the `file:` protocol prefix so names
 //! such as `-i`, `concat:…` or `http://…` are never interpreted as options or other
@@ -45,6 +45,7 @@ pub fn ffmpeg() -> Result<PathBuf> {
     captare_core::programs::ffmpeg().map_err(anyhow::Error::msg)
 }
 
+#[cfg(test)]
 fn parse_rate(s: &str) -> f64 {
     match s.split_once('/') {
         Some((n, d)) => {
@@ -57,11 +58,8 @@ fn parse_rate(s: &str) -> f64 {
 
 pub fn probe(path: &Path) -> Result<ProbeInfo> {
     let input = input_arg(path)?;
-    let info = match proc::find_executable("ffprobe") {
-        Some(p) => probe_with_ffprobe(&p, &input),
-        // Captare's Windows installers (and ShareX) bring ffmpeg alone.
-        None => probe_with_ffmpeg(&ffmpeg()?, &input),
-    }?;
+    // Captare's own copy is ffmpeg alone, without ffprobe.
+    let info = probe_with_ffmpeg(&ffmpeg()?, &input)?;
     log::debug!(
         "{}: {}×{}, {:.2} fps, {:.2} s, {}, {}",
         path.display(),
@@ -84,15 +82,22 @@ fn probe_with_ffmpeg(ffmpeg: &Path, input: &str) -> Result<ProbeInfo> {
     parse_summary(&String::from_utf8_lossy(&out.stderr)).ok_or_else(|| anyhow::anyhow!("ffmpeg failed: {}", out.stderr_tail()))
 }
 
-/// Read ffmpeg's summary of its input; `None` when it lists no stream.
+/// Read ffmpeg's summary of its input; `None` when it lists no stream. The size is the one
+/// ffmpeg's pictures have: phones store upright videos lying down, with a rotation.
 fn parse_summary(text: &str) -> Option<ProbeInfo> {
     let mut info = ProbeInfo::default();
-    let (mut video, mut audio) = (false, false);
+    let (mut video, mut audio, mut turned) = (false, false, false);
     for line in text.lines().map(str::trim) {
         if let Some(d) = line.strip_prefix("Duration: ") {
             let hms: Vec<f64> = d.split(',').next().unwrap_or("").split(':').filter_map(|p| p.trim().parse().ok()).collect();
             if let [h, m, s] = hms[..] {
                 info.duration_secs = h * 3600.0 + m * 60.0 + s;
+            }
+        } else if let Some((_, r)) = line.split_once(" rotation of ").filter(|(what, _)| video && !turned && matches!(*what, "displaymatrix:" | "Display Matrix:")) {
+            turned = true;
+            let degrees: f64 = r.split(' ').next().and_then(|d| d.parse().ok()).unwrap_or(0.0);
+            if (degrees.abs() % 180.0 - 90.0).abs() < 1.0 {
+                (info.width, info.height) = (info.height, info.width);
             }
         } else if line.starts_with("Stream #") {
             if let Some((_, v)) = line.split_once(" Video: ").filter(|_| !video) {
@@ -139,6 +144,8 @@ fn split_fields(s: &str) -> Vec<&str> {
     out
 }
 
+/// What ffprobe says, to check [`parse_summary`] against.
+#[cfg(test)]
 fn probe_with_ffprobe(ffprobe: &Path, input: &str) -> Result<ProbeInfo> {
     let mut c = proc::tool_command(ffprobe);
     c.args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json", "-show_format", "-show_streams"]);
@@ -575,6 +582,14 @@ mod tests {
         // Sound only, no known duration.
         let i = parse_summary("  Duration: N/A, bitrate: N/A\n  Stream #0:0: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s\n").unwrap();
         assert_eq!((i.width, i.codec.as_str(), i.has_audio, i.duration_secs), (0, "mp3", true, 0.0));
+        // A phone's upright video.
+        for matrix in ["displaymatrix: rotation of -90.00 degrees", "Display Matrix: rotation of 90.00 degrees"] {
+            let i = parse_summary(&format!("  Stream #0:0: Video: hevc (Main), yuv420p(tv), 1920x1080, 30 fps, 30 tbr
+    Side data:
+      {matrix}
+")).unwrap();
+            assert_eq!((i.width, i.height), (1080, 1920));
+        }
         assert!(parse_summary("a.txt: Invalid data found when processing input\n").is_none());
     }
 

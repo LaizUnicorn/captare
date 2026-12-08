@@ -3,9 +3,12 @@
 %undefine _auto_set_build_flags
 # The release binary is stripped: no separate debug-info package.
 %global debug_package %{nil}
+# Captare's own ffmpeg is a finished program: not looked into for what the package needs.
+%global __requires_exclude_from ^%{_prefix}/lib/captare/.*$
+%global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.8
+Version:        0.1.9
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -22,9 +25,11 @@ BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(freetype2)
 BuildRequires:  desktop-file-utils
+BuildRequires:  curl
+BuildRequires:  tar
+BuildRequires:  xz
 Requires:       xdg-desktop-portal
 Requires:       vulkan-loader
-Requires:       (ffmpeg-free or ffmpeg)
 Recommends:     gstreamer1-plugins-base
 Recommends:     pipewire-gstreamer
 Recommends:     tesseract
@@ -42,6 +47,7 @@ upload to many hosts including ShareX custom uploaders, shorten URLs, OCR, QR co
 # A rustup toolchain lives in ~/.cargo/bin.
 export PATH="$HOME/.cargo/bin:$PATH"
 scripts/build-release.sh --locked
+scripts/fetch-ffmpeg.sh
 
 %check
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -53,6 +59,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 
 %files
 %{_bindir}/captare
+# Captare's own ffmpeg, in lib on every architecture.
+%{_prefix}/lib/captare/
 %{_datadir}/applications/io.github.captare.Captare.desktop
 %{_datadir}/metainfo/io.github.captare.Captare.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
@@ -64,6 +72,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Tue Dec 08 2026 Captare contributors - 0.1.9-1
+- Videos (with sound), GIFs and other animations play in the previews
+- The package carries Captare's own FFmpeg
+- The recording bar goes away after a recording
+
 * Mon Dec 07 2026 Captare contributors - 0.1.8-1
 - Changelog in the app, Debug menu, log and crash reports
 

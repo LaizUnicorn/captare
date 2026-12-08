@@ -320,6 +320,9 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
         app_id: Some(format!("{}.Scrolling", captare_core::APP_ID)),
         display_id,
         window_decorations: Some(gpui::WindowDecorations::Client),
+        // The bar is round: without this its corners are white.
+        #[cfg(windows)]
+        windows_window_background: gpui::WindowsWindowBackground::Transparent,
         #[cfg(target_os = "linux")]
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
@@ -342,6 +345,7 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
         Ok(h) => {
             #[cfg(windows)]
             if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
+                cx.spawn(async move |_| captare_capture::frameless_window(hwnd)).detach();
                 captare_capture::exclude_from_capture(hwnd);
             }
             Some(h)

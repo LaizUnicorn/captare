@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="assets/icons/captare.svg" width="96" alt="Captare logo">
+<img src="assets/icons/captare-logo.svg" width="96" alt="Captare logo">
 
 # Captare
 
-**Capture, record, annotate and share your screen - on Linux and Windows, natively.**
+**Capture, Record, Annotate and Share Your Screen - on Linux and Windows, Natively.**
 
 A fast, private screenshot and screen recording tool in the spirit of ShareX, written
 in Rust. Windows, Wayland and X11, every major Linux desktop, 60+ upload destinations, and
 a full command line.
 
-[Features](#features) · [Install](#install) · [Privacy](#privacy) · [Command line](docs/cli.md) · [Desktop support](docs/desktops.md)
+[Features](#features) · [Install](#install) · [Privacy](#privacy) · [Command Line](docs/cli.md) · [Desktop Support](docs/desktops.md)
 
 <table>
 <tr>
@@ -23,21 +23,20 @@ a full command line.
 
 ## Why Captare
 
-- **At home on Linux.** A tray icon, shortcuts registered through your desktop's own
+- **At Home on Linux.** A tray icon, shortcuts registered through your desktop's own
   shortcut settings, a capture overlay that sits above panels, and on KDE your color
   scheme, accent color and font. It works on Wayland and X11 alike.
-- **At home on Windows.** Its own capture, recording, tray and shortcut code, Windows' own
-  text recognition, entries in Explorer's menus if you want them, and ffmpeg included in
-  the installer.
-- **Pixel-exact on high-resolution screens.** Every monitor is captured at its native
+- **At Home on Windows.** Its own capture, recording, tray and shortcut code, Windows' own
+  text recognition, and entries in Explorer's menus if you want them.
+- **Pixel-Exact on High-Resolution Screens.** Every monitor is captured at its native
   resolution, including mixed and fractional scaling: a region spanning a 2× and a 1×
   screen comes out sharp.
 - **Light.** About 30 MB of memory in the tray, no CPU use while idle, and the overlay
   draws at your monitor's full refresh rate.
-- **Private by default.** No account and no telemetry: nothing leaves your computer
+- **Private by Default.** No account and no telemetry: nothing leaves your computer
   unless you upload something. On its own, Captare only checks for updates (which you can
-  turn off) and downloads ffmpeg if its own copy is missing or outdated. [More below](#privacy).
-- **Compatible with ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
+  turn off) and keeps its own copy of FFmpeg up to date. [More below](#privacy).
+- **Compatible With ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
 
 ## Features
 
@@ -49,13 +48,13 @@ automatic (interval) capture, and scrolling capture that stitches a long page wh
 scroll. Annotate right in the capture overlay before saving; its toolbar follows the mouse
 from monitor to monitor.
 
-### Screen recording
+### Screen Recording
 
 Region, window or whole screen to **MP4, WebM or MKV**, or to **GIF, WebP or APNG**, with
 hardware encoding (VA-API on Linux; NVENC, AMF or Quick Sync on Windows), system audio and microphone, a countdown, a time limit, and a
-small floating bar to stop or discard.
+small floating bar to stop or discard. FFmpeg is included, so there is nothing to set up.
 
-### Annotation editor
+### Annotation Editor
 
 <img src="docs/screenshots/editor.png" width="760" alt="The annotation editor">
 
@@ -65,23 +64,23 @@ crop; with shadows, fills, undo/redo and zoom. 32 image effects (borders, rounde
 shadows, backgrounds, torn edges, watermarks, color adjustments…) combine into reusable
 presets.
 
-### After capture, automatically
+### After Capture, Automatically
 
 Choose what happens after each capture: apply effects, open the editor, copy, pin to the
 screen, save, upload, shorten the link, copy the URL, show a QR code, recognize text (OCR),
 scan QR codes, run your own commands… Workflows bundle a capture with its own steps and
 shortcut, like "region → blur → upload to S3 → copy link".
 
-### Upload anywhere
+### Upload Anywhere
 
 | | |
 |---|---|
-| **Image and file hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
-| **Cloud storage** | Dropbox, Google Drive, OneDrive, Box, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
-| **Your own server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
+| **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
+| **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
+| **Your Own Server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
 | **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |
-| **Short links** | is.gd, v.gd, TinyURL, da.gd, Bitly, Kutt, YOURLS, Shlink, Polr and more |
-| **Anything else** | Custom uploaders in ShareX's `.sxcu` format: import them, or write your own with the built-in guide ([docs](docs/custom-uploaders.md)) |
+| **Short Links** | is.gd, v.gd, TinyURL, da.gd, Bitly, Kutt, YOURLS, Shlink, Polr and more |
+| **Anything Else** | Custom uploaders in ShareX's `.sxcu` format: import them, or write your own with the built-in guide ([docs](docs/custom-uploaders.md)) |
 
 A destination can have several accounts, and each workflow can name fallback destinations
 to try when an upload fails.
@@ -91,7 +90,8 @@ to try when an upload fails.
 <img src="docs/screenshots/history.png" width="760" alt="The History window on Linux, with the details of the selected item">
 
 Every capture and upload, with thumbnails, search, tags, statistics, and filters by type,
-host, date and favorites.
+host, date and favorites. Click one to look at it: pictures open large, and videos (with
+sound), GIFs and other animations play right there, on Home, in History and in the Archive.
 
 Right-click one or several items, on Home or in History, for everything you can do with
 them: open, copy (the image, the file, its path, or the link as plain text, HTML, BBCode or
@@ -109,14 +109,14 @@ Captare can pack captures older than 90 days (or an age you choose) into archive
 follow your folder layout, such as one per month. Originals are removed only after every
 file has been read back from the archive and matches. It's off until you turn it on.
 
-- **Ten formats:** 7z (the default on Windows), tar.zst (the default on Linux), Zip,
+- **Ten Formats:** 7z (the default on Windows), tar.zst (the default on Linux), Zip,
   tar.xz, tar.gz, tar.bz2, tar.lz4, tar.lz, tar.br and plain tar. All are lossless and open
   in other programs too.
-- **Optional encryption:** with a post-quantum key (ML-KEM-768 + X25519, in the
+- **Optional Encryption:** with a post-quantum key (ML-KEM-768 + X25519, in the
   [age](https://age-encryption.org/) format), a classic key or a password.
-- **On your destinations too:** files Captare uploaded to storage such as S3, SFTP or
+- **On Your Destinations Too:** files Captare uploaded to storage such as S3, SFTP or
   WebDAV can be archived there.
-- **A viewer** to search, preview, open and save archived files without unpacking them.
+- **A Viewer** to search, preview, play, open and save archived files without unpacking them.
 
 ### Tools
 
@@ -126,7 +126,7 @@ remover, photo and pixel editors, GIF maker and trimmer, video converter, trimme
 thumbnailer, metadata viewer and remover, directory indexer, clipboard viewer, monitor
 test patterns, mouse highlighter and more.
 
-### And
+### And More
 
 - A complete [command line](docs/cli.md) for scripts and shortcuts, with shell completions
   and a manual page for every command.
@@ -159,14 +159,12 @@ Download a package from the [Releases page](../../releases):
 | **Windows** | `Captare-*-setup.exe` | The installer. See [status](#status). |
 | **Windows** | `Captare-*-x64.msi` | The same, as a Windows Installer package. |
 
-**ffmpeg** (recording and the video tools) needs no setup. The Windows installers include
-it, and the Arch, Debian and Fedora packages install it along with Captare. Captare uses an
-ffmpeg installed in the system's program folders first (such as `/usr/bin` or
-`C:\Program Files\ffmpeg`), then its own copy. If there is neither, it downloads its own
-copy the first time one is needed and checks it against a known SHA-256 checksum. The
-update check keeps that copy up to date; an ffmpeg from your system is left to the system.
+**FFmpeg** (recording, video previews and the video tools) needs no setup: every package
+carries Captare's own copy, and Captare uses that one, whatever else is installed. The
+update check keeps it up to date. Should the copy ever be missing, Captare downloads it
+again and checks it against a SHA-256 checksum.
 
-**Optional helpers**, used when installed: GStreamer with PipeWire (screen recording on
+**Optional Helpers**, used when installed: GStreamer with PipeWire (screen recording on
 Wayland), `tesseract` (text recognition on Linux; Windows has its own) and your desktop's
 `xdg-desktop-portal` backend. [docs/desktops.md](docs/desktops.md) lists the exact
 packages for each desktop.
@@ -177,9 +175,10 @@ packages for each desktop.
   capture asks for permission. Text recognition needs `tesseract`, which the sandbox doesn't
   include: use a native package or the AppImage for it. Run commands as `flatpak run io.github.captare.Captare region`.
 - **AppImage:** uses `tesseract` from your system when it's installed.
-- Both download their own `ffmpeg` when the system (or the sandbox) has none.
+- Videos play without sound in the Flatpak's previews: its sandbox has no access to the
+  speakers.
 
-### Build from source
+### Build From Source
 
 You need Rust (stable) and the development files of fontconfig, freetype, libxkbcommon,
 libxcb, Wayland and Vulkan.
@@ -194,7 +193,7 @@ scripts/install.sh                # installs to ~/.local (or: sudo scripts/insta
 on each system (Linux, Windows), running a development copy next to your installed
 one, tests, debugging, and building every package format.
 
-## Getting started
+## Getting Started
 
 1. Start Captare from your app menu. It lives in the tray.
 2. Press <kbd>Ctrl</kbd>+<kbd>Print</kbd> to capture a region, or <kbd>Print</kbd> for the
@@ -210,41 +209,41 @@ From a terminal: `captare region`, `captare fullscreen`, `captare upload file.pn
 
 Captare doesn't collect anything, and has nothing to collect it with.
 
-- **No account, telemetry, analytics or crash reporting.** The app makes two requests on
-  its own. One is the ffmpeg download from GitHub, once, if recording or a video tool
-  needs it and it's missing. The other is the update check: once a day (at midnight by
+- **No Account, Telemetry, Analytics or Crash Reporting.** The app makes one request on
+  its own, the update check: once a day (at midnight by
   default) it asks GitHub for the latest release of Captare, sending nothing but Captare's
-  version in the User-Agent. If Captare uses its own ffmpeg, the same check asks GitHub
-  for a newer ffmpeg release and installs it without asking, after comparing it with the
-  SHA-256 checksum GitHub lists and trying it out. Turn the check off in Application
+  version in the User-Agent. The same check asks GitHub for a newer release of FFmpeg
+  for Captare's own copy and installs it without asking, after comparing it with the
+  SHA-256 checksum GitHub lists and trying it out. (Only if its own copy is missing, as in
+  a build without it, does Captare download FFmpeg when you first need it.) Turn the check off in Application
   Settings → Updates. Updates of Captare itself are downloaded and installed only when you
   agree, and only when the release's checksums carry both of Captare's signatures (Ed25519
   and post-quantum ML-DSA) and the download matches them.
-- **Post-quantum encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
+- **Post-Quantum Encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
   offers the hybrid post-quantum key exchange X25519MLKEM768 first, and SFTP offers
   mlkem768x25519; servers that don't support it yet fall back to X25519.
-- **Network access only when you ask for it:** uploading or shortening to a destination
+- **Network Access Only When You Ask for It:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
   image with an AI model you configured yourself (with your own key, or a local model).
-- **Your data stays on your computer:** settings in `~/.config/captare/config.toml` (under
+- **Your Data Stays on Your Computer:** settings in `~/.config/captare/config.toml` (under
   `%APPDATA%` on Windows), passwords and API keys in a separate `secrets.toml` that only
   you can read (encrypted for your account on Windows; the command line never prints
   them), and the history in a local database you can turn off, prune or clear. Uploaded
   files get random names by default, so they don't reveal the program or the time of a
   capture.
-- **Logs and crash reports stay on your computer too:** Captare keeps a log of what it did
+- **Logs and Crash Reports Stay on Your Computer Too:** Captare keeps a log of what it did
   for 14 days (you can change that or turn it off), without passwords, keys, tokens or
   what you capture, copy or upload. It's only shared if you send it to someone.
-- **Saved passwords stay with their server:** with "Allow insecure HTTP" on, a destination
+- **Saved Passwords Stay With Their Server:** with "Allow insecure HTTP" on, a destination
   with a saved password or key still only uses https (plain http only to your own
   computer or local network), and an imported settings file can't point saved
   passwords at another server or proxy.
-- **Image metadata:** when you bring in a photo with location, camera or date
+- **Image Metadata:** when you bring in a photo with location, camera or date
   information, Captare asks whether to remove it before uploading (or always removes or
   keeps it, as you choose).
 - **Redaction:** blur and pixelate tools in the editor and capture overlay hide secrets
   before you share.
-- **Screen access goes through your desktop:** on Wayland, the desktop grants screen
+- **Screen Access Goes Through Your Desktop:** on Wayland, the desktop grants screen
   capture, and you can revoke it in its settings.
 
 ### Security
@@ -254,7 +253,7 @@ every redirect, caps response sizes, decodes untrusted images with size and memo
 limits, parses `.sxcu` files with strict limits, and talks to its running instance over a
 private, token-protected socket.
 
-## Desktop support
+## Desktop Support
 
 | | |
 |---|---|
@@ -268,7 +267,7 @@ Details: [docs/desktops.md](docs/desktops.md).
 
 On **Windows**, the packages are built for 64-bit (x64) systems and tested on Windows 11.
 
-## Built with
+## Built With
 
 - **[Rust](https://www.rust-lang.org/)**, for speed and memory safety.
 - **[gpui](https://gpui-ce.github.io/)** (community edition): the GPU-accelerated UI
@@ -281,7 +280,7 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
   **[ksni](https://github.com/iovxw/ksni)** for the tray icon.
 - **SQLite** ([rusqlite](https://github.com/rusqlite/rusqlite)) for the history, and
   **[ureq](https://github.com/algesten/ureq)** with rustls for uploads.
-- **GStreamer** / **PipeWire** and **ffmpeg** for recording, **Tesseract** for text
+- **GStreamer** / **PipeWire** and **FFmpeg** for recording, **Tesseract** for text
   recognition.
 - Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
   coding assistant.
@@ -292,7 +291,7 @@ crates/
   captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
   captare-image    annotation document and renderer, effects, encoders, image tools
   captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
-  captare-tools    OCR, QR, hashing, colors, ffmpeg tools, indexer, folder watcher
+  captare-tools    OCR, QR, hashing, colors, FFmpeg tools, video playback, indexer, folder watcher
   captare          the app: tray, overlay, editor, windows, command line
 ```
 

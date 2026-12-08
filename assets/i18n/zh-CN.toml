@@ -1294,6 +1294,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "无法重命名文件：{error}"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "在更大的窗口中播放"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "忽略"
 
@@ -1538,6 +1541,9 @@
 "Last 30 Days" = "最近 30 天"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "该链接指向网页，而不是文件本身"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "更多操作"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -1566,6 +1572,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "无法清除历史记录：{error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "从链接加载"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "无法加载：{error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "第 {index} 个，共 {count} 个"
@@ -1943,37 +1955,34 @@
 "Other" = "其他"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "未启动"
+"Not Started" = "未启动"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "未激活"
+"Not Active" = "未激活"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "打开文件夹"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "捕获区域"
+"Capture a Region" = "捕获区域"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "捕获整个屏幕"
+"Capture the Whole Screen" = "捕获整个屏幕"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "捕获活动窗口"
+"Capture the Active Window" = "捕获活动窗口"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "录制屏幕区域"
+"Record a Region of the Screen" = "录制屏幕区域"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "上传文件"
+"Open an Image in the Editor" = "在编辑器中打开图像"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "在编辑器中打开图像"
+"Open a Window or Page" = "打开窗口或页面"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "打开窗口或页面"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "所有命令和选项"
+"Every Command and Option" = "所有命令和选项"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "命令行"
@@ -2021,7 +2030,7 @@
 "Available" = "可用"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "未安装"
+"Not Installed" = "未安装"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "视频工具（FFmpeg）"
@@ -3304,6 +3313,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "原始大小 (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "无法播放此文件：{error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "其中没有可读取的画面"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "录制未完成"
 
@@ -3762,9 +3777,6 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "下一个"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "播放"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "隐藏控件 (H)"
@@ -4667,25 +4679,22 @@
 "Open Video" = "打开视频"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "无法读取视频：{error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "无法解码：{error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "无法打开：{error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "无视频"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · 不播放音频"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "打开视频以播放"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Play / Pause (Space)" = "播放 / 暂停 (Space)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "打开声音 (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "关闭声音 (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "修剪…"

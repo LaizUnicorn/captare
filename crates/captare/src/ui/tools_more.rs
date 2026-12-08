@@ -206,7 +206,7 @@ impl Stale {
 
 /// A horizontal slider. `on_change` receives the new value (snapped to `step`).
 #[allow(clippy::too_many_arguments)]
-fn slider<V: 'static>(
+pub(crate) fn slider<V: 'static>(
     id: &str,
     value: f32,
     min: f32,

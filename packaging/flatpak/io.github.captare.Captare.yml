@@ -43,6 +43,7 @@ modules:
     buildsystem: simple
     build-commands:
       - scripts/build-release.sh --locked
+      - scripts/fetch-ffmpeg.sh
       # DESTDIR=/ : a packaging install (keeps Exec=captare, skips cache updates).
       - DESTDIR=/ scripts/install.sh /app
       # Desktop integration that only makes sense outside the sandbox.

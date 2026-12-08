@@ -70,7 +70,7 @@
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Folder" = "Upload Folder"
 
-# crates/captare/src/app.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Upload Files" = "Upload Files"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
@@ -619,9 +619,6 @@
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Next"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "Play"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Close (Esc)" = "Close (Esc)"
@@ -1625,7 +1622,7 @@
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs
 "{n} item selected" = { one = "{n} item selected", other = "{n} items selected" }
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
 "Open from Archive" = "Open from Archive"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
@@ -1786,6 +1783,9 @@
 
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Cannot rename the file: {error}"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "Play in a Larger Window"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Open File" = "Open File"
@@ -1961,7 +1961,7 @@
 # crates/captare/src/ui/history_window/views.rs
 "No history yet - captures and uploads appear here." = "No history yet - captures and uploads appear here."
 
-# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Loading…"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -2007,6 +2007,9 @@
 "Last 30 Days" = "Last 30 Days"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "the link leads to a web page, not to the file itself"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "More Actions"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -2035,6 +2038,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Cannot clear the history: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "Load from Link"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "Cannot load it: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} of {count}"
@@ -2388,37 +2397,34 @@
 "Changelog" = "Changelog"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "Not started"
+"Not Started" = "Not Started"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "Not active"
+"Not Active" = "Not Active"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "Open Folder"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "Capture a region"
+"Capture a Region" = "Capture a Region"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "Capture the whole screen"
+"Capture the Whole Screen" = "Capture the Whole Screen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "Capture the active window"
+"Capture the Active Window" = "Capture the Active Window"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "Record a region of the screen"
+"Record a Region of the Screen" = "Record a Region of the Screen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "Upload files"
+"Open an Image in the Editor" = "Open an Image in the Editor"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "Open an image in the editor"
+"Open a Window or Page" = "Open a Window or Page"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "Open a window or page"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "Every command and option"
+"Every Command and Option" = "Every Command and Option"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "Command Line"
@@ -2466,7 +2472,7 @@
 "Available" = "Available"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "Not installed"
+"Not Installed" = "Not Installed"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "Video Tools (FFmpeg)"
@@ -4292,6 +4298,21 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Original Size (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "Cannot play this file: {error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "it has no pictures that can be read"
+
+# crates/captare/src/ui/player.rs
+"Play / Pause (Space)" = "Play / Pause (Space)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "Sound On (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "Sound Off (M)"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "Recording not finished"
 
@@ -4691,7 +4712,7 @@
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Choose Watermark Image" = "Choose Watermark Image"
 
-# crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/video.rs
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Reading video…" = "Reading video…"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
@@ -5475,25 +5496,13 @@
 "Open Video" = "Open Video"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "Cannot read video: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "Cannot decode: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "Cannot open: {error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "No video"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · audio not played"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "Open a Video to Play It"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Play / Pause (Space)" = "Play / Pause (Space)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "Trim…"

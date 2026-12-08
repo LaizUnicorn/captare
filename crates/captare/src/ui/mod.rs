@@ -17,6 +17,7 @@ pub mod motion;
 pub mod scroll;
 pub mod overlay;
 pub mod pin;
+pub mod player;
 pub mod progress;
 pub mod recording;
 pub mod scroll_capture;

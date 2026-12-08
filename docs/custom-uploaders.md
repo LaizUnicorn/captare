@@ -1,4 +1,4 @@
-# Custom uploaders
+# Custom Uploaders
 
 **Captare's custom uploader format is ShareX's `.sxcu`.** There is no Captare dialect:
 
@@ -145,7 +145,7 @@ Captare is a little more lenient than ShareX, so that hand-written files work:
 When you save, Captare lists any spot that relies on these leniencies ("works in Captare
 but not in ShareX"), so a file you share behaves the same in ShareX.
 
-## Interactive functions
+## Interactive Functions
 
 `{inputbox}` / `{prompt}`, `{select}` and `{outputbox}` open small dialogs during the upload
 (also during **Test**), as in ShareX. Cancelling an input or selection cancels the upload.
@@ -154,7 +154,7 @@ but not in ShareX"), so a file you share behaves the same in ShareX.
 `{select}` takes its first value, `{inputbox:title|default}` its default (an `{inputbox}`
 without a default fails), and `{outputbox}` text is printed to standard error.
 
-## Old files and `Version`
+## Old Files and `Version`
 
 ShareX changed the syntax twice; Captare reads all three generations:
 
@@ -173,7 +173,7 @@ files without `Body`, sends `POST` as multipart and moves the arguments of other
 into the query string (ShareX 12.4's migration). Hand-written files that omit `Version`
 but already use `{…}` syntax keep it.
 
-## Captare-only options
+## Captare-Only Options
 
 There are none: everything Captare needs is expressed in ShareX's fields, and Captare
 writes no keys of its own. Unknown keys in an imported file are ignored (as ShareX does)
@@ -182,7 +182,7 @@ one optional `"Captare"` object, which ShareX ignores (it reads `.sxcu` files wi
 Newtonsoft.Json's default `MissingMemberHandling.Ignore` and skips members it cannot
 read), and "Export…" leaves it out.
 
-## Not supported
+## Not Supported
 
 - XPath functions other than `string()`, `text()`, `last()` and `local-name()`/`name()` in
   predicates (e.g. `concat`, `substring-after`), axes other than child and `//`, and

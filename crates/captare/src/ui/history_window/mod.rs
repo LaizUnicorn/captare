@@ -143,6 +143,8 @@ pub struct HistoryWindow {
     /// An action failed (shown under the toolbar until dismissed).
     notice: Option<String>,
     sort: HistorySort,
+    /// Plays the selected entry's file in the side panel.
+    player: Option<Entity<crate::ui::player::Player>>,
     /// Scroll state of the (virtualized) list view.
     list_scroll: gpui::UniformListScrollHandle,
     /// Scroll state of the grid view.
@@ -258,6 +260,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 loading: false,
                 error: None,
                 notice: None,
+                player: None,
                 sort: HistorySort::Newest,
                 list_scroll: gpui::UniformListScrollHandle::new(),
                 grid_scroll: gpui::ScrollHandle::new(),
@@ -1032,6 +1035,9 @@ impl HistoryWindow {
             View::Grid => self.grid(&t, cx),
             View::Stats => self.stats_view(&t, cx),
         };
+        if bulk || !show_preview {
+            self.player = None;
+        }
         let preview = selected.filter(|_| show_preview).map(|e| if bulk { self.bulk_panel(&t, cx) } else { self.preview(&e, &t, window, cx) });
         let items = self.menu.open.and_then(|id| self.context_menu(id, cx));
         if items.is_none() {

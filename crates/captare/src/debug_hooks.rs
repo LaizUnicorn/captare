@@ -99,8 +99,8 @@ pub const OVERLAY_FRAMES: &str = "CAPTARE_TEST_OVERLAY_FRAMES";
 /// inside the app (with [`OVERLAY_FRAMES`], measures frame pacing without input).
 pub const OVERLAY_GLIDE: &str = "CAPTARE_TEST_OVERLAY_GLIDE";
 
-/// Set to leave the capture animation visible to screen capture (so a test can grab it);
-/// a number also sets its length in milliseconds.
+/// Set to leave the capture animation and the recording bar visible to screen capture (so a
+/// test can grab them); a number also sets the animation's length in milliseconds.
 pub const FLASH_VISIBLE: &str = "CAPTARE_TEST_FLASH_VISIBLE";
 
 /// Crash 4 s after the start, to see the report: `panic`, or `native` for an invalid

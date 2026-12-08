@@ -160,7 +160,7 @@ pub(crate) fn log_contents(video: &Path, secs: f64, fps: u32) {
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
-    let Some(ff) = captare_core::programs::installed_ffmpeg() else { return };
+    let Some(ff) = captare_core::programs::own_ffmpeg() else { return };
     let mut c = Command::new(ff);
     c.args(["-hide_banner", "-nostdin", "-i"]).arg(path_arg(video));
     // Without an output ffmpeg only prints what the file's header says.
