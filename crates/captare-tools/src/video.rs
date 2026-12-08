@@ -79,7 +79,30 @@ fn probe_with_ffmpeg(ffmpeg: &Path, input: &str) -> Result<ProbeInfo> {
     c.args(["-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", input]);
     // It exits with an error, as there is no output file: only the summary matters.
     let out = proc::run(c, None, Duration::from_secs(30), None, None)?;
-    parse_summary(&String::from_utf8_lossy(&out.stderr)).ok_or_else(|| anyhow::anyhow!("ffmpeg failed: {}", out.stderr_tail()))
+    let mut info = parse_summary(&String::from_utf8_lossy(&out.stderr)).ok_or_else(|| anyhow::anyhow!("ffmpeg failed: {}", out.stderr_tail()))?;
+    if info.duration_secs <= 0.0 {
+        match measure_duration(ffmpeg, input) {
+            Ok(d) => info.duration_secs = d,
+            Err(e) => log::debug!("the duration can't be measured: {e:#}"),
+        }
+    }
+    Ok(info)
+}
+
+/// The duration of a file whose header has none (a browser's recordings): read through it,
+/// without decoding, and see where it ends.
+fn measure_duration(ffmpeg: &Path, input: &str) -> Result<f64> {
+    let mut c = proc::tool_command(ffmpeg);
+    c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input]);
+    c.args(["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-progress", "pipe:1", "-f", "null", "-"]);
+    let out = proc::run(c, None, Duration::from_secs(120), None, None)?;
+    last_time(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| anyhow::anyhow!("ffmpeg failed: {}", out.stderr_tail()))
+}
+
+/// The last position in what `-progress` prints, in seconds.
+fn last_time(progress: &str) -> Option<f64> {
+    let us = progress.lines().rev().find_map(|l| l.trim().strip_prefix("out_time_us=")?.parse::<f64>().ok())?;
+    (us > 0.0).then_some(us / 1e6)
 }
 
 /// Read ffmpeg's summary of its input; `None` when it lists no stream. The size is the one
@@ -451,8 +474,15 @@ pub fn extract_frames(input: &Path, opts: &ThumbnailOptions) -> Result<Vec<(f64,
     let ffmpeg = ffmpeg()?;
     let dur = info.duration_secs.max(0.0);
     let mut frames = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let t = if dur > 0.0 { dur * (i as f64 + 0.5) / count as f64 } else { 0.0 };
+    let mut times: Vec<f64> = (0..count).map(|i| dur * (i as f64 + 0.5) / count as f64).collect();
+    if dur > 0.0 {
+        // Only used when there is nothing else: the pictures can end long before the sound.
+        times.push(0.0);
+    }
+    for (i, t) in times.into_iter().enumerate() {
+        if i == count as usize && !frames.is_empty() {
+            break;
+        }
         let mut c = proc::tool_command(&ffmpeg);
         c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss"]);
         c.arg(format!("{t:.3}"));
@@ -573,6 +603,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(vid.parent().unwrap());
     }
 
+    /// One picture a second long under four seconds of sound: its middle has no picture.
+    #[test]
+    fn a_thumbnail_when_the_pictures_end_early() {
+        let Some(vid) = scratch() else { return };
+        let v = vid.with_file_name("long-sound.mkv");
+        let mut c = proc::tool_command(ffmpeg().unwrap());
+        c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5:duration=1", "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]).arg(&v);
+        assert!(c.status().unwrap().success());
+        let one = ThumbnailOptions { count: 1, width: 64, ..Default::default() };
+        assert_eq!(extract_frames(&v, &one).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(vid.parent().unwrap());
+    }
+
     #[test]
     fn reads_ffmpegs_summary() {
         let text = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'C:\\Video: x\\a 1x2, b.mp4':\n  Metadata:\n    encoder         : Lavf62\n  Duration: 01:02:03.50, start: 0.000000, bitrate: 134 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 42 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp, 70 kb/s (default)\nAt least one output file must be specified\n";
@@ -591,6 +634,25 @@ mod tests {
             assert_eq!((i.width, i.height), (1080, 1920));
         }
         assert!(parse_summary("a.txt: Invalid data found when processing input\n").is_none());
+    }
+
+    #[test]
+    fn duration_missing_in_the_header() {
+        assert_eq!(last_time("out_time_us=N/A\nprogress=continue\nout_time_us=2500000\nout_time=00:00:02.500000\nprogress=end\n"), Some(2.5));
+        assert_eq!(last_time("out_time_us=0\nprogress=end\n"), None);
+        assert_eq!(last_time(""), None);
+        if !ffmpeg_available() {
+            return eprintln!("ffmpeg missing, skipping");
+        }
+        // Written to a pipe, as browsers do: the duration can't be filled in at the end.
+        let mut c = proc::tool_command(ffmpeg().unwrap());
+        c.args(["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=64x48:rate=10", "-c:v", "mpeg4", "-f", "matroska", "pipe:1"]);
+        let video = proc::run(c, None, Duration::from_secs(30), None, None).unwrap().stdout;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("recorded.mkv");
+        std::fs::write(&f, video).unwrap();
+        let d = probe(&f).unwrap().duration_secs;
+        assert!((d - 3.0).abs() < 0.2, "{d}");
     }
 
     #[test]

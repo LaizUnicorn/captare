@@ -33,13 +33,13 @@ impl Uploader for Gist {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("client_id", "OAuth client ID (for Sign in)", Secret)
+            SettingField::new("client_id", "OAuth Client ID (for Sign in)", Secret)
                 .help("GitHub → Settings → Developer settings → OAuth Apps → New, callback URL http://127.0.0.1:41785/callback. Or skip sign-in and paste a token below."),
-            SettingField::new("client_secret", "OAuth client secret", Secret),
+            SettingField::new("client_secret", "OAuth Client Secret", Secret),
             SettingField::new("sign_in", "Account", OAuthSignIn),
-            SettingField::new("token", "Personal access token (alternative)", Secret).help("Fine-grained token with the \"Gists: write\" permission."),
-            SettingField::new("public", "Public gist", Bool).default("false"),
-            SettingField::new("raw_url", "Return raw URL", Bool).default("false"),
+            SettingField::new("token", "Personal Access Token (alternative)", Secret).help("Fine-grained token with the \"Gists: write\" permission."),
+            SettingField::new("public", "Public Gist", Bool).default("false"),
+            SettingField::new("raw_url", "Return Raw URL", Bool).default("false"),
             SettingField::new("api_url", "API URL (GitHub Enterprise)", Text).default("https://api.github.com"),
         ]
     }
@@ -102,14 +102,14 @@ impl Uploader for Pastebin {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("dev_key", "Developer API key", Secret).help("From https://pastebin.com/doc_api"),
+            SettingField::new("dev_key", "Developer API Key", Secret).help("From https://pastebin.com/doc_api"),
             SettingField::new("username", "Username (optional)", Text).help("Log in to paste into your account"),
             SettingField::new("password", "Password", Secret),
-            SettingField::new("user_key", "User key (filled in automatically after login)", Secret),
-            SettingField::new("raw", "Return raw link", Bool).default("false"),
+            SettingField::new("user_key", "User Key (filled in automatically after login)", Secret),
+            SettingField::new("raw", "Return Raw Link", Bool).default("false"),
             SettingField::new("privacy", "Visibility", Choice(vec!["public".into(), "unlisted".into(), "private".into()])).default("unlisted"),
             SettingField::new("expire", "Expiration", Choice(["N", "10M", "1H", "1D", "1W", "2W", "1M", "6M", "1Y"].map(String::from).to_vec())).default("N"),
-            SettingField::new("format", "Syntax highlighting", Text).default("text"),
+            SettingField::new("format", "Syntax Highlighting", Text).default("text"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -278,8 +278,8 @@ impl Uploader for Hastebin {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server URL", Text).help("e.g. https://hastebin.example - documents are POSTed to /documents."),
-            SettingField::new("token", "Bearer token (optional)", Secret),
-            SettingField::new("raw", "Return raw URL", Bool).default("false"),
+            SettingField::new("token", "Bearer Token (optional)", Secret),
+            SettingField::new("raw", "Return Raw URL", Bool).default("false"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -408,7 +408,7 @@ impl Uploader for PasteEe {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "Application / user key", Secret).help("From https://paste.ee/account/api"),
+            SettingField::new("api_key", "Application / User Key", Secret).help("From https://paste.ee/account/api"),
             SettingField::new("syntax", "Syntax", Text).default("autodetect"),
             SettingField::new("encrypted", "Encrypted (paste.ee client-side flag)", Bool).default("false"),
         ]
@@ -448,7 +448,7 @@ impl Uploader for Upaste {
         Category::Paste
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("user_key", "User key (optional)", Secret), SettingField::new("public", "Public", Bool).default("false")]
+        vec![SettingField::new("user_key", "User Key (optional)", Secret), SettingField::new("public", "Public", Bool).default("false")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let text = text_of(data)?;
@@ -483,8 +483,8 @@ impl Uploader for OneTimeSecret {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("username", "Account email (optional)", Text),
-            SettingField::new("api_key", "API key (optional)", Secret),
+            SettingField::new("username", "Account Email (optional)", Text),
+            SettingField::new("api_key", "API Key (optional)", Secret),
             SettingField::new("ttl", "Lifetime (seconds)", Number).default("604800"),
             SettingField::new("passphrase", "Passphrase (optional)", Secret),
         ]
@@ -578,11 +578,11 @@ impl Uploader for PrivateBin {
             SettingField::new("url", "Instance URL", Text).default("https://privatebin.net/"),
             SettingField::new("expire", "Expiration", Choice(["5min", "10min", "1hour", "1day", "1week", "1month", "1year", "never"].map(String::from).to_vec())).default("1week"),
             SettingField::new("format", "Format", Choice(vec!["plaintext".into(), "syntaxhighlighting".into(), "markdown".into()])).default("plaintext"),
-            SettingField::new("burn", "Burn after reading", Bool).default("false"),
-            SettingField::new("discussion", "Open discussion", Bool).default("false"),
-            SettingField::new("paste_password", "Paste password (optional)", Secret),
-            SettingField::new("username", "HTTP auth user (optional)", Text),
-            SettingField::new("password", "HTTP auth password", Secret),
+            SettingField::new("burn", "Burn After Reading", Bool).default("false"),
+            SettingField::new("discussion", "Open Discussion", Bool).default("false"),
+            SettingField::new("paste_password", "Paste Password (optional)", Secret),
+            SettingField::new("username", "HTTP Auth User (optional)", Text),
+            SettingField::new("password", "HTTP Auth Password", Secret),
         ]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {

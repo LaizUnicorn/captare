@@ -187,7 +187,7 @@ impl MainWindow {
             card(Some(tr("Updates")), t)
                 .child(row(
                     tr("Check for Updates Automatically"),
-                    Some(tr("Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking")),
+                    Some(tr("Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking")),
                     self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
                     t,
                 ))
@@ -242,7 +242,7 @@ impl MainWindow {
                         Some(tr("Older logs and crash reports are deleted")),
                         segmented(
                             "log-days",
-                            &[(7u32, tr("1 week")), (14, tr("2 weeks")), (30, tr("30 days")), (90, tr("90 days"))],
+                            &[(7u32, tr("1 Week")), (14, tr("2 Weeks")), (30, tr("30 Days")), (90, tr("90 Days"))],
                             &logging.keep_days,
                             |v, cx| {
                                 AppState::update_config(cx, |c| c.logging.keep_days = v);
@@ -1344,7 +1344,7 @@ impl MainWindow {
                                     let meta = std::fs::metadata(&f)?;
                                     anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", tr("The file is too large"));
                                     let text = std::fs::read_to_string(&f)?;
-                                    Ok(Some(toml::from_str::<Config>(&text)?))
+                                    Ok(Some(Config::parse(&text)?))
                                 })
                                 .await;
                             cx.update(|cx| match r {
@@ -1353,8 +1353,9 @@ impl MainWindow {
                                     // enable programs or redirect stored tokens on their own.
                                     let st = AppState::get(cx);
                                     let notes = c.sanitize_import(&st.config, &|id| st.secrets.has_any_for(id));
+                                    let before = AppState::config(cx).clone();
                                     AppState::update_config(cx, |cfg| *cfg = c);
-                                    crate::app::apply_config(cx);
+                                    crate::app::apply_config(&before, cx);
                                     let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };
                                     crate::pipeline::notify_text(tr("Settings imported"), body, cx);
                                 }

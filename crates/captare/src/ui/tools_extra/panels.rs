@@ -88,7 +88,7 @@ impl ExtraView {
                     })),
             );
         }
-        let has = self.result.is_some();
+        let has = self.source.is_some();
         let side = self
             .side_panel(t)
             .child(icon_text_button("pick", "image", tr("Choose Image…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(Pick::Single, cx))))

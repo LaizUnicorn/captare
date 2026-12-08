@@ -243,7 +243,7 @@ impl MainWindow {
                 .child(
                     bare_icon_button("edit", ElementId::Name(format!("hk-edit-{i}").into()), t)
                         .when(editing, |b| b.bg(t.selection_bg()))
-                        .tooltip(tooltip_text(tr("Edit task…")))
+                        .tooltip(tooltip_text(tr("Edit Task…")))
                         .on_click(cx.listener(move |mw, _, _, cx| {
                             mw.hk.selected = Some(i);
                             mw.hk.editing = if mw.hk.editing == Some(i) { None } else { Some(i) };
@@ -365,6 +365,7 @@ impl MainWindow {
             .child(tool("hk-remove", "trash", tr("Remove"), has).when(has, |b| {
                 b.on_click(cx.listener(move |mw, _, _, cx| {
                     let Some(i) = mw.hk.selected else { return };
+                    mw.cancel_recording(cx);
                     AppState::update_config(cx, |c| {
                         if i < c.workflows.len() {
                             c.workflows.remove(i);
@@ -384,6 +385,7 @@ impl MainWindow {
             .child(tool("hk-duplicate", "copy", tr("Duplicate"), has).when(has, |b| {
                 b.on_click(cx.listener(|mw, _, _, cx| {
                     let Some(i) = mw.hk.selected else { return };
+                    mw.cancel_recording(cx);
                     AppState::update_config(cx, |c| {
                         if let Some(w) = c.workflows.get(i).cloned() {
                             let mut copy = w;
@@ -401,7 +403,12 @@ impl MainWindow {
             .child(icon_tool("hk-up", "chevron-up", tr("Move Up"), up).when(up, |b| {
                 b.on_click(cx.listener(|mw, _, _, cx| {
                     let Some(i) = mw.hk.selected.filter(|&i| i > 0) else { return };
-                    AppState::update_config(cx, |c| c.workflows.swap(i - 1, i));
+                    mw.cancel_recording(cx);
+                    AppState::update_config(cx, |c| {
+                        if i < c.workflows.len() {
+                            c.workflows.swap(i - 1, i)
+                        }
+                    });
                     mw.hk.selected = Some(i - 1);
                     mw.hk.editing = mw.hk.editing.map(|e| if e == i { i - 1 } else if e == i - 1 { i } else { e });
                     shortcuts_changed(cx);
@@ -410,6 +417,7 @@ impl MainWindow {
             .child(icon_tool("hk-down", "chevron-down", tr("Move Down"), down).when(down, |b| {
                 b.on_click(cx.listener(|mw, _, _, cx| {
                     let Some(i) = mw.hk.selected else { return };
+                    mw.cancel_recording(cx);
                     AppState::update_config(cx, |c| {
                         if i + 1 < c.workflows.len() {
                             c.workflows.swap(i, i + 1)
@@ -430,6 +438,7 @@ impl MainWindow {
                             cx.notify();
                             return;
                         }
+                        mw.cancel_recording(cx);
                         mw.hk = HotkeyUi::default();
                         AppState::update_config(cx, |c| c.workflows = Config::default().workflows);
                         shortcuts_changed(cx);
@@ -503,31 +512,7 @@ impl MainWindow {
     /// Give row `target` (or a new row) the task `action`.
     fn set_task(&mut self, target: Option<usize>, action: HotkeyAction, cx: &mut Context<Self>) {
         let mut added = None;
-        AppState::update_config(cx, |c| match target.and_then(|i| c.workflows.get_mut(i)) {
-            Some(w) => {
-                // A name that just said what the task was follows the new task.
-                if w.name.trim().is_empty() || w.name == w.action.label() {
-                    w.name = action.label();
-                }
-                w.action = action;
-            }
-            None => {
-                let mut w = Workflow::new(action, None);
-                w.name = unique_name(&w.name, c.workflows.iter().map(|w| w.name.as_str()));
-                c.workflows.push(w);
-                added = Some(c.workflows.len() - 1);
-            }
-        });
-        // Renaming may have made two rows share a name: number the later one.
-        if let Some(i) = target {
-            AppState::update_config(cx, |c| {
-                let name = c.workflows[i].name.clone();
-                if c.workflows.iter().enumerate().any(|(j, w)| j != i && w.name == name) {
-                    let others: Vec<String> = c.workflows.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, w)| w.name.clone()).collect();
-                    c.workflows[i].name = unique_name(&name, others.iter().map(String::as_str));
-                }
-            });
-        }
+        AppState::update_config(cx, |c| added = set_row_task(&mut c.workflows, target, action));
         if added.is_some() {
             self.hk.selected = added;
         }
@@ -542,7 +527,7 @@ impl MainWindow {
             tr("Press a key…").into()
         } else {
             match shortcut {
-                Some(s) => captare_capture::hotkeys::Accelerator::parse(s).map(|a| a.display()).unwrap_or_else(|_| s.to_string()),
+                Some(s) => shortcut_text(s),
                 None => tr("None").into(),
             }
         };
@@ -658,7 +643,7 @@ impl MainWindow {
         true
     }
 
-    /// The row's details under it (Edit task…): name, on/off and its own task settings.
+    /// The row's details under it (Edit Task…): name, on/off and its own task settings.
     #[allow(clippy::too_many_arguments)]
     fn task_editor(&mut self, i: usize, w: &Workflow, n: usize, duplicate: bool, problem: Option<String>, kept_note: Option<String>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let global_task = AppState::config(cx).task.clone();
@@ -918,7 +903,7 @@ impl MainWindow {
         ] {
             d = d.child(line(name, self.choice_picker(ChoiceMenu::WorkflowDest(wi, k), dest_name(id), t, cx).into_any_element()));
         }
-        let effects = task.effects_preset.clone().unwrap_or_else(|| tr("None").to_string());
+        let effects = preset_in_use(AppState::config(cx), task).unwrap_or_else(|| tr("None").to_string());
         d = d.child(line(tr("Image Effects"), self.choice_picker(ChoiceMenu::WorkflowEffects(wi), effects, t, cx).into_any_element()));
         // Fallbacks: tried in order when the upload to the destination above fails.
         d = d.child(label(tr("Fallbacks When an Upload Fails")));
@@ -954,7 +939,7 @@ impl MainWindow {
         if let Some(dir) = &task.screenshots_dir {
             let f = self.bound_text(&format!("wf-dir-{n}-{i}"), dir.display().to_string(), "", move |c, v| {
                 if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                    ts.screenshots_dir = Some(std::path::PathBuf::from(v.trim()));
+                    ts.screenshots_dir = Some(captare_core::fsutil::expand_home(v.trim()));
                 }
             }, window, cx);
             d = d.child(line(tr("Folder"), f));
@@ -1191,18 +1176,48 @@ impl MainWindow {
                 items
             }
             ChoiceMenu::WorkflowEffects(i) => {
-                let current = c.workflows.get(i as usize).and_then(|w| w.task.as_ref()).and_then(|ts| ts.effects_preset.clone());
-                let mut items = vec![MenuItem::action(tr("None"), edit(i, Box::new(|ts| ts.effects_preset = None))).checked(current.is_none())];
-                for p in &c.effect_presets {
-                    let name = p.name.clone();
-                    let checked = current.as_deref() == Some(name.as_str());
-                    items.push(MenuItem::action(name.clone(), edit(i, Box::new(move |ts| ts.effects_preset = Some(name.clone())))).checked(checked));
-                }
-                items
+                let current = c.workflows.get(i as usize).and_then(|w| w.task.as_ref()).and_then(|ts| preset_in_use(c, ts));
+                c.effect_presets
+                    .iter()
+                    .map(|p| {
+                        let name = p.name.clone();
+                        let checked = current.as_deref() == Some(name.as_str());
+                        MenuItem::action(name.clone(), edit(i, Box::new(move |ts| ts.effects_preset = Some(name.clone())))).checked(checked)
+                    })
+                    .collect()
             }
             _ => vec![],
         }
     }
+}
+
+/// Give row `target` the task `action`; a new row when there is none (any more). Returns
+/// the new row's position.
+fn set_row_task(workflows: &mut Vec<Workflow>, target: Option<usize>, action: HotkeyAction) -> Option<usize> {
+    let Some((i, w)) = target.and_then(|i| Some((i, workflows.get_mut(i)?))) else {
+        let mut w = Workflow::new(action, None);
+        w.name = unique_name(&w.name, workflows.iter().map(|w| w.name.as_str()));
+        workflows.push(w);
+        return Some(workflows.len() - 1);
+    };
+    // A name that just said what the task was follows the new task.
+    if w.name.trim().is_empty() || w.name == w.action.label() {
+        w.name = action.label();
+    }
+    w.action = action;
+    // Renaming may have made two rows share a name: number this one.
+    let name = w.name.clone();
+    let others: Vec<String> = workflows.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, w)| w.name.clone()).collect();
+    if let Some(w) = workflows.get_mut(i) {
+        w.name = unique_name(&name, others.iter().map(String::as_str));
+    }
+    None
+}
+
+/// The image effects preset that "Add Image Effects" uses for `task` (the first one unless
+/// another is chosen, as in the pipeline).
+fn preset_in_use(c: &Config, task: &captare_core::TaskSettings) -> Option<String> {
+    task.effects_preset.as_deref().and_then(|n| c.effect_preset(n)).or(c.effect_presets.first()).map(|p| p.name.clone())
 }
 
 /// Width of the hotkey buttons.
@@ -1288,7 +1303,7 @@ mod tests {
         assert!(!["f1", "f12", "insert", "home", "pause", "printscreen"].into_iter().any(super::types_text));
     }
 
-    use super::{helper_binds, shortcut_problem, unique_name};
+    use super::{helper_binds, preset_in_use, set_row_task, shortcut_problem, unique_name};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};
 
@@ -1325,6 +1340,27 @@ mod tests {
         let (binds, example) = helper_binds(&[], "/opt/captare");
         assert!(example);
         assert_eq!(binds[0].argv, vec!["/opt/captare".to_string(), "region".into()]);
+    }
+
+    #[test]
+    fn a_task_chosen_for_a_row_that_is_gone_adds_one() {
+        let region = HotkeyAction::Capture(CaptureKind::Region);
+        let mut w = vec![Workflow::new(region.clone(), None), Workflow::new(HotkeyAction::Ocr, None)];
+        assert_eq!(set_row_task(&mut w, Some(9), HotkeyAction::QrCode), Some(2));
+        assert_eq!(w[2].action, HotkeyAction::QrCode);
+        // A row that is there changes; one name is not used twice.
+        assert_eq!(set_row_task(&mut w, Some(1), region.clone()), None);
+        assert_eq!((w.len(), w[1].action.clone(), w[1].name.clone()), (3, region.clone(), format!("{} 2", region.label())));
+    }
+
+    #[test]
+    fn the_preset_shown_is_the_one_applied() {
+        use captare_core::effects::EffectPreset;
+        let c = captare_core::Config { effect_presets: ["A", "B"].map(|n| EffectPreset { name: n.into(), effects: vec![] }).into(), ..Default::default() };
+        let used = |p: Option<&str>| preset_in_use(&c, &captare_core::TaskSettings { effects_preset: p.map(Into::into), ..Default::default() });
+        assert_eq!(used(None).as_deref(), Some("A"));
+        assert_eq!(used(Some("B")).as_deref(), Some("B"));
+        assert_eq!(used(Some("gone")).as_deref(), Some("A"));
     }
 
     #[test]

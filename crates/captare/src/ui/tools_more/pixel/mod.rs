@@ -27,7 +27,7 @@ mod canvas_view;
 mod draw;
 mod panels;
 
-use draw::{Color, FillMode, Px};
+use draw::{Color, FillMode, History, Px};
 
 /// Largest side the editor accepts (bigger images are offered a downscale).
 const MAX_SIDE: u32 = 512;
@@ -121,8 +121,7 @@ pub(super) struct PixelEditor {
     mirror_y: bool,
     fill_mode: FillMode,
     tolerance: u8,
-    undo: Vec<RgbaImage>,
-    redo: Vec<RgbaImage>,
+    history: History,
     zoom: f32,
     pan: (f32, f32),
     grid: bool,
@@ -169,6 +168,8 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
         let v2 = view.clone();
+        crate::ui::csd::has_edits(window, move |cx| v2.read(cx).unsaved());
+        let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |window, cx| {
             if !v2.read(cx).unsaved() {
                 return true;
@@ -209,8 +210,7 @@ impl PixelEditor {
             mirror_y: false,
             fill_mode: FillMode::Contiguous,
             tolerance: 0,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: History::default(),
             zoom: 16.0,
             pan: (0.0, 0.0),
             grid: true,
@@ -274,8 +274,9 @@ impl PixelEditor {
         self.canvas = Some(img);
         self.name = stem_of(path.as_ref(), "pixel-art");
         self.path = path;
-        self.undo.clear();
-        self.redo.clear();
+        self.history = History::default();
+        self.stroke = None;
+        self.sel_drag = None;
         self.pan = (0.0, 0.0);
         self.fit_pending = true;
         self.show_new = false;
@@ -355,29 +356,25 @@ impl PixelEditor {
 
     fn push_undo(&mut self) {
         if let Some(c) = &self.canvas {
-            self.undo.push(c.clone());
-            if self.undo.len() > 200 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
+            self.history.push(c.clone());
         }
     }
 
     fn do_undo(&mut self) {
-        self.commit_floating();
-        if let (Some(prev), Some(cur)) = (self.undo.pop(), self.canvas.take()) {
-            self.redo.push(cur);
-            self.canvas = Some(prev);
-            self.selection = None;
-            self.invalidate();
-        }
+        self.step_history(History::undo);
     }
 
     fn do_redo(&mut self) {
+        self.step_history(History::redo);
+    }
+
+    fn step_history(&mut self, step: fn(&mut History, &mut RgbaImage) -> bool) {
+        // Not while the mouse is drawing or selecting: that stroke's undo step is still open.
+        if self.stroke.is_some() || self.sel_drag.is_some() {
+            return;
+        }
         self.commit_floating();
-        if let (Some(next), Some(cur)) = (self.redo.pop(), self.canvas.take()) {
-            self.undo.push(cur);
-            self.canvas = Some(next);
+        if self.canvas.as_mut().is_some_and(|c| step(&mut self.history, c)) {
             self.selection = None;
             self.invalidate();
         }
@@ -390,6 +387,9 @@ impl PixelEditor {
             return;
         };
         let out = f(c);
+        if &out == c {
+            return;
+        }
         self.push_undo();
         self.canvas = Some(out);
         self.selection = None;
@@ -571,6 +571,14 @@ impl PixelEditor {
         let m = &ev.keystroke.modifiers;
         let ctrl = m.control || m.platform;
         let k = ev.keystroke.key.as_str();
+        // Typing in the colour field: the keys are its own, not shortcuts.
+        if !self.focus.is_focused(window) && !(ctrl && matches!(k, "s" | "n" | "o")) {
+            if matches!(k, "enter" | "escape") {
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
+            return;
+        }
         match k {
             "z" if ctrl && m.shift => self.do_redo(),
             "z" if ctrl => self.do_undo(),
@@ -660,7 +668,9 @@ impl PixelEditor {
         let Some(img) = self.export_image() else {
             return;
         };
-        let suffix = if self.export_scale > 1 { format!("@{}x", self.export_scale) } else { String::new() };
+        let (w, h) = self.size();
+        let scale = draw::scale_up(w, h, self.export_scale);
+        let suffix = if scale > 1 { format!("@{scale}x") } else { String::new() };
         let name = format!("{}{suffix}.png", self.name);
         let canvas = self.canvas.clone();
         cx.spawn(async move |this, cx| {

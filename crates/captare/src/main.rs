@@ -14,6 +14,8 @@ mod archiving_remote;
 mod changelog;
 mod cli;
 mod command;
+#[cfg(windows)]
+mod console;
 mod crash;
 mod debug_hooks;
 mod diagnostics;
@@ -44,8 +46,11 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::from(cli::code::FAILURE),
         };
     }
+    // Before anything is printed.
+    #[cfg(windows)]
+    console::attach();
     let cli = cli::parse_from(args);
-    let plan = cli::plan(&cli);
+    let plan = cli::checked_plan(&cli);
     let scripted = matches!(plan, Ok(cli::Plan::Script));
     // The app logs Captare's own messages at info; scripted commands keep stderr for
     // results and errors (RUST_LOG still overrides).
@@ -95,49 +100,55 @@ fn main() -> ExitCode {
 /// instance (tray, hotkeys, IPC) and run it.
 fn run_app(command: Option<command::Command>, background: bool, replace: bool) -> anyhow::Result<()> {
     use std::io::IsTerminal;
-    if let Some(cmd) = &command {
-        // Deliver to a running instance when there is one.
-        match ipc::send_to_running(cmd)? {
-            true => {
+    let hand_over = || -> anyhow::Result<bool> {
+        if let Some(cmd) = &command {
+            // Deliver to a running instance when there is one.
+            let sent = ipc::send_to_running(cmd, ipc::START_TIMEOUT)?;
+            if sent {
                 log::info!("handed to the running Captare: {cmd}");
-                return Ok(());
-            }
-            // Commands that only make sense for a running instance: don't start one just
-            // to run them (e.g. `captare stop-recording` when Captare isn't running).
-            false if cli::legacy::only_for_running(cmd) => {
+            } else if cli::legacy::only_for_running(cmd) {
+                // Commands that only make sense for a running instance: don't start one just
+                // to run them (e.g. `captare stop-recording` when Captare isn't running).
                 anyhow::bail!("Captare is not running");
             }
-            false => {}
+            return Ok(sent);
         }
-        if let command::Command::UploadPaths { .. } = cmd
-            && std::io::stderr().is_terminal()
-        {
-            eprintln!("captare: uploading in the app; add --print to upload here and print the links");
+        if replace {
+            return Ok(false);
         }
-    } else if !replace {
         if background {
             // `-b` (autostart) never opens the window, also not the running instance's.
-            match ipc::send_to_running(&command::Command::Status) {
-                Ok(true) => {
-                    log::info!("Captare already runs; nothing to start");
-                    return Ok(());
+            return match ipc::send_to_running(&command::Command::Status, ipc::START_TIMEOUT) {
+                Ok(sent) => {
+                    if sent {
+                        log::info!("Captare already runs; nothing to start");
+                    }
+                    Ok(sent)
                 }
-                Ok(false) => {}
-                // An instance is there (an older version, or one not answering).
+                // An instance is there (an older version, or one not answering), unless it
+                // ended just now.
                 Err(e) => {
                     log::warn!("{e:#}");
-                    return Ok(());
+                    Ok(ipc::running_pid().is_some())
                 }
-            }
-        } else if ipc::send_to_running(&command::Command::ShowMain { page: None })? {
-            log::info!("Captare already runs; it opens its window");
-            return Ok(());
+            };
         }
+        let sent = ipc::send_to_running(&command::Command::ShowMain { page: None }, ipc::START_TIMEOUT)?;
+        if sent {
+            log::info!("Captare already runs; it opens its window");
+        }
+        Ok(sent)
+    };
+    if !ipc::hand_over_or_claim(hand_over, || ipc::claim(replace), ipc::START_TIMEOUT)? {
+        return Ok(());
     }
-    // A quitting instance may still hold the lock for a moment.
-    if !replace && ipc::running_pid().is_some() && !ipc::wait_until_gone(ipc::EXIT_TIMEOUT) {
-        anyhow::bail!("another Captare instance is running but not answering (start with --replace to take over)");
+    if let Some(command::Command::UploadPaths { .. }) = &command
+        && std::io::stderr().is_terminal()
+    {
+        eprintln!("captare: uploading in the app; add --print to upload here and print the links");
     }
+    #[cfg(windows)]
+    console::detach();
     app::run(command, background, replace);
     Ok(())
 }

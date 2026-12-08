@@ -22,6 +22,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod area;
 mod finish;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -500,13 +502,7 @@ pub(crate) fn ffmpeg() -> Result<PathBuf> {
 /// Check that recording can work before the user selects what to record (a missing ffmpeg
 /// is downloaded here, so this may take a while).
 pub fn check() -> Result<()> {
-    let found = ffmpeg();
-    // GStreamer records there: some formats do without ffmpeg.
-    #[cfg(target_os = "linux")]
-    if crate::session_kind() == crate::SessionKind::Wayland {
-        return Ok(());
-    }
-    found.map(|_| ())
+    ffmpeg().map(|_| ())
 }
 
 /// A file path as an ffmpeg argument: always absolute, so a relative output directory

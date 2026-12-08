@@ -114,19 +114,30 @@ fn serve(
 ) -> Result<()> {
     let chunk = (conn.maximum_request_bytes() / 4).clamp(4096, 1 << 20);
     let mut transfers: HashMap<(Window, Atom), IncrTransfer> = HashMap::new();
+    let mut lost = false;
     loop {
-        if *GENERATION.lock().unwrap() != generation && transfers.is_empty() {
+        if transfers.is_empty() && (lost || *GENERATION.lock().unwrap() != generation) {
             return Ok(());
         }
-        let ev = conn.wait_for_event()?;
-        match ev {
-            Event::SelectionClear(e) if e.selection == clipboard => {
-                log::debug!("clipboard (X11): another program has it now");
-                if transfers.is_empty() {
-                    return Ok(());
+        // With a transfer open, look in between: its program may be gone and send nothing.
+        let ev = if transfers.is_empty() {
+            Some(conn.wait_for_event()?)
+        } else {
+            match conn.poll_for_event()? {
+                None => {
+                    use std::os::fd::AsRawFd;
+                    crate::util::poll_readable(conn.stream().as_raw_fd(), 1000);
+                    conn.poll_for_event()?
                 }
+                e => e,
             }
-            Event::SelectionRequest(req) => {
+        };
+        match ev {
+            Some(Event::SelectionClear(e)) if e.selection == clipboard => {
+                log::debug!("clipboard (X11): another program has it now");
+                lost = true;
+            }
+            Some(Event::SelectionRequest(req)) => {
                 let property = if req.property == x11rb::NONE { req.target } else { req.property };
                 let mut ok = true;
                 if req.target == targets_atom {
@@ -163,7 +174,7 @@ fn serve(
                 conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify)?;
                 conn.flush()?;
             }
-            Event::PropertyNotify(e) if e.state == xproto::Property::DELETE => {
+            Some(Event::PropertyNotify(e)) if e.state == xproto::Property::DELETE => {
                 if let Some(t) = transfers.get_mut(&(e.window, e.atom)) {
                     let bytes = &data[&t.data_atom];
                     let end = (t.offset + chunk).min(bytes.len());

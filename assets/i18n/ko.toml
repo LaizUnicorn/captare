@@ -85,16 +85,16 @@
 "Archive" = "아카이브"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "파일 {files}개를 아카이브 {archives}개로: {before} → {after}"
+"{n} file changed since it was packed and was kept" = { other = "파일 {n}개는 압축된 후 변경되어 그대로 두었습니다" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "파일 {count}개는 압축된 후 변경되어 그대로 두었습니다"
+"Files: {files}, archives: {archives}, {before} → {after}" = "파일 {files}개를 아카이브 {archives}개로: {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "보관된 파일 {count}개를 삭제하지 못했습니다. 다음 실행 때 다시 시도합니다"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "파일 {count}개는 너무 커서 업로드 대상에 보관할 수 없습니다"
+"{n} file is too large to archive on its destination" = { other = "파일 {n}개는 너무 커서 업로드 대상에 보관할 수 없습니다" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "기존 키로 잠김: 양자 내성 키가 설정되지 않았습니다"
@@ -243,6 +243,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/about.rs
 "Show in Folder" = "폴더에서 보기"
+
+# crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "사본을 {path}에 저장했습니다"
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "활성화된 사용자 지정 작업 없음"
@@ -690,9 +693,6 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "격자"
-
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "파일 {count}개"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name}은(는) 비밀번호로 잠겨 있습니다"
@@ -2132,7 +2132,7 @@
 "{name}: test upload failed: {error}" = "{name}: 테스트 업로드 실패: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "사용자 지정 업로더 삭제"
+"Delete Custom Uploader" = "사용자 지정 업로더 삭제"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "\"{name}\"을(를) 삭제할까요?"
@@ -2146,12 +2146,6 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "{path}을(를) 삭제할 수 없습니다: {error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "사용자 지정 업로더 가져오기"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "ShareX 사용자 지정 업로더"
-
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "탐색기 통합을 변경할 수 없음"
 
@@ -2162,7 +2156,7 @@
 "Import failed: {error}" = "가져오기 실패: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "사용자 지정 업로더 내보내기"
+"Export Custom Uploader" = "사용자 지정 업로더 내보내기"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "내보낸 위치: {path}"
@@ -2348,7 +2342,7 @@
 "Image Effects" = "이미지 효과"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "프리셋은 \"이미지 효과 추가\" 캡처 후 작업과 도구 → 이미지 효과에서 적용됩니다. \"꾸미기\" 프리셋은 꾸미기 작업에서 사용됩니다."
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "프리셋은 \"이미지 효과 추가\" 캡처 후 작업과 도구 → 이미지 효과에서 적용됩니다. \"꾸미기\" 프리셋은 꾸미기 작업에서 사용됩니다."
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "새 프리셋"
@@ -2969,13 +2963,13 @@
 "Add Image Effects" = "이미지 효과 추가"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "\"이미지 효과 추가\" 작업에서 사용하는 효과 프리셋"
+"Effect preset used by the \"Add Image Effects\" task" = "\"이미지 효과 추가\" 작업에서 사용하는 효과 프리셋"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "이미지 꾸미기"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "\"이미지 꾸미기\" 작업에서 사용하는 효과 프리셋"
+"Effect preset used by the \"Beautify Image\" task" = "\"이미지 꾸미기\" 작업에서 사용하는 효과 프리셋"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "업로드 후"
@@ -3008,7 +3002,7 @@
 "Copied to the Clipboard" = "클립보드에 복사"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "\"URL을 클립보드에 복사\" 작업에서 사용"
+"By the \"Copy URL to Clipboard\" task" = "\"URL을 클립보드에 복사\" 작업에서 사용"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "열기"
@@ -3102,9 +3096,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "아직 적용되지 않음"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "작업 편집…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "아직 단축키가 없습니다. 추가하거나 초기화로 기본 단축키를 되돌리세요."
@@ -3293,7 +3284,7 @@
 "Balloon text · Ctrl+Enter to finish" = "말풍선 텍스트 · Ctrl+Enter로 완료"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "다른 이름으로 저장… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "다른 이름으로 저장… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "원본 크기 (0)"
@@ -3455,6 +3446,12 @@
 "Scrolling capture ended early" = "스크롤 캡처가 일찍 종료됨"
 
 # crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "스크롤 캡처가 너무 깁니다"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "끝부분은 이미지에 들어가지 않아 제외되었습니다."
+
+# crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "마무리하는 중…"
 
 # crates/captare/src/ui/scroll_capture.rs
@@ -3596,7 +3593,7 @@
 "Saved {path}" = "저장됨: {path}"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "파일 {count}개를 {path}에 풀었습니다"
+"Extracted {n} file to {path}" = { other = "파일 {n}개를 {path}에 풀었습니다" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "압축 풀 위치"
@@ -3794,10 +3791,16 @@
 "Add some images first" = "먼저 이미지를 추가하세요"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "먼저 워터마크 이미지를 선택하세요"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { other = "파일 {n}개를 {folder}에 썼습니다" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { other = "파일 {n}개를 썼습니다" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { other = "크기 제한에 맞추기 위해 이미지 {n}개를 요청보다 작게 만들었습니다" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "이미지 저장"
@@ -3874,6 +3877,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · {n}개 완료"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { other = "파일 {n}개는 애니메이션이거나 여러 페이지로 되어 있어 첫 번째 이미지만 사용했습니다" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "수정됨"
 
@@ -3890,7 +3896,7 @@
 "Metadata" = "메타데이터"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "찾을 수 없음 (EXIF 또는 텍스트 청크 없음)"
+"None found" = "찾을 수 없음"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(압축/국제 텍스트)"
@@ -4043,7 +4049,7 @@
 "Use Original Folders" = "원본 폴더 사용"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "크기 조정 기준"
+"Resize By" = "크기 조정 기준"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "백분율"
@@ -4058,10 +4064,10 @@
 "Height (px)" = "높이 (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "가로세로 비율 유지 (안에 맞춤)"
+"Keep Aspect Ratio (fit inside)" = "가로세로 비율 유지 (안에 맞춤)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "축소만 하고 확대하지 않음"
+"Only Shrink, Never Enlarge" = "축소만 하고 확대하지 않음"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "출력"
@@ -4124,7 +4130,7 @@
 "Loop Forever" = "무한 반복"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "프레임은 목록 순서대로 첫 번째 프레임 크기에 맞춰 가운데 배치됩니다."
+"Frames are fitted into the first frame's size, centered, in list order." = "프레임은 목록 순서대로 첫 번째 프레임 크기에 맞춰 가운데 배치됩니다."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "GIF 만들기…"
@@ -4688,7 +4694,7 @@
 "Open in Default Player" = "기본 플레이어에서 열기"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "AI 이미지 분석이 구성되지 않았습니다: 설정 → AI 이미지 분석(도구 → 이미지 분석)에서 API 키를 설정하세요"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI 이미지 분석이 구성되지 않았습니다: 도구 → 이미지 분석…에서 API 키를 설정하세요"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "이미지 분석"
@@ -5006,6 +5012,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "Captare 종료"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "종료하면 모든 편집기가 닫히며, 저장, 복사 또는 업로드하지 않은 편집 내용이 있습니다."
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "모니터 {n} 캡처"
@@ -5353,7 +5362,7 @@
 "Shadow" = "그림자"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "이미지 폴더 (비우면 점)"
+"Image Folder (empty = dots)" = "이미지 폴더 (비우면 점)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "점 색상"
@@ -5386,10 +5395,10 @@
 "Random Opacity" = "임의 불투명도"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "최소 불투명도 %"
+"Min Opacity %" = "최소 불투명도 %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "최대 불투명도 %"
+"Max Opacity %" = "최대 불투명도 %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "겹치지 않음"
@@ -5602,7 +5611,7 @@
 "Curved Edges" = "곡선 가장자리"
 
 # captare-core: image effect parameter (Image Effects)
-"Stops" = "정지점"
+"Stops" = "색 중지점"
 
 # captare-core: image effect parameter (Image Effects)
 "Input Black" = "입력 검정"
@@ -5620,13 +5629,13 @@
 "Level" = "수준"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "빨강 소스"
+"Red From" = "빨강 소스"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "초록 소스"
+"Green From" = "초록 소스"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "파랑 소스"
+"Blue From" = "파랑 소스"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "영역 지우기"
@@ -5647,7 +5656,7 @@
 "Absolute Size" = "절대 크기"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "캔버스 대비 백분율"
+"Percentage of Canvas" = "캔버스 대비 백분율"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "확장"
@@ -5659,10 +5668,10 @@
 "Inside" = "안쪽"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "크기 조정 안 함"
+"Don't Resize" = "크기 조정 안 함"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "워터마크 대비 백분율"
+"Percentage of Watermark" = "워터마크 대비 백분율"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "초록색"
@@ -5737,19 +5746,19 @@
 "Client ID" = "클라이언트 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "클라이언트 시크릿 (계정 업로드용)"
+"Client Secret (for account uploads)" = "클라이언트 시크릿 (계정 업로드용)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "계정 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "직접 링크 사용"
+"Use Direct Link" = "직접 링크 사용"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "사용자 해시 (선택 사항)"
+"User Hash (optional)" = "사용자 해시 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "만료 기간"
+"Expires After" = "만료 기간"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "인스턴스 URL"
@@ -5761,19 +5770,19 @@
 "Hard-to-guess URL" = "추측하기 어려운 URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "업로드 엔드포인트"
+"Upload Endpoint" = "업로드 엔드포인트"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "상대 결과용 URL 접두사"
+"URL Prefix for Relative Results" = "상대 결과용 URL 접두사"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API 키"
+"API Key" = "API 키"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "만료 (초, 60-15552000, 선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "사용자 이름 / 이메일"
+"Username / Email" = "사용자 이름 / 이메일"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "비밀번호"
@@ -5791,7 +5800,7 @@
 "Public" = "공개"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API 시크릿"
+"API Secret" = "API 시크릿"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "계정"
@@ -5800,10 +5809,10 @@
 "Description" = "설명"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "이미지 직접 링크"
+"Direct Image Link" = "이미지 직접 링크"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "사용자 키 (선택 사항)"
+"User Key (optional)" = "사용자 키 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "업로드 API URL"
@@ -5812,19 +5821,19 @@
 "Email" = "이메일"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "MP4 직접 링크"
+"Direct MP4 Link" = "MP4 직접 링크"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API 키 (선택 사항)"
+"API Key (optional)" = "API 키 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "파일 ID 길이 (8-32)"
+"File ID Length (8-32)" = "파일 ID 길이 (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "도메인"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "액세스 토큰"
+"Access Token" = "액세스 토큰"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "기기 ID (선택 사항)"
@@ -5833,58 +5842,58 @@
 "Server" = "서버"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "만료 일수 (선택 사항)"
+"Expire After Days (optional)" = "만료 일수 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "최대 다운로드 수 (선택 사항)"
+"Max Downloads (optional)" = "최대 다운로드 수 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "클라이언트 시크릿 (선택 사항)"
+"Client Secret (optional)" = "클라이언트 시크릿 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "공유 링크 만들기"
+"Create a Shared Link" = "공유 링크 만들기"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "직접 (원본) 링크"
+"Direct (raw) Link" = "직접 (원본) 링크"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "클라이언트 시크릿"
+"Client Secret" = "클라이언트 시크릿"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "폴더 ID (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "링크가 있는 모든 사용자가 볼 수 있음"
+"Anyone with the Link Can View" = "링크가 있는 모든 사용자가 볼 수 있음"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "직접 다운로드 링크"
+"Direct Download Link" = "직접 다운로드 링크"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "익명 보기 링크 만들기"
+"Create an Anonymous View Link" = "익명 보기 링크 만들기"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "폴더 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "공개 공유 링크 만들기"
+"Create an Open Shared Link" = "공개 공유 링크 만들기"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "공개 범위"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "youtu.be 단축 링크 사용"
+"Use youtu.be Short Link" = "youtu.be 단축 링크 사용"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "애플리케이션 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "폴더 경로"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "엔드포인트"
 
 # captare-upload: uploader setting (Destination Settings)
-"Region" = "리전"
+"Storage Region" = "리전"
+
+# crates/captare/src/ui/tray_menu.rs
+"Region" = "영역"
 
 # crates/captare/src/ui/tray_menu.rs
 "Record" = "녹화"
@@ -5893,64 +5902,61 @@
 "Bucket" = "버킷"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "액세스 키 ID"
+"Access Key ID" = "액세스 키 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "비밀 액세스 키"
+"Secret Access Key" = "비밀 액세스 키"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "객체 경로"
+"Object Path" = "객체 경로"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "공개 URL 기본 주소 (선택 사항)"
+"Public URL Base (optional)" = "공개 URL 기본 주소 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "경로 스타일 요청"
+"Path-style Requests" = "경로 스타일 요청"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "public-read ACL 설정"
+"Set Public-read ACL" = "public-read ACL 설정"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "스토리지 클래스"
+"Storage Class" = "스토리지 클래스"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "미리 서명된 링크 유효 기간 (초, 0 = 끄기)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "미리 서명된 링크 유효 기간 (초, 0 = 끄기)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "객체 이름에서 확장자 제거"
+"Remove Extension from Object Name" = "객체 이름에서 확장자 제거"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "객체 공개 (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "객체 공개 (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "사용자 지정 도메인 (선택 사항)"
+"Custom Domain (optional)" = "사용자 지정 도메인 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "스토리지 계정"
+"Storage Account" = "스토리지 계정"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "컨테이너"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "계정 키 (공유 키)"
+"Account Key (Shared Key)" = "계정 키 (공유 키)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS 토큰"
+"SAS Token" = "SAS 토큰"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Blob 경로"
+"Blob Path" = "Blob 경로"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "애플리케이션 키 ID"
+"Application Key ID" = "애플리케이션 키 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "애플리케이션 키"
+"Application Key" = "애플리케이션 키"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "버킷 이름"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "파일 경로"
+"Bucket Name" = "버킷 이름"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "프로토콜"
@@ -5962,49 +5968,49 @@
 "Username" = "사용자 이름"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "SFTP 개인 키 (선택 사항)"
+"SFTP Private Key (optional)" = "SFTP 개인 키 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "키 암호"
+"Key Passphrase" = "키 암호"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "하위 폴더"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP 홈 경로"
+"HTTP Home Path" = "HTTP 홈 경로"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "HTTP 홈 경로에 하위 폴더 추가"
+"Add Sub-folder to HTTP Home Path" = "HTTP 홈 경로에 하위 폴더 추가"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "URL에서 파일 확장자 제거"
+"Remove File Extension from URL" = "URL에서 파일 확장자 제거"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "브라우저 프로토콜"
+"Browser Protocol" = "브라우저 프로토콜"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "액티브 모드 (FTP)"
+"Active Mode (FTP)" = "액티브 모드 (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "잘못된 TLS 인증서 허용 (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "잘못된 TLS 인증서 허용 (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "SFTP 호스트 키 지문"
+"SFTP Host Key Fingerprint" = "SFTP 호스트 키 지문"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "공유"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "도메인 / 작업 그룹 (선택 사항)"
+"Domain / Workgroup (optional)" = "도메인 / 작업 그룹 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "공유의 공개 URL (선택 사항)"
+"Public URL of the Share (optional)" = "공유의 공개 URL (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "폴더 (로컬 또는 마운트된 공유)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "기본 URL"
+"URL Base" = "기본 URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "디렉터리"
@@ -6013,55 +6019,61 @@
 "WebDAV URL" = "WebDAV URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "비밀번호 / 앱 비밀번호"
+"Password / App Password" = "비밀번호 / 앱 비밀번호"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "공개 URL 템플릿 (선택 사항)"
+"Public URL Template (optional)" = "공개 URL 템플릿 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud 서버 (공유 링크 만들기)"
+"Nextcloud Server (create share link)" = "Nextcloud 서버 (공유 링크 만들기)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "파일 직접 링크 (/preview 추가)"
+"Direct Link to File (append /preview)" = "파일 직접 링크 (/preview 추가)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "서버 URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API 토큰"
+"API Token" = "API 토큰"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "라이브러리 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "공유 링크 만들기"
+"Create a Share Link" = "공유 링크 만들기"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "공유 링크에 메타데이터 표시"
+"Show Metadata on Shared Link" = "공유 링크에 메타데이터 표시"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API 토큰 (선택 사항)"
+"API Token (optional)" = "API 토큰 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "만료 (초, -1 = 만료 없음)"
+"Expire After (seconds, -1 = never)" = "만료 (초, -1 = 만료 없음)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "첫 다운로드 후 삭제"
+"Delete After First Download" = "첫 다운로드 후 삭제"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "삭제 가능"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "로그인으로 보호 (선택 사항)"
+"Protect with Login (optional)" = "로그인으로 보호 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "보호 비밀번호"
+"Protection Password" = "보호 비밀번호"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "댓글"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "기타 메타데이터"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "이미지 뒤의 데이터"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP 서버"
+"SMTP Server" = "SMTP 서버"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "보안"
@@ -6073,16 +6085,16 @@
 "Message" = "메시지"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "개발자 API 키"
+"Developer API Key" = "개발자 API 키"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "사용자 이름 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "사용자 키 (로그인 후 자동으로 입력됨)"
+"User Key (filled in automatically after login)" = "사용자 키 (로그인 후 자동으로 입력됨)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "원본 링크 반환"
+"Return Raw Link" = "원본 링크 반환"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "공개 범위"
@@ -6091,28 +6103,28 @@
 "Expiration" = "만료"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "구문 강조"
+"Syntax Highlighting" = "구문 강조"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth 클라이언트 ID (로그인용)"
+"OAuth Client ID (for Sign in)" = "OAuth 클라이언트 ID (로그인용)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth 클라이언트 시크릿"
+"OAuth Client Secret" = "OAuth 클라이언트 시크릿"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "개인 액세스 토큰 (대안)"
+"Personal Access Token (alternative)" = "개인 액세스 토큰 (대안)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "공개 gist"
+"Public Gist" = "공개 gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "원본 URL 반환"
+"Return Raw URL" = "원본 URL 반환"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API URL (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "애플리케이션 / 사용자 키"
+"Application / User Key" = "애플리케이션 / 사용자 키"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "구문"
@@ -6121,22 +6133,22 @@
 "Encrypted (paste.ee client-side flag)" = "암호화됨 (paste.ee 클라이언트 측 플래그)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "읽은 후 삭제"
+"Burn After Reading" = "읽은 후 삭제"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "토론 열기"
+"Open Discussion" = "토론 열기"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "붙여넣기 비밀번호 (선택 사항)"
+"Paste Password (optional)" = "붙여넣기 비밀번호 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "HTTP 인증 사용자 (선택 사항)"
+"HTTP Auth User (optional)" = "HTTP 인증 사용자 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "HTTP 인증 비밀번호"
+"HTTP Auth Password" = "HTTP 인증 비밀번호"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "계정 이메일 (선택 사항)"
+"Account Email (optional)" = "계정 이메일 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "유효 기간 (초)"
@@ -6157,22 +6169,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "만료 (초, 또는 \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer 토큰 (선택 사항)"
+"Bearer Token (optional)" = "Bearer 토큰 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "일반 액세스 토큰 (대안)"
+"Generic Access Token (alternative)" = "일반 액세스 토큰 (대안)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "서명 토큰"
+"Signature Token" = "서명 토큰"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "비밀 링크"
+"Secret Link" = "비밀 링크"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x API"
@@ -6181,7 +6193,7 @@
 "API URL" = "API URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "단축 링크 기본 주소"
+"Short Link Base" = "단축 링크 기본 주소"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "토큰 (자체 호스팅, 선택 사항)"
@@ -6358,7 +6370,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS, 587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "\"없음\"(암호화되지 않음, 예: 포트 25의 로컬 릴레이)을 사용하려면 업로드 설정에서 \"안전하지 않은 HTTP 허용\"도 필요합니다."
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "\"없음\"(암호화되지 않음, 예: 포트 25의 로컬 릴레이)을 사용하려면 업로드 설정에서 \"안전하지 않은 HTTP 허용\"도 필요합니다."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "쉼표로 구분된 수신자"
@@ -6778,7 +6790,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "메인 창을 닫아도 Captare가 트레이에서 계속 실행됩니다. 끄면 Captare가 종료됩니다"
 "Updates" = "업데이트"
 "Check for Updates Automatically" = "자동으로 업데이트 확인"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "하루에 한 번. Captare 자체를 업데이트하기 전에는 묻고, Captare 전용 FFmpeg은 묻지 않고 업데이트합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "하루에 한 번, 그리고 Captare를 열 때. Captare 자체를 업데이트하기 전에는 묻고, Captare 전용 FFmpeg은 묻지 않고 업데이트합니다"
 "Check At" = "확인 시각"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24시간 형식(예: 자정은 00:00). 그때 컴퓨터가 꺼져 있으면 다음 실행 시 확인합니다"
 "Not a valid time; checking at 00:00 instead." = "올바른 시각이 아닙니다. 대신 00:00에 확인합니다."
@@ -6799,12 +6813,17 @@
 "Download and Install" = "다운로드 및 설치"
 "Open Download Page" = "다운로드 페이지 열기"
 "Later" = "나중에"
-"Skip this version" = "이 버전 건너뛰기"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "이 버전 건너뛰기"
 "Downloading Captare {version}…" = "Captare {version} 다운로드 중…"
 "Update failed" = "업데이트 실패"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "녹화가 끝나면 업데이트가 설치됩니다."
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "편집 내용을 저장하거나 편집기를 닫으면 업데이트가 설치됩니다."
 "Update installed" = "업데이트 설치됨"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6884,10 +6903,12 @@
 "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "문제를 조사할 수 있도록 Captare가 한 일과 잘못된 일을 기록합니다. 비밀번호, 키, 토큰 없이 이 컴퓨터에만 남습니다"
 "Keep Log Files" = "로그 파일 보관"
 "Older logs and crash reports are deleted" = "오래된 로그와 충돌 보고서는 삭제됩니다"
-"1 week" = "1주"
-"2 weeks" = "2주"
-"30 days" = "30일"
-"90 days" = "90일"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1주"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2주"
 "Level of Detail" = "상세 수준"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "'자세히'는 모든 요청과 결정을, '모두'는 초당 여러 번 반복되는 것까지 기록합니다"
 "Detailed" = "자세히"

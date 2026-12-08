@@ -6,25 +6,56 @@ pub(super) fn ext_of(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into())
 }
 
-pub(super) fn format_for_path(p: &Path) -> ImageFormat {
-    match ext_of(p).as_str() {
+/// The format a file is written in, by its name; `None` for types Captare can't write.
+fn known_format(p: &Path) -> Option<ImageFormat> {
+    Some(match ext_of(p).as_str() {
+        "png" => ImageFormat::Png,
         "jpg" | "jpeg" => ImageFormat::Jpeg,
         "webp" => ImageFormat::Webp,
         "bmp" => ImageFormat::Bmp,
         "tif" | "tiff" => ImageFormat::Tiff,
         "gif" => ImageFormat::Gif,
-        _ => ImageFormat::Png,
-    }
+        _ => return None,
+    })
+}
+
+pub(super) fn format_for_path(p: &Path) -> ImageFormat {
+    known_format(p).unwrap_or(ImageFormat::Png)
+}
+
+/// `p`, or with .png as its extension when it names a type Captare can't write (an icon).
+pub(super) fn writable_name(p: &Path) -> PathBuf {
+    if known_format(p).is_some() { p.to_path_buf() } else { p.with_extension("png") }
+}
+
+/// Whether writing the one picture that is opened leaves others out: an animation's frames
+/// or a TIFF's pages (an icon's sizes all show the same).
+pub(super) fn loses_pictures(input: &Path) -> bool {
+    ext_of(input) != "ico" && captare_image::encode::holds_several(input)
+}
+
+pub(super) fn first_only_note(n: usize) -> String {
+    trn!("{n} file is an animation or has several pages: only its first picture was used", "{n} files are animations or have several pages: only their first picture was used", n)
 }
 
 pub(super) fn encode_as(img: &RgbaImage, format: ImageFormat, quality: u8, png: captare_core::config::PngCompression) -> anyhow::Result<Vec<u8>> {
     captare_image::encode::encode(img, &captare_image::encode::EncodeOptions { format, jpeg_quality: quality, png_compression: png })
 }
 
-pub(super) fn resize_image(img: &RgbaImage, (mode, percent, w, h, keep, only_shrink): (ResizeMode, u32, u32, u32, bool, bool)) -> RgbaImage {
-    let (iw, ih) = img.dimensions();
+/// The resized image, and whether it had to be smaller than asked (see [`target_size`]).
+pub(super) fn resize_image(img: &RgbaImage, how: (ResizeMode, u32, u32, u32, bool, bool)) -> (RgbaImage, bool) {
+    let ((tw, th), limited) = target_size(img.dimensions(), how);
+    if (tw, th) == img.dimensions() {
+        return (img.clone(), limited);
+    }
+    (captare_image::ops::resize(img, tw, th, image::imageops::FilterType::Lanczos3), limited)
+}
+
+/// The size to resize to, and whether the largest size a picture can have limited it (the
+/// proportions are kept then).
+fn target_size((iw, ih): (u32, u32), (mode, percent, w, h, keep, only_shrink): (ResizeMode, u32, u32, u32, bool, bool)) -> ((u32, u32), bool) {
     if iw == 0 || ih == 0 {
-        return img.clone();
+        return ((iw, ih), false);
     }
     let (mut tw, mut th) = match mode {
         ResizeMode::Percent => {
@@ -40,11 +71,13 @@ pub(super) fn resize_image(img: &RgbaImage, (mode, percent, w, h, keep, only_shr
     if only_shrink && (tw > iw || th > ih) {
         (tw, th) = (iw, ih);
     }
-    let (tw, th) = (tw.clamp(1, 32768), th.clamp(1, 32768));
-    if (tw, th) == (iw, ih) {
-        return img.clone();
+    let (tw, th) = (tw.max(1), th.max(1));
+    if captare_image::size_ok(tw, th) {
+        return ((tw, th), false);
     }
-    image::imageops::resize(img, tw, th, image::imageops::FilterType::Lanczos3)
+    let (fw, fh) = (tw as f64, th as f64);
+    let k = (captare_image::MAX_DIMENSION as f64 / fw.max(fh)).min((captare_image::MAX_PIXELS as f64 / (fw * fh)).sqrt());
+    ((((fw * k) as u32).max(1), ((fh * k) as u32).max(1)), true)
 }
 
 pub(super) fn encode_ico(img: &RgbaImage, sizes: &[u32]) -> anyhow::Result<Vec<u8>> {
@@ -56,7 +89,7 @@ pub(super) fn encode_ico(img: &RgbaImage, sizes: &[u32]) -> anyhow::Result<Vec<u
     let mut frames = Vec::new();
     for &s in sizes {
         let s = s.clamp(1, 256);
-        let scaled = image::imageops::resize(&square, s, s, image::imageops::FilterType::Lanczos3);
+        let scaled = captare_image::ops::resize(&square, s, s, image::imageops::FilterType::Lanczos3);
         frames.push(IcoFrame::as_png(scaled.as_raw(), s, s, image::ExtendedColorType::Rgba8)?);
     }
     let mut out = Vec::new();
@@ -108,7 +141,7 @@ pub(super) fn strip_lossless(p: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     Ok(captare_image::metadata::strip(&bytes))
 }
 
-/// File info + EXIF + PNG text chunks.
+/// File info and every kind of metadata in it.
 pub(super) fn read_metadata(p: &Path) -> anyhow::Result<Vec<(String, String)>> {
     let meta = std::fs::metadata(p)?;
     if !meta.is_file() {
@@ -130,7 +163,7 @@ pub(super) fn read_metadata(p: &Path) -> anyhow::Result<Vec<(String, String)>> {
         std::fs::File::open(p)?.take(64 << 20).read_to_end(&mut bytes)?;
     }
     if let Ok(fmt) = image::guess_format(&bytes) {
-        out.push((tr("Format").into(), format!("{fmt:?}")));
+        out.push((tr("Format").into(), if fmt == image::ImageFormat::WebP { "WebP".into() } else { format!("{fmt:?}").to_uppercase() }));
     }
     if let Ok(dims) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(anyhow::Error::from).and_then(|r| Ok(r.into_dimensions()?)) {
         out.push((tr("Dimensions").into(), format!("{} × {}", dims.0, dims.1)));
@@ -143,9 +176,26 @@ pub(super) fn read_metadata(p: &Path) -> anyhow::Result<Vec<(String, String)>> {
             found += 1;
         }
     }
+    let exif_read = found > 0;
     found += png_text_chunks(&bytes, &mut out);
+    for (block, data) in captare_image::metadata::blocks(&bytes) {
+        use captare_image::metadata::Block;
+        let size = || human_size(data.len() as u64);
+        out.push(match block {
+            // Listed above.
+            Block::Text => continue,
+            Block::Exif if exif_read || bytes.starts_with(b"\x89PNG") => continue,
+            Block::Exif => ("EXIF".into(), size()),
+            Block::Xmp => ("XMP".into(), size()),
+            Block::Iptc => ("IPTC / Photoshop".into(), size()),
+            Block::Comment => (tr("Comment").into(), String::from_utf8_lossy(data).chars().take(300).collect()),
+            Block::Other => (tr("Other Metadata").into(), size()),
+            Block::AfterPicture => (tr("Data After the Picture").into(), size()),
+        });
+        found += 1;
+    }
     if found == 0 {
-        out.push((tr("Metadata").into(), tr("None found (no EXIF or text chunks)").into()));
+        out.push((tr("Metadata").into(), tr("None found").into()));
     }
     Ok(out)
 }
@@ -208,7 +258,7 @@ pub(super) fn build_gif(files: &[PathBuf], delay_ms: u32, scale: u32, looping: b
             // Fit each frame into the first frame's (scaled) size, centred.
             let k = (w as f64 / img.width().max(1) as f64).min(h as f64 / img.height().max(1) as f64);
             let (fw, fh) = (((img.width() as f64 * k).round() as u32).max(1), ((img.height() as f64 * k).round() as u32).max(1));
-            let scaled = image::imageops::resize(&img, fw, fh, image::imageops::FilterType::Triangle);
+            let scaled = captare_image::ops::resize(&img, fw, fh, image::imageops::FilterType::Triangle);
             let mut canvas = RgbaImage::new(w, h);
             image::imageops::overlay(&mut canvas, &scaled, ((w - fw.min(w)) / 2) as i64, ((h - fh.min(h)) / 2) as i64);
             enc.encode_frame(Frame::from_parts(canvas, 0, 0, Delay::from_numer_denom_ms(delay_ms, 1)))?;
@@ -231,6 +281,15 @@ pub(super) fn file_arg(p: &Path) -> anyhow::Result<String> {
 
 /// One frame at `t` seconds, scaled to `width`.
 pub(super) fn frame_at(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
+    or_just_before(t, |t| read_frame(input, t, width))
+}
+
+/// Near the end of a stream the seek can land past the last frame: step back once.
+fn or_just_before<T>(t: f64, read: impl Fn(f64) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    read(t).or_else(|e| if t > 0.5 { read(t - 0.5) } else { Err(e) })
+}
+
+fn read_frame(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
     captare_tools::proc::require_file(input)?;
     let mut c = captare_tools::proc::tool_command(ffmpeg()?);
     c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss"]);
@@ -240,10 +299,6 @@ pub(super) fn frame_at(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaI
     c.args(["-f", "image2pipe", "-vcodec", "png", "pipe:1"]);
     let out = captare_tools::proc::run(c, None, Duration::from_secs(30), None, None)?;
     if !out.status.success() || out.stdout.is_empty() {
-        // Near the end of a stream the seek can land past the last frame: step back once.
-        if t > 0.5 {
-            return frame_at(input, t - 0.5, width);
-        }
         anyhow::bail!("ffmpeg could not read a frame: {}", out.stderr_tail());
     }
     captare_image::encode::decode(&out.stdout)
@@ -316,6 +371,7 @@ mod tests {
     #[test]
     fn resize_modes() {
         let i = img(400, 200, [1, 2, 3, 255]);
+        let resize_image = |i: &RgbaImage, how| resize_image(i, how).0;
         assert_eq!(resize_image(&i, (ResizeMode::Percent, 50, 0, 0, true, true)).dimensions(), (200, 100));
         // Only-shrink keeps the size when enlarging.
         assert_eq!(resize_image(&i, (ResizeMode::Percent, 200, 0, 0, true, true)).dimensions(), (400, 200));
@@ -324,6 +380,74 @@ mod tests {
         assert_eq!(resize_image(&i, (ResizeMode::Pixels, 0, 100, 100, true, true)).dimensions(), (100, 50));
         assert_eq!(resize_image(&i, (ResizeMode::Pixels, 0, 100, 100, false, true)).dimensions(), (100, 100));
         assert_eq!(resize_image(&img(0, 0, [0; 4]), (ResizeMode::Percent, 50, 0, 0, true, true)).dimensions(), (0, 0));
+    }
+
+    #[test]
+    fn very_large_enlargements_keep_the_proportions() {
+        let ((w, h), limited) = target_size((8000, 2000), (ResizeMode::Percent, 1000, 0, 0, true, false));
+        assert!(limited && captare_image::size_ok(w, h) && w.abs_diff(h * 4) <= 4, "{w}×{h}");
+        let ((w, h), limited) = target_size((6000, 6000), (ResizeMode::Percent, 1000, 0, 0, true, false));
+        assert!(limited && captare_image::size_ok(w, h) && w == h && w > 22_000, "{w}×{h}");
+        assert_eq!(target_size((400, 200), (ResizeMode::Percent, 200, 0, 0, true, false)), ((800, 400), false));
+    }
+
+    #[test]
+    fn an_unreadable_frame_is_tried_twice() {
+        let tried = std::cell::RefCell::new(Vec::new());
+        let read = |t: f64| -> anyhow::Result<()> {
+            tried.borrow_mut().push(t);
+            anyhow::bail!("no frame")
+        };
+        assert!(or_just_before(7200.0, read).is_err());
+        assert_eq!(tried.take(), [7200.0, 7199.5]);
+        assert!(or_just_before(0.2, read).is_err());
+        assert_eq!(tried.take(), [0.2]);
+    }
+
+    #[test]
+    fn names_match_what_is_written() {
+        for (name, written) in [("a.ico", "a.png"), ("a.jfif", "a.png"), ("a.JPG", "a.JPG"), ("a.gif", "a.gif")] {
+            let out = writable_name(Path::new(name));
+            assert_eq!(out, Path::new(written));
+            let bytes = encode_as(&img(4, 4, [1, 2, 3, 255]), format_for_path(&out), 90, Default::default()).unwrap();
+            assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::from_path(&out).unwrap());
+        }
+    }
+
+    #[test]
+    fn flattened_animations_are_told() {
+        let (one, two) = (tmp("f1.png"), tmp("f2.png"));
+        std::fs::write(&one, captare_image::encode::encode_png(&img(4, 4, [255, 0, 0, 255])).unwrap()).unwrap();
+        std::fs::write(&two, captare_image::encode::encode_png(&img(4, 4, [0, 0, 255, 255])).unwrap()).unwrap();
+        let gif = tmp("moving.gif");
+        std::fs::write(&gif, build_gif(&[one.clone(), two], 100, 100, true, &AtomicBool::new(false), &AtomicU32::new(0)).unwrap()).unwrap();
+        assert!(loses_pictures(&gif) && !loses_pictures(&one));
+        let ico = tmp("sizes.ico");
+        std::fs::write(&ico, encode_ico(&img(64, 64, [9, 9, 9, 255]), &[16, 32]).unwrap()).unwrap();
+        assert!(!loses_pictures(&ico));
+    }
+
+    #[test]
+    fn metadata_other_than_exif_is_listed() {
+        let jpeg = encode_as(&img(8, 8, [9, 9, 9, 255]), ImageFormat::Jpeg, 90, Default::default()).unwrap();
+        let rows = |marker: u8, data: &[u8]| {
+            let mut b = jpeg[..2].to_vec();
+            b.extend_from_slice(&[0xFF, marker]);
+            b.extend_from_slice(&(data.len() as u16 + 2).to_be_bytes());
+            b.extend_from_slice(data);
+            b.extend_from_slice(&jpeg[2..]);
+            let p = tmp(&format!("meta-{marker}.jpg"));
+            std::fs::write(&p, b).unwrap();
+            read_metadata(&p).unwrap()
+        };
+        let none = |r: &[(String, String)]| r.iter().any(|(k, _)| k == tr("Metadata"));
+        assert!(!none(&rows(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>")), "XMP");
+        assert!(!none(&rows(0xED, b"Photoshop 3.0\x008BIM")), "IPTC");
+        let comment = rows(0xFE, b"a comment");
+        assert!(!none(&comment) && comment.iter().any(|(_, v)| v == "a comment"));
+        let p = tmp("meta-none.jpg");
+        std::fs::write(&p, &jpeg).unwrap();
+        assert!(none(&read_metadata(&p).unwrap()));
     }
 
     #[test]

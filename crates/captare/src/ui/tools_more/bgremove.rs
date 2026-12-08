@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, Pixels, RenderImage, Window, canvas, div, prelude::*, px};
@@ -168,11 +169,20 @@ fn remove_background(img: &RgbaImage, p: &Params) -> RgbaImage {
     for (px, k) in out.pixels_mut().zip(keep) {
         px.0[3] = ((px.0[3] as u16 * k as u16) / 255) as u8;
     }
+    clear_removed(&mut out);
     out
 }
 
+/// Take the colour out of fully transparent pixels: programs that ignore the alpha channel
+/// would show the removed background again.
+fn clear_removed(img: &mut RgbaImage) {
+    for px in img.pixels_mut().filter(|p| p[3] == 0) {
+        px.0 = [0; 4];
+    }
+}
+
 /// Run `rembg i <in> <out>` in a private scratch directory.
-fn run_rembg(img: &RgbaImage, cancel: &std::sync::atomic::AtomicBool) -> anyhow::Result<RgbaImage> {
+fn run_rembg(img: &RgbaImage, cancel: &AtomicBool) -> anyhow::Result<RgbaImage> {
     let exe = captare_tools::proc::find_executable("rembg").ok_or_else(|| anyhow::anyhow!(tr("rembg is not installed")))?;
     let dir = captare_tools::proc::private_scratch_dir()?;
     let result = (|| {
@@ -185,7 +195,9 @@ fn run_rembg(img: &RgbaImage, cancel: &std::sync::atomic::AtomicBool) -> anyhow:
         if !out.status.success() {
             anyhow::bail!(trf!("rembg failed: {error}", error = out.stderr_tail()));
         }
-        captare_image::encode::open(&output)
+        let mut img = captare_image::encode::open(&output)?;
+        clear_removed(&mut img);
+        Ok(img)
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -205,7 +217,10 @@ pub(super) struct BgRemover {
     mode: Mode,
     rembg: bool,
     ai_result: Option<Arc<RgbaImage>>,
-    ai_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// Cancels the running AI job.
+    ai_job: Option<Arc<AtomicBool>>,
+    /// Counts the pictures opened, to tell a late one from the current one.
+    load_gen: u64,
     picking: bool,
     preview: Option<Arc<RenderImage>>,
     preview_gen: u64,
@@ -219,23 +234,7 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Background Remover"), 1040.0, 700.0, (720.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
-            let mut v = BgRemover {
-                path: None,
-                source: None,
-                base: None,
-                params: Params { tolerance: 12.0, feather: 1, invert: false, color: None },
-                mode: Mode::Flood,
-                rembg: captare_tools::proc::has("rembg"),
-                ai_result: None,
-                ai_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                picking: false,
-                preview: None,
-                preview_gen: 0,
-                stale: Stale::default(),
-                img_rect: Rc::new(Cell::new(Bounds::default())),
-                status: String::new(),
-                busy: false,
-            };
+            let mut v = BgRemover::new(captare_tools::proc::has("rembg"));
             if let Some(f) = file {
                 v.load(f, cx);
                 return v;
@@ -251,28 +250,78 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
 
 impl Drop for BgRemover {
     fn drop(&mut self) {
-        self.ai_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel_ai();
     }
 }
 
 impl BgRemover {
+    fn new(rembg: bool) -> Self {
+        BgRemover {
+            path: None,
+            source: None,
+            base: None,
+            params: Params { tolerance: 12.0, feather: 1, invert: false, color: None },
+            mode: Mode::Flood,
+            rembg,
+            ai_result: None,
+            ai_job: None,
+            load_gen: 0,
+            picking: false,
+            preview: None,
+            preview_gen: 0,
+            stale: Stale::default(),
+            img_rect: Rc::new(Cell::new(Bounds::default())),
+            status: String::new(),
+            busy: false,
+        }
+    }
+
+    fn cancel_ai(&mut self) -> bool {
+        self.ai_job.take().map(|c| c.store(true, Ordering::Relaxed)).is_some()
+    }
+
+    /// Let go of the picture shown and what was made from it: the next one takes its place.
+    fn begin_load(&mut self, p: PathBuf) -> u64 {
+        if self.cancel_ai() {
+            self.busy = false;
+        }
+        (self.source, self.base, self.ai_result) = (None, None, None);
+        self.mode = Mode::Flood;
+        self.stale.push(self.preview.take());
+        self.preview_gen += 1;
+        self.status = tr("Loading…").into();
+        self.path = Some(p);
+        self.load_gen += 1;
+        self.load_gen
+    }
+
+    /// Whether the AI job that ended is the current picture's.
+    fn ai_ended(&mut self, job: &Arc<AtomicBool>) -> bool {
+        let current = self.ai_job.as_ref().is_some_and(|c| Arc::ptr_eq(c, job));
+        if current {
+            self.ai_job = None;
+            self.busy = false;
+        }
+        current
+    }
+
     fn pick(&mut self, cx: &mut Context<Self>) {
         pick_file(tr("Open Image"), IMAGE_FILTER, cx, |v, p, cx| v.load(p, cx), |v, e| v.status = e);
     }
 
     fn load(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        self.status = tr("Loading…").into();
-        self.path = Some(p.clone());
+        let generation = self.begin_load(p.clone());
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { captare_image::encode::open(&p).map(|img| (captare_image::encode::thumbnail(&img, 900, 700), img)) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 match r {
                     Ok((base, img)) => {
                         v.status.clear();
                         v.source = Some(Arc::new(img));
                         v.base = Some(Arc::new(base));
-                        v.ai_result = None;
-                        v.mode = Mode::Flood;
                         v.refresh(cx);
                     }
                     Err(e) => {
@@ -344,11 +393,15 @@ impl BgRemover {
         }
         self.busy = true;
         self.status = tr("Running rembg (the first run downloads its model)…").into();
-        let cancel = self.ai_cancel.clone();
+        let job = Arc::new(AtomicBool::new(false));
+        self.ai_job = Some(job.clone());
         cx.spawn(async move |this, cx| {
+            let cancel = job.clone();
             let r = cx.background_spawn(async move { run_rembg(&src, &cancel) }).await;
             let _ = this.update(cx, |v, cx| {
-                v.busy = false;
+                if !v.ai_ended(&job) {
+                    return;
+                }
                 match r {
                     Ok(img) => {
                         v.status = tr("AI background removal done").into();
@@ -624,6 +677,32 @@ mod tests {
         // Zero tolerance with an explicit colour leaves the noisy pixel.
         let strict = remove_background(&img, &Params { tolerance: 0.0, feather: 0, invert: false, color: Some([255, 255, 255, 255]) });
         assert_eq!(strict.get_pixel(1, 1)[3], 255);
+    }
+
+    #[test]
+    fn a_new_picture_drops_the_one_before() {
+        let mut v = BgRemover::new(true);
+        let first = v.begin_load("a.png".into());
+        (v.source, v.base, v.ai_result) = (Some(Arc::new(sample())), Some(Arc::new(sample())), Some(Arc::new(sample())));
+        let job = Arc::new(AtomicBool::new(false));
+        (v.ai_job, v.busy, v.mode) = (Some(job.clone()), true, Mode::Ai);
+        assert!(v.begin_load("b.png".into()) != first, "a late load of the first is told apart");
+        assert!(v.source.is_none() && v.base.is_none() && v.ai_result.is_none() && !v.busy);
+        assert!(job.load(Ordering::Relaxed), "its AI job is stopped");
+        assert!(!v.ai_ended(&job), "and what that still gives is not used");
+        let next = Arc::new(AtomicBool::new(false));
+        (v.ai_job, v.busy) = (Some(next.clone()), true);
+        assert!(!v.ai_ended(&job) && v.busy);
+        assert!(v.ai_ended(&next) && !v.busy);
+    }
+
+    #[test]
+    fn removed_pixels_keep_no_colour() {
+        let out = remove_background(&sample(), &Params { tolerance: 10.0, feather: 2, invert: false, color: None });
+        let back = captare_image::encode::decode(&captare_image::encode::encode_png(&out).unwrap()).unwrap();
+        assert_eq!(back.get_pixel(0, 0).0, [0, 0, 0, 0]);
+        assert!(back.pixels().all(|p| p[3] != 0 || p.0 == [0; 4]));
+        assert_eq!(back.get_pixel(9, 9).0, [220, 20, 20, 255]);
     }
 
     #[test]

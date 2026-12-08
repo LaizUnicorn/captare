@@ -10,10 +10,15 @@ pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Res
         (st.config.ai.clone(), st.secrets.get(SECRET_KEY).map(str::to_string), st.config.upload.clone())
     });
     let Some(key) = key else {
-        anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)"));
+        anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"));
     };
     let prompt = settings.prompt.clone();
     cx.background_spawn(async move { captare_upload::ai::describe_image(&settings, &key, &http, &png, &prompt) }).await
+}
+
+/// Whether `sent` is still the image in the window: an answer about another is not shown.
+fn is_shown(shown: Option<&Arc<Vec<u8>>>, sent: &Arc<Vec<u8>>) -> bool {
+    shown.is_some_and(|s| Arc::ptr_eq(s, sent))
 }
 
 struct Analyze {
@@ -255,6 +260,7 @@ impl Analyze {
         cx.notify();
         let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
+            let sent = png.clone();
             let r = cx.background_spawn(async move { captare_upload::ai::describe_image(&settings, &key, &http, &png, &prompt) }).await;
             match &r {
                 Ok(text) => log::info!("image analysis: answered with {} characters in {} ms", text.chars().count(), crate::trail::ms(at)),
@@ -263,6 +269,7 @@ impl Analyze {
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
                 match r {
+                    _ if !is_shown(v.png.as_ref(), &sent) => log::info!("image analysis: the answer is left out, another image is shown now"),
                     Ok(text) => {
                         v.result = text;
                         v.status = tr("Done").into();
@@ -449,5 +456,18 @@ impl Analyze {
         let side = crate::ui::scroll::scrolls("side-bar", self.side(&t, cx));
         let status = status_line(&self.status, self.busy, self.error, None, &t);
         window_root(&t).child(div().flex_1().min_h_0().flex().child(preview).child(side)).child(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_belong_to_the_image_that_was_sent() {
+        let (a, b) = (Arc::new(b"PNG".to_vec()), Arc::new(b"PNG".to_vec()));
+        assert!(is_shown(Some(&a.clone()), &a));
+        assert!(!is_shown(Some(&b), &a));
+        assert!(!is_shown(None, &a));
     }
 }

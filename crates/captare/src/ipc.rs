@@ -17,7 +17,9 @@
 //! Liveness: the instance holds an exclusive `fcntl` lock on `ipc.lock` for its whole
 //! life. The kernel drops it when the process exits (even on a crash), so a client can
 //! tell a live instance from a stale socket left by a crashed one, and `captare quit`
-//! can wait until the old instance has really gone.
+//! can wait until the old instance has really gone. It is taken before anything else is
+//! started: of several `captare` started at once, one becomes the instance and the others
+//! hand it their commands.
 //!
 //! Security:
 //! * Unix: a socket *file* inside the private 0700 runtime directory. Abstract-namespace
@@ -41,14 +43,16 @@ use subtle::ConstantTimeEq;
 
 use crate::command::{Command, Commands, Reply, Responder};
 
-/// Largest request accepted by the instance.
-const MAX_MESSAGE: u64 = 64 * 1024;
+/// Largest request accepted by the instance (`captare upload` may name thousands of files).
+const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
 /// Largest reply accepted by the client (OCR text, QR codes, paths, URLs).
 const MAX_REPLY: u64 = 1024 * 1024;
 /// Connections waiting for a reply at the same time.
 const MAX_WAITERS: usize = 32;
-/// How long `captare quit` (and a new instance) waits for a quitting one to exit.
-pub const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a starting `captare` waits for one that is still starting or quitting. Both can
+/// take many seconds on a busy computer, and an update starts the new version while the old
+/// one still closes: giving up too early would leave none running.
+pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 struct Envelope {
@@ -215,7 +219,8 @@ mod lock {
     }
 }
 
-/// Pid of the running instance, if one holds the instance lock.
+/// Pid of the running instance, if one holds the instance lock. On Windows it can be the
+/// previous instance's for a moment after a new one took the lock.
 pub fn running_pid() -> Option<u32> {
     lock::holder(&lock_path())
 }
@@ -234,6 +239,53 @@ pub fn wait_until_gone(timeout: Duration) -> bool {
     }
 }
 
+/// Become the instance: the lock is then held until this process ends (however it ends).
+/// `false` when another process has it. `replace`: go on without it in that case.
+pub fn claim(replace: bool) -> bool {
+    if let Err(e) = captare_core::fsutil::ensure_private_dir(&dir()) {
+        log::warn!("creating the runtime folder: {e}");
+    }
+    match lock::acquire(&lock_path()) {
+        Ok(Some(f)) => {
+            // Held for as long as the file is open.
+            std::mem::forget(f);
+            // Only now nobody else can be writing new ones.
+            remove_stale();
+            true
+        }
+        Ok(None) if replace => {
+            log::warn!("taking over the control socket from the running instance");
+            true
+        }
+        Ok(None) => false,
+        // Better two instances than none.
+        Err(e) => {
+            log::warn!("instance lock unavailable: {e}");
+            true
+        }
+    }
+}
+
+/// What a starting `captare` does: `send` its command to the running instance (`true` when
+/// that took it), or `claim` the instance for itself. Both are tried until one works,
+/// because another process may become the instance, or end, in between. `true`: this
+/// process is the instance now.
+pub fn hand_over_or_claim(mut send: impl FnMut() -> anyhow::Result<bool>, mut claim: impl FnMut() -> bool, timeout: Duration) -> anyhow::Result<bool> {
+    let end = Instant::now() + timeout;
+    loop {
+        if send()? {
+            return Ok(false);
+        }
+        if claim() {
+            return Ok(true);
+        }
+        if Instant::now() >= end {
+            bail!("another Captare instance is running but not answering (start with --replace to take over)");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Client
 
@@ -242,14 +294,14 @@ pub fn wait_until_gone(timeout: Duration) -> bool {
 pub enum Delivery {
     /// Accepted; carries the reply when one was waited for.
     Delivered(Option<Reply>),
-    /// No instance is running (a stale socket, if any, has been removed).
+    /// No instance is running.
     NotRunning,
     /// The instance is quitting; start a new one once [`wait_until_gone`] says so.
     Closing,
 }
 
-/// Remove the socket and token of an instance that is no longer running. Only called
-/// when nobody holds the instance lock.
+/// Remove the socket and token of an instance that is no longer running. Only called by
+/// the process that holds the instance lock.
 fn remove_stale() {
     #[cfg(unix)]
     {
@@ -281,28 +333,25 @@ pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {
             };
         }
     };
-    let mut conn = match Stream::connect(socket_name(&token)?) {
+    let activation = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty());
+    let name = socket_name(&token)?;
+    let line = message(&Envelope { token, command: cmd.clone(), wait, activation })?;
+    let mut conn = match Stream::connect(name) {
         Ok(c) => c,
         Err(e) => {
             return match holder {
-                // The instance removes its socket when it starts quitting.
+                // The instance removes its socket when it quits, and has none at first.
                 Some(pid) if SocketGone::is(&e) => {
-                    log::debug!("instance {pid} has no socket (quitting?)");
+                    log::debug!("instance {pid} has no socket (quitting or starting?)");
                     Ok(Delivery::Closing)
                 }
-                Some(pid) => bail!("Captare (pid {pid}) is running but does not accept commands: {e}"),
-                None => {
-                    remove_stale();
-                    Ok(Delivery::NotRunning)
-                }
+                Some(_) => bail!("Captare is running but does not accept commands: {e}"),
+                None => Ok(Delivery::NotRunning),
             };
         }
     };
     let _ = conn.set_recv_timeout(Some(Duration::from_secs(10)));
     let _ = conn.set_send_timeout(Some(Duration::from_secs(10)));
-    let activation = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty());
-    let mut line = serde_json::to_string(&Envelope { token, command: cmd.clone(), wait, activation })?;
-    line.push('\n');
     log::debug!("IPC: sending to Captare (pid {}): {cmd}{}", holder.unwrap_or(0), if wait { ", waiting for its answer" } else { "" });
     let sent = Instant::now();
     conn.write_all(line.as_bytes()).context("sending the command to Captare")?;
@@ -336,19 +385,30 @@ pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {
     Ok(Delivery::Delivered(Some(reply)))
 }
 
-/// Errors meaning "nothing listens at that path" (as opposed to a refused or hung peer).
+/// The line sent for a request, unless it is longer than the instance accepts.
+fn message(env: &Envelope) -> anyhow::Result<String> {
+    let mut line = serde_json::to_string(env)?;
+    line.push('\n');
+    if line.len() as u64 > MAX_MESSAGE {
+        bail!("too many files for one command; use several commands with fewer files each");
+    }
+    Ok(line)
+}
+
+/// Errors meaning "nothing listens at that path": no socket, or one left by a crashed
+/// instance that the new one is about to replace.
 struct SocketGone;
 impl SocketGone {
     fn is(e: &std::io::Error) -> bool {
-        e.kind() == std::io::ErrorKind::NotFound
+        matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
     }
 }
 
 /// Try to deliver a legacy (fire-and-forget) command. `Ok(true)` if delivered; when the
-/// instance is quitting, waits for it to go and reports `Ok(false)` so the caller starts
-/// a new one.
-pub fn send_to_running(cmd: &Command) -> anyhow::Result<bool> {
-    let deadline = Instant::now() + EXIT_TIMEOUT;
+/// instance is quitting, waits for it to go (up to `patience`) and reports `Ok(false)` so
+/// the caller starts a new one.
+pub fn send_to_running(cmd: &Command, patience: Duration) -> anyhow::Result<bool> {
+    let deadline = Instant::now() + patience;
     loop {
         match send(cmd, false)? {
             Delivery::Delivered(_) => return Ok(true),
@@ -356,7 +416,7 @@ pub fn send_to_running(cmd: &Command) -> anyhow::Result<bool> {
             // Quitting (wait for it to go) or just starting (its socket appears soon).
             Delivery::Closing if running_pid().is_none() => return Ok(false),
             Delivery::Closing if Instant::now() >= deadline => {
-                bail!("the running Captare is quitting but has not exited after {} s", EXIT_TIMEOUT.as_secs())
+                bail!("another Captare is starting or quitting and has not answered after {} s", patience.as_secs())
             }
             Delivery::Closing => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -365,7 +425,7 @@ pub fn send_to_running(cmd: &Command) -> anyhow::Result<bool> {
 
 /// Start a background instance (`captare --background`) detached from this process.
 pub fn spawn_instance() -> anyhow::Result<std::process::Child> {
-    let exe = std::env::current_exe().context("locating the captare executable")?;
+    let exe = captare_core::programs::current_exe().context("locating the captare executable")?;
     let mut c = std::process::Command::new(exe);
     c.arg("--background").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)]
@@ -383,7 +443,7 @@ pub fn spawn_instance() -> anyhow::Result<std::process::Child> {
 /// scripted commands, which stay a client and wait for the result.
 pub fn send_starting(cmd: &Command, wait: bool) -> anyhow::Result<Option<Reply>> {
     let mut child: Option<std::process::Child> = None;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + START_TIMEOUT;
     loop {
         match send(cmd, wait)? {
             Delivery::Delivered(r) => return Ok(r),
@@ -393,10 +453,14 @@ pub fn send_starting(cmd: &Command, wait: bool) -> anyhow::Result<Option<Reply>>
             Delivery::NotRunning => {}
         }
         if let Some(status) = child.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
-            bail!("Captare could not start ({status}); run `captare` in a terminal to see why");
+            if !status.success() {
+                bail!("Captare could not start ({status}); run `captare` in a terminal to see why");
+            }
+            // Another process became the instance first: ours left it to that one.
+            child = None;
         }
         if Instant::now() >= deadline {
-            bail!("Captare did not answer within 20 s (run `captare` in a terminal to see why)");
+            bail!("Captare did not answer within {} s (run `captare` in a terminal to see why)", START_TIMEOUT.as_secs());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -405,12 +469,15 @@ pub fn send_starting(cmd: &Command, wait: bool) -> anyhow::Result<Option<Reply>>
 // ---------------------------------------------------------------------------------------
 // Server
 
+/// The user chose not to quit after all: accept commands again.
+pub fn keep_running() {
+    SHUTTING_DOWN.store(false, Ordering::SeqCst);
+}
+
 /// Mark the instance as quitting: new connections are answered `closing`, and the
 /// socket file is removed (if it is still ours) so the next `captare` starts afresh.
 pub fn begin_shutdown() {
-    if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
-        return;
-    }
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
     #[cfg(unix)]
     if let Some(ours) = OUR_SOCKET.get() {
         use std::os::unix::fs::MetadataExt;
@@ -419,6 +486,14 @@ pub fn begin_shutdown() {
             let _ = std::fs::remove_file(&p);
         }
     }
+}
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Answer new connections `closing` while the instance that replaces this one is started.
+/// Unlike [`begin_shutdown`] this can be taken back.
+pub fn hold_commands(on: bool) {
+    HELD.store(on, Ordering::SeqCst);
 }
 
 /// Device and inode of the socket this instance created (so quitting never removes a
@@ -441,17 +516,10 @@ fn is_quit(c: &Command) -> bool {
 }
 
 /// Start listening on a background thread; incoming commands are forwarded to `commands`.
-/// `replace`: take over even while another instance holds the lock.
-pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
+/// Only for the process that [`claim`]ed the instance.
+pub fn serve(commands: Commands) -> anyhow::Result<()> {
     let d = dir();
     captare_core::fsutil::ensure_private_dir(&d).context("creating runtime dir")?;
-    // Held (the file stays open) for the life of the process.
-    match lock::acquire(&lock_path()) {
-        Ok(Some(f)) => std::mem::forget(f),
-        Ok(None) if replace => log::warn!("taking over the control socket from the running instance"),
-        Ok(None) => bail!("another Captare instance (pid {}) is running", running_pid().map(|p| p.to_string()).unwrap_or_else(|| "?".into())),
-        Err(e) => log::warn!("instance lock unavailable: {e}"),
-    }
     let commands = commands.from("the command line (IPC)");
     let mut bytes = [0u8; 32];
     rand::Rng::fill(&mut rand::rng(), &mut bytes[..]);
@@ -506,15 +574,16 @@ pub fn serve(commands: Commands, replace: bool) -> anyhow::Result<()> {
             if let Some(t) = &env.activation {
                 captare_capture::hotkeys::set_activation_token(t.clone());
             }
-            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            if SHUTTING_DOWN.load(Ordering::SeqCst) || HELD.load(Ordering::SeqCst) {
                 log::info!("IPC: not done, Captare is quitting: {}", env.command);
                 let _ = reader.get_mut().write_all(format!("closing {}\n", std::process::id()).as_bytes());
                 continue;
             }
             if is_quit(&env.command) {
                 // From now on, a new `captare` starts its own instance instead of
-                // handing its command to this one.
-                begin_shutdown();
+                // handing its command to this one (unless the user decides to stay). The
+                // socket stays until then, to say so.
+                SHUTTING_DOWN.store(true, Ordering::SeqCst);
             }
             if !env.wait {
                 commands.send(env.command);
@@ -577,6 +646,77 @@ mod tests {
             assert!(!s.contains('\n'));
             assert_eq!(serde_json::from_str::<Reply>(&s).unwrap(), r);
         }
+    }
+
+    #[test]
+    fn thousands_of_files_fit_in_one_command() {
+        let env = |n: usize| Envelope {
+            token: "t".repeat(64),
+            command: serde_json::from_value(serde_json::json!({ "cmd": "upload_paths", "paths": (0..n).map(|i| format!("/home/user/Pictures/Screenshots/2026-12/screenshot-{i:06}.png")).collect::<Vec<_>>() })).unwrap(),
+            wait: false,
+            activation: None,
+        };
+        let line = message(&env(2000)).unwrap();
+        // What the instance reads of it.
+        let mut read = String::new();
+        BufReader::new(line.as_bytes()).take(MAX_MESSAGE).read_line(&mut read).unwrap();
+        assert!(serde_json::from_str::<Envelope>(&read).is_ok(), "cut off after {} bytes", read.len());
+        assert!(message(&env(100_000)).unwrap_err().to_string().contains("too many files"));
+    }
+
+    /// Windows locks belong to the handle, so threads stand for processes here.
+    #[cfg(windows)]
+    #[test]
+    fn of_several_started_at_once_one_runs_and_the_others_hand_over() {
+        use std::sync::{Arc, Barrier, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        // A crash leaves the file behind, but not the lock.
+        std::fs::write(dir.path().join("ipc.lock"), b"").unwrap();
+        for dies_first in [false, true] {
+            let n = 8;
+            let (gate, serving, received, lives) = (Arc::new(Barrier::new(n)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let dead = Arc::new(AtomicBool::new(!dies_first));
+            let threads: Vec<_> = (0..n)
+                .map(|_| {
+                    let path = dir.path().join("ipc.lock");
+                    let (gate, serving, received, lives, dead) = (gate.clone(), serving.clone(), received.clone(), lives.clone(), dead.clone());
+                    std::thread::spawn(move || {
+                        let held = Mutex::new(None);
+                        gate.wait();
+                        let send = || {
+                            let up = serving.load(Ordering::SeqCst);
+                            received.fetch_add(up as usize, Ordering::SeqCst);
+                            Ok(up)
+                        };
+                        let claim = || {
+                            let _ = lock::holder(&path);
+                            *held.lock().unwrap() = lock::acquire(&path).unwrap();
+                            held.lock().unwrap().is_some()
+                        };
+                        if !hand_over_or_claim(send, claim, Duration::from_secs(20)).unwrap() {
+                            return None;
+                        }
+                        if !dead.swap(true, Ordering::SeqCst) {
+                            // Ends before it listens: another one has to take its place.
+                            return None;
+                        }
+                        lives.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(100));
+                        serving.store(true, Ordering::SeqCst);
+                        held.into_inner().unwrap()
+                    })
+                })
+                .collect();
+            let held: Vec<_> = threads.into_iter().filter_map(|t| t.join().unwrap()).collect();
+            assert_eq!((held.len(), lives.load(Ordering::SeqCst)), (1, 1));
+            assert_eq!(received.load(Ordering::SeqCst), n - 1 - dies_first as usize);
+        }
+    }
+
+    #[test]
+    fn an_instance_that_never_answers_is_reported() {
+        let e = hand_over_or_claim(|| Ok(false), || false, Duration::from_millis(50)).unwrap_err();
+        assert!(e.to_string().contains("--replace"));
     }
 
     #[cfg(windows)]

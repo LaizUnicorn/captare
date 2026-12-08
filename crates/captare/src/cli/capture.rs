@@ -91,10 +91,15 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     }
     result.file = file.clone();
 
+    // What went wrong beside the capture itself: the other steps go on, and the result is
+    // printed before these.
+    let mut errors = Vec::new();
     if o.clipboard {
-        let png = if format == ImageFormat::Png { bytes.to_vec() } else { captare_image::encode::encode_png(&image)? };
-        super::clipboard::copy(captare_capture::clipboard::Payload::ImagePng(png))?;
-        result.copied = true;
+        let png = if format == ImageFormat::Png { Ok(bytes.to_vec()) } else { captare_image::encode::encode_png(&image) };
+        match png.and_then(|png| super::clipboard::copy(captare_capture::clipboard::Payload::ImagePng(png))) {
+            Ok(()) => result.copied = true,
+            Err(e) => errors.push(e.context("copying the image failed")),
+        }
     }
 
     let mut entry = HistoryEntry::new(EntryKind::Image, file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Screenshot".into()));
@@ -103,7 +108,6 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     entry.height = Some(image.height());
     entry.size = Some(bytes.len() as u64);
 
-    let mut upload_error = None;
     if o.upload {
         let name = match &file {
             Some(p) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -115,7 +119,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         };
         let dest = headless::destination(&task, DataKind::Image);
         out.info(format!("Uploading to {dest}…"));
-        match upload_image(&config, &dest, &data) {
+        match upload_image(&config, &task, &data) {
             Ok(r) => {
                 headless::fill_urls(&mut entry, &r);
                 result.url = r.url;
@@ -123,14 +127,16 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
                 result.deletion_url = r.deletion_url;
                 result.host = Some(r.host);
             }
-            Err(e) => upload_error = Some(e),
+            Err(e) => errors.push(e.context("upload failed")),
         }
     }
 
     // History, as the app records captures: kept files and uploads.
     if file.is_some() || entry.url.is_some() {
-        let hist = std::sync::Mutex::new(History::open_default().context("opening the history")?);
-        result.history_id = headless::record_history(&hist, &config.history, &entry, Some(&image));
+        match History::open_default().context("opening the history") {
+            Ok(h) => result.history_id = headless::record_history(&std::sync::Mutex::new(h), &config.history, &entry, Some(&image)),
+            Err(e) => errors.push(e),
+        }
     }
 
     if to_stdout {
@@ -148,9 +154,15 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
             out.line(u);
         }
     }
-    match upload_error {
-        Some(e) => Err(e.context("upload failed")),
-        None => Ok(()),
+    all_errors(errors)
+}
+
+/// A single error as it is (it can carry its own exit code), several in one.
+fn all_errors(mut errors: Vec<anyhow::Error>) -> anyhow::Result<()> {
+    match errors.len() {
+        0 => Ok(()),
+        1 => Err(errors.remove(0)),
+        _ => Err(anyhow!(errors.iter().map(|e| format!("{e:#}")).collect::<Vec<_>>().join("\n"))),
     }
 }
 
@@ -174,19 +186,22 @@ struct DirectResult {
     history_id: Option<i64>,
 }
 
-fn upload_image(config: &Config, dest: &str, data: &UploadData) -> anyhow::Result<captare_upload::UploadResult> {
+fn upload_image(config: &Config, task: &captare_core::TaskSettings, data: &UploadData) -> anyhow::Result<captare_upload::UploadResult> {
     let secrets = Secrets::load();
     let registry = captare_upload::Registry::load(config);
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let ups = headless::Uploads { registry: &registry, config, secrets: &secrets, settings: &config.upload, progress: &noop, cancel: &cancel };
-    let r = ups.upload(dest, data);
+    let r = ups.upload_for(task, DataKind::Image, data);
     // Also those refreshed before the upload failed: the old ones may be spent.
     let mut updated = captare_upload::browse::take_updated_secrets();
     updated.extend(r.iter().flat_map(|r| r.updated_secrets.clone()));
     if !updated.is_empty() {
-        headless::store_updated_secrets(&updated)?;
-        tell_running(Command::ReloadSecrets);
+        // Not being able to save them doesn't undo an upload.
+        match headless::store_updated_secrets(&updated) {
+            Ok(()) => tell_running(Command::ReloadSecrets),
+            Err(e) => eprintln!("warning: {e:#}"),
+        }
     }
     if let Ok(captare_upload::UploadResult { warning: Some(w), .. }) = &r {
         eprintln!("warning: uploaded, but {w}");
@@ -202,7 +217,7 @@ pub fn interactive(kind: CaptureKind) -> bool {
 /// Get the image: without the app when no selection is needed, else via the app.
 fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor: bool, config: &Config) -> anyhow::Result<(RgbaImage, Option<captare_capture::WindowInfo>)> {
     let stored = match kind {
-        CaptureKind::LastRegion => config.capture.last_region,
+        CaptureKind::LastRegion => config.capture.last_region_in(captare_capture::logical_unit()),
         CaptureKind::CustomRegion => config.capture.custom_region,
         _ => None,
     };
@@ -307,6 +322,15 @@ mod tests {
         assert!(take_selection(Path::new("/etc/passwd")).is_err());
         assert!(take_selection(&selections_dir().join("../x.png")).is_err());
         assert!(take_selection(&selections_dir().join("missing.png")).is_err());
+    }
+
+    #[test]
+    fn errors_are_reported_together() {
+        assert!(all_errors(vec![]).is_ok());
+        let coded = all_errors(vec![usage("x").context("copying")]).unwrap_err();
+        assert_eq!(super::super::exit_code(&coded), super::super::code::USAGE, "its exit code stays");
+        let both = all_errors(vec![anyhow!("no clipboard"), anyhow!("no history")]).unwrap_err().to_string();
+        assert!(both.contains("no clipboard") && both.contains("no history"), "{both}");
     }
 
     #[test]

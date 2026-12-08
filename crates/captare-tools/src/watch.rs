@@ -112,6 +112,12 @@ impl Known {
         self.0.retain(|_, gone| gone.is_none_or(|t| t.elapsed() < SAVE_WINDOW));
     }
 
+    /// `root` is watched (again): forget its files that went while it wasn't.
+    fn forget_missing(&mut self, root: &Path) {
+        let missing = |p: &Path| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        self.0.retain(|p, _| !p.starts_with(root) || !missing(p));
+    }
+
     /// `p` (a file, or a folder with files in it) isn't there any more.
     fn gone(&mut self, p: &Path) {
         let now = Instant::now();
@@ -221,6 +227,7 @@ impl FolderWatcher {
                     let mode = if f.cfg.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
                     match found.map_err(anyhow::Error::from).and_then(|root| watcher.watch(&root, mode).map(|_| root).map_err(Into::into)) {
                         Ok(root) => {
+                            known.forget_missing(&root);
                             known.add_existing(&root, &f.cfg, &stop2, 0);
                             // Files made while that ran are new after all.
                             for e in rx.try_iter() {
@@ -512,5 +519,26 @@ mod tests {
         assert_eq!(rx.recv_timeout(SOON).unwrap(), "b.png");
         assert!(rx.recv_timeout(QUIET).is_err());
         assert!(missing.try_recv().is_err(), "reported once");
+    }
+
+    #[test]
+    fn a_name_is_new_again_on_a_folder_that_was_emptied_elsewhere() {
+        let d = tempfile::tempdir().unwrap();
+        let (usb, away) = (d.path().join("usb"), d.path().join("away"));
+        std::fs::create_dir(&usb).unwrap();
+        for n in ["emptied.jpg", "kept.jpg"] {
+            std::fs::write(usb.join(n), b"1").unwrap();
+        }
+        // Not its subfolders: Windows keeps a folder watched with those from being renamed.
+        let (w, rx, _) = watch(vec![WatchFolder { recursive: false, ..folder(&usb, "") }], 1);
+        std::fs::rename(&usb, &away).unwrap();
+        wait_for(&w, 0);
+        std::fs::remove_file(away.join("emptied.jpg")).unwrap();
+        std::fs::rename(&away, &usb).unwrap();
+        wait_for(&w, 1);
+        std::fs::write(usb.join("kept.jpg"), b"edited").unwrap();
+        std::fs::write(usb.join("emptied.jpg"), b"2").unwrap();
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "emptied.jpg");
+        assert!(rx.recv_timeout(QUIET).is_err());
     }
 }

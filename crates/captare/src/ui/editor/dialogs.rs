@@ -15,6 +15,44 @@ pub(super) fn keep_ratio(orig: (i32, i32), w: i64) -> i64 {
     ((w as f64 * orig.1 as f64 / orig.0 as f64).round() as i64).max(1)
 }
 
+/// The size to resize to. With the ratio locked, the field edited last gives the other.
+fn new_size(orig: (i32, i32), typed: (Option<i64>, Option<i64>), keep: bool, by_height: bool) -> (u32, u32) {
+    const MAX: i64 = captare_image::MAX_DIMENSION as i64;
+    let mut w = typed.0.unwrap_or(orig.0 as i64).clamp(1, MAX);
+    let mut h = typed.1.unwrap_or(orig.1 as i64).clamp(1, MAX);
+    if keep {
+        if by_height {
+            w = keep_ratio((orig.1, orig.0), h);
+        }
+        w = w.min(MAX);
+        if !by_height || w == MAX {
+            h = keep_ratio(orig, w);
+        }
+        if h > MAX {
+            (w, h) = (keep_ratio((orig.1, orig.0), MAX), MAX);
+        }
+    }
+    (w as u32, h as u32)
+}
+
+/// What the width and height fields held last, to tell which one was edited last.
+struct SizeFields {
+    w: String,
+    h: String,
+    by_height: bool,
+}
+
+impl SizeFields {
+    fn see(&mut self, w: &str, h: &str) {
+        if w != self.w {
+            self.by_height = false;
+        } else if h != self.h {
+            self.by_height = true;
+        }
+        (self.w, self.h) = (w.into(), h.into());
+    }
+}
+
 const BG: [(u32, &str, CRgba); 3] = [(0, n_("Transparent"), CRgba::TRANSPARENT), (1, n_("White"), CRgba::WHITE), (2, n_("Black"), CRgba::BLACK)];
 
 impl Editor {
@@ -69,6 +107,11 @@ impl Editor {
                 let (hs, h_el) = field("dlg-ih", region.h.to_string(), window, cx);
                 let keep = self.dialog_keep_ratio;
                 let orig = (region.w, region.h);
+                let last = window.use_keyed_state("dlg-last", cx, move |_, _| SizeFields { w: orig.0.to_string(), h: orig.1.to_string(), by_height: false });
+                let (typed_w, typed_h) = (ws.read(cx).as_str().to_string(), hs.read(cx).as_str().to_string());
+                if last.read(cx).w != typed_w || last.read(cx).h != typed_h {
+                    last.update(cx, |l, _| l.see(&typed_w, &typed_h));
+                }
                 let ent = cx.entity();
                 let mut presets = div().flex().flex_wrap().gap_1();
                 for (i, pct) in [25u32, 50, 75, 150, 200].into_iter().enumerate() {
@@ -117,10 +160,10 @@ impl Editor {
                     .child(row(tr("Scale"), presets.into_any_element()))
                     .child(div().flex().justify_end().gap_2().child(cancel).child(button("dlg-ok", tr("Resize"), ButtonKind::Primary, theme).on_click(cx.listener(
                         move |e, _, _, cx| {
-                            let w = parse_num(ws.read(cx).as_str()).unwrap_or(orig.0 as i64).clamp(1, 32_768);
-                            let h = if e.dialog_keep_ratio { keep_ratio(orig, w) } else { parse_num(hs.read(cx).as_str()).unwrap_or(orig.1 as i64) }.clamp(1, 32_768);
+                            let typed = (parse_num(ws.read(cx).as_str()), parse_num(hs.read(cx).as_str()));
+                            let (w, h) = new_size(orig, typed, e.dialog_keep_ratio, last.read(cx).by_height);
                             e.menu = None;
-                            e.resize_image(w as u32, h as u32, cx);
+                            e.resize_image(w, h, cx);
                         },
                     ))));
             }
@@ -173,6 +216,29 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_field_edited_last_gives_the_size() {
+        let orig = (800, 600);
+        let mut f = SizeFields { w: "800".into(), h: "600".into(), by_height: false };
+        f.see("800", "300");
+        assert!(f.by_height);
+        assert_eq!(new_size(orig, (Some(800), Some(300)), true, f.by_height), (400, 300));
+        f.see("80", "300");
+        assert!(!f.by_height);
+        assert_eq!(new_size(orig, (Some(80), Some(300)), true, f.by_height), (80, 60));
+        f.see("80", "300");
+        assert!(!f.by_height, "nothing was edited since");
+        assert_eq!(new_size(orig, (Some(80), Some(300)), false, true), (80, 300));
+        assert_eq!(new_size(orig, (None, None), true, false), orig_size(orig));
+        // Both sides stay within the limit, in proportion.
+        assert_eq!(new_size((400, 100), (None, Some(30_000)), true, true), (32_768, 8192));
+        assert_eq!(new_size((100, 400), (Some(30_000), None), true, false), (8192, 32_768));
+    }
+
+    fn orig_size(o: (i32, i32)) -> (u32, u32) {
+        (o.0 as u32, o.1 as u32)
+    }
 
     #[test]
     fn numbers_and_ratio() {

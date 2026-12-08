@@ -29,6 +29,9 @@ const PATH: &str = "/org/kde/KWin/ScreenShot2";
 const IFACE: &str = "org.kde.KWin.ScreenShot2";
 /// Upper bound for a single captured image (8K × 8K × 4 bytes).
 const MAX_IMAGE_BYTES: usize = 8192 * 8192 * 4;
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// For KWin's own window picker, which answers once the user has picked.
+const PICK_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) struct KwinBackend {
     conn: Connection,
@@ -52,7 +55,7 @@ impl std::error::Error for NotAuthorized {}
 
 impl KwinBackend {
     pub fn new() -> Result<KwinBackend> {
-        let conn = session_bus()?;
+        let conn = session_bus(CALL_TIMEOUT)?;
         let b = KwinBackend { conn, shadow: std::sync::atomic::AtomicBool::new(false) };
         // Probe: a 1×1 area capture is cheap and tells us whether we are authorized.
         b.call_capture("CaptureArea", &(0i32, 0i32, 1u32, 1u32), false, false, false)?;
@@ -79,6 +82,13 @@ impl KwinBackend {
     where
         A: CaptureArgs,
     {
+        self.call_capture_on(&self.conn, method, args, cursor, decorations, hide_own)
+    }
+
+    fn call_capture_on<A>(&self, conn: &Connection, method: &str, args: &A, cursor: bool, decorations: bool, hide_own: bool) -> Result<(RgbaImage, HashMap<String, OwnedValue>)>
+    where
+        A: CaptureArgs,
+    {
         let t = std::time::Instant::now();
         let (read_fd, write_fd) = pipe()?;
         // Read concurrently: KWin may write before or after replying.
@@ -89,12 +99,14 @@ impl KwinBackend {
             Ok(buf)
         });
         let opts = self.options(cursor, decorations, hide_own);
-        let reply = args.call(&self.conn, method, opts, Fd::from(write_fd.as_fd()));
+        let reply = args.call(conn, method, opts, Fd::from(write_fd.as_fd()));
         drop(write_fd);
         let reply = match reply {
             Ok(m) => m,
             Err(e) => {
-                let _ = reader.join();
+                // The reader ends by itself once KWin closes its end of the pipe. Waiting for
+                // that here could take forever after a timeout.
+                drop(reader);
                 let s = e.to_string();
                 log::debug!("KWin {method} failed after {} ms: {s}", t.elapsed().as_millis());
                 if s.contains("NoAuthorized") || s.contains("AccessDenied") {
@@ -148,8 +160,8 @@ impl KwinBackend {
 
 /// Session bus connection whose method calls time out (a capture of a large desktop
 /// takes well under a second; a stuck KWin must not hang Captare).
-fn session_bus() -> Result<Connection> {
-    zbus::blocking::connection::Builder::session()?.method_timeout(Duration::from_secs(10)).build().context("D-Bus session bus")
+fn session_bus(timeout: Duration) -> Result<Connection> {
+    zbus::blocking::connection::Builder::session()?.method_timeout(timeout).build().context("D-Bus session bus")
 }
 
 impl Backend for KwinBackend {
@@ -191,7 +203,8 @@ impl Backend for KwinBackend {
 
     fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
         // kind 0 = window, 1 = screen
-        let (image, meta) = self.call_capture("CaptureInteractive", &(0u32,), show_cursor, decorations, false)?;
+        let conn = session_bus(PICK_TIMEOUT)?;
+        let (image, meta) = self.call_capture_on(&conn, "CaptureInteractive", &(0u32,), show_cursor, decorations, false)?;
         Ok(WindowShot { info: None, scale: meta_scale(&meta, &image), image })
     }
 
@@ -368,7 +381,7 @@ const SCRIPT: &str = r#"
 
 /// Window list + cursor via a KWin script (works without ScreenShot2 authorization).
 pub(crate) fn script_report() -> Result<ScriptReport> {
-    let conn = session_bus()?;
+    let conn = session_bus(CALL_TIMEOUT)?;
     run_kwin_script(&conn)
 }
 
@@ -418,7 +431,8 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
                     part: false,
                 })
                 .collect(),
-            cursor: raw.cursor.map(|c| (c[0].round() as i32, c[1].round() as i32)),
+            // Not rounded: at a monitor's far edge that would be the next one.
+            cursor: raw.cursor.map(|c| (c[0].floor() as i32, c[1].floor() as i32)),
         })
     })();
 

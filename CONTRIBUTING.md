@@ -52,8 +52,8 @@ The packages appear as downloads on the CI run's page, so reviewers can try your
 ## Privacy
 
 Captare promises to send nothing anywhere unless the user asks it to. Changes must keep
-that promise: no telemetry, no update checks and no network access the user didn't
-start. Tests must never contact real services; use the local mock server
+that promise: no telemetry, and no network access the user didn't start other than the
+update check described in the README, which can be turned off. Tests must never contact real services; use the local mock server
 (`captare_upload::mock`).
 
 ## License

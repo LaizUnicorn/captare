@@ -9,6 +9,11 @@ use serde_json::json;
 
 use super::{ArchiveArgs, Out};
 
+/// "1 file", "2 files".
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 /// Keep tokens a destination refreshed while archiving.
 fn save_updated_secrets() {
     let updated = captare_upload::browse::take_updated_secrets();
@@ -41,7 +46,7 @@ pub fn run(a: &ArchiveArgs, out: Out) -> anyhow::Result<()> {
             out.info("Nothing is old enough to archive");
         } else {
             for g in &groups {
-                out.line(format!("{} ({} files, {})", g.dir.join(&g.stem).display(), g.members.len(), crate::ui::widgets::human_size(g.bytes())));
+                out.line(format!("{} ({}, {})", g.dir.join(&g.stem).display(), count(g.members.len(), "file"), crate::ui::widgets::human_size(g.bytes())));
             }
         }
         return Ok(());
@@ -71,19 +76,19 @@ pub fn run(a: &ArchiveArgs, out: Out) -> anyhow::Result<()> {
         out.info("Nothing is old enough to archive");
     } else if s.archives > 0 {
         out.line(format!(
-            "Archived {} files into {} archives: {} → {}",
-            s.files,
-            s.archives,
+            "Archived {} into {}: {} → {}",
+            count(s.files, "file"),
+            count(s.archives, "archive"),
             crate::ui::widgets::human_size(s.bytes_in),
             crate::ui::widgets::human_size(s.bytes_out)
         ));
     } else if s.files > 0 {
-        out.line(format!("Deleted {} files that were archived before", s.files));
+        out.line(format!("Deleted {}, archived before", count(s.files, "file")));
     }
     if !out.json {
-        for (n, what) in [(s.kept, "changed since they were packed and were kept"), (s.not_deleted, "are archived but couldn't be deleted; the next run tries again"), (s.too_large, "are too large to archive on their destination")] {
+        for (n, what) in [(s.kept, "changed after packing and kept"), (s.not_deleted, "archived but not deleted; the next run tries again"), (s.too_large, "too large to archive on the destination")] {
             if n > 0 {
-                out.info(format!("{n} files {what}"));
+                out.info(format!("{} {what}", count(n, "file")));
             }
         }
     }

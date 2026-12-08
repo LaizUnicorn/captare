@@ -3,7 +3,7 @@
 use captare_core::Rect;
 use image::{imageops, Rgba as Px, RgbaImage};
 
-use crate::{clamp_size, Rgba};
+use crate::{clamp_size, Rgba, MAX_DIMENSION, MAX_PIXELS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Orientation {
@@ -20,11 +20,12 @@ pub enum Align {
     End,
 }
 
-/// Place images side by side (horizontal) or stacked (vertical).
-pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spacing: u32, background: Rgba) -> RgbaImage {
+/// Place images side by side (horizontal) or stacked (vertical). An error when the result
+/// would be larger than a picture can be.
+pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spacing: u32, background: Rgba) -> anyhow::Result<RgbaImage> {
     let imgs: Vec<&RgbaImage> = images.iter().filter(|i| i.width() > 0 && i.height() > 0).collect();
     if imgs.is_empty() {
-        return RgbaImage::new(0, 0);
+        return Ok(RgbaImage::new(0, 0));
     }
     let gaps = spacing as u64 * (imgs.len() as u64 - 1);
     let (main, cross): (u64, u64) = match orientation {
@@ -37,10 +38,14 @@ pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spa
             imgs.iter().map(|i| i.width() as u64).max().unwrap_or(0),
         ),
     };
-    let (w, h) = match orientation {
-        Orientation::Horizontal => clamp_size(main, cross),
-        Orientation::Vertical => clamp_size(cross, main),
+    let asked = match orientation {
+        Orientation::Horizontal => (main, cross),
+        Orientation::Vertical => (cross, main),
     };
+    let (w, h) = clamp_size(asked.0, asked.1);
+    if (w as u64, h as u64) != asked {
+        anyhow::bail!("the result would be too large: {}×{} (limit {MAX_DIMENSION} px per side, {} MP)", asked.0, asked.1, MAX_PIXELS / 1_048_576);
+    }
     let mut out = RgbaImage::from_pixel(w, h, Px(background.0));
     let mut pos = 0i64;
     for img in imgs {
@@ -59,7 +64,7 @@ pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spa
         }
         pos += len as i64 + spacing as i64;
     }
-    out
+    Ok(out)
 }
 
 /// Split into a `rows`×`cols` grid (row-major). Remainder pixels go to the last row/column.
@@ -187,11 +192,13 @@ fn find_shift(a: &[(u64, bool)], b: &[(u64, bool)], top: usize, bottom: usize) -
 /// (sticky headers, toolbars, footers) are treated as fixed and appear once. The
 /// remaining band is matched by row hashes to find the scroll offset; only the newly
 /// revealed rows of each frame are appended.
-pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
+///
+/// Also says whether the end was cut off, which happens when it is longer than a picture can be.
+pub fn stitch_scroll(frames: &[RgbaImage]) -> (RgbaImage, bool) {
     let frames: Vec<&RgbaImage> = frames.iter().filter(|f| f.width() > 0 && f.height() > 0).collect();
-    let Some(first) = frames.first() else { return RgbaImage::new(0, 0) };
+    let Some(first) = frames.first() else { return (RgbaImage::new(0, 0), false) };
     if frames.len() == 1 {
-        return (*first).clone();
+        return ((*first).clone(), false);
     }
     let w = frames.iter().map(|f| f.width()).min().unwrap_or(0);
     let h = frames.iter().map(|f| f.height()).min().unwrap_or(0);
@@ -213,7 +220,7 @@ pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
     }
     if header + footer >= hu {
         log::debug!("scrolling capture: all {} frames are the same; nothing scrolled", frames.len());
-        return frames[0].clone(); // every frame identical
+        return (frames[0].clone(), false); // every frame identical
     }
     // Don't treat long uniform runs at the edge of the content as "fixed" beyond reason.
     header = header.min(hu / 3);
@@ -244,12 +251,16 @@ pub fn stitch_scroll(frames: &[RgbaImage]) -> RgbaImage {
     for y in bottom..hu {
         rows.push(row_slice(last.as_raw(), stride, y));
     }
-    let (_, out_h) = clamp_size(w as u64, rows.len() as u64);
+    let out_h = (rows.len() as u64).min(MAX_DIMENSION as u64).min(MAX_PIXELS / w.max(1) as u64) as u32;
+    let cut = (out_h as usize) < rows.len();
+    if cut {
+        log::warn!("scrolling capture: only {out_h} of {} rows fit in a picture", rows.len());
+    }
     let mut data = Vec::with_capacity(stride * out_h as usize);
     for r in rows.iter().take(out_h as usize) {
         data.extend_from_slice(r);
     }
-    RgbaImage::from_raw(w, out_h, data).unwrap_or_else(|| RgbaImage::new(0, 0))
+    (RgbaImage::from_raw(w, out_h, data).unwrap_or_else(|| RgbaImage::new(0, 0)), cut)
 }
 
 fn row_slice(raw: &[u8], stride: usize, y: usize) -> &[u8] {
@@ -264,14 +275,18 @@ mod tests {
     fn combine_and_split() {
         let a = RgbaImage::from_pixel(10, 5, Px([255, 0, 0, 255]));
         let b = RgbaImage::from_pixel(4, 8, Px([0, 255, 0, 255]));
-        let h = combine(&[a.clone(), b.clone()], Orientation::Horizontal, Align::Center, 2, Rgba::WHITE);
+        let h = combine(&[a.clone(), b.clone()], Orientation::Horizontal, Align::Center, 2, Rgba::WHITE).unwrap();
         assert_eq!(h.dimensions(), (16, 8));
         assert_eq!(h.get_pixel(0, 0).0, [255, 255, 255, 255]); // above centered a
         assert_eq!(h.get_pixel(0, 3).0, [255, 0, 0, 255]);
-        let v = combine(&[a, b], Orientation::Vertical, Align::End, 0, Rgba::TRANSPARENT);
+        let v = combine(&[a, b], Orientation::Vertical, Align::End, 0, Rgba::TRANSPARENT).unwrap();
         assert_eq!(v.dimensions(), (10, 13));
         assert_eq!(v.get_pixel(9, 12).0, [0, 255, 0, 255]);
-        assert_eq!(combine(&[], Orientation::Vertical, Align::Start, 0, Rgba::WHITE).dimensions(), (0, 0));
+        assert_eq!(combine(&[], Orientation::Vertical, Align::Start, 0, Rgba::WHITE).unwrap().dimensions(), (0, 0));
+        // Nothing is cut off silently.
+        let long = vec![RgbaImage::new(2, 10_000); 4];
+        assert!(combine(&long, Orientation::Vertical, Align::Start, 0, Rgba::WHITE).is_err());
+        assert_eq!(combine(&long[..3], Orientation::Vertical, Align::Start, 0, Rgba::WHITE).unwrap().dimensions(), (2, 30_000));
 
         let img = RgbaImage::new(10, 7);
         let parts = split(&img, 2, 3);
@@ -315,13 +330,19 @@ mod tests {
     fn stitches_scrolled_frames() {
         let p = page(300);
         let frames = vec![frame(&p, 0, 100), frame(&p, 37, 100), frame(&p, 80, 100), frame(&p, 80, 100), frame(&p, 150, 100)];
-        let out = stitch_scroll(&frames);
+        let (out, cut) = stitch_scroll(&frames);
+        assert!(!cut);
         // header 5 + content rows 5..(150+95) + footer 5
         assert_eq!(out.height(), 5 + (150 + 95 - 5) + 5);
         // A content row deep in the page matches the original page.
         let y = 5 + (200 - 5);
         assert_eq!(out.get_pixel(3, y as u32), p.get_pixel(3, 200));
-        assert_eq!(stitch_scroll(&frames[..1]).dimensions(), (20, 100));
-        assert_eq!(stitch_scroll(&[]).dimensions(), (0, 0));
+        assert_eq!(stitch_scroll(&frames[..1]).0.dimensions(), (20, 100));
+        assert_eq!(stitch_scroll(&[]).0.dimensions(), (0, 0));
+        // Longer than a picture can be: what fits is kept, and it says so.
+        let unlike = |n: u8| RgbaImage::from_fn(4, 20_000, |x, y| Px([n, (y % 251) as u8, (y / 251) as u8, x as u8]));
+        let (out, cut) = stitch_scroll(&[unlike(1), unlike(2)]);
+        assert!(cut);
+        assert_eq!(out.dimensions(), (4, MAX_DIMENSION));
     }
 }

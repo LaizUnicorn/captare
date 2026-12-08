@@ -72,9 +72,9 @@ impl Uploader for Smb {
             SettingField::new("address", "Share", Text).help("smb://server/share/optional/path (SMB2/3, signing and encryption supported)"),
             SettingField::new("username", "Username", Text),
             SettingField::new("password", "Password", Secret),
-            SettingField::new("domain", "Domain / workgroup (optional)", Text),
+            SettingField::new("domain", "Domain / Workgroup (optional)", Text),
             SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo"),
-            SettingField::new("http_home", "Public URL of the share (optional)", Text).help("e.g. https://files.example.com - sub-folder and file name are appended."),
+            SettingField::new("http_home", "Public URL of the Share (optional)", Text).help("e.g. https://files.example.com - sub-folder and file name are appended."),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -199,11 +199,11 @@ impl Uploader for Email {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("server", "SMTP server", Text).help("e.g. smtp.gmail.com (use an app password)"),
+            SettingField::new("server", "SMTP Server", Text).help("e.g. smtp.gmail.com (use an app password)"),
             SettingField::new("port", "Port", Number).help("465 = TLS, 587 = STARTTLS"),
             SettingField::new("security", "Security", Choice(vec!["TLS".into(), "STARTTLS".into(), "None".into()]))
                 .default("STARTTLS")
-                .help("\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings."),
+                .help("\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings."),
             SettingField::new("username", "Username", Text),
             SettingField::new("password", "Password", Secret),
             SettingField::new("from", "From", Text),
@@ -257,7 +257,7 @@ impl Uploader for Email {
             // unencrypted, so only to a local relay or with the explicit opt-in.
             let local = url::Url::parse(&format!("http://{}/", server.trim())).is_ok_and(|u| crate::http::is_local_host(&u));
             if !ctx.settings.allow_insecure_http && !local {
-                bail!("unencrypted SMTP needs \"Allow insecure HTTP\" in the upload settings");
+                bail!("unencrypted SMTP needs \"Allow Insecure HTTP\" in the upload settings");
             }
             SmtpTransport::builder_dangerous(server.trim()).port(25)
         } else {

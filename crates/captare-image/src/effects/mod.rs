@@ -78,7 +78,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
         Scale { percent } => {
             let p = if percent.is_finite() { percent.clamp(1.0, 1000.0) } else { 100.0 } / 100.0;
             let (w, h) = clamp_size((img.width() as f32 * p).round() as u64, (img.height() as f32 * p).round() as u64);
-            imageops::resize(&img, w, h, imageops::FilterType::Lanczos3)
+            crate::ops::resize(&img, w, h, imageops::FilterType::Lanczos3)
         }
         Rotate { degrees, upsize, clip } => rotate_ex(&img, *degrees, *upsize, *clip),
         FlipHorizontal => imageops::flip_horizontal(&img),

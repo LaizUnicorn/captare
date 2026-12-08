@@ -302,8 +302,8 @@ pub fn spawn(commands: Commands, after_capture: Vec<AfterCaptureTask>, mono: Opt
     }
     #[cfg(any(windows, target_os = "macos"))]
     {
-        let _ = (mono, workflows);
-        Ok(TrayHandle { _icon: other::OtherTray::new(commands, after_capture)? })
+        let _ = workflows;
+        Ok(TrayHandle { _icon: other::OtherTray::new(commands, after_capture, mono)? })
     }
 }
 
@@ -575,7 +575,7 @@ mod other {
     }
 
     impl OtherTray {
-        pub fn new(commands: Commands, after_capture: Vec<AfterCaptureTask>) -> anyhow::Result<OtherTray> {
+        pub fn new(commands: Commands, after_capture: Vec<AfterCaptureTask>, mono: Option<[u8; 3]>) -> anyhow::Result<OtherTray> {
             let menu = Menu::new();
             let mut targets: HashMap<String, Target> = HashMap::new();
             let mut checks = HashMap::new();
@@ -617,7 +617,7 @@ mod other {
                 Ok(())
             }
             add(menu_model(), &mut |i| Ok(menu.append(i)?), &mut targets, &mut checks, &after_capture)?;
-            let icon = crate::icon::tray_rgba(false, None);
+            let icon = crate::icon::tray_rgba(false, mono);
             let icon = tray_icon::Icon::from_rgba(icon.0, icon.1, icon.2)?;
             // Windows: right-click opens Captare's own themed menu (ui::tray_menu) instead of
             // the plain system one.
@@ -648,7 +648,7 @@ mod other {
                 }
                 _ => {}
             }));
-            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false), mono: Mutex::new(None) })
+            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false), mono: Mutex::new(mono) })
         }
 
         /// Show (or stop showing) that a recording runs: the icon and its tooltip.

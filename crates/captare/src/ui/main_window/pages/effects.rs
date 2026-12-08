@@ -163,7 +163,7 @@ impl MainWindow {
             .gap_3()
             .child(heading(tr("Image Effects"), t))
             .child(muted(
-                tr("Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task."),
+                tr("Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task."),
                 t,
             ))
             .child(list)

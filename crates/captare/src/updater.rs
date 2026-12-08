@@ -14,14 +14,16 @@
 //! (Ed25519) and SHA256SUMS.txt.mldsa.sig (ML-DSA-65, FIPS 204). Both public keys are
 //! built in (packaging/update-signing.pub, packaging/update-signing-mldsa.pub), both must
 //! verify, so forging an update needs both schemes broken. The download must then match
-//! its checksum there. A release published without the keys (a stolen GitHub token, a
-//! compromised CI run) is refused, not only a damaged download.
+//! its checksum there, and the files listed there must be of the offered version: an old
+//! signed release can't be passed off as a new one. A release published without the keys
+//! (a stolen GitHub token, a compromised CI run) is refused, not only a damaged download.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use captare_core::programs;
 use captare_core::version::is_newer;
 use gpui::{App, AppContext as _, AsyncApp};
 use serde::{Deserialize, Serialize};
@@ -193,13 +195,13 @@ impl InstallKind {
 }
 
 pub fn install_kind() -> InstallKind {
-    let exe = std::env::current_exe().ok();
+    let exe = programs::current_exe().ok();
     detect_kind(exe.as_deref())
 }
 
 #[cfg(target_os = "linux")]
 fn detect_kind(exe: Option<&Path>) -> InstallKind {
-    if std::env::var_os("APPIMAGE").is_some_and(|p| Path::new(&p).is_file()) {
+    if programs::appimage().is_some() {
         return InstallKind::AppImage;
     }
     if Path::new("/.flatpak-info").exists() {
@@ -442,6 +444,28 @@ fn checksum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
+/// The version in the name of a package: `captare-0.1.2-1-x86_64.pkg.tar.zst`. The AppImage's
+/// and the Flatpak's have none.
+fn version_in(file: &str) -> Option<&str> {
+    let rest = file.get(.."captare-".len()).filter(|s| s.eq_ignore_ascii_case("captare-") || s.eq_ignore_ascii_case("captare_")).and_then(|s| file.strip_prefix(s))?;
+    let v = rest.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?;
+    (v.contains('.') && v.starts_with(|c: char| c.is_ascii_digit())).then_some(v)
+}
+
+/// The signed list `sums` must be of release `version`, whose `file` is to be installed: by the
+/// file's own name, or when that has no version by the names of the others.
+fn check_version(sums: &str, file: &str, version: &str) -> Result<()> {
+    let same = |v: &str| version.split(['-', '+']).next() == Some(v);
+    let ok = match version_in(file) {
+        Some(v) => same(v),
+        None => sums.lines().filter_map(|l| l.split_whitespace().nth(1)).any(|n| version_in(n.trim_start_matches('*')).is_some_and(same)),
+    };
+    if !ok {
+        bail!("the release's files are not those of version {version}; nothing was installed");
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------
 // Checking
 
@@ -621,7 +645,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         confirm: if installs { tr("Download and Install").into() } else { tr("Open Download Page").into() },
         cancel: tr("Later").into(),
         danger: false,
-        checkbox: (!manual).then(|| tr("Skip this version").into()),
+        checkbox: (!manual).then(|| tr("Skip This Version").into()),
     };
     let answer = crate::ui::confirm::ask(spec, cx).await;
     log::info!("update to {}: {}{}", rel.version, if answer.confirmed { "accepted" } else { "not now" }, if answer.checked { ", skip this version" } else { "" });
@@ -671,14 +695,19 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     cx.update(|cx| cx.refresh_windows());
 }
 
-/// Installing ends Captare: wait until no recording runs or is being finished.
+/// Installing ends Captare: wait until no recording runs or is being finished, and no
+/// editor has unsaved changes.
 async fn wait_for_recording(cx: &mut AsyncApp) {
-    let busy = |cx: &mut AsyncApp| cx.update(|cx| crate::ui::recording::is_busy(cx));
-    if busy(cx) {
+    let recording = |cx: &mut AsyncApp| cx.update(|cx| crate::ui::recording::is_busy(cx));
+    let editing = |cx: &mut AsyncApp| cx.update(|cx| crate::ui::csd::unsaved(cx).is_some());
+    if recording(cx) {
         log::info!("the update waits for the recording to finish");
         cx.update(|cx| crate::pipeline::notify_text(tr("Update"), tr("The update is installed when the recording is finished."), cx));
+    } else if editing(cx) {
+        log::info!("the update waits for unsaved edits");
+        cx.update(|cx| crate::pipeline::notify_text(tr("Update"), tr("The update is installed when you have saved your edits or closed the editor."), cx));
     }
-    while busy(cx) {
+    while recording(cx) || editing(cx) {
         cx.background_executor().timer(Duration::from_millis(500)).await;
     }
 }
@@ -696,6 +725,7 @@ fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::Up
     let sig = agent.get(&sig_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.sig")?.body_mut().with_config().limit(1024).read_to_string()?;
     let pq_sig = agent.get(&pq_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.mldsa.sig")?.body_mut().with_config().limit(16 * 1024).read_to_string()?;
     verify_signature(sums.as_bytes(), &sig, &pq_sig)?;
+    check_version(&sums, &asset.name, &rel.version)?;
     let sha = checksum_for(&sums, &asset.name).ok_or_else(|| anyhow!("{} is not in SHA256SUMS.txt", asset.name))?;
     // Only a plain file name may come from the release.
     if asset.name.contains(['/', '\\']) || asset.name.starts_with('.') {
@@ -704,7 +734,7 @@ fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::Up
     let dest = match kind {
         // Next to the AppImage, so the final rename stays on one filesystem.
         InstallKind::AppImage => {
-            let current = PathBuf::from(std::env::var_os("APPIMAGE").ok_or_else(|| anyhow!("APPIMAGE is not set"))?);
+            let current = programs::appimage().ok_or_else(|| anyhow!("Captare doesn't run from an AppImage"))?;
             let dir = current.parent().ok_or_else(|| anyhow!("no folder for {}", current.display()))?.to_path_buf();
             dir.join(format!(".{}.update", asset.name))
         }
@@ -752,7 +782,7 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
     };
     match kind {
         InstallKind::AppImage => {
-            let current = PathBuf::from(std::env::var_os("APPIMAGE").ok_or_else(|| anyhow!("APPIMAGE is not set"))?);
+            let current = programs::appimage().ok_or_else(|| anyhow!("Captare doesn't run from an AppImage"))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -777,7 +807,7 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
             };
             run(&mut c).map_err(|e| if which("pkexec") { e } else { anyhow!("pkexec is missing, so the package can't be installed from Captare. Install {} yourself.", file.display()) })?;
             let _ = std::fs::remove_file(file);
-            Ok(Restart::Now(std::env::current_exe()?))
+            Ok(Restart::Now(programs::current_exe()?))
         }
         InstallKind::WindowsSetup => {
             let locked = lock_and_check(file, sha)?;
@@ -843,7 +873,7 @@ fn restart(exe: PathBuf, cx: &mut App) {
     // New `captare` processes stop handing their commands to this instance and wait
     // for it to exit (see main.rs).
     log::info!("restarting as {}", exe.display());
-    crate::ipc::begin_shutdown();
+    crate::ipc::hold_commands(true);
     let mut c = std::process::Command::new(&exe);
     // The AppImage runtime sets these for the old image; the new one sets its own.
     for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
@@ -851,7 +881,10 @@ fn restart(exe: PathBuf, cx: &mut App) {
     }
     match c.spawn() {
         Ok(_) => crate::app::quit_app(cx),
-        Err(e) => crate::pipeline::error(tr("Update installed"), &anyhow!("restart Captare to use the new version ({e})"), cx),
+        Err(e) => {
+            crate::ipc::hold_commands(false);
+            crate::pipeline::error(tr("Update installed"), &anyhow!("restart Captare to use the new version ({e})"), cx)
+        }
     }
 }
 
@@ -953,6 +986,34 @@ mod tests {
         bad_pq.replace_range(0..1, flipped);
         assert!(super::verify_signature(sums, sig, &bad_pq).is_err(), "changed post-quantum signature");
         assert!(super::verify_signature(sums, sig, "").is_err(), "missing post-quantum signature");
+    }
+
+    #[test]
+    fn an_old_signed_release_is_not_a_new_version() {
+        let of = |v: &str| {
+            let names = [
+                format!("captare-{v}-1-x86_64.pkg.tar.zst"),
+                format!("captare-{v}-1.fc45.x86_64.rpm"),
+                format!("Captare-{v}-setup.exe"),
+                format!("Captare-{v}-x64.msi"),
+                "Captare-x86_64.AppImage".to_string(),
+                "Captare.flatpak".to_string(),
+                format!("captare_{v}-1_amd64.deb"),
+            ];
+            let sums: String = names.iter().map(|n| format!("{}  {n}\n", "a".repeat(64))).collect();
+            (names, sums)
+        };
+        for v in ["0.1.8", "0.1.10", "1.2"] {
+            let (names, sums) = of(v);
+            for n in names {
+                check_version(&sums, &n, v).unwrap();
+                for other in ["9.9.9", "0.1.1", "0.1.80", "0", ""] {
+                    assert!(check_version(&sums, &n, other).is_err(), "{n} as {other:?}");
+                }
+            }
+        }
+        assert_eq!(version_in("SHA256SUMS.txt"), None);
+        assert!(check_version("", "Captare-x86_64.AppImage", "0.1.8").is_err());
     }
 
     #[test]

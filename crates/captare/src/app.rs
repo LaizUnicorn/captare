@@ -31,7 +31,8 @@ pub fn sync_tray_workflows(cx: &App) {
 }
 
 /// Run the app (tray, hotkeys, IPC). `background`: never open the main window on start.
-/// `replace`: take over the control socket even while another instance holds it.
+/// `replace`: another instance may still run (only for the log). The caller has claimed the
+/// instance (see [`crate::ipc::claim`]).
 pub fn run(initial: Option<Command>, background: bool, replace: bool) {
     captare_core::logs::is_app();
     crate::trail::is_app();
@@ -40,6 +41,11 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
     log::info!("{about}\nStarted {}{}", if background { "in the background" } else { "by the user" }, if replace { ", replacing the running copy" } else { "" });
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<crate::command::Sent>();
     let commands = Commands::new(tx);
+    // First of all: others started at the same moment wait to hand over their commands,
+    // which are run once everything is ready.
+    if let Err(e) = crate::ipc::serve(commands.clone()) {
+        log::error!("IPC unavailable, `captare <action>` can't reach this instance: {e:#}");
+    }
 
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
@@ -104,9 +110,6 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         .detach();
         crate::shell_integration::repair(cx);
 
-        if let Err(e) = crate::ipc::serve(commands.clone(), replace) {
-            log::error!("IPC unavailable, `captare <action>` will start new instances: {e:#}");
-        }
         // Only now: a second copy that just hands over a command isn't a run of its own.
         let last_run = crate::crash::begin(&about);
         crate::debug_hooks::crash_soon();
@@ -562,8 +565,6 @@ fn apply_language(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Apply a config that was replaced as a whole (Reload Config, Import Settings): theme,
-/// icons, tray, shortcuts and watch folders follow it without a restart.
 /// The file manager folders open in (empty: the desktop's default).
 pub fn set_file_manager(id: &str) {
     #[cfg(target_os = "linux")]
@@ -572,8 +573,14 @@ pub fn set_file_manager(id: &str) {
     let _ = id;
 }
 
-pub fn apply_config(cx: &mut App) {
+/// Apply a config that was replaced as a whole (Reload Config, Import Settings): theme,
+/// icons, tray, destinations, shortcuts and watch folders follow it without a restart.
+/// `before`: the one it replaced.
+pub fn apply_config(before: &Config, cx: &mut App) {
     captare_core::logs::configure(AppState::config(cx).logging.clone());
+    // Extra accounts of a destination are destinations of their own.
+    let registry = captare_upload::Registry::load(AppState::config(cx));
+    AppState::get_mut(cx).registry = Arc::new(registry);
     let g = AppState::config(cx).general.clone();
     let def = captare_core::config::General::default().accent;
     cx.set_global(Theme::detect(g.theme, cx.window_appearance(), (g.accent != def).then(|| crate::theme::from_core(g.accent))));
@@ -586,6 +593,10 @@ pub fn apply_config(cx: &mut App) {
         t.set_after_capture(AppState::config(cx).task.after_capture.clone());
     }
     sync_tray_workflows(cx);
+    if before.general.hotkey_backend != g.hotkey_backend {
+        // Running shortcuts keep the backend they were started with.
+        stop_hotkeys(cx);
+    }
     if let Some(h) = &AppState::get(cx).hotkeys {
         h.set_enabled(g.hotkeys_enabled);
     }
@@ -622,7 +633,7 @@ fn start_watchers(cx: &mut App) {
     let on_missing = move |p| {
         let _ = missing_tx.unbounded_send(p);
     };
-    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p] }), on_missing) {
+    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p], workflow: None }), on_missing) {
         Ok(w) => AppState::get_mut(cx)._watcher = Some(w),
         Err(e) => return pipeline::error(tr("Watch folders aren't working"), &e, cx),
     }
@@ -649,6 +660,10 @@ pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &s
     let quiet = matches!(cmd, Command::Toast { .. } | Command::ShowMessage { .. } | Command::TrayMenu { .. } | Command::Status | Command::WaitForOverlay);
     log::log!(if quiet { log::Level::Debug } else { log::Level::Info }, "command from {from}: {cmd}");
     let started = std::time::Instant::now();
+    // Without an open window nothing said that the system switched to dark or light.
+    if matches!(cmd, Command::Toast { .. } | Command::TrayMenu { .. } | Command::Run { .. } | Command::Capture { .. } | Command::Select { .. } | Command::RecordStart { .. }) {
+        Theme::follow_system(cx.window_appearance(), cx);
+    }
     dispatch_inner(cmd, reply, cx);
     let took = started.elapsed();
     if took > std::time::Duration::from_millis(1000) {
@@ -659,7 +674,7 @@ pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &s
 }
 
 /// Do `work` in the background and say so when it fails, so a click never does nothing.
-fn report_failure(title: &'static str, work: impl FnOnce() -> anyhow::Result<()> + Send + 'static, cx: &mut App) {
+pub fn report_failure(title: &'static str, work: impl FnOnce() -> anyhow::Result<()> + Send + 'static, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Err(e) = cx.background_spawn(async move { work() }).await {
             cx.update(|cx| pipeline::error(title, &e, cx));
@@ -676,7 +691,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         // Asked for by a script: run a workflow, reporting a capture's result.
         Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
         Command::Run { action, workflow } => run_action(action, workflow, cx),
-        Command::UploadPaths { paths } => pipeline::upload_files(paths, None, cx),
+        Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         Command::PinImage { path } => match captare_image::encode::open(&path) {
@@ -707,8 +722,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                     for change in c.changes_from(AppState::config(cx)) {
                         log::info!("setting changed in the file: {change}");
                     }
-                    AppState::get_mut(cx).config = c;
-                    apply_config(cx);
+                    let before = std::mem::replace(&mut AppState::get_mut(cx).config, c);
+                    apply_config(&before, cx);
                 }
                 Err(e) => pipeline::error(tr("The settings file can't be read; the current settings stay in use"), &e.into(), cx),
             }
@@ -738,7 +753,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             }
             cx.refresh_windows();
         }
-        Command::Quit => quit(cx),
+        Command::Quit => ask_then_quit(cx),
         Command::ReloadSecrets => match Secrets::load_strict() {
             Ok(s) => {
                 log::info!("saved passwords and keys read again");
@@ -813,14 +828,42 @@ fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx
     }
 }
 
+/// Quit, asking first when an editor has changes that would be lost.
+pub(crate) fn ask_then_quit(cx: &mut App) {
+    let Some(editor) = ui::csd::unsaved(cx) else { return quit_app(cx) };
+    // `captare quit` made the instance turn commands away: not while the question is open.
+    crate::ipc::keep_running();
+    let heading = tr("Discard your changes?");
+    if ui::confirm::raise(heading, cx) {
+        return;
+    }
+    log::info!("quitting waits for an answer: there are unsaved edits");
+    let _ = editor.update(cx, |_, window, _| ui::window::raise(window));
+    let spec = ui::confirm::Confirm {
+        title: tr("Quit Captare").into(),
+        heading: heading.into(),
+        message: tr("Quitting closes every editor, and there are edits that have not been saved, copied or uploaded.").into(),
+        details: Vec::new(),
+        changes: Vec::new(),
+        confirm: tr("Discard").into(),
+        cancel: tr("Cancel").into(),
+        danger: true,
+        checkbox: None,
+    };
+    cx.spawn(async move |cx| {
+        if ui::confirm::ask(spec, cx).await.confirmed {
+            cx.update(quit_app);
+        } else {
+            log::info!("not quitting: the edits are kept");
+        }
+    })
+    .detach();
+}
+
 /// Quit: stop accepting commands first (a `captare` started meanwhile starts its own
 /// instance instead of handing its command to this one), then exit. A running recording
 /// is stopped and saved before that.
 pub(crate) fn quit_app(cx: &mut App) {
-    quit(cx)
-}
-
-fn quit(cx: &mut App) {
     log::info!("quitting");
     // Now, in case saving a recording takes long, and again for edits made meanwhile.
     ui::main_window::flush_edits(cx);
@@ -843,6 +886,7 @@ fn tray_click(cx: &mut App) {
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     COUNT.fetch_add(1, Ordering::SeqCst);
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let recording = ui::recording::is_recording(cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
         // A later click restarted the timer; let that one decide.
@@ -852,16 +896,21 @@ fn tray_click(cx: &mut App) {
         let clicks = COUNT.swap(0, Ordering::SeqCst);
         log::debug!("tray icon: {clicks} click(s)");
         cx.update(|cx| {
-            let g = &AppState::config(cx).general;
-            let action = match clicks {
-                0 | 1 => g.tray_click_action.clone(),
-                2 => g.tray_double_click_action.clone(),
-                _ => g.tray_triple_click_action.clone(),
-            };
+            let action = click_action(recording, clicks, &AppState::config(cx).general);
             run_action(action, None, cx);
         });
     })
     .detach();
+}
+
+/// What clicking the tray icon does: while recording it stops that, as the icon shows.
+fn click_action(recording: bool, clicks: u32, g: &captare_core::config::General) -> HotkeyAction {
+    match clicks {
+        _ if recording => HotkeyAction::StopRecording,
+        0 | 1 => g.tray_click_action.clone(),
+        2 => g.tray_double_click_action.clone(),
+        _ => g.tray_triple_click_action.clone(),
+    }
 }
 
 pub fn set_tray_recording(recording: bool, cx: &App) {
@@ -1008,7 +1057,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
                 }
             }
         }
-        A::Exit => quit(cx),
+        A::Exit => ask_then_quit(cx),
     }
     let _ = CaptureKind::Region;
 }
@@ -1016,9 +1065,19 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
 /// Recursively list regular files (no symlinks) under the given folders, capped.
 #[cfg(test)]
 mod tests {
-    use super::hotkey_bindings;
+    use super::{click_action, hotkey_bindings};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};
+
+    #[test]
+    fn clicking_the_tray_icon_stops_a_recording() {
+        let g = captare_core::config::General::default();
+        for clicks in 1..=3 {
+            assert_eq!(click_action(true, clicks, &g), HotkeyAction::StopRecording);
+        }
+        assert_eq!(click_action(false, 1, &g), g.tray_click_action);
+        assert_eq!(click_action(false, 2, &g), g.tray_double_click_action);
+    }
 
     #[test]
     fn bindings_skip_disabled_unbound_and_duplicate_workflows() {

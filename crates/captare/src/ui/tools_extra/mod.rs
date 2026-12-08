@@ -210,7 +210,12 @@ struct ExtraView {
     preview: Option<Arc<RenderImage>>,
     stale: crate::ui::tools_more::Stale,
     preview_gen: u64,
+    /// Counts the files loaded, to tell a late one from the current one.
+    load_gen: u64,
+    /// The file `source` was (or is being) loaded from.
+    source_path: Option<PathBuf>,
     // Comparer
+    cmp_gen: [u64; 2],
     cmp: [Option<Arc<RgbaImage>>; 2],
     cmp_render: [Option<Arc<RenderImage>>; 2],
     cmp_paths: [Option<PathBuf>; 2],
@@ -272,6 +277,9 @@ impl ExtraView {
             preview: None,
             stale: Default::default(),
             preview_gen: 0,
+            load_gen: 0,
+            source_path: None,
+            cmp_gen: [0; 2],
             cmp: [None, None],
             cmp_render: [None, None],
             cmp_paths: [None, None],
@@ -292,6 +300,13 @@ impl ExtraView {
             frames: [None, None],
             frame_gen: 0,
         }
+    }
+}
+
+impl Drop for ExtraView {
+    fn drop(&mut self) {
+        // Nothing is left to show the job's result or to cancel it.
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -352,5 +367,52 @@ impl ExtraView {
                         .child(div().flex_1().min_w_0().line_clamp(3).child(crate::ui::tools::breakable(&progress))),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    fn picture(w: u32, h: u32) -> Option<Arc<RgbaImage>> {
+        Some(Arc::new(RgbaImage::from_pixel(w, h, image::Rgba([9, 9, 9, 255]))))
+    }
+
+    #[test]
+    fn a_new_file_drops_what_the_one_before_gave() {
+        let mut v = ExtraView::new(ExtraTool::ImageBeautifier);
+        (v.source, v.result) = (picture(8, 8), picture(9, 9));
+        v.meta.push(("a".into(), "b".into()));
+        let (load, preview) = (v.load_gen, v.preview_gen);
+        assert_ne!(v.clear_loaded(), load, "a late load is told apart");
+        assert_ne!(v.preview_gen, preview, "and a late preview");
+        assert!(v.source.is_none() && v.result.is_none() && v.meta.is_empty());
+        assert!(v.finished().is_none(), "nothing to save");
+
+        let mut v = ExtraView::new(ExtraTool::ImageComparer);
+        (v.cmp, v.diff_pct) = ([picture(8, 8), picture(9, 9)], Some(1.0));
+        v.clear_compared(1, "b.png".into());
+        assert!(v.cmp[0].is_some() && v.cmp[1].is_none() && v.diff_pct.is_none());
+    }
+
+    #[test]
+    fn the_output_has_the_settings_of_now() {
+        let mut v = ExtraView::new(ExtraTool::ImageBeautifier);
+        v.source = picture(20, 10);
+        (v.bt_radius, v.bt_shadow) = (0, false);
+        for padding in [8, 24] {
+            v.bt_padding = padding;
+            assert_eq!(v.finished().unwrap()().dimensions(), (20 + 2 * padding, 10 + 2 * padding));
+        }
+        v.result = picture(3, 3);
+        assert_eq!(v.finished().unwrap()().dimensions(), (3, 3), "a ready preview is used");
+    }
+
+    #[test]
+    fn closing_stops_the_job() {
+        let v = ExtraView::new(ExtraTool::ImageResizer);
+        let cancel = v.cancel.clone();
+        drop(v);
+        assert!(cancel.load(Ordering::Relaxed));
     }
 }

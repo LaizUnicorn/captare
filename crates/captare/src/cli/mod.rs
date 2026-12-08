@@ -179,6 +179,9 @@ pub enum Cmd {
         /// Seconds to wait for it to exit.
         #[arg(long, default_value_t = 5.0, value_name = "SECS", value_parser = parse_secs)]
         timeout: f32,
+        /// Also remove what Captare added to Windows (the uninstallers use this).
+        #[arg(long, hide = true)]
+        uninstall: bool,
     },
     /// Show whether Captare is running (exit status 3 when it is not)
     Status,
@@ -232,7 +235,7 @@ without the app and the links are printed (one per line, or JSON with --json).
 
 Images with private metadata (GPS location, camera, dates): with the \"Ask\" setting
 the command line cannot ask, so it removes it unless --keep-metadata is given (the
-original file is never changed). \"Always Remove\" and \"Keep\" are honoured.";
+original file is never changed). \"Always Remove\" and \"Keep\" are honored.";
 
 #[derive(Args, Debug, Default)]
 pub struct CaptureArgs {
@@ -935,10 +938,36 @@ pub fn plan(cli: &Cli) -> anyhow::Result<Plan> {
         }
         Some(Cmd::Upload(u)) if !u.headless(cli.json) => {
             let paths = u.files.iter().map(std::path::absolute).collect::<Result<Vec<_>, _>>()?;
-            app(Some(Command::UploadPaths { paths }), true)
+            app(Some(Command::UploadPaths { paths, workflow: cli.workflow.clone() }), true)
         }
         Some(_) => Plan::Script,
     })
+}
+
+/// [`plan`], refusing a `--workflow` that doesn't exist: the app would use the default
+/// tasks, and so maybe upload to a destination that wasn't meant. Files that don't exist are
+/// refused too, rather than starting the app for nothing.
+pub fn checked_plan(cli: &Cli) -> anyhow::Result<Plan> {
+    let p = plan(cli)?;
+    check_workflow(&p, run::load_config)?;
+    check_files(&p)?;
+    Ok(p)
+}
+
+fn check_files(p: &Plan) -> anyhow::Result<()> {
+    if let Plan::App { command: Some(Command::UploadPaths { paths, .. }), .. } = p
+        && let Some(gone) = paths.iter().find(|p| matches!(p.try_exists(), Ok(false)))
+    {
+        anyhow::bail!("{} does not exist", gone.display());
+    }
+    Ok(())
+}
+
+fn check_workflow(p: &Plan, config: impl FnOnce() -> anyhow::Result<captare_core::Config>) -> anyhow::Result<()> {
+    if let Plan::App { command: Some(Command::Run { workflow: Some(w), .. } | Command::UploadPaths { workflow: Some(w), .. }), .. } = p {
+        run::task_for(&config()?, Some(w))?;
+    }
+    Ok(())
 }
 
 /// Where results and messages go.

@@ -9,7 +9,7 @@
     <p>Captare is a fast screenshot and screen recording tool written in Rust. It captures
     regions, windows and monitors natively on Wayland and X11, lets you annotate the
     result, and runs configurable after-capture workflows: copy, save, upload to dozens of
-    hosts (including ShareX custom uploaders), shorten links, recognise text and more.</p>
+    hosts (including ShareX custom uploaders), shorten links, recognize text and more.</p>
   </description>
   <launchable type="desktop-id">io.github.captare.Captare.desktop</launchable>
   <url type="homepage">https://github.com/LaizUnicorn/captare</url>

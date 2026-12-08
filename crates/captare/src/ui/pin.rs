@@ -166,7 +166,7 @@ impl Render for Pin {
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(icon_button("copy", tr("Copy (Ctrl+C)"), &theme).on_click(cx.listener(|p, _, _, cx| p.copy(cx))))
-                    .child(icon_button("save", tr("Save as… (Ctrl+S)"), &theme).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
+                    .child(icon_button("save", tr("Save As… (Ctrl+S)"), &theme).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
                     .child(icon_button("edit", tr("Annotate (Ctrl+E)"), &theme).on_click(cx.listener(|p, _, w, cx| p.edit(w, cx))))
                     .child(icon_button("fit", tr("Original Size (0)"), &theme).on_click(cx.listener(|p, _, w, cx| {
                         p.set_zoom(1.0, w);

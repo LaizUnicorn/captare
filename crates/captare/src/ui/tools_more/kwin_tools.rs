@@ -525,7 +525,7 @@ impl WindowsView {
                     .border_color(t.border)
                     .child(icon_text_button("refresh", "redo", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh(cx))))
                     .child(div().flex_1())
-                    .when(!kde && self.mode == WinMode::Inspect, |d| d.child(muted(tr("KWin details are only available on KDE Plasma"), &t))),
+                    .when(!kde && cfg!(target_os = "linux") && self.mode == WinMode::Inspect, |d| d.child(muted(tr("KWin details are only available on KDE Plasma"), &t))),
             )
             .child(div().flex_1().min_h_0().flex().child(crate::ui::scroll::scrolls("win-bar", self.list(&t, cx))).child(detail))
             .children(status_bar(&self.status, self.busy, &t))

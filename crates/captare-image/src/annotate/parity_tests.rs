@@ -308,3 +308,95 @@ fn hidden_areas_are_unreadable_whatever_the_transparency() {
         }
     }
 }
+
+/// The pixels `shapes` change on a patterned picture, as (x, y).
+fn changed(d: &Document, s: Shape) -> Vec<(i32, i32)> {
+    let before = d.render();
+    let mut d = d.clone();
+    d.add(s);
+    let after = d.render();
+    before.enumerate_pixels().zip(after.pixels()).filter(|((_, _, a), b)| a != b).map(|((x, y, _), _)| (x as i32, y as i32)).collect()
+}
+
+fn pattern(w: u32, h: u32) -> RgbaImage {
+    RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 37 % 251) as u8, (y * 53 % 241) as u8, (x * y % 239) as u8, 255]))
+}
+
+#[test]
+fn wide_lens_is_inside_its_bounds() {
+    let d = Document::new(pattern(400, 200));
+    let mut s = shape(ShapeKind::Magnify, (50.0, 50.0), (350.0, 150.0));
+    s.style.effect_strength = 2.0;
+    let b = s.bounds();
+    let px = changed(&d, s.clone());
+    assert!(px.iter().any(|(x, _)| *x < 60) && px.iter().any(|(x, _)| *x > 340));
+    assert!(px.iter().all(|(x, y)| *x >= b.x && *x < b.right() && *y >= b.y && *y < b.bottom()), "{b:?}");
+    assert!(s.hit_test(Point::new(60.0, 100.0), 0.0) && s.hit_test(Point::new(340.0, 100.0), 0.0));
+    // The redrawn area holds the shadow too, also when zoomed out.
+    s.style.shadow = true;
+    for scale in [1.0, 0.2] {
+        let under = d.render_pixmap(scale).unwrap();
+        let mut all = d.clone();
+        all.add(s.clone());
+        let full = all.render_pixmap(scale).unwrap();
+        let a = d.affected_area(&s, scale).unwrap();
+        for y in 0..full.height() as i32 {
+            for x in 0..full.width() as i32 {
+                let inside = x >= a.x && x < a.right() && y >= a.y && y < a.bottom();
+                assert!(inside || full.pixel(x as u32, y as u32) == under.pixel(x as u32, y as u32), "{x},{y} at {scale}");
+            }
+        }
+    }
+}
+
+#[test]
+fn thick_balloon_outline_is_not_cut_off() {
+    let d = Document::new(white(200, 160));
+    let mut s = shape(ShapeKind::SpeechBalloon { text: String::new(), tail: Point::new(100.0, 80.0) }, (50.0, 50.0), (150.0, 110.0));
+    s.style.width = 20.0;
+    s.style.corner_radius = 1.0;
+    let px = changed(&d, s);
+    // The outline is 20 px wide outside the body on every side.
+    for p in [(31, 80), (168, 80), (100, 31), (100, 128)] {
+        assert!(px.contains(&p), "{p:?}");
+    }
+}
+
+#[test]
+fn smart_eraser_keeps_transparency() {
+    let mut base = RgbaImage::new(60, 40);
+    for y in 10..30 {
+        for x in 20..40 {
+            base.put_pixel(x, y, image::Rgba([200, 10, 10, 255]));
+        }
+    }
+    base.put_pixel(6, 6, image::Rgba([0, 100, 200, 128]));
+    let erase = |at: (f32, f32)| {
+        let mut d = Document::new(base.clone());
+        d.add(shape(ShapeKind::SmartEraser, at, (50.0, 35.0)));
+        d.render()
+    };
+    assert!(erase((5.0, 5.0)).pixels().all(|p| p[3] == 0), "erased to what was sampled: nothing");
+    let half = erase((6.0, 6.0));
+    let p = half.get_pixel(30, 20).0;
+    assert!(p[3].abs_diff(128) <= 1 && p[0] < 3 && p[1].abs_diff(100) <= 2, "{p:?}");
+    assert_eq!(erase((20.0, 10.0)).get_pixel(45, 32).0, [200, 10, 10, 255], "an opaque colour covers");
+}
+
+#[test]
+fn clones_survive_a_new_base() {
+    let base = pattern(200, 100);
+    let mut d = Document::new(base.clone());
+    let copy = |source| shape(ShapeKind::Clone { source }, (120.0, 20.0), (140.0, 40.0));
+    // One taken from outside the crop, one half outside, one inside.
+    for source in [Rect::new(10, 10, 20, 20), Rect::new(90, 10, 20, 20), Rect::new(150, 60, 20, 20)] {
+        d.shapes = vec![copy(source)];
+        d.crop = Some(Rect::new(100, 0, 100, 100));
+        let before = d.render();
+        let mut after = d.clone();
+        // As Canvas Size does, with no margins.
+        after.rebase(crate::tools::crop(&base, Rect::new(100, 0, 100, 100)), (1.0, 1.0), -100.0, 0.0);
+        assert_eq!(after.render(), before, "{source:?}");
+    }
+    assert!(matches!(d.shapes[0].kind, ShapeKind::Clone { .. }));
+}

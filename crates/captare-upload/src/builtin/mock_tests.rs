@@ -919,6 +919,7 @@ fn failed_share_link_is_still_an_upload() {
 /// A refresh token is spent once, and the new tokens survive the upload failing.
 #[test]
 fn refreshed_tokens_survive_a_failed_upload() {
+    let _alone = crate::browse::TAKES_UPDATED.lock().unwrap_or_else(|e| e.into_inner());
     let (base, rx) = serve(3, |r| if r.path == "/token" { Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#) } else { fail(500) });
     let id = "box@Refresh test";
     let mut reg = crate::Registry::new(vec![]);
@@ -1034,4 +1035,173 @@ fn folder_copy_can_be_cancelled() {
     env.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
     crate::upload(&reg, "shared_folder", &env.ctx(), &UploadData::from_path(&big)).unwrap();
     assert_eq!(std::fs::metadata(dir.path().join("big.bin")).unwrap().len(), 5 << 20);
+}
+
+/// A server (or a sign-in page in front of it) that redirects everything stores nothing.
+#[test]
+fn a_redirected_storage_upload_is_not_stored() {
+    for status in [301, 302, 303] {
+        for (id, opts, secrets) in [
+            ("webdav", &[("username", "bob"), ("path", "Shots")][..], &[("webdav.password", "pw")][..]),
+            ("webdav", &[("username", "bob"), ("path", "")], &[("webdav.password", "pw")]),
+            ("s3", &[("bucket", "shots"), ("path_style", "true")], &[("s3.access_key", "AK"), ("s3.secret_key", "SK")]),
+            ("azure", &[("account", "acc"), ("container", "shots")], &[("azure.sas", "sv=1")]),
+        ] {
+            let (base, rx) = serve(6, move |r| if r.path == "/login" { Reply::ok("<html>Sign in</html>") } else { Reply::redirect(status, "/login") });
+            let mut env = env_with(&base, opts, secrets);
+            env.options.insert("url".into(), base.clone().into());
+            env.options.insert("endpoint".into(), base.clone().into());
+            let e = run(id, &env, &png()).expect_err(&format!("{id}, HTTP {status}")).to_string();
+            assert!(e.contains("/login"), "{id} says where it was sent: {e}");
+            assert!(rx.try_iter().all(|r| r.path != "/login" || r.body.is_empty()), "{id}: the file is not sent to the page");
+        }
+    }
+}
+
+#[test]
+fn a_folder_that_redirects_to_its_slash_exists() {
+    let (base, rx) = serve(3, |r| match (r.method.as_str(), r.path.as_str()) {
+        ("MKCOL", "/Shots") => Reply::redirect(301, "/Shots/"),
+        ("MKCOL", "/Shots/") => fail(405),
+        _ => Reply { status: 201, headers: vec![], body: String::new() },
+    });
+    let env = env_with(&base, &[("url", &base), ("username", "bob"), ("path", "Shots")], &[("webdav.password", "pw")]);
+    run("webdav", &env, &png()).unwrap();
+    assert_eq!(rx.try_iter().last().map(|r| (r.method, r.path)), Some(("PUT".into(), "/Shots/shot.png".into())));
+}
+
+/// S3 answers a wrong region with a 301 that has no address, only a message.
+#[test]
+fn a_redirect_without_an_address_keeps_the_servers_message() {
+    let (base, _rx) = serve(1, |_| Reply { status: 301, headers: vec![], body: "<Error><Message>Use the right endpoint</Message></Error>".into() });
+    let env = env_with(&base, &[("endpoint", &base), ("bucket", "shots"), ("path_style", "true")], &[("s3.access_key", "AK"), ("s3.secret_key", "SK")]);
+    let e = run("s3", &env, &png()).unwrap_err().to_string();
+    assert!(e.contains("Use the right endpoint"), "{e}");
+}
+
+#[test]
+fn webdav_uploads_into_the_folder_it_made() {
+    let (base, rx) = serve(3, |_| Reply { status: 201, headers: vec![], body: String::new() });
+    let env = env_with(&base, &[("url", &base), ("username", "bob"), ("path", "Captare/%guid")], &[("webdav.password", "pw")]);
+    run("webdav", &env, &png()).unwrap();
+    let got: Vec<_> = rx.try_iter().collect();
+    assert_eq!((got[1].method.as_str(), got[2].method.as_str()), ("MKCOL", "PUT"));
+    assert_eq!(got[2].path, format!("{}/shot.png", got[1].path));
+}
+
+#[test]
+fn b2_key_of_another_bucket_is_refused() {
+    let (base, rx) = serve_self(4, |r, me| match r.path.as_str() {
+        "/b2api/v2/b2_authorize_account" => Reply::ok(&format!(
+            r#"{{"authorizationToken":"TOKEN","apiUrl":"{me}","downloadUrl":"{me}","accountId":"A","allowed":{{"bucketId":"B1","bucketName":"private"}}}}"#
+        )),
+        "/b2api/v2/b2_get_upload_url" => Reply::ok(&format!(r#"{{"uploadUrl":"{me}/up","authorizationToken":"UPTOKEN"}}"#)),
+        "/b2api/v2/b2_list_file_names" => Reply::ok(r#"{"files":[],"nextFileName":null}"#),
+        _ => Reply::ok("{}"),
+    });
+    let mut env = env_with(&base, &[("bucket", "public")], &[("b2.key_id", "K"), ("b2.app_key", "S")]);
+    let e = run("b2", &env, &png()).unwrap_err().to_string();
+    assert!(e.contains("\"private\""), "{e}");
+    let e = crate::browse::list(&Registry::new(vec![]), "b2", &env.ctx(), "").unwrap_err().to_string();
+    assert!(e.contains("\"private\""), "{e}");
+    assert_eq!(rx.try_iter().count(), 2, "nothing but the sign-in");
+    env.options.insert("bucket".into(), "Private".into());
+    assert!(crate::browse::list(&Registry::new(vec![]), "b2", &env.ctx(), "").is_ok(), "bucket names ignore case");
+}
+
+/// Deleting the newest version must not bring the one before it back.
+#[test]
+fn b2_delete_hides_older_versions() {
+    for (versions, hides) in [
+        (r#"{"fileName":"a.png","fileId":"2","action":"upload"},{"fileName":"a.png","fileId":"1","action":"upload"}"#, true),
+        (r#"{"fileName":"a.png","fileId":"2","action":"upload"},{"fileName":"a.png","fileId":"1","action":"hide"}"#, false),
+        (r#"{"fileName":"a.png","fileId":"2","action":"upload"},{"fileName":"a.png2","fileId":"1","action":"upload"}"#, false),
+        (r#"{"fileName":"a.png","fileId":"2","action":"upload"}"#, false),
+    ] {
+        let (base, rx) = serve_self(4, move |r, me| match r.path.as_str() {
+            "/b2api/v2/b2_authorize_account" => {
+                Reply::ok(&format!(r#"{{"authorizationToken":"TOKEN","apiUrl":"{me}","downloadUrl":"{me}","accountId":"A","allowed":{{"bucketId":"B1","bucketName":"b"}}}}"#))
+            }
+            "/b2api/v2/b2_list_file_versions" => Reply::ok(&format!(r#"{{"files":[{versions}]}}"#)),
+            _ => Reply::ok("{}"),
+        });
+        let env = env_with(&base, &[("bucket", "b")], &[("b2.key_id", "K"), ("b2.app_key", "S")]);
+        crate::browse::delete(&Registry::new(vec![]), "b2", &env.ctx(), "a.png").unwrap();
+        let got: Vec<_> = rx.try_iter().collect();
+        let deleted: Vec<_> = got.iter().filter(|r| r.path.ends_with("b2_delete_file_version")).map(|r| json(r)["fileId"].clone()).collect();
+        assert_eq!(deleted, ["2"], "only the version that was listed");
+        let hidden: Vec<_> = got.iter().filter(|r| r.path.ends_with("b2_hide_file")).map(|r| json(r)["fileName"].clone()).collect();
+        assert_eq!(hidden.len(), hides as usize, "{versions}");
+    }
+}
+
+/// The video is stored once its code is known: a failed check never sends it again.
+#[test]
+fn streamable_goes_on_after_a_failed_check() {
+    let video = UploadData::Bytes { data: Arc::new(b"MP4".to_vec()), name: "v.mp4".into(), mime: "video/mp4".into() };
+    let secrets = [("streamable.password", "pw")];
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let (base, _rx) = serve(3, move |r| match r.path.as_str() {
+        "/upload" => Reply::ok(r#"{"shortcode":"abc"}"#),
+        _ if checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => Reply { status: 502, headers: vec![], body: "<html>Bad Gateway</html>".into() },
+        _ => Reply::ok(r#"{"status":2,"url":"streamable.com/abc"}"#),
+    });
+    let r = run("streamable", &env_with(&base, &[("email", "a@example.com")], &secrets), &video).unwrap();
+    assert_eq!((r.url.as_deref(), &r.warning, r.unconfirmed), (Some("https://streamable.com/abc"), &None, false));
+
+    // The checks never work: the link is known all the same, the local file should stay.
+    let (base, rx) = serve(20, |r| if r.path == "/upload" { Reply::ok(r#"{"shortcode":"abc"}"#) } else { fail(502) });
+    let r = run("streamable", &env_with(&base, &[("email", "a@example.com")], &secrets), &video).unwrap();
+    assert_eq!(r.url.as_deref(), Some("https://streamable.com/abc"));
+    assert!(r.warning.is_some() && r.unconfirmed && !r.is_complete());
+    assert_eq!(rx.try_iter().filter(|r| r.path == "/upload").count(), 1);
+
+    let (base, _rx) = serve(2, |r| if r.path == "/upload" { Reply::ok(r#"{"shortcode":"abc"}"#) } else { Reply::ok(r#"{"status":3,"message":"not a video"}"#) });
+    let e = run("streamable", &env_with(&base, &[("email", "a@example.com")], &secrets), &video).unwrap_err().to_string();
+    assert!(e.contains("not a video"), "{e}");
+}
+
+#[test]
+fn mediafire_goes_on_after_a_failed_check() {
+    for works in [true, false] {
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        let (base, _rx) = serve(20, move |r| {
+            if r.path.contains("get_session_token") {
+                Reply::ok(r#"{"response":{"session_token":"SESSION"}}"#)
+            } else if r.path.contains("simple.php") {
+                Reply::ok(r#"{"response":{"doupload":{"key":"UPKEY1"}}}"#)
+            } else if !works || checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                fail(502)
+            } else {
+                Reply::ok(r#"{"response":{"doupload":{"quickkey":"QK","fileerror":""}}}"#)
+            }
+        });
+        let env = env_with(&base, &[("app_id", "42"), ("email", "a@example.com")], &[("mediafire.api_key", "KEY"), ("mediafire.password", "pw")]);
+        let r = run("mediafire", &env, &png()).unwrap();
+        assert_eq!(r.url.as_deref(), works.then_some("https://www.mediafire.com/file/QK"));
+        assert_eq!((r.warning.is_none(), r.is_complete()), (works, works));
+    }
+}
+
+#[test]
+fn onedrive_remembers_the_name_it_stored() {
+    let (base, _rx) = serve(1, |_| Reply::ok(r#"{"id":"I1","name":"shot 1.png","webUrl":"https://onedrive.example/I1"}"#));
+    let env = env_with(&base, &[("share", "false")], &[("onedrive.client_id", "c"), ("onedrive.access_token", "TOK")]);
+    assert_eq!(run("onedrive", &env, &png()).unwrap().remote_name.as_deref(), Some("shot 1.png"));
+}
+
+/// Hosts that answer an upload by sending the browser to its page.
+#[test]
+fn custom_uploaders_follow_to_the_result_page() {
+    for method in ["POST", "PUT"] {
+        for status in [301, 302, 303] {
+            let (base, rx) = serve(2, move |r| if r.path == "/up" { Reply::redirect(status, "/view/abc") } else { Reply::ok("<html>file page</html>") });
+            let json = format!(r#"{{"Version":"15.0.0","Name":"M","DestinationType":"ImageUploader","RequestMethod":"{method}","RequestURL":"{base}/up","Body":"Binary","URL":"{{responseurl}}"}}"#);
+            let reg = Registry::new(vec![crate::sxcu::parse(&json).unwrap()]);
+            let r = upload(&reg, "custom:M", &Env::new().ctx(), &png()).unwrap();
+            assert_eq!(r.url, Some(format!("{base}/view/abc")), "{method}, HTTP {status}");
+            let page = rx.try_iter().last().unwrap();
+            assert_eq!((page.method.as_str(), page.body.len()), ("GET", 0));
+        }
+    }
 }

@@ -13,7 +13,7 @@ use crate::ui::widgets::*;
 
 /// Refuse GIFs whose decoded frames would need more than this many bytes.
 const MAX_DECODED: u64 = 1536 << 20;
-/// Browsers clamp shorter delays to ~100 ms; 20 ms is the shortest that plays reliably.
+/// Browsers show shorter delays as 100 ms; 20 ms is the shortest that plays reliably.
 const MIN_DELAY_MS: u32 = 20;
 
 struct GifFrame {
@@ -36,7 +36,8 @@ fn decode_gif(bytes: &[u8]) -> anyhow::Result<Vec<GifFrame>> {
     for f in dec.into_frames() {
         let f = f?;
         let (n, d) = f.delay().numer_denom_ms();
-        let delay_ms = n.checked_div(d).map_or(100, |v| v.max(1));
+        // Browsers show frames with no delay, or 10 ms, for 100 ms.
+        let delay_ms = n.checked_div(d).filter(|v| *v > 10).unwrap_or(100);
         let image = f.into_buffer();
         total += image.as_raw().len() as u64;
         if total > MAX_DECODED {
@@ -92,6 +93,8 @@ pub(super) struct GifTrimmer {
     reverse: bool,
     previews: [Option<Arc<RenderImage>>; 2],
     preview_gen: u64,
+    /// Counts the files opened, to tell a late one from the current one.
+    load_gen: u64,
     stale: Stale,
     status: String,
     busy: bool,
@@ -101,19 +104,7 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("GIF Trimmer"), 820.0, 700.0, (600.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
-            let mut v = GifTrimmer {
-                path: None,
-                frames: None,
-                start: 0,
-                end: 0,
-                speed: 1.0,
-                reverse: false,
-                previews: [None, None],
-                preview_gen: 0,
-                stale: Stale::default(),
-                status: String::new(),
-                busy: false,
-            };
+            let mut v = GifTrimmer::new();
             if let Some(f) = file {
                 v.load(f, cx);
                 return v;
@@ -128,14 +119,44 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
 }
 
 impl GifTrimmer {
+    fn new() -> Self {
+        GifTrimmer {
+            path: None,
+            frames: None,
+            start: 0,
+            end: 0,
+            speed: 1.0,
+            reverse: false,
+            previews: [None, None],
+            preview_gen: 0,
+            load_gen: 0,
+            stale: Stale::default(),
+            status: String::new(),
+            busy: false,
+        }
+    }
+
+    /// Let go of the GIF shown: the next one takes its place.
+    fn begin_load(&mut self, p: PathBuf) -> u64 {
+        self.frames = None;
+        (self.start, self.end) = (0, 0);
+        for o in std::mem::take(&mut self.previews) {
+            self.stale.push(o);
+        }
+        self.preview_gen += 1;
+        self.status = tr("Decoding…").into();
+        self.busy = true;
+        self.path = Some(p);
+        self.load_gen += 1;
+        self.load_gen
+    }
+
     fn pick(&mut self, cx: &mut Context<Self>) {
         pick_file(tr("Open GIF"), crate::ui::dialogs::GIF_FILTER, cx, |v, p, cx| v.load(p, cx), |v, e| v.status = e);
     }
 
     fn load(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        self.status = tr("Decoding…").into();
-        self.busy = true;
-        self.path = Some(p.clone());
+        let generation = self.begin_load(p.clone());
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
@@ -146,6 +167,9 @@ impl GifTrimmer {
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 v.busy = false;
                 match r {
                     Ok(frames) => {
@@ -398,6 +422,23 @@ mod tests {
         // Out-of-range indices are clamped; tiny delays get the minimum.
         assert_eq!(plan(&d, 9, 99, 100.0, false), vec![(4, MIN_DELAY_MS)]);
         assert!(plan(&[], 0, 0, 1.0, false).is_empty());
+    }
+
+    #[test]
+    fn a_new_gif_drops_the_one_before() {
+        let mut v = GifTrimmer::new();
+        let first = v.begin_load("a.gif".into());
+        (v.frames, v.start, v.end) = (Some(Arc::new(frames(3))), 1, 2);
+        assert_ne!(v.begin_load("b.gif".into()), first);
+        assert!(v.frames.is_none() && v.end == 0);
+    }
+
+    #[test]
+    fn missing_delays_are_read_as_browsers_do() {
+        for (stored, shown) in [(0, 100), (10, 100), (20, 20), (110, 110)] {
+            let bytes = encode_gif(&frames(2), &[(0, stored), (1, stored)]).unwrap();
+            assert_eq!(decode_gif(&bytes).unwrap()[0].delay_ms, shown, "{stored} ms");
+        }
     }
 
     #[test]

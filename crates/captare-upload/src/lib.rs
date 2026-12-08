@@ -127,6 +127,13 @@ impl UploadData {
         }
     }
 
+    /// The same data under a random name, as the "random file names" setting asks for (a
+    /// link stays as it is). [`upload`] does this itself; who uploads again after an error
+    /// does it once, and turns the setting off for the tries.
+    pub fn with_random_name(&self) -> UploadData {
+        self.renamed(random_name(self.name()))
+    }
+
     fn renamed(&self, name: String) -> UploadData {
         match self {
             UploadData::File { path, mime, .. } => UploadData::File { path: path.clone(), name, mime: mime.clone() },
@@ -176,6 +183,23 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
+/// The error of an upload that can't work as things are set up; nothing was sent.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether the upload was refused before anything was sent, so trying again is no use.
+pub fn is_refused(e: &anyhow::Error) -> bool {
+    e.is::<Refused>()
+}
+
 /// Whether the user cancelled, see [`Cancelled`].
 pub fn is_cancelled(e: &anyhow::Error) -> bool {
     e.is::<Cancelled>()
@@ -201,9 +225,17 @@ pub struct UploadResult {
     /// The file is stored, but a later step failed (no share link, an unusable link).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// The host took the file, but did not say yet that it could process it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed: bool,
 }
 
 impl UploadResult {
+    /// The file is stored and nothing of it is missing: the local one may be deleted.
+    pub fn is_complete(&self) -> bool {
+        !self.unconfirmed && (self.url.is_some() || self.warning.is_none())
+    }
+
     /// Note a problem after the file was stored; the first one is kept.
     pub(crate) fn warn(&mut self, what: &str, e: &anyhow::Error) {
         self.warning.get_or_insert_with(|| format!("{what}: {e:#}"));
@@ -523,14 +555,14 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
 }
 
 fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-    let up = registry.get(id).ok_or_else(|| anyhow!("unknown uploader {id:?}"))?;
-    // "Allow insecure HTTP" is for destinations without credentials (old shorteners):
+    let up = registry.get(id).ok_or_else(|| Refused(format!("unknown uploader {id:?}")))?;
+    // "Allow Insecure HTTP" is for destinations without credentials (old shorteners):
     // a saved password, key or token never goes out over plain http to the internet
     // (local hosts are always allowed, see `http::is_local_host`).
     let strict;
     let guarded;
     let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
-        log::debug!("{id}: plain http is off despite \"Allow insecure HTTP\", it has saved credentials");
+        log::debug!("{id}: plain http is off despite \"Allow Insecure HTTP\", it has saved credentials");
         strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
         guarded = UploadContext { settings: &strict, ..*ctx };
         &guarded
@@ -538,21 +570,21 @@ fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &Uploa
         ctx
     };
     if !up.is_configured(ctx.options, ctx.secrets) {
-        bail!("uploader \"{}\" is not configured - open its settings first", up.name());
+        return Err(Refused(format!("uploader \"{}\" is not configured - open its settings first", up.name())).into());
     }
     let kinds = up.kinds();
     let kind = data.kind();
     let ok = kinds.contains(&kind)
         || (matches!(kind, DataKind::Image | DataKind::Text) && kinds.contains(&DataKind::File));
     if !ok {
-        bail!("\"{}\" cannot upload {:?} data", up.name(), kind);
+        return Err(Refused(format!("\"{}\" cannot upload {:?} data", up.name(), kind)).into());
     }
     if data.is_empty() {
-        bail!("nothing to upload (empty data)");
+        return Err(Refused("nothing to upload (empty data)".into()).into());
     }
     let renamed;
     let data = if ctx.settings.random_file_name && !matches!(data, UploadData::Url(_)) {
-        renamed = data.renamed(random_name(data.name()));
+        renamed = data.with_random_name();
         log::debug!("{id}: random file name {}", renamed.name());
         &renamed
     } else {
@@ -628,7 +660,7 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     let strict;
     let guarded;
     let ctx = if ctx.settings.allow_insecure_http && ctx.secrets.has_any_for(id) {
-        log::debug!("{id}: plain http is off despite \"Allow insecure HTTP\", it has saved credentials");
+        log::debug!("{id}: plain http is off despite \"Allow Insecure HTTP\", it has saved credentials");
         strict = UploadSettings { allow_insecure_http: false, ..ctx.settings.clone() };
         guarded = UploadContext { settings: &strict, ..*ctx };
         &guarded

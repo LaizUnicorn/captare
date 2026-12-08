@@ -10,7 +10,7 @@ Single-word actions are what desktop shortcuts bind: they hand the action to the
 app (starting it if needed) and return at once.
 
 ```sh
-captare                    # start in the tray (or show the window if already running)
+captare                    # open the window (starting Captare if needed); -b: only in the tray
 captare region             # any action; delivered to the running instance
 captare fullscreen | window | active-window | screen-record | screen-record-gif | ocr
 captare upload FILE...     # upload files
@@ -52,6 +52,9 @@ captare hash --algorithm blake3 file.iso ; captare metadata strip photo.jpg -o c
 captare image convert a.png -o a.webp ; captare image resize a.png -o b.png --scale 50
 captare image effects a.png -o b.png --preset Showcase
 captare color pick                              # via the app
+
+# Pack old captures away now, as set in Settings → Archive.
+captare archive --older-than 90
 
 captare record start [--gif] [--fullscreen|--window] ; captare record stop   # via the app
 captare open settings ; captare status ; captare quit   # quit waits until it has exited

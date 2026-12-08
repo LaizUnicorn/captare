@@ -114,8 +114,22 @@ pub(super) fn draw_vector(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
         ShapeKind::Highlighter { .. } | ShapeKind::Highlight => (BlendMode::Multiply, s.style.stroke.0[3] as f32 / 255.0),
         _ => (BlendMode::SourceOver, 1.0),
     };
-    let paint = PixmapPaint { blend_mode: blend, opacity, ..Default::default() };
+    let mut paint = PixmapPaint { blend_mode: blend, opacity, ..Default::default() };
+    if let ShapeKind::SmartEraser = s.kind {
+        // A see-through colour replaces what is there instead of being drawn over it.
+        let alpha = eraser_color(s, ctx).0[3];
+        if alpha < 255 {
+            let out = PixmapPaint { blend_mode: BlendMode::DestinationOut, ..Default::default() };
+            canvas.draw_pixmap(x0, y0, layer.as_ref(), &out, Transform::identity(), None);
+            paint.opacity = alpha as f32 / 255.0;
+        }
+    }
     canvas.draw_pixmap(x0, y0, layer.as_ref(), &paint, Transform::identity(), None);
+}
+
+/// The colour of the picture where a Smart Eraser shape was started.
+fn eraser_color(s: &Shape, ctx: &Ctx) -> Rgba {
+    crate::tools::pixel_at(ctx.base, s.start.x.max(0.0) as u32, s.start.y.max(0.0) as u32)
 }
 
 pub(super) fn fill_and_stroke(pm: &mut Pixmap, path: &Path, s: &Shape, tf: Transform) {
@@ -439,8 +453,9 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
             }
         }
         ShapeKind::SmartEraser => {
-            let c = crate::tools::pixel_at(ctx.base, s.start.x.max(0.0) as u32, s.start.y.max(0.0) as u32);
+            let c = eraser_color(s, ctx);
             if let Some(p) = r.skia().map(PathBuilder::from_rect) {
+                // Its alpha is applied when compositing the layer.
                 let mut paint = paint_of(Rgba([c.0[0], c.0[1], c.0[2], 255]));
                 paint.anti_alias = false;
                 pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
@@ -705,13 +720,23 @@ pub(super) fn draw_magnify(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     }
     let (ox, oy) = (x0.round() as i32, y0.round() as i32);
     // Soft shadow under the lens.
+    let blur = match s.style.shadow_blur.filter(|b| b.is_finite()) {
+        Some(b) => b.clamp(0.0, 200.0) * ctx.scale,
+        None => 10.0 * ctx.scale.max(0.5),
+    };
+    let pad = (blur * 1.6 + 2.0).ceil().max(20.0);
     if s.style.shadow
-        && let Some(mut sh) = Pixmap::new(lw + 40, lh + 40)
-        && let Some(p) = rounded_rect(20.0, 20.0, w, h, radius)
+        && let Some(mut sh) = Pixmap::new(lw + 2 * pad as u32, lh + 2 * pad as u32)
+        && let Some(p) = rounded_rect(pad, pad, w, h, radius)
     {
-        sh.fill_path(&p, &paint_of(Rgba([0, 0, 0, 110])), FillRule::Winding, Transform::identity(), None);
-        blur_pixmap(&mut sh, 10.0 * ctx.scale.max(0.5));
-        canvas.draw_pixmap(ox - 20, oy - 17, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        let color = if s.style.shadow_color == Style::default().shadow_color { Rgba([0, 0, 0, 110]) } else { s.style.shadow_color };
+        let (dx, dy) = match s.style.shadow_offset.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            Some((x, y)) => ((x.clamp(-500.0, 500.0) * ctx.scale).round() as i32, (y.clamp(-500.0, 500.0) * ctx.scale).round() as i32),
+            None => (0, 3),
+        };
+        sh.fill_path(&p, &paint_of(color), FillRule::Winding, Transform::identity(), None);
+        blur_pixmap(&mut sh, blur);
+        canvas.draw_pixmap(ox - pad as i32 + dx, oy - pad as i32 + dy, sh.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     }
     canvas.draw_pixmap(ox, oy, lens.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     let bw = s.stroke_w().max(1.0) * ctx.scale;
@@ -737,6 +762,6 @@ pub(super) fn draw_spotlight(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     pb.push_path(&hole);
     let Some(path) = pb.finish() else { return };
     let mut c = color;
-    c.0[3] = (dim * 255.0) as u8;
+    c.0[3] = (dim * color.0[3] as f32) as u8;
     canvas.fill_path(&path, &paint_of(c), FillRule::EvenOdd, Transform::identity(), None);
 }

@@ -12,6 +12,7 @@ use ashpd::desktop::{PersistMode, Session};
 use captare_core::config::{VideoEncoder, VideoFormat};
 use captare_core::{Layout, Rect};
 
+use super::area::{monitor_of, on_screen, remember_token, stream_area, stream_fits};
 use super::{even, ffmpeg, ffmpeg_output_args, is_animated_image, Recorder, RecordingOptions, StopMode};
 use crate::util::which;
 
@@ -104,14 +105,16 @@ struct Cast {
     size: Option<(i32, i32)>,
     keep: PortalKeepalive,
     fd: i32,
+    /// Gets the same source again without the dialog.
+    token: Option<String>,
 }
 
 /// Longest wait for the screen-cast portal's Start (its source dialog included).
 const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
-fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
-    let mut tokens = load_tokens();
-    let token = tokens.get(token_key).cloned();
+/// Ask the desktop for a monitor (with `token`, the one shared before) or a window. A window
+/// is picked every time: a remembered one could be another than the one wanted now.
+fn open_cast(window: bool, cursor: bool, token: Option<String>) -> Result<Cast> {
     captare_core::logs::hide_values(token.as_deref());
     log::debug!("screen-cast portal: asking for a {} (cursor: {cursor}, permission remembered: {})", if window { "window" } else { "monitor" }, token.is_some());
     let t = std::time::Instant::now();
@@ -132,7 +135,7 @@ fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
                     .set_cursor_mode(cursor_mode)
                     .set_sources(ashpd::enumflags2::BitFlags::from(sources))
                     .set_multiple(false)
-                    .set_persist_mode(PersistMode::ExplicitlyRevoked)
+                    .set_persist_mode(if window { PersistMode::DoNot } else { PersistMode::ExplicitlyRevoked })
                     .set_restore_token(token.as_deref()),
             )
             .await?
@@ -180,27 +183,8 @@ fn open_cast(window: bool, cursor: bool, token_key: &str) -> Result<Cast> {
     })?;
     log::debug!("screen-cast portal: started after {} ms", t.elapsed().as_millis());
     captare_core::logs::hide_values(new_token.as_deref());
-    if let Some(t) = new_token {
-        tokens.insert(token_key.to_string(), t);
-        save_tokens(&tokens);
-    }
     let raw = fd.as_raw_fd();
-    Ok(Cast { node, position, size, keep: PortalKeepalive { session: Some(session), _proxy: proxy, _fd: fd }, fd: raw })
-}
-
-/// The stream's rectangle in logical coordinates. The ScreenCast spec gives the size in
-/// compositor (logical) coordinates, and portal-wlr / -gnome / -kde do so, but
-/// xdg-desktop-portal-hyprland reports a monitor's size in pixels: a stream whose size is
-/// exactly a scaled monitor's pixel size (at its position, when the portal tells it) is
-/// that monitor.
-pub(crate) fn logical_stream_rect(layout: &Layout, stream: Rect, has_position: bool) -> Rect {
-    layout
-        .monitors
-        .iter()
-        .filter(|m| (m.physical_width as i32, m.physical_height as i32) == (stream.w, stream.h) && (m.logical.w, m.logical.h) != (stream.w, stream.h))
-        .find(|m| !has_position || (m.logical.x, m.logical.y) == (stream.x, stream.y))
-        .map(|m| m.logical)
-        .unwrap_or(stream)
+    Ok(Cast { node, position, size, keep: PortalKeepalive { session: Some(session), _proxy: proxy, _fd: fd }, fd: raw, token: new_token })
 }
 
 /// Physical crop of `region` inside a stream whose logical rect is `stream`, using the
@@ -339,25 +323,29 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
     let layout = super::super::linux::session_layout()
         .map_err(|e| log::warn!("no monitor layout for the recording: {e:#}"))
         .unwrap_or_default();
+    if let Some(r) = opts.region
+        && !layout.monitors.is_empty()
+    {
+        on_screen(&layout, r, "the region")?;
+    }
     // Which monitor do we need? The region's monitor, the requested one, or let the user pick.
     let target_monitor = opts
         .region
-        .and_then(|r| layout.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned())
+        .and_then(|r| monitor_of(&layout, r).cloned())
         .or_else(|| opts.monitor.as_ref().and_then(|n| layout.monitors.iter().find(|m| &m.name == n).cloned()));
-    let token_key = if opts.window { "window".to_string() } else { target_monitor.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "monitor".into()) };
-    let cast = open_cast(opts.window, opts.show_cursor, &token_key)?;
-
-    let stream_rect = match (cast.position, cast.size) {
-        (Some((x, y)), Some((w, h))) => Rect::new(x, y, w, h),
-        (None, Some((w, h))) => Rect::new(target_monitor.as_ref().map(|m| m.logical.x).unwrap_or(0), target_monitor.as_ref().map(|m| m.logical.y).unwrap_or(0), w, h),
-        _ => target_monitor.as_ref().map(|m| m.logical).ok_or_else(|| anyhow!("portal stream has no size"))?,
-    };
+    let token_key = target_monitor.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "monitor".into());
+    let mut tokens = if opts.window { BTreeMap::new() } else { load_tokens() };
+    let mut cast = open_cast(opts.window, opts.show_cursor, tokens.get(&token_key).cloned())?;
     log::debug!("portal stream: node {} position {:?} size {:?}", cast.node, cast.position, cast.size);
-    let stream_rect = logical_stream_rect(&layout, stream_rect, cast.position.is_some());
-    if let (Some(m), Some(_)) = (&target_monitor, opts.region)
-        && stream_rect.intersect(&m.logical).is_none()
-    {
-        log::warn!("portal shared a different monitor than the selected region; recording the shared one");
+    // xdg-desktop-portal-hyprland may say 0,0 for every monitor.
+    let position = cast.position.filter(|p| *p != (0, 0) || crate::desktop() != crate::Desktop::Hyprland);
+    let stream_rect = stream_area(&layout, target_monitor.as_ref(), position, cast.size).ok_or_else(|| anyhow!("portal stream has no size"))?;
+    let fits = stream_fits(stream_rect, target_monitor.as_ref(), opts.region);
+    if !opts.window && remember_token(&mut tokens, &token_key, fits, cast.token.take()) {
+        save_tokens(&tokens);
+    }
+    if !fits {
+        bail!("the desktop shared another screen than the one to record; start again and pick {} when it asks", target_monitor.as_ref().map_or("the region's screen", |m| m.name.as_str()));
     }
     let (fw, fh, crop) = stream_crop(&layout, stream_rect, opts.region);
     log::debug!("frames of {fw}x{fh}, cut to {}", crop.as_ref().map(crate::util::rect_text).unwrap_or_else(|| "nothing (whole)".into()));
@@ -426,7 +414,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
         .cloned()
         .ok_or_else(|| anyhow!("no monitor"))?;
     let logical = match (opts.region, &opts.monitor) {
-        (Some(r), _) => r,
+        (Some(r), _) => on_screen(&layout, r, "the region")?,
         (None, None) if opts.window => {
             let w = super::super::linux::active_window()?.ok_or_else(|| anyhow!("the window manager reports no active window (_NET_ACTIVE_WINDOW)"))?;
             w.logical
@@ -439,12 +427,9 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
     let logical = logical.intersect(&layout.bounds()).ok_or_else(|| anyhow!("the area to record is off-screen"))?;
     // X11 logical → physical (uniform Xft scale).
     let s = mon.scale_xy().0;
-    let phys = Rect::new(
-        (logical.x as f64 * s).round() as i32,
-        (logical.y as f64 * s).round() as i32,
-        even((logical.w as f64 * s).round() as i32),
-        even((logical.h as f64 * s).round() as i32),
-    );
+    let screen = super::super::linux::x11::X11Backend::new()?.screen_rect();
+    let phys = super::super::linux::x11::scale_rect(logical, s).intersect(&screen).ok_or_else(|| anyhow!("the area to record is off-screen"))?;
+    let phys = Rect::new(phys.x, phys.y, even(phys.w), even(phys.h));
     let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
     if !display.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '-' | '_' | '/')) {
         bail!("unexpected DISPLAY value");
@@ -564,12 +549,6 @@ mod tests {
         let (w, h, c) = stream_crop(&layout, Rect::new(1920, 0, 1280, 720), Some(Rect::new(2000, 100, 101, 51)));
         assert_eq!((w, h), (2560, 1440));
         assert_eq!(c, Some(Rect::new(160, 200, 202, 102)));
-        // xdg-desktop-portal-hyprland: pixel size at the monitor's position → its logical rect.
-        assert_eq!(logical_stream_rect(&layout, Rect::new(1920, 0, 2560, 1440), true), Rect::new(1920, 0, 1280, 720));
-        assert_eq!(logical_stream_rect(&layout, Rect::new(0, 0, 2560, 1440), false), Rect::new(1920, 0, 1280, 720));
-        // Logical sizes (portal-wlr, -gnome, -kde) stay as they are.
-        assert_eq!(logical_stream_rect(&layout, Rect::new(1920, 0, 1280, 720), true), Rect::new(1920, 0, 1280, 720));
-        assert_eq!(logical_stream_rect(&layout, Rect::new(0, 0, 2560, 1440), true), Rect::new(0, 0, 2560, 1440));
     }
 
     #[test]

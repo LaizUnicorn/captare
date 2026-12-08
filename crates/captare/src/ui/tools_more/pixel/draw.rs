@@ -15,6 +15,59 @@ pub(super) enum FillMode {
     Global,
 }
 
+/// The canvases to go back and forward to: at most 200, and only as many as fit in
+/// [`History::MAX_BYTES`] (a large canvas takes 64 MiB a step).
+#[derive(Default)]
+pub(super) struct History {
+    undo: Vec<RgbaImage>,
+    redo: Vec<RgbaImage>,
+}
+
+impl History {
+    const MAX_BYTES: usize = 512 << 20;
+
+    /// Remember the canvas as it is before a change.
+    pub(super) fn push(&mut self, canvas: RgbaImage) {
+        self.push_within(canvas, Self::MAX_BYTES);
+    }
+
+    fn push_within(&mut self, canvas: RgbaImage, max_bytes: usize) {
+        self.redo.clear();
+        self.undo.push(canvas);
+        // The newest step is always kept.
+        let mut bytes = 0;
+        let keep = self.undo.iter().rev().take(200).take_while(|c| {
+            bytes += c.as_raw().len();
+            bytes <= max_bytes
+        });
+        let keep = keep.count().max(1);
+        self.undo.drain(..self.undo.len().saturating_sub(keep));
+    }
+
+    /// Forget the last remembered canvas (the change it was for didn't happen).
+    pub(super) fn drop_last(&mut self) {
+        self.undo.pop();
+    }
+
+    /// Put the previous canvas into `canvas`; `false` when there is none.
+    pub(super) fn undo(&mut self, canvas: &mut RgbaImage) -> bool {
+        Self::swap(&mut self.undo, &mut self.redo, canvas)
+    }
+
+    /// Put the next canvas into `canvas`; `false` when there is none.
+    pub(super) fn redo(&mut self, canvas: &mut RgbaImage) -> bool {
+        Self::swap(&mut self.redo, &mut self.undo, canvas)
+    }
+
+    fn swap(from: &mut Vec<RgbaImage>, to: &mut Vec<RgbaImage>, canvas: &mut RgbaImage) -> bool {
+        let Some(c) = from.pop() else {
+            return false;
+        };
+        to.push(std::mem::replace(canvas, c));
+        true
+    }
+}
+
 /// Where the old image sits when the canvas is resized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Anchor {
@@ -193,7 +246,7 @@ pub(super) fn plot(img: &mut RgbaImage, pts: &[Px], color: Color) {
 
 /// New canvas of `w`×`h` with the old image placed at `anchor`.
 pub(super) fn resize_canvas(img: &RgbaImage, w: u32, h: u32, anchor: Anchor) -> RgbaImage {
-    let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
+    let (w, h) = (w.clamp(1, MAX_SCALED), h.clamp(1, MAX_SCALED));
     let mut out = RgbaImage::new(w, h);
     let (ox, oy) = match anchor {
         Anchor::TopLeft => (0, 0),
@@ -203,11 +256,20 @@ pub(super) fn resize_canvas(img: &RgbaImage, w: u32, h: u32, anchor: Anchor) -> 
     out
 }
 
+/// Longest side of a scaled or resized canvas.
+const MAX_SCALED: u32 = 4096;
+
+/// The factor, at most `by`, that keeps both sides of a `w`×`h` canvas within the limit.
+pub(super) fn scale_up(w: u32, h: u32, by: u32) -> u32 {
+    by.min(MAX_SCALED / w.max(h).max(1)).max(1)
+}
+
 /// Nearest-neighbour scale by `num / den` (pixel-art safe).
 pub(super) fn scale(img: &RgbaImage, num: u32, den: u32) -> RgbaImage {
     let (w, h) = img.dimensions();
-    let nw = (w * num / den.max(1)).clamp(1, 4096);
-    let nh = (h * num / den.max(1)).clamp(1, 4096);
+    let num = scale_up(w, h, num);
+    let nw = (w * num / den.max(1)).max(1);
+    let nh = (h * num / den.max(1)).max(1);
     image::imageops::resize(img, nw, nh, image::imageops::FilterType::Nearest)
 }
 
@@ -357,6 +419,42 @@ mod tests {
         let mut dst = RgbaImage::new(3, 1);
         stamp(&mut dst, &part, (0, 0));
         assert_eq!(dst.get_pixel(1, 0).0, [7, 7, 7, 255]);
+    }
+
+    #[test]
+    fn history_keeps_the_drawing_and_its_limit() {
+        let one = |n: u8| RgbaImage::from_pixel(8, 8, image::Rgba([n, 0, 0, 255]));
+        let (mut h, mut c) = (History::default(), one(0));
+        // Nothing to go to: the canvas stays.
+        assert!(!h.undo(&mut c) && !h.redo(&mut c));
+        assert_eq!(c, one(0));
+        h.push(c.clone());
+        c = one(1);
+        assert!(!h.redo(&mut c));
+        assert_eq!(c, one(1));
+        assert!(h.undo(&mut c) && c == one(0), "the step is still there");
+        assert!(h.redo(&mut c) && c == one(1));
+        // A canvas is 256 bytes: four fit in 1 KiB, and a larger one is kept alone.
+        let mut h = History::default();
+        for n in 0..10 {
+            h.push_within(one(n), 1024);
+        }
+        assert_eq!(h.undo.len(), 4);
+        assert_eq!(h.undo[0], one(6), "the oldest go first");
+        h.push_within(RgbaImage::new(64, 64), 1024);
+        assert_eq!(h.undo.len(), 1);
+        for _ in 0..300 {
+            h.push(one(1));
+        }
+        assert_eq!(h.undo.len(), 200);
+    }
+
+    #[test]
+    fn scaling_keeps_the_proportions_at_the_limit() {
+        assert_eq!(scale(&RgbaImage::new(512, 256), 16, 1).dimensions(), (4096, 2048));
+        assert_eq!(scale(&RgbaImage::new(512, 256), 2, 1).dimensions(), (1024, 512));
+        assert_eq!(scale(&RgbaImage::new(4096, 8), 2, 1).dimensions(), (4096, 8));
+        assert_eq!(scale(&RgbaImage::new(4096, 8), 1, 2).dimensions(), (2048, 4));
     }
 
     #[test]

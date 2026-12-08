@@ -10,8 +10,7 @@
 //!   run XDG autostart entries (Plasma, GNOME, COSMIC, uwsm-managed compositors), while
 //!   a window manager started from a display manager or `startx` never reaches it.
 //! * macOS: a LaunchAgent plist in `~/Library/LaunchAgents`.
-//! * Windows: the per-user `Run` registry value, written through `reg.exe` with an
-//!   explicit argument list (no shell).
+//! * Windows: the per-user `Run` registry value (see `captare_capture::shell`).
 
 use anyhow::Context;
 
@@ -19,7 +18,7 @@ fn exe() -> anyhow::Result<String> {
     if let Some(a) = appimage() {
         return Ok(a);
     }
-    let p = std::env::current_exe().context("locating the executable")?;
+    let p = captare_core::programs::current_exe().context("locating the executable")?;
     Ok(p.to_string_lossy().into_owned())
 }
 
@@ -27,7 +26,7 @@ fn exe() -> anyhow::Result<String> {
 /// (`/tmp/.mount_…`) that changes every run, so autostart entries and shortcut lines
 /// must name the AppImage itself.
 fn appimage() -> Option<String> {
-    std::env::var("APPIMAGE").ok().filter(|p| std::path::Path::new(p).is_file())
+    captare_core::programs::appimage().and_then(|p| p.into_os_string().into_string().ok())
 }
 
 /// How to call Captare from the desktop's config files: `captare` when that's the
@@ -36,7 +35,7 @@ pub fn command_name() -> String {
     if let Some(a) = appimage() {
         return a;
     }
-    let exe = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
+    let exe = captare_core::programs::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
     let on_path = captare_capture::services::which("captare").and_then(|p| std::fs::canonicalize(p).ok());
     match exe {
         Some(e) if on_path.as_ref() != Some(&e) => e.to_string_lossy().into_owned(),
@@ -123,8 +122,13 @@ fn entry_enabled(text: &str) -> bool {
     !text.lines().map(str::trim).any(|l| l == "Hidden=true" || l == "X-GNOME-Autostart-enabled=false")
 }
 
+#[cfg(windows)]
+pub fn is_enabled() -> Option<bool> {
+    captare_capture::shell::starts_at_sign_in(&startup())
+}
+
 /// Elsewhere the setting is the only record.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn is_enabled() -> Option<bool> {
     None
 }
@@ -188,26 +192,22 @@ pub fn set(on: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A debug build with a test home uses a scratch key and folder (see `shell_integration`).
+#[cfg(windows)]
+pub fn startup() -> captare_capture::shell::Startup {
+    if cfg!(debug_assertions)
+        && let Some(home) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty())
+    {
+        return captare_capture::shell::Startup { run: "Software\\CaptareTest\\Run".into(), link: std::path::PathBuf::from(home).join("Startup").join("Captare.lnk") };
+    }
+    Default::default()
+}
+
 #[cfg(windows)]
 pub fn set(on: bool) -> anyhow::Result<()> {
-    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    let mut cmd = std::process::Command::new("reg.exe");
-    if on {
-        cmd.args(["add", key, "/v", "Captare", "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\" --background", exe()?));
-    } else {
-        cmd.args(["delete", key, "/v", "Captare", "/f"]);
-    }
-    let st = cmd.status()?;
-    // Removing an entry that isn't there fails too: only one that is still there counts.
-    let still_there = || {
-        let mut query = std::process::Command::new("reg.exe");
-        query.args(["query", key, "/v", "Captare"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success())
-    };
-    if !st.success() && (on || still_there()?) {
-        log::debug!("autostart: reg.exe ended with {st}");
-        anyhow::bail!("reg.exe failed");
-    }
-    log::info!("autostart {}{}", if on { "on" } else { "off" }, if st.success() { "" } else { " (there was no entry)" });
+    let command = if on { Some(format!("\"{}\" --background", exe()?)) } else { None };
+    captare_capture::shell::set_start_at_sign_in(command.as_deref(), &startup())?;
+    log::info!("autostart {}", if on { "on" } else { "off" });
     Ok(())
 }
 

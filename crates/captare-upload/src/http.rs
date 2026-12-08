@@ -67,7 +67,7 @@ fn is_cross_origin_safe_header(name: &str) -> bool {
 
 /// Whether `url` points at this machine or the local network (loopback, private and
 /// link-local addresses, `localhost`): plain http there never crosses the internet, so
-/// it needs no "Allow insecure HTTP" (local AI servers, LAN self-hosting).
+/// it needs no "Allow Insecure HTTP" (local AI servers, LAN self-hosting).
 pub fn is_local_host(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
@@ -105,7 +105,7 @@ pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
         "https" => {}
         "http" if allow_insecure || is_local_host(&url) => {}
         "http" => bail!(
-            "refusing insecure http:// URL {} (enable \"Allow insecure HTTP\" to permit it)",
+            "refusing insecure http:// URL {} (enable \"Allow Insecure HTTP\" to permit it)",
             redact_url(raw)
         ),
         s => bail!("unsupported URL scheme {s:?}"),
@@ -346,11 +346,13 @@ pub struct Request {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Body,
+    /// See [`Request::any_result_page`].
+    result_page: bool,
 }
 
 impl Request {
     pub fn new(method: http::Method, url: impl Into<String>) -> Request {
-        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty }
+        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty, result_page: false }
     }
     pub fn get(url: impl Into<String>) -> Request {
         Request::new(http::Method::GET, url)
@@ -379,6 +381,26 @@ impl Request {
     pub fn multipart(self, m: Multipart) -> Request {
         let ct = m.content_type();
         self.header("Content-Type", ct).body(Body::Multipart(m))
+    }
+    /// A 301, 302 or 303 answer leads to the page with the result, whatever the method
+    /// (custom uploaders). Otherwise only a POST is taken to be done by then: a PUT or
+    /// DELETE sent to another page (a sign-in, say) has stored or deleted nothing.
+    pub fn any_result_page(mut self) -> Request {
+        self.result_page = true;
+        self
+    }
+    /// Whether a redirect with `status` ends in a GET of the new address.
+    fn becomes_get(&self, status: u16) -> bool {
+        matches!(status, 301..=303) && (self.result_page || matches!(self.method, http::Method::GET | http::Method::POST))
+    }
+    /// Whether this request may be repeated as it is at the address a redirect with `status` names.
+    fn may_move(&self, status: u16, same_origin: bool) -> bool {
+        match self.method.as_str() {
+            "GET" | "HEAD" | "POST" => true,
+            // These store and remove nothing (a folder's address without the last slash).
+            "MKCOL" | "PROPFIND" => same_origin,
+            _ => self.result_page || (matches!(status, 307 | 308) && same_origin),
+        }
     }
     fn has_header(&self, name: &str) -> bool {
         self.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -556,13 +578,11 @@ impl Http {
             }
             let resp = self.send_once(&req, &url, mon, download, &call)?;
             let status = resp.status().as_u16();
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                let loc = resp
-                    .headers()
-                    .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| anyhow!("redirect without Location"))?
-                    .to_string();
+            // Without an address it is an answer like any other (S3 explains a wrong region so).
+            let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+            if matches!(status, 301 | 302 | 303 | 307 | 308)
+                && let Some(loc) = location
+            {
                 call.result_link |= !matches!(req.method, http::Method::GET | http::Method::HEAD);
                 let to = url.join(&loc).map_or_else(|_| "an invalid address".to_string(), |u| call.shown(&u));
                 log::debug!("#{}: HTTP {status} after {} ms, redirect to {to}", call.id, call.start.elapsed().as_millis());
@@ -581,7 +601,10 @@ impl Http {
                     }
                     req.headers.retain(|(k, _)| is_cross_origin_safe_header(k));
                 }
-                if matches!(status, 301..=303) && req.method != http::Method::HEAD {
+                if !req.becomes_get(status) && !req.may_move(status, next.origin() == origin) {
+                    bail!("the server sent the {} request on to {} (HTTP {status}); if that is its address now, change it in the destination's settings", req.method, redact_url(next.as_str()));
+                }
+                if req.becomes_get(status) {
                     if req.method != http::Method::GET {
                         log::debug!("#{}: the redirect turns {} into GET without a body", call.id, req.method);
                     }

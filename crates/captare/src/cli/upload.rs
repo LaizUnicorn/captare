@@ -129,8 +129,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             let sent = if explicit {
                 ups.upload(&dest, &data)
             } else {
-                let chain = headless::upload_chain(&env.registry, &env.config, &env.secrets, &env.task, kind, &dest);
-                headless::upload_through(&chain, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| ups.upload(d, &data))
+                ups.upload_for(&env.task, kind, &data)
             };
             // Refreshed sign-ins are kept whether or not the upload worked. Not being able to
             // save them doesn't undo an upload.
@@ -341,10 +340,12 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
         results.push(Uploaded { input: f.clone(), error: Some(format!("could not remove metadata, not uploaded: {f}")), ..Uploaded::default() });
     }
 
+    // The links are printed also when they can't be copied.
+    let mut copied = Ok(());
     if a.clipboard {
         let links: Vec<&str> = results.iter().filter_map(Uploaded::best).collect();
         if !links.is_empty() {
-            super::clipboard::copy(captare_capture::clipboard::Payload::Text(links.join("\n")))?;
+            copied = super::clipboard::copy(captare_capture::clipboard::Payload::Text(links.join("\n")));
         }
     }
     if out.json {
@@ -357,7 +358,7 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
         }
     }
     let errors: Vec<String> = results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.input))).collect();
-    if errors.is_empty() { Ok(()) } else { Err(anyhow!(errors.join("\n"))) }
+    if errors.is_empty() { copied } else { Err(anyhow!(errors.join("\n"))) }
 }
 
 pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
@@ -378,9 +379,7 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
         let r = if a.destination.is_some() { ups.shorten(&dest, u) } else { shorten_with_fallbacks(&env, &ups, u) };
         results.push(r.with_context(|| format!("shortening {u} with {dest}"))?);
     }
-    if a.clipboard {
-        super::clipboard::copy(captare_capture::clipboard::Payload::Text(results.join("\n")))?;
-    }
+    let copied = if a.clipboard { super::clipboard::copy(captare_capture::clipboard::Payload::Text(results.join("\n"))) } else { Ok(()) };
     if out.json {
         let v: Vec<serde_json::Value> = a.urls.iter().zip(&results).map(|(u, s)| serde_json::json!({ "url": u, "short_url": s, "destination": dest })).collect();
         out.json(&v);
@@ -389,7 +388,7 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
             out.line(s);
         }
     }
-    Ok(())
+    copied
 }
 
 #[derive(Debug, Serialize)]
@@ -477,7 +476,7 @@ mod tests {
     #[test]
     fn headless_upload_against_mock_server() {
         use captare_upload::mock::{Reply, serve};
-        let (base, rx) = serve(5, |r| {
+        let (base, rx) = serve(6, |r| {
             if r.path.starts_with("/short") {
                 Reply::ok("https://s.example/q\n")
             } else if r.path.starts_with("/fail") {
@@ -512,31 +511,7 @@ mod tests {
         // A real JPEG carrying an EXIF GPS block.
         let dir = tempfile::tempdir().unwrap();
         let photo = dir.path().join("photo.jpg");
-        let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 10, 10, 255]));
-        let jpeg = captare_image::encode::encode(&img, &captare_image::encode::EncodeOptions { format: captare_core::config::ImageFormat::Jpeg, ..Default::default() }).unwrap();
-        // APP1 "Exif" with a TIFF (big endian) IFD0 holding only a GPS IFD pointer, and a
-        // GPS IFD with GPSLatitude.
-        let mut t: Vec<u8> = b"MM\0\x2a\0\0\0\x08".to_vec();
-        let gps_off = 8 + 2 + 12 + 4;
-        t.extend_from_slice(&1u16.to_be_bytes());
-        t.extend_from_slice(&[0x88, 0x25, 0, 4, 0, 0, 0, 1]);
-        t.extend_from_slice(&(gps_off as u32).to_be_bytes());
-        t.extend_from_slice(&0u32.to_be_bytes());
-        let lat_off = gps_off + 2 + 12 + 4;
-        t.extend_from_slice(&1u16.to_be_bytes());
-        t.extend_from_slice(&[0x00, 0x02, 0, 5, 0, 0, 0, 3]);
-        t.extend_from_slice(&(lat_off as u32).to_be_bytes());
-        t.extend_from_slice(&0u32.to_be_bytes());
-        for v in [40u32, 1, 26, 1, 0, 1] {
-            t.extend_from_slice(&v.to_be_bytes());
-        }
-        let mut exif = vec![0xFF, 0xE1];
-        exif.extend_from_slice(&((2 + 6 + t.len()) as u16).to_be_bytes());
-        exif.extend_from_slice(b"Exif\0\0");
-        exif.extend_from_slice(&t);
-        let mut with_gps = jpeg[..2].to_vec();
-        with_gps.extend_from_slice(&exif);
-        with_gps.extend_from_slice(&jpeg[2..]);
+        let with_gps = import::jpeg_with_gps();
         std::fs::write(&photo, &with_gps).unwrap();
         assert!(import::scan(&photo).is_some_and(|r| r.gps), "test image must carry GPS data");
         let note = dir.path().join("note.txt");
@@ -586,5 +561,34 @@ mod tests {
         let files = vec![("x.bin".to_string(), Prepared { path: bin.clone(), original: bin }, false)];
         let res = upload_files(&env, &files, &opts, &|_, _| {}, out);
         assert!(res[0].error.as_deref().is_some_and(|e| e.contains("server on fire")), "{res:?}");
+    }
+
+    /// "Retry Failed Uploads" counts here too, and all tries use one (random) name: a file
+    /// that was stored although its answer got lost is replaced, not stored twice.
+    #[test]
+    fn retries_keep_the_name() {
+        use captare_upload::mock::{Reply, serve};
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let (base, rx) = serve(2, move |_| Reply { status: if tries.fetch_add(1, Ordering::SeqCst) == 0 { 500 } else { 201 }, headers: vec![], body: String::new() });
+        let mut config = Config::default();
+        config.upload.timeout_secs = 10;
+        assert!(config.upload.random_file_name && config.upload.retries == 1, "the defaults");
+        let options = toml::Table::from_iter([("url", base.as_str()), ("username", "bob"), ("path", "")].map(|(k, v)| (k.to_string(), v.into())));
+        config.uploaders.insert("webdav".into(), options);
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw-test");
+        let task = TaskSettings { file_destination: "webdav".into(), ..TaskSettings::default() };
+        let env = Env { config, task, secrets, registry: Registry::new(vec![]), history: std::sync::Mutex::new(History::open_in_memory().unwrap()) };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("x.bin");
+        std::fs::write(&bin, [1u8, 2, 3]).unwrap();
+        let files = vec![("x.bin".to_string(), Prepared { path: bin.clone(), original: bin }, false)];
+        let res = upload_files(&env, &files, &UploadOptions::default(), &|_, _| {}, Out { json: true, quiet: true });
+        assert_eq!(res[0].error, None);
+        let paths: Vec<String> = rx.try_iter().map(|r| r.path).collect();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], paths[1]);
+        assert_ne!(paths[0], "/x.bin");
+        assert!(res[0].url.as_deref().is_some_and(|u| u.ends_with(&paths[0])));
     }
 }

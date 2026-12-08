@@ -318,31 +318,18 @@ fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
         A::CopyUrl => spec.url.clone().or_else(|| file.as_ref().map(|f| f.display().to_string())).map(|text| Command::CopyText { text }),
         A::CopyFilePath => file.as_ref().map(|f| Command::CopyText { text: f.display().to_string() }),
         A::Annotate => image_file.clone().map(|path| Command::EditImage { path }),
-        A::Upload => file.clone().map(|p| Command::UploadPaths { paths: vec![p] }),
+        A::Upload => file.clone().map(|p| Command::UploadPaths { paths: vec![p], workflow: None }),
         A::PinToScreen => image_file.clone().map(|path| Command::PinImage { path }),
         A::CopyFile => {
             if let Some(f) = file.clone() {
-                std::thread::spawn(move || {
-                    if let Err(e) = captare_capture::clipboard::set_files(vec![f]) {
-                        log::error!("copying the file failed: {e:#}");
-                    }
-                });
+                crate::app::report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_files(vec![f]), cx);
             }
             None
         }
         A::CopyImage => {
             if let Some(f) = image_file.clone() {
-                std::thread::spawn(move || {
-                    let r = (|| -> anyhow::Result<()> {
-                        let img = image::open(&f)?;
-                        let mut png = Vec::new();
-                        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
-                        captare_capture::clipboard::set_image_png(png)
-                    })();
-                    if let Err(e) = r {
-                        log::error!("copying the image failed: {e:#}");
-                    }
-                });
+                let copy = move || captare_capture::clipboard::set_image_png(captare_image::encode::encode_png(&captare_image::encode::open(&f)?)?);
+                crate::app::report_failure(tr("Cannot copy to the clipboard"), copy, cx);
             }
             None
         }

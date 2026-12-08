@@ -73,16 +73,14 @@ impl Editor {
         let revision = self.revision;
         let close = self.prefs.auto_close.then(|| window.window_handle());
         let output = &AppState::config(cx).output;
-        let mut opts = EncodeOptions { jpeg_quality: output.jpeg_quality, png_compression: output.png_compression, ..Default::default() };
+        let opts = EncodeOptions { jpeg_quality: output.jpeg_quality, png_compression: output.png_compression, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
                     if own {
                         return replace_file(&path, &img, opts);
                     }
-                    opts.format = format_of(&path).unwrap_or(ImageFormat::Png);
-                    captare_core::fsutil::atomic_write(&path, &captare_image::encode::encode(&img, &opts)?, 0o644)?;
-                    anyhow::Ok(path)
+                    write_as(&path, &img, opts)
                 })
                 .await;
             // Reported even when the window is gone.
@@ -153,7 +151,17 @@ impl Editor {
         if matches!(self.mode, EditorMode::Pipeline) || self.prefs.auto_close {
             self.close(None, window);
         }
-        crate::pipeline::upload_image(img, cx);
+        let revision = self.revision;
+        let this = cx.entity().downgrade();
+        let uploaded = move |cx: &mut App| {
+            let _ = this.update(cx, |e, _| {
+                // Drawn on meanwhile: that part isn't uploaded.
+                if e.revision == revision {
+                    e.dirty = false;
+                }
+            });
+        };
+        crate::pipeline::upload_image(img, uploaded, cx);
     }
 
     pub(super) fn action_pin(&mut self, cx: &mut Context<Self>) {
@@ -258,6 +266,21 @@ fn format_of(path: &Path) -> Option<ImageFormat> {
     })
 }
 
+/// Write an image to the file chosen in a dialog and return where it went. A name that says
+/// no type Captare can write gets .png added, and never replaces a file of that name, as the
+/// dialog asked about another.
+fn write_as(path: &Path, img: &RgbaImage, mut opts: EncodeOptions) -> anyhow::Result<PathBuf> {
+    if let Some(format) = format_of(path) {
+        opts.format = format;
+        captare_core::fsutil::atomic_write(path, &captare_image::encode::encode(img, &opts)?, 0o644)?;
+        return Ok(path.to_path_buf());
+    }
+    opts.format = ImageFormat::Png;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".png");
+    Ok(captare_core::fsutil::write_unique(&path.with_file_name(name), &captare_image::encode::encode(img, &opts)?)?)
+}
+
 /// Write an edited image over the file it came from and return where it went. A file that
 /// one picture can't stand in for (an animation, an icon with several sizes, a type Captare
 /// can't write) is left alone: the image goes to a new `<name>_edited.png` beside it.
@@ -300,6 +323,22 @@ fn remove_old_prints(dir: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_without_a_type_get_one() {
+        let dir = std::env::temp_dir().join(format!("captare-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = RgbaImage::from_pixel(8, 8, image::Rgba([200, 0, 0, 255]));
+        let save = |name: &str| write_as(&dir.join(name), &img, EncodeOptions::default()).unwrap();
+        assert_eq!(save("shot"), dir.join("shot.png"));
+        assert_eq!(save("shot.xyz"), dir.join("shot.xyz.png"));
+        assert_eq!(save("photo.JPG"), dir.join("photo.JPG"));
+        assert_eq!(image::guess_format(&std::fs::read(dir.join("photo.JPG")).unwrap()).unwrap(), image::ImageFormat::Jpeg);
+        std::fs::write(dir.join("other.png"), b"kept").unwrap();
+        assert_ne!(save("other"), dir.join("other.png"));
+        assert_eq!(std::fs::read(dir.join("other.png")).unwrap(), b"kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn one_picture_never_replaces_several() {

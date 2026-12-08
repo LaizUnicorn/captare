@@ -69,7 +69,41 @@ pub fn resize_image(img: &RgbaImage, width: u32, height: u32, keep_aspect: bool,
     if (w, h) == img.dimensions() {
         return img.clone();
     }
-    imageops::resize(img, w, h, filter.image())
+    resize(img, w, h, filter.image())
+}
+
+type Weighted = image::ImageBuffer<Px<u16>, Vec<u16>>;
+
+/// The colours multiplied by their alpha, so that see-through pixels have no part in a mix;
+/// `None` for an opaque picture, which needs none of that.
+pub(crate) fn weighted(img: &RgbaImage) -> Option<Weighted> {
+    if img.pixels().all(|p| p[3] == 255) {
+        return None;
+    }
+    let data = img.pixels().flat_map(|p| [p[0], p[1], p[2], 255].map(|c| c as u16 * p[3] as u16)).collect();
+    Weighted::from_raw(img.width(), img.height(), data)
+}
+
+/// The inverse of [`weighted`].
+pub(crate) fn unweighted(img: &Weighted) -> RgbaImage {
+    let mut out = RgbaImage::new(img.width(), img.height());
+    for (o, i) in out.pixels_mut().zip(img.pixels()) {
+        let a = i[3] as u32;
+        let alpha = ((a + 127) / 255).min(255) as u8;
+        if alpha > 0 {
+            let c = |c: u16| ((c as u32 * 255 + a / 2) / a).min(255) as u8;
+            *o = Px([c(i[0]), c(i[1]), c(i[2]), alpha]);
+        }
+    }
+    out
+}
+
+/// `imageops::resize` without dark edges around transparent parts.
+pub fn resize(img: &RgbaImage, w: u32, h: u32, filter: imageops::FilterType) -> RgbaImage {
+    match weighted(img) {
+        Some(p) if filter != imageops::FilterType::Nearest => unweighted(&imageops::resize(&p, w, h, filter)),
+        _ => imageops::resize(img, w, h, filter),
+    }
 }
 
 /// Scale by a percentage (100 = unchanged).
@@ -357,5 +391,22 @@ mod tests {
         assert_eq!(cut_out_with(&i, true, 0, 30, CutOutEffect::ZigZag, 6, bg).dimensions(), (70, 40));
         let n = new_image(3, 2, Rgba::WHITE);
         assert_eq!((n.dimensions(), n.get_pixel(2, 1).0), ((3, 2), [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn transparent_pixels_do_not_darken_edges() {
+        // White beside nothing, in a pattern no filter can line up with.
+        let img = RgbaImage::from_fn(90, 90, |x, y| if (x / 7 + y / 5) % 2 == 0 { Px([255, 255, 255, 255]) } else { Px([0, 0, 0, 0]) });
+        let light = |i: RgbaImage, what: &str| {
+            assert!(i.pixels().any(|p| p[3] > 0 && p[3] < 255), "{what}");
+            assert!(i.pixels().all(|p| p[3] == 0 || p.0[..3] == [255, 255, 255]), "{what}");
+        };
+        for f in [ResizeFilter::Bilinear, ResizeFilter::Bicubic, ResizeFilter::Lanczos] {
+            light(resize_image(&img, 37, 41, false, AspectAnchor::Width, f), "smaller");
+            light(resize_image(&img, 137, 141, false, AspectAnchor::Width, f), "larger");
+        }
+        light(crate::encode::thumbnail(&img, 40, 40), "thumbnail");
+        light(crate::encode::thumbnail(&img, 19, 19), "small thumbnail");
+        light(crate::effects::apply_one(img, &crate::ImageEffect::Scale { percent: 44.0 }), "effect");
     }
 }

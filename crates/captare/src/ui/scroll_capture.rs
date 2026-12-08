@@ -215,7 +215,10 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     if frames.is_empty() {
         return;
     }
-    let img = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
+    let (img, cut) = cx.background_spawn(async move { captare_image::tools::stitch_scroll(&frames) }).await;
+    if cut {
+        cx.update(|cx| pipeline::notify_text(tr("Scrolling capture is too long"), tr("The end did not fit in the picture and was left out."), cx));
+    }
     log::debug!("{t}frames joined to {}×{}", img.width(), img.height());
     let img = if s.show_result {
         match cx.update(|cx| result_window(img, cx)).await {

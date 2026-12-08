@@ -50,8 +50,8 @@ impl Uploader for ImageShack {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "API key", Secret).help("Request one at https://imageshack.com/contact/api"),
-            SettingField::new("username", "Username / email", Text),
+            SettingField::new("api_key", "API Key", Secret).help("Request one at https://imageshack.com/contact/api"),
+            SettingField::new("username", "Username / Email", Text),
             SettingField::new("password", "Password", Secret),
             SettingField::new("public", "Public", Bool).default("false"),
         ]
@@ -155,14 +155,14 @@ impl Uploader for Flickr {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("client_id", "API key", Secret).help("Create an app at https://www.flickr.com/services/apps/create/ and set its callback URL to http://127.0.0.1:41785/callback"),
-            SettingField::new("client_secret", "API secret", Secret),
+            SettingField::new("client_id", "API Key", Secret).help("Create an app at https://www.flickr.com/services/apps/create/ and set its callback URL to http://127.0.0.1:41785/callback"),
+            SettingField::new("client_secret", "API Secret", Secret),
             SettingField::new("sign_in", "Account", OAuthSignIn),
             SettingField::new("title", "Title", Text),
             SettingField::new("description", "Description", Text),
             SettingField::new("tags", "Tags", Text).help("Space-separated"),
             SettingField::new("is_public", "Public", Bool).default("true"),
-            SettingField::new("direct", "Direct image link", Bool).default("false"),
+            SettingField::new("direct", "Direct Image Link", Bool).default("false"),
         ]
     }
     fn is_configured(&self, _o: &toml::Table, s: &Secrets) -> bool {
@@ -238,7 +238,7 @@ impl Uploader for Vgyme {
         Category::Popular
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("user_key", "User key (optional)", Secret).help("From https://vgy.me/account/details to upload into your account")]
+        vec![SettingField::new("user_key", "User Key (optional)", Secret).help("From https://vgy.me/account/details to upload into your account")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut m = Multipart::new().data("file", data);
@@ -278,7 +278,7 @@ impl Uploader for Puush {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "API key", Secret).help("From puush.me account settings, or enter email + password below"),
+            SettingField::new("api_key", "API Key", Secret).help("From puush.me account settings, or enter email + password below"),
             SettingField::new("email", "Email", Text),
             SettingField::new("password", "Password", Secret),
         ]
@@ -336,6 +336,23 @@ impl Uploader for Puush {
 
 pub struct MediaFire;
 
+/// Failed checks in a row after which an upload stops asking whether its file, which the
+/// host has by then, is processed.
+const MAX_FAILED_CHECKS: u32 = 5;
+
+/// The pause between two checks.
+fn check_pause(secs: u64) -> Duration {
+    if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(secs) }
+}
+
+/// The host has the file but never said that it is processed. Not an error, which would
+/// send the file again.
+fn unconfirmed(host: &str, url: Option<String>, e: &anyhow::Error) -> UploadResult {
+    let mut r = UploadResult { url, host: host.into(), unconfirmed: true, ..Default::default() };
+    r.warn("the host did not confirm that the file is processed", e);
+    r
+}
+
 impl Uploader for MediaFire {
     fn id(&self) -> String {
         "mediafire".into()
@@ -355,10 +372,10 @@ impl Uploader for MediaFire {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("app_id", "Application ID", Text).help("Register an application at https://www.mediafire.com/developers/"),
-            SettingField::new("api_key", "API key", Secret),
+            SettingField::new("api_key", "API Key", Secret),
             SettingField::new("email", "Email", Text),
             SettingField::new("password", "Password", Secret),
-            SettingField::new("path", "Folder path", Text).default("Captare"),
+            SettingField::new("path", "Folder Path", Text).default("Captare"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -391,10 +408,30 @@ impl Uploader for MediaFire {
         hide_values([upload_key.as_str()]);
         log::debug!("mediafire: file sent, waiting for it to be processed");
         let start = Instant::now();
+        let mut failed = 0;
         loop {
             ctx.check_cancel()?;
-            let p = ctx.send(Request::post(format!("{api}/upload/poll_upload.php")).form(&[("session_token", &session), ("key", &upload_key), ("response_format", "json")]))?;
-            let v = p.json()?;
+            let check = || -> Result<(crate::http::Response, serde_json::Value)> {
+                let p = ctx.send(Request::post(format!("{api}/upload/poll_upload.php")).form(&[("session_token", &session), ("key", &upload_key), ("response_format", "json")]))?;
+                let v = p.json()?;
+                if json_str(&v, &["response", "result"]) == Some("Error") {
+                    bail!("MediaFire: {}", json_str(&v, &["response", "message"]).unwrap_or("upload polling failed"));
+                }
+                Ok((p.error_for_status()?, v))
+            };
+            let (p, v) = match check() {
+                Ok(c) => c,
+                Err(e) => {
+                    failed += 1;
+                    log::debug!("mediafire: check {failed} in a row failed: {e:#}");
+                    if failed >= MAX_FAILED_CHECKS {
+                        return Ok(unconfirmed("MediaFire", None, &e));
+                    }
+                    std::thread::sleep(check_pause(1));
+                    continue;
+                }
+            };
+            failed = 0;
             if let Some(q) = json_str(&v, &["response", "doupload", "quickkey"]).filter(|q| !q.is_empty()) {
                 log::debug!("mediafire: processed after {} ms", start.elapsed().as_millis());
                 return Ok(UploadResult::with_url("MediaFire", format!("https://www.mediafire.com/file/{}", pct(q)), &p.body));
@@ -403,13 +440,10 @@ impl Uploader for MediaFire {
             if let Some(e) = v.pointer("/response/doupload/fileerror").map(|e| e.to_string().trim_matches('"').to_string()).filter(|e| !e.is_empty() && e != "null" && e != "0") {
                 bail!("MediaFire rejected the file (error {e})");
             }
-            if json_str(&v, &["response", "result"]) == Some("Error") {
-                bail!("MediaFire: {}", json_str(&v, &["response", "message"]).unwrap_or("upload polling failed"));
-            }
             if start.elapsed() > Duration::from_secs(120) {
-                bail!("MediaFire: processing timed out");
+                return Ok(unconfirmed("MediaFire", None, &anyhow!("processing takes too long")));
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(check_pause(1));
         }
     }
 }
@@ -436,7 +470,7 @@ impl Uploader for Pushbullet {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("token", "Access token", Secret).help("Settings → Account → Create access token"),
+            SettingField::new("token", "Access Token", Secret).help("Settings → Account → Create access token"),
             SettingField::new("device_iden", "Device ID (optional)", Text).help("Empty = push to all devices"),
         ]
     }
@@ -504,7 +538,7 @@ impl Uploader for SendSpace {
         Some("https://www.sendspace.com/dev_apikeys.html")
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("api_key", "API key", Secret).help("Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)")]
+        vec![SettingField::new("api_key", "API Key", Secret).help("Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)")]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
         has_fields("sendspace", o, s, &["api_key"], &[])
@@ -544,7 +578,7 @@ impl Uploader for Lambda {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "API key", Secret),
+            SettingField::new("api_key", "API Key", Secret),
             SettingField::new("url", "Domain", Choice(vec!["https://lbda.net/".into(), "https://lambda.sx/".into()])).default("https://lbda.net/"),
         ]
     }
@@ -576,8 +610,8 @@ impl Uploader for ImgFish {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "API key (optional)", Secret),
-            SettingField::new("length", "File ID length (8-32)", Number).default("8"),
+            SettingField::new("api_key", "API Key (optional)", Secret),
+            SettingField::new("length", "File ID Length (8-32)", Number).default("8"),
         ]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
@@ -620,7 +654,7 @@ impl Uploader for Streamable {
         vec![
             SettingField::new("email", "Email", Text),
             SettingField::new("password", "Password", Secret),
-            SettingField::new("direct", "Direct MP4 link", Bool).default("false"),
+            SettingField::new("direct", "Direct MP4 Link", Bool).default("false"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -637,28 +671,46 @@ impl Uploader for Streamable {
         let code = json_str(&r.json()?, &["shortcode"]).ok_or_else(|| anyhow!("Streamable: {}", snippet(&r.body)))?.to_string();
         log::debug!("streamable: file sent, waiting for it to be processed");
         let start = Instant::now();
+        let link = format!("https://streamable.com/{code}");
+        let mut failed = 0;
         loop {
             ctx.check_cancel()?;
-            let s = ctx.send(Request::get(format!("{api}/videos/{}", pct(&code))).header("Authorization", auth.clone()))?;
-            let v = s.json()?;
+            let check = || -> Result<(crate::http::Response, serde_json::Value)> {
+                let s = ctx.send(Request::get(format!("{api}/videos/{}", pct(&code))).header("Authorization", auth.clone()))?.error_for_status()?;
+                let v = s.json()?;
+                Ok((s, v))
+            };
+            let (s, v) = match check() {
+                Ok(c) => c,
+                Err(e) => {
+                    failed += 1;
+                    log::debug!("streamable: check {failed} in a row failed: {e:#}");
+                    if failed >= MAX_FAILED_CHECKS {
+                        return Ok(unconfirmed("Streamable", Some(link), &e));
+                    }
+                    std::thread::sleep(check_pause(2));
+                    continue;
+                }
+            };
+            failed = 0;
             match v.get("status").and_then(|x| x.as_i64()).unwrap_or(0) {
                 2 => {
                     log::debug!("streamable: processed after {} ms", start.elapsed().as_millis());
                     let direct = v.pointer("/files/mp4/url").and_then(|u| u.as_str()).filter(|_| ctx.opt_bool("direct", false));
-                    let url = direct.or(json_str(&v, &["url"])).map(https).unwrap_or_else(|| format!("https://streamable.com/{code}"));
+                    let url = direct.or(json_str(&v, &["url"])).map(https).unwrap_or(link);
                     return Ok(UploadResult::with_url("Streamable", url, &s.body));
                 }
                 n if n > 2 => bail!("Streamable: {}", json_str(&v, &["message"]).unwrap_or("processing failed")),
                 _ => {}
             }
             if start.elapsed() > Duration::from_secs(600) {
-                bail!("Streamable: processing timed out");
+                return Ok(unconfirmed("Streamable", Some(link), &anyhow!("processing takes too long")));
             }
             if let Some(p) = v.get("percent").and_then(|x| x.as_u64()) {
                 log::trace!("streamable: {p}% processed");
                 (ctx.progress)(p, 100);
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(check_pause(2));
         }
     }
 }
@@ -678,7 +730,7 @@ impl Uploader for Sul {
         ALL_FILES.to_vec()
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("api_key", "API key", Secret).help("From https://s-ul.eu account settings")]
+        vec![SettingField::new("api_key", "API Key", Secret).help("From https://s-ul.eu account settings")]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
         has_fields("sul", o, s, &["api_key"], &[])
@@ -725,8 +777,8 @@ impl Uploader for TransferSh {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server", Text).default("https://transfer.sh").help("The public transfer.sh service is often unavailable; self-hosted instances work the same."),
-            SettingField::new("max_days", "Expire after days (optional)", Number),
-            SettingField::new("max_downloads", "Max downloads (optional)", Number),
+            SettingField::new("max_days", "Expire After Days (optional)", Number),
+            SettingField::new("max_downloads", "Max Downloads (optional)", Number),
         ]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {

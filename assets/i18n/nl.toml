@@ -100,16 +100,16 @@
 "Archive" = "Archief"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} bestanden in {archives} archieven: {before} → {after}"
+"{n} file changed since it was packed and was kept" = { one = "{n} bestand is gewijzigd sinds het werd ingepakt en is behouden", other = "{n} bestanden zijn gewijzigd sinds ze werden ingepakt en zijn behouden" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "{count} bestanden zijn gewijzigd sinds ze werden ingepakt en zijn behouden"
+"Files: {files}, archives: {archives}, {before} → {after}" = "Bestanden: {files}, archieven: {archives}, {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} gearchiveerde bestanden konden niet worden verwijderd; Captare probeert het bij de volgende keer opnieuw"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "{count} bestanden zijn te groot om op hun bestemming te archiveren"
+"{n} file is too large to archive on its destination" = { one = "{n} bestand is te groot om op zijn bestemming te archiveren", other = "{n} bestanden zijn te groot om op hun bestemming te archiveren" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Vergrendeld met klassieke sleutels: er is geen post-quantumsleutel ingesteld"
@@ -258,6 +258,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/about.rs
 "Show in Folder" = "Tonen in map"
+
+# crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "Er is een kopie opgeslagen in {path}"
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "Geen aangepaste acties ingeschakeld"
@@ -705,9 +708,6 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Raster"
-
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "{count} bestanden"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} is vergrendeld met een wachtwoord"
@@ -2147,7 +2147,7 @@
 "{name}: test upload failed: {error}" = "{name}: testupload mislukt: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "Aangepaste uploader verwijderen"
+"Delete Custom Uploader" = "Aangepaste uploader verwijderen"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "\"{name}\" verwijderen?"
@@ -2161,12 +2161,6 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "Kan {path} niet verwijderen: {error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "Aangepaste uploader importeren"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "Aangepaste ShareX-uploader"
-
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "Kan de Verkenner-integratie niet wijzigen"
 
@@ -2177,7 +2171,7 @@
 "Import failed: {error}" = "Importeren mislukt: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "Aangepaste uploader exporteren"
+"Export Custom Uploader" = "Aangepaste uploader exporteren"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "Geëxporteerd naar {path}"
@@ -2363,7 +2357,7 @@
 "Image Effects" = "Afbeeldingseffecten"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Voorinstellingen worden toegepast door de taak na vastleggen \"Afbeeldingseffecten toevoegen\" en door Hulpmiddelen → Afbeeldingseffecten. De voorinstelling \"Verfraaien\" wordt gebruikt door de verfraaitaak."
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Voorinstellingen worden toegepast door de taak na vastleggen \"Afbeeldingseffecten toevoegen\" en door Hulpmiddelen → Afbeeldingseffecten. De voorinstelling \"Verfraaien\" wordt gebruikt door de verfraaitaak."
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "Nieuwe voorinstelling"
@@ -2984,13 +2978,13 @@
 "Add Image Effects" = "Afbeeldingseffecten toevoegen"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "Effectvoorinstelling gebruikt door de taak \"Afbeeldingseffecten toevoegen\""
+"Effect preset used by the \"Add Image Effects\" task" = "Effectvoorinstelling gebruikt door de taak \"Afbeeldingseffecten toevoegen\""
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "Afbeelding verfraaien"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "Effectvoorinstelling gebruikt door de taak \"Afbeelding verfraaien\""
+"Effect preset used by the \"Beautify Image\" task" = "Effectvoorinstelling gebruikt door de taak \"Afbeelding verfraaien\""
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "Na uploaden"
@@ -3023,7 +3017,7 @@
 "Copied to the Clipboard" = "Gekopieerd naar het klembord"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "Door de taak \"URL naar klembord kopiëren\""
+"By the \"Copy URL to Clipboard\" task" = "Door de taak \"URL naar klembord kopiëren\""
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "Geopend"
@@ -3117,9 +3111,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "Nog niet toegepast"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "Taak bewerken…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "Nog geen sneltoetsen. Voeg er een toe, of gebruik Herstellen om de standaardsneltoetsen terug te krijgen."
@@ -3308,7 +3299,7 @@
 "Balloon text · Ctrl+Enter to finish" = "Ballontekst · Ctrl+Enter om te voltooien"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "Opslaan als… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "Opslaan als… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Oorspronkelijke grootte (0)"
@@ -3470,6 +3461,12 @@
 "Scrolling capture ended early" = "Scrollende opname voortijdig beëindigd"
 
 # crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "Scrollende opname is te lang"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "Het einde paste niet in de afbeelding en is weggelaten."
+
+# crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Afronden…"
 
 # crates/captare/src/ui/scroll_capture.rs
@@ -3611,7 +3608,7 @@
 "Saved {path}" = "{path} opgeslagen"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "{count} bestanden uitgepakt naar {path}"
+"Extracted {n} file to {path}" = { one = "{n} bestand uitgepakt naar {path}", other = "{n} bestanden uitgepakt naar {path}" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "Uitpakken naar"
@@ -3809,10 +3806,16 @@
 "Add some images first" = "Voeg eerst enkele afbeeldingen toe"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "Kies eerst een watermerkafbeelding"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { one = "{n} bestand geschreven naar {folder}", other = "{n} bestanden geschreven naar {folder}" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { one = "{n} bestand geschreven", other = "{n} bestanden geschreven" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { one = "{n} afbeelding is kleiner gemaakt dan gevraagd om binnen de groottelimiet te blijven", other = "{n} afbeeldingen zijn kleiner gemaakt dan gevraagd om binnen de groottelimiet te blijven" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "Afbeelding opslaan"
@@ -3889,6 +3892,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · {n} klaar"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { one = "{n} bestand is een animatie of heeft meerdere pagina's: alleen de eerste afbeelding is gebruikt", other = "{n} bestanden zijn animaties of hebben meerdere pagina's: alleen de eerste afbeelding is gebruikt" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "Gewijzigd"
 
@@ -3905,7 +3911,7 @@
 "Metadata" = "Metadata"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "Niets gevonden (geen EXIF of tekstblokken)"
+"None found" = "Niets gevonden"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(gecomprimeerde/internationale tekst)"
@@ -4058,7 +4064,7 @@
 "Use Original Folders" = "Oorspronkelijke mappen gebruiken"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "Formaat wijzigen op"
+"Resize By" = "Formaat wijzigen op"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "Percentage"
@@ -4073,10 +4079,10 @@
 "Height (px)" = "Hoogte (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "Beeldverhouding behouden (binnen passen)"
+"Keep Aspect Ratio (fit inside)" = "Beeldverhouding behouden (binnen passen)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "Alleen verkleinen, nooit vergroten"
+"Only Shrink, Never Enlarge" = "Alleen verkleinen, nooit vergroten"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "Uitvoer"
@@ -4139,7 +4145,7 @@
 "Loop Forever" = "Eindeloos herhalen"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "Frames worden passend gemaakt op de grootte van het eerste frame, gecentreerd, in lijstvolgorde."
+"Frames are fitted into the first frame's size, centered, in list order." = "Frames worden passend gemaakt op de grootte van het eerste frame, gecentreerd, in lijstvolgorde."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "GIF maken…"
@@ -4703,7 +4709,7 @@
 "Open in Default Player" = "Openen in standaardspeler"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "AI-afbeeldingsanalyse is niet ingesteld: stel een API-sleutel in onder Instellingen → AI-afbeeldingsanalyse (Hulpmiddelen → Afbeelding analyseren)"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI-afbeeldingsanalyse is niet ingesteld: stel een API-sleutel in onder Hulpmiddelen → Afbeelding analyseren…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "Afbeelding analyseren"
@@ -5021,6 +5027,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "Captare afsluiten"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "Bij afsluiten worden alle editors gesloten, en er zijn bewerkingen die niet zijn opgeslagen, gekopieerd of geüpload."
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "Beeldscherm {n} vastleggen"
@@ -5368,7 +5377,7 @@
 "Shadow" = "Schaduw"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "Afbeeldingenmap (leeg = stippen)"
+"Image Folder (empty = dots)" = "Afbeeldingenmap (leeg = stippen)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "Stipkleur"
@@ -5401,10 +5410,10 @@
 "Random Opacity" = "Willekeurige dekking"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "Min. dekking %"
+"Min Opacity %" = "Min. dekking %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "Max. dekking %"
+"Max Opacity %" = "Max. dekking %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "Geen overlap"
@@ -5617,7 +5626,7 @@
 "Curved Edges" = "Gebogen randen"
 
 # captare-core: image effect parameter (Image Effects)
-"Stops" = "Stops"
+"Stops" = "Kleurstops"
 
 # captare-core: image effect parameter (Image Effects)
 "Input Black" = "Invoer zwart"
@@ -5635,13 +5644,13 @@
 "Level" = "Niveau"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "Rood uit"
+"Red From" = "Rood uit"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "Groen uit"
+"Green From" = "Groen uit"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "Blauw uit"
+"Blue From" = "Blauw uit"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "Vrije ruimte"
@@ -5662,7 +5671,7 @@
 "Absolute Size" = "Absolute grootte"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "Percentage van canvas"
+"Percentage of Canvas" = "Percentage van canvas"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "Uitbreiden"
@@ -5674,10 +5683,10 @@
 "Inside" = "Binnen"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "Niet schalen"
+"Don't Resize" = "Niet schalen"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "Percentage van watermerk"
+"Percentage of Watermark" = "Percentage van watermerk"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "Groen"
@@ -5752,19 +5761,19 @@
 "Client ID" = "Client-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "Clientgeheim (voor uploads met account)"
+"Client Secret (for account uploads)" = "Clientgeheim (voor uploads met account)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "Account (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "Directe link gebruiken"
+"Use Direct Link" = "Directe link gebruiken"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "Gebruikershash (optioneel)"
+"User Hash (optional)" = "Gebruikershash (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "Verloopt na"
+"Expires After" = "Verloopt na"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "Instantie-URL"
@@ -5776,19 +5785,19 @@
 "Hard-to-guess URL" = "Moeilijk te raden URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "Upload-endpoint"
+"Upload Endpoint" = "Upload-endpoint"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "URL-voorvoegsel voor relatieve resultaten"
+"URL Prefix for Relative Results" = "URL-voorvoegsel voor relatieve resultaten"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API-sleutel"
+"API Key" = "API-sleutel"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Verlooptijd (seconden, 60-15552000, optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "Gebruikersnaam / e-mail"
+"Username / Email" = "Gebruikersnaam / e-mail"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "Wachtwoord"
@@ -5806,7 +5815,7 @@
 "Public" = "Openbaar"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API-geheim"
+"API Secret" = "API-geheim"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "Account"
@@ -5815,10 +5824,10 @@
 "Description" = "Beschrijving"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "Directe afbeeldingslink"
+"Direct Image Link" = "Directe afbeeldingslink"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "Gebruikerssleutel (optioneel)"
+"User Key (optional)" = "Gebruikerssleutel (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "Upload-API-URL"
@@ -5827,19 +5836,19 @@
 "Email" = "E-mail"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "Directe MP4-link"
+"Direct MP4 Link" = "Directe MP4-link"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API-sleutel (optioneel)"
+"API Key (optional)" = "API-sleutel (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "Lengte bestands-ID (8-32)"
+"File ID Length (8-32)" = "Lengte bestands-ID (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Domein"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "Toegangstoken"
+"Access Token" = "Toegangstoken"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "Apparaat-ID (optioneel)"
@@ -5848,58 +5857,58 @@
 "Server" = "Server"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "Verloopt na dagen (optioneel)"
+"Expire After Days (optional)" = "Verloopt na dagen (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "Max. downloads (optioneel)"
+"Max Downloads (optional)" = "Max. downloads (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "Clientgeheim (optioneel)"
+"Client Secret (optional)" = "Clientgeheim (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "Gedeelde link maken"
+"Create a Shared Link" = "Gedeelde link maken"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "Directe (raw) link"
+"Direct (raw) Link" = "Directe (raw) link"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "Clientgeheim"
+"Client Secret" = "Clientgeheim"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "Map-ID (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "Iedereen met de link kan bekijken"
+"Anyone with the Link Can View" = "Iedereen met de link kan bekijken"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "Directe downloadlink"
+"Direct Download Link" = "Directe downloadlink"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "Anonieme weergavelink maken"
+"Create an Anonymous View Link" = "Anonieme weergavelink maken"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "Map-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "Open gedeelde link maken"
+"Create an Open Shared Link" = "Open gedeelde link maken"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "Privacy"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "Korte youtu.be-link gebruiken"
+"Use youtu.be Short Link" = "Korte youtu.be-link gebruiken"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "Toepassings-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "Mappad"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "Endpoint"
 
 # captare-upload: uploader setting (Destination Settings)
-"Region" = "Regio"
+"Storage Region" = "Regio"
+
+# crates/captare/src/ui/tray_menu.rs
+"Region" = "Gebied"
 
 # crates/captare/src/ui/tray_menu.rs
 "Record" = "Opnemen"
@@ -5908,64 +5917,61 @@
 "Bucket" = "Bucket"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "Toegangssleutel-ID"
+"Access Key ID" = "Toegangssleutel-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "Geheime toegangssleutel"
+"Secret Access Key" = "Geheime toegangssleutel"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "Objectpad"
+"Object Path" = "Objectpad"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "Openbare basis-URL (optioneel)"
+"Public URL Base (optional)" = "Openbare basis-URL (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "Path-style-verzoeken"
+"Path-style Requests" = "Path-style-verzoeken"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "ACL public-read instellen"
+"Set Public-read ACL" = "ACL public-read instellen"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "Opslagklasse"
+"Storage Class" = "Opslagklasse"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "Geldigheid vooraf ondertekende link (seconden, 0 = uit)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "Geldigheid vooraf ondertekende link (seconden, 0 = uit)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "Extensie uit objectnaam verwijderen"
+"Remove Extension from Object Name" = "Extensie uit objectnaam verwijderen"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "Object openbaar maken (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "Object openbaar maken (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "Aangepast domein (optioneel)"
+"Custom Domain (optional)" = "Aangepast domein (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "Opslagaccount"
+"Storage Account" = "Opslagaccount"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "Container"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "Accountsleutel (Shared Key)"
+"Account Key (Shared Key)" = "Accountsleutel (Shared Key)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS-token"
+"SAS Token" = "SAS-token"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Blobpad"
+"Blob Path" = "Blobpad"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "Toepassingssleutel-ID"
+"Application Key ID" = "Toepassingssleutel-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "Toepassingssleutel"
+"Application Key" = "Toepassingssleutel"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "Bucketnaam"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "Bestandspad"
+"Bucket Name" = "Bucketnaam"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "Protocol"
@@ -5977,49 +5983,49 @@
 "Username" = "Gebruikersnaam"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "Persoonlijke SFTP-sleutel (optioneel)"
+"SFTP Private Key (optional)" = "Persoonlijke SFTP-sleutel (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "Wachtwoordzin van sleutel"
+"Key Passphrase" = "Wachtwoordzin van sleutel"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "Submap"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP-basispad"
+"HTTP Home Path" = "HTTP-basispad"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "Submap toevoegen aan HTTP-basispad"
+"Add Sub-folder to HTTP Home Path" = "Submap toevoegen aan HTTP-basispad"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "Bestandsextensie uit URL verwijderen"
+"Remove File Extension from URL" = "Bestandsextensie uit URL verwijderen"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "Browserprotocol"
+"Browser Protocol" = "Browserprotocol"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "Actieve modus (FTP)"
+"Active Mode (FTP)" = "Actieve modus (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "Ongeldige TLS-certificaten accepteren (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "Ongeldige TLS-certificaten accepteren (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "Vingerafdruk van SFTP-hostsleutel"
+"SFTP Host Key Fingerprint" = "Vingerafdruk van SFTP-hostsleutel"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "Share"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "Domein / werkgroep (optioneel)"
+"Domain / Workgroup (optional)" = "Domein / werkgroep (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "Openbare URL van de share (optioneel)"
+"Public URL of the Share (optional)" = "Openbare URL van de share (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "Map (lokaal of gekoppelde share)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "Basis-URL"
+"URL Base" = "Basis-URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "Map"
@@ -6028,55 +6034,61 @@
 "WebDAV URL" = "WebDAV-URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "Wachtwoord / app-wachtwoord"
+"Password / App Password" = "Wachtwoord / app-wachtwoord"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "Sjabloon voor openbare URL (optioneel)"
+"Public URL Template (optional)" = "Sjabloon voor openbare URL (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud-server (deellink maken)"
+"Nextcloud Server (create share link)" = "Nextcloud-server (deellink maken)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "Directe link naar bestand (/preview toevoegen)"
+"Direct Link to File (append /preview)" = "Directe link naar bestand (/preview toevoegen)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "Server-URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API-token"
+"API Token" = "API-token"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "Bibliotheek-ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "Deellink maken"
+"Create a Share Link" = "Deellink maken"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "Metadata tonen bij gedeelde link"
+"Show Metadata on Shared Link" = "Metadata tonen bij gedeelde link"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API-token (optioneel)"
+"API Token (optional)" = "API-token (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "Verloopt na (seconden, -1 = nooit)"
+"Expire After (seconds, -1 = never)" = "Verloopt na (seconden, -1 = nooit)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "Verwijderen na eerste download"
+"Delete After First Download" = "Verwijderen na eerste download"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "Verwijderbaar"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "Beveiligen met aanmelding (optioneel)"
+"Protect with Login (optional)" = "Beveiligen met aanmelding (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "Beveiligingswachtwoord"
+"Protection Password" = "Beveiligingswachtwoord"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "Opmerking"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "Andere metagegevens"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "Gegevens na de afbeelding"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP-server"
+"SMTP Server" = "SMTP-server"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "Beveiliging"
@@ -6088,16 +6100,16 @@
 "Message" = "Bericht"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "Ontwikkelaars-API-sleutel"
+"Developer API Key" = "Ontwikkelaars-API-sleutel"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "Gebruikersnaam (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "Gebruikerssleutel (wordt automatisch ingevuld na aanmelden)"
+"User Key (filled in automatically after login)" = "Gebruikerssleutel (wordt automatisch ingevuld na aanmelden)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "Raw-link teruggeven"
+"Return Raw Link" = "Raw-link teruggeven"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "Zichtbaarheid"
@@ -6106,28 +6118,28 @@
 "Expiration" = "Verlooptijd"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "Syntaxmarkering"
+"Syntax Highlighting" = "Syntaxmarkering"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth-client-ID (voor aanmelden)"
+"OAuth Client ID (for Sign in)" = "OAuth-client-ID (voor aanmelden)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth-clientgeheim"
+"OAuth Client Secret" = "OAuth-clientgeheim"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "Persoonlijk toegangstoken (alternatief)"
+"Personal Access Token (alternative)" = "Persoonlijk toegangstoken (alternatief)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "Openbare gist"
+"Public Gist" = "Openbare gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "Raw-URL teruggeven"
+"Return Raw URL" = "Raw-URL teruggeven"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API-URL (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "Toepassings- / gebruikerssleutel"
+"Application / User Key" = "Toepassings- / gebruikerssleutel"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "Syntaxis"
@@ -6136,22 +6148,22 @@
 "Encrypted (paste.ee client-side flag)" = "Versleuteld (client-side vlag van paste.ee)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "Verwijderen na lezen"
+"Burn After Reading" = "Verwijderen na lezen"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "Open discussie"
+"Open Discussion" = "Open discussie"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "Wachtwoord voor paste (optioneel)"
+"Paste Password (optional)" = "Wachtwoord voor paste (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "Gebruiker HTTP-authenticatie (optioneel)"
+"HTTP Auth User (optional)" = "Gebruiker HTTP-authenticatie (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "Wachtwoord HTTP-authenticatie"
+"HTTP Auth Password" = "Wachtwoord HTTP-authenticatie"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "E-mailadres account (optioneel)"
+"Account Email (optional)" = "E-mailadres account (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "Levensduur (seconden)"
@@ -6172,22 +6184,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "Verloopt (seconden, of \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer-token (optioneel)"
+"Bearer Token (optional)" = "Bearer-token (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "Generiek toegangstoken (alternatief)"
+"Generic Access Token (alternative)" = "Generiek toegangstoken (alternatief)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS-URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "Handtekeningtoken"
+"Signature Token" = "Handtekeningtoken"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink-URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "Geheime link"
+"Secret Link" = "Geheime link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x-API"
@@ -6196,7 +6208,7 @@
 "API URL" = "API-URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "Basis voor korte links"
+"Short Link Base" = "Basis voor korte links"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "Token (zelf gehost, optioneel)"
@@ -6373,7 +6385,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS, 587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "\"Geen\" (onversleuteld, bijv. een lokale relay op poort 25) vereist ook \"Onveilige HTTP toestaan\" in de uploadinstellingen."
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "\"Geen\" (onversleuteld, bijv. een lokale relay op poort 25) vereist ook \"Onveilige HTTP toestaan\" in de uploadinstellingen."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "Ontvangers gescheiden door komma's"
@@ -6793,7 +6805,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Bij het sluiten van het hoofdvenster blijft Captare actief in het systeemvak; uit: Captare wordt afgesloten"
 "Updates" = "Updates"
 "Check for Updates Automatically" = "Automatisch op updates controleren"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Eén keer per dag. Captare vraagt het voordat het zichzelf bijwerkt; de eigen kopie van FFmpeg wordt zonder vragen bijgewerkt"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Eén keer per dag en wanneer u Captare opent. Captare vraagt het voordat het zichzelf bijwerkt; de eigen kopie van FFmpeg wordt zonder vragen bijgewerkt"
 "Check At" = "Controleren om"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-uursnotatie, bijv. 00:00 voor middernacht; staat de computer dan uit, dan controleert Captare bij de volgende start"
 "Not a valid time; checking at 00:00 instead." = "Geen geldige tijd; er wordt om 00:00 gecontroleerd."
@@ -6814,12 +6828,17 @@
 "Download and Install" = "Downloaden en installeren"
 "Open Download Page" = "Downloadpagina openen"
 "Later" = "Later"
-"Skip this version" = "Deze versie overslaan"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "Deze versie overslaan"
 "Downloading Captare {version}…" = "Captare {version} downloaden…"
 "Update failed" = "Update mislukt"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "De update wordt geïnstalleerd zodra de opname klaar is."
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "De update wordt geïnstalleerd zodra u uw bewerkingen hebt opgeslagen of de editor hebt gesloten."
 "Update installed" = "Update geïnstalleerd"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6899,10 +6918,12 @@
 "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "Wat Captare doet en wat er misgaat, om problemen te onderzoeken. Ze blijven op deze computer, zonder wachtwoorden, sleutels of tokens"
 "Keep Log Files" = "Logbestanden bewaren"
 "Older logs and crash reports are deleted" = "Oudere logboeken en crashrapporten worden verwijderd"
-"1 week" = "1 week"
-"2 weeks" = "2 weken"
-"30 days" = "30 dagen"
-"90 days" = "90 dagen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1 week"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2 weken"
 "Level of Detail" = "Detailniveau"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "'Gedetailleerd' voegt elk verzoek en elke beslissing toe; 'Alles' ook wat vele malen per seconde gebeurt"
 "Detailed" = "Gedetailleerd"

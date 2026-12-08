@@ -106,6 +106,34 @@ pub fn bgra_to_rgba(data: &[u8], width: u32, height: u32, stride: usize, premult
     image::RgbaImage::from_raw(width, height, out)
 }
 
+/// Convert rows of 10-bit pixels (`X:R:G:B`, or `X:B:G:R` with `bgr`, in 2, 10, 10 and 10
+/// bits of a little-endian word) into an opaque 8-bit RGBA image.
+pub fn rgb10_to_rgba(data: &[u8], width: u32, height: u32, stride: usize, bgr: bool) -> Option<image::RgbaImage> {
+    let row = (width as usize).checked_mul(4)?;
+    if row == 0 || stride < row {
+        return None;
+    }
+    let mut out = Vec::with_capacity(row.checked_mul(height as usize)?);
+    for y in 0..height as usize {
+        let start = y.checked_mul(stride)?;
+        for px in data.get(start..start.checked_add(row)?)?.as_chunks::<4>().0 {
+            let v = u32::from_le_bytes(*px);
+            // The upper 8 of each 10 bits.
+            let (high, mid, low) = ((v >> 22) as u8, (v >> 12) as u8, (v >> 2) as u8);
+            out.extend_from_slice(&if bgr { [low, mid, high, 255] } else { [high, mid, low, 255] });
+        }
+    }
+    image::RgbaImage::from_raw(width, height, out)
+}
+
+/// The pixel `p` of the monitor at `physical` (`unit` pixels per logical unit) in logical
+/// coordinates, always inside the monitor's `logical` rectangle: rounded to the nearest unit,
+/// its last pixel would be on the next monitor.
+pub(crate) fn point_to_logical(p: (i32, i32), physical: captare_core::Rect, logical: captare_core::Rect, unit: f64) -> (i32, i32) {
+    let f = |p: i32, len: i32| ((p as f64 / unit).floor() as i32).min(len - 1).max(0);
+    (logical.x + f(p.0 - physical.x, logical.w), logical.y + f(p.1 - physical.y, logical.h))
+}
+
 /// `r` for log messages.
 pub(crate) fn rect_text(r: &captare_core::Rect) -> String {
     format!("{}x{} at {},{}", r.w, r.h, r.x, r.y)
@@ -161,6 +189,21 @@ pub fn which(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ten_bit_pixels() {
+        // R 1023, G 512, B 4.
+        let px = |a: u32, b: u32, c: u32| (3u32 << 30 | a << 20 | b << 10 | c).to_le_bytes();
+        for (data, bgr) in [(px(1023, 512, 4), false), (px(4, 512, 1023), true)] {
+            assert_eq!(rgb10_to_rgba(&data, 1, 1, 4, bgr).unwrap().get_pixel(0, 0).0, [255, 128, 1, 255]);
+        }
+        // Rows with padding, and too little data.
+        let mut rows = [0u8; 12];
+        rows[8..].copy_from_slice(&px(1023, 0, 0));
+        assert_eq!(rgb10_to_rgba(&rows, 1, 2, 8, false).unwrap().get_pixel(0, 1).0, [255, 0, 0, 255]);
+        assert!(rgb10_to_rgba(&rows, 1, 3, 8, false).is_none());
+        assert!(rgb10_to_rgba(&rows, 2, 1, 4, false).is_none());
+    }
 
     #[test]
     fn uri_round_trip() {

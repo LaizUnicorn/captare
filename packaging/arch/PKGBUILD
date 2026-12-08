@@ -1,6 +1,6 @@
 # Maintainer: Captare contributors
 pkgname=captare
-pkgver=0.1.9
+pkgver=0.1.10
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64' 'aarch64')
@@ -45,5 +45,4 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   DESTDIR="$pkgdir" scripts/install.sh /usr
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE" 2>/dev/null || true
 }

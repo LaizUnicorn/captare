@@ -69,7 +69,7 @@ impl X11Backend {
 
     /// The whole screen now: the size in the connection's setup data stays as it was when
     /// Captare connected, also after a monitor was added.
-    fn screen_rect(&self) -> Rect {
+    pub(crate) fn screen_rect(&self) -> Rect {
         if let Some(g) = self.conn.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {
             return Rect::new(0, 0, g.width as i32, g.height as i32);
         }
@@ -315,7 +315,12 @@ impl X11Backend {
     /// Pointer position in logical coordinates.
     pub(crate) fn pointer(&self) -> Option<(i32, i32)> {
         let p = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
-        Some(((p.root_x as f64 / self.scale).round() as i32, (p.root_y as f64 / self.scale).round() as i32))
+        let (x, y) = (p.root_x as i32, p.root_y as i32);
+        let on = self.monitors().into_iter().find(|(_, phys)| phys.contains(x, y));
+        Some(match on {
+            Some((m, phys)) => crate::util::point_to_logical((x, y), phys, m.logical, self.scale),
+            None => ((x as f64 / self.scale).floor() as i32, (y as f64 / self.scale).floor() as i32),
+        })
     }
 
     fn pick_point(&self) -> Result<(i32, i32)> {
@@ -408,7 +413,7 @@ pub(crate) fn order_by(clients: &[u32], stacking: &[u32]) -> Vec<u32> {
     v
 }
 
-fn scale_rect(r: Rect, s: f64) -> Rect {
+pub(crate) fn scale_rect(r: Rect, s: f64) -> Rect {
     let x0 = (r.x as f64 * s).round() as i32;
     let y0 = (r.y as f64 * s).round() as i32;
     let x1 = (r.right() as f64 * s).round() as i32;

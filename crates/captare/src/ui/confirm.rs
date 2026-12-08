@@ -162,6 +162,20 @@ pub async fn ask(spec: Confirm, cx: &mut gpui::AsyncApp) -> Answer {
     rx.await.unwrap_or(Answer::DISMISSED)
 }
 
+/// Bring the open dialog with this heading to the front; `false` when there is none.
+pub fn raise(heading: &str, cx: &mut App) -> bool {
+    cx.windows().into_iter().filter_map(|w| w.downcast::<ConfirmView>()).any(|w| {
+        w.update(cx, |v, window, _| {
+            let found = v.spec.heading == heading;
+            if found {
+                crate::ui::window::raise(window);
+            }
+            found
+        })
+        .unwrap_or(false)
+    })
+}
+
 /// Open the dialog. Resolves once the user answers or closes the window.
 pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     let (tx, rx) = oneshot::channel();

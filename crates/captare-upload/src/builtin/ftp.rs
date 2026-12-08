@@ -106,20 +106,20 @@ impl Uploader for Ftp {
             SettingField::new("port", "Port", Number).help("Empty = 21 (FTP/FTPS explicit), 990 (implicit), 22 (SFTP)"),
             SettingField::new("username", "Username", Text),
             SettingField::new("password", "Password", Secret),
-            SettingField::new("key_path", "SFTP private key (optional)", FilePath).help("OpenSSH private key file; used instead of the password."),
-            SettingField::new("key_passphrase", "Key passphrase", Secret),
+            SettingField::new("key_path", "SFTP Private Key (optional)", FilePath).help("OpenSSH private key file; used instead of the password."),
+            SettingField::new("key_passphrase", "Key Passphrase", Secret),
             SettingField::new("subfolder", "Sub-folder", Text).default("%y-%mo").help("Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /."),
-            SettingField::new("http_home", "HTTP home path", Text).help("URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host."),
-            SettingField::new("http_home_add_subfolder", "Add sub-folder to HTTP home path", Bool).default("true"),
-            SettingField::new("http_no_extension", "Remove file extension from URL", Bool).default("false"),
-            SettingField::new("browser_protocol", "Browser protocol", Choice(vec!["https".into(), "http".into(), "ftp".into(), "ftps".into()])).default("https"),
-            SettingField::new("active_mode", "Active mode (FTP)", Bool).default("false").help("Off = passive mode, which works behind NAT."),
-            SettingField::new("accept_invalid_certs", "Accept invalid TLS certificates (FTPS)", Bool)
+            SettingField::new("http_home", "HTTP Home Path", Text).help("URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host."),
+            SettingField::new("http_home_add_subfolder", "Add Sub-folder to HTTP Home Path", Bool).default("true"),
+            SettingField::new("http_no_extension", "Remove File Extension from URL", Bool).default("false"),
+            SettingField::new("browser_protocol", "Browser Protocol", Choice(vec!["https".into(), "http".into(), "ftp".into(), "ftps".into()])).default("https"),
+            SettingField::new("active_mode", "Active Mode (FTP)", Bool).default("false").help("Off = passive mode, which works behind NAT."),
+            SettingField::new("accept_invalid_certs", "Accept Invalid TLS Certificates (FTPS)", Bool)
                 .default("false")
                 .help("DANGEROUS: disables certificate verification and allows man-in-the-middle attacks. Only for self-signed test servers."),
             // Stored as a secret so the field shows (and can clear) the fingerprint that is
             // pinned automatically on first connect (`ftp.host_key`).
-            SettingField::new("host_key", "SFTP host key fingerprint", Secret).help("Pinned automatically on first connect (SHA256:…). Clear it if the server's key legitimately changed."),
+            SettingField::new("host_key", "SFTP Host Key Fingerprint", Secret).help("Pinned automatically on first connect (SHA256:…). Clear it if the server's key legitimately changed."),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -292,24 +292,37 @@ where
     }
 }
 
+/// Connect to the first of `addrs` that answers (a name can have an IPv6 and an IPv4
+/// address with the server on only one of them).
+fn connect_any(addrs: &[std::net::SocketAddr]) -> Result<std::net::TcpStream> {
+    let mut last = None;
+    for addr in addrs {
+        let start = Instant::now();
+        match std::net::TcpStream::connect_timeout(addr, Duration::from_secs(20)) {
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                log::debug!("ftp: {addr} failed after {} ms, {}", start.elapsed().as_millis(), io_problem(&e));
+                last = Some(e);
+            }
+        }
+    }
+    Err(last.map_or_else(|| anyhow!("the server name has no address"), |e| anyhow!("FTP connect failed: {e}")))
+}
+
 /// Connect, secure (FTPS), set the transfer mode, log in and switch to binary.
 pub(crate) fn ftp_connect(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user: &str) -> Result<suppaftp::RustlsFtpStream> {
     use suppaftp::{Mode, RustlsConnector, RustlsFtpStream};
     crate::http::guard_test_host(host)?;
     let start = Instant::now();
-    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))
-        .inspect_err(|e| log::debug!("ftp: looking up {host} failed, {}: {e}", io_problem(e)))?
-        .next()
-        .ok_or_else(|| anyhow!("cannot resolve {host}"))?;
-    log::debug!("ftp: {host} is {addr}, connecting ({proto:?})");
+    let addrs: Vec<_> =
+        std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).inspect_err(|e| log::debug!("ftp: looking up {host} failed, {}: {e}", io_problem(e)))?.collect();
+    log::debug!("ftp: {host} is {addrs:?}, connecting ({proto:?})");
     if proto != Protocol::Ftp && ctx.opt_bool("accept_invalid_certs", false) {
         log::warn!("ftp: the certificate of {host} is not checked (\"Accept invalid TLS certificates\" is on)");
     }
     let stall = crate::http::stall_timeout(ctx.settings);
     let tls = LimitedTls { inner: RustlsConnector::from(tls_config(ctx.opt_bool("accept_invalid_certs", false))), stall };
-    let s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(20))
-        .inspect_err(|e| log::debug!("ftp: {addr} failed after {} ms, {}", start.elapsed().as_millis(), io_problem(e)))
-        .map_err(|e| anyhow!("FTP connect failed: {e}"))?;
+    let s = connect_any(&addrs)?;
     limit_stalls(&s, ctx)?;
     let mut ftp = match proto {
         Protocol::FtpsImplicit => {
@@ -812,6 +825,16 @@ mod tests {
             let _ = tx.send(s.mut_ref().read(&mut [0; 8]).is_err());
         });
         assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(true));
+    }
+
+    #[test]
+    fn every_address_is_tried() {
+        let addr = |l: &std::net::TcpListener| l.local_addr().unwrap();
+        let closed = addr(&std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_eq!(connect_any(&[closed, addr(&open)]).unwrap().peer_addr().unwrap(), addr(&open));
+        assert!(connect_any(&[closed]).is_err());
+        assert!(connect_any(&[]).is_err());
     }
 
     #[test]

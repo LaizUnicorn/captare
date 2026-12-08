@@ -7,8 +7,8 @@ set -eu
 PREFIX="${1:-$HOME/.local}"
 DEST="${DESTDIR:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CAPTARE_BIN:-$ROOT/target/release/captare}"
-[ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
+BIN="${CAPTARE_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/release/captare}"
+[ -x "$BIN" ] || { echo "build first: scripts/build-release.sh" >&2; exit 1; }
 
 install -Dm755 "$BIN" "$DEST$PREFIX/bin/captare"
 # Captare's own ffmpeg, out of the way of the system's. A package always has it; an install
@@ -22,6 +22,7 @@ elif [ -n "$DEST" ]; then
   echo "no ffmpeg in $FFMPEG: run scripts/fetch-ffmpeg.sh" >&2
   exit 1
 fi
+install -Dm644 "$ROOT/LICENSE" "$DEST$PREFIX/share/licenses/captare/LICENSE"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/share/applications/io.github.captare.Captare.desktop"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
 install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"
@@ -47,7 +48,9 @@ if [ -z "$DEST" ]; then
   # A user-local install must point the desktop entry at the absolute binary path so
   # KWin can match the caller for its restricted screenshot interface.
   if [ "$PREFIX" != "/usr" ] && [ "$PREFIX" != "/usr/local" ]; then
-    sed -i "s|^Exec=captare|Exec=$PREFIX/bin/captare|" "$PREFIX/share/applications/io.github.captare.Captare.desktop" "$PREFIX/share/kio/servicemenus/captare.desktop"
+    EXEC="$PREFIX/bin/captare"
+    case "$EXEC" in *" "*) EXEC="\"$EXEC\"" ;; esac
+    sed -i "s|^Exec=captare|Exec=$EXEC|" "$PREFIX/share/applications/io.github.captare.Captare.desktop" "$PREFIX/share/kio/servicemenus/captare.desktop"
   fi
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$PREFIX/share/applications" || true
   command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$PREFIX/share/icons/hicolor" || true

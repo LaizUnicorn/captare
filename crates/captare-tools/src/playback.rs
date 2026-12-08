@@ -182,6 +182,21 @@ impl Pictures {
     }
 }
 
+/// The last picture of video `input` before second `before`, from where on it has none.
+pub fn last_picture(ffmpeg: &Path, input: &Path, before: f64, size: (u32, u32), fps: f64) -> Result<Option<RgbaImage>> {
+    let mut back = 1.0;
+    loop {
+        let from = (before - back).max(0.0);
+        if let Some(p) = Pictures::video(ffmpeg, input, from, size, fps)?.rx.iter().last() {
+            return Ok(Some(p.pixels));
+        }
+        if from <= 0.0 {
+            return Ok(None);
+        }
+        back *= 4.0;
+    }
+}
+
 impl Drop for Pictures {
     fn drop(&mut self) {
         self.helper.stop();
@@ -518,6 +533,12 @@ mod tests {
             n += 1;
         }
         assert!((8..=12).contains(&n), "{n} pictures");
+        // Behind the last picture there is none; the one before is found, also from far behind.
+        assert!(Pictures::video(&ffmpeg, &p, 3.0, (80, 60), 10.0).unwrap().rx.iter().next().is_none());
+        let all: Vec<_> = Pictures::video(&ffmpeg, &p, 0.0, (80, 60), 10.0).unwrap().rx.iter().collect();
+        for before in [2.0, 9.0] {
+            assert_eq!(last_picture(&ffmpeg, &p, before, (80, 60), 10.0).unwrap().as_ref(), all.last().map(|l| &l.pixels), "{before}");
+        }
         // Dropped in the middle: the process is gone, nothing hangs.
         let v = Pictures::video(&ffmpeg, &p, 0.0, (80, 60), 10.0).unwrap();
         v.rx.recv_timeout(Duration::from_secs(20)).unwrap();

@@ -124,7 +124,7 @@ pub fn client_fields(console_help: &'static str, secret_required: bool) -> Vec<S
         SettingField::new("client_id", "Client ID", FieldKind::Secret).help(console_help),
         SettingField::new(
             "client_secret",
-            if secret_required { "Client secret" } else { "Client secret (optional)" },
+            if secret_required { "Client Secret" } else { "Client Secret (optional)" },
             FieldKind::Secret,
         )
         .help("Redirect URI to register: http://127.0.0.1:41785/callback"),

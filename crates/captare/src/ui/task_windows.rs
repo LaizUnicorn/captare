@@ -340,8 +340,10 @@ pub fn before_upload_window(image: Option<&RgbaImage>, name: String, kind: DataK
 pub struct AfterUploadView {
     result: UploadResult,
     image: Option<Arc<RenderImage>>,
-    /// The uploaded image file, when it was one.
+    /// The uploaded file (`None` for text and links).
     file: Option<PathBuf>,
+    file_name: Option<String>,
+    is_image: bool,
     copied: Option<&'static str>,
 }
 
@@ -353,6 +355,20 @@ impl Render for AfterUploadView {
 }
 
 impl AfterUploadView {
+    /// What the copy formats are filled in with.
+    fn vars(&self) -> captare_core::result_format::ResultVars {
+        let r = &self.result;
+        captare_core::result_format::ResultVars {
+            url: r.url.clone(),
+            short_url: r.short_url.clone(),
+            thumbnail_url: r.thumbnail_url.clone(),
+            deletion_url: r.deletion_url.clone(),
+            file: self.file.clone(),
+            file_name: self.file_name.clone(),
+            upload_time: None,
+        }
+    }
+
     fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
         let r = self.result.clone();
@@ -394,16 +410,8 @@ impl AfterUploadView {
             }
         }
         // Copy the link in another format: the ready-made ones that apply, then the user's.
-        let vars = captare_core::result_format::ResultVars {
-            url: r.url.clone(),
-            short_url: r.short_url.clone(),
-            thumbnail_url: r.thumbnail_url.clone(),
-            deletion_url: r.deletion_url.clone(),
-            file: self.file.clone(),
-            file_name: None,
-            upload_time: None,
-        };
-        let is_image = self.file.is_some();
+        let vars = self.vars();
+        let is_image = self.is_image && self.file.is_some();
         let mut formats: Vec<(String, String)> = {
             use captare_core::result_format::LinkFormat as L;
             [L::MarkdownLink, L::MarkdownImage, L::MarkdownLinkedThumbnail, L::HtmlLink, L::HtmlImage, L::HtmlLinkedThumbnail, L::ForumLink, L::ForumImage, L::ForumLinkedThumbnail, L::WikiImage, L::WikiLinkedThumbnail, L::LocalPath]
@@ -476,10 +484,10 @@ impl AfterUploadView {
     }
 }
 
-pub fn after_upload_window(result: UploadResult, image: Option<PathBuf>, cx: &mut App) {
+pub fn after_upload_window(result: UploadResult, file: Option<PathBuf>, file_name: Option<String>, is_image: bool, cx: &mut App) {
     let opts = options(tr("Upload finished"), 680.0, 560.0, cx);
-    let file = image.clone();
-    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, copied: None })) {
+    let image = file.clone().filter(|_| is_image);
+    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, file_name, is_image, copied: None })) {
         // The preview is decoded in the background and appears when ready.
         Ok(h) => {
             if let Some(p) = image {
@@ -542,4 +550,24 @@ pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
         anyhow::bail!("lp failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_formats_know_the_file_of_any_upload() {
+        let view = |file: Option<&str>, name: &str| AfterUploadView {
+            result: UploadResult::with_url("Host", "https://h.example/1", ""),
+            image: None,
+            file: file.map(PathBuf::from),
+            file_name: Some(name.into()),
+            is_image: false,
+            copied: None,
+        };
+        let expand = |v: AfterUploadView| captare_core::result_format::expand("$filename: $url", &v.vars());
+        assert_eq!(expand(view(Some("/home/user/clip.mp4"), "clip.mp4")), "clip.mp4: https://h.example/1");
+        assert_eq!(expand(view(None, "Text")), "Text: https://h.example/1");
+    }
 }

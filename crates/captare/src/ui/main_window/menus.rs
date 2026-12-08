@@ -309,7 +309,7 @@ impl MainWindow {
                 let name = w.name.clone();
                 MenuItem::action(w.name.clone(), move |_, cx| AppState::get(cx).commands.send(Command::run(HotkeyAction::RunWorkflow(name.clone()))))
                     .icon("workflow")
-                    .shortcut(w.shortcut.clone())
+                    .shortcut(w.shortcut.as_deref().map(shortcut_text))
             })
             .collect();
         if !v.is_empty() {
@@ -378,10 +378,11 @@ impl MainWindow {
 
     /// The keys of the history menu, on the entry whose menu or preview is open, else on
     /// the selected ones. True when `k` was one of them.
-    pub(super) fn history_key(&mut self, k: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.page != Page::History || !self.focus.is_focused(window) {
+    pub(super) fn history_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::History {
             return false;
         }
+        let k = &ev.keystroke;
         let previewed = self.preview.and_then(|i| self.history.get(i)).map(|e| e.id);
         let entries = match (&self.menu.open, previewed) {
             (Some(MenuKey::History(id)), _) => self.menu_entries(*id),
@@ -394,7 +395,9 @@ impl MainWindow {
         }
         let m = &k.modifiers;
         let done = if k.key == "delete" && !m.control && !m.alt && !m.platform && previewed.is_none() {
-            if m.shift {
+            if ev.is_held {
+                // One question, and one answer, for each press.
+            } else if m.shift {
                 ask_delete_files(entries, window, cx);
             } else {
                 delete_entries(entries.iter().map(|e| (e.id, None)).collect(), cx);

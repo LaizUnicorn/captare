@@ -192,6 +192,12 @@ fn sh_command(argv: &[String]) -> String {
     argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
+/// A shell command for i3's `exec`: in double quotes when it has a comma or semicolon, which
+/// end it otherwise. A quote inside needs two backslashes (the config file takes one).
+fn i3_quote(cmd: String) -> String {
+    if cmd.contains([',', ';']) { format!("\"{}\"", cmd.replace('\\', "\\\\").replace('"', "\\\\\"")) } else { cmd }
+}
+
 /// A double-quoted string for KDL, RON, Python and Lua (same escapes for what we emit).
 fn dq(s: &str) -> String {
     let mut out = String::from("\"");
@@ -327,7 +333,9 @@ pub fn render(target: Target, binds: &[Bind]) -> String {
             out.push_str("# Captare\n");
             let exec = if target == Target::I3 { "exec --no-startup-id" } else { "exec" };
             for b in binds {
-                out.push_str(&format!("bindsym {} {exec} {}\n", combo(&b.accel, ["Ctrl", "Mod1", "Shift", "Mod4"], "+", &b.accel.key), sh_command(&b.argv)));
+                let cmd = sh_command(&b.argv);
+                let cmd = if target == Target::I3 { i3_quote(cmd) } else { cmd };
+                out.push_str(&format!("bindsym {} {exec} {cmd}\n", combo(&b.accel, ["Ctrl", "Mod1", "Shift", "Mod4"], "+", &b.accel.key)));
             }
         }
         Target::HyprlandLua => {
@@ -340,7 +348,7 @@ pub fn render(target: Target, binds: &[Bind]) -> String {
         Target::Hyprland => {
             out.push_str("# Captare\n");
             for b in binds {
-                out.push_str(&format!("bind = {}, {}, exec, {}\n", mods(&b.accel, ["CTRL", "ALT", "SHIFT", "SUPER"]).join(" "), b.accel.key, sh_command(&b.argv)));
+                out.push_str(&format!("bind = {}, {}, exec, {}\n", mods(&b.accel, ["CTRL", "ALT", "SHIFT", "SUPER"]).join(" "), b.accel.key, sh_command(&b.argv).replace('#', "##")));
             }
         }
         Target::Niri => {
@@ -488,11 +496,21 @@ mod tests {
         );
         let super_alt = [Bind { accel: Accelerator::parse("Meta+Alt+F12").unwrap(), argv: vec!["/opt/captare".into(), "ocr".into()], label: "OCR".into() }];
         assert_eq!(render(Target::Sway, &super_alt), "# Captare\nbindsym Mod1+Mod4+F12 exec /opt/captare ocr\n");
+        // i3 ends a command at a comma or semicolon outside double quotes.
+        let i3 = |name: &str| render(Target::I3, &named(name));
+        assert_eq!(i3("Crop, upload"), "# Captare\nbindsym Print exec --no-startup-id \"captare 'workflow:Crop, upload'\"\n");
+        assert_eq!(i3(r#"a; "b""#), "# Captare\nbindsym Print exec --no-startup-id \"captare 'workflow:a; \\\\\"b\\\\\"'\"\n");
+    }
+
+    fn named(workflow: &str) -> [Bind; 1] {
+        [Bind { accel: Accelerator::parse("Print").unwrap(), argv: vec!["captare".into(), format!("workflow:{workflow}")], label: workflow.into() }]
     }
 
     #[test]
     fn hyprland() {
         assert_eq!(render(Target::Hyprland, &binds()), "# Captare\nbind = , Print, exec, captare region\nbind = CTRL SHIFT, 4, exec, captare 'workflow:My Flow'\n");
+        // A single # starts a comment.
+        assert_eq!(render(Target::Hyprland, &named("Issue #1")), "# Captare\nbind = , Print, exec, captare 'workflow:Issue ##1'\n");
         // Checked against Hyprland 0.57 (`hyprctl binds` lists them, the keys run the commands).
         assert_eq!(
             render(Target::HyprlandLua, &binds()),

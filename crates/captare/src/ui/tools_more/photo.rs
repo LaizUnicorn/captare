@@ -164,6 +164,12 @@ fn render_edits(img: &RgbaImage, e: &Edits) -> RgbaImage {
     captare_image::effects::apply(out, &effects(&e.adj))
 }
 
+/// Whether a change of `key` goes on with the last one (a slider being dragged). Clicks, such
+/// as turning the picture, are always steps of their own.
+fn same_step(last: Option<(&'static str, Instant)>, key: &'static str) -> bool {
+    !matches!(key, "geo" | "grayscale" | "reset") && matches!(last, Some((k, at)) if k == key && at.elapsed() < Duration::from_millis(800))
+}
+
 pub(super) struct PhotoEditor {
     path: Option<PathBuf>,
     source: Option<Arc<RgbaImage>>,
@@ -237,6 +243,8 @@ pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver
 /// capture the window belongs to, if any.
 fn ask_on_close(view: &gpui::Entity<PhotoEditor>, window: &mut Window, cx: &mut App) {
     let view = view.clone();
+    let v2 = view.clone();
+    crate::ui::csd::has_edits(window, move |cx| v2.read(cx).unsaved());
     crate::ui::csd::on_close(window, cx, move |window, cx| {
         if view.read(cx).unsaved() {
             let (v2, asking) = (view.clone(), view.read(cx).asking.clone());
@@ -389,8 +397,7 @@ impl PhotoEditor {
         if self.edits == before {
             return;
         }
-        let coalesce = matches!(self.last_change, Some((k, at)) if k == key && at.elapsed() < Duration::from_millis(800));
-        if !coalesce {
+        if !same_step(self.last_change, key) {
             self.undo.push(before);
             if self.undo.len() > 200 {
                 self.undo.remove(0);
@@ -794,6 +801,16 @@ impl PhotoEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_slider_drags_are_one_step() {
+        let now = Some(("contrast", Instant::now()));
+        assert!(same_step(now, "contrast"));
+        assert!(!same_step(now, "brightness") && !same_step(None, "contrast"));
+        for click in ["geo", "grayscale", "reset"] {
+            assert!(!same_step(Some((click, Instant::now())), click), "{click}");
+        }
+    }
 
     #[test]
     fn geometry_and_dims() {

@@ -83,22 +83,32 @@ fn account_base(id: &str) -> Option<&str> {
 fn via_account<R>(acct: &str, base: &str, ctx: &UploadContext, f: impl FnOnce(&UploadContext) -> Result<R>) -> Result<R> {
     let secrets = crate::accounts::view(ctx.secrets, base, acct);
     let inner = UploadContext { secrets: &secrets, ..*ctx };
-    let start = UPDATED.lock().map(|u| u.len()).unwrap_or(0);
+    let before = ACCOUNT.replace(Some((base.to_string(), acct.to_string())));
     let r = f(&inner);
-    if let Ok(mut u) = UPDATED.lock() {
-        let from = start.min(u.len());
-        let tail: Vec<_> = u.drain(from..).collect();
-        u.extend(crate::accounts::unmap(tail, base, acct));
-    }
+    ACCOUNT.set(before);
     r
 }
 
+thread_local! {
+    /// The (service, account) this thread works for in [`via_account`].
+    static ACCOUNT: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
 static UPDATED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Held by tests that take the changed secrets, which are shared by all threads.
+#[cfg(test)]
+pub(crate) static TAKES_UPDATED: Mutex<()> = Mutex::new(());
 
 fn remember(v: Vec<(String, String)>) {
     if v.is_empty() {
         return;
     }
+    // Under the right keys from the start: other threads take them at any time.
+    let v = ACCOUNT.with_borrow(|a| match a {
+        Some((base, acct)) => crate::accounts::unmap(v, base, acct),
+        None => v,
+    });
     log::debug!("changed values to save: {}", v.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
     if let Ok(mut u) = UPDATED.lock() {
         u.extend(v);
@@ -164,11 +174,13 @@ pub fn upload_options(id: &str, options: &toml::Table, dir: &str) -> Option<toml
         "google_drive" => return Some(o),
         _ => return None,
     };
-    // `%` would be read as a name token by the uploaders' folder templates.
-    if value.contains('%') {
-        log::debug!("{id}: the folder has a % in its name, uploading to the configured folder instead");
+    // FTP replaces this one before it reads the template, and knows no way to write it.
+    if key == "subfolder" && value.contains("%host") {
+        log::debug!("{id}: the folder has %host in its name, uploading to the configured folder instead");
         return None;
     }
+    // The uploaders read the folder as a template, where `%%` is a plain `%`.
+    let value = if key == "folder_id" { value } else { value.replace('%', "%%") };
     o.insert(key.into(), toml::Value::String(value));
     Some(o)
 }
@@ -393,7 +405,36 @@ mod tests {
         }
         assert_eq!(upload_options("dropbox", &toml::Table::new(), "a").unwrap()["path"].as_str(), Some("/a"));
         assert!(upload_options("imgur", &toml::Table::new(), "a").is_none());
-        assert!(upload_options("s3", &toml::Table::new(), "100%").is_none());
+        // A `%` in a folder's name is not a name token.
+        for (id, key) in [("s3", "path"), ("webdav", "path"), ("dropbox", "path"), ("ftp", "subfolder")] {
+            let o = upload_options(id, &toml::Table::new(), "a/100% %y done").unwrap();
+            let dir = captare_core::naming::expand(o[key].as_str().unwrap(), &Default::default());
+            assert_eq!(dir.trim_start_matches('/'), "a/100% %y done", "{id}");
+        }
+        assert!(upload_options("ftp", &toml::Table::new(), "%host").is_none(), "FTP fills in %host first");
+    }
+
+    /// Other threads take the changed secrets at any time: an account's must never be
+    /// there under the main account's keys, nor the other way round.
+    #[test]
+    fn secrets_changed_for_an_account_stay_its_own() {
+        let _alone = TAKES_UPDATED.lock().unwrap_or_else(|e| e.into_inner());
+        let env = Env::new();
+        let mut during = Vec::new();
+        via_account("dropbox@Work", "dropbox", &env.ctx(), |_| {
+            remember(vec![("dropbox.account_test".into(), "work".into())]);
+            std::thread::scope(|s| {
+                s.spawn(|| during = take_updated_secrets());
+            });
+            std::thread::scope(|s| {
+                s.spawn(|| remember(vec![("dropbox.account_test".into(), "main".into())]));
+            });
+            Ok(())
+        })
+        .unwrap();
+        during.extend(take_updated_secrets());
+        during.retain(|(k, _)| k.ends_with(".account_test"));
+        assert_eq!(during, [("dropbox@Work.account_test".to_string(), "work".to_string()), ("dropbox.account_test".into(), "main".into())]);
     }
 
     #[test]

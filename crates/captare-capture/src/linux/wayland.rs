@@ -289,7 +289,8 @@ impl Wayland {
                 bail!("the compositor sent no buffer size");
             }
         };
-        let Some(format) = self.state.frame.formats.iter().copied().find(|f| matches!(f, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888 | wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888)) else {
+        let offered = &self.state.frame.formats;
+        let Some(format) = offered.iter().copied().find(|f| eight_bit(*f)).or_else(|| offered.iter().copied().find(|f| ten_bit(*f))) else {
             cleanup(&session, &source);
             bail!("the compositor offered no shared-memory format we can read ({:?})", self.state.frame.formats);
         };
@@ -420,6 +421,15 @@ fn memfd(size: usize) -> Result<File> {
     Ok(file)
 }
 
+fn eight_bit(f: wl_shm::Format) -> bool {
+    matches!(f, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888 | wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888)
+}
+
+/// What outputs set to 10 bits per color offer.
+fn ten_bit(f: wl_shm::Format) -> bool {
+    matches!(f, wl_shm::Format::Xrgb2101010 | wl_shm::Format::Xbgr2101010)
+}
+
 fn convert_shm(data: &[u8], format: wl_shm::Format, w: u32, h: u32, stride: usize) -> Result<RgbaImage> {
     use wl_shm::Format as F;
     match format {
@@ -439,6 +449,7 @@ fn convert_shm(data: &[u8], format: wl_shm::Format, w: u32, h: u32, stride: usiz
             }
             RgbaImage::from_raw(w, h, out)
         }
+        F::Xrgb2101010 | F::Xbgr2101010 => crate::util::rgb10_to_rgba(data, w, h, stride, format == F::Xbgr2101010),
         other => bail!("unsupported shm format {other:?}"),
     }
     .ok_or_else(|| anyhow!("bad buffer size"))
@@ -535,9 +546,12 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
         use zwlr_screencopy_frame_v1::Event as E;
         match event {
             E::Buffer { format: WEnum::Value(format), width, height, stride } => {
-                // Keep the first format we can convert.
-                let ok = matches!(format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 | wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888);
-                if ok && state.frame.format.is_none() {
+                // Keep the first format we can convert, 8-bit before 10-bit.
+                let better = match state.frame.format {
+                    None => eight_bit(format) || ten_bit(format),
+                    Some((f, ..)) => ten_bit(f) && eight_bit(format),
+                };
+                if better {
                     state.frame.format = Some((format, width, height, stride));
                 }
             }

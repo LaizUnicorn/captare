@@ -67,7 +67,7 @@ pub fn decode(img: &RgbaImage) -> Vec<String> {
     let max_dim = gray.width().max(gray.height());
     if max_dim > 4096 {
         let f = 4096.0 / max_dim as f32;
-        gray = imageops::resize(&gray, (gray.width() as f32 * f) as u32, (gray.height() as f32 * f) as u32, imageops::FilterType::Triangle);
+        gray = imageops::resize(&gray, ((gray.width() as f32 * f) as u32).max(1), ((gray.height() as f32 * f) as u32).max(1), imageops::FilterType::Triangle);
     }
     scan(&gray, &mut out);
     if out.is_empty() {
@@ -103,6 +103,13 @@ mod tests {
     fn small_module() {
         let img = encode("tiny", 1, [0, 0, 0, 255], [255, 255, 255, 255]).unwrap();
         assert_eq!(decode(&img), vec!["tiny".to_string()]);
+    }
+
+    #[test]
+    fn long_thin_pictures() {
+        for (w, h) in [(3, 20_000), (20_000, 3), (1, 5000)] {
+            assert!(decode(&RgbaImage::new(w, h)).is_empty());
+        }
     }
 
     #[test]

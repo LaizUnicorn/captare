@@ -28,6 +28,8 @@ const REGEX_SIZE_LIMIT: usize = 256 * 1024;
 const REGEX_BACKTRACK_LIMIT: usize = 200_000;
 const MAX_XML_NODES: usize = 200_000;
 const MAX_JSON_MATCHES: usize = 10_000;
+/// Nesting of a JSON path's filters (`!`, parentheses, filters in filters).
+const MAX_FILTER_DEPTH: usize = 32;
 
 /// An interactive syntax function that needs the user: `{inputbox}`/`{prompt}`,
 /// `{select}` and `{outputbox}`.
@@ -384,7 +386,7 @@ pub fn sharex_differences(template: &str) -> Vec<String> {
 /// `[?(@.type == 'image')]` and `[?(@.size > 10 && @.public)]`. The first match is used.
 pub fn json_path(input: &str, path: &str) -> Result<String> {
     let v: Value = serde_json::from_str(input).map_err(|e| anyhow!("response is not JSON: {e}"))?;
-    let found = json_select(&v, path)?;
+    let found = json_select(&v, path, 0)?;
     let first = found.first().ok_or_else(|| anyhow!("JSON path {path:?} not found"))?;
     Ok(json_text(first))
 }
@@ -412,7 +414,7 @@ enum Sel {
     Descend,
 }
 
-fn json_select<'v>(root: &'v Value, path: &str) -> Result<Vec<&'v Value>> {
+fn json_select<'v>(root: &'v Value, path: &str, depth: usize) -> Result<Vec<&'v Value>> {
     let sels = parse_json_path(path)?;
     let mut cur = vec![root];
     let mut descend = false;
@@ -433,10 +435,7 @@ fn json_select<'v>(root: &'v Value, path: &str) -> Result<Vec<&'v Value>> {
         descend = false;
         let mut next = Vec::new();
         for v in ctx {
-            apply_sel(v, sel, &mut next)?;
-            if next.len() > MAX_JSON_MATCHES {
-                bail!("JSON path matches too many values");
-            }
+            apply_sel(v, sel, &mut next, depth)?;
         }
         cur = next;
     }
@@ -455,7 +454,7 @@ fn descendants<'v>(v: &'v Value, out: &mut Vec<&'v Value>) {
     }
 }
 
-fn apply_sel<'v>(v: &'v Value, sel: &Sel, out: &mut Vec<&'v Value>) -> Result<()> {
+fn apply_sel<'v>(v: &'v Value, sel: &Sel, out: &mut Vec<&'v Value>, depth: usize) -> Result<()> {
     match (sel, v) {
         (Sel::Key(k), Value::Object(m)) => out.extend(m.get(k)),
         (Sel::Index(i), Value::Array(a)) => {
@@ -468,7 +467,7 @@ fn apply_sel<'v>(v: &'v Value, sel: &Sel, out: &mut Vec<&'v Value>) -> Result<()
         (Sel::Wild, Value::Array(a)) => out.extend(a.iter()),
         (Sel::Union(items), _) => {
             for s in items {
-                apply_sel(v, s, out)?;
+                apply_sel(v, s, out, depth)?;
             }
         }
         (Sel::Slice(start, end, step), Value::Array(a)) => {
@@ -480,7 +479,7 @@ fn apply_sel<'v>(v: &'v Value, sel: &Sel, out: &mut Vec<&'v Value>) -> Result<()
                 let mut i = s;
                 while i < e {
                     out.push(&a[i as usize]);
-                    i += step;
+                    i = i.saturating_add(step);
                 }
             } else {
                 let s = start.map(norm).unwrap_or(n - 1).min(n - 1);
@@ -494,19 +493,22 @@ fn apply_sel<'v>(v: &'v Value, sel: &Sel, out: &mut Vec<&'v Value>) -> Result<()
         }
         (Sel::Filter(expr), Value::Array(a)) => {
             for item in a {
-                if filter_matches(item, expr)? {
+                if filter_matches(item, expr, depth)? {
                     out.push(item);
                 }
             }
         }
         (Sel::Filter(expr), Value::Object(m)) => {
             for item in m.values() {
-                if filter_matches(item, expr)? {
+                if filter_matches(item, expr, depth)? {
                     out.push(item);
                 }
             }
         }
         _ => {}
+    }
+    if out.len() > MAX_JSON_MATCHES {
+        bail!("JSON path matches too many values");
     }
     Ok(())
 }
@@ -716,12 +718,16 @@ fn split_op(s: &str, op: &str) -> Vec<String> {
 
 /// A filter expression: `@.a == 'x'`, `@.n >= 2`, `@.flag`, `!@.flag`, `@.name =~ /^a/i`,
 /// combined with `&&` / `||` and parentheses.
-fn filter_matches(item: &Value, expr: &str) -> Result<bool> {
+fn filter_matches(item: &Value, expr: &str, depth: usize) -> Result<bool> {
+    if depth > MAX_FILTER_DEPTH {
+        bail!("JSON path filter is nested too deeply");
+    }
+    let depth = depth + 1;
     let expr = expr.trim();
     let ors = split_op(expr, "||");
     if ors.len() > 1 {
         for o in ors {
-            if filter_matches(item, &o)? {
+            if filter_matches(item, &o, depth)? {
                 return Ok(true);
             }
         }
@@ -730,22 +736,22 @@ fn filter_matches(item: &Value, expr: &str) -> Result<bool> {
     let ands = split_op(expr, "&&");
     if ands.len() > 1 {
         for a in ands {
-            if !filter_matches(item, &a)? {
+            if !filter_matches(item, &a, depth)? {
                 return Ok(false);
             }
         }
         return Ok(true);
     }
     if let Some(inner) = expr.strip_prefix('(').and_then(|e| e.strip_suffix(')')) {
-        return filter_matches(item, inner);
+        return filter_matches(item, inner, depth);
     }
     if let Some(neg) = expr.strip_prefix('!') {
-        return Ok(!filter_matches(item, neg)?);
+        return Ok(!filter_matches(item, neg, depth)?);
     }
     for op in ["==", "!=", "<=", ">=", "=~", "<", ">"] {
         let parts = split_op(expr, op);
         if parts.len() == 2 {
-            let left = operand(item, parts[0].trim())?;
+            let left = operand(item, parts[0].trim(), depth)?;
             let right_s = parts[1].trim();
             if op == "=~" {
                 let Some(Value::String(l)) = left else { return Ok(false) };
@@ -753,18 +759,18 @@ fn filter_matches(item: &Value, expr: &str) -> Result<bool> {
                 let pat = if flags.contains('i') { format!("(?i){pat}") } else { pat.to_string() };
                 return Ok(build_regex(&pat)?.is_match(&l).unwrap_or(false));
             }
-            let right = operand(item, right_s)?;
+            let right = operand(item, right_s, depth)?;
             return Ok(compare(left.as_ref(), right.as_ref(), op));
         }
     }
     // Existence test.
-    Ok(operand(item, expr)?.is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false))))
+    Ok(operand(item, expr, depth)?.is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false))))
 }
 
 /// `@.path` / `@` → the item's value; a literal → its value; `None` when missing.
-fn operand(item: &Value, s: &str) -> Result<Option<Value>> {
+fn operand(item: &Value, s: &str, depth: usize) -> Result<Option<Value>> {
     if let Some(rest) = s.strip_prefix('@') {
-        return Ok(json_select(item, rest)?.first().map(|v| (*v).clone()));
+        return Ok(json_select(item, rest, depth)?.first().map(|v| (*v).clone()));
     }
     if let Some(q) = unquote(s) {
         return Ok(Some(Value::String(q)));
@@ -1145,6 +1151,22 @@ mod tests {
         assert_eq!(eval("{json:{\"k\":\"v\"}|k}", &c).unwrap(), "v");
         assert!(eval("{json:missing}", &c).is_err());
         assert!(eval("{json:k}", &ctx("not json", &[])).is_err());
+    }
+
+    #[test]
+    fn hostile_json_paths_do_not_crash() {
+        let v = r#"{"files":[{"a":1},{"a":2}]}"#;
+        assert_eq!(json_path(v, &format!("files[1::{}].a", i64::MAX)).unwrap(), "2");
+        assert_eq!(json_path(v, &format!("files[::{}].a", i64::MIN)).unwrap(), "2");
+        // Nested deeper than any real filter: an error, not a stack overflow.
+        for n in [100, 30_000] {
+            assert!(json_path(v, &format!("files[?({}@.a)]", "!".repeat(n))).is_err());
+            assert!(json_path(v, &format!("files[?({}@.a{})]", "(".repeat(n), ")".repeat(n))).is_err());
+        }
+        assert_eq!(json_path(v, "files[?(!(!(@.a == 1) && ((@.a))))].a").unwrap(), "1");
+        // A union is limited while it is collected.
+        let big = format!("[{}]", vec!["1"; 5000].join(","));
+        assert!(json_path(&big, &format!("$[{}]", vec!["*"; 20_000].join(","))).is_err());
     }
 
     #[test]

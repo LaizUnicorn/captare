@@ -83,8 +83,8 @@ impl Editor {
                 let (bw, bh) = self.base_size();
                 if raw.x >= 0.0 && raw.y >= 0.0 && raw.x < bw && raw.y < bh {
                     let px = self.doc.base.get_pixel(raw.x as u32, raw.y as u32).0;
+                    self.tool = self.tool_before_pick;
                     self.set_color(CRgba([px[0], px[1], px[2], 255]), cx);
-                    self.tool = Tool::Select;
                 }
             }
             Tool::ScreenImage => self.insert_from_screen(p, cx),
@@ -367,9 +367,20 @@ impl Editor {
         cx.notify();
     }
 
+    /// Switch to the Eyedropper, keeping the selection and what the color is for.
+    pub(super) fn start_pick(&mut self) {
+        if self.tool != Tool::Eyedropper {
+            self.tool_before_pick = self.tool;
+            self.tool = Tool::Eyedropper;
+        }
+    }
+
     pub(super) fn set_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
         self.finish_text(cx);
         self.menu = None;
+        if t == Tool::Eyedropper {
+            self.start_pick();
+        }
         self.tool = t;
         if t != Tool::Select {
             self.sel.clear();

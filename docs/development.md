@@ -137,7 +137,7 @@ assets/            icons, sounds, fonts and translations (assets/i18n/)
 data/              desktop file, AppStream metadata, KDE service menu
 packaging/         package recipes: Arch, RPM, Flatpak, Windows, macOS
 scripts/           build, install, packaging and translation helpers
-third_party/       a vendored copy of gpui's Linux backend with one fix (see its README)
+third_party/       a vendored copy of gpui's Linux backend with a few fixes (see its README)
 docs/              this guide, the command line reference and desktop notes
 ```
 
@@ -238,7 +238,7 @@ folder, out of the binary, and refuses a binary that still contains them.
 | Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs a source tarball in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
 | AppImage | `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
-| Windows | `cargo build --release -p captare`, `pwsh packaging\windows\fetch-ffmpeg.ps1 target\release`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
+| Windows | `cargo build --release -p captare`, `pwsh packaging\windows\fetch-ffmpeg.ps1 target\release`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe`. The script above is for Linux: a build made this way names your folders, so leave published builds to CI |
 | Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download), a release build and `fetch-ffmpeg.ps1` as above |
 
 Every package carries Captare's own FFmpeg: `scripts/fetch-ffmpeg.sh` (Linux) and

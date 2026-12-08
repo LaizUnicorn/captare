@@ -138,9 +138,9 @@ impl Render for FullscreenPreview {
             .size_full()
             .theme_font(&t)
             .text_size(px(t.font_size))
-            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, window, cx| {
                 v.main.update(cx, |mw, cx| {
-                    if mw.preview_key(ev.keystroke.key.as_str(), cx) {
+                    if mw.history_key(ev, window, cx) || mw.preview_key(ev.keystroke.key.as_str(), cx) {
                         cx.notify();
                     }
                 });

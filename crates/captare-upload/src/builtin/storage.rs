@@ -56,19 +56,19 @@ impl Uploader for S3 {
             SettingField::new("endpoint", "Endpoint", Text)
                 .default("s3.amazonaws.com")
                 .help("AWS: s3.<region>.amazonaws.com · R2: <account>.r2.cloudflarestorage.com · B2: s3.<region>.backblazeb2.com · MinIO: https://minio.local:9000"),
-            SettingField::new("region", "Region", Text).default("us-east-1").help("Use \"auto\" for Cloudflare R2."),
+            SettingField::new("region", "Storage Region", Text).default("us-east-1").help("Use \"auto\" for Cloudflare R2."),
             SettingField::new("bucket", "Bucket", Text),
-            SettingField::new("access_key", "Access key ID", Secret),
-            SettingField::new("secret_key", "Secret access key", Secret),
-            SettingField::new("path", "Object path", Text).default("%y/%mo").help("Folder template; name tokens like %y, %mo, %d are supported."),
-            SettingField::new("public_url", "Public URL base (optional)", Text).help("e.g. https://cdn.example.com - the object key is appended."),
-            SettingField::new("path_style", "Path-style requests", Bool).default("false"),
-            SettingField::new("public_read", "Set public-read ACL", Bool).default("false"),
-            SettingField::new("storage_class", "Storage class", Choice(vec!["".into(), "STANDARD".into(), "STANDARD_IA".into(), "ONEZONE_IA".into(), "INTELLIGENT_TIERING".into(), "REDUCED_REDUNDANCY".into(), "GLACIER_IR".into()])).default(""),
-            SettingField::new("signed_url_expiry", "Presigned link lifetime (seconds, 0 = off)", Number)
+            SettingField::new("access_key", "Access Key ID", Secret),
+            SettingField::new("secret_key", "Secret Access Key", Secret),
+            SettingField::new("path", "Object Path", Text).default("%y/%mo").help("Folder template; name tokens like %y, %mo, %d are supported."),
+            SettingField::new("public_url", "Public URL Base (optional)", Text).help("e.g. https://cdn.example.com - the object key is appended."),
+            SettingField::new("path_style", "Path-style Requests", Bool).default("false"),
+            SettingField::new("public_read", "Set Public-read ACL", Bool).default("false"),
+            SettingField::new("storage_class", "Storage Class", Choice(vec!["".into(), "STANDARD".into(), "STANDARD_IA".into(), "ONEZONE_IA".into(), "INTELLIGENT_TIERING".into(), "REDUCED_REDUNDANCY".into(), "GLACIER_IR".into()])).default(""),
+            SettingField::new("signed_url_expiry", "Presigned Link Lifetime (seconds, 0 = off)", Number)
                 .default("0")
                 .help("Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets."),
-            SettingField::new("remove_extension", "Remove extension from object name", Bool).default("false"),
+            SettingField::new("remove_extension", "Remove Extension from Object Name", Bool).default("false"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -194,13 +194,13 @@ impl Uploader for WebDav {
             SettingField::new("url", "WebDAV URL", Text)
                 .help("Nextcloud: https://cloud.example/remote.php/dav/files/<user>"),
             SettingField::new("username", "Username", Text),
-            SettingField::new("password", "Password / app password", Secret),
+            SettingField::new("password", "Password / App Password", Secret),
             SettingField::new("path", "Folder", Text).default("Captare/%y-%mo"),
-            SettingField::new("public_url", "Public URL template (optional)", Text)
+            SettingField::new("public_url", "Public URL Template (optional)", Text)
                 .help("e.g. https://files.example/{path} - {path} is the uploaded path."),
-            SettingField::new("nextcloud_server", "Nextcloud server (create share link)", Text)
+            SettingField::new("nextcloud_server", "Nextcloud Server (create share link)", Text)
                 .help("e.g. https://cloud.example - leave empty for plain WebDAV."),
-            SettingField::new("nextcloud_direct", "Direct link to file (append /preview)", Bool).default("false"),
+            SettingField::new("nextcloud_direct", "Direct Link to File (append /preview)", Bool).default("false"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -225,7 +225,10 @@ impl Uploader for WebDav {
                 _ => log::debug!("webdav: created folder {s}"),
             }
         }
-        let rel = object_key(&ctx.opt_explicit("path", "Captare/%y-%mo"), data.name());
+        // The folders just made: expanded again, a random or time token would name others.
+        let mut segs = segs;
+        segs.push(captare_core::fsutil::sanitize_file_name(data.name()));
+        let rel = segs.join("/");
         let target = format!("{root}/{}", encode_key(&rel));
         let resp = ctx.send(
             Request::put(target.clone())
@@ -330,7 +333,7 @@ impl Uploader for LocalFolder {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("directory", self.dir_label, FilePath).help(self.dir_help),
-            SettingField::new("url_base", "URL base", Text).help(self.url_help),
+            SettingField::new("url_base", "URL Base", Text).help(self.url_help),
             SettingField::new("path", "Sub-folder", Text).default(""),
         ]
     }
