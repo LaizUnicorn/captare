@@ -331,6 +331,7 @@ jobs:
           if ($p.ExitCode -eq 0) { throw "the .msi installed over the setup.exe" }
           # Uninstall while it runs: nothing of it stays, entries it made itself included.
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
           Set-ItemProperty -Path $run -Name Captare -Value "`"$exe`" --background"
           Start-Process -FilePath $exe -ArgumentList '--background'
           Start-Sleep -Seconds 5
@@ -379,6 +380,7 @@ jobs:
           if (-not $text.Contains('PerMonitorV2')) { throw "no DPI-aware manifest in captare.exe" }
           # An entry the app made itself goes too.
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
           Set-ItemProperty -Path $run -Name Captare -Value "`"$exe`" --background"
           $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
