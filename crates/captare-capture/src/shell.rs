@@ -87,7 +87,12 @@ pub fn set_start_at_sign_in(command: Option<&str>, s: &Startup) -> Result<()> {
 /// What another copy of Captare made stays.
 #[cfg(windows)]
 pub fn remove_all(exe: &Path, places: &Places, startup: &Startup) -> Result<()> {
-    let ours = |p: PathBuf| p.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()) || !p.exists();
+    // Resolved: a shortcut gives the long form of a path made with short (8.3) names.
+    let same = |p: &Path| match (p.canonicalize(), exe.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => p.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()),
+    };
+    let ours = |p: PathBuf| same(&p) || !p.exists();
     let mut result = Ok(());
     for which in [Integration::ContextMenu, Integration::SendTo, Integration::Sxcu] {
         if program(which, places).is_some_and(ours) {
