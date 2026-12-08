@@ -1,14 +1,13 @@
 //! Captare's own copy of FFmpeg.
 //!
-//! An ffmpeg installed in the system's program folders is used first (see
-//! [`captare_core::programs::ffmpeg`]). The Windows installers bring Captare's own copy
-//! along, and the Linux packages depend on the system's. Where there is neither (an
-//! AppImage or Flatpak, a copy of `captare.exe` alone, a deleted file), the first recording
-//! or video tool that needs it fetches a fixed build into Captare's data folder and goes
-//! on. The builds and their SHA-256 are built in: any other file is refused.
+//! Every package brings it along, and it is used before any other ffmpeg on the system (see
+//! [`captare_core::programs::ffmpeg`]). Where it is missing (a copy of the program alone, a
+//! build from source, a deleted file), the first recording, preview or video tool that needs
+//! it fetches the same build into Captare's data folder and goes on. The builds and their
+//! SHA-256 are built in: any other file is refused.
 //!
 //! The update check ([`crate::updater`]) also looks for a newer FFmpeg release from the same
-//! projects and installs it without asking, when Captare's own copy is the one in use. Such
+//! projects and installs it without asking. Such
 //! a release can't be built in: its SHA-256 is the one GitHub gives for the file, and it must
 //! run and encode a short video before it replaces the old copy.
 
@@ -40,8 +39,7 @@ struct Build {
     sha256: Cow<'static, str>,
 }
 
-/// The build the Windows installers include (packaging/windows/fetch-ffmpeg.ps1 names the
-/// same).
+/// The build in the packages (packaging/windows/fetch-ffmpeg.ps1 names the same).
 #[cfg(windows)]
 const BUILD: Option<Build> = Some(Build {
     version: Cow::Borrowed(programs::BUNDLED_FFMPEG),
@@ -50,7 +48,8 @@ const BUILD: Option<Build> = Some(Build {
     sha256: Cow::Borrowed("b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
 });
 /// FFmpeg-Builds keeps the last build of each month for two years: to update, take a newer one of
-/// those, with the SHA-256 its release page shows. Needs glibc 2.28, less than Captare.
+/// those, with the SHA-256 its release page shows (scripts/fetch-ffmpeg.sh names the same).
+/// Needs glibc 2.28, less than Captare.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const BUILD: Option<Build> = Some(Build {
     version: Cow::Borrowed("n9.1"),
@@ -153,8 +152,7 @@ fn newest(releases: &[GhRelease]) -> Option<Build> {
     best
 }
 
-/// With every check for a new Captare: install a newer FFmpeg release, when Captare uses its
-/// own copy.
+/// With every check for a new Captare: install a newer FFmpeg release.
 pub fn check_for_update(manual: bool, cx: &mut App) {
     if BUILD.is_none() {
         return;
@@ -179,7 +177,7 @@ static ONE: Mutex<()> = Mutex::new(());
 fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(have) = programs::own_ffmpeg_version() else {
-        log::debug!("no check for a newer FFmpeg: Captare's own copy isn't in use");
+        log::debug!("no check for a newer FFmpeg: Captare has no copy of its own yet");
         return Ok(None);
     };
     let releases: Vec<GhRelease> = crate::updater::github(settings, RELEASES_API).context("looking for a newer FFmpeg")?;
@@ -206,7 +204,7 @@ fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
 /// first one's download.
 fn fetch() -> Result<PathBuf> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = programs::installed_ffmpeg() {
+    if let Some(p) = programs::own_ffmpeg() {
         return Ok(p);
     }
     let build = BUILD.context("there is no FFmpeg to download for this system")?;
@@ -335,6 +333,17 @@ mod tests {
         let b = BUILD.unwrap();
         assert!(script.contains(&format!("$version = '{}'", b.version)));
         assert!(script.contains(&format!("$sha256 = '{}'", b.sha256)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_packages_bring_the_same_build() {
+        let script = include_str!("../../../scripts/fetch-ffmpeg.sh");
+        let b = BUILD.unwrap();
+        for part in [&b.url, &b.file, &b.sha256] {
+            assert!(script.contains(&**part), "{part}");
+        }
+        assert_eq!(b.version.trim_start_matches('n'), programs::BUNDLED_FFMPEG);
     }
 
     #[test]

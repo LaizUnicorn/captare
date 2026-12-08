@@ -1,13 +1,15 @@
 # Maintainer: Captare contributors
 pkgname=captare
-pkgver=0.1.8
+pkgver=0.1.9
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64' 'aarch64')
 url="https://github.com/LaizUnicorn/captare"
 license=('GPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal' 'ffmpeg')
-makedepends=('cargo' 'clang')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal')
+makedepends=('cargo' 'clang' 'curl')
+# Captare's own ffmpeg comes stripped.
+options=('!strip' '!debug')
 optdepends=(
   'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
   'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'
@@ -26,6 +28,7 @@ prepare() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  scripts/fetch-ffmpeg.sh
 }
 
 build() {

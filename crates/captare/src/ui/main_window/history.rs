@@ -10,6 +10,42 @@ const HISTORY_PAGE_PAD: f32 = 48.0 + 12.0;
 /// Height of a card's name line below the thumbnail (`gap_1` + `text_sm` line).
 const CARD_LABEL_H: f32 = 4.0 + 20.0;
 
+/// A file that is only on a destination, being loaded for the preview.
+pub(super) enum Linked {
+    Loading,
+    Ready(std::path::PathBuf),
+    Failed(String),
+}
+
+/// The largest file loaded from a link.
+const MAX_LINKED: u64 = 2 << 30;
+
+/// Download `url` into the private folder that is emptied at every start.
+fn fetch_link(id: i64, url: &str, name: &str, settings: &captare_core::config::UploadSettings) -> anyhow::Result<std::path::PathBuf> {
+    use captare_upload::http::{Http, Monitor, Request};
+    let dir = crate::archiving::scratch_dir().join("links").join(id.to_string());
+    captare_core::fsutil::ensure_private_dir(&dir)?;
+    let path = dir.join(captare_core::fsutil::sanitize_file_name(name));
+    if path.is_file() {
+        return Ok(path);
+    }
+    let mon = Monitor { progress: &|_, _| {}, cancel: &Default::default() };
+    Http::new(settings)?.download(Request::get(url), &mon, &path, MAX_LINKED)?;
+    if is_web_page(&path)? {
+        let _ = std::fs::remove_file(&path);
+        anyhow::bail!(tr("the link leads to a web page, not to the file itself"));
+    }
+    Ok(path)
+}
+
+fn is_web_page(path: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::Read as _;
+    let mut start = Vec::new();
+    std::fs::File::open(path)?.take(512).read_to_end(&mut start)?;
+    let start = String::from_utf8_lossy(&start).trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    Ok(start.starts_with("<!doctype html") || start.starts_with("<html") || start.starts_with("<head"))
+}
+
 /// Columns and card width that fill `avail` logical pixels.
 fn grid_columns(avail: f32) -> (usize, f32) {
     let avail = avail.max(CARD_MIN_W);
@@ -299,15 +335,91 @@ impl MainWindow {
         }
     }
 
+    /// The player of the previewed `file`, opened when another one was shown before.
+    fn player_for(&mut self, file: Option<&std::path::Path>, cx: &mut Context<Self>) -> Option<gpui::Entity<crate::ui::player::Player>> {
+        if self.player.as_ref().map(|p| p.read(cx).path().to_path_buf()).as_deref() != file {
+            self.player = file.map(|f| crate::ui::player::Player::open(f.to_path_buf(), true, cx));
+        }
+        self.player.clone()
+    }
+
+    /// For a picture or video that is no longer on this computer: a button that gets it from
+    /// its archive or its link (only on request: nothing is contacted by just looking).
+    fn only_linked(&mut self, e: &HistoryEntry, here: bool, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if here || !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
+            return None;
+        }
+        let id = e.id;
+        let at = || div().absolute().bottom(px(16.0)).left_0().right_0().flex().flex_col().items_center().gap_2().text_sm().text_color(gpui::rgb(0xeeeeee));
+        if crate::ui::archive_window::is_archived(id, cx) {
+            return Some(at().child(button("lb-archived", tr("Open from Archive"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                cx.stop_propagation();
+                mw.close_preview();
+                crate::ui::archive_window::open_history_entry(id, cx);
+                cx.notify();
+            }))));
+        }
+        let url = e.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+        let name = e.file_name.clone();
+        let load = button("lb-load", tr("Load from Link"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+            cx.stop_propagation();
+            mw.load_link(id, url.clone(), name.clone(), cx);
+        }));
+        Some(match self.linked.get(&id) {
+            Some(Linked::Loading) => at().child(tr("Loading…")),
+            Some(Linked::Failed(err)) => at().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_color(gpui::rgb(0xffb4b4)).child(err.clone())).child(load),
+            _ => at().child(load),
+        })
+    }
+
+    fn load_link(&mut self, id: i64, url: String, name: String, cx: &mut Context<Self>) {
+        self.linked.insert(id, Linked::Loading);
+        let settings = AppState::config(cx).upload.clone();
+        cx.spawn(async move |this, cx| {
+            let got = cx.background_spawn(async move { fetch_link(id, &url, &name, &settings) }).await;
+            let _ = this.update(cx, |mw, cx| {
+                let state = match got {
+                    Ok(p) => Linked::Ready(p),
+                    Err(e) => {
+                        crate::trail::error("cannot load a file from its link", &e);
+                        Linked::Failed(trf!("Cannot load it: {error}", error = format!("{e:#}")))
+                    }
+                };
+                mw.linked.insert(id, state);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Full-window preview of a history entry, with previous/next arrows (ShareX style).
     pub(super) fn lightbox(&mut self, i: usize, e: HistoryEntry, sf: f32, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let n = self.history.len();
         let file = e.file_path.clone().filter(|p| p.exists());
-        let thumb = crate::pipeline::thumbnail_path(e.id);
-        let image_path = match (e.kind, &file) {
-            (EntryKind::Image, Some(f)) => Some(f.clone()),
-            _ => thumb.exists().then_some(thumb),
+        let linked = match self.linked.get(&e.id) {
+            Some(Linked::Ready(p)) => Some(p.clone()),
+            _ => None,
         };
+        // What is shown: the file, or what its link gave when it is only on a destination.
+        let source = file.clone().or(linked);
+        let thumb = Some(crate::pipeline::thumbnail_path(e.id)).filter(|t| t.exists());
+        let player = self.player_for(source.as_deref().filter(|p| crate::ui::player::plays(p)), cx);
+        let (picture, size, still, moves, playing, failed) = match &player {
+            Some(p) => {
+                let p = p.read(cx);
+                (p.picture(), p.size(), p.is_still(), p.has_controls(), p.is_playing(), p.error().map(str::to_string))
+            }
+            None => (None, None, true, false, false, None),
+        };
+        let image_path = match (e.kind, &source) {
+            _ if picture.is_some() => source.clone(),
+            // Almost every PNG is a still: no need to wait for the answer.
+            (EntryKind::Image, Some(f)) if still || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) => Some(f.clone()),
+            _ => thumb,
+        };
+        // A thumbnail stands in at the full size, so nothing jumps when the playing starts.
+        let size = size.filter(|_| image_path.is_some());
         let arrow = |id: &'static str, ic: &'static str, d: i64, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -329,7 +441,7 @@ impl MainWindow {
         };
         let zoomable = image_path.is_some();
         let center: gpui::AnyElement = match image_path {
-            Some(p) => self.zoomable_image(p, sf, cx),
+            Some(p) => self.zoomable_image(p, picture, size, sf, cx),
             None => div()
                 .flex()
                 .flex_col()
@@ -349,6 +461,7 @@ impl MainWindow {
                 .into_any_element(),
         };
         let zoom_controls = self.zoom_controls(cx);
+        let only_linked = self.only_linked(&e, source.is_some(), t, cx);
         let f_open = file.clone();
         let f_edit = file.clone().filter(|_| e.kind == EntryKind::Image);
         let url = e.best_url().map(str::to_string);
@@ -374,8 +487,14 @@ impl MainWindow {
             // Clicking anywhere in the preview (except the controls) closes it; when
             // zoomed in, clicks on the image (and drags) don't.
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, _, cx| {
-                if mw.view.dragged || (mw.view.is_zoomed_in() && mw.view.hits_image(ev.position())) {
-                    mw.view.dragged = false;
+                let dragged = std::mem::take(&mut mw.view.dragged);
+                if !dragged
+                    && mw.view.hits_image(ev.position())
+                    && let Some(p) = mw.player.clone().filter(|p| p.read(cx).has_controls())
+                {
+                    return p.update(cx, |p, cx| p.toggle(cx));
+                }
+                if dragged || (mw.view.is_zoomed_in() && mw.view.hits_image(ev.position())) {
                     return;
                 }
                 mw.close_preview();
@@ -389,9 +508,15 @@ impl MainWindow {
                     .min_h_0()
                     .relative()
                     .child(div().absolute().inset_0().flex().items_center().justify_center().child(center))
+                    .when(moves && !playing, |d| d.child(crate::ui::player::play_badge(40.0)))
+                    .children(failed.map(|f| {
+                        div().absolute().bottom(px(12.0)).left_0().right_0().flex().justify_center().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_sm().text_color(gpui::rgb(0xffb4b4)).child(f))
+                    }))
+                    .children(only_linked)
                     .child(div().absolute().left(px(16.0)).top_0().bottom_0().flex().items_center().child(arrow("lb-prev", "chevron-left", -1, cx)))
                     .child(div().absolute().right(px(16.0)).top_0().bottom_0().flex().items_center().child(arrow("lb-next", "chevron-right", 1, cx))),
             )
+            .children(player.filter(|_| moves).map(|p| div().id("lb-player").px_4().pt_2().bg(with_alpha(gpui::rgb(0x000000), 0.5)).cursor_default().on_click(|_, _, cx| cx.stop_propagation()).child(p)))
             .child(
                 div()
                     .id("lb-bar")
@@ -441,6 +566,18 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_pages_are_not_taken_for_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let is = |b: &[u8]| {
+            let p = t.path().join("f");
+            std::fs::write(&p, b).unwrap();
+            is_web_page(&p).unwrap()
+        };
+        assert!(is(b"\n <!DOCTYPE html><html>") && is("\u{feff}<html lang=en>".as_bytes()));
+        assert!(!is(b"GIF89a") && !is(b"<svg xmlns=...>") && !is(b""));
+    }
 
     #[test]
     fn grid_fills_the_width() {

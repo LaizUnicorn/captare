@@ -1293,6 +1293,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Die Datei kann nicht umbenannt werden: {error}"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "In größerem Fenster abspielen"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Verwerfen"
 
@@ -1537,6 +1540,9 @@
 "Last 30 Days" = "Letzte 30 Tage"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "der Link führt zu einer Webseite, nicht zur Datei selbst"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "Weitere Aktionen"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -1565,6 +1571,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Verlauf kann nicht geleert werden: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "Über den Link laden"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "Laden nicht möglich: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} von {count}"
@@ -1942,37 +1954,34 @@
 "Other" = "Sonstige"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "Nicht gestartet"
+"Not Started" = "Nicht gestartet"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "Nicht aktiv"
+"Not Active" = "Nicht aktiv"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "Ordner öffnen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "Bereich aufnehmen"
+"Capture a Region" = "Bereich aufnehmen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "Gesamten Bildschirm aufnehmen"
+"Capture the Whole Screen" = "Gesamten Bildschirm aufnehmen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "Aktives Fenster aufnehmen"
+"Capture the Active Window" = "Aktives Fenster aufnehmen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "Bildschirmbereich aufzeichnen"
+"Record a Region of the Screen" = "Bildschirmbereich aufzeichnen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "Dateien hochladen"
+"Open an Image in the Editor" = "Bild im Editor öffnen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "Bild im Editor öffnen"
+"Open a Window or Page" = "Fenster oder Seite öffnen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "Fenster oder Seite öffnen"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "Alle Befehle und Optionen"
+"Every Command and Option" = "Alle Befehle und Optionen"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "Befehlszeile"
@@ -2020,7 +2029,7 @@
 "Available" = "Verfügbar"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "Nicht installiert"
+"Not Installed" = "Nicht installiert"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "Videowerkzeuge (FFmpeg)"
@@ -3303,6 +3312,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Originalgröße (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "Diese Datei kann nicht abgespielt werden: {error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "sie enthält keine lesbaren Bilder"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "Aufzeichnung nicht abgeschlossen"
 
@@ -3761,9 +3776,6 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "Weiter"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "Abspielen"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "Steuerung ausblenden (H)"
@@ -4666,25 +4678,22 @@
 "Open Video" = "Video öffnen"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "Video kann nicht gelesen werden: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "Dekodieren nicht möglich: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "Öffnen nicht möglich: {error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "Kein Video"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · Audio wird nicht abgespielt"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "Öffnen Sie ein Video zum Abspielen"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Play / Pause (Space)" = "Wiedergabe / Pause (Leertaste)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "Ton ein (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "Ton aus (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "Kürzen…"

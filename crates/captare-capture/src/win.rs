@@ -601,14 +601,47 @@ fn raise_over(hwnd: HWND, area: Option<Rect>) {
         if let Err(e) = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags) {
             log::warn!("an overlay window could not be put in front: {e}");
         }
-        // Windows 11 draws a 1 px border over the top row of such windows and rounds their
-        // corners: neither belongs on a screen overlay. (Earlier versions ignore both.)
-        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
-        const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
-        const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
-        let (do_not_round, no_color) = (1u32, 0xFFFF_FFFEu32);
+    }
+    plain_window(hwnd.0 as isize);
+}
+
+/// Only what the window (`hwnd`, a raw window handle) draws itself: Windows 11 draws a 1 px
+/// border over the top row of borderless windows and rounds their corners, and neither
+/// belongs on a screen overlay or a bar with its own shape. (Earlier versions ignore both.)
+fn plain_window(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+    const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
+    const DWMWA_BORDER_COLOR: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(34);
+    let (do_not_round, no_color) = (1u32, 0xFFFF_FFFEu32);
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: attribute changes on a window handle of this process, from values that outlive
+    // the calls.
+    unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &do_not_round as *const u32 as *const _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &no_color as *const u32 as *const _, 4);
+    }
+}
+
+/// Take the frame off a bar that draws its own shape on a see-through window (`hwnd`, a raw
+/// window handle); what it draws keeps its place and size. Under a see-through window
+/// Windows otherwise shows a line of the frame along the top. Not while gpui is borrowed:
+/// the window gets its messages during the call.
+pub fn frameless_window(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClientRect, SWP_FRAMECHANGED, SWP_NOZORDER, SetWindowLongW, WS_CAPTION, WS_THICKFRAME};
+    plain_window(hwnd);
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: style and position changes on a window handle of this process, with
+    // out-structs that live for the calls.
+    unsafe {
+        let (mut client, mut origin) = (RECT::default(), POINT::default());
+        if GetClientRect(hwnd, &mut client).is_err() || !ClientToScreen(hwnd, &mut origin).as_bool() {
+            return;
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        SetWindowLongW(hwnd, GWL_STYLE, (style & !(WS_CAPTION.0 | WS_THICKFRAME.0)) as i32);
+        if let Err(e) = SetWindowPos(hwnd, None, origin.x, origin.y, client.right, client.bottom, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER) {
+            log::debug!("a bar keeps its window frame: {e}");
+        }
     }
 }
 

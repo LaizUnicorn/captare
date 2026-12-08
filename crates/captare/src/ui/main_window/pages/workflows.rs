@@ -164,7 +164,7 @@ impl MainWindow {
         let backend = match active {
             _ if off => tr("Off (turn them on in Settings → General)").to_string(),
             Some(b) => pretty_backend(b),
-            None if general.hotkeys_enabled => tr("Not active").into(),
+            None if general.hotkeys_enabled => tr("Not Active").into(),
             None => tr("Paused").into(),
         };
         let portal = active == Some("portal");
@@ -219,7 +219,7 @@ impl MainWindow {
             } else if pending {
                 Status::Idle(tr("Not applied yet"))
             } else if active.is_none() {
-                Status::Idle(tr("Not active"))
+                Status::Idle(tr("Not Active"))
             } else {
                 Status::Active
             };

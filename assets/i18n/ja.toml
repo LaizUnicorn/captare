@@ -1294,6 +1294,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "ファイル名を変更できません: {error}"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Play in a Larger Window" = "大きなウィンドウで再生"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "閉じる"
 
@@ -1538,6 +1541,9 @@
 "Last 30 Days" = "過去 30 日間"
 
 # crates/captare/src/ui/main_window/history.rs
+"the link leads to a web page, not to the file itself" = "リンク先はファイルではなくウェブページです"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "その他の操作"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -1566,6 +1572,12 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "履歴を消去できません: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
+"Load from Link" = "リンクから読み込む"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot load it: {error}" = "読み込めません: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} / {count}"
@@ -1943,37 +1955,34 @@
 "Other" = "その他"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not started" = "未開始"
+"Not Started" = "未開始"
 
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Not active" = "非アクティブ"
+"Not Active" = "非アクティブ"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Open Folder" = "フォルダーを開く"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture a region" = "領域をキャプチャ"
+"Capture a Region" = "領域をキャプチャ"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the whole screen" = "画面全体をキャプチャ"
+"Capture the Whole Screen" = "画面全体をキャプチャ"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Capture the active window" = "アクティブウィンドウをキャプチャ"
+"Capture the Active Window" = "アクティブウィンドウをキャプチャ"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Record a region of the screen" = "画面の領域を録画"
+"Record a Region of the Screen" = "画面の領域を録画"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Upload files" = "ファイルをアップロード"
+"Open an Image in the Editor" = "エディターで画像を開く"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open an image in the editor" = "エディターで画像を開く"
+"Open a Window or Page" = "ウィンドウまたはページを開く"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Open a window or page" = "ウィンドウまたはページを開く"
-
-# crates/captare/src/ui/main_window/pages/about.rs
-"Every command and option" = "すべてのコマンドとオプション"
+"Every Command and Option" = "すべてのコマンドとオプション"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Command Line" = "コマンドライン"
@@ -2021,7 +2030,7 @@
 "Available" = "利用可能"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Not installed" = "未インストール"
+"Not Installed" = "未インストール"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Video Tools (FFmpeg)" = "ビデオツール (FFmpeg)"
@@ -3304,6 +3313,12 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "元のサイズ (0)"
 
+# crates/captare/src/ui/player.rs
+"Cannot play this file: {error}" = "このファイルを再生できません: {error}"
+
+# crates/captare/src/ui/player.rs
+"it has no pictures that can be read" = "読み取れる画像が含まれていません"
+
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "録画が完了していません"
 
@@ -3762,9 +3777,6 @@
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Next" = "次へ"
-
-# crates/captare/src/ui/archive_window.rs
-"Play" = "再生"
 
 # crates/captare/src/ui/tools/monitor_test.rs
 "Hide Controls (H)" = "コントロールを隠す (H)"
@@ -4667,25 +4679,22 @@
 "Open Video" = "ビデオを開く"
 
 # crates/captare/src/ui/tools_more/video.rs
-"Cannot read video: {error}" = "ビデオを読み取れません: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
-"Cannot decode: {error}" = "デコードできません: {error}"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Cannot open: {error}" = "開けません: {error}"
 
 # crates/captare/src/ui/tools_more/video.rs
 "No video" = "ビデオなし"
 
 # crates/captare/src/ui/tools_more/video.rs
-"{info} · audio not played" = "{info} · 音声は再生されません"
-
-# crates/captare/src/ui/tools_more/video.rs
 "Open a Video to Play It" = "ビデオを開いて再生"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Play / Pause (Space)" = "再生 / 一時停止 (Space)"
+
+# crates/captare/src/ui/player.rs
+"Sound On (M)" = "音声オン (M)"
+
+# crates/captare/src/ui/player.rs
+"Sound Off (M)" = "音声オフ (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "トリミング…"

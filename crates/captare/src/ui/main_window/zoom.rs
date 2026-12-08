@@ -166,7 +166,11 @@ impl PreviewView {
 impl MainWindow {
     /// Preview keyboard shortcuts shared by the in-window and full-screen preview.
     /// Returns false for keys it doesn't handle.
-    pub(super) fn preview_key(&mut self, key: &str) -> bool {
+    pub(super) fn preview_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        // Space and the other player keys, while something plays.
+        if self.player.clone().is_some_and(|p| p.update(cx, |p, cx| p.key(key, cx))) {
+            return true;
+        }
         match key {
             "escape" | "space" | "q" => self.close_preview(),
             "left" | "up" | "pageup" => self.step_preview(-1),
@@ -182,13 +186,17 @@ impl MainWindow {
 
     pub(super) fn close_preview(&mut self) {
         self.preview = None;
+        self.player = None;
         self.view.reset();
     }
 
-    /// The zoomable image of the preview: wheel/pinch zoom, scroll/drag pan.
-    pub(super) fn zoomable_image(&mut self, path: std::path::PathBuf, sf: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The zoomable image of the preview: wheel/pinch zoom, scroll/drag pan. `playing` is the
+    /// picture to draw instead of the file `path`, and `size` its full size.
+    pub(super) fn zoomable_image(&mut self, path: std::path::PathBuf, playing: Option<std::sync::Arc<gpui::RenderImage>>, size: Option<(f32, f32)>, sf: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         self.view.sf = sf;
-        if self.view.dims.as_ref().is_none_or(|(p, _)| *p != path) {
+        if let Some(size) = size {
+            self.view.dims = Some((path.clone(), size));
+        } else if self.view.dims.as_ref().is_none_or(|(p, _)| *p != path) {
             let dims = image::image_dimensions(&path).ok().map(|(w, h)| (w as f32, h as f32));
             self.view.dims = dims.map(|d| (path.clone(), d));
         }
@@ -214,13 +222,17 @@ impl MainWindow {
                 self.view.zoom_by(f, None);
             }
         }
+        let source: gpui::ImageSource = match playing {
+            Some(p) => p.into(),
+            None => path.into(),
+        };
         let img_el = match self.view.geometry() {
             Some((area, size, fit, _, _)) => {
                 let (x, y, w, h) = self.view.zoom.image_rect(area, size, fit);
-                img(path).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).into_any_element()
+                img(source).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).into_any_element()
             }
             // Not measured yet (first frame) or unreadable header: plain fitted image.
-            None => div().size_full().flex().items_center().justify_center().child(img(path).max_w_full().max_h_full()).into_any_element(),
+            None => div().size_full().flex().items_center().justify_center().child(img(source).max_w_full().max_h_full()).into_any_element(),
         };
         let zoomed = self.view.is_zoomed_in();
         let dragging = self.view.drag.is_some() && self.view.dragged;

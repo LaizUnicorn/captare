@@ -58,8 +58,8 @@ impl MainWindow {
     pub(in crate::ui::main_window) fn page_about(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let changelog = changelog_card(t, window, cx);
         let st = AppState::get(cx);
-        let backend = st.capturer.try_lock().ok().and_then(|g| g.as_ref().map(|c| pretty_backend(c.backend_name()))).unwrap_or_else(|| tr("Not started").into());
-        let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not active").into());
+        let backend = st.capturer.try_lock().ok().and_then(|g| g.as_ref().map(|c| pretty_backend(c.backend_name()))).unwrap_or_else(|| tr("Not Started").into());
+        let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not Active").into());
         // The desktop environment is a Linux matter.
         let session = if cfg!(target_os = "linux") { format!("{:?} ({})", captare_capture::session_kind(), captare_capture::services::current().name()) } else { format!("{:?}", captare_capture::session_kind()) };
         let (ocr, ffmpeg) = external_tools();
@@ -101,14 +101,14 @@ impl MainWindow {
                 }))
         };
         let commands = [
-            ("captare region", tr("Capture a region")),
-            ("captare fullscreen", tr("Capture the whole screen")),
-            ("captare window", tr("Capture the active window")),
-            ("captare screen-record", tr("Record a region of the screen")),
-            ("captare upload FILE…", tr("Upload files")),
-            ("captare edit FILE", tr("Open an image in the editor")),
-            ("captare open PAGE", tr("Open a window or page")),
-            ("captare --help", tr("Every command and option")),
+            ("captare region", tr("Capture a Region")),
+            ("captare fullscreen", tr("Capture the Whole Screen")),
+            ("captare window", tr("Capture the Active Window")),
+            ("captare screen-record", tr("Record a Region of the Screen")),
+            ("captare upload FILE…", tr("Upload Files")),
+            ("captare edit FILE", tr("Open an Image in the Editor")),
+            ("captare open PAGE", tr("Open a Window or Page")),
+            ("captare -h", tr("Every Command and Option")),
         ];
         let mut cli = card(Some(tr("Command Line")), t);
         for (cmd, what) in commands {
@@ -140,8 +140,8 @@ impl MainWindow {
                     .child(row(tr("Session"), None, text(session), t))
                     .child(row(tr("Capture Backend"), None, text(backend), t))
                     .child(row(tr("Global Shortcuts"), None, text(hk), t))
-                    .child(row(tr("OCR (Tesseract)"), None, text(if ocr { tr("Available") } else { tr("Not installed") }.into()), t))
-                    .child(row(tr("Video Tools (FFmpeg)"), None, text(if ffmpeg { tr("Available") } else { tr("Not installed") }.into()), t)),
+                    .child(row(tr("OCR (Tesseract)"), None, text(if ocr { tr("Available") } else { tr("Not Installed") }.into()), t))
+                    .child(row(tr("Video Tools (FFmpeg)"), None, text(if ffmpeg { tr("Available") } else { tr("Not Installed") }.into()), t)),
             )
             .child(
                 card(Some(tr("Files and Folders")), t)

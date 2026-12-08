@@ -109,7 +109,7 @@ fn folder(dir: &Path) -> String {
 pub fn surroundings(c: &Config) -> String {
     let mut s = String::new();
     // Another program's copy works too, but isn't kept up to date by Captare.
-    let ffmpeg = match (captare_core::programs::installed_ffmpeg(), captare_core::programs::find("ffmpeg")) {
+    let ffmpeg = match (captare_core::programs::own_ffmpeg(), captare_core::programs::find("ffmpeg")) {
         (Some(p), _) => p.display().to_string(),
         (None, Some(p)) => format!("{} (another program's)", p.display()),
         (None, None) => "not found (downloaded when needed)".into(),

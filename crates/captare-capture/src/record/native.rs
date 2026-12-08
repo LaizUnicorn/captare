@@ -296,7 +296,7 @@ fn resolve_hw(enc: VideoEncoder, codec: VideoCodec) -> Result<Option<Hw>> {
 /// Test the hardware encoders in the background, so the first recording starts at once.
 pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
     // A test alone is no reason to download ffmpeg.
-    if enc == VideoEncoder::Software || captare_core::programs::installed_ffmpeg().is_none() {
+    if enc == VideoEncoder::Software || captare_core::programs::own_ffmpeg().is_none() {
         return;
     }
     let _ = std::thread::Builder::new().name("captare-encoder-probe".into()).spawn(move || {

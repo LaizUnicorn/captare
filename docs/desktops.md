@@ -1,4 +1,4 @@
-# Desktop support
+# Desktop Support
 
 Captare picks its capture mechanisms per desktop at run time. The decisions are made in
 `crates/captare-capture/src/desktop.rs` from the session type, the environment
@@ -14,7 +14,7 @@ To see what Captare chose on your desktop, open **About** (session and desktop) 
 cargo run -p captare-capture --example smoke -- /tmp/shot.png auto --no-capture
 ```
 
-## Support matrix
+## Support Matrix
 
 "Chain" is the order the `auto` screenshot backend tries; the first that works is kept.
 Every probe has a timeout, and every failure names what is missing.
@@ -85,7 +85,7 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   alone (no `Xft.dpi`) should also set `Xft.dpi` (most do: Xfce, Cinnamon and MATE write
   it when the scaling setting changes) or `GPUI_X11_SCALE_FACTOR`.
 
-## Environment overrides
+## Environment Overrides
 
 | Variable | Effect |
 |---|---|
@@ -93,7 +93,7 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
 | `GPUI_X11_SCALE_FACTOR` | X11 UI and capture scale (shared with gpui) |
 | Settings → Capture Backend | force one screenshot backend; only backends relevant to the session are offered |
 
-## Known limitations
+## Known Limitations
 
 - **GNOME (Wayland)**: no window list for applications at all, so no window snapping, and
   Active Window goes through the portal picker. GNOME may not give keyboard focus to a
@@ -141,7 +141,7 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   instead of being remembered as missing.
 - **Recording** on every Wayland desktop goes through the ScreenCast portal and needs
   `gst-plugin-pipewire`, an H.264 encoder (`gst-plugins-ugly` x264, `gst-plugin-va`, or
-  `gst-plugins-bad` openh264) and `ffmpeg`. When the portal backend is missing, Captare's
+  `gst-plugins-bad` openh264); FFmpeg comes with Captare. When the portal backend is missing, Captare's
   error names the package for the detected desktop.
 - `ext-image-copy-capture`, the Hyprland/sway/niri/Wayfire IPC readers, foreign-toplevel
   lists (COSMIC's geometry and workspace filter included) and the GNOME fallback are covered by unit tests against recorded replies and by
@@ -174,7 +174,7 @@ returns at once; clipboard (CLI and after-capture task) read back with data-cont
 2 s recordings through xdg-desktop-portal-wlr and -hyprland (a private PipeWire +
 `wireplumber -p policy`).
 
-## Tray, shortcuts, notifications, dialogs, clipboard, autostart
+## Tray, Shortcuts, Notifications, Dialogs, Clipboard, Autostart
 
 The desktop-integration side (tray icon, global shortcuts, notifications, file dialogs,
 opening links/files, clipboard, autostart, theme). Desktop identification is the same

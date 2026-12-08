@@ -51,6 +51,10 @@ pub struct MainWindow {
     preview: Option<usize>,
     /// Zoom and pan of the preview.
     view: zoom::PreviewView,
+    /// Plays the previewed file when it moves.
+    player: Option<gpui::Entity<crate::ui::player::Player>>,
+    /// Files that are only on a destination, loaded from their link for the preview.
+    linked: std::collections::HashMap<i64, history::Linked>,
     /// The full-screen preview surface: `Some(None)` while it opens.
     fullscreen: Option<Option<AnyWindowHandle>>,
     focus: gpui::FocusHandle,
@@ -215,6 +219,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 // Debug builds only: open the history preview for visual checks.
                 preview: crate::debug_hooks::parse(crate::debug_hooks::HISTORY_PREVIEW),
                 fullscreen: None,
+                player: None,
+                linked: Default::default(),
                 view: Default::default(),
                 focus: cx.focus_handle(),
             };
@@ -802,6 +808,10 @@ impl Render for MainWindow {
         let back = (!full_width).then(|| icon_text_button("back-history", "chevron-left", tr("Home"), ButtonKind::Ghost, &t).on_click(cx.listener(|mw, _, _, cx| mw.go(Page::History, cx))));
         let page = if full_width { page } else { div().flex().flex_col().children(back.map(|b| div().flex().pb_3().ml(px(-10.0)).child(b))).children(notice).child(page) };
         let shown = if self.page == Page::History { self.preview.and_then(|i| self.history.get(i).cloned().map(|e| (i, e))) } else { None };
+        if shown.is_none() {
+            // Another page was opened over it.
+            self.player = None;
+        }
         let sf = window.scale_factor();
         let lightbox = shown.filter(|_| !self.preview_is_fullscreen()).map(|(i, e)| self.lightbox(i, e, sf, &t, cx));
         let menu_items = match self.menu.open.clone() {
@@ -872,7 +882,7 @@ impl Render for MainWindow {
                     }
                     return;
                 }
-                if mw.preview_key(ev.keystroke.key.as_str()) {
+                if mw.preview_key(ev.keystroke.key.as_str(), cx) {
                     cx.notify();
                 }
             }))

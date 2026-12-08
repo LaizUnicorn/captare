@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build target/Captare-x86_64.AppImage from a release binary:
 #
-#   scripts/build-release.sh
+#   scripts/build-release.sh && scripts/fetch-ffmpeg.sh
 #   APPIMAGETOOL=path/to/appimagetool-x86_64.AppImage RUNTIME=path/to/runtime-x86_64 \
 #     scripts/build-appimage.sh
 #
@@ -12,6 +12,7 @@
 #
 # The binary links only to libraries every desktop has (fontconfig, freetype,
 # xkbcommon, xcb; Vulkan and Wayland are loaded at run time), so none are bundled.
+# Captare's own ffmpeg is (install.sh puts it into usr/lib/captare).
 # The AppImage runs on distributions with a glibc at least as new as the build
 # machine's: build releases on an old base (CI uses Ubuntu 22.04, glibc 2.35).
 set -eu

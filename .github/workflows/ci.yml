@@ -47,6 +47,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup default stable
       - run: scripts/build-release.sh --locked
+      - run: scripts/fetch-ffmpeg.sh
       - name: makepkg
         run: |
           useradd -m builder
@@ -67,6 +68,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/build-release.sh --locked
+      - run: scripts/fetch-ffmpeg.sh
       - run: cargo install cargo-deb --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
       - uses: actions/upload-artifact@v4
         with:
@@ -106,6 +108,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/build-release.sh --locked
+      - run: scripts/fetch-ffmpeg.sh
       - name: AppImage
         run: |
           mkdir -p target/tools/appimage
@@ -220,6 +223,11 @@ jobs:
           echo "man pages in the package: $n"
           if [ "$n" -lt 50 ]; then echo 'man pages missing from the package'; exit 1; fi
           if grep -a -q -e '/home/runner/' -e '/github/home/' /usr/bin/captare; then echo 'build path in the binary'; exit 1; fi
+      # Recording needs the ffmpeg that comes along: a short encode with it.
+      - name: Its own ffmpeg works
+        run: |
+          /usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
+          test -s /tmp/test.mp4 && test -s /usr/lib/captare/FFmpeg-LICENSE.txt
 
   verify-appimage:
     name: Verify (AppImage)
@@ -236,6 +244,9 @@ jobs:
           ./Captare-x86_64.AppImage --appimage-extract-and-run --version
           ./Captare-x86_64.AppImage --appimage-extract-and-run man | head -n 3
           if grep -a -q -e '/home/runner/' Captare-x86_64.AppImage; then echo 'build path in the AppImage'; exit 1; fi
+          ./Captare-x86_64.AppImage --appimage-extract 'usr/lib/captare/*' > /dev/null
+          squashfs-root/usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
+          test -s /tmp/test.mp4
 
   verify-flatpak:
     name: Verify (Flatpak)
@@ -252,6 +263,7 @@ jobs:
           flatpak install --user -y --noninteractive Captare.flatpak
           flatpak run io.github.captare.Captare --version
           flatpak run io.github.captare.Captare man | head -n 3
+          flatpak run --command=/app/lib/captare/ffmpeg io.github.captare.Captare -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -f null -
 
   verify-windows:
     name: Verify (Windows installer)

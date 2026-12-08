@@ -4,25 +4,25 @@ This guide covers how to set up your computer, build and run Captare from source
 your changes, and build the same packages the releases ship. If you only want to install
 Captare, use a package from the [Releases page](../../../releases) instead.
 
-- [1. Get the code](#1-get-the-code)
-- [2. Install the tools](#2-install-the-tools)
-- [3. Build and run](#3-build-and-run)
-- [4. Run a development copy next to your installed one](#4-run-a-development-copy-next-to-your-installed-one)
-- [5. How the code is organised](#5-how-the-code-is-organised)
-- [6. Tests and checks](#6-tests-and-checks)
+- [1. Get the Code](#1-get-the-code)
+- [2. Install the Tools](#2-install-the-tools)
+- [3. Build and Run](#3-build-and-run)
+- [4. Run a Development Copy Next to Your Installed One](#4-run-a-development-copy-next-to-your-installed-one)
+- [5. How the Code Is Organised](#5-how-the-code-is-organised)
+- [6. Tests and Checks](#6-tests-and-checks)
 - [7. Debugging](#7-debugging)
 - [8. Translations](#8-translations)
-- [9. Building packages](#9-building-packages)
-- [10. Continuous integration and releases](#10-continuous-integration-and-releases)
+- [9. Building Packages](#9-building-packages)
+- [10. Continuous Integration and Releases](#10-continuous-integration-and-releases)
 
-## 1. Get the code
+## 1. Get the Code
 
 ```sh
 git clone https://github.com/LaizUnicorn/captare.git
 cd captare
 ```
 
-## 2. Install the tools
+## 2. Install the Tools
 
 Every platform needs **Rust 1.95 or newer**, installed with [rustup](https://rustup.rs).
 Distribution packages of Rust are often too old.
@@ -62,7 +62,7 @@ installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php); for t
 **macOS** isn't supported for now: the code and `packaging/macos` are kept, but CI doesn't
 build or test them and releases have no macOS package.
 
-### Optional programs used at run time
+### Optional Programs Used at Run Time
 
 Captare runs without these, but some features need them. Install the ones you want to
 work on:
@@ -70,13 +70,13 @@ work on:
 | Feature | Programs |
 |---|---|
 | Screen recording on Wayland | GStreamer with its PipeWire plugin (`gst-plugin-pipewire` / `gstreamer1.0-pipewire`), plus `gst-plugins-base` |
-| Screen recording, GIF export, video tools | `ffmpeg`. One in the system's program folders is used first, then Captare's own copy, which is downloaded the first time it is needed and kept up to date by the update check |
+| Screen recording, GIF export, video previews, video tools | FFmpeg. Captare uses its own copy, which every package carries. A build without one downloads it the first time it is needed; the system's `ffmpeg` is only used when that fails |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 
 [desktops.md](desktops.md) lists what each desktop needs.
 
-## 3. Build and run
+## 3. Build and Run
 
 ```sh
 cargo run -p captare                 # starts the app (tray icon and main window)
@@ -96,7 +96,7 @@ scripts/build-release.sh             # writes target/release/captare
 scripts/install.sh                   # installs it to ~/.local (or: sudo scripts/install.sh /usr)
 ```
 
-## 4. Run a development copy next to your installed one
+## 4. Run a Development Copy Next to Your Installed One
 
 Captare allows one running copy per session: a second start hands its command to the
 copy that is already running. A development build would therefore talk to your installed
@@ -123,7 +123,7 @@ To try Captare on other desktops without leaving yours, see
 [desktop-testing.md](desktop-testing.md): it runs compositors such as sway, Hyprland,
 GNOME and i3 nested in a window.
 
-## 5. How the code is organised
+## 5. How the Code Is Organised
 
 ```
 crates/
@@ -131,7 +131,7 @@ crates/
   captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
   captare-image    annotation document and renderer, effects, encoders, image tools
   captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
-  captare-tools    OCR, QR, hashing, colors, ffmpeg tools, indexer, folder watcher
+  captare-tools    OCR, QR, hashing, colors, FFmpeg tools, video playback, indexer, folder watcher
   captare          the app: tray, overlay, editor, windows, command line
 assets/            icons, sounds, fonts and translations (assets/i18n/)
 data/              desktop file, AppStream metadata, KDE service menu
@@ -146,7 +146,7 @@ builds the interface with [gpui](https://gpui-ce.github.io/): `src/ui/` holds th
 windows, `src/app.rs` the app state, `src/cli/` the command line and `src/pipeline.rs`
 what happens after a capture.
 
-## 6. Tests and checks
+## 6. Tests and Checks
 
 Run these before sending a change. CI runs the same and fails on any clippy warning.
 
@@ -225,7 +225,7 @@ or change interface text. To see which texts aren't translated yet, enable the
 pseudo-language in a debug build: start with `CAPTARE_TEST_PSEUDO_LANGUAGE=1` and choose
 it in Settings → Language.
 
-## 9. Building packages
+## 9. Building Packages
 
 Always build packages with `scripts/build-release.sh`, never a plain
 `cargo build --release`. The script keeps the paths of your computer, such as your home
@@ -233,19 +233,22 @@ folder, out of the binary, and refuses a binary that still contains them.
 
 | Package | Command | Notes |
 |---|---|---|
-| Arch | `scripts/build-release.sh && cd packaging/arch/local && makepkg -f` | `packaging/arch/PKGBUILD` builds from a release tarball instead |
-| Debian / Ubuntu | `cargo install cargo-deb`, then `scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build` | Writes `target/debian/*.deb` |
+| Arch | `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && cd packaging/arch/local && makepkg -f` | `packaging/arch/PKGBUILD` builds from a release tarball instead |
+| Debian / Ubuntu | `cargo install cargo-deb`, then `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build` | Writes `target/debian/*.deb` |
 | Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs a source tarball in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
-| AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
+| AppImage | `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
 | Windows | `cargo build --release -p captare`, `pwsh packaging\windows\fetch-ffmpeg.ps1 target\release`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe` |
 | Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download), a release build and `fetch-ffmpeg.ps1` as above |
+
+Every package carries Captare's own FFmpeg: `scripts/fetch-ffmpeg.sh` (Linux) and
+`packaging/windows/fetch-ffmpeg.ps1` download a fixed version and check its SHA-256.
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built
 on. Release AppImages are built on Ubuntu 22.04 (glibc 2.35), so one built on a newer
 distribution won't run on older ones.
 
-## 10. Continuous integration and releases
+## 10. Continuous Integration and Releases
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull
 request:
