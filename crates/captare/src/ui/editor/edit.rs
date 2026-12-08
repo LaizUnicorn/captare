@@ -174,13 +174,18 @@ impl Editor {
     /// Change a style property for future shapes of the current group and for every
     /// selected shape.
     pub(super) fn apply(&mut self, f: impl Fn(&mut Style), cx: &mut Context<Self>) {
-        let g = self.group().index();
-        f(&mut self.prefs.styles[g]);
+        self.apply_grouped(|_, s| f(s), cx)
+    }
+
+    /// The same, for changes that depend on the kind of each shape.
+    pub(super) fn apply_grouped(&mut self, f: impl Fn(Group, &mut Style), cx: &mut Context<Self>) {
+        let g = self.group();
+        f(g, &mut self.prefs.styles[g.index()]);
         if !self.sel.is_empty() {
             self.push_undo_coalesced("style");
             for &i in &self.sel {
                 if let Some(s) = self.doc.shapes.get_mut(i) {
-                    f(&mut s.style);
+                    f(Group::of_shape(&s.kind), &mut s.style);
                 }
             }
             self.commit(cx);

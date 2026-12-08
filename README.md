@@ -155,7 +155,7 @@ Download a package from the [Releases page](../../releases):
 | **Any Linux** | `Captare.flatpak` | `flatpak install --user Captare.flatpak`. Sandboxed; see [the notes below](#flatpak-and-appimage). |
 | **Arch, CachyOS, Manjaro** | `.pkg.tar.zst` | `sudo pacman -U captare-*.pkg.tar.zst` |
 | **Debian, Ubuntu, Mint** | `.deb` | `sudo apt install ./captare_*.deb` |
-| **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` |
+| **Fedora, openSUSE** | `.rpm` | `sudo dnf install ./captare-*.rpm` (openSUSE: `sudo zypper install ./captare-*.rpm`) |
 | **Windows** | `Captare-*-setup.exe` | The installer. See [status](#status). |
 | **Windows** | `Captare-*-x64.msi` | The same, as a Windows Installer package. |
 
@@ -210,8 +210,8 @@ From a terminal: `captare region`, `captare fullscreen`, `captare upload file.pn
 Captare doesn't collect anything, and has nothing to collect it with.
 
 - **No Account, Telemetry, Analytics or Crash Reporting.** The app makes one request on
-  its own, the update check: once a day (at midnight by
-  default) it asks GitHub for the latest release of Captare, sending nothing but Captare's
+  its own, the update check: once a day (at midnight by default) and when you open its
+  window, at most every ten minutes, it asks GitHub for the latest release of Captare, sending nothing but Captare's
   version in the User-Agent. The same check asks GitHub for a newer release of FFmpeg
   for Captare's own copy and installs it without asking, after comparing it with the
   SHA-256 checksum GitHub lists and trying it out. (Only if its own copy is missing, as in
@@ -234,7 +234,7 @@ Captare doesn't collect anything, and has nothing to collect it with.
 - **Logs and Crash Reports Stay on Your Computer Too:** Captare keeps a log of what it did
   for 14 days (you can change that or turn it off), without passwords, keys, tokens or
   what you capture, copy or upload. It's only shared if you send it to someone.
-- **Saved Passwords Stay With Their Server:** with "Allow insecure HTTP" on, a destination
+- **Saved Passwords Stay With Their Server:** with "Allow Insecure HTTP" on, a destination
   with a saved password or key still only uses https (plain http only to your own
   computer or local network), and an imported settings file can't point saved
   passwords at another server or proxy.
@@ -248,7 +248,7 @@ Captare doesn't collect anything, and has nothing to collect it with.
 
 ### Security
 
-Captare never runs a shell, uploads over HTTPS only (unless you allow plain HTTP), checks
+Captare never passes file names, links or other outside text to a shell, uploads over HTTPS only (unless you allow plain HTTP), checks
 every redirect, caps response sizes, decodes untrusted images with size and memory
 limits, parses `.sxcu` files with strict limits, and talks to its running instance over a
 private, token-protected socket.

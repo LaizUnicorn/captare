@@ -148,6 +148,7 @@ impl VideoPlayer {
             }
         }));
         let external = path.clone();
+        let trim: Vec<_> = path.iter().cloned().collect();
         let controls = div()
             .flex()
             .flex_none()
@@ -169,7 +170,7 @@ impl VideoPlayer {
                     .when(video, |d| {
                         d.child(
                             icon_text_button("trim", "cut", tr("Trim…"), ButtonKind::Normal, &t)
-                                .on_click(|_, _, cx| crate::ui::tools_extra::open(crate::ui::tools_extra::ExtraTool::VideoTrimmer, cx)),
+                                .on_click(move |_, _, cx| crate::ui::tools_extra::open_files(crate::ui::tools_extra::ExtraTool::VideoTrimmer, trim.clone(), cx)),
                         )
                     })
                     .when_some(external, |d, f| d.child(icon_text_button("external", "open", tr("Open in Default Player"), ButtonKind::Normal, &t).on_click(cx.listener(move |v, _, _, cx| v.open_external(f.clone(), cx))))),

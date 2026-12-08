@@ -291,6 +291,8 @@ pub struct Editor {
     color_target: ColorTarget,
     menu: Option<Menu>,
     tool: Tool,
+    /// The tool in use before the Eyedropper: the picked color is for it.
+    tool_before_pick: Tool,
     /// Selected shape indices; the last one is the primary (its options are shown).
     sel: Vec<usize>,
     rendered: Option<Arc<RenderImage>>,
@@ -353,6 +355,7 @@ impl Editor {
             color_target: ColorTarget::Main,
             menu: None,
             tool,
+            tool_before_pick: Tool::Select,
             sel: Vec::new(),
             rendered: None,
             rendered_size: (0, 0),
@@ -550,6 +553,16 @@ impl Editor {
     }
 }
 
+/// Whether enough of a window shows on one of the displays to use it (the one it was on may
+/// be gone). Unknown displays count as fine.
+fn on_a_display(w: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> bool {
+    displays.is_empty()
+        || displays.iter().any(|d| {
+            let seen = w.intersect(d).size;
+            seen.width >= px(100.0) && seen.height >= px(50.0)
+        })
+}
+
 fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOptions {
     let db = crate::ui::window::primary_area(cx);
     let (dw, dh) = db.map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((1600.0, 1000.0));
@@ -567,7 +580,11 @@ fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOpti
         && w >= 320.0
         && h >= 240.0
     {
-        bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let last = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let displays: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
+        if on_a_display(last, &displays) {
+            bounds = last;
+        }
     }
     let mut opts = crate::ui::window::app_window_options(crate::ui::window::title(tr("Editor")), bounds, (700.0, 420.0));
     opts.window_bounds = Some(match prefs.start_mode {
@@ -594,6 +611,12 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         let view = cx.new(|cx| Editor::new(image, mode, Some(tx), cx));
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
+        let v2 = view.clone();
+        crate::ui::csd::has_edits(window, move |cx| {
+            let e = v2.read(cx);
+            // Text still being typed is an edit too.
+            e.dirty || e.text_edit.as_ref().is_some_and(|(i, _, s)| i.is_some() || !s.read(cx).as_str().trim().is_empty())
+        });
         // Closing the window without "Done" cancels.
         let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |window, cx| {
@@ -688,7 +711,19 @@ fn cursor_label(c: CursorType) -> &'static str {
 
 #[cfg(test)]
 mod key_tests {
-    use super::Tool;
+    use super::*;
+
+    #[test]
+    fn a_window_on_a_removed_display_is_not_restored() {
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let (first, second) = (b(0.0, 0.0, 1920.0, 1080.0), b(1920.0, 0.0, 1920.0, 1080.0));
+        let window = b(2000.0, 100.0, 900.0, 700.0);
+        assert!(on_a_display(window, &[first, second]));
+        assert!(!on_a_display(window, &[first]));
+        assert!(!on_a_display(b(1915.0, 0.0, 900.0, 700.0), &[first]), "a sliver is not enough");
+        assert!(on_a_display(b(-200.0, 300.0, 900.0, 700.0), &[first]));
+        assert!(on_a_display(window, &[]));
+    }
 
     #[test]
     fn tool_keys_are_unique_and_sharex() {

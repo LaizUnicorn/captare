@@ -43,7 +43,7 @@ impl<R: Read> Read for HashRead<R> {
     }
 }
 
-fn hash_all(r: &mut dyn Read) -> io::Result<(u64, blake3::Hash)> {
+pub(crate) fn hash_all(r: &mut dyn Read) -> io::Result<(u64, blake3::Hash)> {
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut len = 0u64;
@@ -54,6 +54,19 @@ fn hash_all(r: &mut dyn Read) -> io::Result<(u64, blake3::Hash)> {
         }
         hasher.update(&buf[..n]);
         len += n as u64;
+    }
+}
+
+/// Remembers whether anything was read.
+struct Noted<'a> {
+    inner: &'a mut dyn Read,
+    read: bool,
+}
+
+impl Read for Noted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.read = true;
+        self.inner.read(buf)
     }
 }
 
@@ -254,20 +267,26 @@ fn zip_time(t: std::time::SystemTime) -> zip::DateTime {
 pub(crate) fn read_file(format: ArchiveFormat, path: &Path, password: Option<&str>, f: &mut dyn FnMut(&str, &mut dyn Read) -> Result<bool>) -> Result<()> {
     match format {
         ArchiveFormat::SevenZ => {
+            use sevenz_rust2::EntryDecision;
             let pw = password.map(sevenz_rust2::Password::from).unwrap_or_else(sevenz_rust2::Password::empty);
             let mut r = sevenz_rust2::ArchiveReader::open(path, pw).map_err(seven_zip_error)?;
             let mut failed = None;
-            r.for_each_entries(|entry, data| {
+            // Captare's own: each file can be left out without decoding it.
+            let one_per_block = !r.archive().is_solid;
+            r.for_each_entries_with_decision(|entry, data| {
                 if entry.is_directory() {
-                    return Ok(true);
+                    return Ok(EntryDecision::Continue);
                 }
-                match f(entry.name(), data) {
-                    Ok(go_on) => Ok(go_on),
+                let mut data = Noted { inner: data, read: false };
+                Ok(match f(entry.name(), &mut data) {
+                    Ok(true) if one_per_block && !data.read => EntryDecision::SkipBlock,
+                    Ok(true) => EntryDecision::Continue,
+                    Ok(false) => EntryDecision::Stop,
                     Err(e) => {
                         failed = Some(e);
-                        Ok(false)
+                        EntryDecision::Stop
                     }
-                }
+                })
             })
             .map_err(seven_zip_error)?;
             if let Some(e) = failed {
@@ -314,7 +333,9 @@ pub(crate) fn read_stream(format: ArchiveFormat, input: Box<dyn Read + '_>, f: &
         if !entry.header().entry_type().is_file() {
             continue;
         }
-        let name = entry.path()?.to_string_lossy().replace('\\', "/");
+        let name = entry.path()?.to_string_lossy().into_owned();
+        // Elsewhere a backslash is part of the name.
+        let name = if cfg!(windows) { name.replace('\\', "/") } else { name };
         if !f(&name, &mut entry)? {
             break;
         }

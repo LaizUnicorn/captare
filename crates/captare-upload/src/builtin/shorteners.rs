@@ -123,8 +123,8 @@ impl Uploader for Kutt {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("instance", "Instance URL", Text).default("https://kutt.it"),
-            SettingField::new("api_key", "API key", Secret),
-            SettingField::new("domain", "Custom domain (optional)", Text),
+            SettingField::new("api_key", "API Key", Secret),
+            SettingField::new("domain", "Custom Domain (optional)", Text),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -165,7 +165,7 @@ impl Uploader for Yourls {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("instance", "YOURLS URL", Text).help("e.g. https://sho.rt - the API is /yourls-api.php"),
-            SettingField::new("signature", "Signature token", Secret),
+            SettingField::new("signature", "Signature Token", Secret),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -207,7 +207,7 @@ impl Uploader for Shlink {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("instance", "Shlink URL", Text),
-            SettingField::new("api_key", "API key", Secret),
+            SettingField::new("api_key", "API Key", Secret),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -247,8 +247,8 @@ impl Uploader for Bitly {
     }
     fn fields(&self) -> Vec<SettingField> {
         let mut f = crate::oauth::client_fields("Register an OAuth app at https://app.bitly.com/settings/api/oauth/ - or skip sign-in and paste a generic access token below.", true);
-        f.push(SettingField::new("token", "Generic access token (alternative)", Secret).help("https://app.bitly.com/settings/api/"));
-        f.push(SettingField::new("domain", "Custom domain (optional)", Text).default("bit.ly"));
+        f.push(SettingField::new("token", "Generic Access Token (alternative)", Secret).help("https://app.bitly.com/settings/api/"));
+        f.push(SettingField::new("domain", "Custom Domain (optional)", Text).default("bit.ly"));
         f
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -288,8 +288,8 @@ impl Uploader for Polr {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Instance URL", Text).help("e.g. https://polr.example.com"),
-            SettingField::new("api_key", "API key", Secret),
-            SettingField::new("secret", "Secret link", Bool).default("false"),
+            SettingField::new("api_key", "API Key", Secret),
+            SettingField::new("secret", "Secret Link", Bool).default("false"),
             SettingField::new("polr_v1", "Polr 1.x API", Bool).default("false"),
         ]
     }
@@ -336,7 +336,7 @@ impl Uploader for ZeroWidth {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("api_url", "API URL", Text).default("https://api.zws.im"),
-            SettingField::new("short_base", "Short link base", Text).default("https://zws.im"),
+            SettingField::new("short_base", "Short Link Base", Text).default("https://zws.im"),
             SettingField::new("token", "Token (self-hosted, optional)", Secret),
         ]
     }
@@ -358,7 +358,7 @@ impl Uploader for ZeroWidth {
 // ------------------------------------------------------------------------------ Legacy http-only shorteners
 
 /// ShareX's old shorteners only ever offered plain-HTTP APIs and are believed defunct.
-/// They are kept for completeness but refuse to run unless "Allow insecure HTTP" is on.
+/// They are kept for completeness but refuse to run unless "Allow Insecure HTTP" is on.
 pub struct Legacy {
     pub id: &'static str,
     pub name: &'static str,
@@ -390,7 +390,7 @@ impl Uploader for Legacy {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         if !ctx.settings.allow_insecure_http {
-            bail!("{} only supports unencrypted HTTP; enable \"Allow insecure HTTP\" in settings to use it", self.name);
+            bail!("{} only supports unencrypted HTTP; enable \"Allow Insecure HTTP\" in settings to use it", self.name);
         }
         let u = get_with(&ctx.api(self.endpoint), &[(self.param, long_url(data)?)])?;
         let resp = ctx.send(Request::get(u))?;
@@ -428,7 +428,7 @@ mod extra_tests {
         let mut env = Env::new();
         env.settings.allow_insecure_http = false;
         let t = Legacy { id: "turl", name: "turl.ca", endpoint: "http://turl.ca/api.php", param: "url", kind: LegacyKind::Turl };
-        assert!(t.upload(&env.ctx(), &UploadData::Url("https://a.b".into())).unwrap_err().to_string().contains("insecure"));
+        assert!(t.upload(&env.ctx(), &UploadData::Url("https://a.b".into())).unwrap_err().to_string().contains("Allow Insecure HTTP"));
         let (base, _rx) = serve(1, |_| Reply::ok("SUCCESS:xyz"));
         env.settings.allow_insecure_http = true;
         env.options.insert("api_base".into(), base.into());

@@ -184,8 +184,6 @@ pub fn show(page: Option<Page>, cx: &mut App) {
     crate::updater::check_on_open(cx);
     match crate::ui::window::open_bare(cx, opts, |window, cx| {
         crate::ui::window::trace_first_frame("Main window", window);
-        crate::theme::Theme::refresh(window, cx);
-        window.observe_window_appearance(|window, cx| crate::theme::Theme::refresh(window, cx)).detach();
         cx.new(|cx| {
             #[cfg_attr(not(debug_assertions), allow(unused_mut))]
             let mut mw = MainWindow {
@@ -229,6 +227,10 @@ pub fn show(page: Option<Page>, cx: &mut App) {
             cx.observe_window_activation(window, |mw: &mut MainWindow, window, cx| {
                 if !window.is_window_active() {
                     mw.cancel_recording(cx);
+                } else {
+                    // Pick up what `captare history` and others changed meanwhile.
+                    mw.history_dirty = true;
+                    cx.notify();
                 }
             })
             .detach();
@@ -237,10 +239,12 @@ pub fn show(page: Option<Page>, cx: &mut App) {
             crate::ui::csd::on_close(window, cx, move |_, cx| {
                 let _ = this.update(cx, |mw, cx| mw.cancel_recording(cx));
                 flush_edits(cx);
-                if !AppState::config(cx).general.close_to_tray {
-                    cx.defer(crate::app::quit_app);
+                if AppState::config(cx).general.close_to_tray {
+                    return true;
                 }
-                true
+                cx.defer(crate::app::ask_then_quit);
+                // Stays open while Captare asks about unsaved edits: they may be kept.
+                crate::ui::csd::unsaved(cx).is_none()
             });
             #[cfg(debug_assertions)]
             mw.open_test_menu();
@@ -458,7 +462,12 @@ fn menu_state(mw: &mut MainWindow) -> &mut MenuState<MenuKey> {
 }
 
 fn shortcut_for(a: &HotkeyAction, cx: &App) -> Option<String> {
-    AppState::config(cx).workflows.iter().find(|w| &w.action == a && w.enabled).and_then(|w| w.shortcut.clone())
+    AppState::config(cx).workflows.iter().find(|w| &w.action == a && w.enabled).and_then(|w| w.shortcut.as_deref()).map(shortcut_text)
+}
+
+/// A stored shortcut ("Meta+Shift+T") as it is shown everywhere ("Shift + Win + T").
+fn shortcut_text(s: &str) -> String {
+    captare_capture::hotkeys::Accelerator::parse(s).map(|a| a.display()).unwrap_or_else(|_| s.to_string())
 }
 
 /// Menu item running a hotkey action, showing its shortcut if one is bound.
@@ -735,7 +744,7 @@ impl MainWindow {
         let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
         let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder, window, cx);
         if let Some(now) = edited {
-            AppState::get_mut(cx).secrets.set(key, now);
+            AppState::get_mut(cx).secrets.set_typed(key, now);
             self.schedule_save(cx);
         }
         el.into_any_element()
@@ -863,7 +872,7 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
-                if mw.history_key(&ev.keystroke, window, cx) {
+                if mw.focus.is_focused(window) && mw.history_key(ev, window, cx) {
                     cx.stop_propagation();
                     return;
                 }

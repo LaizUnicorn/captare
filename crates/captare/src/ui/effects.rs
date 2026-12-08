@@ -35,6 +35,9 @@ pub struct EffectsView {
     adding: bool,
     selected: Option<usize>,
     save_pending: bool,
+    /// The preset was deleted on the Image Effects page while this window works on an image:
+    /// changes stay here instead of bringing it back.
+    deleted: bool,
     /// The last error (opening a preview image, saving), shown over the preview.
     error: Option<String>,
     /// Text fields: the value each one last showed, to tell outside changes from typing.
@@ -107,9 +110,13 @@ fn choice_label(value: &'static str) -> &'static str {
 pub(crate) fn pretty(s: &str) -> String {
     s.split('_')
         .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        .map(|w| match w {
+            "of" => w.to_string(),
+            "dont" => "Don't".to_string(),
+            _ => {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -170,7 +177,12 @@ impl EffectsView {
     /// Write the preset into the config now and to disk shortly after (edits can come
     /// in quick succession, e.g. typing a colour).
     fn persist(&mut self, cx: &mut Context<Self>) {
+        if self.deleted {
+            return;
+        }
         let p = self.preset.clone();
+        let changed = p.clone();
+        cx.defer(move |cx| preset_edited(&changed, cx));
         let c = &mut AppState::get_mut(cx).config;
         match c.effect_presets.iter_mut().find(|x| x.name == p.name) {
             Some(x) => x.effects = p.effects,
@@ -182,12 +194,15 @@ impl EffectsView {
         self.save_pending = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
-            let _ = this.update(cx, |v, cx| {
-                v.save_pending = false;
-                if let Err(e) = AppState::config(cx).save() {
-                    v.error = Some(trf!("Cannot save the preset: {error}", error = e));
-                    log::error!("saving config: {e}");
-                }
+            // Also when the window was closed meanwhile.
+            cx.update(|cx| {
+                let saved = AppState::config(cx).save().inspect_err(|e| log::error!("saving config: {e}"));
+                let _ = this.update(cx, |v, _| {
+                    v.save_pending = false;
+                    if let Err(e) = saved {
+                        v.error = Some(trf!("Cannot save the preset: {error}", error = e));
+                    }
+                });
                 cx.refresh_windows();
             });
         })
@@ -710,6 +725,7 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
                 adding: false,
                 selected: None,
                 save_pending: false,
+                deleted: false,
                 error: None,
                 synced: Default::default(),
                 on_apply,
@@ -761,32 +777,50 @@ impl EffectsView {
     }
 }
 
-/// Open windows editing presets (not applying to an image), with their preset names.
-fn editors(cx: &mut App) -> Vec<(WindowHandle<EffectsView>, String)> {
+/// Open windows whose changes go to the preset called `name`.
+fn windows_of(name: &str, cx: &mut App) -> Vec<WindowHandle<EffectsView>> {
     let list = cx.try_global::<EffectWindows>().map(|w| w.0.clone()).unwrap_or_default();
-    list.into_iter().filter_map(|h| h.read(cx).ok().filter(|v| !v.apply_to_image).map(|v| (h, v.preset.name.clone()))).collect()
+    list.into_iter().filter(|h| h.read(cx).is_ok_and(|v| !v.deleted && v.preset.name == name)).collect()
 }
 
-/// A preset was renamed on the Image Effects page: follow it in its editor window.
-pub fn preset_renamed(old: &str, new: &str, cx: &mut App) {
-    for (h, name) in editors(cx) {
-        if name == old {
-            let new = new.to_string();
-            let _ = h.update(cx, |v, window, cx| {
-                crate::ui::csd::set_title(window, &crate::ui::window::title(&trf!("Image Effects: {name}", name = new)));
-                v.preset.name = new;
+/// A preset was changed in one window: show that in the others that have it open, whose next
+/// change would undo it otherwise.
+fn preset_edited(p: &EffectPreset, cx: &mut App) {
+    for h in windows_of(&p.name, cx) {
+        let _ = h.update(cx, |v, _, cx| {
+            if v.preset.effects != p.effects {
+                v.preset.effects = p.effects.clone();
+                v.selected = v.selected.filter(|i| *i < p.effects.len());
+                v.rerender(cx);
                 cx.notify();
-            });
-        }
+            }
+        });
     }
 }
 
-/// A preset was deleted on the Image Effects page: close its editor window.
+/// A preset was renamed on the Image Effects page: follow it in the windows that have it open.
+pub fn preset_renamed(old: &str, new: &str, cx: &mut App) {
+    for h in windows_of(old, cx) {
+        let new = new.to_string();
+        let _ = h.update(cx, |v, window, cx| {
+            crate::ui::csd::set_title(window, &crate::ui::window::title(&trf!("Image Effects: {name}", name = new)));
+            v.preset.name = new;
+            cx.notify();
+        });
+    }
+}
+
+/// A preset was deleted on the Image Effects page: close its editor window. One that works on
+/// an image stays, without saving to the preset any more.
 pub fn preset_deleted(name: &str, cx: &mut App) {
-    for (h, n) in editors(cx) {
-        if n == name {
-            let _ = h.update(cx, |_, window, _| window.remove_window());
-        }
+    for h in windows_of(name, cx) {
+        let _ = h.update(cx, |v, window, _| {
+            if v.apply_to_image {
+                v.deleted = true;
+            } else {
+                window.remove_window();
+            }
+        });
     }
 }
 
@@ -805,7 +839,7 @@ pub fn open(path: PathBuf, cx: &mut App) {
 
 /// Edit a preset (focusing its window when it is already open).
 pub fn open_preset(name: String, cx: &mut App) {
-    if let Some((h, _)) = editors(cx).into_iter().find(|(_, n)| *n == name) {
+    if let Some(h) = windows_of(&name, cx).into_iter().find(|h| h.read(cx).is_ok_and(|v| !v.apply_to_image)) {
         let _ = h.update(cx, |_, window, _| crate::ui::window::raise(window));
         return;
     }
@@ -909,6 +943,13 @@ pub fn export_preset(p: &EffectPreset) -> String {
 mod tests {
     use super::*;
     use captare_core::effects::ImageEffect;
+
+    #[test]
+    fn option_labels_read_well() {
+        assert_eq!(pretty("keep_aspect"), "Keep Aspect");
+        assert_eq!(pretty("dont_resize"), "Don't Resize");
+        assert_eq!(pretty("percentage_of_canvas"), "Percentage of Canvas");
+    }
 
     fn config() -> Config {
         Config { effect_presets: vec![EffectPreset { name: "A".into(), effects: vec![ImageEffect::Grayscale] }, EffectPreset { name: "B".into(), effects: vec![] }], ..Default::default() }

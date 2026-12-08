@@ -34,6 +34,8 @@ pub enum Command {
     },
     UploadPaths {
         paths: Vec<PathBuf>,
+        #[serde(default)]
+        workflow: Option<String>,
     },
     EditImage {
         path: PathBuf,
@@ -255,9 +257,9 @@ impl std::fmt::Display for Command {
         let wf = |w: &Option<String>| crate::trail::workflow(w.as_deref());
         match self {
             Command::Run { action, workflow } => write!(f, "run {}{}", action.id(), wf(workflow)),
-            Command::UploadPaths { paths } => match &paths[..] {
-                [p] => write!(f, "upload {}", p.display()),
-                _ => write!(f, "upload {} files or folders", paths.len()),
+            Command::UploadPaths { paths, workflow } => match &paths[..] {
+                [p] => write!(f, "upload {}{}", p.display(), wf(workflow)),
+                _ => write!(f, "upload {} files or folders{}", paths.len(), wf(workflow)),
             },
             Command::EditImage { path } => write!(f, "edit {}", path.display()),
             Command::PinImage { path } => write!(f, "pin {}", path.display()),

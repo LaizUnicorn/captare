@@ -29,9 +29,9 @@ impl Uploader for Imgur {
         vec![
             SettingField::new("client_id", "Client ID", Secret)
                 .help("Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."),
-            SettingField::new("client_secret", "Client secret (for account uploads)", Secret),
+            SettingField::new("client_secret", "Client Secret (for account uploads)", Secret),
             SettingField::new("sign_in", "Account (optional)", OAuthSignIn),
-            SettingField::new("direct_link", "Use direct link", Bool).default("true"),
+            SettingField::new("direct_link", "Use Direct Link", Bool).default("true"),
         ]
     }
     fn category(&self) -> crate::Category {
@@ -103,7 +103,7 @@ impl Uploader for Catbox {
         IMAGE_FILE.to_vec()
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("userhash", "User hash (optional)", Secret)
+        vec![SettingField::new("userhash", "User Hash (optional)", Secret)
             .help("From your catbox.moe account page; uploads are then listed in your account.")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
@@ -134,7 +134,7 @@ impl Uploader for Litterbox {
         IMAGE_FILE.to_vec()
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("time", "Expires after", Choice(vec!["1h".into(), "12h".into(), "24h".into(), "72h".into()]))
+        vec![SettingField::new("time", "Expires After", Choice(vec!["1h".into(), "12h".into(), "24h".into(), "72h".into()]))
             .default("24h")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
@@ -250,8 +250,8 @@ impl Uploader for Pomf {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("upload_url", "Upload endpoint", Text).help("e.g. https://pomf.example/upload.php"),
-            SettingField::new("result_prefix", "URL prefix for relative results", Text),
+            SettingField::new("upload_url", "Upload Endpoint", Text).help("e.g. https://pomf.example/upload.php"),
+            SettingField::new("result_prefix", "URL Prefix for Relative Results", Text),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -281,7 +281,7 @@ impl Uploader for ImgBB {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("api_key", "API key", Secret).help("From https://api.imgbb.com/"),
+            SettingField::new("api_key", "API Key", Secret).help("From https://api.imgbb.com/"),
             SettingField::new("expiration", "Expiration (seconds, 60-15552000, optional)", Number),
         ]
     }

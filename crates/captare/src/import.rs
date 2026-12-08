@@ -236,3 +236,34 @@ fn summary(r: &Report) -> String {
     // TRANSLATORS: separator between list items ("GPS location, camera details")
     parts.join(tr(", "))
 }
+
+/// A real JPEG that carries an EXIF block with a GPS position, for tests.
+#[cfg(test)]
+pub(crate) fn jpeg_with_gps() -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 10, 10, 255]));
+    let jpeg = captare_image::encode::encode(&img, &captare_image::encode::EncodeOptions { format: captare_core::config::ImageFormat::Jpeg, ..Default::default() }).unwrap();
+    // APP1 "Exif" with a TIFF (big endian) IFD0 holding only a GPS IFD pointer, and a
+    // GPS IFD with GPSLatitude.
+    let mut t: Vec<u8> = b"MM\0\x2a\0\0\0\x08".to_vec();
+    let gps_off = 8 + 2 + 12 + 4;
+    t.extend_from_slice(&1u16.to_be_bytes());
+    t.extend_from_slice(&[0x88, 0x25, 0, 4, 0, 0, 0, 1]);
+    t.extend_from_slice(&(gps_off as u32).to_be_bytes());
+    t.extend_from_slice(&0u32.to_be_bytes());
+    let lat_off = gps_off + 2 + 12 + 4;
+    t.extend_from_slice(&1u16.to_be_bytes());
+    t.extend_from_slice(&[0x00, 0x02, 0, 5, 0, 0, 0, 3]);
+    t.extend_from_slice(&(lat_off as u32).to_be_bytes());
+    t.extend_from_slice(&0u32.to_be_bytes());
+    for v in [40u32, 1, 26, 1, 0, 1] {
+        t.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut exif = vec![0xFF, 0xE1];
+    exif.extend_from_slice(&((2 + 6 + t.len()) as u16).to_be_bytes());
+    exif.extend_from_slice(b"Exif\0\0");
+    exif.extend_from_slice(&t);
+    let mut with_gps = jpeg[..2].to_vec();
+    with_gps.extend_from_slice(&exif);
+    with_gps.extend_from_slice(&jpeg[2..]);
+    with_gps
+}

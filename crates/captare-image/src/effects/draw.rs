@@ -216,12 +216,12 @@ pub(super) fn background_image(img: RgbaImage, path: &str, center: bool, tile: b
     } else if center {
         let s = (w as f32 / bg.width() as f32).max(h as f32 / bg.height() as f32);
         let (sw, sh) = clamp_size((bg.width() as f32 * s).ceil() as u64, (bg.height() as f32 * s).ceil() as u64);
-        let scaled = imageops::resize(&bg, sw, sh, imageops::FilterType::CatmullRom);
+        let scaled = crate::ops::resize(&bg, sw, sh, imageops::FilterType::CatmullRom);
         let mut o = RgbaImage::new(w, h);
         overlay(&mut o, &scaled, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
         o
     } else {
-        imageops::resize(&bg, w, h, imageops::FilterType::CatmullRom)
+        crate::ops::resize(&bg, w, h, imageops::FilterType::CatmullRom)
     };
     overlay(&mut out, &img, 0, 0);
     out
@@ -285,7 +285,7 @@ pub(super) fn draw_image(
         return img;
     }
     let (tw, th) = clamp_size(tw.round() as u64, th.round() as u64);
-    let mark = if (tw, th) == mark.dimensions() { mark } else { imageops::resize(&mark, tw, th, imageops::FilterType::CatmullRom) };
+    let mark = if (tw, th) == mark.dimensions() { mark } else { crate::ops::resize(&mark, tw, th, imageops::FilterType::CatmullRom) };
     let (Some(mut pm), Some(mpm)) = (to_pixmap(&img), to_pixmap(&mark)) else { return img };
     let paint = PixmapPaint { opacity: (opacity.min(100) as f32 / 100.0), quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
     if tile {

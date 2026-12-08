@@ -166,4 +166,32 @@ mod tests {
             }
         }
     }
+
+    /// The updater compares a release's tag with the version built in, and the installers
+    /// replace an older package by theirs: one forgotten file offers the same update forever.
+    #[test]
+    fn every_package_has_this_version() {
+        let v = env!("CARGO_PKG_VERSION");
+        for (file, text, line) in [
+            ("captare.spec", include_str!("../../../packaging/rpm/captare.spec"), format!("Version:        {v}")),
+            ("PKGBUILD", include_str!("../../../packaging/arch/PKGBUILD"), format!("pkgver={v}")),
+            ("local/PKGBUILD", include_str!("../../../packaging/arch/local/PKGBUILD"), format!("pkgver={v}")),
+            ("captare.iss", include_str!("../../../packaging/windows/captare.iss"), format!("#define AppVersion \"{v}\"")),
+        ] {
+            assert!(text.lines().any(|l| l.trim_end() == line), "{file} has no line {line:?}");
+        }
+    }
+
+    /// A moved tag must not change what a signed release is built with.
+    #[test]
+    fn ci_actions_are_pinned_to_a_commit() {
+        let ci = include_str!("../../../.github/workflows/ci.yml");
+        let uses: Vec<&str> = ci.lines().filter_map(|l| l.trim().trim_start_matches("- ").strip_prefix("uses: ")).collect();
+        assert!(uses.len() > 10);
+        for u in uses {
+            let commit = u.split_once('@').map(|(_, r)| r.split(' ').next().unwrap_or("")).unwrap_or("");
+            assert!(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()), "not pinned to a commit: {u}");
+        }
+        assert!(!ci.contains("download/continuous/"), "a build tool without a fixed version");
+    }
 }

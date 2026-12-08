@@ -200,7 +200,7 @@ impl ToolView {
                         move |i, cx| {
                             ent.update(cx, |v, cx| {
                                 v.s.algorithm = i;
-                                v.s.result.clear();
+                                v.s.input_changed();
                                 cx.notify();
                             })
                         },
@@ -316,6 +316,7 @@ impl ToolView {
                         move |i, cx| {
                             ent.update(cx, |v, cx| {
                                 v.s.index_format = i;
+                                v.s.input_changed();
                                 cx.notify();
                             })
                         },
@@ -428,13 +429,13 @@ impl ToolView {
                     cx,
                     move |_| {
                         let imgs: Vec<_> = files.iter().map(|f| captare_image::encode::open(f)).collect::<anyhow::Result<_>>()?;
-                        Ok(captare_image::tools::combine(
+                        captare_image::tools::combine(
                             &imgs,
                             if vertical { captare_image::tools::Orientation::Vertical } else { captare_image::tools::Orientation::Horizontal },
                             captare_image::tools::Align::Center,
                             0,
                             captare_core::effects::Rgba::TRANSPARENT,
-                        ))
+                        )
                     },
                     |v, img, cx| {
                         v.s.status = trf!("Combined into {width} × {height}", width = img.width(), height = img.height());

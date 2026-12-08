@@ -85,6 +85,7 @@ struct S {
     status: String,
     busy: bool,
     progress: Option<f32>,
+    /// The running job's own flag: a job whose flag is no longer here was given up.
     cancel: Arc<AtomicBool>,
     result: String,
     image: Option<Arc<RenderImage>>,
@@ -103,6 +104,32 @@ struct S {
     title: String,
     sv_bounds: Bounds<gpui::Pixels>,
     hue_bounds: Bounds<gpui::Pixels>,
+}
+
+impl S {
+    /// The input of the result shown (or still being worked out) changed.
+    fn input_changed(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::default();
+        self.busy = false;
+        self.progress = None;
+        self.status.clear();
+        self.result.clear();
+    }
+
+    /// Show the code of a text, or nothing when there is none.
+    fn set_qr(&mut self, img: Option<RgbaImage>) {
+        self.stale.push(self.image.take());
+        self.image = img.as_ref().map(crate::images::to_render);
+        self.image_raw = img.map(Arc::new);
+    }
+}
+
+impl Drop for ToolView {
+    fn drop(&mut self) {
+        // Nothing is left to show the job's result or to cancel it.
+        self.s.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 pub struct ToolView {
@@ -232,18 +259,19 @@ impl ToolView {
     fn update_qr(&mut self, cx: &mut Context<Self>) {
         let text = self.text_of(&self.text, cx);
         if text.is_empty() {
-            self.s.stale.push(self.s.image.take());
-            self.s.image_raw = None;
+            self.s.set_qr(None);
+            self.s.status.clear();
             cx.notify();
             return;
         }
         match captare_tools::qr::encode(&text, 8, [0, 0, 0, 255], [255, 255, 255, 255]) {
             Ok(img) => {
-                self.s.stale.push(self.s.image.replace(crate::images::to_render(&img)));
-                self.s.image_raw = Some(Arc::new(img));
+                self.s.set_qr(Some(img));
                 self.s.status.clear();
             }
             Err(e) => {
+                // Not the code of the text before.
+                self.s.set_qr(None);
                 let text = format!("{e:#}");
                 // Made again with every key typed: logged once.
                 if self.s.status != text {
@@ -321,6 +349,9 @@ impl ToolView {
             let _ = this.update(cx, |v, cx| {
                 match r {
                     Ok(f) if !f.is_empty() => {
+                        if matches!(v.tool, Tool::HashChecker | Tool::DirectoryIndexer) {
+                            v.s.input_changed();
+                        }
                         if replace {
                             v.s.files = f;
                         } else {
@@ -359,9 +390,13 @@ impl ToolView {
         cx.notify();
         let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
+            let own = cancel.clone();
             let r = cx.background_spawn(async move { work(cancel) }).await;
             log::debug!("tool job {} after {} ms", if r.is_ok() { "done" } else { "failed" }, crate::trail::ms(at));
             let _ = this.update(cx, |v, cx| {
+                if !Arc::ptr_eq(&v.s.cancel, &own) {
+                    return;
+                }
                 v.s.busy = false;
                 v.s.progress = None;
                 match r {
@@ -585,6 +620,25 @@ mod tests {
         assert!(!batch_status("Wrote 0 files".into(), 0, &failed).contains("Wrote"));
         cancel.store(true, Ordering::Relaxed);
         assert!(each_file(&files, |p| p, &cancel, |_| Ok(())).0.is_empty());
+    }
+
+    #[test]
+    fn a_changed_input_gives_up_the_job() {
+        let mut s = S { busy: true, result: "hash of the file before".into(), ..Default::default() };
+        let job = s.cancel.clone();
+        s.input_changed();
+        assert!(job.load(Ordering::Relaxed) && !Arc::ptr_eq(&s.cancel, &job), "its result is dropped");
+        assert!(!s.busy && s.result.is_empty() && !s.cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_text_without_a_code_leaves_none() {
+        let mut s = S::default();
+        let code = |t: &str| captare_tools::qr::encode(t, 8, [0, 0, 0, 255], [255, 255, 255, 255]);
+        s.set_qr(code("short").ok());
+        assert!(s.image.is_some() && s.image_raw.is_some());
+        s.set_qr(code(&"x".repeat(5000)).ok());
+        assert!(s.image.is_none() && s.image_raw.is_none());
     }
 
     #[test]

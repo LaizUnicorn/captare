@@ -140,7 +140,7 @@ pub fn notify_for(task: &TaskSettings, summary: impl Into<String>, body: impl In
 }
 
 /// [`play`] with a workflow's own sound switch.
-fn play_for(task: &TaskSettings, sound: captare_tools::sound::Sound, cx: &App) {
+pub fn play_for(task: &TaskSettings, sound: captare_tools::sound::Sound, cx: &App) {
     if task.general.as_ref().map_or(AppState::config(cx).general.play_sounds, |g| g.play_sounds) {
         captare_tools::sound::play(sound);
     }
@@ -424,7 +424,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     } else {
         None
     };
-    cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
+    cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
     let polygon = res.polygon.clone();
     let region = res.region;
     let extra = res.extra_regions.clone();
@@ -451,11 +451,11 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
                     captare_image::tools::Align::Start,
                     8,
                     captare_core::effects::Rgba::TRANSPARENT,
-                );
+                )?;
             }
-            img
+            anyhow::Ok(img)
         })
-        .await;
+        .await?;
     Ok(Some(Selected { image, meta: CaptureMeta { window }, action: res.action }))
 }
 
@@ -464,7 +464,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
 async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) -> anyhow::Result<Option<(RgbaImage, Rect)>> {
     let rect = cx.update(|cx| {
         let c = &AppState::config(cx).capture;
-        if kind == CaptureKind::LastRegion { c.last_region } else { c.custom_region }
+        if kind == CaptureKind::LastRegion { c.last_region_in(captare_capture::logical_unit()) } else { c.custom_region }
     });
     let Some(rect) = rect.map(Rect::from_array) else {
         log::info!("{}no {} stored yet: selecting one", trail::current(), if kind == CaptureKind::LastRegion { "last region" } else { "custom region" });
@@ -776,11 +776,19 @@ pub fn spawn_process_image(image: RgbaImage, task: TaskSettings, error_title: &'
 }
 
 /// Save `image` and upload it with the default task settings (the "Upload" buttons of
-/// the editor and tool windows).
-pub fn upload_image(image: RgbaImage, cx: &mut App) {
+/// the editor and tool windows). `uploaded` runs when the upload has succeeded.
+pub fn upload_image(image: RgbaImage, uploaded: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let mut task = AppState::config(cx).task.clone();
     task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
-    spawn_process_image(image, task, tr("Upload failed"), cx);
+    Task::start().spawn(cx, async move |cx| {
+        let r = process_image(image, CaptureMeta::default(), task, cx).await;
+        cx.update(|cx| match r {
+            Ok(o) if o.host.is_some() => uploaded(cx),
+            Ok(_) => {}
+            Err(e) => error(tr("Upload failed"), &e, cx),
+        });
+    })
+    .detach();
 }
 
 /// Run the after-capture tasks on an image.
@@ -959,14 +967,11 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let mut saved: Option<PathBuf> = None;
     let mut written: Vec<PathBuf> = Vec::new();
     let mut temporary = false;
+    // Not being able to save must not cost the user the capture or the other tasks.
+    let mut save_error: Option<String> = None;
     if has(T::SaveImageToFile) {
-        let path = headless::output_path(&task, &ctx, ext, &config.output.screenshots_dir)?;
-        let bytes = enc.bytes.clone();
-        let wanted = path.clone();
-        let p = cx.background_spawn(async move { fsutil::write_unique(&path, &bytes) }).await.inspect_err(|_| log::debug!("{t}cannot save to {}", wanted.display()))?;
-        log::info!("{t}saved to {}{}", p.display(), if p == wanted { "" } else { " (the first name was taken)" });
-        written.push(p.clone());
-        saved = Some(p);
+        (saved, save_error) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
+        written.extend(saved.clone());
     }
     if has(T::SaveImageToFileAs) {
         let suggested = format!("{}.{ext}", naming::file_name(&task.filename_template, &ctx));
@@ -1009,24 +1014,34 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         // Copy file / path / folder and Show in file manager hand the file itself to the
         // user, so it is kept in the screenshots folder; upload, print and custom actions
         // only need a temporary copy.
-        let base = if keep_file { config.output.screenshots_dir.clone() } else { paths::runtime_dir().join("captures") };
-        if !keep_file {
-            fsutil::ensure_private_dir(&base)?;
-            temporary = true;
-        }
-        // Temporary copies skip the subfolder: no empty folders pile up in the runtime dir.
-        let path = if temporary {
-            headless::output_path(&TaskSettings { subfolder_template: String::new(), ..task.clone() }, &ctx, ext, &base)?
+        if keep_file && save_error.is_none() {
+            (saved, save_error) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
+            written.extend(saved.clone());
         } else {
-            headless::output_path(&task, &ctx, ext, &base)?
-        };
-        let bytes = enc.bytes.clone();
-        let p = cx.background_spawn(async move { fsutil::write_unique(&path, &bytes) }).await?;
-        log::debug!("{t}{} {}", if temporary { "temporary copy for the next tasks in" } else { "the next tasks need a file: saved to" }, p.display());
-        if !temporary {
-            written.push(p.clone());
+            // Temporary copies skip the subfolder: no empty folders pile up in the runtime dir.
+            let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
+            let (ctx, bytes) = (ctx.clone(), enc.bytes.clone());
+            let r = cx
+                .background_spawn(async move {
+                    let base = paths::runtime_dir().join("captures");
+                    fsutil::ensure_private_dir(&base)?;
+                    anyhow::Ok(fsutil::write_unique(&headless::output_path(&flat, &ctx, ext, &base)?, &bytes)?)
+                })
+                .await;
+            match r {
+                Ok(p) => {
+                    log::debug!("{t}temporary copy for the next tasks in {}", p.display());
+                    temporary = true;
+                    saved = Some(p);
+                }
+                // Said already when saving failed too.
+                Err(e) if save_error.is_some() => log::warn!("{t}no temporary copy either: {e:#}"),
+                Err(e) => {
+                    save_error = Some(format!("{e:#}"));
+                    cx.update(|cx| error(tr("Saving the screenshot failed"), &e, cx));
+                }
+            }
         }
-        saved = Some(p);
     }
 
     // History entry (+ local thumbnail).
@@ -1171,10 +1186,11 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     }
     let mut uploaded: Option<UploadResult> = None;
     let mut upload_error: Option<String> = None;
-    if has(T::UploadImage)
-        && let Some(p) = &saved
-    {
-        let mut name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if has(T::UploadImage) {
+        let mut name = match &saved {
+            Some(p) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            None => format!("{}.{ext}", naming::file_name(&task.filename_template, &ctx)),
+        };
         let mut utask = task.clone();
         if has(T::ShowBeforeUploadWindow) {
             let img = image.clone();
@@ -1193,8 +1209,12 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                 }
             }
         }
-        // From the path: a file saved with "Save As" may be in another format.
-        let data = UploadData::File { path: p.clone(), name: name.clone(), mime: captare_upload::mime_for_path(p).to_string() };
+        let data = match &saved {
+            // From the path: a file saved with "Save As" may be in another format.
+            Some(p) => UploadData::File { path: p.clone(), name: name.clone(), mime: captare_upload::mime_for_path(p).to_string() },
+            // No file could be written.
+            None => UploadData::Bytes { data: enc.bytes.clone(), name: name.clone(), mime: enc.format.mime().to_string() },
+        };
         let result = if name.is_empty() { Err(anyhow!("upload cancelled")) } else { upload(data, DataKind::Image, &utask, cx).await };
         match result {
             Ok(r) => uploaded = Some(r),
@@ -1206,13 +1226,13 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         }
     }
     if let Some(r) = uploaded.clone() {
-        // Stored, but getting its link failed: keep the local file.
-        let complete = r.url.is_some() || r.warning.is_none();
+        // Stored, but without its link or not processed yet: keep the local file.
+        let complete = r.is_complete();
         uploaded = Some(after_upload(r, &task, entry.clone(), cx).await);
         if has(T::DeleteFileAfterUpload) && complete && !written.is_empty() {
             delete_after_upload(&written, entry.id, cx).await;
         } else if has(T::DeleteFileAfterUpload) && !complete {
-            log::warn!("{t}the file is kept: its upload has no link");
+            log::warn!("{t}the file is kept: its upload has no link or isn't confirmed");
         }
     }
     if temporary {
@@ -1257,7 +1277,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     }
     // The completed sound only for a result (ShareX): not after a failed upload (the error
     // sound played) or when nothing was kept, copied or uploaded (Save As cancelled).
-    let done = upload_error.is_none() && ((saved.is_some() && !temporary) || has(T::CopyImageToClipboard) || uploaded.is_some());
+    let done = upload_error.is_none() && save_error.is_none() && ((saved.is_some() && !temporary) || has(T::CopyImageToClipboard) || uploaded.is_some());
     cx.update(|cx| {
         if done {
             play_for(&task, captare_tools::sound::Sound::TaskCompleted, cx);
@@ -1269,13 +1289,34 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         width: Some(image.width()),
         height: Some(image.height()),
         history_id: (entry.id > 0).then_some(entry.id),
-        errors: upload_error.into_iter().collect(),
+        errors: save_error.map(|e| format!("Saving the screenshot failed: {e}")).into_iter().chain(upload_error).collect(),
         ..Outcome::default()
     };
     if let Some(r) = &uploaded {
         out.set_upload(r);
     }
     Ok(out)
+}
+
+/// Save a capture in the screenshots folder, or a copy in Captare's own folder when that
+/// fails (shown to the user). Returns the file and what went wrong.
+async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str, bytes: &Arc<Vec<u8>>, config: &Config, cx: &mut AsyncApp) -> (Option<PathBuf>, Option<String>) {
+    let t = trail::current();
+    let (task, ctx, bytes, dir) = (task.clone(), ctx.clone(), bytes.clone(), config.output.screenshots_dir.clone());
+    let (saved, failed) =
+        cx.background_spawn(t.follow(async move { headless::save_image(&task, &ctx, ext, &bytes, &dir, &paths::data_dir().join("captures")) })).await;
+    if let Some(p) = &saved {
+        log::info!("{t}saved to {}", p.display());
+    }
+    let failed = failed.map(|e| {
+        let shown = match &saved {
+            Some(p) => anyhow!("{e:#}\n{}", trf!("A copy was saved to {path}", path = p.display())),
+            None => e,
+        };
+        cx.update(|cx| error(tr("Saving the screenshot failed"), &shown, cx));
+        format!("{shown:#}")
+    });
+    (saved, failed)
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -1452,29 +1493,7 @@ fn run_upload(
     let progress = |done: u64, total: u64| crate::ui::progress::report(done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
-    let retries = settings.retries.min(5);
-    let mut attempt = 0;
-    loop {
-        match headless::logged(dest, &headless::describe(data), || captare_upload::upload(registry, dest, &ctx, data)) {
-            Ok(r) => return Ok(r),
-            // Cancel in a custom uploader's question.
-            Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
-            Err(e) if attempt < retries && !cancel.0.load(std::sync::atomic::Ordering::SeqCst) => {
-                attempt += 1;
-                log::warn!("{}upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}", trail::current());
-                // A short, growing pause; "Stop all uploads" still ends it at once.
-                for _ in 0..(20 * attempt) {
-                    if cancel.0.load(std::sync::atomic::Ordering::SeqCst) {
-                        return Err(e);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                crate::ui::progress::report(0, 0);
-            }
-            Err(e) if attempt > 0 => return Err(e.context(trf!("failed {n} times", n = attempt + 1))),
-            Err(e) => return Err(e),
-        }
-    }
+    headless::upload_with_retries(registry, dest, &ctx, data)
 }
 
 /// "Stop all uploads": every running upload or shortening registers its own cancel flag
@@ -1619,8 +1638,8 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     }
     if has(U::ShowAfterUploadWindow) {
         let r2 = r.clone();
-        let file = entry.file_path.clone().filter(|_| entry.kind == EntryKind::Image);
-        cx.update(|cx| crate::ui::task_windows::after_upload_window(r2, file, cx));
+        let (file, name, is_image) = (entry.file_path.clone(), vars.file_name.clone(), entry.kind == EntryKind::Image);
+        cx.update(|cx| crate::ui::task_windows::after_upload_window(r2, file, name, is_image, cx));
     }
     headless::fill_urls(&mut entry, &r);
     if entry.id > 0 {
@@ -2013,7 +2032,7 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
                     let id = entry.id;
                     let r = after_upload(r, &task, entry, cx).await;
                     out.set_upload(&r);
-                    if has(T::DeleteFileAfterUpload) && (r.url.is_some() || r.warning.is_none()) {
+                    if has(T::DeleteFileAfterUpload) && r.is_complete() {
                         delete_after_upload(std::slice::from_ref(&path), id, cx).await;
                     }
                     // after_upload already notified; still honor "Show in file manager".

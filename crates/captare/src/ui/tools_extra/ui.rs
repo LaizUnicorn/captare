@@ -114,6 +114,7 @@ impl ExtraView {
             r = r.child(icon_button("close", tr("Remove"), t).id(ElementId::Name(format!("rm-{i}").into())).on_click(cx.listener(move |v, _, _, cx| {
                 if i < v.files.len() {
                     v.files.remove(i);
+                    v.files_changed(cx);
                     cx.notify();
                 }
             })));
@@ -132,6 +133,7 @@ impl ExtraView {
             .when(!self.files.is_empty(), |d| {
                 d.child(button("clear-files", tr("Clear"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| {
                     v.files.clear();
+                    v.files_changed(cx);
                     cx.notify();
                 })))
             })
@@ -205,7 +207,7 @@ impl ExtraView {
                 let ent = cx.entity();
                 let mode = self.resize_mode;
                 let mut c = card(Some(tr("Size")), &t).child(row(
-                    tr("Resize by"),
+                    tr("Resize By"),
                     None,
                     segmented(
                         "rmode",
@@ -226,9 +228,9 @@ impl ExtraView {
                     ResizeMode::Pixels => c
                         .child(Self::stepper("w", tr("Width (px)"), self.width, (1, 16384, 10), |v, n| v.width = n, &t, cx))
                         .child(Self::stepper("h", tr("Height (px)"), self.height, (1, 16384, 10), |v, n| v.height = n, &t, cx))
-                        .child(self.toggle_row("keep", tr("Keep aspect ratio (fit inside)"), self.keep_aspect, |v, b| v.keep_aspect = b, &t, cx)),
+                        .child(self.toggle_row("keep", tr("Keep Aspect Ratio (fit inside)"), self.keep_aspect, |v, b| v.keep_aspect = b, &t, cx)),
                 };
-                c = c.child(self.toggle_row("shrink", tr("Only shrink, never enlarge"), self.only_shrink, |v, b| v.only_shrink = b, &t, cx));
+                c = c.child(self.toggle_row("shrink", tr("Only Shrink, Never Enlarge"), self.only_shrink, |v, b| v.only_shrink = b, &t, cx));
                 let out = card(Some(tr("Output")), &t)
                     .child(self.toggle_row("keepfmt", tr("Keep Original Format"), self.keep_format, |v, b| v.keep_format = b, &t, cx))
                     .when(!self.keep_format, |d| d.child(self.format_picker(&t, cx, false)))
@@ -287,7 +289,7 @@ impl ExtraView {
                         .child(Self::stepper("delay", tr("Frame Delay (ms)"), self.gif_delay, (20, 60000, 50), |v, n| v.gif_delay = n, &t, cx))
                         .child(Self::stepper("scale", tr("Scale (%)"), self.gif_scale, (5, 400, 5), |v, n| v.gif_scale = n, &t, cx))
                         .child(self.toggle_row("loop", tr("Loop Forever"), self.gif_loop, |v, b| v.gif_loop = b, &t, cx))
-                        .child(muted(tr("Frames are fitted into the first frame's size, centred, in list order."), &t)),
+                        .child(muted(tr("Frames are fitted into the first frame's size, centered, in list order."), &t)),
                 )
                 .child(self.run_button("run", tr("Create GIF…"), &t, cx, |v, cx| v.make_gif(cx)))
                 .into_any_element(),

@@ -791,7 +791,7 @@ impl CustomUploader {
             }
         };
 
-        let resp = ctx.send(req)?;
+        let resp = ctx.send(req.any_result_page())?;
         // ShareX parses the response fields with URL encoding on.
         let post = Ctx { response: Some(&resp.body), response_url: Some(&resp.url), headers: &resp.headers, url_encode: true, ..pre };
         if !resp.is_success() {

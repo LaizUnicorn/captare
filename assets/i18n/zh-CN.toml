@@ -17,7 +17,7 @@
 # - Check: cargo test -p captare i18n
 
 # crates/captare/src/app.rs
-"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "无法打开历史记录({error})。新条目只保留到 Captare 关闭为止,并且不会进行归档。"
+"The history can't be opened ({error}). New entries are kept only until Captare closes, and nothing is archived." = "无法打开历史记录（{error}）。新条目只保留到 Captare 关闭为止，并且不会进行归档。"
 
 # crates/captare/src/app.rs
 "Captare Couldn't Read Its Files" = "Captare 无法读取自己的文件"
@@ -31,7 +31,7 @@
 "Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
 
 # crates/captare/src/app.rs
-"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "无法读取 {file},因此 Captare 在没有它的情况下启动:{reason}\n该文件保持原样,更改不会保存。请修复它,或将其重命名或删除以重新开始,然后再次启动 Captare。"
+"{file} can't be read, so Captare started without it: {reason}\nThe file is left as it is and changes are not saved. Repair it, or rename or delete it to start over, then start Captare again." = "无法读取 {file}，因此 Captare 在没有它的情况下启动：{reason}\n该文件保持原样，更改不会保存。请修复它，或将其重命名或删除以重新开始，然后再次启动 Captare。"
 
 # crates/captare/src/app.rs
 "A copy is in {path}" = "副本位于 {path}"
@@ -85,7 +85,7 @@
 "Archive encryption needs a public key; add or create one in Settings → Archive" = "归档加密需要公钥；请在“设置 → 归档”中添加或创建"
 
 # crates/captare/src/archiving.rs
-"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "未归档任何内容:无法打开历史记录数据库,因此无法记录文件的去向"
+"Nothing was archived: the history database can't be opened, so there would be no record of where the files went" = "未归档任何内容：无法打开历史记录数据库，因此无法记录文件的去向"
 
 # crates/captare/src/archiving.rs
 "Archiving is already running" = "归档已在进行中"
@@ -100,16 +100,16 @@
 "Archive" = "归档"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} 个文件归入 {archives} 个归档文件：{before} → {after}"
+"{n} file changed since it was packed and was kept" = { other = "{n} 个文件在打包后发生了更改，已保留" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "{count} 个文件在打包后发生了更改，已保留"
+"Files: {files}, archives: {archives}, {before} → {after}" = "{files} 个文件归入 {archives} 个归档文件：{before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} 个已归档的文件无法删除;Captare 将在下次运行时重试"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "{count} 个文件过大,无法在其上传目标上归档"
+"{n} file is too large to archive on its destination" = { other = "{n} 个文件过大，无法在其上传目标上归档" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "已使用传统密钥锁定：未设置后量子密钥"
@@ -260,6 +260,9 @@
 "Show in Folder" = "在文件夹中显示"
 
 # crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "副本已保存到 {path}"
+
+# crates/captare/src/pipeline.rs
 "No custom actions enabled" = "未启用自定义操作"
 
 # crates/captare/src/pipeline.rs
@@ -275,7 +278,7 @@
 "Cannot open the file manager" = "无法打开文件管理器"
 
 # crates/captare/src/pipeline.rs
-"Uploaded, with a problem" = "已上传,但有问题"
+"Uploaded, with a problem" = "已上传，但有问题"
 
 # crates/captare/src/pipeline.rs
 "failed {n} times" = "失败 {n} 次"
@@ -299,10 +302,10 @@
 "Cannot copy to the clipboard" = "无法复制到剪贴板"
 
 # crates/captare/src/app.rs
-"The settings file can't be read; the current settings stay in use" = "无法读取设置文件;继续使用当前设置"
+"The settings file can't be read; the current settings stay in use" = "无法读取设置文件；继续使用当前设置"
 
 # crates/captare/src/app.rs
-"Saved passwords and keys can't be read; the current ones stay in use" = "无法读取已保存的密码和密钥;继续使用当前的"
+"Saved passwords and keys can't be read; the current ones stay in use" = "无法读取已保存的密码和密钥；继续使用当前的"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "分享链接失败"
@@ -705,9 +708,6 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "网格"
-
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "{count} 个文件"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} 已使用密码锁定"
@@ -2147,7 +2147,7 @@
 "{name}: test upload failed: {error}" = "{name}：测试上传失败：{error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "删除自定义上传器"
+"Delete Custom Uploader" = "删除自定义上传器"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "删除“{name}”？"
@@ -2161,12 +2161,6 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "无法删除 {path}：{error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "导入自定义上传器"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "ShareX 自定义上传器"
-
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "无法更改资源管理器集成"
 
@@ -2177,7 +2171,7 @@
 "Import failed: {error}" = "导入失败：{error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "导出自定义上传器"
+"Export Custom Uploader" = "导出自定义上传器"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "已导出到 {path}"
@@ -2363,7 +2357,7 @@
 "Image Effects" = "图像效果"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "预设由捕获后任务“添加图像效果”和“工具 → 图像效果”使用。“美化”预设由美化任务使用。"
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "预设由捕获后任务“添加图像效果”和“工具 → 图像效果”使用。“美化”预设由美化任务使用。"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "新建预设"
@@ -2984,13 +2978,13 @@
 "Add Image Effects" = "添加图像效果"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "“添加图像效果”任务使用的效果预设"
+"Effect preset used by the \"Add Image Effects\" task" = "“添加图像效果”任务使用的效果预设"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "美化图像"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "“美化图像”任务使用的效果预设"
+"Effect preset used by the \"Beautify Image\" task" = "“美化图像”任务使用的效果预设"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "上传后"
@@ -3023,7 +3017,7 @@
 "Copied to the Clipboard" = "复制到剪贴板"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "由“复制 URL 到剪贴板”任务使用"
+"By the \"Copy URL to Clipboard\" task" = "由“复制 URL 到剪贴板”任务使用"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "打开"
@@ -3117,9 +3111,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "尚未应用"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "编辑任务…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "还没有热键。请添加一个，或点击“重置”恢复默认热键。"
@@ -3308,7 +3299,7 @@
 "Balloon text · Ctrl+Enter to finish" = "气泡文本 · Ctrl+Enter 完成"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "另存为… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "另存为… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "原始大小 (0)"
@@ -3332,10 +3323,10 @@
 "Cannot start recording" = "无法开始录制"
 
 # crates/captare/src/ui/recording.rs
-"The system sound is not being recorded: no output device works." = "未录制系统声音:没有可用的输出设备。"
+"The system sound is not being recorded: no output device works." = "未录制系统声音：没有可用的输出设备。"
 
 # crates/captare/src/ui/recording.rs
-"The microphone is not being recorded: none was found or it can't be used." = "未录制麦克风:找不到麦克风或无法使用。"
+"The microphone is not being recorded: none was found or it can't be used." = "未录制麦克风：找不到麦克风或无法使用。"
 
 # crates/captare/src/ui/recording.rs
 "Sound not recorded" = "未录制声音"
@@ -3350,10 +3341,10 @@
 "The sound could not be added to the video" = "无法将声音添加到视频"
 
 # crates/captare/src/ui/recording.rs
-"It was saved separately: {files}" = "声音已单独保存:{files}"
+"It was saved separately: {files}" = "声音已单独保存：{files}"
 
 # crates/captare/src/ui/recording.rs
-"What was recorded is kept: {files}" = "已录制的内容已保留:{files}"
+"What was recorded is kept: {files}" = "已录制的内容已保留：{files}"
 
 # crates/captare/src/ui/recording.rs
 "Recording failed" = "录制失败"
@@ -3468,6 +3459,12 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Scrolling capture ended early" = "滚动截图提前结束"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "滚动截图过长"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "末尾部分超出图像范围，已被舍去。"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "正在完成…"
@@ -3611,7 +3608,7 @@
 "Saved {path}" = "已保存 {path}"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "已将 {count} 个文件解压到 {path}"
+"Extracted {n} file to {path}" = { other = "已将 {n} 个文件解压到 {path}" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "解压到"
@@ -3809,10 +3806,16 @@
 "Add some images first" = "请先添加一些图像"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "请先选择水印图像"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { other = "已将 {n} 个文件写入 {folder}" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { other = "已写入 {n} 个文件" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { other = "为符合大小限制，{n} 张图像被缩得比要求的更小" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "保存图像"
@@ -3889,6 +3892,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · 已完成 {n} 个"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { other = "{n} 个文件是动画或包含多页：仅使用了第一张图像" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "修改时间"
 
@@ -3905,7 +3911,7 @@
 "Metadata" = "元数据"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "未找到（无 EXIF 或文本块）"
+"None found" = "未找到"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "（压缩/国际化文本）"
@@ -4058,7 +4064,7 @@
 "Use Original Folders" = "使用原始文件夹"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "调整方式"
+"Resize By" = "调整方式"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "百分比"
@@ -4073,10 +4079,10 @@
 "Height (px)" = "高度 (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "保持纵横比（适应范围内）"
+"Keep Aspect Ratio (fit inside)" = "保持纵横比（适应范围内）"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "仅缩小，从不放大"
+"Only Shrink, Never Enlarge" = "仅缩小，从不放大"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "输出"
@@ -4139,7 +4145,7 @@
 "Loop Forever" = "无限循环"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "各帧按列表顺序居中放置，并适应第一帧的尺寸。"
+"Frames are fitted into the first frame's size, centered, in list order." = "各帧按列表顺序居中放置，并适应第一帧的尺寸。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "创建 GIF…"
@@ -4703,7 +4709,7 @@
 "Open in Default Player" = "在默认播放器中打开"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "未配置 AI 图像分析：请在“设置 → AI 图像分析”中设置 API 密钥（工具 → 分析图像）"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "未配置 AI 图像分析：请在“工具 → 分析图像…”中设置 API 密钥"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "分析图像"
@@ -5021,6 +5027,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "退出 Captare"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "退出会关闭所有编辑器，而有些编辑尚未保存、复制或上传。"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "捕获显示器 {n}"
@@ -5368,7 +5377,7 @@
 "Shadow" = "阴影"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "图像文件夹（为空 = 圆点）"
+"Image Folder (empty = dots)" = "图像文件夹（为空 = 圆点）"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "圆点颜色"
@@ -5401,10 +5410,10 @@
 "Random Opacity" = "随机不透明度"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "最小不透明度 %"
+"Min Opacity %" = "最小不透明度 %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "最大不透明度 %"
+"Max Opacity %" = "最大不透明度 %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "不重叠"
@@ -5635,13 +5644,13 @@
 "Level" = "级别"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "红色来源"
+"Red From" = "红色来源"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "绿色来源"
+"Green From" = "绿色来源"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "蓝色来源"
+"Blue From" = "蓝色来源"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "清空区域"
@@ -5662,7 +5671,7 @@
 "Absolute Size" = "绝对大小"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "画布百分比"
+"Percentage of Canvas" = "画布百分比"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "扩展"
@@ -5674,10 +5683,10 @@
 "Inside" = "内部"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "不调整大小"
+"Don't Resize" = "不调整大小"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "水印百分比"
+"Percentage of Watermark" = "水印百分比"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "绿色"
@@ -5752,19 +5761,19 @@
 "Client ID" = "客户端 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "客户端密钥（用于账户上传）"
+"Client Secret (for account uploads)" = "客户端密钥（用于账户上传）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "账户（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "使用直链"
+"Use Direct Link" = "使用直链"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "用户哈希（可选）"
+"User Hash (optional)" = "用户哈希（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "过期时间"
+"Expires After" = "过期时间"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "实例 URL"
@@ -5776,19 +5785,19 @@
 "Hard-to-guess URL" = "难以猜测的 URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "上传端点"
+"Upload Endpoint" = "上传端点"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "相对结果的 URL 前缀"
+"URL Prefix for Relative Results" = "相对结果的 URL 前缀"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API 密钥"
+"API Key" = "API 密钥"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "过期时间（秒，60-15552000，可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "用户名 / 电子邮件"
+"Username / Email" = "用户名 / 电子邮件"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "密码"
@@ -5806,7 +5815,7 @@
 "Public" = "公开"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API 密钥（Secret）"
+"API Secret" = "API 密钥（Secret）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "账户"
@@ -5815,10 +5824,10 @@
 "Description" = "描述"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "图像直链"
+"Direct Image Link" = "图像直链"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "用户密钥（可选）"
+"User Key (optional)" = "用户密钥（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "上传 API URL"
@@ -5827,19 +5836,19 @@
 "Email" = "电子邮件"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "MP4 直链"
+"Direct MP4 Link" = "MP4 直链"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API 密钥（可选）"
+"API Key (optional)" = "API 密钥（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "文件 ID 长度（8-32）"
+"File ID Length (8-32)" = "文件 ID 长度（8-32）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "域名"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "访问令牌"
+"Access Token" = "访问令牌"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "设备 ID（可选）"
@@ -5848,57 +5857,57 @@
 "Server" = "服务器"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "多少天后过期（可选）"
+"Expire After Days (optional)" = "多少天后过期（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "最大下载次数（可选）"
+"Max Downloads (optional)" = "最大下载次数（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "客户端密钥（可选）"
+"Client Secret (optional)" = "客户端密钥（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "创建共享链接"
+"Create a Shared Link" = "创建共享链接"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "直链（原始）"
+"Direct (raw) Link" = "直链（原始）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "客户端密钥"
+"Client Secret" = "客户端密钥"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "文件夹 ID（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "知道链接的任何人都可以查看"
+"Anyone with the Link Can View" = "知道链接的任何人都可以查看"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "直接下载链接"
+"Direct Download Link" = "直接下载链接"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "创建匿名查看链接"
+"Create an Anonymous View Link" = "创建匿名查看链接"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "文件夹 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "创建公开共享链接"
+"Create an Open Shared Link" = "创建公开共享链接"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "隐私"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "使用 youtu.be 短链接"
+"Use youtu.be Short Link" = "使用 youtu.be 短链接"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "应用程序 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "文件夹路径"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "端点"
 
 # captare-upload: uploader setting (Destination Settings)
+"Storage Region" = "区域"
+
+# crates/captare/src/ui/tray_menu.rs
 "Region" = "区域"
 
 # crates/captare/src/ui/tray_menu.rs
@@ -5908,64 +5917,61 @@
 "Bucket" = "存储桶"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "访问密钥 ID"
+"Access Key ID" = "访问密钥 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "私有访问密钥"
+"Secret Access Key" = "私有访问密钥"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "对象路径"
+"Object Path" = "对象路径"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "公共 URL 前缀（可选）"
+"Public URL Base (optional)" = "公共 URL 前缀（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "路径样式请求"
+"Path-style Requests" = "路径样式请求"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "设置 public-read ACL"
+"Set Public-read ACL" = "设置 public-read ACL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "存储类别"
+"Storage Class" = "存储类别"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "预签名链接有效期（秒，0 = 关闭）"
+"Presigned Link Lifetime (seconds, 0 = off)" = "预签名链接有效期（秒，0 = 关闭）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "从对象名称中移除扩展名"
+"Remove Extension from Object Name" = "从对象名称中移除扩展名"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "将对象设为公开（predefinedAcl=publicRead）"
+"Make Object Public (predefinedAcl=publicRead)" = "将对象设为公开（predefinedAcl=publicRead）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "自定义域名（可选）"
+"Custom Domain (optional)" = "自定义域名（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "存储账户"
+"Storage Account" = "存储账户"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "容器"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "账户密钥（共享密钥）"
+"Account Key (Shared Key)" = "账户密钥（共享密钥）"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS 令牌"
+"SAS Token" = "SAS 令牌"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Blob 路径"
+"Blob Path" = "Blob 路径"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "应用程序密钥 ID"
+"Application Key ID" = "应用程序密钥 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "应用程序密钥"
+"Application Key" = "应用程序密钥"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "存储桶名称"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "文件路径"
+"Bucket Name" = "存储桶名称"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "协议"
@@ -5977,49 +5983,49 @@
 "Username" = "用户名"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "SFTP 私钥（可选）"
+"SFTP Private Key (optional)" = "SFTP 私钥（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "密钥口令"
+"Key Passphrase" = "密钥口令"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "子文件夹"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP 主路径"
+"HTTP Home Path" = "HTTP 主路径"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "将子文件夹添加到 HTTP 主路径"
+"Add Sub-folder to HTTP Home Path" = "将子文件夹添加到 HTTP 主路径"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "从 URL 中移除文件扩展名"
+"Remove File Extension from URL" = "从 URL 中移除文件扩展名"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "浏览器协议"
+"Browser Protocol" = "浏览器协议"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "主动模式（FTP）"
+"Active Mode (FTP)" = "主动模式（FTP）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "接受无效的 TLS 证书（FTPS）"
+"Accept Invalid TLS Certificates (FTPS)" = "接受无效的 TLS 证书（FTPS）"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "SFTP 主机密钥指纹"
+"SFTP Host Key Fingerprint" = "SFTP 主机密钥指纹"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "共享"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "域 / 工作组（可选）"
+"Domain / Workgroup (optional)" = "域 / 工作组（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "共享的公共 URL（可选）"
+"Public URL of the Share (optional)" = "共享的公共 URL（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "文件夹（本地或已挂载的共享）"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "URL 前缀"
+"URL Base" = "URL 前缀"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "目录"
@@ -6028,55 +6034,61 @@
 "WebDAV URL" = "WebDAV URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "密码 / 应用密码"
+"Password / App Password" = "密码 / 应用密码"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "公共 URL 模板（可选）"
+"Public URL Template (optional)" = "公共 URL 模板（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud 服务器（创建共享链接）"
+"Nextcloud Server (create share link)" = "Nextcloud 服务器（创建共享链接）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "文件直链（追加 /preview）"
+"Direct Link to File (append /preview)" = "文件直链（追加 /preview）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "服务器 URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API 令牌"
+"API Token" = "API 令牌"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "资料库 ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "创建共享链接"
+"Create a Share Link" = "创建共享链接"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "在共享链接上显示元数据"
+"Show Metadata on Shared Link" = "在共享链接上显示元数据"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API 令牌（可选）"
+"API Token (optional)" = "API 令牌（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "过期时间（秒，-1 = 永不）"
+"Expire After (seconds, -1 = never)" = "过期时间（秒，-1 = 永不）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "首次下载后删除"
+"Delete After First Download" = "首次下载后删除"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "可删除"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "使用登录保护（可选）"
+"Protect with Login (optional)" = "使用登录保护（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "保护密码"
+"Protection Password" = "保护密码"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "备注"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "其他元数据"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "图像之后的数据"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP 服务器"
+"SMTP Server" = "SMTP 服务器"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "安全"
@@ -6088,16 +6100,16 @@
 "Message" = "消息"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "开发者 API 密钥"
+"Developer API Key" = "开发者 API 密钥"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "用户名（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "用户密钥（登录后自动填写）"
+"User Key (filled in automatically after login)" = "用户密钥（登录后自动填写）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "返回原始链接"
+"Return Raw Link" = "返回原始链接"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "可见性"
@@ -6106,28 +6118,28 @@
 "Expiration" = "过期时间"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "语法高亮"
+"Syntax Highlighting" = "语法高亮"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth 客户端 ID（用于登录）"
+"OAuth Client ID (for Sign in)" = "OAuth 客户端 ID（用于登录）"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth 客户端密钥"
+"OAuth Client Secret" = "OAuth 客户端密钥"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "个人访问令牌（替代方式）"
+"Personal Access Token (alternative)" = "个人访问令牌（替代方式）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "公开 Gist"
+"Public Gist" = "公开 Gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "返回原始 URL"
+"Return Raw URL" = "返回原始 URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API URL（GitHub Enterprise）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "应用程序 / 用户密钥"
+"Application / User Key" = "应用程序 / 用户密钥"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "语法"
@@ -6136,22 +6148,22 @@
 "Encrypted (paste.ee client-side flag)" = "已加密（paste.ee 客户端标志）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "阅后即焚"
+"Burn After Reading" = "阅后即焚"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "开放讨论"
+"Open Discussion" = "开放讨论"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "粘贴密码（可选）"
+"Paste Password (optional)" = "粘贴密码（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "HTTP 认证用户（可选）"
+"HTTP Auth User (optional)" = "HTTP 认证用户（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "HTTP 认证密码"
+"HTTP Auth Password" = "HTTP 认证密码"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "账户电子邮件（可选）"
+"Account Email (optional)" = "账户电子邮件（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "有效期（秒）"
@@ -6172,22 +6184,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "过期时间（秒，或 \"onetime\"/\"never\"）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer 令牌（可选）"
+"Bearer Token (optional)" = "Bearer 令牌（可选）"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "通用访问令牌（替代方式）"
+"Generic Access Token (alternative)" = "通用访问令牌（替代方式）"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "签名令牌"
+"Signature Token" = "签名令牌"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "私密链接"
+"Secret Link" = "私密链接"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x API"
@@ -6196,7 +6208,7 @@
 "API URL" = "API URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "短链接前缀"
+"Short Link Base" = "短链接前缀"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "令牌（自托管，可选）"
@@ -6307,7 +6319,7 @@
 "OpenSSH private key file; used instead of the password." = "OpenSSH 私钥文件；用于替代密码。"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "远程文件夹;可使用 %y、%mo、%d 和 %host 等名称标记。从登录文件夹开始,以 / 开头则从服务器根目录开始。"
+"Remote folder; name tokens like %y, %mo, %d and %host work. Starts in the login folder, or at the server's root with a leading /." = "远程文件夹；可使用 %y、%mo、%d 和 %host 等名称标记。从登录文件夹开始，以 / 开头则从服务器根目录开始。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "URL = HTTP home path + sub-folder + file name. Empty = <protocol>://host/sub-folder/file. %host = host." = "URL = HTTP 主路径 + 子文件夹 + 文件名。为空 = <protocol>://host/sub-folder/file。%host = 主机。"
@@ -6373,7 +6385,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS，587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "“无”（未加密，例如端口 25 上的本地中继）还需要在上传设置中开启“允许不安全的 HTTP”。"
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "“无”（未加密，例如端口 25 上的本地中继）还需要在上传设置中开启“允许不安全的 HTTP”。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "以逗号分隔的收件人"
@@ -6793,7 +6805,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "关闭主窗口后 Captare 仍在托盘中运行；关闭此项则退出 Captare"
 "Updates" = "更新"
 "Check for Updates Automatically" = "自动检查更新"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "每天一次。Captare 更新自身前会先询问；其自带的 FFmpeg 会直接更新，不再询问"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "每天一次，以及打开 Captare 时。Captare 更新自身前会先询问；其自带的 FFmpeg 会直接更新，不再询问"
 "Check At" = "检查时间"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 小时制，例如午夜为 00:00；如果届时电脑关机，Captare 会在下次运行时检查"
 "Not a valid time; checking at 00:00 instead." = "时间无效；将改为在 00:00 检查。"
@@ -6814,12 +6828,17 @@
 "Download and Install" = "下载并安装"
 "Open Download Page" = "打开下载页面"
 "Later" = "稍后"
-"Skip this version" = "跳过此版本"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "跳过此版本"
 "Downloading Captare {version}…" = "正在下载 Captare {version}…"
 "Update failed" = "更新失败"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "录制完成后将安装更新。"
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "保存编辑内容或关闭编辑器后将安装更新。"
 "Update installed" = "更新已安装"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6859,8 +6878,8 @@
 
 # crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Debug Log" = "调试日志"
-"Upload the Log?" = "上传日志?"
-"The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there." = "显示的消息将发送到 {destination},任何拥有链接的人都可能读取它们。密码、密钥和令牌已隐藏,但其中包含文件名和窗口名。"
+"Upload the Log?" = "上传日志？"
+"The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there." = "显示的消息将发送到 {destination}，任何拥有链接的人都可能读取它们。密码、密钥和令牌已隐藏，但其中包含文件名和窗口名。"
 "Search the log" = "搜索日志"
 "Errors" = "错误"
 "Warnings" = "警告"
@@ -6868,7 +6887,7 @@
 "Everything" = "全部"
 "Copied" = "已复制"
 "Open Log File" = "打开日志文件"
-"There is no log file: Write Log Files is off in Settings." = "没有日志文件:设置中的“写入日志文件”已关闭。"
+"There is no log file: Write Log Files is off in Settings." = "没有日志文件：设置中的“写入日志文件”已关闭。"
 "Upload…" = "上传…"
 "Clear This List" = "清空此列表"
 "No messages match" = "没有匹配的消息"
@@ -6880,29 +6899,31 @@
 "Save Report" = "保存报告"
 "Crash Report" = "崩溃报告"
 "Captare Closed Unexpectedly" = "Captare 意外关闭"
-"The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report." = "Captare 上次运行时崩溃了。包含详细信息的报告保存在此计算机上,没有发送任何内容。如果问题持续出现,请在 GitHub 上报告并附上该报告。"
+"The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report." = "Captare 上次运行时崩溃了。包含详细信息的报告保存在此计算机上，没有发送任何内容。如果问题持续出现，请在 GitHub 上报告并附上该报告。"
 "Show Report" = "显示报告"
 "Test Image Upload" = "测试图片上传"
 "Test Text Upload" = "测试文本上传"
 "Test File Upload" = "测试文件上传"
 "Test URL Shortener" = "测试网址缩短"
 "Test URL Sharing" = "测试网址分享"
-"To delete it: {url}" = "删除链接:{url}"
-"{destination} works. It took {seconds} seconds." = "{destination} 可以使用,用时 {seconds} 秒。"
-"{destination} did not work: {error}\n\nThe Debug Log shows every step." = "{destination} 未能成功:{error}\n\n调试日志会显示每个步骤。"
+"To delete it: {url}" = "删除链接：{url}"
+"{destination} works. It took {seconds} seconds." = "{destination} 可以使用，用时 {seconds} 秒。"
+"{destination} did not work: {error}\n\nThe Debug Log shows every step." = "{destination} 未能成功：{error}\n\n调试日志会显示每个步骤。"
 "Display Diagnostics" = "显示器诊断"
 "Debug" = "调试"
 "Save Debug Report…" = "保存调试报告…"
 "Open Log Folder" = "打开日志文件夹"
 "Report a Problem…" = "报告问题…"
 "Write Log Files" = "写入日志文件"
-"What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "记录 Captare 的操作和出现的问题,便于排查。日志保留在此计算机上,不含密码、密钥或令牌"
+"What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "记录 Captare 的操作和出现的问题，便于排查。日志保留在此计算机上，不含密码、密钥或令牌"
 "Keep Log Files" = "保留日志文件"
 "Older logs and crash reports are deleted" = "更早的日志和崩溃报告会被删除"
-"1 week" = "1 周"
-"2 weeks" = "2 周"
-"30 days" = "30 天"
-"90 days" = "90 天"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1 周"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2 周"
 "Level of Detail" = "详细程度"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "“详细”会加入每个请求和决定;“全部”还包括每秒重复多次的内容"
 "Detailed" = "详细"

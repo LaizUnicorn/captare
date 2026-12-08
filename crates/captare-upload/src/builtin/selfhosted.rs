@@ -56,12 +56,12 @@ impl Uploader for Azure {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("account", "Storage account", Text),
+            SettingField::new("account", "Storage Account", Text),
             SettingField::new("container", "Container", Text),
-            SettingField::new("access_key", "Account key (Shared Key)", Secret).help("Either an account key …"),
-            SettingField::new("sas", "SAS token", Secret).help("… or a SAS token with create/write permission (starts with sv=…)."),
-            SettingField::new("path", "Blob path", Text).default("%y/%mo"),
-            SettingField::new("public_url", "Custom domain (optional)", Text).help("e.g. https://cdn.example.com"),
+            SettingField::new("access_key", "Account Key (Shared Key)", Secret).help("Either an account key …"),
+            SettingField::new("sas", "SAS Token", Secret).help("… or a SAS token with create/write permission (starts with sv=…)."),
+            SettingField::new("path", "Blob Path", Text).default("%y/%mo"),
+            SettingField::new("public_url", "Custom Domain (optional)", Text).help("e.g. https://cdn.example.com"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -111,6 +111,17 @@ impl Uploader for Azure {
 
 pub struct BackblazeB2;
 
+/// The id of the only bucket the key is good for (`None`: all of them), from the answer to
+/// the sign-in. It must be the one in the settings, whose name the links are made with.
+pub(crate) fn b2_key_bucket(auth: &serde_json::Value, bucket: &str) -> Result<Option<String>> {
+    if let Some(only) = json_str(auth, &["allowed", "bucketName"])
+        && !only.eq_ignore_ascii_case(bucket.trim())
+    {
+        bail!("B2: this application key is only for the bucket {only:?}, not {bucket:?}");
+    }
+    Ok(json_str(auth, &["allowed", "bucketId"]).map(str::to_string))
+}
+
 fn sha1_of(data: &UploadData) -> Result<String> {
     use sha1::Digest;
     use std::io::Read;
@@ -152,11 +163,11 @@ impl Uploader for BackblazeB2 {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![
-            SettingField::new("key_id", "Application key ID", Secret),
-            SettingField::new("app_key", "Application key", Secret),
-            SettingField::new("bucket", "Bucket name", Text),
-            SettingField::new("path", "File path", Text).default("%y/%mo"),
-            SettingField::new("public_url", "Custom domain (optional)", Text).help("e.g. https://cdn.example.com/file/<bucket>"),
+            SettingField::new("key_id", "Application Key ID", Secret),
+            SettingField::new("app_key", "Application Key", Secret),
+            SettingField::new("bucket", "Bucket Name", Text),
+            SettingField::new("path", "File Path", Text).default("%y/%mo"),
+            SettingField::new("public_url", "Custom Domain (optional)", Text).help("e.g. https://cdn.example.com/file/<bucket>"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -176,8 +187,8 @@ impl Uploader for BackblazeB2 {
         let api_url = json_str(&av, &["apiUrl"]).ok_or_else(|| anyhow!("B2: no apiUrl"))?.to_string();
         let download_url = json_str(&av, &["downloadUrl"]).unwrap_or_default().to_string();
         let account = json_str(&av, &["accountId"]).unwrap_or_default().to_string();
-        let bucket_id = match json_str(&av, &["allowed", "bucketId"]) {
-            Some(id) => id.to_string(),
+        let bucket_id = match b2_key_bucket(&av, &bucket)? {
+            Some(id) => id,
             None => {
                 log::debug!("b2: the key is good for all buckets, looking up {bucket}");
                 let l = ctx.send(
@@ -237,12 +248,12 @@ impl Uploader for Seafile {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server URL", Text).help("e.g. https://seafile.example.com"),
-            SettingField::new("token", "API token", Secret).help("Or leave empty and fill username + password to obtain one."),
-            SettingField::new("username", "Username / email", Text),
+            SettingField::new("token", "API Token", Secret).help("Or leave empty and fill username + password to obtain one."),
+            SettingField::new("username", "Username / Email", Text),
             SettingField::new("password", "Password", Secret),
             SettingField::new("repo_id", "Library ID", Text).help("The UUID in the library's URL"),
             SettingField::new("path", "Folder", Text).default("/Captare"),
-            SettingField::new("share", "Create a share link", Bool).default("true"),
+            SettingField::new("share", "Create a Share Link", Bool).default("true"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -342,9 +353,9 @@ impl Uploader for Immich {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server URL", Text).help("e.g. https://photos.example.com"),
-            SettingField::new("api_key", "API key", Secret).help("Account Settings → API Keys (needs asset.upload and sharedLink.create)"),
-            SettingField::new("share", "Create a shared link", Bool).default("true"),
-            SettingField::new("show_metadata", "Show metadata on shared link", Bool).default("false"),
+            SettingField::new("api_key", "API Key", Secret).help("Account Settings → API Keys (needs asset.upload and sharedLink.create)"),
+            SettingField::new("share", "Create a Shared Link", Bool).default("true"),
+            SettingField::new("show_metadata", "Show Metadata on Shared Link", Bool).default("false"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -410,12 +421,12 @@ impl Uploader for Plik {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server URL", Text).help("e.g. https://plik.example.com"),
-            SettingField::new("token", "API token (optional)", Secret),
-            SettingField::new("ttl", "Expire after (seconds, -1 = never)", Number).default("86400"),
-            SettingField::new("one_shot", "Delete after first download", Bool).default("false"),
+            SettingField::new("token", "API Token (optional)", Secret),
+            SettingField::new("ttl", "Expire After (seconds, -1 = never)", Number).default("86400"),
+            SettingField::new("one_shot", "Delete After First Download", Bool).default("false"),
             SettingField::new("removable", "Removable", Bool).default("true"),
-            SettingField::new("login", "Protect with login (optional)", Text),
-            SettingField::new("password", "Protection password", Secret),
+            SettingField::new("login", "Protect with Login (optional)", Text),
+            SettingField::new("password", "Protection Password", Secret),
             SettingField::new("comment", "Comment", Text),
         ]
     }
@@ -486,8 +497,8 @@ impl Uploader for Chevereto {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Upload API URL", Text).help("e.g. https://img.example.com/api/1/upload"),
-            SettingField::new("api_key", "API key", Secret),
-            SettingField::new("direct", "Direct image link", Bool).default("true"),
+            SettingField::new("api_key", "API Key", Secret),
+            SettingField::new("direct", "Direct Image Link", Bool).default("true"),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {

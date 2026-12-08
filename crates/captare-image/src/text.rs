@@ -15,10 +15,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use captare_core::Rect;
 use fontdb::{Database, Family, Query, Stretch, Style, Weight, ID};
 use swash::scale::ScaleContext;
-use swash::shape::ShapeContext;
+use swash::shape::{Direction, ShapeContext};
+use swash::text::{Codepoint, Script};
 use swash::zeno::Verb;
 use swash::FontRef;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::{skia_color, Rgba};
 
@@ -263,6 +265,39 @@ pub struct TextLayout {
     pub line_spans: Vec<(f32, f32)>,
 }
 
+/// Text in one direction, split by the face that can draw each character and by script.
+/// Spaces and punctuation belong to the script before them (at the start: after them).
+fn split_runs(f: &mut Fonts, primary: ID, text: &str, rtl: bool) -> Vec<(ID, Script, String)> {
+    let own = |ch: char| Some(ch.script()).filter(|s| !matches!(s, Script::Common | Script::Inherited | Script::Unknown));
+    let mut script = text.chars().find_map(own).unwrap_or(Script::Latin);
+    let mut runs: Vec<(ID, Script, String)> = Vec::new();
+    for ch in text.chars() {
+        script = own(ch).unwrap_or(script);
+        // Brackets open the other way in right-to-left text.
+        let ch = if rtl { ch.mirror().unwrap_or(ch) } else { ch };
+        let id = if ch.is_whitespace() || f.has_char(primary, ch) {
+            primary
+        } else {
+            f.fallback_for(ch).unwrap_or(primary)
+        };
+        match runs.last_mut() {
+            // Joiners act on their neighbours, so they stay with them.
+            Some((_, _, s)) if matches!(ch, '\u{200c}' | '\u{200d}') => s.push(ch),
+            Some((rid, rs, s)) if *rid == id && *rs == script => s.push(ch),
+            _ => runs.push((id, script, ch.to_string())),
+        }
+    }
+    if rtl {
+        runs.reverse();
+    }
+    runs
+}
+
+/// The direction of a paragraph, from its first letter.
+fn base_level(text: &str) -> Option<Level> {
+    BidiInfo::new(text, None).paragraphs.first().map(|p| p.level)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn shape_line(
     f: &mut Fonts,
@@ -270,26 +305,25 @@ fn shape_line(
     face_ids: &mut Vec<ID>,
     primary: ID,
     text: &str,
+    base: Option<Level>,
     size: f32,
     bold: bool,
     italic: bool,
 ) -> Line {
-    // Split into runs by the face that can render each character.
-    let mut runs: Vec<(ID, String)> = Vec::new();
-    for ch in text.chars() {
-        let id = if ch.is_whitespace() || f.has_char(primary, ch) {
-            primary
-        } else {
-            f.fallback_for(ch).unwrap_or(primary)
-        };
-        match runs.last_mut() {
-            Some((rid, s)) if *rid == id => s.push(ch),
-            _ => runs.push((id, ch.to_string())),
+    // Runs in the order they stand on the line, left to right.
+    let bidi = BidiInfo::new(text, base);
+    let mut runs = Vec::new();
+    for para in &bidi.paragraphs {
+        let (levels, parts) = bidi.visual_runs(para, para.range.clone());
+        for part in parts {
+            let rtl = levels.get(part.start).is_some_and(|l| l.is_rtl());
+            let part = text.get(part).unwrap_or_default();
+            runs.extend(split_runs(f, primary, part, rtl).into_iter().map(|r| (r, rtl)));
         }
     }
     let mut glyphs = Vec::new();
     let mut x = 0.0f32;
-    for (id, run) in runs {
+    for ((id, script, run), rtl) in runs {
         let idx = match face_ids.iter().position(|i| *i == id) {
             Some(i) => i,
             None => match f.face(id, bold, italic) {
@@ -303,14 +337,19 @@ fn shape_line(
         };
         let fd = faces[idx].clone();
         let Some(font) = fd.font() else { continue };
-        let mut shaper = f.shape.builder(font).size(size).build();
+        let direction = if rtl { Direction::RightToLeft } else { Direction::LeftToRight };
+        let mut shaper = f.shape.builder(font).script(script).direction(direction).size(size).build();
         shaper.add_str(&run);
-        shaper.shape_with(|cluster| {
-            for g in cluster.glyphs {
-                glyphs.push(Placed { face: idx, glyph: g.id, x: x + g.x, y: g.y });
-                x += g.advance;
-            }
-        });
+        // Clusters come in reading order; the glyphs inside one always stay in theirs.
+        let mut clusters = Vec::new();
+        shaper.shape_with(|cluster| clusters.push(cluster.glyphs.to_vec()));
+        if rtl {
+            clusters.reverse();
+        }
+        for g in clusters.into_iter().flatten() {
+            glyphs.push(Placed { face: idx, glyph: g.id, x: x + g.x, y: g.y });
+            x += g.advance;
+        }
     }
     Line { glyphs, width: x }
 }
@@ -345,21 +384,22 @@ pub fn layout_aligned(text: &str, size: f32, family: &str, bold: bool, italic: b
     let mut lines: Vec<Line> = Vec::new();
     for raw in text.split('\n') {
         let raw = raw.trim_end_matches('\r');
+        let base = base_level(raw);
         match max_width.filter(|w| *w > size) {
-            None => lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, raw, size, bold, italic)),
+            None => lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, raw, base, size, bold, italic)),
             Some(maxw) => {
                 let mut current = String::new();
                 for word in raw.split(' ') {
                     let candidate = if current.is_empty() { word.to_string() } else { format!("{current} {word}") };
-                    let l = shape_line(&mut f, &mut faces, &mut face_ids, primary, &candidate, size, bold, italic);
+                    let l = shape_line(&mut f, &mut faces, &mut face_ids, primary, &candidate, base, size, bold, italic);
                     if l.width > maxw && !current.is_empty() {
-                        lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, &current, size, bold, italic));
+                        lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, &current, base, size, bold, italic));
                         current = word.to_string();
                     } else {
                         current = candidate;
                     }
                 }
-                lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, &current, size, bold, italic));
+                lines.push(shape_line(&mut f, &mut faces, &mut face_ids, primary, &current, base, size, bold, italic));
             }
         }
     }
@@ -541,7 +581,7 @@ pub fn render_emoji(emoji: &str, size: f32) -> Option<image::RgbaImage> {
     if h > target + 2 {
         let k = target as f32 / h as f32;
         let (nw, nh) = (((w as f32 * k).round() as u32).max(1), target.max(1));
-        out = image::imageops::resize(&out, nw, nh, image::imageops::FilterType::CatmullRom);
+        out = crate::ops::resize(&out, nw, nh, image::imageops::FilterType::CatmullRom);
     }
     Some(out)
 }
@@ -608,5 +648,31 @@ mod tests {
         // Wrapping makes more lines.
         let l = layout("one two three four five six", 16.0, "sans-serif", false, false, Some(60.0));
         assert!(l.lines > 2);
+    }
+
+    /// Glyphs of one line in the order they stand on it, or `None` without a font for it.
+    fn glyphs(text: &str) -> Option<Vec<u16>> {
+        let mut f = fonts().lock().ok()?;
+        let primary = f.resolve("sans-serif", false, false)?;
+        let covered = text.chars().all(|c| f.has_char(primary, c) || f.fallback_for(c).is_some());
+        let (mut faces, mut ids) = (Vec::new(), Vec::new());
+        let mut l = shape_line(&mut f, &mut faces, &mut ids, primary, text, None, 20.0, false, false);
+        l.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        covered.then(|| l.glyphs.iter().map(|g| g.glyph).collect())
+    }
+
+    #[test]
+    fn right_to_left_text() {
+        let (Some(a), Some(b), Some(word)) = (glyphs("\u{5d0}"), glyphs("\u{5d1}"), glyphs("\u{5d0}\u{5d1}")) else {
+            return eprintln!("no Hebrew font; skipping");
+        };
+        assert_eq!(word, [b[0], a[0]], "the first letter is rightmost");
+        // Latin letters and numbers inside keep their own direction; brackets are mirrored.
+        let (x, y, open, close) = (glyphs("x").unwrap(), glyphs("y").unwrap(), glyphs("(").unwrap(), glyphs(")").unwrap());
+        assert_eq!(glyphs("\u{5d0}xy").unwrap(), [x[0], y[0], a[0]]);
+        assert_eq!(glyphs("(\u{5d0}\u{5d1})").unwrap(), [open[0], b[0], a[0], close[0]]);
+        let Some(beh) = glyphs("\u{628}") else { return eprintln!("no Arabic font; skipping") };
+        let joined = glyphs("\u{628}\u{628}\u{628}").unwrap();
+        assert!(joined.iter().all(|g| *g != beh[0]), "Arabic letters are joined: {joined:?}");
     }
 }

@@ -185,6 +185,10 @@ impl Document {
             let off = s.style.shadow_offset.map(|(x, y)| x.abs().max(y.abs()).min(500.0)).unwrap_or(2.0 + sw * 0.4);
             m += blur * 1.6 + off + 22.0;
         }
+        if matches!(s.kind, ShapeKind::Magnify) && s.style.shadow {
+            // Its automatic shadow doesn't shrink with the view.
+            m += 24.0 / scale;
+        }
         if matches!(s.kind, ShapeKind::Blur) {
             m += s.style.effect_strength.clamp(1.0, 200.0) * 1.5;
         }
@@ -253,7 +257,7 @@ impl Document {
         let img = if (tw, th) == cropped.dimensions() {
             cropped
         } else if scale < 1.0 {
-            image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Triangle)
+            crate::ops::resize(&cropped, tw, th, image::imageops::FilterType::Triangle)
         } else {
             image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Nearest)
         };
@@ -291,15 +295,24 @@ impl Document {
 
     /// Replace the base image, moving every shape by (`dx`, `dy`) and scaling it by `k`
     /// (across, down) first (canvas resize / image resize keep annotations editable). Clears the crop.
+    /// A cloned area whose source isn't all in the new base becomes a picture of its own.
     pub fn rebase(&mut self, base: RgbaImage, k: (f32, f32), dx: f32, dy: f32) {
+        let (old, new) = (self.region(), Rect::new(0, 0, base.width() as i32, base.height() as i32));
+        let holds = |r: &Rect, part: &Rect| r.intersect(part) == Some(*part);
         self.shapes = self
             .shapes
             .iter()
             .map(|s| {
                 let mut t = if (k.0 - 1.0).abs() > 1e-6 || (k.1 - 1.0).abs() > 1e-6 { s.scaled_xy(k.0, k.1) } else { s.clone() };
                 t.translate(dx, dy);
-                if let ShapeKind::Clone { source } = &mut t.kind {
+                if let (ShapeKind::Clone { source: from }, ShapeKind::Clone { source }) = (&s.kind, &mut t.kind) {
                     *source = Rect::new(source.x + dx.round() as i32, source.y + dy.round() as i32, source.w, source.h);
+                    if !(holds(&old, from) && holds(&new, source)) {
+                        let part = crate::tools::crop(&self.base, *from);
+                        if let Ok(png) = crate::encode::encode_png(&part) {
+                            t.kind = ShapeKind::Image { png: Arc::new(png) };
+                        }
+                    }
                 }
                 t
             })

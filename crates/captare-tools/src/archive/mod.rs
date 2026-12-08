@@ -16,11 +16,12 @@
 mod formats;
 pub mod keys;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -42,6 +43,27 @@ pub const NEEDS_PASSWORD: &str = "this archive is locked with a password";
 pub const WRONG_PASSWORD: &str = "the password doesn't open this archive";
 /// Error text when an archive needs a private key that wasn't given.
 pub const NEEDS_KEY: &str = "this archive is locked with a key; choose your private key file";
+/// Error text when the private key is another one.
+const WRONG_KEY: &str = "this key doesn't open the archive";
+/// Error text when the private key file is missing or isn't one; the reason follows.
+const BAD_KEY_FILE: &str = "the private key file can't be used";
+
+/// What is missing or wrong when `e` only means that an archive wasn't unlocked.
+pub fn locked_out(e: &anyhow::Error) -> Option<Locked> {
+    // Whole texts, not parts: errors also name files.
+    e.chain().find_map(|c| match c.to_string().as_str() {
+        NEEDS_PASSWORD | WRONG_PASSWORD => Some(Locked::Password),
+        NEEDS_KEY | WRONG_KEY | BAD_KEY_FILE => Some(Locked::Key),
+        _ => None,
+    })
+}
+
+/// Held by the job that makes the file or folder `path`: others that need the same one wait
+/// and then find it complete.
+pub fn making(path: &Path) -> Arc<Mutex<()>> {
+    static ALL: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    ALL.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_path_buf()).or_default().clone()
+}
 
 /// Files that are never archived and don't keep a folder alive.
 const JUNK: [&str; 3] = ["desktop.ini", "thumbs.db", ".ds_store"];
@@ -119,10 +141,16 @@ pub fn remove_leftovers(roots: &[PathBuf]) {
     }
 }
 
+/// Files last changed before this are older than `days`. More than a hundred years count as
+/// that: systems and calendars have a first day.
+pub fn cutoff(days: u32) -> SystemTime {
+    let age = Duration::from_secs(u64::from(days.min(36_500)) * 86_400);
+    SystemTime::now().checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
 /// The archives to make for files older than `older_than_days` under `roots`.
 pub fn plan(roots: &[PathBuf], older_than_days: u32) -> Vec<Group> {
-    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(u64::from(older_than_days) * 86_400)).unwrap_or(SystemTime::UNIX_EPOCH);
-    plan_before(roots, cutoff)
+    plan_before(roots, cutoff(older_than_days))
 }
 
 /// The archives to make for files last changed before `cutoff`.
@@ -266,18 +294,34 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// A free archive name: `stem.ext`, else `stem (2).ext`, … A partial archive left by an
-/// interrupted run doesn't take the name: it is written anew.
-fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let mut n = 1;
+/// The start of an archive's name. Short enough that with ` (99999).tar.zst.age` it still
+/// is a name that `sanitize_file_name` leaves alone, here and on destinations.
+fn name_start(stem: &str) -> String {
+    let mut s = captare_core::fsutil::sanitize_file_name(stem);
+    while s.len() > 180 {
+        s.pop();
+    }
+    s.truncate(s.trim_end().len());
+    s
+}
+
+/// The first archive name that isn't `taken`: `stem.ext`, else `stem (2).ext`, …
+pub fn free_file_name(stem: &str, ext: &str, taken: impl Fn(&str) -> bool) -> String {
+    let start = name_start(stem);
+    let mut n = 1u64;
     loop {
-        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") };
-        let p = dir.join(captare_core::fsutil::sanitize_file_name(&name));
-        if fs::symlink_metadata(&p).is_err() {
-            return p;
+        let name = if n == 1 { format!("{start}.{ext}") } else { format!("{start} ({n}).{ext}") };
+        if !taken(&name) {
+            return name;
         }
         n += 1;
     }
+}
+
+/// A free archive name in `dir`. A partial archive left by an interrupted run doesn't take
+/// the name: it is written anew.
+fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    dir.join(free_file_name(stem, ext, |n| fs::symlink_metadata(dir.join(n)).is_ok()))
 }
 
 /// The extension archives get with these options (`7z`, `tar.zst.age`, …).
@@ -290,11 +334,6 @@ pub fn extension(opts: &Options) -> String {
         Lock::Keys { .. } => true,
     };
     if wrap { format!("{}.age", fmt.extension()) } else { fmt.extension().to_string() }
-}
-
-/// The name a group's archive gets when nothing of that name is there yet.
-pub fn file_name(group: &Group, opts: &Options) -> String {
-    captare_core::fsutil::sanitize_file_name(&format!("{}.{}", group.stem, extension(opts)))
 }
 
 /// Pack a group into a new archive and verify it. The originals are left in place.
@@ -394,14 +433,32 @@ pub struct Removed {
 
 /// Whether `archive` (a file name) is one made for `stem`: `stem.7z`, `stem (2).7z.age`, …
 pub fn is_named_for(archive: &str, stem: &str) -> bool {
-    let name = captare_core::fsutil::sanitize_file_name(stem);
-    let Some(rest) = archive.strip_prefix(&name) else { return false };
+    // Older versions didn't make long names as short.
+    [name_start(stem), captare_core::fsutil::sanitize_file_name(stem)].iter().any(|start| archive.strip_prefix(start.as_str()).is_some_and(is_name_end))
+}
+
+/// `.7z`, ` (2).7z.age`, …
+fn is_name_end(rest: &str) -> bool {
     let rest = match rest.strip_prefix(" (").and_then(|r| r.split_once(')')) {
         Some((n, after)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => after,
         _ => rest,
     };
     let rest = rest.strip_suffix(".age").unwrap_or(rest);
     ArchiveFormat::ALL.iter().any(|f| rest.strip_prefix('.') == Some(f.extension()))
+}
+
+/// Which of `members` are in `archive`, byte for byte. An error when it can't be read.
+pub fn holds(archive: &Path, members: &[&Member], unlock: &Unlock, scratch: &Path) -> Result<Vec<bool>> {
+    let index: HashMap<&str, usize> = members.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let mut held = vec![false; members.len()];
+    each_file(archive, unlock, scratch, &mut |name, data| {
+        if let Some(&i) = index.get(name) {
+            let packed = formats::hash_all(data)?;
+            held[i] = File::open(&members[i].path).and_then(|mut f| formats::hash_all(&mut f)).is_ok_and(|original| original == packed);
+        }
+        Ok(true)
+    })?;
+    Ok(held)
 }
 
 /// Remove a group's originals once its archive is verified: only files still the same
@@ -489,8 +546,8 @@ fn decrypt_reader(archive: &Path, unlock: &Unlock) -> Result<Box<dyn Read>> {
         d.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|_| anyhow!(WRONG_PASSWORD))?
     } else {
         let file = unlock.key_file.as_deref().ok_or_else(|| anyhow!(NEEDS_KEY))?;
-        let ids = keys::load_identities(file)?;
-        d.decrypt(ids.iter().map(|i| i.as_ref() as &dyn age::Identity)).map_err(|_| anyhow!("this key doesn't open the archive"))?
+        let ids = keys::load_identities(file).context(BAD_KEY_FILE)?;
+        d.decrypt(ids.iter().map(|i| i.as_ref() as &dyn age::Identity)).map_err(|_| anyhow!(WRONG_KEY))?
     };
     Ok(Box::new(r))
 }
@@ -508,8 +565,12 @@ fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(Arc
         return Ok((fmt, None));
     }
     captare_core::fsutil::ensure_private_dir(scratch)?;
-    let key = blake3::hash(archive.to_string_lossy().as_bytes()).to_hex();
+    // Another archive put in its place is another copy.
+    let meta = fs::metadata(archive)?;
+    let key = blake3::hash(format!("{}|{}|{:?}", archive.display(), meta.len(), meta.modified().ok()).as_bytes()).to_hex();
     let copy = scratch.join(format!("{}.{}", &key[..16], fmt.extension()));
+    let one = making(&copy);
+    let _one = one.lock().unwrap_or_else(|e| e.into_inner());
     if !copy.exists() {
         log::debug!("decrypting {} to look into it", archive.display());
         let mut r = decrypt_reader(archive, unlock)?;

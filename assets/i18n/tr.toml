@@ -84,16 +84,16 @@
 "Archive" = "Arşiv"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} dosya, {archives} arşive: {before} → {after}"
+"{n} file changed since it was packed and was kept" = { other = "Paketlendikten sonra değişen {n} dosya korundu" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "Paketlendikten sonra değişen {count} dosya korundu"
+"Files: {files}, archives: {archives}, {before} → {after}" = "{files} dosya, {archives} arşive: {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "Arşivlenen {count} dosya silinemedi; Captare bir sonraki çalıştırmada yeniden dener"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "{count} dosya, hedefinde arşivlenemeyecek kadar büyük"
+"{n} file is too large to archive on its destination" = { other = "{n} dosya, hedefinde arşivlenemeyecek kadar büyük" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Klasik anahtarlarla kilitlendi: kuantum sonrası anahtar ayarlanmamış"
@@ -242,6 +242,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/about.rs
 "Show in Folder" = "Klasörde göster"
+
+# crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "Bir kopya şuraya kaydedildi: {path}"
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "Etkin özel eylem yok"
@@ -689,9 +692,6 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Izgara"
-
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "{count} dosya"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} parolayla kilitli"
@@ -1279,7 +1279,7 @@
 "Cannot rename the file: {error}" = "Dosya yeniden adlandırılamıyor: {error}"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Play in a Larger Window" = "Daha Büyük Pencerede Oynat"
+"Play in a Larger Window" = "Daha büyük pencerede oynat"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Dismiss" = "Kapat"
@@ -1558,7 +1558,7 @@
 "Cannot clear the history: {error}" = "Geçmiş temizlenemiyor: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
-"Load from Link" = "Bağlantıdan Yükle"
+"Load from Link" = "Bağlantıdan aç"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot load it: {error}" = "Yüklenemiyor: {error}"
@@ -2131,7 +2131,7 @@
 "{name}: test upload failed: {error}" = "{name}: test yüklemesi başarısız oldu: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "Özel yükleyiciyi sil"
+"Delete Custom Uploader" = "Özel yükleyiciyi sil"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "\"{name}\" silinsin mi?"
@@ -2145,12 +2145,6 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "Silinemiyor ({path}): {error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "Özel yükleyici içe aktar"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "ShareX özel yükleyicisi"
-
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "Dosya Gezgini tümleştirmesi değiştirilemiyor"
 
@@ -2161,7 +2155,7 @@
 "Import failed: {error}" = "İçe aktarma başarısız oldu: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "Özel yükleyiciyi dışa aktar"
+"Export Custom Uploader" = "Özel yükleyiciyi dışa aktar"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "Dışa aktarıldı: {path}"
@@ -2347,7 +2341,7 @@
 "Image Effects" = "Görüntü efektleri"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Hazır ayarlar, \"Görüntü efektleri ekle\" yakalama sonrası göreviyle ve Araçlar → Görüntü efektleri ile uygulanır. \"Güzelleştirme\" hazır ayarı güzelleştirme görevi tarafından kullanılır."
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Hazır ayarlar, \"Görüntü efektleri ekle\" yakalama sonrası göreviyle ve Araçlar → Görüntü efektleri ile uygulanır. \"Güzelleştirme\" hazır ayarı güzelleştirme görevi tarafından kullanılır."
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "Yeni hazır ayar"
@@ -2968,13 +2962,13 @@
 "Add Image Effects" = "Görüntü efektleri ekle"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "\"Görüntü efektleri ekle\" görevinin kullandığı efekt hazır ayarı"
+"Effect preset used by the \"Add Image Effects\" task" = "\"Görüntü efektleri ekle\" görevinin kullandığı efekt hazır ayarı"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "Görüntüyü güzelleştir"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "\"Görüntüyü güzelleştir\" görevinin kullandığı efekt hazır ayarı"
+"Effect preset used by the \"Beautify Image\" task" = "\"Görüntüyü güzelleştir\" görevinin kullandığı efekt hazır ayarı"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "Yüklemeden sonra"
@@ -3007,7 +3001,7 @@
 "Copied to the Clipboard" = "Panoya kopyalanan"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "\"URL'yi panoya kopyala\" görevi tarafından"
+"By the \"Copy URL to Clipboard\" task" = "\"URL'yi panoya kopyala\" görevi tarafından"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "Açılan"
@@ -3101,9 +3095,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "Henüz uygulanmadı"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "Görevi düzenle…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "Henüz kısayol tuşu yok. Bir tane ekleyin veya varsayılanları geri getirmek için Sıfırla'yı kullanın."
@@ -3292,7 +3283,7 @@
 "Balloon text · Ctrl+Enter to finish" = "Balon metni · Bitirmek için Ctrl+Enter"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "Farklı kaydet… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "Farklı kaydet… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Özgün boyut (0)"
@@ -3454,6 +3445,12 @@
 "Scrolling capture ended early" = "Kaydırmalı yakalama erken sona erdi"
 
 # crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "Kaydırmalı yakalama çok uzun"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "Son kısım görüntüye sığmadı ve dışarıda bırakıldı."
+
+# crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Tamamlanıyor…"
 
 # crates/captare/src/ui/scroll_capture.rs
@@ -3595,7 +3592,7 @@
 "Saved {path}" = "Kaydedildi: {path}"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "{count} dosya şuraya ayıklandı: {path}"
+"Extracted {n} file to {path}" = { other = "{n} dosya şuraya ayıklandı: {path}" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "Şuraya ayıkla"
@@ -3793,10 +3790,16 @@
 "Add some images first" = "Önce birkaç görüntü ekleyin"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "Önce bir filigran görüntüsü seçin"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { other = "{n} dosya yazıldı: {folder}" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { other = "{n} dosya yazıldı" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { other = "{n} görüntü, boyut sınırına sığması için istenenden küçük yapıldı" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "Görüntüyü kaydet"
@@ -3873,6 +3876,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · {n} tamamlandı"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { other = "{n} dosya animasyon veya birden çok sayfalı: yalnızca ilk görüntüsü kullanıldı" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "Değiştirilme"
 
@@ -3889,7 +3895,7 @@
 "Metadata" = "Meta veriler"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "Bulunamadı (EXIF veya metin öbeği yok)"
+"None found" = "Bulunamadı"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(sıkıştırılmış/uluslararası metin)"
@@ -4042,7 +4048,7 @@
 "Use Original Folders" = "Orijinal klasörleri kullan"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "Yeniden boyutlandırma ölçütü"
+"Resize By" = "Yeniden boyutlandırma ölçütü"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "Yüzde"
@@ -4057,10 +4063,10 @@
 "Height (px)" = "Yükseklik (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "En boy oranını koru (içine sığdır)"
+"Keep Aspect Ratio (fit inside)" = "En boy oranını koru (içine sığdır)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "Yalnızca küçült, asla büyütme"
+"Only Shrink, Never Enlarge" = "Yalnızca küçült, asla büyütme"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "Çıktı"
@@ -4123,7 +4129,7 @@
 "Loop Forever" = "Sonsuz döngü"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "Kareler, ilk karenin boyutuna sığdırılır, ortalanır ve liste sırasıyla dizilir."
+"Frames are fitted into the first frame's size, centered, in list order." = "Kareler, ilk karenin boyutuna sığdırılır, ortalanır ve liste sırasıyla dizilir."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "GIF oluştur…"
@@ -4675,10 +4681,10 @@
 "Play / Pause (Space)" = "Oynat / duraklat (Boşluk)"
 
 # crates/captare/src/ui/player.rs
-"Sound On (M)" = "Sesi Aç (M)"
+"Sound On (M)" = "Sesi aç (M)"
 
 # crates/captare/src/ui/player.rs
-"Sound Off (M)" = "Sesi Kapat (M)"
+"Sound Off (M)" = "Sesi kapat (M)"
 
 # crates/captare/src/ui/tools_more/video.rs
 "Trim…" = "Kırp…"
@@ -4687,7 +4693,7 @@
 "Open in Default Player" = "Varsayılan oynatıcıda aç"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "Yapay zekâ görüntü analizi yapılandırılmamış: Ayarlar → Yapay zekâ görüntü analizi bölümünde bir API anahtarı ayarlayın (Araçlar → Görüntüyü analiz et)"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "Yapay zekâ görüntü analizi yapılandırılmamış: Araçlar → Görüntüyü analiz et… bölümünde bir API anahtarı ayarlayın"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "Görüntüyü analiz et"
@@ -5005,6 +5011,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "Captare'dan çık"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "Çıkınca tüm düzenleyiciler kapanır ve kaydedilmemiş, kopyalanmamış veya yüklenmemiş düzenlemeler var."
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "Monitör {n} yakala"
@@ -5352,7 +5361,7 @@
 "Shadow" = "Gölge"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "Görüntü klasörü (boş = noktalar)"
+"Image Folder (empty = dots)" = "Görüntü klasörü (boş = noktalar)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "Nokta rengi"
@@ -5385,10 +5394,10 @@
 "Random Opacity" = "Rastgele opaklık"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "En düşük opaklık %"
+"Min Opacity %" = "En düşük opaklık %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "En yüksek opaklık %"
+"Max Opacity %" = "En yüksek opaklık %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "Çakışma yok"
@@ -5601,7 +5610,7 @@
 "Curved Edges" = "Kavisli kenarlar"
 
 # captare-core: image effect parameter (Image Effects)
-"Stops" = "Duraklar"
+"Stops" = "Renk noktaları"
 
 # captare-core: image effect parameter (Image Effects)
 "Input Black" = "Giriş siyahı"
@@ -5619,13 +5628,13 @@
 "Level" = "Düzey"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "Kırmızı kaynağı"
+"Red From" = "Kırmızı kaynağı"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "Yeşil kaynağı"
+"Green From" = "Yeşil kaynağı"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "Mavi kaynağı"
+"Blue From" = "Mavi kaynağı"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "Boş alan"
@@ -5646,7 +5655,7 @@
 "Absolute Size" = "Mutlak boyut"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "Tuvalin yüzdesi"
+"Percentage of Canvas" = "Tuvalin yüzdesi"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "Büyüt"
@@ -5658,10 +5667,10 @@
 "Inside" = "İçeride"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "Yeniden boyutlandırma"
+"Don't Resize" = "Yeniden boyutlandırma"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "Filigranın yüzdesi"
+"Percentage of Watermark" = "Filigranın yüzdesi"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "Yeşil"
@@ -5736,19 +5745,19 @@
 "Client ID" = "İstemci kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "İstemci gizli anahtarı (hesaba yüklemeler için)"
+"Client Secret (for account uploads)" = "İstemci gizli anahtarı (hesaba yüklemeler için)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "Hesap (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "Doğrudan bağlantı kullan"
+"Use Direct Link" = "Doğrudan bağlantı kullan"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "Kullanıcı karması (isteğe bağlı)"
+"User Hash (optional)" = "Kullanıcı karması (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "Şu süreden sonra sona erer"
+"Expires After" = "Şu süreden sonra sona erer"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "Örnek URL'si"
@@ -5760,19 +5769,19 @@
 "Hard-to-guess URL" = "Tahmin edilmesi zor URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "Yükleme uç noktası"
+"Upload Endpoint" = "Yükleme uç noktası"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "Göreli sonuçlar için URL ön eki"
+"URL Prefix for Relative Results" = "Göreli sonuçlar için URL ön eki"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API anahtarı"
+"API Key" = "API anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Sona erme (saniye, 60-15552000, isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "Kullanıcı adı / e-posta"
+"Username / Email" = "Kullanıcı adı / e-posta"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "Parola"
@@ -5790,7 +5799,7 @@
 "Public" = "Herkese açık"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API gizli anahtarı"
+"API Secret" = "API gizli anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "Hesap"
@@ -5799,10 +5808,10 @@
 "Description" = "Açıklama"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "Doğrudan görüntü bağlantısı"
+"Direct Image Link" = "Doğrudan görüntü bağlantısı"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "Kullanıcı anahtarı (isteğe bağlı)"
+"User Key (optional)" = "Kullanıcı anahtarı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "Yükleme API URL'si"
@@ -5811,19 +5820,19 @@
 "Email" = "E-posta"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "Doğrudan MP4 bağlantısı"
+"Direct MP4 Link" = "Doğrudan MP4 bağlantısı"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API anahtarı (isteğe bağlı)"
+"API Key (optional)" = "API anahtarı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "Dosya kimliği uzunluğu (8-32)"
+"File ID Length (8-32)" = "Dosya kimliği uzunluğu (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Alan adı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "Erişim belirteci"
+"Access Token" = "Erişim belirteci"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "Cihaz kimliği (isteğe bağlı)"
@@ -5832,57 +5841,57 @@
 "Server" = "Sunucu"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "Gün sonra sona erme (isteğe bağlı)"
+"Expire After Days (optional)" = "Gün sonra sona erme (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "En fazla indirme (isteğe bağlı)"
+"Max Downloads (optional)" = "En fazla indirme (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "İstemci gizli anahtarı (isteğe bağlı)"
+"Client Secret (optional)" = "İstemci gizli anahtarı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "Paylaşılan bağlantı oluştur"
+"Create a Shared Link" = "Paylaşılan bağlantı oluştur"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "Doğrudan (ham) bağlantı"
+"Direct (raw) Link" = "Doğrudan (ham) bağlantı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "İstemci gizli anahtarı"
+"Client Secret" = "İstemci gizli anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "Klasör kimliği (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "Bağlantıya sahip olan herkes görüntüleyebilir"
+"Anyone with the Link Can View" = "Bağlantıya sahip olan herkes görüntüleyebilir"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "Doğrudan indirme bağlantısı"
+"Direct Download Link" = "Doğrudan indirme bağlantısı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "Anonim görüntüleme bağlantısı oluştur"
+"Create an Anonymous View Link" = "Anonim görüntüleme bağlantısı oluştur"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "Klasör kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "Açık paylaşılan bağlantı oluştur"
+"Create an Open Shared Link" = "Açık paylaşılan bağlantı oluştur"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "Gizlilik"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "youtu.be kısa bağlantısını kullan"
+"Use youtu.be Short Link" = "youtu.be kısa bağlantısını kullan"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "Uygulama kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "Klasör yolu"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "Uç nokta"
 
 # captare-upload: uploader setting (Destination Settings)
+"Storage Region" = "Bölge"
+
+# crates/captare/src/ui/tray_menu.rs
 "Region" = "Bölge"
 
 # crates/captare/src/ui/tray_menu.rs
@@ -5892,64 +5901,61 @@
 "Bucket" = "Kova"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "Erişim anahtarı kimliği"
+"Access Key ID" = "Erişim anahtarı kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "Gizli erişim anahtarı"
+"Secret Access Key" = "Gizli erişim anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "Nesne yolu"
+"Object Path" = "Nesne yolu"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "Herkese açık temel URL (isteğe bağlı)"
+"Public URL Base (optional)" = "Herkese açık temel URL (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "Yol stili istekler"
+"Path-style Requests" = "Yol stili istekler"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "public-read ACL'sini ayarla"
+"Set Public-read ACL" = "public-read ACL'sini ayarla"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "Depolama sınıfı"
+"Storage Class" = "Depolama sınıfı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "Önceden imzalı bağlantı ömrü (saniye, 0 = kapalı)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "Önceden imzalı bağlantı ömrü (saniye, 0 = kapalı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "Nesne adından uzantıyı kaldır"
+"Remove Extension from Object Name" = "Nesne adından uzantıyı kaldır"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "Nesneyi herkese açık yap (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "Nesneyi herkese açık yap (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "Özel alan adı (isteğe bağlı)"
+"Custom Domain (optional)" = "Özel alan adı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "Depolama hesabı"
+"Storage Account" = "Depolama hesabı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "Kapsayıcı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "Hesap anahtarı (Shared Key)"
+"Account Key (Shared Key)" = "Hesap anahtarı (Shared Key)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS belirteci"
+"SAS Token" = "SAS belirteci"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Blob yolu"
+"Blob Path" = "Blob yolu"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "Uygulama anahtarı kimliği"
+"Application Key ID" = "Uygulama anahtarı kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "Uygulama anahtarı"
+"Application Key" = "Uygulama anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "Kova adı"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "Dosya yolu"
+"Bucket Name" = "Kova adı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "Protokol"
@@ -5961,49 +5967,49 @@
 "Username" = "Kullanıcı adı"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "SFTP özel anahtarı (isteğe bağlı)"
+"SFTP Private Key (optional)" = "SFTP özel anahtarı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "Anahtar parolası"
+"Key Passphrase" = "Anahtar parolası"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "Alt klasör"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP ana yolu"
+"HTTP Home Path" = "HTTP ana yolu"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "Alt klasörü HTTP ana yoluna ekle"
+"Add Sub-folder to HTTP Home Path" = "Alt klasörü HTTP ana yoluna ekle"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "URL'den dosya uzantısını kaldır"
+"Remove File Extension from URL" = "URL'den dosya uzantısını kaldır"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "Tarayıcı protokolü"
+"Browser Protocol" = "Tarayıcı protokolü"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "Etkin mod (FTP)"
+"Active Mode (FTP)" = "Etkin mod (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "Geçersiz TLS sertifikalarını kabul et (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "Geçersiz TLS sertifikalarını kabul et (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "SFTP ana makine anahtarı parmak izi"
+"SFTP Host Key Fingerprint" = "SFTP ana makine anahtarı parmak izi"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "Paylaşım"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "Etki alanı / çalışma grubu (isteğe bağlı)"
+"Domain / Workgroup (optional)" = "Etki alanı / çalışma grubu (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "Paylaşımın herkese açık URL'si (isteğe bağlı)"
+"Public URL of the Share (optional)" = "Paylaşımın herkese açık URL'si (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "Klasör (yerel veya bağlanmış paylaşım)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "Temel URL"
+"URL Base" = "Temel URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "Dizin"
@@ -6012,55 +6018,61 @@
 "WebDAV URL" = "WebDAV URL'si"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "Parola / uygulama parolası"
+"Password / App Password" = "Parola / uygulama parolası"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "Herkese açık URL şablonu (isteğe bağlı)"
+"Public URL Template (optional)" = "Herkese açık URL şablonu (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud sunucusu (paylaşım bağlantısı oluştur)"
+"Nextcloud Server (create share link)" = "Nextcloud sunucusu (paylaşım bağlantısı oluştur)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "Dosyaya doğrudan bağlantı (/preview ekle)"
+"Direct Link to File (append /preview)" = "Dosyaya doğrudan bağlantı (/preview ekle)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "Sunucu URL'si"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API belirteci"
+"API Token" = "API belirteci"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "Kitaplık kimliği"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "Paylaşım bağlantısı oluştur"
+"Create a Share Link" = "Paylaşım bağlantısı oluştur"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "Paylaşılan bağlantıda meta verileri göster"
+"Show Metadata on Shared Link" = "Paylaşılan bağlantıda meta verileri göster"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API belirteci (isteğe bağlı)"
+"API Token (optional)" = "API belirteci (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "Sona erme süresi (saniye, -1 = hiçbir zaman)"
+"Expire After (seconds, -1 = never)" = "Sona erme süresi (saniye, -1 = hiçbir zaman)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "İlk indirmeden sonra sil"
+"Delete After First Download" = "İlk indirmeden sonra sil"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "Silinebilir"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "Oturum açma ile koru (isteğe bağlı)"
+"Protect with Login (optional)" = "Oturum açma ile koru (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "Koruma parolası"
+"Protection Password" = "Koruma parolası"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "Yorum"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "Diğer meta veriler"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "Görüntüden sonraki veriler"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP sunucusu"
+"SMTP Server" = "SMTP sunucusu"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "Güvenlik"
@@ -6072,16 +6084,16 @@
 "Message" = "İleti"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "Geliştirici API anahtarı"
+"Developer API Key" = "Geliştirici API anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "Kullanıcı adı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "Kullanıcı anahtarı (oturum açtıktan sonra otomatik doldurulur)"
+"User Key (filled in automatically after login)" = "Kullanıcı anahtarı (oturum açtıktan sonra otomatik doldurulur)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "Ham bağlantı döndür"
+"Return Raw Link" = "Ham bağlantı döndür"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "Görünürlük"
@@ -6090,28 +6102,28 @@
 "Expiration" = "Sona erme"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "Sözdizimi vurgulama"
+"Syntax Highlighting" = "Sözdizimi vurgulama"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth istemci kimliği (oturum açmak için)"
+"OAuth Client ID (for Sign in)" = "OAuth istemci kimliği (oturum açmak için)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth istemci gizli anahtarı"
+"OAuth Client Secret" = "OAuth istemci gizli anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "Kişisel erişim belirteci (alternatif)"
+"Personal Access Token (alternative)" = "Kişisel erişim belirteci (alternatif)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "Herkese açık gist"
+"Public Gist" = "Herkese açık gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "Ham URL döndür"
+"Return Raw URL" = "Ham URL döndür"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API URL'si (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "Uygulama / kullanıcı anahtarı"
+"Application / User Key" = "Uygulama / kullanıcı anahtarı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "Sözdizimi"
@@ -6120,22 +6132,22 @@
 "Encrypted (paste.ee client-side flag)" = "Şifreli (paste.ee istemci tarafı bayrağı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "Okuduktan sonra yok et"
+"Burn After Reading" = "Okuduktan sonra yok et"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "Açık tartışma"
+"Open Discussion" = "Açık tartışma"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "Yapıştırma parolası (isteğe bağlı)"
+"Paste Password (optional)" = "Yapıştırma parolası (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "HTTP kimlik doğrulama kullanıcısı (isteğe bağlı)"
+"HTTP Auth User (optional)" = "HTTP kimlik doğrulama kullanıcısı (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "HTTP kimlik doğrulama parolası"
+"HTTP Auth Password" = "HTTP kimlik doğrulama parolası"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "Hesap e-postası (isteğe bağlı)"
+"Account Email (optional)" = "Hesap e-postası (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "Ömür (saniye)"
@@ -6156,22 +6168,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "Sona erme (saniye veya \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer belirteci (isteğe bağlı)"
+"Bearer Token (optional)" = "Bearer belirteci (isteğe bağlı)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "Genel erişim belirteci (alternatif)"
+"Generic Access Token (alternative)" = "Genel erişim belirteci (alternatif)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS URL'si"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "İmza belirteci"
+"Signature Token" = "İmza belirteci"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink URL'si"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "Gizli bağlantı"
+"Secret Link" = "Gizli bağlantı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x API"
@@ -6180,7 +6192,7 @@
 "API URL" = "API URL'si"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "Kısa bağlantı tabanı"
+"Short Link Base" = "Kısa bağlantı tabanı"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "Belirteç (kendi sunucunuz, isteğe bağlı)"
@@ -6357,7 +6369,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS, 587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "\"Yok\" (şifrelenmemiş, ör. 25 numaralı bağlantı noktasındaki yerel bir aktarıcı) ayrıca yükleme ayarlarında \"Güvensiz HTTP'ye izin ver\" gerektirir."
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "\"Yok\" (şifrelenmemiş, ör. 25 numaralı bağlantı noktasındaki yerel bir aktarıcı) ayrıca yükleme ayarlarında \"Güvensiz HTTP'ye izin ver\" gerektirir."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "Virgülle ayrılmış alıcılar"
@@ -6777,7 +6789,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "Ana pencereyi kapatmak Captare'yi tepside çalışır durumda bırakır; kapalıysa Captare'den çıkar"
 "Updates" = "Güncellemeler"
 "Check for Updates Automatically" = "Güncellemeleri otomatik denetle"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Günde bir kez. Captare kendini güncellemeden önce sorar; kendi FFmpeg kopyası sorulmadan güncellenir"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Günde bir kez ve Captare açıldığında. Captare kendini güncellemeden önce sorar; kendi FFmpeg kopyası sorulmadan güncellenir"
 "Check At" = "Denetleme saati"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 saat biçimi, ör. gece yarısı için 00:00; bilgisayar o sırada kapalıysa Captare bir sonraki çalışmasında denetler"
 "Not a valid time; checking at 00:00 instead." = "Geçerli bir saat değil; bunun yerine 00:00'da denetlenecek."
@@ -6798,12 +6812,17 @@
 "Download and Install" = "İndir ve kur"
 "Open Download Page" = "İndirme sayfasını aç"
 "Later" = "Daha sonra"
-"Skip this version" = "Bu sürümü atla"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "Bu sürümü atla"
 "Downloading Captare {version}…" = "Captare {version} indiriliyor…"
 "Update failed" = "Güncelleme başarısız"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "Güncelleme, kayıt bitince yüklenir."
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "Güncelleme, düzenlemelerinizi kaydettiğinizde veya düzenleyiciyi kapattığınızda yüklenir."
 "Update installed" = "Güncelleme kuruldu"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6883,10 +6902,12 @@
 "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "Sorunları incelemek için Captare'nin yaptıkları ve ters giden şeyler. Parola, anahtar veya belirteç içermeden bu bilgisayarda kalır"
 "Keep Log Files" = "Günlük dosyalarını sakla"
 "Older logs and crash reports are deleted" = "Daha eski günlükler ve çökme raporları silinir"
-"1 week" = "1 hafta"
-"2 weeks" = "2 hafta"
-"30 days" = "30 gün"
-"90 days" = "90 gün"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1 hafta"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2 hafta"
 "Level of Detail" = "Ayrıntı düzeyi"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "\"Ayrıntılı\" her isteği ve kararı, \"Her şey\" saniyede birçok kez yinelenenleri de ekler"
 "Detailed" = "Ayrıntılı"

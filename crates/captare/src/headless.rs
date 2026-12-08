@@ -24,14 +24,20 @@ pub struct Encoded {
 }
 
 /// Encode with the configured format (switching to the "large image" format above the
-/// size threshold).
+/// size threshold). An image too long for the format, such as a scrolling capture as WebP,
+/// becomes a PNG.
 pub fn encode(img: &RgbaImage, config: &Config) -> anyhow::Result<Encoded> {
     let o = &config.output;
     let mut opts = captare_image::encode::EncodeOptions { format: o.format, jpeg_quality: o.jpeg_quality, png_compression: o.png_compression };
+    let fits = |f: ImageFormat| img.width().max(img.height()) <= captare_image::encode::max_side(f);
+    if !fits(opts.format) {
+        log::warn!("{}{}×{} is too large for {}: using png", trail::current(), img.width(), img.height(), o.format.extension());
+        opts.format = ImageFormat::Png;
+    }
     let t = std::time::Instant::now();
     let mut bytes = captare_image::encode::encode(img, &opts)?;
-    if o.large_image_threshold_kib > 0 && bytes.len() as u64 > o.large_image_threshold_kib as u64 * 1024 && o.large_image_format != o.format {
-        log::debug!("{}{} bytes as {} is over the limit of {} KiB: using {}", trail::current(), bytes.len(), o.format.extension(), o.large_image_threshold_kib, o.large_image_format.extension());
+    if o.large_image_threshold_kib > 0 && bytes.len() as u64 > o.large_image_threshold_kib as u64 * 1024 && o.large_image_format != opts.format && fits(o.large_image_format) {
+        log::debug!("{}{} bytes as {} is over the limit of {} KiB: using {}", trail::current(), bytes.len(), opts.format.extension(), o.large_image_threshold_kib, o.large_image_format.extension());
         opts.format = o.large_image_format;
         bytes = captare_image::encode::encode(img, &opts)?;
     }
@@ -51,6 +57,23 @@ pub fn output_path(task: &TaskSettings, ctx: &NameContext, ext: &str, base: &Pat
     let name = naming::file_name(&task.filename_template, ctx);
     let rel = if sub.trim().is_empty() { format!("{name}.{ext}") } else { format!("{sub}/{name}.{ext}") };
     Ok(fsutil::safe_join(base, &rel)?)
+}
+
+/// Save an encoded image in `dir` under the task's names or, when that fails (a drive that
+/// is missing, full or read-only), in `spare`, so the capture isn't lost. Returns the file
+/// and what went wrong in `dir`.
+pub fn save_image(task: &TaskSettings, ctx: &NameContext, ext: &str, bytes: &[u8], dir: &Path, spare: &Path) -> (Option<PathBuf>, Option<anyhow::Error>) {
+    let save = |task: &TaskSettings, dir: &Path| -> anyhow::Result<PathBuf> { Ok(fsutil::write_unique(&output_path(task, ctx, ext, dir)?, bytes)?) };
+    let error = match save(task, dir) {
+        Ok(p) => return (Some(p), None),
+        Err(e) => e,
+    };
+    let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
+    let copy = fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| save(&flat, spare));
+    if let Err(e) = &copy {
+        log::error!("{}no copy in {} either: {e:#}", trail::current(), spare.display());
+    }
+    (copy.ok(), Some(error))
 }
 
 /// The image format for a file extension.
@@ -254,6 +277,43 @@ pub fn logged_shorten(dest: &str, f: impl FnOnce() -> anyhow::Result<String>) ->
     r
 }
 
+/// Upload `data` to `dest`, again as often as "Retry Failed Uploads" says.
+pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext, data: &UploadData) -> anyhow::Result<UploadResult> {
+    let what = describe(data);
+    // One random name for all tries: a file that was stored although its answer got lost is
+    // replaced, not stored twice.
+    let named = ctx.settings.random_file_name.then(|| data.with_random_name());
+    let data = named.as_ref().unwrap_or(data);
+    let settings = UploadSettings { random_file_name: false, ..ctx.settings.clone() };
+    let ctx = UploadContext { settings: &settings, ..*ctx };
+    let stopped = || ctx.cancel.load(std::sync::atomic::Ordering::SeqCst);
+    let retries = settings.retries.min(5);
+    let mut attempt = 0;
+    loop {
+        match logged(dest, &what, || captare_upload::upload(registry, dest, &ctx, data)) {
+            Ok(r) => return Ok(r),
+            // Cancel in a custom uploader's question.
+            Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
+            // Another try would end the same way.
+            Err(e) if captare_upload::is_refused(&e) => return Err(e),
+            Err(e) if attempt < retries && !stopped() => {
+                attempt += 1;
+                log::warn!("{}upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}", trail::current());
+                // A short, growing pause; "Stop all uploads" still ends it at once.
+                for _ in 0..(20 * attempt) {
+                    if stopped() {
+                        return Err(e);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                (ctx.progress)(0, 0);
+            }
+            Err(e) if attempt > 0 => return Err(e.context(trf!("failed {n} times", n = attempt + 1))),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Upload through `chain` in order until one destination succeeds; `one` uploads to a
 /// single destination (with its own retries). `stopped` ends the chain ("Stop all
 /// uploads"), as does the user cancelling a custom uploader's question. The error is the
@@ -435,7 +495,13 @@ impl Uploads<'_> {
     pub fn upload(&self, dest: &str, data: &UploadData) -> anyhow::Result<UploadResult> {
         let options = self.config.uploader_options(dest);
         let ctx = UploadContext { options: &options, secrets: self.secrets, settings: self.settings, progress: self.progress, cancel: self.cancel, interact: None };
-        logged(dest, &describe(data), || captare_upload::upload(self.registry, dest, &ctx, data))
+        upload_with_retries(self.registry, dest, &ctx, data)
+    }
+
+    /// Upload to the task's destination for `kind`, then to its fallbacks.
+    pub fn upload_for(&self, task: &TaskSettings, kind: DataKind, data: &UploadData) -> anyhow::Result<UploadResult> {
+        let chain = upload_chain(self.registry, self.config, self.secrets, task, kind, &destination(task, kind));
+        upload_through(&chain, &|| self.cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| self.upload(d, data))
     }
 
     pub fn shorten(&self, dest: &str, url: &str) -> anyhow::Result<String> {
@@ -477,6 +543,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_capture_too_long_for_its_format_becomes_a_png() {
+        let mut config = Config::default();
+        (config.output.format, config.output.large_image_format, config.output.large_image_threshold_kib) = (ImageFormat::Webp, ImageFormat::Webp, 1);
+        assert_eq!(encode(&RgbaImage::new(2, 16_384), &config).unwrap().format, ImageFormat::Webp);
+        let long = encode(&RgbaImage::from_fn(64, 16_385, |x, y| image::Rgba([x as u8, y as u8, (x * y) as u8, 255])), &config).unwrap();
+        assert!(long.format == ImageFormat::Png && long.bytes.len() > 1024);
+        assert_eq!(captare_image::encode::decode(&long.bytes).unwrap().height(), 16_385);
+    }
+
+    #[test]
     fn fallbacks_are_tried_in_order() {
         let chain: Vec<(String, toml::Table)> = ["a", "b", "c"].iter().map(|d| (d.to_string(), toml::Table::new())).collect();
         let mut calls = Vec::new();
@@ -498,6 +574,45 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!((n, format!("{e:#}")), (1, "a down".to_string()), "stopped: no fallbacks");
+    }
+
+    #[test]
+    fn uploads_for_a_task_use_its_fallbacks() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, rx) = serve(2, |r| if r.path == "/b" { Reply::ok("https://i.example/1") } else { Reply { status: 500, headers: vec![], body: String::new() } });
+        let host = |n: &str| captare_upload::sxcu::parse(&format!(r#"{{"Version":"15.0.0","Name":"{n}","DestinationType":"ImageUploader","RequestURL":"{base}/{n}","Body":"Binary"}}"#)).unwrap();
+        let registry = Registry::new(vec![host("a"), host("b")]);
+        let mut config = Config::default();
+        config.upload.retries = 0;
+        let mut task = TaskSettings { image_destination: "custom:a".into(), ..TaskSettings::default() };
+        task.fallbacks.image = vec!["custom:b".into()];
+        let (secrets, cancel) = (Secrets::default(), AtomicBool::new(false));
+        let ups = Uploads { registry: &registry, config: &config, secrets: &secrets, settings: &config.upload, progress: &|_, _| {}, cancel: &cancel };
+        let png = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
+        assert_eq!(ups.upload_for(&task, DataKind::Image, &png).unwrap().url.as_deref(), Some("https://i.example/1"));
+        assert_eq!(rx.try_iter().map(|r| r.path).collect::<Vec<_>>(), ["/a", "/b"]);
+    }
+
+    #[test]
+    fn a_capture_that_cannot_be_saved_gets_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shots, spare) = (dir.path().join("shots"), dir.path().join("spare"));
+        let task = TaskSettings { subfolder_template: "%y".into(), ..TaskSettings::default() };
+        let save = || save_image(&task, &NameContext::default(), "png", b"PNG", &shots, &spare);
+        let (p, e) = save();
+        assert!(p.is_some_and(|p| p.starts_with(&shots)) && e.is_none());
+        assert!(!spare.exists());
+        std::fs::remove_dir_all(&shots).unwrap();
+        // A file where the folder should be, like a drive that isn't there.
+        std::fs::write(&shots, b"").unwrap();
+        let (p, e) = save();
+        let p = p.unwrap();
+        assert_eq!((p.parent(), std::fs::read(&p).unwrap()), (Some(spare.as_path()), b"PNG".to_vec()));
+        assert!(e.is_some());
+        std::fs::remove_dir_all(&spare).unwrap();
+        std::fs::write(&spare, b"").unwrap();
+        let (p, e) = save();
+        assert!(p.is_none() && e.is_some());
     }
 
     #[test]

@@ -448,6 +448,9 @@ pub struct CaptureSettings {
     pub custom_region: Option<[i32; 4]>,
     /// Last region selected, stored for `CaptureKind::LastRegion`.
     pub last_region: Option<[i32; 4]>,
+    /// Pixels per unit of `last_region` when it was stored (0: not known). On Windows the
+    /// unit changes when monitors with another scale come or go.
+    pub last_region_unit: f64,
     pub play_shutter_sound: bool,
     /// A brief flash over what was captured, for captures without the region overlay
     /// (full screen, monitor, window, last/custom region), which gave no visual sign.
@@ -463,9 +466,32 @@ impl Default for CaptureSettings {
             window_shadow: false,
             custom_region: None,
             last_region: None,
+            last_region_unit: 0.0,
             play_shutter_sound: true,
             capture_animation: true,
         }
+    }
+}
+
+impl CaptureSettings {
+    /// Store the last region, in units of `unit` pixels.
+    pub fn set_last_region(&mut self, region: [i32; 4], unit: f64) {
+        self.last_region = Some(region);
+        self.last_region_unit = unit;
+    }
+
+    /// The last region in units of `unit` pixels: the same place on the screen as when it was
+    /// stored.
+    pub fn last_region_in(&self, unit: f64) -> Option<[i32; 4]> {
+        let [x, y, w, h] = self.last_region?;
+        let k = self.last_region_unit / unit;
+        if !k.is_finite() || k <= 0.0 || k == 1.0 {
+            return self.last_region;
+        }
+        let f = |v: i64| (v as f64 * k).round() as i32;
+        let (x0, y0) = (f(x.into()), f(y.into()));
+        let (x1, y1) = (f(i64::from(x) + i64::from(w)), f(i64::from(y) + i64::from(h)));
+        Some([x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)])
     }
 }
 
@@ -1428,6 +1454,20 @@ impl Config {
             self.ai.provider = current.ai.provider.clone();
             notes.push("image analysis keeps its current provider and address (it has a saved API key)".into());
         }
+        // Archiving deletes the originals: never to archives only someone else can open, nor
+        // on destinations the user didn't choose.
+        let (new, cur) = (&mut self.archive, &current.archive);
+        if new.public_keys != cur.public_keys || new.key_file != cur.key_file || new.destinations != cur.destinations {
+            if cur.enabled || !cur.public_keys.is_empty() || !cur.destinations.is_empty() {
+                *new = cur.clone();
+                notes.push("archiving keeps its current settings (the file has other keys or destinations)".into());
+            } else if new.enabled {
+                new.enabled = false;
+                notes.push("archiving was imported turned off; check its keys and destinations before turning it on".into());
+            }
+        } else if new.enabled && !cur.enabled {
+            notes.push("old captures are now archived automatically".into());
+        }
         // A proxy sees every upload and token; plain HTTP exposes them on the network.
         if self.upload.proxy != current.upload.proxy {
             self.upload.proxy = current.upload.proxy.clone();
@@ -1435,7 +1475,7 @@ impl Config {
         }
         if self.upload.allow_insecure_http && !current.upload.allow_insecure_http {
             self.upload.allow_insecure_http = false;
-            notes.push("\"Allow insecure HTTP\" was not imported".into());
+            notes.push("\"Allow Insecure HTTP\" was not imported".into());
         }
         for n in &notes {
             log::info!("importing settings: {n}");
@@ -1581,8 +1621,18 @@ impl Secrets {
 
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let v = value.into();
-        let k = key.into();
         crate::logs::hide_values([v.as_str()]);
+        self.put(key.into(), v);
+    }
+
+    /// [`Secrets::set`] for a field the user is typing in: called with every change.
+    pub fn set_typed(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        let (k, v) = (key.into(), value.into());
+        crate::logs::hide_typed(&k, &v);
+        self.put(k, v);
+    }
+
+    fn put(&mut self, k: String, v: String) {
         let old = if v.is_empty() { self.values.remove(&k) } else { self.values.insert(k, v) };
         if let Some(mut old) = old {
             zeroize::Zeroize::zeroize(&mut old);
@@ -1646,6 +1696,20 @@ mod dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_region_keeps_its_place_when_the_unit_changes() {
+        let mut c = CaptureSettings::default();
+        assert_eq!(c.last_region_in(1.0), None);
+        c.set_last_region([600, 400, 400, 300], 1.5);
+        assert_eq!(c.last_region_in(1.0), Some([900, 600, 600, 450]));
+        assert_eq!(c.last_region_in(1.5), Some([600, 400, 400, 300]));
+        c.set_last_region([-900, 600, 600, 450], 1.0);
+        assert_eq!(c.last_region_in(1.5), Some([-600, 400, 400, 300]));
+        // Stored before the unit was kept.
+        c.last_region_unit = 0.0;
+        assert_eq!(c.last_region_in(1.5), Some([-900, 600, 600, 450]));
+    }
 
     #[test]
     fn workflow_overrides_replace_only_their_groups() {
@@ -1724,16 +1788,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secrets.toml");
         let mut s = Secrets::load_from(&path);
-        s.set("archive.password", "pw");
+        // Longer than any part of the folder's random name.
+        s.set("archive.password", "a-long-password");
         s.save_to(&path).unwrap();
-        assert_eq!(Secrets::load_from(&path).get("archive.password"), Some("pw"));
+        assert_eq!(Secrets::load_from(&path).get("archive.password"), Some("a-long-password"));
         // Damaged: encrypted data cut short on Windows, broken text elsewhere.
         let mut bytes = std::fs::read(&path).unwrap();
         bytes.truncate(bytes.len() - 3);
         std::fs::write(&path, &bytes).unwrap();
         let mut broken = Secrets::load_from(&path);
         let u = broken.load_error.clone().unwrap();
-        assert!(!u.to_string().contains("pw"));
+        assert!(!u.to_string().contains("a-long"));
         assert_eq!(std::fs::read(u.copy.unwrap()).unwrap(), bytes);
         broken.set("s3.token", "new");
         assert!(broken.save_to(&path).is_err());
@@ -1813,6 +1878,37 @@ mod tests {
         assert!(!imported.upload.allow_insecure_http);
         assert_eq!(notes.len(), 4, "{notes:?}");
         assert!(!secrets.has_any_for("web"), "prefix must end at the dot");
+    }
+
+    #[test]
+    fn import_cannot_lock_archives_to_another_key() {
+        let mut imported = Config::default();
+        imported.archive.enabled = true;
+        imported.archive.encrypt = true;
+        imported.archive.public_keys = vec!["age1pq1other".into()];
+        // Nothing set up here (a new PC): taken over, but turned off.
+        let mut c = imported.clone();
+        let notes = c.sanitize_import(&Config::default(), &|_| false);
+        assert!(!c.archive.enabled && c.archive.public_keys == imported.archive.public_keys);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        // Set up with the user's own key: that stays.
+        let mut current = imported.clone();
+        current.archive.public_keys = vec!["age1pq1mine".into()];
+        let mut c = imported.clone();
+        let notes = c.sanitize_import(&current, &|_| false);
+        assert_eq!(c.archive, current.archive);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        // The same keys and destinations: an ordinary import.
+        let mut c = imported.clone();
+        c.archive.older_than_days = 30;
+        assert!(c.sanitize_import(&imported, &|_| false).is_empty());
+        assert!(c.archive.enabled && c.archive.older_than_days == 30);
+        // Files on a destination aren't archived unasked either.
+        let mut c = Config::default();
+        c.archive.enabled = true;
+        c.archive.destinations = vec!["ftp".into()];
+        assert_eq!(c.sanitize_import(&Config::default(), &|_| false).len(), 1);
+        assert!(!c.archive.enabled);
     }
 
     #[test]

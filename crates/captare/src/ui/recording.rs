@@ -2,6 +2,7 @@
 //! stop, discard), the border around the recorded region, stop/abort.
 
 use gpui::AppContext as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,6 +41,7 @@ struct RecordingGlobal {
     workflow: Option<String>,
     /// For the log.
     task: Option<Task>,
+    output: Option<Reserved>,
 }
 impl Global for RecordingGlobal {}
 
@@ -77,6 +79,33 @@ impl Counted {
 impl Drop for Counted {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The files recordings in progress will write. Most appear only when the recording is
+/// finished, and another one can start before that.
+static OUTPUTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Keeps a file name for one recording while it lives.
+struct Reserved(PathBuf);
+impl Reserved {
+    /// `path`, or a name like it that neither a file nor another recording has.
+    fn new(path: &Path) -> anyhow::Result<Reserved> {
+        let same = |a: &Path, b: &Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+        let mut outputs = OUTPUTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (path, f) = fsutil::create_unique_except(path, |p| outputs.iter().any(|o| same(o, p)))?;
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+        outputs.push(path.clone());
+        Ok(Reserved(path))
+    }
+}
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let mut outputs = OUTPUTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = outputs.iter().position(|o| *o == self.0) {
+            outputs.swap_remove(i);
+        }
     }
 }
 
@@ -205,13 +234,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     log::info!("{t}recording cancelled: no region selected");
                     return crate::command::reply(reply, Reply::cancelled());
                 };
-                cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
+                cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                 (Some(res.region), false)
             }
             Target::CustomRegion | Target::LastRegion => {
                 let r = cx.update(|cx| {
                     let c = &AppState::get(cx).config.capture;
-                    if target == Target::CustomRegion { c.custom_region } else { c.last_region }
+                    if target == Target::CustomRegion { c.custom_region } else { c.last_region_in(captare_capture::logical_unit()) }
                 });
                 match r {
                     Some(r) => (Some(Rect::from_array(r)), false),
@@ -224,7 +253,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                             log::info!("{t}recording cancelled: no region selected");
                             return crate::command::reply(reply, Reply::cancelled());
                         };
-                        cx.update(|cx| AppState::update_config(cx, |c| c.capture.last_region = Some(res.region.as_array())));
+                        cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                         (Some(res.region), false)
                     }
                 }
@@ -233,7 +262,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Target::ActiveWindow => (None, true),
         };
         let opts = cx.update(|cx| options(gif, region, window, workflow.as_deref(), cx));
-        let opts = match opts {
+        let (opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
         };
@@ -294,7 +323,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     };
                     crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
                 }
-                captare_tools::sound::play(captare_tools::sound::Sound::RecordStart);
+                AppState::update_config(cx, |c| c.output.auto_increment += 1);
+                crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx);
                 if let Some(h) = bar {
                     let _ = h.update(cx, |b, _, cx| {
                         b.phase = Phase::Recording;
@@ -307,7 +337,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, border, workflow, task: Some(t) });
+                cx.set_global(RecordingGlobal { active: true, bar, border, workflow, task: Some(t), output: Some(reserved) });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
@@ -367,12 +397,12 @@ fn watch(slot: Slot, cx: &mut App) {
     .detach();
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>, cx: &App) -> anyhow::Result<RecordingOptions> {
+fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = &c.recording;
     let task = c.task_for(workflow);
     let format = if gif { r.gif_format } else { r.format };
-    let ctx = NameContext { auto_increment: c.output.auto_increment, ..Default::default() };
+    let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..Default::default() };
     let name = naming::file_name(&task.filename_template, &ctx);
     let sub = naming::expand(&task.subfolder_template, &ctx);
     let rel = if sub.trim().is_empty() { format!("{name}.{}", format.extension()) } else { format!("{sub}/{name}.{}", format.extension()) };
@@ -380,11 +410,9 @@ fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>
     if let Some(parent) = output.parent() {
         fsutil::ensure_dir(parent, 0o755)?;
     }
-    // Never overwrite an existing recording.
-    let (output, f) = fsutil::create_unique(&output)?;
-    drop(f);
-    let _ = std::fs::remove_file(&output);
-    Ok(RecordingOptions {
+    // Never overwrite an existing recording, or one still being finished.
+    let output = Reserved::new(&output)?;
+    let opts = RecordingOptions {
         region,
         monitor: None,
         window,
@@ -397,8 +425,9 @@ fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>
         system_audio: r.record_system_audio && !gif,
         microphone: r.record_microphone && !gif,
         max_duration_secs: r.max_duration,
-        output,
-    })
+        output: output.0.clone(),
+    };
+    Ok((opts, output))
 }
 
 pub fn stop(abort: bool, cx: &mut App) {
@@ -417,20 +446,18 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
-    let Some(g) = cx.try_global::<RecordingGlobal>() else {
-        return;
-    };
-    let (bar, border) = (g.bar, g.border);
-    let workflow = g.workflow.clone();
-    let t = g.task.unwrap_or_else(Task::start);
+    let none = RecordingGlobal { active: false, bar: None, border: None, workflow: None, task: None, output: None };
+    let RecordingGlobal { bar, border, workflow, task, output, .. } = std::mem::replace(cx.global_mut::<RecordingGlobal>(), none);
+    let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
-    cx.set_global(RecordingGlobal { active: false, bar: None, border: None, workflow: None, task: None });
     close_windows(bar, border, cx);
     crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let writing = Counted::new(&WRITING);
     t.spawn(cx, async move |cx| {
+        // Its name is free for others once the file is there (or given up).
+        let _output = output;
         // Off the UI thread: a pause in progress holds the lock until ffmpeg finishes.
         let rec = cx.background_spawn(async move { slot.lock().ok().and_then(|mut s| s.take()) }).await;
         let Some(rec) = rec else {
@@ -447,7 +474,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         let res = cx.background_spawn(t.follow(async move { rec.stop() })).await;
         let _processing = Counted::new(&PROCESSING);
         drop(writing);
-        captare_tools::sound::play(captare_tools::sound::Sound::RecordStop);
+        cx.update(|cx| crate::pipeline::play_for(&task, captare_tools::sound::Sound::RecordStop, cx));
         match res {
             Ok(done) => {
                 log::info!("{t}recording finished in {} ms: {}, {} bytes", ms(begun), done.file.display(), std::fs::metadata(&done.file).map(|m| m.len()).unwrap_or(0));
@@ -792,6 +819,23 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_never_share_a_file() {
+        let dir = std::env::temp_dir().join(format!("captare-reserve-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = Reserved::new(&dir.join("clip.gif")).unwrap();
+        // The first one's file isn't written yet.
+        assert!(!first.0.exists());
+        let second = Reserved::new(&dir.join("Clip.gif")).unwrap();
+        assert_eq!((first.0.clone(), second.0.clone()), (dir.join("clip.gif"), dir.join("Clip (1).gif")));
+        drop(first);
+        // Given up: the name is free again. Written: it isn't.
+        assert_eq!(Reserved::new(&dir.join("clip.gif")).unwrap().0, dir.join("clip.gif"));
+        std::fs::write(dir.join("clip.gif"), b"x").unwrap();
+        assert_eq!(Reserved::new(&dir.join("clip.gif")).unwrap().0, dir.join("clip (2).gif"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn quitting_waits_for_the_file_but_not_forever() {

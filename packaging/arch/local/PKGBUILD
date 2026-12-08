@@ -1,10 +1,10 @@
 # Local package of the working tree, for installing a build you made yourself:
 #   scripts/build-release.sh && scripts/fetch-ffmpeg.sh
 #   cd packaging/arch/local && makepkg -f
-#   sudo pacman -U ../../../target/arch/captare-*.pkg.tar.zst
+#   sudo pacman -U captare-*.pkg.tar.zst
 # (For a from-source release package use ../PKGBUILD.)
 pkgname=captare
-pkgver=0.1.9
+pkgver=0.1.10
 pkgrel=1
 pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style) for Wayland and X11"
 arch=('x86_64')

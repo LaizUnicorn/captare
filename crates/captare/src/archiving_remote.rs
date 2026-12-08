@@ -367,8 +367,8 @@ fn archive_key(id: &str, dir: &Dir, name: &str) -> String {
     if dir.display.is_empty() { format!("{id}:/{name}") } else { format!("{id}:/{}/{name}", dir.display) }
 }
 
-/// Split a group's files into those already in an archive that is still there (an earlier
-/// run couldn't delete them) and the rest.
+/// Split a group's files into those already in an archive that is still there, as large as
+/// it was (an earlier run couldn't delete them), and the rest.
 fn split_archived(env: &Env, id: &str, g: &RemoteGroup, known: &ArchivedBefore, cancel: &AtomicBool) -> Result<(Vec<RemoteEntry>, Vec<RemoteEntry>)> {
     let archives = |e: &RemoteEntry| -> Vec<&ArchivedFile> {
         let date = e.modified.map(|m| m.timestamp_millis()).unwrap_or_default();
@@ -383,7 +383,7 @@ fn split_archived(env: &Env, id: &str, g: &RemoteGroup, known: &ArchivedBefore, 
         return Ok((vec![], g.members.clone()));
     }
     let listed = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &g.dir.path))?;
-    let there = |f: &ArchivedFile| f.remote.as_ref().is_some_and(|r| listed.iter().any(|e| !e.is_dir && e.path == r.path && e.size != Some(0)));
+    let there = |f: &ArchivedFile| f.remote.as_ref().is_some_and(|r| r.size.is_some() && listed.iter().any(|e| !e.is_dir && e.path == r.path && e.size == r.size));
     Ok(g.members.iter().cloned().partition(|e| archives(e).into_iter().any(there)))
 }
 
@@ -402,7 +402,7 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
         Err(e) => return fail(s, "History", e),
     };
     let days = env.config.archive.older_than_days.max(1);
-    let cutoff = SystemTime::now() - std::time::Duration::from_secs(u64::from(days) * 86_400);
+    let cutoff = archive::cutoff(days);
     let root = Dir { path: start_folder(id, &env.config.uploader_options(id)), display: String::new() };
     let root = Dir { display: if service(id) == "google_drive" { String::new() } else { root.path.clone() }, ..root };
     let mut groups = Vec::new();
@@ -410,7 +410,7 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
         return fail(s, "listing", e);
     }
     log::info!("archiving on {id} from folder /{}: {} archive(s) to make (listed in {} ms)", root.display, groups.len(), ms(t));
-    let work = crate::archiving::scratch_dir().join("remote-work");
+    let work = crate::archiving::work_dir().join("remote");
     for g in groups {
         let label = if g.dir.display.is_empty() { g.stem.clone() } else { format!("{}/{}", g.dir.display, g.stem) };
         let (again, new) = match split_archived(env, id, &g, &known, cancel) {
@@ -488,23 +488,13 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
         std::fs::File::options().write(true).open(&local)?.set_modified(modified)?;
         members.push(Member { path: local, name, size, modified });
     }
-    // Pick a name not taken on the destination, then pack under it.
+    // Pick a name not taken on the destination.
     let listed = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &g.dir.path))?;
     let taken: HashSet<String> = listed.iter().map(|e| e.name.to_lowercase()).collect();
-    let mut stem = g.stem.clone();
-    let ext = |stem: &str| {
-        let probe = Group { dir: out_dir.clone(), stem: stem.to_string(), members: vec![], folder: None };
-        archive::file_name(&probe, opts)
-    };
-    let mut n = 2;
-    while taken.contains(&ext(&stem).to_lowercase()) {
-        stem = format!("{} ({n})", g.stem);
-        n += 1;
-    }
-    let group = Group { dir: out_dir.clone(), stem, members, folder: None };
+    let archive_name = archive::free_file_name(&g.stem, &archive::extension(opts), |n| taken.contains(&n.to_lowercase()));
+    let group = Group { dir: out_dir, stem: g.stem.clone(), members, folder: None };
     log::debug!("{} files downloaded after {} ms; packing them", group.members.len(), ms(t));
     let made = archive::make(&group, opts, cancel)?;
-    let archive_name = made.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     log::debug!("{archive_name} made ({} bytes) after {} ms; uploading it to {id}", made.size, ms(t));
     // Upload next to the files and check it arrived whole.
     let options = browse::upload_options(id, &env.config.uploader_options(id), &g.dir.path).ok_or_else(|| anyhow!("this destination can't upload into a chosen folder"))?;
@@ -521,7 +511,7 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     log::debug!("{archive_name} is on {id}, {}", if up.size.is_some() { "with the right size" } else { "which doesn't tell its size" });
     // Record where every file went, then delete the originals.
     let display = archive_key(id, &g.dir, &archive_name);
-    let remote = RemoteArchive { dest: id.to_string(), path: up.path.clone() };
+    let remote = RemoteArchive { dest: id.to_string(), path: up.path.clone(), size: Some(made.size) };
     let mut rows = Vec::new();
     for (e, m) in g.members.iter().zip(&group.members) {
         let base = ArchivedFile {
@@ -724,8 +714,28 @@ mod tests {
         put("shots/a.png", b"first");
         assert_eq!(run(), (0, 1));
         assert!(!share.join("shots/a.png").exists());
-        let zips = std::fs::read_dir(share.join("shots")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "zip")).count();
-        assert_eq!(zips, 1);
+        let zips = || std::fs::read_dir(share.join("shots")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "zip")).collect::<Vec<_>>();
+        assert_eq!(zips().len(), 1);
+        // The archive was cut off since: packed again rather than deleted.
+        std::fs::File::options().write(true).open(&zips()[0]).unwrap().set_len(50).unwrap();
+        put("shots/a.png", b"first");
+        assert_eq!(run(), (1, 1));
+        assert_eq!(zips().len(), 2);
+    }
+
+    #[test]
+    fn a_huge_age_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.archive.older_than_days = u32::MAX;
+        let mut o = toml::Table::new();
+        o.insert("directory".into(), toml::Value::String(dir.path().to_str().unwrap().into()));
+        config.uploaders.insert("shared_folder".into(), o);
+        let env = Env { registry: std::sync::Arc::new(Registry::new(vec![])), config, secrets: Secrets::default() };
+        let opts = Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: archive::Lock::None };
+        let mut s = Summary::default();
+        run_destination(&env, "shared_folder", &opts, &Mutex::new(History::open_in_memory().unwrap()), &AtomicBool::new(false), &|_| {}, &mut s);
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
     }
 
     #[test]

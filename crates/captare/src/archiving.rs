@@ -1,7 +1,7 @@
 //! Archiving old captures: the daily run, "Archive Now", and what the viewer needs.
 //! The work itself is in [`captare_tools::archive`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{bail, Result};
 use captare_core::config::{ArchiveEncryption, Config, Secrets};
 use captare_core::history::{ArchivedFile, EntryKind, History};
-use captare_tools::archive::{self, Group, KeyKind, Lock, Options, SecretString};
+use captare_tools::archive::{self, Group, KeyKind, Lock, Options, SecretString, Unlock};
 use gpui::{App, AppContext as _};
 
 use crate::i18n::tr;
@@ -153,6 +153,11 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
         }
     );
     let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
+    let password = match &opts.lock {
+        Lock::Password(p) => Some(p.clone()),
+        _ => remote.and_then(|e| e.secrets.get(PASSWORD_KEY)).map(|p| SecretString::from(p.to_string())),
+    };
+    let opener = Opener { unlock: Unlock { password, key_file: cfg.archive.key_file.clone() }, scratch: work_dir().join("check") };
     let known = match archived_before(history, None) {
         Ok(k) => k,
         Err(e) => {
@@ -168,8 +173,9 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
             break;
         }
         progress(&g.stem);
-        archive_group(g, &opts, &known, cfg.archive.encryption == ArchiveEncryption::PostQuantum, history, &mut s);
+        archive_group(g, &opts, &known, &opener, cfg.archive.encryption == ArchiveEncryption::PostQuantum, history, &mut s);
     }
+    let _ = std::fs::remove_dir_all(&opener.scratch);
     if let Some(env) = remote {
         for id in &cfg.archive.destinations {
             if CANCEL.load(Ordering::Relaxed) {
@@ -207,22 +213,68 @@ pub fn archived_before(history: &Mutex<History>, dest: Option<&str>) -> Result<A
     Ok(out)
 }
 
-/// The archive is there and looks like one.
-fn opens(archive: &Path) -> bool {
-    std::fs::metadata(archive).is_ok_and(|m| m.is_file() && m.len() > 0) && archive::locked(archive).is_ok()
+/// Opens earlier archives, to see whether they really hold a file.
+struct Opener {
+    unlock: Unlock,
+    /// For decrypted copies.
+    scratch: PathBuf,
+}
+
+/// Whether an earlier archive has a file.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    /// Not, or in a damaged one.
+    No,
+    Yes,
+    /// It should, but the archive can't be opened here to make sure.
+    Locked,
+}
+
+/// Look for a group's files in the archives made for it before, and compare them.
+fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> Vec<Before> {
+    let mut archives: BTreeMap<&Path, Vec<usize>> = BTreeMap::new();
+    for (i, m) in g.members.iter().enumerate() {
+        let date = chrono::DateTime::<chrono::Local>::from(m.modified).timestamp_millis();
+        for f in known.get(&(m.name.clone(), m.size, date)).into_iter().flatten() {
+            let name = f.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if f.archive.parent() == Some(g.dir.as_path()) && archive::is_named_for(&name, &g.stem) && f.archive.is_file() {
+                archives.entry(&f.archive).or_default().push(i);
+            }
+        }
+    }
+    let mut out = vec![Before::No; g.members.len()];
+    for (path, mut files) in archives {
+        // One file can be recorded for several History entries.
+        files.dedup();
+        let members: Vec<_> = files.iter().map(|&i| &g.members[i]).collect();
+        match archive::holds(path, &members, &opener.unlock, &opener.scratch) {
+            Ok(held) => files.iter().zip(held).filter(|(_, h)| *h).for_each(|(&i, _)| out[i] = Before::Yes),
+            Err(e) if archive::locked_out(&e).is_some() => {
+                log::warn!("{} files stay beside {}, which can't be opened to check them: {e:#}", files.len(), path.display());
+                files.iter().for_each(|&i| {
+                    if out[i] == Before::No {
+                        out[i] = Before::Locked;
+                    }
+                });
+            }
+            Err(e) => log::warn!("{} can't be read; its files that are still here are packed again: {e:#}", path.display()),
+        }
+    }
+    out
 }
 
 /// Archive one group on this computer. Files an earlier run archived but couldn't delete
 /// are only deleted, not packed again.
-fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, want_pq: bool, history: &Mutex<History>, s: &mut Summary) {
-    let mut checked: HashMap<PathBuf, bool> = HashMap::new();
-    let (again, new): (Vec<_>, Vec<_>) = std::mem::take(&mut g.members).into_iter().partition(|m| {
-        let date = chrono::DateTime::<chrono::Local>::from(m.modified).timestamp_millis();
-        known.get(&(m.name.clone(), m.size, date)).into_iter().flatten().any(|f| {
-            let name = f.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            f.archive.parent() == Some(g.dir.as_path()) && archive::is_named_for(&name, &g.stem) && *checked.entry(f.archive.clone()).or_insert_with(|| opens(&f.archive))
-        })
-    });
+fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &Opener, want_pq: bool, history: &Mutex<History>, s: &mut Summary) {
+    let before = archived_already(&g, known, opener);
+    let (mut again, mut new) = (Vec::new(), Vec::new());
+    for (m, b) in std::mem::take(&mut g.members).into_iter().zip(before) {
+        match b {
+            Before::Yes => again.push(m),
+            Before::No => new.push(m),
+            Before::Locked => s.not_deleted += 1,
+        }
+    }
     let count = |s: &mut Summary, r: archive::Removed| {
         s.files += r.files;
         s.kept += r.kept;
@@ -338,13 +390,13 @@ fn report(s: &Summary, manual: bool, cx: &App) {
     use crate::ui::widgets::human_size;
     let mut notes = Vec::new();
     if s.kept > 0 {
-        notes.push(trf!("{count} files changed since they were packed and were kept", count = s.kept));
+        notes.push(trn!("{n} file changed since it was packed and was kept", "{n} files changed since they were packed and were kept", s.kept));
     }
     if s.not_deleted > 0 {
         notes.push(trf!("{count} archived files couldn't be deleted; Captare tries again on the next run", count = s.not_deleted));
     }
     if s.too_large > 0 {
-        notes.push(trf!("{count} files are too large to archive on their destination", count = s.too_large));
+        notes.push(trn!("{n} file is too large to archive on its destination", "{n} files are too large to archive on their destination", s.too_large));
     }
     if s.classic_fallback {
         notes.push(tr("Locked with classic keys: no post-quantum key is set").to_string());
@@ -352,7 +404,7 @@ fn report(s: &Summary, manual: bool, cx: &App) {
     notes.extend(s.errors.iter().cloned());
     if s.archives > 0 {
         let body = trf!(
-            "{files} files into {archives} archives: {before} → {after}",
+            "Files: {files}, archives: {archives}, {before} → {after}",
             files = s.files,
             archives = s.archives,
             before = human_size(s.bytes_in),
@@ -375,12 +427,16 @@ fn report(s: &Summary, manual: bool, cx: &App) {
 pub fn start(cx: &mut App) {
     let history = AppState::get(cx).history.clone();
     let roots = roots(AppState::config(cx));
+    // Runs once the windows are closed, so no player has a file open any more.
+    cx.on_app_quit(|_| async { clean_scratch() }).detach();
     cx.spawn(async move |cx| {
         let any = cx
             .background_spawn(async move {
                 clean_scratch();
-                // Plain archives left when Captare was closed while locking one.
+                // Left when Captare was closed while archiving: what it worked with, and plain
+                // archives it was locking. Not while `captare archive` runs.
                 if let Some(_lock) = lock_file() {
+                    let _ = std::fs::remove_dir_all(work_dir());
                     archive::remove_leftovers(&roots);
                 }
                 let files = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable")).and_then(|h| Ok(h.archived_files(None)?));
@@ -417,18 +473,55 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// Private folder for files taken out of archives to open, and decrypted copies.
+/// Private folder for files taken out of archives to open, and decrypted copies. Not in the
+/// runtime folder: on Linux that is kept in memory, and videos and archives are large.
 pub fn scratch_dir() -> PathBuf {
-    captare_core::paths::runtime_dir().join("archive-view")
+    captare_core::paths::cache_dir().join("run").join("archive-view")
 }
 
-/// Remove what the viewer took out in an earlier session.
-pub fn clean_scratch() {
-    if let Err(e) = std::fs::remove_dir_all(scratch_dir())
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("files taken out of archives are still in {}: {e}", scratch_dir().display());
+/// What a run works with; only for the one holding [`lock_file`].
+pub fn work_dir() -> PathBuf {
+    scratch_dir().join("work")
+}
+
+/// Remove what the viewers took out, at the start and the end of the app.
+fn clean_scratch() {
+    clean(&scratch_dir(), &|p| p == work_dir());
+}
+
+/// The archive viewer was closed: remove what it took out, but not the files `opened` in other
+/// programs (by id) and the archives downloaded from destinations.
+pub fn clean_viewed(opened: &HashSet<i64>) {
+    let dir = scratch_dir();
+    let files = dir.join("open");
+    let keep = opened.iter().map(|id| files.join(id.to_string())).chain(["remote", "links"].map(|d| dir.join(d))).chain([work_dir()]).collect::<HashSet<_>>();
+    clean(&dir, &|p| keep.contains(p));
+}
+
+fn clean(dir: &Path, keep: &dyn Fn(&Path) -> bool) {
+    match empty(dir, keep) {
+        0 => {}
+        n => log::warn!("{n} files taken out of archives are still in {}: another program uses them", dir.display()),
     }
+}
+
+/// Remove everything in `dir` that can be, except what to `keep`; how many files are left.
+fn empty(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> usize {
+    let mut left = 0;
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if keep(&path) {
+            continue;
+        }
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            left += empty(&path, keep);
+            // Stays when something in it does.
+            let _ = std::fs::remove_dir(&path);
+        } else if std::fs::remove_file(&path).is_err() {
+            left += 1;
+        }
+    }
+    left
 }
 
 #[cfg(test)]
@@ -449,10 +542,15 @@ mod tests {
 
     /// Archive everything old under `root`, as a run does.
     fn run_in(root: &Path, history: &Mutex<History>) -> Summary {
+        run_with(root, &opts(), &Unlock::default(), history)
+    }
+
+    fn run_with(root: &Path, opts: &Options, unlock: &Unlock, history: &Mutex<History>) -> Summary {
         let mut s = Summary::default();
         let known = archived_before(history, None).unwrap();
         for g in archive::plan(&[root.to_path_buf()], 90) {
-            archive_group(g, &opts(), &known, false, history, &mut s);
+            let opener = Opener { unlock: unlock.clone(), scratch: root.join(".scratch") };
+            archive_group(g, opts, &known, &opener, false, history, &mut s);
         }
         s
     }
@@ -503,6 +601,78 @@ mod tests {
         let s = run_in(dir.path(), &history);
         assert_eq!((s.archives, s.files), (1, 1));
         assert_eq!(archives(dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn originals_are_not_deleted_for_a_damaged_archive() {
+        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        for format in ArchiveFormat::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let history = Mutex::new(History::open_in_memory().unwrap());
+            let opts = Options { format, ..opts() };
+            let a = dir.path().join("2020-01/a.png");
+            // Doesn't get smaller, so that half of the archive isn't the whole file.
+            let mut n = 1u32;
+            let data: Vec<u8> = std::iter::repeat_with(|| { n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (n >> 24) as u8 }).take(100_000).collect();
+            old_file(&a, &data, old);
+            let run = || run_with(dir.path(), &opts, &Unlock::default(), &history);
+            assert_eq!(run().archives, 1);
+            let archive = dir.path().join(format!("2020-01.{}", format.extension()));
+            let len = std::fs::metadata(&archive).unwrap().len();
+            std::fs::File::options().write(true).open(&archive).unwrap().set_len(len / 2).unwrap();
+            // Put back from a backup.
+            old_file(&a, &data, old);
+            let s = run();
+            assert_eq!((s.archives, s.files), (1, 1), "{format:?}");
+            // Another file that only looks the same isn't in the archive.
+            old_file(&a, &vec![7; data.len()], old);
+            assert_eq!(run().archives, 1, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn originals_stay_while_their_archive_cannot_be_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = Mutex::new(History::open_in_memory().unwrap());
+        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        let pair = archive::keys::KeyPair::generate(KeyKind::PostQuantum);
+        let a = dir.path().join("2020-01/a.png");
+        for format in [ArchiveFormat::SevenZ, ArchiveFormat::TarZst] {
+            let opts = Options { format, level: ArchiveLevel::Fast, lock: Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum } };
+            old_file(&a, format.extension().as_bytes(), old);
+            assert_eq!(run_with(dir.path(), &opts, &Unlock::default(), &history).archives, 1);
+            old_file(&a, format.extension().as_bytes(), old);
+            // Neither deleted unseen nor packed again on every run.
+            let s = run_with(dir.path(), &opts, &Unlock::default(), &history);
+            assert_eq!((s.archives, s.files, s.not_deleted), (0, 0, 1), "{format:?}");
+            assert!(a.exists());
+            let key_file = dir.path().join(".key");
+            std::fs::write(&key_file, pair.identity_file_text()).unwrap();
+            let s = run_with(dir.path(), &opts, &Unlock { password: None, key_file: Some(key_file) }, &history);
+            assert_eq!((s.archives, s.files, s.not_deleted), (0, 1, 0), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn files_taken_out_are_removed_but_not_those_in_use() {
+        assert!(scratch_dir().starts_with(captare_core::paths::cache_dir()));
+        let t = tempfile::tempdir().unwrap();
+        let p = |n: &str| t.path().join(n);
+        for n in ["work/files/a.png", "open/1/a.png", "open/2/b.png", "copy.7z"] {
+            std::fs::create_dir_all(p(n).parent().unwrap()).unwrap();
+            std::fs::write(p(n), b"x").unwrap();
+        }
+        assert_eq!(empty(t.path(), &|d| d == p("work") || d == p("open/2")), 0);
+        assert!(p("work/files/a.png").exists() && p("open/2/b.png").exists());
+        assert!(!p("open/1").exists() && !p("copy.7z").exists());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            std::fs::write(p("later.png"), b"x").unwrap();
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(1).open(p("open/2/b.png")).unwrap();
+            assert_eq!(empty(t.path(), &|_| false), 1);
+            assert!(p("open/2/b.png").exists() && !p("work").exists() && !p("later.png").exists());
+        }
     }
 
     #[cfg(windows)]

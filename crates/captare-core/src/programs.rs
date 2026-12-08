@@ -83,8 +83,51 @@ pub const BUNDLED_FFMPEG: &str = "9.1";
 pub const FFMPEG_VERSION_FILE: &str = "FFmpeg-VERSION.txt";
 
 fn downloaded_version() -> Option<String> {
-    let v = std::fs::read_to_string(downloads_dir().join(FFMPEG_VERSION_FILE)).ok()?;
+    version_note(&downloads_dir())
+}
+
+fn version_note(dir: &Path) -> Option<String> {
+    let v = std::fs::read_to_string(dir.join(FFMPEG_VERSION_FILE)).ok()?;
     Some(v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The downloaded ffmpeg, when it isn't used any more: the package has one that is as new.
+pub fn unused_download() -> Option<PathBuf> {
+    unused_in(&package_dir(&current_exe().ok()?)?, &downloads_dir())
+}
+
+fn unused_in(package: &Path, downloads: &Path) -> Option<PathBuf> {
+    let ffmpeg_in = |d: &Path| search("ffmpeg", std::iter::once(d.to_path_buf()));
+    let newer = version_note(downloads).is_some_and(|v| crate::version::is_newer(&v, BUNDLED_FFMPEG));
+    if newer || package == downloads || ffmpeg_in(package).is_none() {
+        return None;
+    }
+    ffmpeg_in(downloads)
+}
+
+/// This program's file, also after an update has replaced it: Linux then adds "(deleted)"
+/// to its name.
+pub fn current_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(without_deleted)
+}
+
+fn without_deleted(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")) {
+        Some(e) if !exe.exists() => e.into(),
+        _ => exe,
+    }
+}
+
+/// The AppImage this program runs from. `APPIMAGE` alone doesn't tell: every program started
+/// from another AppImage (an editor's terminal) has that one's.
+pub fn appimage() -> Option<PathBuf> {
+    let var = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    appimage_of(&current_exe().ok()?, var("APPIMAGE")?, &var("APPDIR")?)
+}
+
+fn appimage_of(exe: &Path, image: PathBuf, mounted: &Path) -> Option<PathBuf> {
+    let inside = |d: &Path| d.is_absolute() && d.parent().is_some() && exe.starts_with(d);
+    (image.is_file() && (inside(mounted) || mounted.canonicalize().is_ok_and(|d| inside(&d)))).then_some(image)
 }
 
 /// The version of Captare's own copy ([`own_ffmpeg`]).
@@ -324,6 +367,51 @@ mod tests {
             // Not installed: a build in its target folder.
             assert_eq!(package_dir(Path::new("/src/target/release/captare")), None);
         }
+    }
+
+    #[test]
+    fn a_replaced_program_keeps_its_name() {
+        assert_eq!(without_deleted("/usr/bin/captare (deleted)".into()), PathBuf::from("/usr/bin/captare"));
+        assert_eq!(without_deleted("/usr/bin/captare".into()), PathBuf::from("/usr/bin/captare"));
+    }
+
+    #[test]
+    fn another_programs_appimage_is_not_captares() {
+        let t = tempfile::tempdir().unwrap();
+        let (image, mounted) = (t.path().join("Some.AppImage"), t.path().join("mount"));
+        std::fs::write(&image, b"x").unwrap();
+        let of = |exe: &Path, mounted: &Path| appimage_of(exe, image.clone(), mounted);
+        assert_eq!(of(&mounted.join("usr/bin/captare"), &mounted), Some(image.clone()));
+        assert_eq!(of(&t.path().join("usr/bin/captare"), &mounted), None);
+        assert_eq!(of(&t.path().join("usr/bin/captare"), Path::new("")), None);
+        assert_eq!(appimage_of(&mounted.join("captare"), t.path().join("gone"), &mounted), None);
+    }
+
+    #[test]
+    fn a_download_goes_once_the_package_is_as_new() {
+        let t = tempfile::tempdir().unwrap();
+        let (package, downloads) = (t.path().join("package"), t.path().join("downloads"));
+        let file = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let put = |d: &Path| {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join(file), b"x").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(d.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        let note = |v: &str| std::fs::write(downloads.join(FFMPEG_VERSION_FILE), v).unwrap();
+        let found = || unused_in(&package, &downloads).map(|p| p.parent().unwrap().to_path_buf());
+        put(&downloads);
+        note(BUNDLED_FFMPEG);
+        assert_eq!(found(), None, "the package has none");
+        put(&package);
+        assert_eq!(found(), Some(downloads.clone()));
+        note("999.1");
+        assert_eq!(found(), None, "the download is newer");
+        std::fs::remove_dir_all(&downloads).unwrap();
+        assert_eq!(found(), None);
     }
 
     /// The recorder's failure on a PC that had ffmpeg: the app's `PATH` lacked its folder.

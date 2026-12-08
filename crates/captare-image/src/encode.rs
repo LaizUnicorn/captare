@@ -24,6 +24,15 @@ impl Default for EncodeOptions {
     }
 }
 
+/// The largest width and height a format can hold.
+pub fn max_side(format: ImageFormat) -> u32 {
+    match format {
+        ImageFormat::Webp => 16_384,
+        ImageFormat::Jpeg | ImageFormat::Gif => 65_535,
+        ImageFormat::Png | ImageFormat::Bmp | ImageFormat::Tiff => i32::MAX as u32,
+    }
+}
+
 /// Encode an image. JPEG and BMP have no alpha, so the image is composited on white.
 pub fn encode(img: &RgbaImage, o: &EncodeOptions) -> Result<Vec<u8>> {
     let start = std::time::Instant::now();
@@ -31,7 +40,11 @@ pub fn encode(img: &RgbaImage, o: &EncodeOptions) -> Result<Vec<u8>> {
     if w == 0 || h == 0 {
         bail!("cannot encode an empty image");
     }
-    let mut out = Vec::with_capacity((w * h) as usize / 2);
+    let max = max_side(o.format);
+    if w.max(h) > max {
+        bail!("a {} image can be at most {max} pixels wide and high, this one is {w}×{h}; use another format, such as PNG", o.format.extension().to_uppercase());
+    }
+    let mut out = Vec::with_capacity(w as usize * h as usize / 2);
     match o.format {
         ImageFormat::Png => {
             let c = match o.png_compression {
@@ -235,12 +248,16 @@ pub fn thumbnail(img: &RgbaImage, max_w: u32, max_h: u32) -> RgbaImage {
     }
     let tw = ((w as f64 * s).round() as u32).max(1);
     let th = ((h as f64 * s).round() as u32).max(1);
+    let filter = imageops::FilterType::CatmullRom;
     if s < 0.25 {
         // Fast box pre-reduction to 2× target, then a quality filter.
-        let pre = imageops::thumbnail(img, (tw * 2).min(w), (th * 2).min(h));
-        imageops::resize(&pre, tw, th, imageops::FilterType::CatmullRom)
+        let (pw, ph) = ((tw * 2).min(w), (th * 2).min(h));
+        match crate::ops::weighted(img) {
+            Some(p) => crate::ops::unweighted(&imageops::resize(&imageops::thumbnail(&p, pw, ph), tw, th, filter)),
+            None => imageops::resize(&imageops::thumbnail(img, pw, ph), tw, th, filter),
+        }
     } else {
-        imageops::resize(img, tw, th, imageops::FilterType::CatmullRom)
+        crate::ops::resize(img, tw, th, filter)
     }
 }
 

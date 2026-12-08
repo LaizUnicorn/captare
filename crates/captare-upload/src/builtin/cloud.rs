@@ -83,8 +83,8 @@ impl Uploader for Dropbox {
             oauth::client_fields("Create an app (Scoped access, App folder or Full Dropbox, permissions files.content.write + sharing.write) at https://www.dropbox.com/developers/apps and copy its App key.", false),
             vec![
                 SettingField::new("path", "Folder", Text).default("/Captare/%y-%mo"),
-                SettingField::new("share", "Create a shared link", Bool).default("true"),
-                SettingField::new("direct", "Direct (raw) link", Bool).default("false"),
+                SettingField::new("share", "Create a Shared Link", Bool).default("true"),
+                SettingField::new("direct", "Direct (raw) Link", Bool).default("false"),
             ],
         )
     }
@@ -180,7 +180,7 @@ impl Uploader for OneDrive {
             oauth::client_fields("Register an app in Microsoft Entra (App registrations → New registration, \"Personal Microsoft accounts\" or any), add the redirect URI under \"Mobile and desktop applications\", and copy the Application (client) ID.", false),
             vec![
                 SettingField::new("path", "Folder", Text).default("Captare/%y-%mo"),
-                SettingField::new("share", "Create an anonymous view link", Bool).default("true"),
+                SettingField::new("share", "Create an Anonymous View Link", Bool).default("true"),
             ],
         )
     }
@@ -242,7 +242,9 @@ impl Uploader for OneDrive {
         };
         let id = json_str(&item, &["id"]).ok_or_else(|| anyhow!("OneDrive returned no item id"))?.to_string();
         let url = json_str(&item, &["webUrl"]).map(str::to_string);
-        let mut res = UploadResult { url, host: "OneDrive".into(), response: crate::truncate(&item.to_string(), 4096), updated_secrets: updated, ..Default::default() };
+        // "shot 1.png" when the name was taken.
+        let remote_name = json_str(&item, &["name"]).map(str::to_string);
+        let mut res = UploadResult { url, host: "OneDrive".into(), response: crate::truncate(&item.to_string(), 4096), updated_secrets: updated, remote_name, ..Default::default() };
         let share = || -> Result<Option<String>> {
             let r = ctx.send(
                 Request::post(format!("{graph}/v1.0/me/drive/items/{}/createLink", pct(&id)))
@@ -320,8 +322,8 @@ impl Uploader for GoogleDrive {
             oauth::client_fields(GOOGLE_HELP, true),
             vec![
                 SettingField::new("folder_id", "Folder ID (optional)", Text).help("The ID at the end of the folder's URL. Empty = My Drive root."),
-                SettingField::new("public", "Anyone with the link can view", Bool).default("true"),
-                SettingField::new("direct", "Direct download link", Bool).default("false"),
+                SettingField::new("public", "Anyone with the Link Can View", Bool).default("true"),
+                SettingField::new("direct", "Direct Download Link", Bool).default("false"),
             ],
         )
     }
@@ -399,7 +401,7 @@ impl Uploader for YouTube {
             oauth::client_fields(GOOGLE_HELP, true),
             vec![
                 SettingField::new("privacy", "Privacy", Choice(vec!["private".into(), "unlisted".into(), "public".into()])).default("unlisted"),
-                SettingField::new("short_link", "Use youtu.be short link", Bool).default("true"),
+                SettingField::new("short_link", "Use youtu.be Short Link", Bool).default("true"),
             ],
         )
     }
@@ -460,9 +462,9 @@ impl Uploader for GoogleCloudStorage {
             oauth::client_fields(GOOGLE_HELP, true),
             vec![
                 SettingField::new("bucket", "Bucket", Text),
-                SettingField::new("path", "Object path", Text).default("%y/%mo"),
-                SettingField::new("public", "Make object public (predefinedAcl=publicRead)", Bool).default("false"),
-                SettingField::new("public_url", "Custom domain (optional)", Text).help("e.g. https://cdn.example.com"),
+                SettingField::new("path", "Object Path", Text).default("%y/%mo"),
+                SettingField::new("public", "Make Object Public (predefinedAcl=publicRead)", Bool).default("false"),
+                SettingField::new("public_url", "Custom Domain (optional)", Text).help("e.g. https://cdn.example.com"),
             ],
         )
     }
@@ -527,8 +529,8 @@ impl Uploader for BoxCom {
             oauth::client_fields("Box Developer Console → Create Platform App → Custom App → User Authentication (OAuth 2.0); add the redirect URI and copy the client ID and secret.", true),
             vec![
                 SettingField::new("folder_id", "Folder ID", Text).default("0").help("0 = All Files"),
-                SettingField::new("share", "Create an open shared link", Bool).default("true"),
-                SettingField::new("direct", "Direct download link", Bool).default("false"),
+                SettingField::new("share", "Create an Open Shared Link", Bool).default("true"),
+                SettingField::new("direct", "Direct Download Link", Bool).default("false"),
             ],
         )
     }

@@ -8,7 +8,7 @@
 //! GSettings, xfconf or settings.ini; see [`captare_capture::services::probe_look`]).
 //! The accent comes from the portal's `accent-color` where the desktop sets one.
 
-use gpui::{App, AppContext as _, Global, Rgba, Window, WindowAppearance};
+use gpui::{App, AppContext as _, Global, Rgba, WindowAppearance};
 
 use captare_core::config::Theme as ThemePref;
 
@@ -157,15 +157,14 @@ impl Theme {
     }
 
     /// Re-detect (e.g. when the system switches dark/light) and store globally.
-    pub fn refresh(window: &Window, cx: &mut App) {
+    pub fn follow_system(appearance: WindowAppearance, cx: &mut App) {
         let (pref, accent) = {
             let st = cx.global::<crate::state::AppState>();
             let c = &st.config.general;
             let def = captare_core::config::General::default().accent;
             (c.theme, (c.accent != def).then(|| from_core(c.accent)))
         };
-        let t = Theme::detect(pref, window.appearance(), accent);
-        cx.set_global(t);
+        cx.set_global(Theme::detect(pref, appearance, accent));
     }
 }
 

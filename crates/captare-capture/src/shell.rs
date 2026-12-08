@@ -36,11 +36,68 @@ impl Default for Places {
 }
 
 /// The words Explorer shows (translated by the caller).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Labels {
     pub upload: String,
     pub edit: String,
     pub sxcu_type: String,
+}
+
+/// Where starting with Windows is kept. Tests point these somewhere harmless.
+#[derive(Debug, Clone)]
+pub struct Startup {
+    /// Registry key under HKCU whose values Windows runs at sign-in.
+    pub run: String,
+    /// The shortcut the installers up to 0.1.9 put in the Startup folder instead.
+    pub link: PathBuf,
+}
+
+impl Default for Startup {
+    fn default() -> Self {
+        let programs = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Microsoft\\Windows\\Start Menu\\Programs");
+        Self { run: "Software\\Microsoft\\Windows\\CurrentVersion\\Run".into(), link: programs.join("Startup\\Captare.lnk") }
+    }
+}
+
+/// Whether Windows starts Captare at sign-in; `None` when it can't be told.
+#[cfg(windows)]
+pub fn starts_at_sign_in(s: &Startup) -> Option<bool> {
+    if s.link.is_file() {
+        return Some(true);
+    }
+    imp::has_value(&s.run, RUN_VALUE)
+}
+
+/// Let Windows run `command` at sign-in, or (`None`) not start Captare any more.
+#[cfg(windows)]
+pub fn set_start_at_sign_in(command: Option<&str>, s: &Startup) -> Result<()> {
+    use anyhow::Context;
+    match command {
+        Some(c) => imp::write_at(&s.run, &[(RUN_VALUE, c)])?,
+        None => imp::delete_value(&s.run, RUN_VALUE)?,
+    }
+    // Also when switched on: Captare would be started twice.
+    match std::fs::remove_file(&s.link) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("removing {}", s.link.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Take away every entry that starts `exe` or a program that is gone, for uninstalling it.
+/// What another copy of Captare made stays.
+#[cfg(windows)]
+pub fn remove_all(exe: &Path, places: &Places, startup: &Startup) -> Result<()> {
+    let ours = |p: PathBuf| p.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()) || !p.exists();
+    let mut result = Ok(());
+    for which in [Integration::ContextMenu, Integration::SendTo, Integration::Sxcu] {
+        if program(which, places).is_some_and(ours) {
+            result = result.and(set(which, false, exe, &Labels::default(), places));
+        }
+    }
+    if imp::read_at(&startup.run, RUN_VALUE).and_then(|c| program_of(&c)).is_some_and(ours) {
+        result = result.and(imp::delete_value(&startup.run, RUN_VALUE));
+    }
+    result
 }
 
 pub fn supported() -> bool {
@@ -53,8 +110,13 @@ const UPLOAD_KEY: &str = "*\\shell\\Captare.Upload";
 /// Folders (`*` covers files only); the upload expands the folder's files.
 #[cfg(windows)]
 const FOLDER_KEY: &str = "Directory\\shell\\Captare.Upload";
+/// "Upload with Captare" as the installers up to 0.1.9 wrote it.
+#[cfg(windows)]
+const OLD_UPLOAD_KEY: &str = "*\\shell\\CaptareUpload";
 #[cfg(windows)]
 const EDIT_KEY: &str = "SystemFileAssociations\\image\\shell\\Captare.Edit";
+#[cfg(windows)]
+const RUN_VALUE: &str = "Captare";
 #[cfg(windows)]
 const SXCU_EXT: &str = ".sxcu";
 #[cfg(windows)]
@@ -90,7 +152,7 @@ mod imp {
     use super::*;
     use anyhow::Context;
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_ANY, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
     };
     use windows::core::{HSTRING, PCWSTR};
 
@@ -100,11 +162,16 @@ mod imp {
 
     /// Create `sub` and set its values (`""` = the default value).
     pub fn write(places: &Places, sub: &str, values: &[(&str, &str)]) -> Result<()> {
+        write_at(&format!("{}\\{sub}", places.classes), values)
+    }
+
+    /// [`write`] for a whole path under HKCU.
+    pub fn write_at(sub: &str, values: &[(&str, &str)]) -> Result<()> {
         let mut key = HKEY::default();
         // SAFETY: a key under HKCU created for writing and closed below; the values are
         // NUL-terminated UTF-16 buffers that outlive the calls.
         unsafe {
-            RegCreateKeyW(HKEY_CURRENT_USER, &full(places, sub), &mut key).ok().with_context(|| format!("creating {sub}"))?;
+            RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(sub), &mut key).ok().with_context(|| format!("creating {sub}"))?;
             let mut r = Ok(());
             for (name, value) in values {
                 let v: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
@@ -131,6 +198,23 @@ mod imp {
         }
     }
 
+    /// Whether the key at `path` under HKCU has the value `name`; `None` when it can't be read.
+    pub fn has_value(path: &str, name: &str) -> Option<bool> {
+        // SAFETY: only asks for the value, without a buffer.
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_ANY, None, None, None) };
+        match r.0 {
+            0 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn delete_value(path: &str, name: &str) -> Result<()> {
+        // SAFETY: deletes one value under HKCU; a missing one is fine.
+        let r = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name)) };
+        if r.is_ok() || r.0 == 2 { Ok(()) } else { Err(anyhow::anyhow!("deleting {name} in {path}: error {}", r.0)) }
+    }
+
     pub fn exists(places: &Places, sub: &str) -> bool {
         let mut key = HKEY::default();
         // SAFETY: opens a key for reading and closes it.
@@ -145,10 +229,15 @@ mod imp {
 
     /// The default value of `sub`.
     pub fn read(places: &Places, sub: &str) -> Option<String> {
+        read_at(&format!("{}\\{sub}", places.classes), "")
+    }
+
+    /// [`read`] for a value (`""` = the default one) of a whole path under HKCU.
+    pub fn read_at(path: &str, name: &str) -> Option<String> {
         let mut buf = vec![0u16; 2048];
         let mut len = (buf.len() * 2) as u32;
         // SAFETY: reads a string value into a buffer whose size is passed along.
-        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &full(places, sub), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) };
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) };
         if r.is_err() {
             return None;
         }
@@ -222,7 +311,7 @@ pub fn is_on(which: Integration, places: &Places) -> bool {
     #[cfg(windows)]
     {
         match which {
-            Integration::ContextMenu => imp::exists(places, &format!("{UPLOAD_KEY}\\command")),
+            Integration::ContextMenu => [UPLOAD_KEY, OLD_UPLOAD_KEY].iter().any(|k| imp::exists(places, &format!("{k}\\command"))),
             Integration::SendTo => places.send_to.join(LINK_NAME).is_file(),
             Integration::Sxcu => imp::read(places, SXCU_EXT).as_deref() == Some(SXCU_CLASS) && imp::exists(places, &format!("{SXCU_CLASS}\\shell\\open\\command")),
         }
@@ -239,7 +328,7 @@ pub fn program(which: Integration, places: &Places) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         match which {
-            Integration::ContextMenu => imp::read(places, &format!("{UPLOAD_KEY}\\command")).and_then(|c| program_of(&c)),
+            Integration::ContextMenu => [UPLOAD_KEY, OLD_UPLOAD_KEY].iter().find_map(|k| imp::read(places, &format!("{k}\\command"))).and_then(|c| program_of(&c)),
             Integration::SendTo => imp::link_target(&places.send_to.join(LINK_NAME)),
             Integration::Sxcu => imp::read(places, &format!("{SXCU_CLASS}\\shell\\open\\command")).and_then(|c| program_of(&c)),
         }
@@ -265,9 +354,11 @@ pub fn set(which: Integration, on: bool, exe: &Path, labels: &Labels, places: &P
                 imp::write(places, &format!("{FOLDER_KEY}\\command"), &[("", &upload_command(exe))])?;
                 imp::write(places, EDIT_KEY, &[("", &labels.edit), ("Icon", &icon)])?;
                 imp::write(places, &format!("{EDIT_KEY}\\command"), &[("", &edit_command(exe))])?;
+                imp::delete(places, OLD_UPLOAD_KEY)?;
             }
             (Integration::ContextMenu, false) => {
                 imp::delete(places, UPLOAD_KEY)?;
+                imp::delete(places, OLD_UPLOAD_KEY)?;
                 imp::delete(places, FOLDER_KEY)?;
                 imp::delete(places, EDIT_KEY)?;
             }
@@ -321,6 +412,63 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn uninstalling_takes_away_only_its_own_entries() {
+        let dir = std::env::temp_dir().join(format!("captare-remove-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, other) = (dir.join("captare.exe"), dir.join("other.exe"));
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+        let root = format!("Software\\CaptareTest{}Remove", std::process::id());
+        let places = Places { classes: format!("{root}\\Classes"), send_to: dir.clone() };
+        let startup = Startup { run: format!("{root}\\Run"), link: dir.join("Startup.lnk") };
+        let labels = Labels { upload: "Upload with Captare".into(), edit: "Edit with Captare".into(), sxcu_type: "ShareX Custom Uploader".into() };
+        let all = [Integration::ContextMenu, Integration::SendTo, Integration::Sxcu];
+        for (owner, left) in [(&exe, false), (&other, true)] {
+            for which in all {
+                set(which, true, owner, &labels, &places).unwrap();
+            }
+            set_start_at_sign_in(Some(&format!("\"{}\" --background", owner.display())), &startup).unwrap();
+            remove_all(&exe, &places, &startup).unwrap();
+            for which in all {
+                assert_eq!(is_on(which, &places), left, "{which:?}");
+            }
+            assert_eq!(starts_at_sign_in(&startup), Some(left));
+        }
+        // SAFETY: removes the scratch key.
+        unsafe {
+            let _ = windows::Win32::System::Registry::RegDeleteTreeW(windows::Win32::System::Registry::HKEY_CURRENT_USER, &windows::core::HSTRING::from(root));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn starting_with_windows_in_a_scratch_key() {
+        let dir = std::env::temp_dir().join(format!("captare-startup-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = format!("Software\\CaptareTest{}Startup", std::process::id());
+        let s = Startup { run: format!("{root}\\Run"), link: dir.join("Captare.lnk") };
+        assert_eq!(starts_at_sign_in(&s), Some(false));
+        set_start_at_sign_in(None, &s).unwrap();
+        // The installer's shortcut counts, and goes whichever way the switch is set.
+        for command in [None, Some("\"C:\\Captare Test\\captare.exe\" --background")] {
+            std::fs::write(&s.link, b"").unwrap();
+            assert_eq!(starts_at_sign_in(&s), Some(true));
+            set_start_at_sign_in(command, &s).unwrap();
+            assert!(!s.link.exists());
+            assert_eq!(starts_at_sign_in(&s), Some(command.is_some()));
+        }
+        set_start_at_sign_in(None, &s).unwrap();
+        assert_eq!(starts_at_sign_in(&s), Some(false));
+        // SAFETY: removes the scratch key.
+        unsafe {
+            let _ = windows::Win32::System::Registry::RegDeleteTreeW(windows::Win32::System::Registry::HKEY_CURRENT_USER, &windows::core::HSTRING::from(root));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn switches_on_and_off_in_a_scratch_key() {
         let dir = std::env::temp_dir().join(format!("captare-shell-test-{}", std::process::id()));
         let places = Places { classes: format!("Software\\CaptareTest{}\\Classes", std::process::id()), send_to: dir.join("SendTo") };
@@ -338,6 +486,14 @@ mod tests {
             assert!(!is_on(which, &places), "{which:?}");
         }
         assert!(!imp::exists(&places, FOLDER_KEY));
+        // The entry the installers used to write: shown as on, replaced, and removed.
+        for on in [false, true] {
+            imp::write(&places, &format!("{OLD_UPLOAD_KEY}\\command"), &[("", &upload_command(exe))]).unwrap();
+            assert!(is_on(Integration::ContextMenu, &places));
+            set(Integration::ContextMenu, on, exe, &labels, &places).unwrap();
+            assert!(!imp::exists(&places, OLD_UPLOAD_KEY));
+            assert_eq!(is_on(Integration::ContextMenu, &places), on);
+        }
         let root = Places { classes: format!("Software\\CaptareTest{}", std::process::id()), send_to: dir.clone() };
         imp::delete(&root, "Classes").unwrap();
         // SAFETY: removes the now-empty scratch parent key.

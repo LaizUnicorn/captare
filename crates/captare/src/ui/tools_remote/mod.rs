@@ -21,6 +21,7 @@ use gpui::{App, Bounds, ClickEvent, Context, ElementId, Entity, Pixels, RenderIm
 use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_area, text_input};
 
 use crate::i18n::tr;
+use crate::import::Prepared;
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
 use crate::ui::widgets::*;

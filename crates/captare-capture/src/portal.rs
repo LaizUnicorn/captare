@@ -312,6 +312,9 @@ fn glob_list(globs: &[&str]) -> String {
     portal_globs(globs).join(" ")
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const CONFIRM_OVERWRITE: &str = "--confirm-overwrite";
+
 /// Arguments for zenity or kdialog. Start directory: the user's home.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn helper_args(helper: DialogHelper, d: &DialogSpec, home: &str) -> Vec<String> {
@@ -320,7 +323,8 @@ fn helper_args(helper: DialogHelper, d: &DialogSpec, home: &str) -> Vec<String> 
         DialogHelper::Zenity => {
             a.extend(["--file-selection".into(), format!("--title={}", d.title)]);
             if d.save {
-                a.push("--save".into());
+                // Version 4 always asks before replacing a file, 3 only with this.
+                a.extend(["--save".into(), CONFIRM_OVERWRITE.into()]);
                 a.push(format!("--filename={home}/{}", d.suggested_name));
             }
             if d.directory {
@@ -373,7 +377,15 @@ fn helper_dialog(d: &DialogSpec) -> Result<Vec<PathBuf>> {
     log::debug!("no FileChooser portal: using {program}");
     let home = captare_core::paths::home().to_string_lossy().into_owned();
     // The dialog stays open as long as the user needs (this runs on a worker thread).
-    let out = Command::new(program).args(helper_args(helper, d, &home)).stdin(Stdio::null()).stderr(Stdio::null()).output()?;
+    let mut args = helper_args(helper, d, &home);
+    let run = |args: &[String]| Command::new(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let mut out = run(&args)?;
+    // A version without that option refuses to start.
+    if !matches!(out.status.code(), Some(0 | 1)) && args.iter().any(|a| a == CONFIRM_OVERWRITE) {
+        log::debug!("{program} ended with {}; trying without {CONFIRM_OVERWRITE}", out.status);
+        args.retain(|a| a != CONFIRM_OVERWRITE);
+        out = run(&args)?;
+    }
     match out.status.code() {
         Some(0) => Ok(parse_helper_output(&String::from_utf8_lossy(&out.stdout))),
         Some(1) => Ok(Vec::new()),
@@ -489,7 +501,7 @@ mod filter_tests {
             ["--file-selection", "--title=Open", "--multiple", "--separator=\n", "--file-filter=Images | *.png *.PNG *.jpg *.JPG"]
         );
         let save = DialogSpec { title: "Save", save: true, suggested_name: "a.png", multiple: false, directory: false, filters: IMAGES };
-        assert_eq!(helper_args(DialogHelper::Zenity, &save, "/home/u"), ["--file-selection", "--title=Save", "--save", "--filename=/home/u/a.png", "--file-filter=Images | *.png *.PNG *.jpg *.JPG"]);
+        assert_eq!(helper_args(DialogHelper::Zenity, &save, "/home/u"), ["--file-selection", "--title=Save", "--save", "--confirm-overwrite", "--filename=/home/u/a.png", "--file-filter=Images | *.png *.PNG *.jpg *.JPG"]);
         let dir = DialogSpec { title: "Folder", save: false, suggested_name: "", multiple: false, directory: true, filters: IMAGES };
         assert_eq!(helper_args(DialogHelper::Zenity, &dir, "/h"), ["--file-selection", "--title=Folder", "--directory"]);
     }

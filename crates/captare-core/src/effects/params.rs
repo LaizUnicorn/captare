@@ -295,7 +295,7 @@ impl ImageEffect {
                 color("shadow_color", "Shadow Color"),
             ],
             DrawParticles { .. } => vec![
-                path("folder", "Image folder (empty = dots)"),
+                path("folder", "Image Folder (empty = dots)"),
                 color("color", "Dot Color"),
                 int("count", "Count", 1, 1000),
                 boolean("background", "Draw Behind Image"),
@@ -306,8 +306,8 @@ impl ImageEffect {
                 int("angle_min", "Min Angle", 0, 360),
                 int("angle_max", "Max Angle", 0, 360),
                 boolean("random_opacity", "Random Opacity"),
-                int("opacity_min", "Min opacity %", 0, 100),
-                int("opacity_max", "Max opacity %", 0, 100),
+                int("opacity_min", "Min Opacity %", 0, 100),
+                int("opacity_max", "Max Opacity %", 0, 100),
                 boolean("no_overlap", "No Overlap"),
                 int("no_overlap_offset", "Overlap Offset", -500, 500),
                 boolean("edge_overlap", "Allow Edge Overlap"),
@@ -419,7 +419,7 @@ impl ImageEffect {
             TemperatureTint { .. } => vec![float("temperature", "Temperature", -100.0, 100.0, 1.0), float("tint", "Tint", -100.0, 100.0, 1.0)],
             ChannelSwap { .. } => {
                 const CH: &[&str] = &["red", "green", "blue", "alpha"];
-                vec![choice("red", "Red from", CH), choice("green", "Green from", CH), choice("blue", "Blue from", CH)]
+                vec![choice("red", "Red From", CH), choice("green", "Green From", CH), choice("blue", "Blue From", CH)]
             }
             Vignette { .. } => vec![float("strength", "Strength", 0.0, 1.0, 0.05), float("size", "Clear Area", 0.0, 1.0, 0.05), color("color", "Color")],
             AddNoise { .. } => vec![float("amount", "Amount", 0.0, 1.0, 0.02), boolean("monochrome", "Monochrome"), int("seed", "Random Seed", 0, 1_000_000)],

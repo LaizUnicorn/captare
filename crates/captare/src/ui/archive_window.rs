@@ -5,7 +5,7 @@
 //! Files are taken out on demand into a private folder to open, or saved where the user
 //! chooses; locked archives ask for their password or private key file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use captare_core::history::{ArchivedFile, EntryKind, RemoteArchive};
@@ -114,6 +114,10 @@ pub struct ArchiveWindow {
     /// Thumbnails being made for the grid, and files already tried.
     thumbs_running: bool,
     thumbs_tried: HashSet<i64>,
+    /// Those of them that failed only because their archive (its path) is locked.
+    thumbs_locked: HashMap<i64, PathBuf>,
+    /// How often a password or key was given.
+    unlocks: u64,
     generation: u64,
     menu: MenuState<MenuKey>,
     list_scroll: gpui::UniformListScrollHandle,
@@ -182,7 +186,7 @@ pub fn open(cx: &mut App) {
         cx.new(|cx| {
             let search = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let password = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
-            let subs = vec![cx.subscribe(&search, |w: &mut ArchiveWindow, _, _: &TextChanged, cx| w.reload(cx))];
+            let subs = vec![cx.subscribe(&search, |w: &mut ArchiveWindow, _, _: &TextChanged, cx| w.reload(cx)), cx.on_release(|_, cx| clean_up(cx))];
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut w = ArchiveWindow {
@@ -205,6 +209,8 @@ pub fn open(cx: &mut App) {
                 player: None,
                 thumbs_running: false,
                 thumbs_tried: HashSet::new(),
+                thumbs_locked: HashMap::new(),
+                unlocks: 0,
                 generation: 0,
                 menu: MenuState::new(),
                 list_scroll: gpui::UniformListScrollHandle::new(),
@@ -223,7 +229,40 @@ pub fn open(cx: &mut App) {
     }
 }
 
+/// Files opened in other programs, which may still need them: they stay until Captare quits.
+static OPENED: std::sync::Mutex<BTreeSet<i64>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// The window was closed: don't leave decrypted files behind.
+fn clean_up(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        // The player lets go of its file first.
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        let open_again = cx.update(|cx| cx.try_global::<ArchiveHandle>().and_then(|g| g.0).is_some_and(|h| h.update(cx, |_, _, _| ()).is_ok()));
+        if !open_again {
+            let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect();
+            cx.background_spawn(async move { crate::archiving::clean_viewed(&opened) }).await;
+        }
+    })
+    .detach();
+}
+
+/// Let the thumbnails that failed because `archive` (`None`: any) was locked be tried again.
+fn try_again(tried: &mut HashSet<i64>, locked: &mut HashMap<i64, PathBuf>, archive: Option<&Path>) {
+    locked.retain(|id, a| {
+        let again = archive.is_none_or(|x| x == a);
+        if again {
+            tried.remove(id);
+        }
+        !again
+    });
+}
+
 impl ArchiveWindow {
+    fn unlocked(&mut self, archive: Option<&Path>) {
+        self.unlocks += 1;
+        try_again(&mut self.thumbs_tried, &mut self.thumbs_locked, archive);
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
@@ -378,7 +417,7 @@ impl ArchiveWindow {
                     }
                     Ok(Done::Saved(path)) => w.notice = Some((trf!("Saved {path}", path = path.display().to_string()), false)),
                     Ok(Done::Extracted(folder, count)) => {
-                        w.notice = Some((trf!("Extracted {count} files to {path}", count = count, path = folder.display().to_string()), false));
+                        w.notice = Some((trn!("Extracted {n} file to {path}", "Extracted {n} files to {path}", count, path = folder.display()), false));
                         AppState::get(cx).commands.send(Command::OpenPath { path: folder });
                     }
                     Err(e) => {
@@ -386,14 +425,7 @@ impl ArchiveWindow {
                         if let Job::Preview(id) = job {
                             w.previews.insert(id, Preview::Failed(msg.clone()));
                         }
-                        let locked = if msg.contains(archive::NEEDS_PASSWORD) || msg.contains(archive::WRONG_PASSWORD) {
-                            Some(Locked::Password)
-                        } else if msg.contains(archive::NEEDS_KEY) || msg.contains("key") {
-                            Some(Locked::Key)
-                        } else {
-                            None
-                        };
-                        match locked {
+                        match archive::locked_out(&e) {
                             Some(l) => {
                                 let wrong = w.passwords.remove(&archive_path).is_some() || msg.contains(archive::WRONG_PASSWORD);
                                 let refused = wrong || l == Locked::Key && AppState::config(cx).archive.key_file.is_some();
@@ -496,23 +528,34 @@ impl ArchiveWindow {
         self.thumbs_running = true;
         self.thumbs_tried.extend(batch.iter().map(|(f, _)| f.id));
         let env = remote_env(cx);
+        let unlocks = self.unlocks;
         cx.spawn(async move |this, cx| {
-            let made = cx
+            let (made, locked) = cx
                 .background_spawn(async move {
-                    batch
-                        .into_iter()
-                        .filter(|(f, _)| reachable(f))
-                        // Locked archives without their password or key are skipped quietly.
-                        .filter_map(|(f, u)| {
-                            let file = extract_cached(&f, &env, &u).inspect_err(|e| log::debug!("no thumbnail for the archived {}: {e:#}", f.file_name())).ok()?;
-                            make_thumb(&f, &file).map(|t| (f.id, t))
-                        })
-                        .collect::<Vec<_>>()
+                    let (mut made, mut locked) = (Vec::new(), Vec::new());
+                    for (f, u) in batch.into_iter().filter(|(f, _)| reachable(f)) {
+                        match extract_cached(&f, &env, &u) {
+                            Ok(file) => made.extend(make_thumb(&f, &file).map(|t| (f.id, t))),
+                            // Locked archives without their password or key are skipped quietly.
+                            Err(e) => {
+                                log::debug!("no thumbnail for the archived {}: {e:#}", f.file_name());
+                                if archive::locked_out(&e).is_some() {
+                                    locked.push((f.id, f.archive));
+                                }
+                            }
+                        }
+                    }
+                    (made, locked)
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
                 w.thumbs_running = false;
                 w.thumbs.extend(made);
+                w.thumbs_locked.extend(locked);
+                if w.unlocks != unlocks {
+                    // A password or key was given meanwhile.
+                    try_again(&mut w.thumbs_tried, &mut w.thumbs_locked, None);
+                }
                 cx.notify();
             });
         })
@@ -564,6 +607,7 @@ impl ArchiveWindow {
                 match r.map(|f| f.into_iter().next()) {
                     Ok(Some(file)) => {
                         AppState::update_config(cx, |c| c.archive.key_file = Some(file));
+                        w.unlocked(None);
                         if let Some((_, _, job)) = w.asking.take() {
                             w.run(job, cx);
                         }
@@ -587,6 +631,7 @@ impl ArchiveWindow {
         }
         self.password.update(cx, |s, cx| s.emplace("", cx));
         if let Some((archive, _, job)) = self.asking.take() {
+            self.unlocked(Some(&archive));
             self.passwords.insert(archive, SecretString::from(pw));
             self.run(job, cx);
         }
@@ -687,13 +732,22 @@ fn local_archive(archive: &Path, remote: Option<&RemoteArchive>, env: &crate::ar
 /// A file taken out of its archive into a private folder of its own, once per session.
 fn extract_cached(f: &ArchivedFile, env: &crate::archiving_remote::Env, unlock: &Unlock) -> anyhow::Result<PathBuf> {
     let scratch = crate::archiving::scratch_dir();
-    let d = scratch.join("open").join(f.id.to_string());
-    captare_core::fsutil::ensure_private_dir(&d)?;
-    if let Some(existing) = std::fs::read_dir(&d)?.flatten().map(|e| e.path()).find(|p| p.is_file()) {
+    once(&scratch.join("open").join(f.id.to_string()), |d| {
+        let archive = local_archive(&f.archive, f.remote.as_ref(), env)?;
+        archive::extract(&archive, &f.member, unlock, &scratch, d)
+    })
+}
+
+/// The file in folder `d`, put there by `take_out` if there is none. A second job for the same
+/// file waits until it is complete.
+fn once(d: &Path, take_out: impl FnOnce(&Path) -> anyhow::Result<PathBuf>) -> anyhow::Result<PathBuf> {
+    let one = archive::making(d);
+    let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+    captare_core::fsutil::ensure_private_dir(d)?;
+    if let Some(existing) = std::fs::read_dir(d)?.flatten().map(|e| e.path()).find(|p| p.is_file()) {
         return Ok(existing);
     }
-    let archive = local_archive(&f.archive, f.remote.as_ref(), env)?;
-    archive::extract(&archive, &f.member, unlock, &scratch, &d)
+    take_out(d)
 }
 
 /// A small picture of an image or video (saved with the other made thumbnails).
@@ -717,7 +771,10 @@ fn do_job(job: &Job, file: Option<&ArchivedFile>, archive: &Path, remote: Option
     let scratch = crate::archiving::scratch_dir();
     let f = || file.ok_or_else(|| anyhow::anyhow!("the file is gone from the list"));
     Ok(match job {
-        Job::Open(_) => Done::Opened(extract_cached(f()?, env, unlock)?),
+        Job::Open(id) => {
+            OPENED.lock().unwrap_or_else(|e| e.into_inner()).insert(*id);
+            Done::Opened(extract_cached(f()?, env, unlock)?)
+        }
         Job::Preview(_) => {
             let f = f()?;
             let path = extract_cached(f, env, unlock)?;
@@ -935,7 +992,7 @@ impl ArchiveWindow {
                         t,
                     ))
                     .child(div().flex_1())
-                    .child(muted(trf!("{count} files", count = shown), t).text_xs()),
+                    .child(muted(trn!("{n} file", "{n} files", shown), t).text_xs()),
             )
             .into_any_element()
     }
@@ -1056,7 +1113,7 @@ impl ArchiveWindow {
         };
         let total: usize = self.archives.iter().map(|a| a.files).sum();
         let mut list = div().id("arch-side").flex().flex_col().gap_1().p_2().w(px(250.0)).flex_none().h_full().border_r_1().border_color(t.border).child(
-            row("arch-all".into(), tr("All Archives").to_string(), trf!("{count} files", count = total), self.filter.is_none(), false).on_click(cx.listener(|w, _, _, cx| {
+            row("arch-all".into(), tr("All Archives").to_string(), trn!("{n} file", "{n} files", total), self.filter.is_none(), false).on_click(cx.listener(|w, _, _, cx| {
                 w.filter = None;
                 cx.notify();
             })),
@@ -1064,7 +1121,7 @@ impl ArchiveWindow {
         for (i, a) in self.archives.iter().enumerate() {
             let path = a.path.clone();
             let path2 = a.path.clone();
-            let detail = if a.exists { format!("{} · {}", trf!("{count} files", count = a.files), human_size(a.bytes)) } else { tr("Missing: moved or deleted").to_string() };
+            let detail = if a.exists { format!("{} · {}", trn!("{n} file", "{n} files", a.files), human_size(a.bytes)) } else { tr("Missing: moved or deleted").to_string() };
             list = list.child(
                 row(ElementId::Name(format!("arch-{i}").into()), label_of(&a.path, a.remote.as_ref(), cx), detail, self.filter.as_ref() == Some(&a.path), !a.exists)
                     .on_click(cx.listener(move |w, _, _, cx| {
@@ -1442,5 +1499,45 @@ impl ArchiveWindow {
             )
             .map(|d| scrolls("arch-preview", d))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_not_used_before_it_is_complete() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("7");
+        let (started, wait) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                once(&d, |d| {
+                    let p = d.join("a.mp4");
+                    std::fs::write(&p, b"ha")?;
+                    started.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    std::fs::write(&p, b"half no more")?;
+                    Ok(p)
+                })
+                .unwrap()
+            });
+            wait.recv().unwrap();
+            let p = once(&d, |_| anyhow::bail!("taken out twice")).unwrap();
+            assert_eq!(std::fs::read(p).unwrap(), b"half no more");
+        });
+    }
+
+    #[test]
+    fn thumbnails_are_tried_again_after_unlocking() {
+        let mut tried = HashSet::from([1, 2, 3]);
+        let mut locked = HashMap::from([(1, PathBuf::from("a.7z")), (2, PathBuf::from("b.7z"))]);
+        try_again(&mut tried, &mut locked, Some(Path::new("a.7z")));
+        assert_eq!(tried, HashSet::from([2, 3]));
+        try_again(&mut tried, &mut locked, None);
+        // The third one wasn't locked: it has no picture.
+        assert_eq!(tried, HashSet::from([3]));
+        assert!(locked.is_empty());
     }
 }

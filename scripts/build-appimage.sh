@@ -6,8 +6,9 @@
 #     scripts/build-appimage.sh
 #
 # appimagetool and the type-2 runtime come from
-#   https://github.com/AppImage/appimagetool/releases (continuous)
-#   https://github.com/AppImage/type2-runtime/releases (continuous)
+#   https://github.com/AppImage/appimagetool/releases
+#   https://github.com/AppImage/type2-runtime/releases
+# (versions and checksums: .github/workflows/ci.yml)
 # (defaults: target/tools/appimage/). Nothing is downloaded here.
 #
 # The binary links only to libraries every desktop has (fontconfig, freetype,

@@ -3,6 +3,18 @@
 use super::*;
 use crate::ui::widgets::stepper;
 
+/// One step of the strength, in the range of the shape's own kind: the zoom of a lens must
+/// not become the radius of a blur selected with it.
+fn step_strength(g: Group, s: &mut Style, d: f32, shift: bool) {
+    s.effect_strength = match g {
+        // ShareX: 100-1000% in steps of 100.
+        Group::Magnify => (s.effect_strength + d).clamp(1.0, 10.0),
+        Group::Spotlight => (s.effect_strength + d * if shift { 25.0 } else { 5.0 }).clamp(15.0, 100.0),
+        Group::Blur | Group::Pixelate => (s.effect_strength + d * if shift { 10.0 } else { 1.0 }).clamp(1.0, 200.0),
+        _ => return,
+    }
+}
+
 impl Editor {
     pub(super) fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut tools = div().id("editor-tools").flex().flex_col().gap_0p5().p_1().bg(theme.bg_alt).border_r_1().border_color(theme.border);
@@ -322,18 +334,7 @@ impl Editor {
             };
             bar =
                 bar.child(div().flex().items_center().gap_1().child(label(title)).child(stepper("strength", shown, 44.0, true, theme, cx, move |e: &mut Editor, d, shift, cx| {
-                    let g = e.group();
-                    e.apply(
-                        move |s| {
-                            s.effect_strength = match g {
-                                // ShareX: 100-1000% in steps of 100.
-                                Group::Magnify => (s.effect_strength + d as f32).clamp(1.0, 10.0),
-                                Group::Spotlight => (s.effect_strength + d as f32 * if shift { 25.0 } else { 5.0 }).clamp(15.0, 100.0),
-                                _ => (s.effect_strength + d as f32 * if shift { 10.0 } else { 1.0 }).clamp(1.0, 200.0),
-                            }
-                        },
-                        cx,
-                    )
+                    e.apply_grouped(move |g, s| step_strength(g, s, d as f32, shift), cx)
                 })));
         }
         if kind == Kind::Image {
@@ -356,7 +357,7 @@ impl Editor {
         if kind == Kind::CutOut {
             bar = bar.child(self.cut_out_options(theme, cx));
         }
-        if !matches!(kind, Kind::Marker | Kind::Image | Kind::CutOut) && !matches!(group, Group::Blur | Group::Pixelate | Group::Spotlight | Group::Highlighter) {
+        if !matches!(kind, Kind::Marker | Kind::Plain | Kind::CutOut) && !matches!(group, Group::Blur | Group::Pixelate | Group::Spotlight | Group::Highlighter) {
             let shadow = style.shadow;
             bar = bar
                 .child(sep())
@@ -373,6 +374,8 @@ impl Editor {
     fn swatches(&self, current: CRgba, target: ColorTarget, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut sw = div().flex().items_center().gap_1();
         if target == ColorTarget::Fill {
+            // Balloons and text backgrounds always have one: white, or what stands out.
+            let always_filled = matches!(self.group(), Group::Balloon | Group::TextBackground);
             sw = sw.child(
                 div()
                     .id("sw-none")
@@ -381,8 +384,8 @@ impl Editor {
                     .border_2()
                     .border_color(if current.0[3] == 0 { theme.accent } else { theme.border })
                     .cursor_pointer()
-                    .tooltip(crate::ui::widgets::tooltip_text(tr("No Fill")))
-                    .child(div().size_full().flex().items_center().justify_center().text_xs().text_color(theme.danger).child("⌀"))
+                    .tooltip(crate::ui::widgets::tooltip_text(if always_filled { tr("Automatic") } else { tr("No Fill") }))
+                    .child(div().size_full().flex().items_center().justify_center().text_xs().text_color(if always_filled { theme.text } else { theme.danger }).child(if always_filled { "A" } else { "⌀" }))
                     .on_click(cx.listener(move |e, _, _, cx| {
                         e.color_target = target;
                         e.set_color(CRgba::TRANSPARENT, cx)
@@ -499,4 +502,23 @@ fn text_toggle(id: &'static str, text: &'static str, tip: &'static str, on: bool
         .when(!on, |d| d.text_color(theme.text).hover(move |s| s.bg(hover)))
         .tooltip(crate::ui::widgets::tooltip_text(tip))
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_has_its_own_strength_range() {
+        let step = |g: Group, from: f32, d: f32, shift: bool| {
+            let mut s = Style { effect_strength: from, ..Default::default() };
+            step_strength(g, &mut s, d, shift);
+            s.effect_strength
+        };
+        // A blur and a lens stepped together.
+        assert_eq!((step(Group::Blur, 40.0, 1.0, false), step(Group::Magnify, 2.0, 1.0, false)), (41.0, 3.0));
+        assert_eq!((step(Group::Pixelate, 15.0, 1.0, true), step(Group::Magnify, 10.0, 1.0, true)), (25.0, 10.0));
+        assert_eq!(step(Group::Spotlight, 60.0, -1.0, false), 55.0);
+        assert_eq!(step(Group::Shapes, 10.0, 1.0, false), 10.0, "no strength of its own");
+    }
 }

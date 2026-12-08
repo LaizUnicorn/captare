@@ -110,6 +110,19 @@ pub fn register_app_id(icon: Option<&std::path::Path>) -> Result<()> {
     Ok(())
 }
 
+/// Take the entry of [`register_app_id`] away again, for uninstalling.
+#[cfg(windows)]
+pub fn unregister_app_id() -> Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    if captare_core::paths::is_test_copy() {
+        return Ok(());
+    }
+    let path = windows::core::HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{}", captare_core::APP_ID));
+    // SAFETY: deletes Captare's own key under HKCU; a missing one is fine.
+    let r = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &path) };
+    if r.0 == 2 { Ok(()) } else { Ok(r.ok()?) }
+}
+
 /// Show a notification. `on_action` is called at most once with the invoked action key.
 pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) -> Result<()> {
     #[cfg(target_os = "linux")]

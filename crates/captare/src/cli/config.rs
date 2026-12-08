@@ -100,6 +100,10 @@ pub fn set_value(config: &Config, key: &str, raw: &str) -> anyhow::Result<Config
     if matches!(existing, Some(toml::Value::String(_))) && !value.is_str() {
         value = toml::Value::String(raw.to_string());
     }
+    // A number with a fraction can be given without one.
+    if let (Some(toml::Value::Float(_)), toml::Value::Integer(i)) = (&existing, &value) {
+        value = toml::Value::Float(*i as f64);
+    }
     match parent {
         toml::Value::Table(t) => {
             t.insert(last.to_string(), value.clone());
@@ -113,13 +117,60 @@ pub fn set_value(config: &Config, key: &str, raw: &str) -> anyhow::Result<Config
     let new: Config = tree.clone().try_into().map_err(|e: toml::de::Error| anyhow!("invalid value for `{key}`: {}", e.message()))?;
     // Unknown keys are silently ignored when loading: make sure the value is really used.
     let back = to_value(&new)?;
-    if lookup(&back, &path) != Some(&value) {
-        if existing.is_none() && lookup(&back, &path).is_none() {
+    let used = lookup(&back, &path);
+    // An empty list may be left out of the file.
+    if used.is_none() && value.as_array().is_some_and(|a| a.is_empty()) && (matches!(existing, Some(toml::Value::Array(_))) || set_value(config, key, "[\"x\"]").is_ok()) {
+        return Ok(new);
+    }
+    if !used.is_some_and(|b| same_value(b, &value)) {
+        if existing.is_none() && used.is_none() {
             bail!("unknown setting `{key}` (see `captare config show`)");
         }
         bail!("invalid value for `{key}`: {raw}");
     }
     Ok(new)
+}
+
+/// Refuse a value of `key` that has the right type but can't work: it would only show at
+/// the next upload or recording.
+fn check_meaning(new: &Config, key: &str, registry: &captare_upload::Registry) -> anyhow::Result<()> {
+    use captare_upload::DataKind as K;
+    let path = segments(key)?;
+    let tree = to_value(new)?;
+    let given = lookup(&tree, &path);
+    let kind = match path[..] {
+        [.., "fps" | "gif_fps"] => {
+            return match given.and_then(|v| v.as_integer()) {
+                Some(n) if !(1..=240).contains(&n) => Err(anyhow!("invalid value for `{key}`: {n} (1 to 240)")),
+                _ => Ok(()),
+            };
+        }
+        [.., "image_destination"] | [.., "fallbacks", "image"] => K::Image,
+        [.., "text_destination"] | [.., "fallbacks", "text"] => K::Text,
+        [.., "file_destination"] | [.., "fallbacks", "file"] => K::File,
+        [.., "url_shortener"] | [.., "fallbacks", "url"] => K::Url,
+        _ => return Ok(()),
+    };
+    let ids = match given {
+        Some(toml::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
+        Some(v) => v.as_str().into_iter().collect::<Vec<_>>(),
+        None => vec![],
+    };
+    for id in ids {
+        if !registry.get(id).is_some_and(|u| u.kinds().contains(&kind)) {
+            bail!("invalid value for `{key}`: no such destination {id:?} (see `captare destinations list`)");
+        }
+    }
+    Ok(())
+}
+
+/// Whether a setting came back as it was given. Most numbers with a fraction are kept in
+/// single precision, so 0.3 comes back as 0.30000001192092896.
+fn same_value(back: &toml::Value, given: &toml::Value) -> bool {
+    match (back, given) {
+        (toml::Value::Float(b), toml::Value::Float(g)) => b == g || *b as f32 == *g as f32,
+        _ => back == given,
+    }
 }
 
 fn print_value(v: &toml::Value, out: Out) -> anyhow::Result<()> {
@@ -163,6 +214,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
         ConfigCmd::Set { key, value } => {
             let config = load_config()?;
             let new = set_value(&config, key, value)?;
+            check_meaning(&new, key, &captare_upload::Registry::load(&new))?;
             new.save().context("saving the settings")?;
             log::info!("setting {key} changed");
             tell_running(Command::ReloadConfig);
@@ -202,8 +254,17 @@ pub fn check_text(text: &str) -> anyhow::Result<Vec<String>> {
     Ok(unknown_keys(&input, &to_value(&c)?, ""))
 }
 
+/// The editor for `config edit`: the user's choice, else the one every system has.
+fn editor(visual: Option<String>, editor: Option<String>) -> String {
+    let set = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
+    set(visual).or_else(|| set(editor)).unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into())
+}
+
 fn edit(out: Out) -> anyhow::Result<()> {
-    if !std::io::stdin().is_terminal() {
+    let terminal = std::io::stdin().is_terminal();
+    // On Windows the editor has a window, and the released Captare never has the terminal's
+    // input (see the `console` module).
+    if !terminal && !cfg!(windows) {
         return Err(usage("`config edit` needs a terminal; use `config set` in scripts"));
     }
     let path = paths::config_file();
@@ -224,12 +285,12 @@ fn edit(out: Out) -> anyhow::Result<()> {
         }
     }
     let _guard = Remove(tmp.clone());
-    let editor =
-        std::env::var("VISUAL").ok().filter(|s| !s.trim().is_empty()).or_else(|| std::env::var("EDITOR").ok().filter(|s| !s.trim().is_empty())).unwrap_or_else(|| "vi".into());
+    let editor = editor(std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok());
     // No shell: the editor setting is split into a program and its arguments.
     let mut words = editor.split_whitespace();
     let program = words.next().ok_or_else(|| anyhow!("$EDITOR is empty"))?;
     let args: Vec<&str> = words.collect();
+    let mut refused = String::new();
     loop {
         let status = std::process::Command::new(program).args(&args).arg(&tmp).status().with_context(|| format!("starting the editor `{program}`"))?;
         log::debug!("the editor {program} ended with {status}");
@@ -256,6 +317,14 @@ fn edit(out: Out) -> anyhow::Result<()> {
             Err(e) => {
                 log::info!("the edited settings are not valid");
                 eprintln!("captare: the settings are not valid: {e:#}");
+                if !terminal {
+                    // Nobody to ask: open it again until it is valid or left as it was.
+                    if text == refused {
+                        return Err(anyhow!("not saved: the settings were not valid"));
+                    }
+                    refused = text;
+                    continue;
+                }
                 eprint!("Edit again? [Y/n] ");
                 let mut answer = String::new();
                 std::io::stdin().read_line(&mut answer)?;
@@ -283,6 +352,11 @@ mod tests {
         // A text setting keeps numbers as text.
         let n = set_value(&c, "general.language", "123").unwrap();
         assert_eq!(n.general.language, "123");
+        // Numbers with a fraction: whole ones too, and ones that aren't exact in binary.
+        for (typed, want) in [("2", 2.0), ("2.0", 2.0), ("0.3", 0.3)] {
+            assert_eq!(set_value(&c, "task.capture_delay", typed).unwrap().task.capture_delay, want, "{typed}");
+        }
+        assert!(set_value(&c, "task.capture_delay", "soon").is_err());
         // Option fields that are unset (absent from the file) can be set.
         let n = set_value(&c, "capture.custom_region", "[0, 0, 100, 50]").unwrap();
         assert_eq!(n.capture.custom_region, Some([0, 0, 100, 50]));
@@ -292,9 +366,33 @@ mod tests {
         assert!(set_value(&c, "nope.nope", "1").is_err());
         assert!(set_value(&c, "general..x", "1").is_err());
         assert!(set_value(&c, "ai.api_key", "sk-123").is_err(), "credentials are refused");
+        // Lists can be emptied, also when they are empty already.
+        let n = set_value(&c, "archive.destinations", "[\"webdav\"]").unwrap();
+        assert_eq!(n.archive.destinations, ["webdav"]);
+        assert!(set_value(&n, "archive.destinations", "[]").unwrap().archive.destinations.is_empty());
+        assert!(set_value(&c, "archive.destinations", "[]").is_ok() && set_value(&c, "archive.nope", "[]").is_err());
         // Arrays by index.
         let n = set_value(&c, "workflows.0.enabled", "false").unwrap();
         assert!(!n.workflows[0].enabled);
+    }
+
+    #[test]
+    fn set_refuses_what_cannot_work() {
+        let registry = captare_upload::Registry::new(vec![]);
+        let ok = |key: &str, raw: &str| check_meaning(&set_value(&Config::default(), key, raw).unwrap(), key, &registry).is_ok();
+        assert!(ok("recording.fps", "60") && ok("recording.gif_fps", "10"));
+        assert!(!ok("recording.fps", "0") && !ok("recording.gif_fps", "500"));
+        assert!(ok("task.image_destination", "catbox") && ok("task.url_shortener", "is_gd"));
+        assert!(!ok("task.image_destination", "nope") && !ok("task.image_destination", "is_gd") && !ok("task.file_destination", ""));
+        assert!(ok("general.play_sounds", "false"));
+    }
+
+    #[test]
+    fn the_editor_is_the_users_or_one_that_is_there() {
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(editor(s("code -w"), s("nano")), "code -w");
+        assert_eq!(editor(s(" "), s("nano")), "nano");
+        assert_eq!(editor(None, None), if cfg!(windows) { "notepad" } else { "vi" });
     }
 
     #[test]

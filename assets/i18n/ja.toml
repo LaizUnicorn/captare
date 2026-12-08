@@ -100,16 +100,16 @@
 "Archive" = "アーカイブ"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} 個のファイルを {archives} 個のアーカイブに: {before} → {after}"
+"{n} file changed since it was packed and was kept" = { other = "{n} 個のファイルは圧縮後に変更されたため、残しました" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "{count} 個のファイルは圧縮後に変更されたため、残しました"
+"Files: {files}, archives: {archives}, {before} → {after}" = "{files} 個のファイルを {archives} 個のアーカイブに: {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "アーカイブ済みの {count} 個のファイルを削除できませんでした。次回の実行時に再試行します"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "{count} 個のファイルは大きすぎるため、アップロード先でアーカイブできません"
+"{n} file is too large to archive on its destination" = { other = "{n} 個のファイルは大きすぎるため、アップロード先でアーカイブできません" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "従来型の鍵でロック: 耐量子鍵が設定されていません"
@@ -124,7 +124,7 @@
 "{error} (the fallback destinations failed too: {names})" = "{error} (代替のアップロード先もすべて失敗しました: {names})"
 
 # crates/captare/src/import.rs
-"Remove metadata from this image?" = "この画像のメタデータを削除しますか?"
+"Remove metadata from this image?" = "この画像のメタデータを削除しますか？"
 
 # crates/captare/src/import.rs
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "この画像には、一緒にアップロードされる{metadata}が含まれています。元のファイルは変更されません。"
@@ -258,6 +258,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/about.rs
 "Show in Folder" = "フォルダーに表示"
+
+# crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "コピーを {path} に保存しました"
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "有効なカスタムアクションがありません"
@@ -707,9 +710,6 @@
 "Grid" = "グリッド"
 
 # crates/captare/src/ui/archive_window.rs
-"{count} files" = "{count} 個のファイル"
-
-# crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} はパスワードでロックされています"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
@@ -845,7 +845,7 @@
 "Cut Out (X)" = "切り取り (X)"
 
 # crates/captare/src/ui/editor/mod.rs
-"Discard your changes?" = "変更を破棄しますか?"
+"Discard your changes?" = "変更を破棄しますか？"
 
 # crates/captare/src/ui/editor/mod.rs
 "The edits to this image have not been saved, copied or uploaded." = "この画像の編集内容は、保存、コピー、アップロードのいずれもされていません。"
@@ -1358,7 +1358,7 @@
 "Delete File from Disk (Shift+Delete)" = "ディスクからファイルを削除 (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "ディスクからファイルを削除しますか? この操作は元に戻せません。"
+"Delete the file from disk? This cannot be undone." = "ディスクからファイルを削除しますか？ この操作は元に戻せません。"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "ファイルを削除"
@@ -1562,7 +1562,7 @@
 "Clear History" = "履歴を消去"
 
 # crates/captare/src/ui/main_window/history.rs
-"Clear the entire history?" = "履歴をすべて消去しますか?"
+"Clear the entire history?" = "履歴をすべて消去しますか？"
 
 # crates/captare/src/ui/main_window/history.rs
 "This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "履歴の一覧から {n} 件の項目を、サムネイルやリンクとともにすべて削除します。ディスク上のファイルとアップロード済みのファイルは削除されません。この操作は元に戻せません。" }
@@ -2147,10 +2147,10 @@
 "{name}: test upload failed: {error}" = "{name}: テストアップロードに失敗しました: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "カスタムアップローダーを削除"
+"Delete Custom Uploader" = "カスタムアップローダーを削除"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete \"{name}\"?" = "「{name}」を削除しますか?"
+"Delete \"{name}\"?" = "「{name}」を削除しますか？"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "The .sxcu file is removed from the uploaders folder." = ".sxcu ファイルはアップローダーフォルダーから削除されます。"
@@ -2160,12 +2160,6 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "{path} を削除できません: {error}"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "カスタムアップローダーをインポート"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "ShareX カスタムアップローダー"
 
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "エクスプローラーとの統合を変更できません"
@@ -2177,7 +2171,7 @@
 "Import failed: {error}" = "インポートに失敗しました: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "カスタムアップローダーをエクスポート"
+"Export Custom Uploader" = "カスタムアップローダーをエクスポート"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "{path} にエクスポートしました"
@@ -2363,7 +2357,7 @@
 "Image Effects" = "画像効果"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "プリセットは、キャプチャ後のタスク「画像効果を追加」と「ツール → 画像効果」で適用されます。「装飾」プリセットは装飾タスクで使用されます。"
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "プリセットは、キャプチャ後のタスク「画像効果を追加」と「ツール → 画像効果」で適用されます。「装飾」プリセットは装飾タスクで使用されます。"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "新しいプリセット"
@@ -2375,7 +2369,7 @@
 "Delete Preset" = "プリセットを削除"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Delete the preset \"{name}\"?" = "プリセット「{name}」を削除しますか?"
+"Delete the preset \"{name}\"?" = "プリセット「{name}」を削除しますか？"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Tasks that use it switch to the first remaining preset." = "このプリセットを使用しているタスクは、残っている最初のプリセットに切り替わります。"
@@ -2984,13 +2978,13 @@
 "Add Image Effects" = "画像効果を追加"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "「画像効果を追加」タスクで使用する効果プリセット"
+"Effect preset used by the \"Add Image Effects\" task" = "「画像効果を追加」タスクで使用する効果プリセット"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "画像を装飾"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "「画像を装飾」タスクで使用する効果プリセット"
+"Effect preset used by the \"Beautify Image\" task" = "「画像を装飾」タスクで使用する効果プリセット"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "アップロード後"
@@ -3023,7 +3017,7 @@
 "Copied to the Clipboard" = "クリップボードへのコピー"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "「URL をクリップボードにコピー」タスクで使用"
+"By the \"Copy URL to Clipboard\" task" = "「URL をクリップボードにコピー」タスクで使用"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "開く"
@@ -3117,9 +3111,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "まだ適用されていません"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "タスクを編集…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "ホットキーはまだありません。追加するか、「リセット」で既定のホットキーに戻してください。"
@@ -3308,7 +3299,7 @@
 "Balloon text · Ctrl+Enter to finish" = "吹き出しのテキスト · Ctrl+Enter で確定"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "名前を付けて保存… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "名前を付けて保存… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "元のサイズ (0)"
@@ -3377,7 +3368,7 @@
 "Discard" = "破棄"
 
 # crates/captare/src/ui/task_windows.rs
-"What should happen with this capture?" = "このキャプチャをどうしますか?"
+"What should happen with this capture?" = "このキャプチャをどうしますか？"
 
 # crates/captare/src/ui/task_windows.rs
 "Customize…" = "カスタマイズ…"
@@ -3468,6 +3459,12 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Scrolling capture ended early" = "スクロールキャプチャが途中で終了しました"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "スクロールキャプチャが長すぎます"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "末尾は画像に収まらなかったため省かれました。"
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "仕上げています…"
@@ -3611,7 +3608,7 @@
 "Saved {path}" = "{path} を保存しました"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "{count} 個のファイルを {path} に展開しました"
+"Extracted {n} file to {path}" = { other = "{n} 個のファイルを {path} に展開しました" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "展開先"
@@ -3809,10 +3806,16 @@
 "Add some images first" = "先に画像を追加してください"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "先に透かし画像を選択してください"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { other = "{n} 個のファイルを {folder} に書き出しました" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { other = "{n} 個のファイルを書き出しました" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { other = "サイズ制限に収めるため、{n} 枚の画像を指定より小さくしました" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "画像を保存"
@@ -3889,6 +3892,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · {n} 件完了"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { other = "{n} 個のファイルはアニメーションか複数ページのため、最初の画像だけを使用しました" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "更新日時"
 
@@ -3905,7 +3911,7 @@
 "Metadata" = "メタデータ"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "見つかりません (EXIF もテキストチャンクもありません)"
+"None found" = "見つかりません"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(圧縮/国際化テキスト)"
@@ -4058,7 +4064,7 @@
 "Use Original Folders" = "元のフォルダーを使用"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "サイズ変更の基準"
+"Resize By" = "サイズ変更の基準"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "パーセント"
@@ -4073,10 +4079,10 @@
 "Height (px)" = "高さ (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "縦横比を保持 (枠内に収める)"
+"Keep Aspect Ratio (fit inside)" = "縦横比を保持 (枠内に収める)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "縮小のみ (拡大しない)"
+"Only Shrink, Never Enlarge" = "縮小のみ (拡大しない)"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "出力"
@@ -4139,7 +4145,7 @@
 "Loop Forever" = "無限ループ"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "フレームは一覧の順に、最初のフレームのサイズに合わせて中央に配置されます。"
+"Frames are fitted into the first frame's size, centered, in list order." = "フレームは一覧の順に、最初のフレームのサイズに合わせて中央に配置されます。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "GIF を作成…"
@@ -4703,7 +4709,7 @@
 "Open in Default Player" = "既定のプレーヤーで開く"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "AI 画像分析が設定されていません: 「設定 → AI 画像分析」で API キーを設定してください (ツール → 画像を分析)"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI 画像分析が設定されていません: 「ツール → 画像を分析…」で API キーを設定してください"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "画像を分析"
@@ -4748,7 +4754,7 @@
 "default model" = "既定のモデル"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"What should the model do with the image?" = "モデルに画像をどう処理させますか?"
+"What should the model do with the image?" = "モデルに画像をどう処理させますか？"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Analyzing…" = "分析中…"
@@ -4838,7 +4844,7 @@
 "This folder is empty" = "このフォルダーは空です"
 
 # crates/captare/src/ui/tools_remote/browser.rs
-"Delete \"{name}\" from the server? This cannot be undone." = "サーバーから「{name}」を削除しますか? この操作は元に戻せません。"
+"Delete \"{name}\" from the server? This cannot be undone." = "サーバーから「{name}」を削除しますか？ この操作は元に戻せません。"
 
 # crates/captare/src/ui/tools_remote/browser.rs
 "No browsable destination configured" = "参照可能なアップロード先が設定されていません"
@@ -5021,6 +5027,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "Captare を終了"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "終了するとすべてのエディターが閉じますが、保存、コピー、アップロードのいずれもしていない編集があります。"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "モニター {n} をキャプチャ"
@@ -5368,7 +5377,7 @@
 "Shadow" = "影"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "画像フォルダー (空 = ドット)"
+"Image Folder (empty = dots)" = "画像フォルダー (空 = ドット)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "ドットの色"
@@ -5401,10 +5410,10 @@
 "Random Opacity" = "ランダムな不透明度"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "最小不透明度 %"
+"Min Opacity %" = "最小不透明度 %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "最大不透明度 %"
+"Max Opacity %" = "最大不透明度 %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "重ならないようにする"
@@ -5635,13 +5644,13 @@
 "Level" = "レベル"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "赤の取得元"
+"Red From" = "赤の取得元"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "緑の取得元"
+"Green From" = "緑の取得元"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "青の取得元"
+"Blue From" = "青の取得元"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "領域をクリア"
@@ -5662,7 +5671,7 @@
 "Absolute Size" = "絶対サイズ"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "キャンバスに対する割合"
+"Percentage of Canvas" = "キャンバスに対する割合"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "拡張"
@@ -5674,10 +5683,10 @@
 "Inside" = "内側"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "サイズ変更しない"
+"Don't Resize" = "サイズ変更しない"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "透かしに対する割合"
+"Percentage of Watermark" = "透かしに対する割合"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "緑"
@@ -5752,19 +5761,19 @@
 "Client ID" = "クライアント ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "クライアントシークレット (アカウントへのアップロード用)"
+"Client Secret (for account uploads)" = "クライアントシークレット (アカウントへのアップロード用)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "アカウント (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "直接リンクを使用"
+"Use Direct Link" = "直接リンクを使用"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "ユーザーハッシュ (任意)"
+"User Hash (optional)" = "ユーザーハッシュ (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "有効期限"
+"Expires After" = "有効期限"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "インスタンス URL"
@@ -5776,19 +5785,19 @@
 "Hard-to-guess URL" = "推測されにくい URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "アップロードのエンドポイント"
+"Upload Endpoint" = "アップロードのエンドポイント"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "相対パスの結果に付ける URL プレフィックス"
+"URL Prefix for Relative Results" = "相対パスの結果に付ける URL プレフィックス"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API キー"
+"API Key" = "API キー"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "有効期限 (秒、60-15552000、任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "ユーザー名 / メールアドレス"
+"Username / Email" = "ユーザー名 / メールアドレス"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "パスワード"
@@ -5806,7 +5815,7 @@
 "Public" = "公開"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API シークレット"
+"API Secret" = "API シークレット"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "アカウント"
@@ -5815,10 +5824,10 @@
 "Description" = "説明"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "画像の直接リンク"
+"Direct Image Link" = "画像の直接リンク"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "ユーザーキー (任意)"
+"User Key (optional)" = "ユーザーキー (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "アップロード API URL"
@@ -5827,19 +5836,19 @@
 "Email" = "メールアドレス"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "MP4 の直接リンク"
+"Direct MP4 Link" = "MP4 の直接リンク"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API キー (任意)"
+"API Key (optional)" = "API キー (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "ファイル ID の長さ (8-32)"
+"File ID Length (8-32)" = "ファイル ID の長さ (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "ドメイン"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "アクセストークン"
+"Access Token" = "アクセストークン"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "デバイス ID (任意)"
@@ -5848,58 +5857,58 @@
 "Server" = "サーバー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "有効期限の日数 (任意)"
+"Expire After Days (optional)" = "有効期限の日数 (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "最大ダウンロード回数 (任意)"
+"Max Downloads (optional)" = "最大ダウンロード回数 (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "クライアントシークレット (任意)"
+"Client Secret (optional)" = "クライアントシークレット (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "共有リンクを作成"
+"Create a Shared Link" = "共有リンクを作成"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "直接 (raw) リンク"
+"Direct (raw) Link" = "直接 (raw) リンク"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "クライアントシークレット"
+"Client Secret" = "クライアントシークレット"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "フォルダー ID (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "リンクを知っている全員が閲覧可能"
+"Anyone with the Link Can View" = "リンクを知っている全員が閲覧可能"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "直接ダウンロードリンク"
+"Direct Download Link" = "直接ダウンロードリンク"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "匿名の閲覧リンクを作成"
+"Create an Anonymous View Link" = "匿名の閲覧リンクを作成"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "フォルダー ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "公開共有リンクを作成"
+"Create an Open Shared Link" = "公開共有リンクを作成"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "プライバシー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "youtu.be の短縮リンクを使用"
+"Use youtu.be Short Link" = "youtu.be の短縮リンクを使用"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "アプリケーション ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "フォルダーパス"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "エンドポイント"
 
 # captare-upload: uploader setting (Destination Settings)
-"Region" = "リージョン"
+"Storage Region" = "リージョン"
+
+# crates/captare/src/ui/tray_menu.rs
+"Region" = "領域"
 
 # crates/captare/src/ui/tray_menu.rs
 "Record" = "録画"
@@ -5908,64 +5917,61 @@
 "Bucket" = "バケット"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "アクセスキー ID"
+"Access Key ID" = "アクセスキー ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "シークレットアクセスキー"
+"Secret Access Key" = "シークレットアクセスキー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "オブジェクトパス"
+"Object Path" = "オブジェクトパス"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "公開 URL のベース (任意)"
+"Public URL Base (optional)" = "公開 URL のベース (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "パス形式のリクエスト"
+"Path-style Requests" = "パス形式のリクエスト"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "public-read ACL を設定"
+"Set Public-read ACL" = "public-read ACL を設定"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "ストレージクラス"
+"Storage Class" = "ストレージクラス"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "署名付きリンクの有効期間 (秒、0 = オフ)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "署名付きリンクの有効期間 (秒、0 = オフ)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "オブジェクト名から拡張子を削除"
+"Remove Extension from Object Name" = "オブジェクト名から拡張子を削除"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "オブジェクトを公開する (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "オブジェクトを公開する (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "カスタムドメイン (任意)"
+"Custom Domain (optional)" = "カスタムドメイン (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "ストレージアカウント"
+"Storage Account" = "ストレージアカウント"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "コンテナー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "アカウントキー (共有キー)"
+"Account Key (Shared Key)" = "アカウントキー (共有キー)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS トークン"
+"SAS Token" = "SAS トークン"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "BLOB パス"
+"Blob Path" = "BLOB パス"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "アプリケーションキー ID"
+"Application Key ID" = "アプリケーションキー ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "アプリケーションキー"
+"Application Key" = "アプリケーションキー"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "バケット名"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "ファイルパス"
+"Bucket Name" = "バケット名"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "プロトコル"
@@ -5977,49 +5983,49 @@
 "Username" = "ユーザー名"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "SFTP 秘密鍵 (任意)"
+"SFTP Private Key (optional)" = "SFTP 秘密鍵 (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "鍵のパスフレーズ"
+"Key Passphrase" = "鍵のパスフレーズ"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "サブフォルダー"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP ホームパス"
+"HTTP Home Path" = "HTTP ホームパス"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "サブフォルダーを HTTP ホームパスに追加"
+"Add Sub-folder to HTTP Home Path" = "サブフォルダーを HTTP ホームパスに追加"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "URL からファイルの拡張子を削除"
+"Remove File Extension from URL" = "URL からファイルの拡張子を削除"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "ブラウザーのプロトコル"
+"Browser Protocol" = "ブラウザーのプロトコル"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "アクティブモード (FTP)"
+"Active Mode (FTP)" = "アクティブモード (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "無効な TLS 証明書を受け入れる (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "無効な TLS 証明書を受け入れる (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "SFTP ホストキーのフィンガープリント"
+"SFTP Host Key Fingerprint" = "SFTP ホストキーのフィンガープリント"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "共有"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "ドメイン / ワークグループ (任意)"
+"Domain / Workgroup (optional)" = "ドメイン / ワークグループ (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "共有の公開 URL (任意)"
+"Public URL of the Share (optional)" = "共有の公開 URL (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "フォルダー (ローカルまたはマウント済みの共有)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "URL のベース"
+"URL Base" = "URL のベース"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "ディレクトリ"
@@ -6028,55 +6034,61 @@
 "WebDAV URL" = "WebDAV URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "パスワード / アプリパスワード"
+"Password / App Password" = "パスワード / アプリパスワード"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "公開 URL テンプレート (任意)"
+"Public URL Template (optional)" = "公開 URL テンプレート (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud サーバー (共有リンクを作成)"
+"Nextcloud Server (create share link)" = "Nextcloud サーバー (共有リンクを作成)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "ファイルへの直接リンク (/preview を付加)"
+"Direct Link to File (append /preview)" = "ファイルへの直接リンク (/preview を付加)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "サーバー URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API トークン"
+"API Token" = "API トークン"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "ライブラリ ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "共有リンクを作成"
+"Create a Share Link" = "共有リンクを作成"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "共有リンクにメタデータを表示"
+"Show Metadata on Shared Link" = "共有リンクにメタデータを表示"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API トークン (任意)"
+"API Token (optional)" = "API トークン (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "有効期限 (秒、-1 = 無期限)"
+"Expire After (seconds, -1 = never)" = "有効期限 (秒、-1 = 無期限)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "初回ダウンロード後に削除"
+"Delete After First Download" = "初回ダウンロード後に削除"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "削除可能"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "ログインで保護 (任意)"
+"Protect with Login (optional)" = "ログインで保護 (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "保護パスワード"
+"Protection Password" = "保護パスワード"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "コメント"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "その他のメタデータ"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "画像の後ろのデータ"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP サーバー"
+"SMTP Server" = "SMTP サーバー"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "セキュリティ"
@@ -6088,16 +6100,16 @@
 "Message" = "メッセージ"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "開発者 API キー"
+"Developer API Key" = "開発者 API キー"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "ユーザー名 (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "ユーザーキー (ログイン後に自動入力)"
+"User Key (filled in automatically after login)" = "ユーザーキー (ログイン後に自動入力)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "raw リンクを返す"
+"Return Raw Link" = "raw リンクを返す"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "公開範囲"
@@ -6106,28 +6118,28 @@
 "Expiration" = "有効期限"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "構文の強調表示"
+"Syntax Highlighting" = "構文の強調表示"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth クライアント ID (サインイン用)"
+"OAuth Client ID (for Sign in)" = "OAuth クライアント ID (サインイン用)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth クライアントシークレット"
+"OAuth Client Secret" = "OAuth クライアントシークレット"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "個人用アクセストークン (代替手段)"
+"Personal Access Token (alternative)" = "個人用アクセストークン (代替手段)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "公開 Gist"
+"Public Gist" = "公開 Gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "raw URL を返す"
+"Return Raw URL" = "raw URL を返す"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API URL (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "アプリケーション / ユーザーキー"
+"Application / User Key" = "アプリケーション / ユーザーキー"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "構文"
@@ -6136,22 +6148,22 @@
 "Encrypted (paste.ee client-side flag)" = "暗号化 (paste.ee のクライアント側フラグ)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "閲覧後に削除"
+"Burn After Reading" = "閲覧後に削除"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "ディスカッションを許可"
+"Open Discussion" = "ディスカッションを許可"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "ペーストのパスワード (任意)"
+"Paste Password (optional)" = "ペーストのパスワード (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "HTTP 認証ユーザー (任意)"
+"HTTP Auth User (optional)" = "HTTP 認証ユーザー (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "HTTP 認証パスワード"
+"HTTP Auth Password" = "HTTP 認証パスワード"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "アカウントのメールアドレス (任意)"
+"Account Email (optional)" = "アカウントのメールアドレス (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "有効期間 (秒)"
@@ -6172,22 +6184,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "有効期限 (秒、または \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer トークン (任意)"
+"Bearer Token (optional)" = "Bearer トークン (任意)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "汎用アクセストークン (代替手段)"
+"Generic Access Token (alternative)" = "汎用アクセストークン (代替手段)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "署名トークン"
+"Signature Token" = "署名トークン"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "シークレットリンク"
+"Secret Link" = "シークレットリンク"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x API"
@@ -6196,7 +6208,7 @@
 "API URL" = "API URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "短縮リンクのベース"
+"Short Link Base" = "短縮リンクのベース"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "トークン (セルフホスト、任意)"
@@ -6373,7 +6385,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS、587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "「なし」(暗号化なし。例: ポート 25 のローカルリレー) を使うには、アップロード設定で「安全でない HTTP を許可」も必要です。"
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "「なし」(暗号化なし。例: ポート 25 のローカルリレー) を使うには、アップロード設定で「安全でない HTTP を許可」も必要です。"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "カンマ区切りの宛先"
@@ -6793,7 +6805,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "メインウィンドウを閉じても Captare はトレイで動作し続けます。オフにすると Captare を終了します"
 "Updates" = "アップデート"
 "Check for Updates Automatically" = "アップデートを自動確認"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "1 日 1 回。Captare 自体の更新前には確認します。Captare 専用の FFmpeg は確認なしで更新されます"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "1 日 1 回と Captare を開いたとき。Captare 自体の更新前には確認します。Captare 専用の FFmpeg は確認なしで更新されます"
 "Check At" = "確認する時刻"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 時間表記（例: 深夜 0 時は 00:00）。その時刻にコンピューターがオフなら、次回起動時に確認します"
 "Not a valid time; checking at 00:00 instead." = "時刻が正しくありません。代わりに 00:00 に確認します。"
@@ -6814,12 +6828,17 @@
 "Download and Install" = "ダウンロードしてインストール"
 "Open Download Page" = "ダウンロードページを開く"
 "Later" = "後で"
-"Skip this version" = "このバージョンをスキップ"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "このバージョンをスキップ"
 "Downloading Captare {version}…" = "Captare {version} をダウンロード中…"
 "Update failed" = "アップデートに失敗しました"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "アップデートは録画の完了後にインストールされます。"
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "編集内容を保存するかエディターを閉じると、更新がインストールされます。"
 "Update installed" = "アップデートをインストールしました"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6859,7 +6878,7 @@
 
 # crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Debug Log" = "デバッグログ"
-"Upload the Log?" = "ログをアップロードしますか?"
+"Upload the Log?" = "ログをアップロードしますか？"
 "The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there." = "表示中のメッセージは {destination} に送られ、リンクを知っている人は読める可能性があります。パスワード、キー、トークンは隠されますが、ファイル名やウィンドウ名は含まれます。"
 "Search the log" = "ログを検索"
 "Errors" = "エラー"
@@ -6899,10 +6918,12 @@
 "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "問題を調べるための、Captare の動作と不具合の記録です。パスワード、キー、トークンを含まず、このコンピューターに残ります"
 "Keep Log Files" = "ログファイルの保存期間"
 "Older logs and crash reports are deleted" = "古いログとクラッシュレポートは削除されます"
-"1 week" = "1 週間"
-"2 weeks" = "2 週間"
-"30 days" = "30 日"
-"90 days" = "90 日"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1 週間"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2 週間"
 "Level of Detail" = "詳細レベル"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "「詳細」ではすべてのリクエストと判断を、「すべて」では毎秒何度も繰り返されることも記録します"
 "Detailed" = "詳細"

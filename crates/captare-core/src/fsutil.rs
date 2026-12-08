@@ -119,6 +119,11 @@ pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
 /// Create a new file without following symlinks and without clobbering an existing file.
 /// If `path` exists, ` (1)`, ` (2)`, … is appended to the stem until a free name is found.
 pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {
+    create_unique_except(path, |_| false)
+}
+
+/// [`create_unique`], also passing over the names that are `taken`.
+pub fn create_unique_except(path: &Path, taken: impl Fn(&Path) -> bool) -> Result<(PathBuf, fs::File)> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|s| s.to_string_lossy().into_owned());
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -133,6 +138,9 @@ pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {
             }
             dir.join(n)
         };
+        if taken(&candidate) {
+            continue;
+        }
         match secure_open(OpenOptions::new().write(true).create_new(true), 0o644).open(&candidate)
         {
             Ok(f) => {
@@ -166,7 +174,7 @@ pub fn is_bidi_control(c: char) -> bool {
 }
 
 /// Turn an arbitrary string into a safe single path component: no separators, no NULs,
-/// no control characters, no leading dots, bounded length.
+/// no control characters, no leading dots, bounded length (a long name keeps its extension).
 pub fn sanitize_file_name(name: &str) -> String {
     let mut out: String = name
         .chars()
@@ -179,8 +187,20 @@ pub fn sanitize_file_name(name: &str) -> String {
     let trimmed = out.trim_start_matches(['.', ' ']).trim_end().to_string();
     out = if trimmed.is_empty() { "capture".to_string() } else { trimmed };
     // Keep names within common filesystem limits (255 bytes), respecting char boundaries.
-    while out.len() > 200 {
-        out.pop();
+    const MAX: usize = 200;
+    if out.len() > MAX {
+        let is_ext = |e: &str| (2..=12).contains(&e.len()) && e.bytes().skip(1).all(|b| b.is_ascii_alphanumeric());
+        let ext = out.rfind('.').map(|i| out.split_off(i)).unwrap_or_default();
+        let ext = if is_ext(&ext) {
+            ext
+        } else {
+            out.push_str(&ext);
+            String::new()
+        };
+        while out.len() > MAX - ext.len() {
+            out.pop();
+        }
+        out.push_str(&ext);
     }
     out
 }
@@ -251,6 +271,18 @@ mod tests {
         assert_eq!(sanitize_file_name("..."), "capture");
         assert_eq!(sanitize_file_name("a\0b\nc"), "a_b_c");
         assert_eq!(sanitize_file_name("shot\u{202e}gnp.exe"), "shot_gnp.exe");
+    }
+
+    #[test]
+    fn long_names_keep_their_extension() {
+        let n = sanitize_file_name(&format!("{}.png", "a".repeat(236)));
+        assert!(n.len() == 200 && n.ends_with("aaa.png"), "{n}");
+        let n = sanitize_file_name(&format!("{}.png", "\u{5199}".repeat(80)));
+        assert!(n.len() <= 200 && n.ends_with(".png"), "{n}");
+        // A dot somewhere in a long title is no extension.
+        assert_eq!(sanitize_file_name(&format!("a.{}", "b".repeat(240))).len(), 200);
+        assert_eq!(sanitize_file_name(&format!("{}. end", "b".repeat(240))), "b".repeat(200));
+        assert_eq!(sanitize_file_name(&"c".repeat(240)), "c".repeat(200));
     }
 
     #[cfg(unix)]

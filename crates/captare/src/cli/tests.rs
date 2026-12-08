@@ -80,7 +80,10 @@ fn legacy_forms_with_flags_and_files() {
     assert!(app(&["settings", "-b"]).1);
     assert!(!app(&["settings"]).1);
     // Files.
-    assert_eq!(app(&["upload", "a.png", "b c.zip"]).0, Some(Command::UploadPaths { paths: vec![abs("a.png"), abs("b c.zip")] }));
+    assert_eq!(app(&["upload", "a.png", "b c.zip"]).0, Some(Command::UploadPaths { paths: vec![abs("a.png"), abs("b c.zip")], workflow: None }));
+    for args in [&["--workflow", "S3", "upload", "a.png"], &["upload", "a.png", "--workflow", "S3"]] {
+        assert_eq!(app(args).0, Some(Command::UploadPaths { paths: vec![abs("a.png")], workflow: Some("S3".into()) }));
+    }
     assert!(app(&["upload", "a.png"]).1, "uploads run in the background");
     assert_eq!(app(&["edit", "shot.png"]).0, Some(Command::EditImage { path: abs("shot.png") }));
     assert_eq!(app(&["pin", "shot.png"]).0, Some(Command::PinImage { path: abs("shot.png") }));
@@ -99,6 +102,28 @@ fn legacy_forms_with_flags_and_files() {
         let e = plan(&parse(bad)).unwrap_err();
         assert_eq!(exit_code(&e), code::USAGE, "{bad:?}");
     }
+}
+
+/// A misspelled workflow must not mean the default tasks (and their destination).
+#[test]
+fn unknown_workflows_are_refused() {
+    let workflows = vec![captare_core::task::Workflow { name: "Work".into(), action: HotkeyAction::Ocr, shortcut: None, enabled: true, task: None }];
+    let config = captare_core::Config { workflows, ..Default::default() };
+    let check = |args: &[&str]| check_workflow(&plan(&parse(args)).unwrap(), || Ok(config.clone()));
+    for action in [&["upload", "a.png"][..], &["fullscreen"], &["ocr"]] {
+        assert!(check(&[&["--workflow", "Work"], action].concat()).is_ok(), "{action:?}");
+        let e = check(&[&["--workflow", "Wrok"], action].concat()).unwrap_err();
+        assert_eq!(exit_code(&e), code::USAGE, "{action:?}");
+    }
+    // Without one the settings aren't even read.
+    assert!(check_workflow(&plan(&parse(&["fullscreen"])).unwrap(), || panic!("not needed")).is_ok());
+}
+
+#[test]
+fn missing_files_are_refused() {
+    let check = |args: &[&str]| check_files(&plan(&parse(args)).unwrap());
+    assert!(check(&["upload", "Cargo.toml"]).is_ok() && check(&["upload", "src"]).is_ok() && check(&["fullscreen"]).is_ok());
+    assert!(check(&["upload", "Cargo.toml", "no-such-file.png"]).unwrap_err().to_string().contains("no-such-file.png does not exist"));
 }
 
 fn script(args: &[&str]) -> Cli {

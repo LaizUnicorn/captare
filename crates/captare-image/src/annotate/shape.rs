@@ -232,7 +232,8 @@ impl Shape {
             }
             ShapeKind::SpeechBalloon { tail, .. } => {
                 let r = self.frect();
-                r.rotated_aabb(self.rot()).union_pt(tail.rotate_around(r.center(), self.rot())).expand(hw + 1.0)
+                // The outline is drawn outside the body, in its full width.
+                r.rotated_aabb(self.rot()).union_pt(tail.rotate_around(r.center(), self.rot())).expand(self.stroke_w() + 1.0)
             }
             ShapeKind::Step { .. } => {
                 let r = self.step_radius() * 1.12;
@@ -252,11 +253,7 @@ impl Shape {
                     _ => FRect::from_pts(self.start, self.start).expand(h * 0.55 + 2.0),
                 }
             }
-            ShapeKind::Magnify => {
-                let r = self.frect();
-                let rad = r.w().min(r.h()) / 2.0;
-                FRect::from_pts(r.center(), r.center()).expand(rad + hw + 1.0)
-            }
+            ShapeKind::Magnify => self.frect().expand(self.stroke_w().max(1.0) / 2.0 + 1.0),
             _ => self.frect().rotated_aabb(self.rot()).expand(hw),
         }
     }

@@ -133,7 +133,7 @@ pub(super) fn resize(img: &RgbaImage, width: u32, height: u32, keep_aspect: bool
         _ => {}
     }
     let (w, h) = clamp_size(w.round() as u64, h.round() as u64);
-    imageops::resize(img, w, h, imageops::FilterType::Lanczos3)
+    crate::ops::resize(img, w, h, imageops::FilterType::Lanczos3)
 }
 
 /// ShareX Rotate: upsize (grow canvas), or keep size and clip, or keep size and shrink.
@@ -153,7 +153,7 @@ pub(super) fn rotate_ex(img: &RgbaImage, degrees: f32, upsize: bool, clip: bool)
         // Shrink the rotated image so it fits the original canvas.
         let s = (w as f32 / rotated.width() as f32).min(h as f32 / rotated.height() as f32);
         let (sw, sh) = clamp_size((rotated.width() as f32 * s).round() as u64, (rotated.height() as f32 * s).round() as u64);
-        let small = imageops::resize(&rotated, sw, sh, imageops::FilterType::CatmullRom);
+        let small = crate::ops::resize(&rotated, sw, sh, imageops::FilterType::CatmullRom);
         let mut out = RgbaImage::new(w, h);
         overlay(&mut out, &small, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
         out

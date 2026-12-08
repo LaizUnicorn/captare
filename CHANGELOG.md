@@ -3,6 +3,46 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.10 - 2026-12-08
+
+### Added
+- Captare asks before it quits while an editor has unsaved changes, and an update waits for them
+- When a screenshot can't be saved, a copy is kept in Captare's data folder
+- Commands show their output in a Windows terminal
+- Clicking the tray icon during a recording stops it
+- Image Metadata and Strip Metadata find comments, XMP, IPTC and data hidden behind a picture
+
+### Improved
+- Uninstalling on Windows also removes Captare's entries from Explorer and from the sign-in list
+- The setup program and the .msi no longer install over each other
+- Failed uploads are tried again on the command line too, and keep their file name
+- Arabic, Hebrew and Indic text is drawn correctly in pictures
+- Scaled pictures with transparency have clean edges
+- Favorites stay in History when its limit is reached
+- The light or dark look follows the system in every window
+- Labels use the same capitalization everywhere
+
+### Fixed
+- Old captures are only deleted after their earlier archive was opened and compared
+- Archives with one damaged file still give back the others
+- An upload that a server sent to another address no longer counts as stored
+- Uploads to a chosen folder follow the setting for photo metadata
+- Deleting a file on Backblaze B2 no longer brings back an older version
+- Importing settings can't lock archives with someone else's key
+- Crashes with very long, thin pictures and with undo on an empty pixel canvas
+- A custom uploader file could crash Captare
+- Two recordings started close together no longer use the same file
+- Regions at the edge of a scaled monitor, the mouse pointer's place in screenshots, and
+  windows partly off the screen
+- Videos play to their end, also when the sound is longer than the pictures
+- A video that is playing can be deleted and renamed
+- Holding Shift+Delete no longer confirms its own question
+- Starting Captare several times at once opens it once
+- `--workflow` works for uploads, and unknown names are refused
+- Long scrolling captures are saved as PNG when WebP can't hold them, instead of being lost
+- `captare upload` says so when a file doesn't exist, and `captare config set` can empty a list
+- Many smaller faults in the editor and the tool windows
+
 ## 0.1.9 - 2026-12-08
 
 ### Added

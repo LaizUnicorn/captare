@@ -43,12 +43,17 @@ const GRIP: f32 = 6.0;
 /// A close-request handler: `true` lets the window close.
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
+/// Whether a window has edits that were not saved.
+type Unsaved = Rc<dyn Fn(&App) -> bool>;
+
 /// What the decorations need to know about one window.
 #[derive(Default)]
 struct Info {
     title: SharedString,
     /// The close-request handler (see [`on_close`]), run by the close button too.
     on_close: Option<CloseHandler>,
+    /// See [`has_edits`].
+    unsaved: Option<Unsaved>,
     /// The window was already grown by the title bar's height.
     grown: bool,
 }
@@ -114,6 +119,20 @@ pub fn on_close(window: &Window, cx: &mut App, f: impl Fn(&mut Window, &mut App)
     let f: CloseHandler = Rc::new(f);
     with_info(window, |i| i.on_close = Some(f.clone()));
     window.on_window_should_close(cx, move |w, cx| f(w, cx));
+}
+
+/// `f` says whether the window has edits that closing it would lose. Quitting asks about
+/// them, since it closes windows without a close request.
+pub fn has_edits(window: &Window, f: impl Fn(&App) -> bool + 'static) {
+    with_info(window, |i| i.unsaved = Some(Rc::new(f)));
+}
+
+/// A window with edits that were not saved (see [`has_edits`]).
+pub fn unsaved(cx: &App) -> Option<gpui::AnyWindowHandle> {
+    cx.windows().into_iter().find(|w| {
+        let f = WINDOWS.with(|m| m.borrow().get(&w.window_id()).and_then(|i| i.unsaved.clone()));
+        f.is_some_and(|f| f(cx))
+    })
 }
 
 /// Close the window the way the compositor's close request does.

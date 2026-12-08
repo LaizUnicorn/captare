@@ -132,6 +132,9 @@ fn open_with<V: 'static + gpui::Render>(
     log::debug!("{}window \"{title}\" opens", crate::trail::current());
     cx.open_window(opts, move |window, cx| {
         crate::ui::csd::register(window, title, grown, cx);
+        // Any window may be the only open one when the system switches to dark or light.
+        crate::theme::Theme::follow_system(window.appearance(), cx);
+        window.observe_window_appearance(|window, cx| crate::theme::Theme::follow_system(window.appearance(), cx)).detach();
         build(window, cx)
     })
 }

@@ -148,6 +148,11 @@ fn lines(entries: &[HistoryEntry], f: impl Fn(&HistoryEntry) -> Option<String>) 
     entries.iter().filter_map(f).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// A line for each entry: its link, or the path of one without a link.
+fn links_or_paths(entries: &[HistoryEntry]) -> String {
+    lines(entries, |e| e.best_url().filter(|u| !u.is_empty()).map(str::to_string).or_else(|| LinkFormat::LocalPath.render(&vars(e), false)))
+}
+
 /// Whether `key` does something for these entries.
 fn applies(key: Key, entries: &[HistoryEntry]) -> bool {
     match (key, entries) {
@@ -166,6 +171,14 @@ fn applies(key: Key, entries: &[HistoryEntry]) -> bool {
 
 /// Do what `key` stands for with `entries`; false when it doesn't apply to them.
 pub fn run(key: Key, entries: &[HistoryEntry], cx: &mut App) -> bool {
+    // The file was packed into an archive: take it out there.
+    if let (Key::Open, [e]) = (key, entries)
+        && existing(e).is_none()
+        && crate::ui::archive_window::is_archived(e.id, cx)
+    {
+        crate::ui::archive_window::open_history_entry(e.id, cx);
+        return true;
+    }
     if !applies(key, entries) {
         return false;
     }
@@ -183,9 +196,7 @@ pub fn run(key: Key, entries: &[HistoryEntry], cx: &mut App) -> bool {
             }
         }
         Key::CopyLink => {
-            let links = lines(entries, |e| e.best_url().map(str::to_string));
-            let text = if links.is_empty() { lines(entries, |e| LinkFormat::LocalPath.render(&vars(e), false)) } else { links };
-            copy_text(text, cx);
+            copy_text(links_or_paths(entries), cx);
         }
         Key::CopyPath => copy_text(lines(entries, |e| LinkFormat::LocalPath.render(&vars(e), false)), cx),
         Key::CopyFile => {
@@ -316,7 +327,7 @@ fn combine(files: Vec<PathBuf>, vertical: bool, cx: &mut App) {
     let work = move || {
         let imgs = files.iter().map(|f| captare_image::encode::open(f)).collect::<anyhow::Result<Vec<_>>>()?;
         let way = if vertical { Orientation::Vertical } else { Orientation::Horizontal };
-        Ok(combine(&imgs, way, Align::Center, 0, captare_core::effects::Rgba::TRANSPARENT))
+        combine(&imgs, way, Align::Center, 0, captare_core::effects::Rgba::TRANSPARENT)
     };
     process(work, None, cx);
 }
@@ -324,12 +335,16 @@ fn combine(files: Vec<PathBuf>, vertical: bool, cx: &mut App) {
 fn run_action(action: captare_core::config::CustomAction, files: Vec<PathBuf>, cx: &mut App) {
     let work = move || {
         let wait = std::time::Duration::from_secs(300);
-        for f in files.iter().filter(|f| captare_tools::actions::applies_to(&action, f)) {
-            captare_tools::actions::run(&action, f, None, wait)?;
-        }
-        Ok(())
+        for_each_file(files.iter().filter(|f| captare_tools::actions::applies_to(&action, f)), |f| captare_tools::actions::run(&action, f, None, wait).map(drop))
     };
     background(tr("Custom action failed"), work, cx);
+}
+
+/// `work` on every file, also after one failed; all failures are reported together.
+fn for_each_file<'a>(files: impl Iterator<Item = &'a PathBuf>, work: impl Fn(&Path) -> anyhow::Result<()>) -> anyhow::Result<()> {
+    let failed: Vec<String> = files.filter_map(|f| work(f).err().map(|e| format!("{}: {e:#}", f.display()))).collect();
+    anyhow::ensure!(failed.is_empty(), "{}", failed.join("; "));
+    Ok(())
 }
 
 /// The menu for `entries`. `manage` (favorites, tags, …) and `delete` are the window's own
@@ -354,15 +369,16 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
 
     if let Some(e) = &one {
         let file = existing(e);
-        if file.is_none() && crate::ui::archive_window::is_archived(e.id, cx) {
+        let archived = file.is_none() && crate::ui::archive_window::is_archived(e.id, cx);
+        if archived {
             let id = e.id;
-            out.push(MenuItem::action(tr("Open from Archive"), move |_, cx| crate::ui::archive_window::open_history_entry(id, cx)).icon("archive"));
+            out.push(MenuItem::action(tr("Open from Archive"), move |_, cx| crate::ui::archive_window::open_history_entry(id, cx)).icon("archive").shortcut(Some(Key::Open.label())));
         }
         let mut open = Vec::new();
         for (label, url) in [(tr("URL"), &e.url), (tr("Short URL"), &e.short_url), (tr("Thumbnail URL"), &e.thumbnail_url), (tr("Deletion URL"), &e.deletion_url)] {
             if let Some(url) = url.clone().filter(|u| !u.is_empty()) {
                 // Without a file, Enter opens the link.
-                let enter = file.is_none() && e.best_url() == Some(url.as_str());
+                let enter = file.is_none() && !archived && e.best_url() == Some(url.as_str());
                 open.push(MenuItem::action(label, move |_, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: url.clone() })).icon("link").shortcut(enter.then(|| Key::Open.label())));
             }
         }
@@ -617,6 +633,32 @@ mod tests {
         for no in ["https://example.com/", "https://example.com/abc", "https://example.com/view.php?id=1.png", "https://example.com/.png", "file:///c:/a.png", "not a link"] {
             assert!(!is_file_link(no), "{no}");
         }
+    }
+
+    #[test]
+    fn copying_links_leaves_no_entry_out() {
+        let mut local = HistoryEntry::new(EntryKind::Image, "a.png");
+        local.file_path = Some(PathBuf::from("a.png"));
+        let mut uploaded = HistoryEntry::new(EntryKind::Image, "b.png");
+        uploaded.file_path = Some(PathBuf::from("b.png"));
+        uploaded.url = Some("https://example.com/b.png".into());
+        let text = links_or_paths(&[local.clone(), uploaded, local]);
+        assert_eq!(text.lines().collect::<Vec<_>>(), ["a.png", "https://example.com/b.png", "a.png"]);
+    }
+
+    #[test]
+    fn an_action_goes_on_after_a_file_it_failed_on() {
+        let files = ["a", "b", "c"].map(PathBuf::from);
+        let tried = std::cell::RefCell::new(Vec::new());
+        let e = for_each_file(files.iter(), |f| {
+            tried.borrow_mut().push(f.to_path_buf());
+            anyhow::ensure!(f == Path::new("b"), "no");
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(tried.into_inner(), files);
+        assert_eq!(e.to_string(), "a: no; c: no");
+        assert!(for_each_file(files.iter(), |_| Ok(())).is_ok());
     }
 
     #[test]

@@ -96,8 +96,10 @@ pub fn register() {
     }
 }
 
-/// Say so when a download starts and ends (the app; commands only log it).
+/// Say so when a download starts and ends (the app; commands only log it). Also removes a
+/// download that is no longer used.
 pub fn announce(cx: &mut App) {
+    cx.background_spawn(async { remove_unused() }).detach();
     let (tx, mut rx) = mpsc::unbounded();
     if PROGRESS.set(tx).is_err() {
         return;
@@ -170,12 +172,58 @@ pub fn check_for_update(manual: bool, cx: &mut App) {
     .detach();
 }
 
-/// One download at a time.
-static ONE: Mutex<()> = Mutex::new(());
+/// Held while the download folder is changed: one at a time, in this process and among the app
+/// and `captare` commands.
+struct One {
+    _file: Option<std::fs::File>,
+    _here: std::sync::MutexGuard<'static, ()>,
+}
+
+fn one_at_a_time() -> One {
+    static ONE: Mutex<()> = Mutex::new(());
+    let here = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let path = captare_core::paths::data_dir().join("ffmpeg.lock");
+    let file = lock(&path).inspect_err(|e| log::warn!("cannot lock {}: {e:#}", path.display())).ok();
+    One { _file: file, _here: here }
+}
+
+/// Wait until no other process has `path` locked, then lock it.
+fn lock(path: &Path) -> Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        captare_core::fsutil::ensure_private_dir(dir)?;
+    }
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+    f.lock()?;
+    Ok(f)
+}
+
+/// Remove a downloaded FFmpeg once the installed Captare brings one that is as new.
+fn remove_unused() {
+    if programs::unused_download().is_none() {
+        return;
+    }
+    let _one = one_at_a_time();
+    // Looked for again: another process may have put a newer one there.
+    if let Some(exe) = programs::unused_download() {
+        match remove_download(&exe) {
+            Ok(()) => log::info!("removed the downloaded FFmpeg: the installed one is as new"),
+            // In use: at the next start.
+            Err(e) => log::info!("the downloaded FFmpeg is no longer used but can't be removed yet: {e}"),
+        }
+    }
+}
+
+fn remove_download(exe: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(exe)?;
+    for f in [programs::FFMPEG_VERSION_FILE, "FFmpeg-LICENSE.txt", "FFmpeg-README.txt", "ffmpeg.old"] {
+        let _ = std::fs::remove_file(exe.with_file_name(f));
+    }
+    Ok(())
+}
 
 /// Install a newer FFmpeg release; its version, or `None` when there is nothing to do.
 fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one_at_a_time();
     let Some(have) = programs::own_ffmpeg_version() else {
         log::debug!("no check for a newer FFmpeg: Captare has no copy of its own yet");
         return Ok(None);
@@ -203,7 +251,7 @@ fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
 /// Download ffmpeg into [`programs::downloads_dir`]. Blocks; a second caller waits for the
 /// first one's download.
 fn fetch() -> Result<PathBuf> {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one_at_a_time();
     if let Some(p) = programs::own_ffmpeg() {
         return Ok(p);
     }
@@ -406,6 +454,35 @@ mod tests {
         assert_eq!(newest(&[bad]), None);
         // The built-in build is named like the ones looked for.
         assert_eq!(version_in(&BUILD.unwrap().file).map(str::to_string), Some(BUILD.unwrap().version.into_owned()));
+    }
+
+    #[test]
+    fn a_second_process_waits_for_the_first_ones_download() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("data").join("ffmpeg.lock");
+        let first = lock(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                // A lock belongs to the open file, as it does in another process.
+                let _second = lock(&path).unwrap();
+                tx.send(()).unwrap();
+            });
+            assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+            drop(first);
+            rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        });
+    }
+
+    #[test]
+    fn an_unused_download_goes_with_its_notes() {
+        let t = tempfile::tempdir().unwrap();
+        for f in [PROGRAM, programs::FFMPEG_VERSION_FILE, "FFmpeg-LICENSE.txt", "mine.txt"] {
+            std::fs::write(t.path().join(f), b"x").unwrap();
+        }
+        remove_download(&t.path().join(PROGRAM)).unwrap();
+        assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 1);
+        assert!(t.path().join("mine.txt").exists());
     }
 
     #[test]

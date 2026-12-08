@@ -27,6 +27,24 @@ impl Job {
     }
 }
 
+/// Upload `files` one after the other; returns the last link and the problems of files
+/// that are stored all the same. The clean copies among them are removed.
+fn send_files(j: &Job, options: Option<&toml::Table>, files: &[Prepared]) -> anyhow::Result<(Option<String>, Vec<String>)> {
+    let (mut link, mut problems) = (None, Vec::new());
+    let r = files.iter().try_for_each(|f| {
+        let name = f.original.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let data = UploadData::File { path: f.path.clone(), name: name.clone(), mime: captare_upload::mime_for_path(&f.path).to_string() };
+        let r = j.run(options, |reg, ctx| captare_upload::upload(reg, &j.id, ctx, &data))?;
+        // Saved when the job ends, also when a later file fails.
+        browse::queue_updated_secrets(r.updated_secrets);
+        link = r.url.or(link.take());
+        problems.extend(r.warning.map(|w| format!("{name}: {w}")));
+        Ok(())
+    });
+    files.iter().for_each(Prepared::cleanup);
+    r.map(|()| (link, problems))
+}
+
 struct Browser {
     dests: Vec<(String, String)>,
     dest: Option<String>,
@@ -119,6 +137,17 @@ impl Browser {
         work: impl FnOnce(&Job) -> anyhow::Result<T> + Send + 'static,
         done: impl FnOnce(&mut Browser, T, &mut Context<Self>) + 'static,
     ) {
+        self.job_async(label, cx, async move |env, cx| cx.background_spawn(async move { work(&env) }).await, done)
+    }
+
+    /// [`job`](Self::job) for work that also needs the app (a question to the user).
+    fn job_async<T: 'static>(
+        &mut self,
+        label: &str,
+        cx: &mut Context<Self>,
+        work: impl AsyncFnOnce(Job, &mut gpui::AsyncApp) -> anyhow::Result<T> + 'static,
+        done: impl FnOnce(&mut Browser, T, &mut Context<Self>) + 'static,
+    ) {
         if self.busy {
             return;
         }
@@ -144,7 +173,7 @@ impl Browser {
         .detach();
         cx.spawn(async move |this, cx| {
             let (id, at) = (env.id.clone(), std::time::Instant::now());
-            let r = cx.background_spawn(async move { work(&env) }).await;
+            let r = work(env, cx).await;
             match &r {
                 Ok(_) => log::debug!("remote files on {id}: \"{label}\" done in {} ms", crate::trail::ms(at)),
                 Err(e) => crate::trail::error(&format!("remote files on {id}: \"{label}\" failed after {} ms", crate::trail::ms(at)), e),
@@ -169,16 +198,22 @@ impl Browser {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_after(None, cx);
+    }
+
+    /// Load the folder again; `message` (what was just done) stays in the status line
+    /// instead of the number of files.
+    fn refresh_after(&mut self, message: Option<String>, cx: &mut Context<Self>) {
         let dir = self.dir();
         self.confirm_delete = false;
         self.job(
             tr("Loading…"),
             cx,
             move |j| j.run(None, |r, ctx| browse::list(r, &j.id, ctx, &dir)),
-            |v, entries, _| {
+            move |v, entries, _| {
                 v.selected = None;
                 let (dirs, files) = (entries.iter().filter(|e| e.is_dir).count(), entries.iter().filter(|e| !e.is_dir).count());
-                v.status = format!("{}, {}", trn!("{n} folder", "{n} folders", dirs), trn!("{n} file", "{n} files", files));
+                v.status = message.unwrap_or_else(|| format!("{}, {}", trn!("{n} folder", "{n} folders", dirs), trn!("{n} file", "{n} files", files)));
                 v.entries = entries;
             },
         );
@@ -295,41 +330,49 @@ impl Browser {
             move |j| j.run(None, |r, ctx| browse::delete(r, &j.id, ctx, &e.path)).map(|_| e.name),
             |v, name, cx| {
                 log::info!("remote files: deleted {name}");
-                v.refresh(cx);
-                v.status = trf!("Deleted {name}", name);
+                v.refresh_after(Some(trf!("Deleted {name}", name)), cx);
             },
         );
     }
 
     fn upload_here(&mut self, cx: &mut Context<Self>) {
         let dir = self.dir();
-        self.job(
+        self.job_async(
             tr("Uploading…"),
             cx,
-            move |j| {
-                let files = crate::ui::dialogs::open_file_dialog(tr("Upload Files"), true, false, &[])?;
-                let options = browse::upload_options(&j.id, &j.options, &dir);
-                let mut urls = Vec::new();
-                for f in &files {
-                    let r = j.run(options.as_ref(), |reg, ctx| captare_upload::upload(reg, &j.id, ctx, &UploadData::from_path(f)))?;
-                    // Saved when the job ends, also when a later file fails.
-                    browse::queue_updated_secrets(r.updated_secrets);
-                    urls.extend(r.url);
-                }
-                Ok((files.len(), urls, options.is_some()))
+            async move |j, cx| {
+                let files = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Upload Files"), true, false, &[]) }).await?;
+                // Private metadata is asked about or removed, as for every other upload.
+                let (tx, rx) = futures::channel::oneshot::channel();
+                cx.update(|cx| {
+                    crate::import::prepare(files, cx, move |files, _| {
+                        let _ = tx.send(files);
+                    })
+                });
+                // Dropped when the question was closed.
+                let files = rx.await.unwrap_or_default();
+                cx.background_spawn(async move {
+                    let options = browse::upload_options(&j.id, &j.options, &dir);
+                    let (link, problems) = send_files(&j, options.as_ref(), &files)?;
+                    Ok((files.len(), link, problems, options.is_some()))
+                })
+                .await
             },
-            |v, (n, urls, here), cx| {
+            |v, (n, link, problems, here), cx| {
                 if n == 0 {
                     return;
                 }
                 log::info!("remote files: uploaded {n} file(s) {}", if here { "into the open folder" } else { "to the default folder" });
-                v.refresh(cx);
-                v.status = match (urls.last(), here) {
+                let mut message = match (link, here) {
                     (Some(u), true) => trn!("Uploaded {n} file into this folder: {url}", "Uploaded {n} files into this folder: {url}", n, url = u),
                     (Some(u), false) => trn!("Uploaded {n} file to the destination's default folder: {url}", "Uploaded {n} files to the destination's default folder: {url}", n, url = u),
                     (None, true) => trn!("Uploaded {n} file into this folder", "Uploaded {n} files into this folder", n),
                     (None, false) => trn!("Uploaded {n} file to the destination's default folder", "Uploaded {n} files to the destination's default folder", n),
                 };
+                if !problems.is_empty() {
+                    message = format!("{}: {}", tr("Uploaded, with a problem"), problems.join("; "));
+                }
+                v.refresh_after(Some(message), cx);
             },
         );
     }
@@ -580,5 +623,38 @@ impl Browser {
                 cx.notify();
             })))
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uploads_the_prepared_files() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, rx) = serve(1, |_| Reply { status: 201, headers: vec![], body: String::new() });
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw-test");
+        let job = Job {
+            registry: Arc::new(Registry::new(vec![])),
+            id: "webdav".into(),
+            options: toml::Table::from_iter([("url", base.as_str()), ("username", "bob"), ("path", "")].map(|(k, v)| (k.to_string(), v.into()))),
+            secrets,
+            settings: UploadSettings { random_file_name: false, ..UploadSettings::default() },
+            cancel: Arc::default(),
+            done: Arc::default(),
+            total: Arc::default(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("photo.jpg");
+        std::fs::write(&photo, crate::import::jpeg_with_gps()).unwrap();
+        let (files, failed) = crate::import::resolve(vec![(photo.clone(), crate::import::scan(&photo))], true);
+        assert!(failed.is_empty() && files[0].path != photo);
+        let (link, problems) = send_files(&job, None, &files).unwrap();
+        assert!(link.is_some_and(|l| l.ends_with("/photo.jpg")) && problems.is_empty());
+        let sent = rx.recv().unwrap();
+        assert!(sent.body.starts_with(b"\xff\xd8") && !sent.body.windows(6).any(|w| w == b"Exif\0\0"));
+        assert!(!files[0].path.exists() && photo.exists());
     }
 }

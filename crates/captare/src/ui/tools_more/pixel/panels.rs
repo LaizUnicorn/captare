@@ -192,7 +192,11 @@ impl PixelEditor {
             .cursor_pointer()
     }
 
-    pub(super) fn side_panel(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn side_panel(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (typed, field) = edited_text_field(ElementId::Name("hex".into()), &hex(self.primary), "#RRGGBB", window, cx);
+        if let Some(c) = typed.and_then(|s| parse_hex(&s)) {
+            self.primary = c;
+        }
         let cur = self.primary;
         let ent = cx.entity();
         // Primary / secondary with swap.
@@ -209,13 +213,6 @@ impl PixelEditor {
                 std::mem::swap(&mut v.primary, &mut v.secondary);
                 cx.notify();
             })));
-        // Keyed by the colour so the field shows the current colour after palette clicks.
-        let (state, field) = text_field(ElementId::Name(format!("hex-{}", hex(cur)).into()), hex(cur), "#RRGGBB", window, cx);
-        if let Some(c) = parse_hex(state.read(cx).as_str())
-            && c != cur
-        {
-            Self::color_from_field(c, cx);
-        }
         let alpha = ((cur[3] as f32 / 255.0) * 4.0).round() as u32;
         let opacity = segmented(
             "alpha",
@@ -301,7 +298,8 @@ impl PixelEditor {
             },
             t,
         );
-        panel = panel.child(card(Some(tr("Export Scale")), t).child(export).child(muted(trf!("Exports {w} × {h} px", w = w * self.export_scale, h = h * self.export_scale), t)));
+        let scale = draw::scale_up(w, h, self.export_scale);
+        panel = panel.child(card(Some(tr("Export Scale")), t).child(export).child(muted(trf!("Exports {w} × {h} px", w = w * scale, h = h * scale), t)));
         let info = self.hover.map(|(x, y)| {
             let c = self.canvas.as_ref().and_then(|i| i.get_pixel_checked(x as u32, y as u32)).map(|p| p.0).unwrap_or_default();
             format!("{x}, {y}  {}", hex(c))
@@ -312,17 +310,6 @@ impl PixelEditor {
             .children(info.map(|i| div().text_xs().font_family("monospace").text_color(t.text_muted).child(i)))
             .children(sel.map(|s| muted(s, t)))
             .child(muted(tr("Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size"), t))
-    }
-
-    fn color_from_field(c: Color, cx: &mut Context<Self>) {
-        // Deferred: changing the colour re-keys the field, which must not happen mid-render.
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |v, cx| {
-                v.primary = c;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn size_steppers(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {

@@ -167,6 +167,8 @@ pub struct HistoryWindow {
     /// Open toolbar drop-down and where it was clicked.
     dropdown: Option<(Dropdown, Point<Pixels>)>,
     confirm_delete: bool,
+    /// When Shift+Delete was last pressed (see [`answers_delete`]).
+    delete_pressed: Option<std::time::Instant>,
     editing_tags: bool,
     /// The tags field is renaming the selected entry's file instead.
     renaming: bool,
@@ -278,6 +280,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 menu: MenuState::new(),
                 dropdown: None,
                 confirm_delete: false,
+                delete_pressed: None,
                 editing_tags: false,
                 renaming: false,
                 from_date,
@@ -588,6 +591,7 @@ impl HistoryWindow {
                     self.confirm_delete = true;
                 } else {
                     self.confirm_delete = false;
+                    self.close_player(cx);
                     let mut gone = Vec::new();
                     let mut failed = Vec::new();
                     for e in &entries {
@@ -609,6 +613,14 @@ impl HistoryWindow {
         cx.notify();
     }
 
+    /// Stop playing before a file is changed: on Windows it can't be deleted or renamed
+    /// while ffmpeg reads it.
+    fn close_player(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.player.take() {
+            p.update(cx, |p, _| p.close());
+        }
+    }
+
     /// Remove entries from the history (and their thumbnails).
     fn forget(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
         if ids.is_empty() {
@@ -621,7 +633,6 @@ impl HistoryWindow {
         self.entries.retain(|x| !ids.contains(&x.id));
         self.with_history(cx, move |h| ids.iter().try_for_each(|id| h.delete(*id)).map_err(Into::into));
         self.drop_missing();
-        crate::ui::main_window::refresh_home(cx);
     }
 
     /// Select the entry at `i` (clamped) and scroll it into view.
@@ -735,7 +746,6 @@ impl HistoryWindow {
                 let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
                 self.entries.retain(|x| x.id != id);
                 self.drop_missing();
-                crate::ui::main_window::refresh_home(cx);
             }
             Action::DeleteFile => {
                 if !self.confirm_delete {
@@ -743,6 +753,7 @@ impl HistoryWindow {
                     self.confirm_delete = true;
                 } else {
                     self.confirm_delete = false;
+                    self.close_player(cx);
                     if let Some(p) = e.file_path.clone()
                         && let Err(err) = std::fs::remove_file(&p)
                         && err.kind() != std::io::ErrorKind::NotFound
@@ -758,7 +769,6 @@ impl HistoryWindow {
                     let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
                     self.entries.retain(|x| x.id != id);
                     self.drop_missing();
-                    crate::ui::main_window::refresh_home(cx);
                 }
             }
         }
@@ -772,24 +782,13 @@ impl HistoryWindow {
         let Some(old) = self.entries.iter().find(|x| x.id == id).and_then(|x| x.file_path.clone()) else { return };
         let typed = self.tags.read(cx).as_str().trim().to_string();
         self.renaming = false;
-        let mut name = captare_core::fsutil::sanitize_file_name(&typed);
-        if name.is_empty() || old.file_name().is_some_and(|n| n.to_string_lossy() == name) {
+        let Some(name) = new_name(&old, &captare_core::fsutil::sanitize_file_name(&typed)) else {
             cx.notify();
             return;
-        }
-        if std::path::Path::new(&name).extension().is_none()
-            && let Some(ext) = old.extension()
-        {
-            name = format!("{name}.{}", ext.to_string_lossy());
-        }
-        let new = old.with_file_name(&name);
-        let r = if new.exists() {
-            Err(anyhow::anyhow!("{} already exists", new.display()))
-        } else {
-            std::fs::rename(&old, &new).map_err(|e| anyhow::anyhow!("{}: {e}", old.display()))
         };
-        match r {
-            Ok(()) => {
+        self.close_player(cx);
+        match rename(&old, &name) {
+            Ok(new) => {
                 log::info!("history: renamed {} to {}", old.display(), new.display());
                 let p = new.clone();
                 self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
@@ -797,7 +796,6 @@ impl HistoryWindow {
                     x.file_name = name;
                     x.file_path = Some(new);
                 }
-                crate::ui::main_window::refresh_home(cx);
             }
             Err(e) => {
                 crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
@@ -821,9 +819,10 @@ impl HistoryWindow {
         cx.notify();
     }
 
+    /// Change the history in the background; Home then shows the change too.
     fn with_history(&self, cx: &mut Context<Self>, f: impl FnOnce(&captare_core::history::History) -> anyhow::Result<()> + Send + 'static) {
         let hist = AppState::get(cx).history.clone();
-        cx.background_spawn(async move {
+        let change = cx.background_spawn(async move {
             match hist.lock() {
                 Ok(h) => {
                     if let Err(e) = f(&h) {
@@ -832,6 +831,10 @@ impl HistoryWindow {
                 }
                 Err(_) => log::error!("history: not changed, the database is unavailable"),
             }
+        });
+        cx.spawn(async move |_, cx| {
+            change.await;
+            cx.update(crate::ui::main_window::refresh_home);
         })
         .detach();
     }
@@ -924,6 +927,12 @@ impl HistoryWindow {
             }
             return;
         }
+        if k == "delete" {
+            let before = self.delete_pressed.replace(std::time::Instant::now());
+            if ev.is_held || m.shift && self.confirm_delete && !answers_delete(before.map(|t| t.elapsed())) {
+                return;
+            }
+        }
         if self.marked.len() > 1 {
             match k {
                 "delete" => self.run_bulk(if m.shift { Bulk::DeleteFiles } else { Bulk::Remove }, cx),
@@ -956,6 +965,35 @@ impl HistoryWindow {
         let gap = 12.0;
         (((avail + gap) / (self.thumb as f32 + gap)).floor() as usize).max(1)
     }
+}
+
+/// Whether a Shift+Delete pressed this long after the last one answers the question that
+/// one asked. X11 doesn't tell a key that is held down from one pressed again and again,
+/// except that it repeats quickly.
+fn answers_delete(since_last: Option<std::time::Duration>) -> bool {
+    !cfg!(target_os = "linux") || since_last.is_none_or(|d| d > std::time::Duration::from_secs(1))
+}
+
+/// The file name for what was typed to rename `old`; `None` when nothing changes. The
+/// extension stays unless another file type's was typed ("Report v1.2" has none).
+fn new_name(old: &std::path::Path, typed: &str) -> Option<String> {
+    if typed.is_empty() || old.file_name().is_some_and(|n| n.to_string_lossy() == typed) {
+        return None;
+    }
+    let typed_path = std::path::Path::new(typed);
+    let Some(ext) = old.extension() else { return Some(typed.to_string()) };
+    let keeps = typed_path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) || captare_upload::mime_for_path(typed_path) != "application/octet-stream";
+    Some(if keeps { typed.to_string() } else { format!("{typed}.{}", ext.to_string_lossy()) })
+}
+
+/// Rename `old` in its folder; a different file that has the name already is never replaced.
+fn rename(old: &std::path::Path, name: &str) -> anyhow::Result<std::path::PathBuf> {
+    let new = old.with_file_name(name);
+    // Where capitals don't count, `Shot.png` "exists" when `shot.png` gets that name.
+    let same = || matches!((std::fs::canonicalize(old), std::fs::canonicalize(&new)), (Ok(a), Ok(b)) if a == b);
+    anyhow::ensure!(!new.exists() || same(), "{} already exists", new.display());
+    std::fs::rename(old, &new).map_err(|e| anyhow::anyhow!("{}: {e}", old.display()))?;
+    Ok(new)
 }
 
 #[cfg(debug_assertions)]
@@ -1218,6 +1256,37 @@ mod tests {
         for r in [Range::Today, Range::Week, Range::Month, Range::Year] {
             assert!(r.since().unwrap() <= now, "{r:?}");
         }
+    }
+
+    #[test]
+    fn a_held_key_does_not_answer_its_own_question() {
+        use std::time::Duration;
+        assert_eq!(answers_delete(Some(Duration::from_millis(500))), !cfg!(target_os = "linux"));
+        assert!(answers_delete(Some(Duration::from_secs(2))) && answers_delete(None));
+    }
+
+    #[test]
+    fn renaming_keeps_the_file_type() {
+        let name = |old: &str, typed: &str| new_name(std::path::Path::new(old), typed);
+        assert_eq!(name("a.png", "b").as_deref(), Some("b.png"));
+        assert_eq!(name("a.png", "Report v1.2").as_deref(), Some("Report v1.2.png"));
+        assert_eq!(name("a.png", "b.jpg").as_deref(), Some("b.jpg"));
+        assert_eq!(name("a.xyz", "b.XYZ").as_deref(), Some("b.XYZ"));
+        assert_eq!(name("a", "b.c").as_deref(), Some("b.c"));
+        assert_eq!(name("a.png", "a.png"), None);
+        assert_eq!(name("a.png", ""), None);
+    }
+
+    #[test]
+    fn renaming_changes_capitals_but_replaces_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let (shot, other) = (t.path().join("shot.png"), t.path().join("other.png"));
+        std::fs::write(&shot, b"shot").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        let shot = rename(&shot, "Shot.png").unwrap();
+        assert!(std::fs::read_dir(t.path()).unwrap().any(|e| e.unwrap().file_name() == "Shot.png"));
+        assert!(rename(&shot, "other.png").unwrap_err().to_string().contains("already exists"));
+        assert_eq!(std::fs::read(&other).unwrap(), b"other");
     }
 
     #[test]

@@ -51,7 +51,13 @@ fn run_command(cli: &Cli, cmd: &Cmd) -> anyhow::Result<()> {
             let r = ipc::send_starting(&target.command(), true)?;
             reply_data(r).map(|_| ())
         }
-        Cmd::Quit { timeout } => quit(Duration::from_secs_f32(*timeout), out),
+        Cmd::Quit { timeout, uninstall } => {
+            let r = quit(Duration::from_secs_f32(*timeout), out);
+            if *uninstall {
+                crate::shell_integration::uninstall()?;
+            }
+            r
+        }
         Cmd::Status => status(out),
         Cmd::Config { cmd } => super::config::run(cmd, out),
         Cmd::Workflow { cmd } => workflow(cmd, out),
@@ -155,7 +161,7 @@ fn quit(timeout: Duration, out: Out) -> anyhow::Result<()> {
         Delivery::Delivered(_) | Delivery::Closing => {}
     }
     if !ipc::wait_until_gone(timeout) {
-        bail!("Captare{} is still running after {:.0} s", pid.map(|p| format!(" (pid {p})")).unwrap_or_default(), timeout.as_secs_f32());
+        bail!("Captare{} is still running after {:.0} s (it may be saving a recording, or asking what to do with unsaved edits)", pid.map(|p| format!(" (pid {p})")).unwrap_or_default(), timeout.as_secs_f32());
     }
     Ok(())
 }

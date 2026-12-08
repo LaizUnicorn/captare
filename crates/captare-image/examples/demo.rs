@@ -245,8 +245,8 @@ fn main() -> anyhow::Result<()> {
     let rows: Vec<RgbaImage> = tiles
         .chunks(6)
         .map(|c| combine(c, Orientation::Horizontal, Align::Start, 8, Rgba([0x18, 0x1a, 0x1f, 255])))
-        .collect();
-    let grid = combine(&rows, Orientation::Vertical, Align::Start, 8, Rgba([0x18, 0x1a, 0x1f, 255]));
+        .collect::<anyhow::Result<_>>()?;
+    let grid = combine(&rows, Orientation::Vertical, Align::Start, 8, Rgba([0x18, 0x1a, 0x1f, 255]))?;
     let p = out.join("effects_showcase.png");
     std::fs::write(&p, encode::encode_png(&grid)?)?;
     println!("{} ({}×{}, {:?})", p.display(), grid.width(), grid.height(), t.elapsed());

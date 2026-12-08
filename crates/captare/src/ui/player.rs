@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
-use captare_tools::playback::{KNOWS_HEARD, Picture, Pictures, Sound, animation_size};
+use captare_tools::playback::{KNOWS_HEARD, Picture, Pictures, Sound, animation_size, last_picture};
 use captare_tools::video::{ProbeInfo, format_timestamp};
 use gpui::{App, AppContext as _, Context, Entity, RenderImage, Subscription, Window, div, prelude::*, px};
 
@@ -196,6 +196,13 @@ impl Player {
         self.playing
     }
 
+    /// Let go of the file at once (dropping the player does so only a little later).
+    pub fn close(&mut self) {
+        self.playing = false;
+        self.pictures = None;
+        self.sound = None;
+    }
+
     fn fail(&mut self, e: &anyhow::Error) {
         crate::trail::error("cannot play a file", e);
         self.media = Media::Failed(trf!("Cannot play this file: {error}", error = format!("{e:#}")));
@@ -322,6 +329,44 @@ impl Player {
         }
     }
 
+    fn show(&mut self, pixels: image::RgbaImage, cx: &mut Context<Self>) {
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+        self.old.extend(self.shown.replace(image));
+        while self.old.len() > 2 {
+            if let Some(o) = self.old.pop_front() {
+                cx.drop_image(o, None);
+            }
+        }
+        cx.notify();
+    }
+
+    /// There are no pictures from `from` on: show the one before.
+    fn show_last_picture(&self, cx: &mut Context<Self>) {
+        let Media::Video { ffmpeg, info } = &self.media else { return };
+        let (ffmpeg, path, from, fps) = (ffmpeg.clone(), self.path.clone(), self.from, self.fps());
+        let size = decode_size(info.width, info.height, fps);
+        cx.spawn(async move |this, cx| {
+            let last = cx.background_spawn(async move { last_picture(&ffmpeg, &path, from, size, fps) }).await;
+            let _ = this.update(cx, |p, cx| match last {
+                // Unless it was moved elsewhere meanwhile.
+                Ok(Some(pixels)) if p.from == from => p.show(pixels, cx),
+                Ok(_) => {}
+                Err(e) => log::warn!("no last picture of {}: {e:#}", p.path.display()),
+            });
+        })
+        .detach();
+    }
+
+    /// After the last picture: whether there is still sound to play.
+    fn sound_left(&self) -> bool {
+        let left = self.duration() - self.from - self.at;
+        match &self.sound {
+            // The end in the file may not be exact.
+            Some(s) => !s.ended() && left > -1.0,
+            None => left > 0.0 && (!self.playing || MUTED.load(Ordering::Relaxed)) && self.info().is_some_and(|i| i.has_audio),
+        }
+    }
+
     /// Show the picture that is due. Returns when to look again; `None` when there is
     /// nothing to wait for.
     fn tick(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
@@ -334,7 +379,7 @@ impl Player {
         }
         let due = if first { 0.0 } else { self.clock.elapsed().as_secs_f64() };
         let mut latest: Option<Picture> = None;
-        let mut behind = false;
+        let (mut behind, mut over) = (false, false);
         while self.next.as_ref().is_none_or(|n| n.at <= due + 0.002) {
             // Late pictures are skipped, so playing keeps its speed.
             if let Some(n) = self.next.take() {
@@ -347,31 +392,40 @@ impl Player {
                     break;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.ended = true;
+                    over = true;
                     break;
                 }
             }
         }
         if let Some(p) = latest {
             self.at = p.at;
-            let image = Arc::new(RenderImage::new(vec![image::Frame::new(p.pixels)]));
-            self.old.extend(self.shown.replace(image));
-            while self.old.len() > 2 {
-                if let Some(o) = self.old.pop_front() {
-                    cx.drop_image(o, None);
-                }
-            }
+            self.show(p.pixels, cx);
             if first {
                 self.go_on();
             }
-            cx.notify();
         }
-        if self.ended {
+        if over {
+            cx.notify();
+            if self.at < 0.0 && self.from > 0.0 {
+                // Moved to behind the last picture.
+                self.at = 0.0;
+                self.show_last_picture(cx);
+                self.go_on();
+            }
+            if self.at >= 0.0 && self.sound_left() {
+                // The last picture stays while the sound goes on.
+                if !self.playing {
+                    return None;
+                }
+                self.at = self.at.max(self.clock.elapsed().as_secs_f64());
+                return Some(Duration::from_millis(50));
+            }
+            self.ended = true;
             self.playing = false;
+            self.sound = None;
             if self.at < 0.0 {
                 self.fail(&anyhow::anyhow!(tr("it has no pictures that can be read")));
             }
-            cx.notify();
             return None;
         }
         if behind {

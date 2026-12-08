@@ -266,7 +266,7 @@ impl Editor {
                     cx.notify();
                 })))
                 .child(icon_button("color", tr("Pick from Image"), theme).on_click(cx.listener(|e, _, _, cx| {
-                    e.tool = Tool::Eyedropper;
+                    e.start_pick();
                     e.menu = None;
                     cx.notify();
                 }))),

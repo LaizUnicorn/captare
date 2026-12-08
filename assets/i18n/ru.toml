@@ -100,16 +100,16 @@
 "Archive" = "Архив"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "Файлов: {files}, архивов: {archives}: {before} → {after}"
+"{n} file changed since it was packed and was kept" = { one = "{n} файл изменён после упаковки и сохранён", few = "{n} файла изменены после упаковки и сохранены", many = "{n} файлов изменены после упаковки и сохранены" }
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "Файлы, изменённые после упаковки, сохранены: {count}"
+"Files: {files}, archives: {archives}, {before} → {after}" = "Файлов: {files}, архивов: {archives}: {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "Не удалось удалить архивированные файлы ({count}); Captare повторит попытку при следующем запуске архивации"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "Файлов, слишком больших для архивации в месте назначения: {count}"
+"{n} file is too large to archive on its destination" = { one = "{n} файл слишком велик для архивации в месте назначения", few = "{n} файла слишком велики для архивации в месте назначения", many = "{n} файлов слишком велики для архивации в месте назначения" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Заблокировано классическими ключами: постквантовый ключ не задан"
@@ -258,6 +258,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/about.rs
 "Show in Folder" = "Показать в папке"
+
+# crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "Копия сохранена в {path}"
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "Нет включённых пользовательских действий"
@@ -705,9 +708,6 @@
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Сетка"
-
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "Файлов: {count}"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} защищён паролем"
@@ -1574,7 +1574,7 @@
 "Cannot clear the history: {error}" = "Не удаётся очистить историю: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
-"Load from Link" = "Загрузить по ссылке"
+"Load from Link" = "Открыть по ссылке"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot load it: {error}" = "Не удалось загрузить: {error}"
@@ -2147,7 +2147,7 @@
 "{name}: test upload failed: {error}" = "{name}: ошибка тестовой загрузки: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "Удаление пользовательского загрузчика"
+"Delete Custom Uploader" = "Удаление пользовательского загрузчика"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "Удалить «{name}»?"
@@ -2161,12 +2161,6 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "Не удаётся удалить {path}: {error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "Импорт пользовательского загрузчика"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "Пользовательский загрузчик ShareX"
-
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "Не удаётся изменить интеграцию с Проводником"
 
@@ -2177,7 +2171,7 @@
 "Import failed: {error}" = "Ошибка импорта: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "Экспорт пользовательского загрузчика"
+"Export Custom Uploader" = "Экспорт пользовательского загрузчика"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "Экспортировано в {path}"
@@ -2363,7 +2357,7 @@
 "Image Effects" = "Эффекты изображения"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Пресеты применяются задачей «Добавить эффекты изображения» после захвата и через Инструменты → Эффекты изображения. Пресет «Оформление» используется задачей оформления."
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Пресеты применяются задачей «Добавить эффекты изображения» после захвата и через Инструменты → Эффекты изображения. Пресет «Оформление» используется задачей оформления."
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "Новый пресет"
@@ -2984,13 +2978,13 @@
 "Add Image Effects" = "Добавить эффекты изображения"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "Пресет эффектов для задачи «Добавить эффекты изображения»"
+"Effect preset used by the \"Add Image Effects\" task" = "Пресет эффектов для задачи «Добавить эффекты изображения»"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "Оформить изображение"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "Пресет эффектов для задачи «Оформить изображение»"
+"Effect preset used by the \"Beautify Image\" task" = "Пресет эффектов для задачи «Оформить изображение»"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "After Upload" = "После загрузки"
@@ -3023,7 +3017,7 @@
 "Copied to the Clipboard" = "Копирование в буфер обмена"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "Задачей «Копировать URL в буфер обмена»"
+"By the \"Copy URL to Clipboard\" task" = "Задачей «Копировать URL в буфер обмена»"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "Открытие"
@@ -3117,9 +3111,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not applied yet" = "Ещё не применено"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "Изменить задачу…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "Горячих клавиш пока нет. Добавьте новую или нажмите «Сбросить», чтобы вернуть стандартные."
@@ -3308,7 +3299,7 @@
 "Balloon text · Ctrl+Enter to finish" = "Текст выноски · Ctrl+Enter - завершить"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "Сохранить как… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "Сохранить как… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Исходный размер (0)"
@@ -3470,6 +3461,12 @@
 "Scrolling capture ended early" = "Захват с прокруткой завершился раньше времени"
 
 # crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "Захват с прокруткой слишком длинный"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "Конец не поместился в изображение и был пропущен."
+
+# crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Завершение…"
 
 # crates/captare/src/ui/scroll_capture.rs
@@ -3611,7 +3608,7 @@
 "Saved {path}" = "Сохранено: {path}"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "Извлечено файлов: {count}, в {path}"
+"Extracted {n} file to {path}" = { one = "Извлечён {n} файл в {path}", few = "Извлечено {n} файла в {path}", many = "Извлечено {n} файлов в {path}" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "Извлечь в"
@@ -3809,10 +3806,16 @@
 "Add some images first" = "Сначала добавьте изображения"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "Сначала выберите изображение водяного знака"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { one = "Записан {n} файл в {folder}", few = "Записано {n} файла в {folder}", many = "Записано {n} файлов в {folder}" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { one = "Записан {n} файл", few = "Записано {n} файла", many = "Записано {n} файлов" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { one = "{n} изображение уменьшено сильнее, чем задано, чтобы уложиться в ограничение размера", few = "{n} изображения уменьшены сильнее, чем задано, чтобы уложиться в ограничение размера", many = "{n} изображений уменьшены сильнее, чем задано, чтобы уложиться в ограничение размера" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "Сохранить изображение"
@@ -3889,6 +3892,9 @@
 # crates/captare/src/ui/tools_extra/mod.rs
 "{status} · {n} done" = "{status} · готово: {n}"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { one = "{n} файл содержит анимацию или несколько страниц: использовано только первое изображение", few = "{n} файла содержат анимацию или несколько страниц: использованы только первые изображения", many = "{n} файлов содержат анимацию или несколько страниц: использованы только первые изображения" }
+
 # crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Modified" = "Изменён"
 
@@ -3905,7 +3911,7 @@
 "Metadata" = "Метаданные"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "Ничего не найдено (нет EXIF и текстовых блоков)"
+"None found" = "Ничего не найдено"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(сжатый/международный текст)"
@@ -4058,7 +4064,7 @@
 "Use Original Folders" = "Использовать исходные папки"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "Изменять размер по"
+"Resize By" = "Изменять размер по"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "Проценты"
@@ -4073,10 +4079,10 @@
 "Height (px)" = "Высота (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "Сохранять пропорции (вписать)"
+"Keep Aspect Ratio (fit inside)" = "Сохранять пропорции (вписать)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "Только уменьшать, не увеличивать"
+"Only Shrink, Never Enlarge" = "Только уменьшать, не увеличивать"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "Вывод"
@@ -4139,7 +4145,7 @@
 "Loop Forever" = "Бесконечный повтор"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "Кадры вписываются в размер первого кадра, по центру, в порядке списка."
+"Frames are fitted into the first frame's size, centered, in list order." = "Кадры вписываются в размер первого кадра, по центру, в порядке списка."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "Создать GIF…"
@@ -4703,7 +4709,7 @@
 "Open in Default Player" = "Открыть в плеере по умолчанию"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "ИИ-анализ изображений не настроен: задайте ключ API в Настройки → ИИ-анализ изображений (Инструменты → Анализ изображения)"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "ИИ-анализ изображений не настроен: задайте ключ API в Инструменты → Анализ изображения…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterCaptureTask (after-capture tasks)
 "Analyze Image" = "Анализ изображения"
@@ -5021,6 +5027,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Quit Captare" = "Выйти из Captare"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "При выходе закроются все редакторы, а некоторые правки не сохранены, не скопированы и не загружены."
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "Захват монитора {n}"
@@ -5368,7 +5377,7 @@
 "Shadow" = "Тень"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "Папка изображений (пусто = точки)"
+"Image Folder (empty = dots)" = "Папка изображений (пусто = точки)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "Цвет точек"
@@ -5401,10 +5410,10 @@
 "Random Opacity" = "Случайная непрозрачность"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "Мин. непрозрачность %"
+"Min Opacity %" = "Мин. непрозрачность %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "Макс. непрозрачность %"
+"Max Opacity %" = "Макс. непрозрачность %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "Без наложения"
@@ -5617,7 +5626,7 @@
 "Curved Edges" = "Изогнутые края"
 
 # captare-core: image effect parameter (Image Effects)
-"Stops" = "Опорные точки"
+"Stops" = "Точки цвета"
 
 # captare-core: image effect parameter (Image Effects)
 "Input Black" = "Вход: чёрный"
@@ -5635,13 +5644,13 @@
 "Level" = "Уровень"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "Красный из"
+"Red From" = "Красный из"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "Зелёный из"
+"Green From" = "Зелёный из"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "Синий из"
+"Blue From" = "Синий из"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "Свободная область"
@@ -5662,7 +5671,7 @@
 "Absolute Size" = "Абсолютный размер"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "Процент от холста"
+"Percentage of Canvas" = "Процент от холста"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "Расширение"
@@ -5674,10 +5683,10 @@
 "Inside" = "Внутри"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "Не изменять размер"
+"Don't Resize" = "Не изменять размер"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "Процент от водяного знака"
+"Percentage of Watermark" = "Процент от водяного знака"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "Зелёный"
@@ -5752,19 +5761,19 @@
 "Client ID" = "ID клиента"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "Секрет клиента (для загрузок в аккаунт)"
+"Client Secret (for account uploads)" = "Секрет клиента (для загрузок в аккаунт)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "Аккаунт (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "Использовать прямую ссылку"
+"Use Direct Link" = "Использовать прямую ссылку"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "Хеш пользователя (необязательно)"
+"User Hash (optional)" = "Хеш пользователя (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "Истекает через"
+"Expires After" = "Истекает через"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "URL экземпляра"
@@ -5776,19 +5785,19 @@
 "Hard-to-guess URL" = "Трудноугадываемый URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "Конечная точка загрузки"
+"Upload Endpoint" = "Конечная точка загрузки"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "Префикс URL для относительных результатов"
+"URL Prefix for Relative Results" = "Префикс URL для относительных результатов"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "Ключ API"
+"API Key" = "Ключ API"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Срок действия (секунды, 60-15552000, необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "Имя пользователя / email"
+"Username / Email" = "Имя пользователя / email"
 
 # captare-upload: uploader setting (Destination Settings)
 "Password" = "Пароль"
@@ -5806,7 +5815,7 @@
 "Public" = "Публичный"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "Секрет API"
+"API Secret" = "Секрет API"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "Аккаунт"
@@ -5815,10 +5824,10 @@
 "Description" = "Описание"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "Прямая ссылка на изображение"
+"Direct Image Link" = "Прямая ссылка на изображение"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "Ключ пользователя (необязательно)"
+"User Key (optional)" = "Ключ пользователя (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "URL API загрузки"
@@ -5827,19 +5836,19 @@
 "Email" = "Email"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "Прямая ссылка на MP4"
+"Direct MP4 Link" = "Прямая ссылка на MP4"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "Ключ API (необязательно)"
+"API Key (optional)" = "Ключ API (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "Длина ID файла (8-32)"
+"File ID Length (8-32)" = "Длина ID файла (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Домен"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "Токен доступа"
+"Access Token" = "Токен доступа"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "ID устройства (необязательно)"
@@ -5848,58 +5857,58 @@
 "Server" = "Сервер"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "Срок хранения в днях (необязательно)"
+"Expire After Days (optional)" = "Срок хранения в днях (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "Макс. скачиваний (необязательно)"
+"Max Downloads (optional)" = "Макс. скачиваний (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "Секрет клиента (необязательно)"
+"Client Secret (optional)" = "Секрет клиента (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "Создать общую ссылку"
+"Create a Shared Link" = "Создать общую ссылку"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "Прямая (raw) ссылка"
+"Direct (raw) Link" = "Прямая (raw) ссылка"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "Секрет клиента"
+"Client Secret" = "Секрет клиента"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "ID папки (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "Просмотр для всех, у кого есть ссылка"
+"Anyone with the Link Can View" = "Просмотр для всех, у кого есть ссылка"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "Прямая ссылка на скачивание"
+"Direct Download Link" = "Прямая ссылка на скачивание"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "Создать анонимную ссылку для просмотра"
+"Create an Anonymous View Link" = "Создать анонимную ссылку для просмотра"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "ID папки"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "Создать открытую общую ссылку"
+"Create an Open Shared Link" = "Создать открытую общую ссылку"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "Конфиденциальность"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "Использовать короткую ссылку youtu.be"
+"Use youtu.be Short Link" = "Использовать короткую ссылку youtu.be"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "ID приложения"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "Путь к папке"
-
-# captare-upload: uploader setting (Destination Settings)
 "Endpoint" = "Конечная точка"
 
 # captare-upload: uploader setting (Destination Settings)
-"Region" = "Регион"
+"Storage Region" = "Регион"
+
+# crates/captare/src/ui/tray_menu.rs
+"Region" = "Область"
 
 # crates/captare/src/ui/tray_menu.rs
 "Record" = "Запись"
@@ -5908,64 +5917,61 @@
 "Bucket" = "Бакет"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "ID ключа доступа"
+"Access Key ID" = "ID ключа доступа"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "Секретный ключ доступа"
+"Secret Access Key" = "Секретный ключ доступа"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "Путь объекта"
+"Object Path" = "Путь объекта"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "Базовый публичный URL (необязательно)"
+"Public URL Base (optional)" = "Базовый публичный URL (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "Запросы в стиле пути (path-style)"
+"Path-style Requests" = "Запросы в стиле пути (path-style)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "Установить ACL public-read"
+"Set Public-read ACL" = "Установить ACL public-read"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "Класс хранилища"
+"Storage Class" = "Класс хранилища"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "Время жизни подписанной ссылки (секунды, 0 = выкл.)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "Время жизни подписанной ссылки (секунды, 0 = выкл.)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "Убрать расширение из имени объекта"
+"Remove Extension from Object Name" = "Убрать расширение из имени объекта"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "Сделать объект публичным (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "Сделать объект публичным (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "Свой домен (необязательно)"
+"Custom Domain (optional)" = "Свой домен (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "Учётная запись хранилища"
+"Storage Account" = "Учётная запись хранилища"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "Контейнер"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "Ключ учётной записи (Shared Key)"
+"Account Key (Shared Key)" = "Ключ учётной записи (Shared Key)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "Токен SAS"
+"SAS Token" = "Токен SAS"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Путь BLOB-объекта"
+"Blob Path" = "Путь BLOB-объекта"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "ID ключа приложения"
+"Application Key ID" = "ID ключа приложения"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "Ключ приложения"
+"Application Key" = "Ключ приложения"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "Имя бакета"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "Путь к файлу"
+"Bucket Name" = "Имя бакета"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "Протокол"
@@ -5977,49 +5983,49 @@
 "Username" = "Имя пользователя"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "Закрытый ключ SFTP (необязательно)"
+"SFTP Private Key (optional)" = "Закрытый ключ SFTP (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "Парольная фраза ключа"
+"Key Passphrase" = "Парольная фраза ключа"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "Подпапка"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "Домашний путь HTTP"
+"HTTP Home Path" = "Домашний путь HTTP"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "Добавлять подпапку к домашнему пути HTTP"
+"Add Sub-folder to HTTP Home Path" = "Добавлять подпапку к домашнему пути HTTP"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "Убирать расширение файла из URL"
+"Remove File Extension from URL" = "Убирать расширение файла из URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "Протокол для браузера"
+"Browser Protocol" = "Протокол для браузера"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "Активный режим (FTP)"
+"Active Mode (FTP)" = "Активный режим (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "Принимать недействительные сертификаты TLS (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "Принимать недействительные сертификаты TLS (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "Отпечаток ключа хоста SFTP"
+"SFTP Host Key Fingerprint" = "Отпечаток ключа хоста SFTP"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "Общий ресурс"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "Домен / рабочая группа (необязательно)"
+"Domain / Workgroup (optional)" = "Домен / рабочая группа (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "Публичный URL общего ресурса (необязательно)"
+"Public URL of the Share (optional)" = "Публичный URL общего ресурса (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "Папка (локальная или подключённый ресурс)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "Базовый URL"
+"URL Base" = "Базовый URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "Каталог"
@@ -6028,55 +6034,61 @@
 "WebDAV URL" = "URL WebDAV"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "Пароль / пароль приложения"
+"Password / App Password" = "Пароль / пароль приложения"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "Шаблон публичного URL (необязательно)"
+"Public URL Template (optional)" = "Шаблон публичного URL (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Сервер Nextcloud (создание ссылки общего доступа)"
+"Nextcloud Server (create share link)" = "Сервер Nextcloud (создание ссылки общего доступа)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "Прямая ссылка на файл (добавить /preview)"
+"Direct Link to File (append /preview)" = "Прямая ссылка на файл (добавить /preview)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "URL сервера"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "Токен API"
+"API Token" = "Токен API"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "ID библиотеки"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "Создать ссылку общего доступа"
+"Create a Share Link" = "Создать ссылку общего доступа"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "Показывать метаданные по общей ссылке"
+"Show Metadata on Shared Link" = "Показывать метаданные по общей ссылке"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "Токен API (необязательно)"
+"API Token (optional)" = "Токен API (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "Удалить через (секунды, -1 = никогда)"
+"Expire After (seconds, -1 = never)" = "Удалить через (секунды, -1 = никогда)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "Удалить после первого скачивания"
+"Delete After First Download" = "Удалить после первого скачивания"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "Удаляемый"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "Защитить логином (необязательно)"
+"Protect with Login (optional)" = "Защитить логином (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "Пароль защиты"
+"Protection Password" = "Пароль защиты"
 
 # captare-upload: uploader setting (Destination Settings)
 "Comment" = "Комментарий"
 
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "Другие метаданные"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "Данные после изображения"
+
 # captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP-сервер"
+"SMTP Server" = "SMTP-сервер"
 
 # captare-upload: uploader setting (Destination Settings)
 "Security" = "Безопасность"
@@ -6088,16 +6100,16 @@
 "Message" = "Сообщение"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "Ключ API разработчика"
+"Developer API Key" = "Ключ API разработчика"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "Имя пользователя (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "Ключ пользователя (заполняется автоматически после входа)"
+"User Key (filled in automatically after login)" = "Ключ пользователя (заполняется автоматически после входа)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "Возвращать прямую ссылку"
+"Return Raw Link" = "Возвращать прямую ссылку"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "Видимость"
@@ -6106,28 +6118,28 @@
 "Expiration" = "Срок действия"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "Подсветка синтаксиса"
+"Syntax Highlighting" = "Подсветка синтаксиса"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "ID клиента OAuth (для входа)"
+"OAuth Client ID (for Sign in)" = "ID клиента OAuth (для входа)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "Секрет клиента OAuth"
+"OAuth Client Secret" = "Секрет клиента OAuth"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "Персональный токен доступа (альтернатива)"
+"Personal Access Token (alternative)" = "Персональный токен доступа (альтернатива)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "Публичный gist"
+"Public Gist" = "Публичный gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "Возвращать прямой URL"
+"Return Raw URL" = "Возвращать прямой URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "URL API (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "Ключ приложения / пользователя"
+"Application / User Key" = "Ключ приложения / пользователя"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "Синтаксис"
@@ -6136,22 +6148,22 @@
 "Encrypted (paste.ee client-side flag)" = "Зашифровано (флаг клиента paste.ee)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "Удалить после прочтения"
+"Burn After Reading" = "Удалить после прочтения"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "Открытое обсуждение"
+"Open Discussion" = "Открытое обсуждение"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "Пароль вставки (необязательно)"
+"Paste Password (optional)" = "Пароль вставки (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "Пользователь HTTP-аутентификации (необязательно)"
+"HTTP Auth User (optional)" = "Пользователь HTTP-аутентификации (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "Пароль HTTP-аутентификации"
+"HTTP Auth Password" = "Пароль HTTP-аутентификации"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "Email аккаунта (необязательно)"
+"Account Email (optional)" = "Email аккаунта (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "Время жизни (секунды)"
@@ -6172,22 +6184,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "Срок действия (секунды или «onetime»/«never»)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Токен Bearer (необязательно)"
+"Bearer Token (optional)" = "Токен Bearer (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "Универсальный токен доступа (альтернатива)"
+"Generic Access Token (alternative)" = "Универсальный токен доступа (альтернатива)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "URL YOURLS"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "Токен подписи"
+"Signature Token" = "Токен подписи"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "URL Shlink"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "Секретная ссылка"
+"Secret Link" = "Секретная ссылка"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "API Polr 1.x"
@@ -6196,7 +6208,7 @@
 "API URL" = "URL API"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "База коротких ссылок"
+"Short Link Base" = "База коротких ссылок"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "Токен (свой сервер, необязательно)"
@@ -6373,7 +6385,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS, 587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "Для «Нет» (без шифрования, например локальный ретранслятор на порту 25) также нужно «Разрешить небезопасный HTTP» в настройках загрузки."
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "Для «Нет» (без шифрования, например локальный ретранслятор на порту 25) также нужно «Разрешить небезопасный HTTP» в настройках загрузки."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "Получатели через запятую"
@@ -6656,7 +6668,7 @@
 "Sends the file itself as the request body; the link comes from a header." = "Отправляет сам файл как тело запроса; ссылка берётся из заголовка."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"URL Shortener (GET)" = "Сокращатель ссылок (GET)"
+"URL Shortener (GET)" = "Сокращатель URL (GET)"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Passes the long URL as a query parameter." = "Передаёт длинную ссылку как параметр запроса."
@@ -6793,7 +6805,9 @@
 "Closing the main window keeps Captare running in the tray; when off, it quits Captare" = "При закрытии главного окна Captare продолжает работать в трее; если выключено, Captare завершается"
 "Updates" = "Обновления"
 "Check for Updates Automatically" = "Проверять обновления автоматически"
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Раз в день. Captare спрашивает, прежде чем обновиться; собственная копия FFmpeg обновляется без вопросов"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Раз в день и при открытии Captare. Captare спрашивает, прежде чем обновиться; собственная копия FFmpeg обновляется без вопросов"
 "Check At" = "Время проверки"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-часовой формат, например 00:00 - полночь; если компьютер в это время выключен, Captare проверит при следующем запуске"
 "Not a valid time; checking at 00:00 instead." = "Неверное время; проверка будет в 00:00."
@@ -6814,12 +6828,17 @@
 "Download and Install" = "Скачать и установить"
 "Open Download Page" = "Открыть страницу загрузки"
 "Later" = "Позже"
-"Skip this version" = "Пропустить эту версию"
+
+# crates/captare/src/updater.rs
+"Skip This Version" = "Пропустить эту версию"
 "Downloading Captare {version}…" = "Загрузка Captare {version}…"
 "Update failed" = "Не удалось обновить"
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "Обновление будет установлено после завершения записи."
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "Обновление будет установлено, когда вы сохраните правки или закроете редактор."
 "Update installed" = "Обновление установлено"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ffmpeg.rs
@@ -6899,10 +6918,12 @@
 "What Captare does and what goes wrong, to look into problems. They stay on this computer, without passwords, keys or tokens" = "Что делает Captare и что пошло не так, чтобы разбираться с проблемами. Остаются на этом компьютере, без паролей, ключей и токенов"
 "Keep Log Files" = "Хранить файлы журнала"
 "Older logs and crash reports are deleted" = "Более старые журналы и отчёты о сбоях удаляются"
-"1 week" = "1 неделя"
-"2 weeks" = "2 недели"
-"30 days" = "30 дней"
-"90 days" = "90 дней"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"1 Week" = "1 неделя"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"2 Weeks" = "2 недели"
 "Level of Detail" = "Уровень подробности"
 "Detailed adds every request and decision; Everything also what repeats many times a second" = "«Подробно» добавляет каждый запрос и решение, «Всё» - ещё и то, что повторяется много раз в секунду"
 "Detailed" = "Подробно"

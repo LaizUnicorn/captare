@@ -58,7 +58,7 @@ impl PixelEditor {
                     let (mode, tol) = (self.fill_mode, self.tolerance);
                     let n = self.canvas.as_mut().map(|c| draw::flood_fill(c, p.0, p.1, color, mode, tol)).unwrap_or(0);
                     if n == 0 {
-                        self.undo.pop();
+                        self.history.drop_last();
                     }
                     self.use_color(color);
                     self.invalidate();
@@ -142,10 +142,9 @@ impl PixelEditor {
         match self.sel_drag {
             Some(SelDrag::Rect) => {
                 let (w, h) = self.size();
-                let q = (p.0.clamp(0, w as i32 - 1), p.1.clamp(0, h as i32 - 1));
+                let inside = |p: Px| (p.0.min(w as i32 - 1).max(0), p.1.min(h as i32 - 1).max(0));
                 if let Some((a, _)) = self.selection {
-                    let a = (a.0.clamp(0, w as i32 - 1), a.1.clamp(0, h as i32 - 1));
-                    self.selection = Some((a, q));
+                    self.selection = Some((inside(a), inside(p)));
                 }
                 changed = true;
             }
@@ -172,7 +171,7 @@ impl PixelEditor {
         if let Some(s) = self.stroke.take() {
             // Nothing changed (e.g. a click outside the canvas): drop the undo step.
             if self.canvas.as_ref() == Some(&s.snapshot) {
-                self.undo.pop();
+                self.history.drop_last();
             }
             if matches!(self.tool, Tool::Pencil | Tool::Eraser | Tool::Dither) {
                 self.last_point = Some(s.last);
@@ -196,8 +195,9 @@ impl PixelEditor {
         let accent = t.accent;
         let zoom = self.zoom;
         let (ox, oy) = self.origin();
-        let canvas_img = self.canvas.clone();
-        let use_quads = zoom >= 6.0;
+        let canvas_size = self.canvas.as_ref().map(|c| c.dimensions());
+        // The pixels themselves are only needed when they are painted one by one.
+        let pixels = self.canvas.as_ref().filter(|_| zoom >= 6.0).cloned();
         let cache = self.cache.clone();
         let grid = self.grid && zoom >= 6.0;
         let tile = self.tile;
@@ -257,10 +257,10 @@ impl PixelEditor {
                         })
                     },
                     move |b, _, w, _| {
-                        let Some(img) = canvas_img.as_ref() else {
+                        let Some((img_w, img_h)) = canvas_size else {
                             return;
                         };
-                        let (cw, ch) = (img.width() as f32 * zoom, img.height() as f32 * zoom);
+                        let (cw, ch) = (img_w as f32 * zoom, img_h as f32 * zoom);
                         let r = Bounds::new(point(px(ox), px(oy)), size(px(cw), px(ch)));
                         let vis = r.intersect(&b);
                         if vis.size.width <= px(0.0) || vis.size.height <= px(0.0) {
@@ -271,9 +271,9 @@ impl PixelEditor {
                         // Visible pixel range.
                         let x0 = ((f32::from(vis.origin.x) - ox) / zoom).floor().max(0.0) as u32;
                         let y0 = ((f32::from(vis.origin.y) - oy) / zoom).floor().max(0.0) as u32;
-                        let x1 = (((f32::from(vis.origin.x + vis.size.width) - ox) / zoom).ceil() as u32).min(img.width());
-                        let y1 = (((f32::from(vis.origin.y + vis.size.height) - oy) / zoom).ceil() as u32).min(img.height());
-                        if use_quads {
+                        let x1 = (((f32::from(vis.origin.x + vis.size.width) - ox) / zoom).ceil() as u32).min(img_w);
+                        let y1 = (((f32::from(vis.origin.y + vis.size.height) - oy) / zoom).ceil() as u32).min(img_h);
+                        if let Some(img) = &pixels {
                             // Merge horizontal runs of equal colour into one quad.
                             for y in y0..y1 {
                                 let mut x = x0;
@@ -318,11 +318,11 @@ impl PixelEditor {
                         // Mirror axes.
                         let axis = with_alpha(accent, 0.8);
                         if mx {
-                            let x = ox + img.width() as f32 * zoom / 2.0;
+                            let x = ox + img_w as f32 * zoom / 2.0;
                             w.paint_quad(fill(Bounds::new(point(px(x - 1.0), vis.origin.y), size(px(2.0), vis.size.height)), axis));
                         }
                         if my {
-                            let y = oy + img.height() as f32 * zoom / 2.0;
+                            let y = oy + img_h as f32 * zoom / 2.0;
                             w.paint_quad(fill(Bounds::new(point(vis.origin.x, px(y - 1.0)), size(vis.size.width, px(2.0))), axis));
                         }
                         if let Some((a, c)) = selection {

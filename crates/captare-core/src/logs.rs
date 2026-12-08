@@ -14,12 +14,13 @@
 //! the details needed to see why (requests, commands, sizes, times, choices made);
 //! `trace` what repeats many times a second.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate};
 use log::{Level, LevelFilter, Log, Metadata, Record};
@@ -175,18 +176,39 @@ fn own(target: &str) -> bool {
 
 static SECRETS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
+/// What is being typed into secret fields, by field, with the time of the last change.
+static TYPED: RwLock<BTreeMap<String, (String, Instant)>> = RwLock::new(BTreeMap::new());
+/// A typed value left alone this long may have been in use: it stays hidden once replaced.
+const SETTLED: Duration = Duration::from_secs(10);
+
+/// Never write the value being typed into `field`. Its beginnings, which can be ordinary
+/// words, are hidden only until the next key.
+pub fn hide_typed(field: &str, value: &str) {
+    let before = TYPED.write().unwrap_or_else(|e| e.into_inner()).insert(field.to_string(), (value.to_string(), Instant::now()));
+    if let Some((old, at)) = before
+        && at.elapsed() >= SETTLED
+    {
+        hide_values([old.as_str()]);
+    }
+}
+
+/// The ways `v` can appear in a message; none when it is too ordinary to hide.
+fn forms(v: &str) -> Vec<String> {
+    let v = v.trim();
+    // Very short ones would black out ordinary words.
+    if v.len() < 4 || matches!(v, "true" | "false" | "none") {
+        return Vec::new();
+    }
+    let quoted = serde_json::to_string(v).unwrap_or_default();
+    vec![v.to_string(), percent_encode(v), quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or_default().to_string()]
+}
+
 /// Never write these values (saved passwords, keys and tokens). They add up: one that was
 /// replaced may still show up in an error.
 pub fn hide_values<'a>(values: impl IntoIterator<Item = &'a str>) {
     let mut s = SECRETS.write().unwrap_or_else(|e| e.into_inner());
     for v in values {
-        let v = v.trim();
-        // Very short ones would black out ordinary words.
-        if v.len() < 4 || matches!(v, "true" | "false" | "none") {
-            continue;
-        }
-        let quoted = serde_json::to_string(v).unwrap_or_default();
-        for form in [v.to_string(), percent_encode(v), quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or_default().to_string()] {
+        for form in forms(v) {
             if !s.contains(&form) {
                 s.push(form);
             }
@@ -210,7 +232,13 @@ pub fn hide(text: &str) -> String {
     });
     static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(Bearer|Basic|Digest|AWS4-HMAC-SHA256)\s+([A-Za-z0-9+/=._~-]{8,})[^\r\n]*").expect("valid"));
     let mut t = text.to_string();
-    for s in SECRETS.read().unwrap_or_else(|e| e.into_inner()).iter() {
+    let typed: Vec<String> = TYPED.read().unwrap_or_else(|e| e.into_inner()).values().flat_map(|(v, _)| forms(v)).collect();
+    let saved = SECRETS.read().unwrap_or_else(|e| e.into_inner());
+    let mut secrets: Vec<&String> = saved.iter().chain(&typed).collect();
+    if !typed.is_empty() {
+        secrets.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    }
+    for s in secrets {
         if t.contains(s.as_str()) {
             t = t.replace(s.as_str(), "[hidden]");
         }
@@ -348,6 +376,24 @@ impl Logger {
     }
 }
 
+/// A message as it goes into the log. Hidden first: half of a secret at the cut would no
+/// longer be recognized.
+fn message(text: String) -> String {
+    let mut text = hide(&text);
+    if text.len() > MAX_MESSAGE {
+        let cut = (0..=MAX_MESSAGE).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        text.truncate(cut);
+        text.push_str(" … (shortened)");
+    }
+    text
+}
+
+/// The window library reports an error whenever something still refers to a window that was
+/// just closed. Nothing is wrong then. Some of its messages carry no target at all.
+fn window_is_gone(target: &str, text: &str) -> bool {
+    (target.is_empty() || target.starts_with("gpui")) && (text.contains("window not found") || text.contains("Invalid window handle"))
+}
+
 impl Log for Logger {
     fn enabled(&self, m: &Metadata) -> bool {
         let detail = self.lock().settings.as_ref().map(|s| s.detail).unwrap_or_default();
@@ -355,19 +401,23 @@ impl Log for Logger {
     }
 
     fn log(&self, r: &Record) {
-        self.stderr.log(r);
+        if r.level() != Level::Error || !window_is_gone(r.target(), &r.args().to_string()) {
+            self.stderr.log(r);
+        }
         let detail = self.lock().settings.as_ref().map(|s| s.detail).unwrap_or_default();
         if !self.wants(r.metadata(), detail) {
             return;
         }
         // Formatted without the lock: a message's own formatting may log.
-        let mut text = r.args().to_string();
-        if text.len() > MAX_MESSAGE {
-            let cut = (0..=MAX_MESSAGE).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-            text.truncate(cut);
-            text.push_str(" … (shortened)");
+        let text = message(r.args().to_string());
+        let mut level = r.level();
+        if window_is_gone(r.target(), &text) {
+            level = Level::Debug;
+            if detail.level() < level {
+                return;
+            }
         }
-        let entry = Entry { at: Local::now(), level: r.level(), area: format!("{}{}", if APP.load(Ordering::Relaxed) { "" } else { "cli: " }, area(r.target())), text: hide(&text), times: 1 };
+        let entry = Entry { at: Local::now(), level, area: format!("{}{}", if APP.load(Ordering::Relaxed) { "" } else { "cli: " }, area(r.target())), text, times: 1 };
         self.lock().add(entry);
         REVISION.fetch_add(1, Ordering::Release);
     }
@@ -648,6 +698,35 @@ mod tests {
         assert_eq!(hide("Authorization: Basic dXNlcjpwYXNz"), "Authorization: Basic [hidden]");
         // Ordinary words stay.
         assert_eq!(hide("activation token: yes; Basic settings"), "activation token: yes; Basic settings");
+    }
+
+    #[test]
+    fn closing_a_window_is_no_error() {
+        assert!(window_is_gone("gpui::window", "window not found"));
+        assert!(window_is_gone("", "window not found") && !window_is_gone("", "device lost"));
+        assert!(window_is_gone("gpui_windows::window", "Invalid window handle. (0x80070578)"));
+        assert!(!window_is_gone("gpui::window", "device lost") && !window_is_gone("captare::app", "window not found"));
+    }
+
+    #[test]
+    fn a_secret_at_the_cut_of_a_long_message_is_hidden() {
+        hide_values(["correct-horse-battery"]);
+        let m = message(format!("{} correct-horse-battery {}", "x".repeat(MAX_MESSAGE - 10), "y".repeat(100)));
+        assert!(!m.contains("correct") && m.ends_with("(shortened)"), "{}", &m[MAX_MESSAGE - 20..]);
+    }
+
+    #[test]
+    fn a_password_being_typed_does_not_hide_ordinary_words() {
+        let mut s = crate::config::Secrets::default();
+        let full = "gallery-2026!";
+        for n in 1..=full.len() {
+            s.set_typed("test.typed", &full[..n]);
+            if n >= 4 {
+                assert!(!hide(&format!("sent {}", &full[..n])).contains("gall"));
+            }
+        }
+        assert_eq!(hide("the gallery opened"), "the gallery opened");
+        assert_eq!(hide(&format!("sent {full}")), "sent [hidden]");
     }
 
     #[test]

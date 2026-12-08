@@ -20,6 +20,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
+use super::area::{monitor_of, on_screen};
 use super::{even, ffmpeg, is_animated_image, no_window, path_arg, Recorder, RecordingOptions, StopMode};
 use crate::Backend;
 
@@ -100,16 +101,17 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let backend = crate::macos::MacBackend::new()?;
     let layout = backend.layout()?;
     // "Record Active Window": the focused window's frame, kept on screen.
-    let window = if opts.region.is_none() && opts.window {
+    // A region is kept to the desktop too (a part off every screen would be black).
+    let target = if let Some(r) = opts.region {
+        Some(on_screen(&layout, r, "the region")?)
+    } else if opts.window {
         let w = backend.active_window()?.filter(|w| !w.logical.is_empty()).ok_or_else(|| anyhow!("no active window to record"))?;
-        Some(layout.clamp(&w.logical)).filter(|r| !r.is_empty())
+        Some(on_screen(&layout, w.logical, "the active window")?)
     } else {
         None
     };
-    // A region is kept to the desktop (a part off every screen would be black).
-    let target = opts.region.map(|r| layout.clamp(&r)).filter(|r| !r.is_empty()).or(window);
     let monitor = target
-        .and_then(|r| layout.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned())
+        .and_then(|r| monitor_of(&layout, r).cloned())
         .or_else(|| opts.monitor.as_ref().and_then(|n| layout.monitors.iter().find(|m| &m.name == n).cloned()))
         .or_else(|| layout.primary().cloned())
         .ok_or_else(|| anyhow!("no monitor"))?;

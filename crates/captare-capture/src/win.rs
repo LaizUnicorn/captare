@@ -23,6 +23,7 @@ use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
     HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -33,8 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RemovePropW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     DrawIconEx, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, GA_ROOT, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-    GetClientRect, GetWindowRect, WS_EX_NOACTIVATE,
+    DI_NORMAL, GA_ROOT, GetIconInfo, HCURSOR, ICONINFO, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    GetClientRect, GetWindowRect, GWL_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZE,
 };
 
 use crate::{Backend, MonitorShot, WindowInfo, WindowShot};
@@ -122,10 +123,25 @@ fn to_logical(mons: &[Mon], r: Rect) -> Rect {
     Rect::new(m.monitor.logical.x + f(r.x - m.physical.x), m.monitor.logical.y + f(r.y - m.physical.y), f(r.w), f(r.h))
 }
 
+/// The physical point `x`, `y` in Captare's logical coordinates.
+fn point_to_logical(mons: &[Mon], x: i32, y: i32) -> (i32, i32) {
+    match monitor_for(mons, Rect::new(x, y, 1, 1)) {
+        Some(m) => crate::util::point_to_logical((x, y), m.physical, m.monitor.logical, m.unit),
+        None => (x, y),
+    }
+}
+
 /// Logical rectangle `r` in physical virtual-screen pixels (for gdigrab), by the
 /// monitor holding its centre.
 pub(crate) fn to_screen_pixels(r: Rect) -> Rect {
     to_physical(&physical_monitors(), r)
+}
+
+/// The unit of Captare's logical space now, in pixels. It changes when the monitors' scales
+/// become different or the same.
+pub fn logical_unit() -> f64 {
+    ensure_dpi_awareness();
+    physical_monitors().first().map_or(1.0, |m| m.unit)
 }
 
 /// The whole desktop in physical pixels.
@@ -138,8 +154,14 @@ fn to_physical(mons: &[Mon], r: Rect) -> Rect {
     let Some(m) = mons.iter().find(|m| m.monitor.logical.contains(cx, cy)).or_else(|| mons.iter().find(|m| m.monitor.logical.intersect(&r).is_some())) else {
         return r;
     };
-    let f = |v: i32| (v as f64 * m.unit).round() as i32;
-    Rect::new(m.physical.x + f(r.x - m.monitor.logical.x), m.physical.y + f(r.y - m.monitor.logical.y), f(r.w), f(r.h))
+    // The edges, not the size: position and size rounded on their own can end a pixel past
+    // the monitor. So can its last unit, which may not be a whole one.
+    let l = m.monitor.logical;
+    let x = |v: i32| m.physical.x + ((v - l.x) as f64 * m.unit).round() as i32;
+    let y = |v: i32| m.physical.y + ((v - l.y) as f64 * m.unit).round() as i32;
+    let p = Rect::new(x(r.x), y(r.y), x(r.right()) - x(r.x), y(r.bottom()) - y(r.y));
+    let whole = r.intersect(&l) == Some(r);
+    if whole { p.intersect(&m.physical).unwrap_or(p) } else { p }
 }
 
 fn physical_monitors() -> Vec<Mon> {
@@ -190,6 +212,30 @@ fn share_units(mons: &mut [Mon]) {
     }
 }
 
+/// The pixel of a cursor's picture that points, from its top left corner.
+fn hotspot(cursor: HCURSOR) -> (i32, i32) {
+    let mut info = ICONINFO::default();
+    // SAFETY: an out-struct that lives for the call, whose two bitmaps are ours to delete.
+    unsafe {
+        if let Err(e) = GetIconInfo(cursor.into(), &mut info) {
+            log::debug!("the cursor's hotspot is unknown: {e}");
+            return (0, 0);
+        }
+        for b in [info.hbmMask, info.hbmColor] {
+            if !b.is_invalid() {
+                let _ = DeleteObject(b.into());
+            }
+        }
+    }
+    (info.xHotspot as i32, info.yHotspot as i32)
+}
+
+/// Where the top left corner of a cursor's picture goes in a capture of `area`, when it
+/// points at `pointer`.
+fn cursor_corner(pointer: (i32, i32), hotspot: (i32, i32), area: Rect) -> (i32, i32) {
+    (pointer.0 - hotspot.0 - area.x, pointer.1 - hotspot.1 - area.y)
+}
+
 /// BitBlt a virtual-screen rectangle into an RGBA image.
 fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
     if r.is_empty() || r.w > 32768 || r.h > 32768 {
@@ -213,7 +259,8 @@ fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
             let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
             match GetCursorInfo(&mut ci) {
                 Ok(()) if ci.flags == CURSOR_SHOWING => {
-                    if let Err(e) = DrawIconEx(mem, ci.ptScreenPos.x - r.x, ci.ptScreenPos.y - r.y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL) {
+                    let (x, y) = cursor_corner((ci.ptScreenPos.x, ci.ptScreenPos.y), hotspot(ci.hCursor), r);
+                    if let Err(e) = DrawIconEx(mem, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL) {
                         log::warn!("the cursor could not be drawn into the capture: {e}");
                     }
                 }
@@ -464,8 +511,7 @@ impl Backend for WinBackend {
     fn cursor_position(&self) -> Option<(i32, i32)> {
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) }.ok()?;
-        let r = to_logical(&physical_monitors(), Rect::new(p.x, p.y, 1, 1));
-        Some((r.x, r.y))
+        Some(point_to_logical(&physical_monitors(), p.x, p.y))
     }
 }
 
@@ -510,8 +556,7 @@ pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
 pub fn cursor_logical() -> Option<(i32, i32)> {
     let mut p = POINT::default();
     unsafe { GetCursorPos(&mut p) }.ok()?;
-    let r = to_logical(&physical_monitors(), Rect::new(p.x, p.y, 1, 1));
-    Some((r.x, r.y))
+    Some(point_to_logical(&physical_monitors(), p.x, p.y))
 }
 
 /// Grab a window at its physical rectangle (`info.logical` as `window_info` returns it)
@@ -520,7 +565,10 @@ fn window_shot(mut info: WindowInfo, show_cursor: bool) -> Result<WindowShot> {
     let mons = physical_monitors();
     let physical = info.logical;
     let scale = monitor_for(&mons, physical).map(|m| m.monitor.scale).unwrap_or(1.0);
-    let image = grab(physical, show_cursor)?;
+    // Outside the desktop there is nothing to grab but black.
+    let desktop = mons.iter().fold(Rect::default(), |acc, m| acc.union(&m.physical));
+    let visible = physical.intersect(&desktop).ok_or_else(|| anyhow!("the window is not on any monitor"))?;
+    let image = grab(visible, show_cursor)?;
     info.logical = to_logical(&mons, physical);
     Ok(WindowShot { image, info: Some(info), scale })
 }
@@ -627,7 +675,7 @@ fn plain_window(hwnd: isize) {
 /// Windows otherwise shows a line of the frame along the top. Not while gpui is borrowed:
 /// the window gets its messages during the call.
 pub fn frameless_window(hwnd: isize) {
-    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClientRect, SWP_FRAMECHANGED, SWP_NOZORDER, SetWindowLongW, WS_CAPTION, WS_THICKFRAME};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SWP_FRAMECHANGED, SWP_NOZORDER, SetWindowLongW, WS_THICKFRAME};
     plain_window(hwnd);
     let hwnd = HWND(hwnd as *mut _);
     // SAFETY: style and position changes on a window handle of this process, with
@@ -669,16 +717,22 @@ pub fn user_busy(idle_secs: u32) -> bool {
         if class == "Progman" || class == "WorkerW" {
             return false;
         }
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
         let mut r = RECT::default();
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(fg, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
         GetWindowRect(fg, &mut r).is_ok()
             && GetMonitorInfoW(mon, &mut mi).as_bool()
-            && r.left <= mi.rcMonitor.left
-            && r.top <= mi.rcMonitor.top
-            && r.right >= mi.rcMonitor.right
-            && r.bottom >= mi.rcMonitor.bottom
+            && is_fullscreen(to_rect(&r), to_rect(&mi.rcMonitor), style)
     }
+}
+
+/// Whether a window at `r` with this style is a full-screen program on `monitor`. One that
+/// is only maximized covers a monitor without a (visible) taskbar too, but keeps its title
+/// bar's style, also when it draws the title bar itself.
+fn is_fullscreen(r: Rect, monitor: Rect, style: u32) -> bool {
+    let maximized = style & WS_MAXIMIZE.0 != 0 && style & WS_CAPTION.0 == WS_CAPTION.0;
+    !maximized && r.intersect(&monitor) == Some(monitor)
 }
 
 /// A monitor's free area, to place a window in.
@@ -749,8 +803,14 @@ pub fn force_foreground(hwnd: isize) {
     }
 }
 
-/// Leave a window (`hwnd`, a raw window handle) out of every screenshot and recording;
-/// it stays visible and usable on screen (the recording bar).
+/// The entry of an output in [`dxgi_outputs`]: empty when Desktop Duplication can't be used
+/// for it. On a turned monitor its pictures are not turned, so an area would be cut from
+/// another place.
+fn duplicable(r: Rect, attached: bool, rotation: DXGI_MODE_ROTATION) -> Rect {
+    let upright = rotation == DXGI_MODE_ROTATION_IDENTITY || rotation == DXGI_MODE_ROTATION_UNSPECIFIED;
+    if attached && upright { r } else { Rect::default() }
+}
+
 /// The desktop rectangles (physical virtual-screen pixels) of the outputs of the first
 /// graphics adapter, in DXGI order: ffmpeg's `ddagrab` numbers its `output_idx` this
 /// way on the default device.
@@ -780,14 +840,15 @@ pub(crate) fn dxgi_outputs() -> Vec<Rect> {
                 v.push(Rect::new(0, 0, 0, 0));
                 continue;
             };
-            let r = d.DesktopCoordinates;
-            v.push(if d.AttachedToDesktop.as_bool() { Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top) } else { Rect::new(0, 0, 0, 0) });
+            v.push(duplicable(to_rect(&d.DesktopCoordinates), d.AttachedToDesktop.as_bool(), d.Rotation));
         }
     }
     log::debug!("outputs of the first graphics adapter: {}", v.iter().map(crate::util::rect_text).collect::<Vec<_>>().join("; "));
     v
 }
 
+/// Leave a window (`hwnd`, a raw window handle) out of every screenshot and recording;
+/// it stays visible and usable on screen (the recording bar).
 pub fn exclude_from_capture(hwnd: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
     // SAFETY: an attribute change on a valid window handle of this process.
@@ -1027,6 +1088,61 @@ mod tests {
         assert_eq!(to_logical(&mons, Rect::new(300, 150, 1500, 900)), Rect::new(200, 100, 1000, 600));
         assert_eq!(mons[0].monitor.logical_to_physical(&Rect::new(200, 100, 1000, 600)), Some(Rect::new(300, 150, 1500, 900)));
         assert_eq!(to_physical(&mons, Rect::new(200, 100, 1000, 600)), Rect::new(300, 150, 1500, 900));
+    }
+
+    #[test]
+    fn the_cursor_is_drawn_where_it_points() {
+        // A text cursor (its middle points) on a monitor to the left.
+        assert_eq!(cursor_corner((-900, 500), (16, 16), Rect::new(-1920, 0, 1920, 1080)), (1004, 484));
+        use windows::Win32::UI::WindowsAndMessaging::{IDC_IBEAM, LoadCursorW};
+        // SAFETY: a shared system cursor, never destroyed.
+        let beam = unsafe { LoadCursorW(None, IDC_IBEAM) }.unwrap();
+        assert!(hotspot(beam).0 > 0 && hotspot(beam).1 > 0);
+    }
+
+    #[test]
+    fn a_maximized_window_is_not_full_screen() {
+        let screen = Rect::new(1920, 0, 1920, 1080);
+        // A game without a frame, and a maximized window with its invisible borders.
+        assert!(is_fullscreen(screen, screen, 0x9600_0000));
+        assert!(!is_fullscreen(Rect::new(1912, -8, 1936, 1096), screen, 0x15CF_0000));
+        // Maximized without a title bar (F11 in some programs).
+        assert!(is_fullscreen(screen, screen, 0x1700_0000));
+        assert!(!is_fullscreen(Rect::new(1920, 0, 1920, 1040), screen, 0x9600_0000));
+    }
+
+    #[test]
+    fn turned_monitors_are_not_duplicated() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION_ROTATE90;
+        let r = Rect::new(0, 0, 1080, 1920);
+        assert_eq!(duplicable(r, true, DXGI_MODE_ROTATION_IDENTITY), r);
+        assert!(duplicable(r, true, DXGI_MODE_ROTATION_ROTATE90).is_empty());
+        assert!(duplicable(r, false, DXGI_MODE_ROTATION_IDENTITY).is_empty());
+    }
+
+    #[test]
+    fn a_region_up_to_the_edge_stays_on_its_monitor() {
+        let mons = desktop([mon("A", Rect::new(0, 0, 2560, 1440), 1.25), mon("B", Rect::new(2560, 0, 2560, 1440), 1.25)]);
+        assert_eq!(to_physical(&mons, Rect::new(106, 0, 1942, 1152)), Rect::new(133, 0, 2427, 1440));
+        // 1366 pixels at 175 % are 780.6 units, taken as 781: the last unit isn't whole.
+        let mons = desktop([mon("A", Rect::new(0, 0, 1366, 768), 1.75)]);
+        assert_eq!(to_physical(&mons, Rect::new(1, 0, 780, 439)), Rect::new(2, 0, 1364, 768));
+    }
+
+    #[test]
+    fn the_pointer_is_on_the_monitor_it_is_on() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), scale), mon("B", Rect::new(3840, 0, 3840, 2160), scale), mon("C", Rect::new(-1366, 0, 1366, 768), scale)]);
+            for m in &mons {
+                let (p, l) = (m.physical, m.monitor.logical);
+                for (x, y) in [(p.x, p.y), (p.right() - 1, p.bottom() - 1), (p.x + p.w / 2, p.bottom() - 1)] {
+                    let (lx, ly) = point_to_logical(&mons, x, y);
+                    assert!(l.contains(lx, ly), "{x},{y} at {scale} gave {lx},{ly}, not in {l:?}");
+                }
+            }
+        }
+        let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 2.0)]);
+        assert_eq!(point_to_logical(&mons, 3839, 2159), (1919, 1079));
     }
 
     #[test]

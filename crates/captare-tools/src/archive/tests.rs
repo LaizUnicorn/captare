@@ -260,3 +260,150 @@ fn archive_names_belong_to_their_period() {
         assert!(!is_named_for(n, "2026-05"), "{n}");
     }
 }
+
+#[test]
+fn long_folder_names_keep_the_extension_and_end() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["7z", "tar.zst.age"] {
+        for n in 170..=215 {
+            let stem = "s".repeat(n);
+            // The folder itself, and then what was made before, are in the way.
+            let mut taken = std::collections::HashSet::from([stem.clone()]);
+            for _ in 0..3 {
+                let p = free_name(dir.path(), &stem, ext);
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                assert!(name.ends_with(&format!(".{ext}")) && name.len() <= 200, "{n}: {name}");
+                assert!(is_named_for(&name, &stem), "{n}: {name}");
+                assert!(taken.insert(name));
+                fs::write(&p, b"x").unwrap();
+            }
+            for f in fs::read_dir(dir.path()).unwrap().flatten() {
+                fs::remove_file(f.path()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_name_comes_out_with_its_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!("{}.png", "n".repeat(206));
+    let src = dir.path().join("src");
+    file(&src, b"long", 400 * DAY);
+    let m = fs::metadata(&src).unwrap();
+    let g = Group { dir: dir.path().to_path_buf(), stem: "a".into(), members: vec![Member { path: src, name: name.clone(), size: 4, modified: m.modified().unwrap() }], folder: None };
+    let a = make(&g, &Options { format: ArchiveFormat::TarZst, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+    let out = extract(&a.path, &name, &Unlock::default(), dir.path(), dir.path()).unwrap();
+    assert_eq!(out.extension().unwrap(), "png");
+}
+
+#[test]
+fn huge_ages_are_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    assert!(plan(&[dir.path().to_path_buf()], u32::MAX).is_empty());
+    assert!(plan(&[dir.path().to_path_buf()], 200_000).is_empty());
+}
+
+/// Bytes that don't get smaller.
+fn noise(len: usize, mut n: u32) -> Vec<u8> {
+    std::iter::repeat_with(|| {
+        n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (n >> 24) as u8
+    })
+    .take(len)
+    .collect()
+}
+
+#[test]
+fn a_damaged_file_does_not_keep_the_others_in_a_7z() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, n) in ["a", "b", "c"].into_iter().enumerate() {
+        file(&dir.path().join(format!("2020-01/{n}.png")), &noise(50_000, i as u32), 400 * DAY);
+    }
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    let a = make(&g, &Options { format: ArchiveFormat::SevenZ, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+    let good = fs::read(&a.path).unwrap();
+    let (scratch, out) = (dir.path().join("s"), dir.path().join("out"));
+    fs::create_dir(&out).unwrap();
+    // Each file is about 50,000 bytes of it, one after the other.
+    for (damaged, at) in [("a.png", 25_000), ("b.png", 75_000), ("c.png", 125_000)] {
+        let mut bytes = good.clone();
+        bytes[at] ^= 0xff;
+        fs::write(&a.path, &bytes).unwrap();
+        for (i, n) in ["a.png", "b.png", "c.png"].into_iter().enumerate() {
+            let r = extract(&a.path, n, &Unlock::default(), &scratch, &out);
+            if n == damaged {
+                assert!(r.is_err(), "{n} is damaged");
+            } else {
+                assert_eq!(fs::read(r.unwrap_or_else(|e| panic!("{n} with {damaged} damaged: {e:#}"))).unwrap(), noise(50_000, i as u32));
+            }
+        }
+        assert!(list(&a.path, &Unlock::default(), &scratch).is_err());
+    }
+}
+
+#[test]
+fn two_jobs_can_open_a_locked_archive_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    file(&dir.path().join("2020-01/a.png"), &noise(4_000_000, 1), 400 * DAY);
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
+    let key_file = dir.path().join("key.txt");
+    fs::write(&key_file, pair.identity_file_text()).unwrap();
+    let lock = || Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum };
+    let opts = || Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: lock() };
+    let a = make(&g, &opts(), &AtomicBool::new(false)).unwrap();
+    let unlock = Unlock { password: None, key_file: Some(key_file) };
+    let (scratch, out) = (dir.path().join("s"), dir.path().join("out"));
+    fs::create_dir(&out).unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| assert_eq!(fs::metadata(extract(&a.path, "a.png", &unlock, &scratch, &out).unwrap()).unwrap().len(), 4_000_000));
+        }
+    });
+    // Another archive under the same name: not the old copy's files.
+    file(&g.members[0].path, b"other", 400 * DAY);
+    fs::remove_file(&a.path).unwrap();
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    let b = make(&g, &opts(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(a.path, b.path);
+    assert_eq!(list(&b.path, &unlock, &scratch).unwrap(), [("a.png".to_string(), 5)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn names_with_a_backslash_are_archived() {
+    let dir = tempfile::tempdir().unwrap();
+    file(&dir.path().join("2020-01/a\\b.png"), b"odd", 400 * DAY);
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    for format in ArchiveFormat::ALL {
+        let a = make(&g, &Options { format, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{format:?}: {e:#}"));
+        assert_eq!(list(&a.path, &Unlock::default(), dir.path()).unwrap()[0].0, "a\\b.png");
+    }
+}
+
+#[test]
+fn only_locks_count_as_locked() {
+    for (e, want) in [
+        (anyhow!(NEEDS_PASSWORD), Some(Locked::Password)),
+        (anyhow!(WRONG_PASSWORD).context("a.7z"), Some(Locked::Password)),
+        (anyhow!(WRONG_KEY), Some(Locked::Key)),
+        (anyhow!("cannot open /home/user/monkey/a.7z"), None),
+        (anyhow!("key.png isn't in a.7z"), None),
+    ] {
+        assert_eq!(locked_out(&e), want, "{e:#}");
+    }
+    // A key file that went away, or isn't one.
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    let keys = vec![keys::KeyPair::generate(KeyKind::PostQuantum).public.clone()];
+    let a = make(&g, &Options { format: ArchiveFormat::TarZst, level: ArchiveLevel::Fast, lock: Lock::Keys { keys, preferred: KeyKind::PostQuantum } }, &AtomicBool::new(false)).unwrap();
+    for f in ["missing.txt", "loose.png"] {
+        let e = list(&a.path, &Unlock { password: None, key_file: Some(dir.path().join(f)) }, dir.path()).unwrap_err();
+        assert_eq!(locked_out(&e), Some(Locked::Key), "{e:#}");
+    }
+    fs::write(&a.path, b"damaged").unwrap();
+    assert_eq!(locked_out(&list(&a.path, &Unlock::default(), dir.path()).unwrap_err()), None);
+}

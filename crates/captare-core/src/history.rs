@@ -221,7 +221,8 @@ impl History {
                 modified INTEGER NOT NULL,
                 history_id INTEGER,
                 dest TEXT,
-                remote TEXT
+                remote TEXT,
+                remote_size INTEGER
              );
              CREATE INDEX IF NOT EXISTS archive_files_archive ON archive_files(archive);
              CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);",
@@ -259,6 +260,10 @@ impl History {
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
             log::debug!("history database: added archives on destinations");
+        }
+        if !archive_cols.iter().any(|c| c == "remote_size") {
+            conn.execute_batch("ALTER TABLE archive_files ADD COLUMN remote_size INTEGER;")?;
+            log::debug!("history database: added the sizes of archives on destinations");
         }
         Ok(History { conn, temporary: false })
     }
@@ -361,11 +366,11 @@ impl History {
         Ok(())
     }
 
-    /// Keep only the newest `max` entries; returns the ids removed (so their thumbnails
-    /// can be deleted too).
+    /// Keep the favorites and the newest `max` other entries; returns the ids removed (so
+    /// their thumbnails can be deleted too).
     pub fn trim(&self, max: u32) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(
-            "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY created DESC LIMIT ?1) RETURNING id",
+            "DELETE FROM history WHERE favorite = 0 AND id NOT IN (SELECT id FROM history WHERE favorite = 0 ORDER BY created DESC LIMIT ?1) RETURNING id",
         )?;
         let ids = stmt.query_map(params![max], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
@@ -510,7 +515,7 @@ impl History {
         let tx = self.conn.unchecked_transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO archive_files (archive, member, kind, size, modified, history_id, dest, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO archive_files (archive, member, kind, size, modified, history_id, dest, remote, remote_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             for f in files {
                 stmt.execute(params![
@@ -521,7 +526,8 @@ impl History {
                     f.modified.timestamp_millis(),
                     f.history_id,
                     f.remote.as_ref().map(|r| r.dest.as_str()),
-                    f.remote.as_ref().map(|r| r.path.as_str())
+                    f.remote.as_ref().map(|r| r.path.as_str()),
+                    f.remote.as_ref().and_then(|r| r.size).map(|s| s as i64)
                 ])?;
             }
         }
@@ -571,7 +577,7 @@ impl History {
     }
 }
 
-const ARCHIVE_COLS: &str = "id, archive, member, kind, size, modified, history_id, dest, remote";
+const ARCHIVE_COLS: &str = "id, archive, member, kind, size, modified, history_id, dest, remote, remote_size";
 
 /// Where an archive kept on a destination (not on this computer) is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -580,6 +586,8 @@ pub struct RemoteArchive {
     pub dest: String,
     /// The archive's path on it (an ID for Google Drive).
     pub path: String,
+    /// Its size when it was uploaded (unknown for those of older versions).
+    pub size: Option<u64>,
 }
 
 /// A file kept inside an archive of old captures.
@@ -618,7 +626,7 @@ fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
         modified: Local.timestamp_millis_opt(modified).single().unwrap_or_else(Local::now),
         history_id: r.get(6)?,
         remote: match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?) {
-            (Some(dest), Some(path)) => Some(RemoteArchive { dest, path }),
+            (Some(dest), Some(path)) => Some(RemoteArchive { dest, path, size: r.get::<_, Option<i64>>(9)?.and_then(|s| u64::try_from(s).ok()) }),
             _ => None,
         },
     })
@@ -704,7 +712,7 @@ mod tests {
             size: 1,
             modified: Local::now(),
             history_id: Some(id),
-            remote: Some(RemoteArchive { dest: "s3".into(), path: "shots/2026-01.7z".into() }),
+            remote: Some(RemoteArchive { dest: "s3".into(), path: "shots/2026-01.7z".into(), size: Some(7) }),
         };
         h.add_archived(std::slice::from_ref(&f)).unwrap();
         assert_eq!(h.archived_for(id).unwrap().unwrap().remote, f.remote);
@@ -731,6 +739,21 @@ mod tests {
         let r = h.query(&HistoryQuery::default()).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].file_name, "shot_4.png");
+    }
+
+    #[test]
+    fn favorites_outlive_the_limit() {
+        let h = History::open_in_memory().unwrap();
+        for i in 0..6 {
+            let mut e = HistoryEntry::new(EntryKind::Image, format!("shot_{i}.png"));
+            e.created = Local.timestamp_millis_opt(1_700_000_000_000 + i).unwrap();
+            e.favorite = i < 3;
+            h.add(&e).unwrap();
+        }
+        // Three favorites don't take the place of the two newest captures.
+        assert_eq!(h.trim(2).unwrap(), vec![4]);
+        let names: Vec<_> = h.query(&HistoryQuery::default()).unwrap().into_iter().map(|e| e.file_name).collect();
+        assert_eq!(names, ["shot_5.png", "shot_4.png", "shot_2.png", "shot_1.png", "shot_0.png"]);
     }
 
     #[test]

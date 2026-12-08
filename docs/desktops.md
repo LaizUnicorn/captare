@@ -5,7 +5,7 @@ Captare picks its capture mechanisms per desktop at run time. The decisions are 
 (`XDG_CURRENT_DESKTOP`, `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `NIRI_SOCKET`,
 `WAYFIRE_SOCKET`, `LABWC_PID`, …) and the Wayland globals the compositor advertises
 (probed once, with a timeout). On Wayland the compositor's own globals win over
-`XDG_CURRENT_DESKTOP`, so a nested or mislabelled session is still recognised.
+`XDG_CURRENT_DESKTOP`, so a nested or mislabelled session is still recognized.
 
 To see what Captare chose on your desktop, open **About** (session and desktop) and
 **Settings → Capture Backend** (backend in use), or run the diagnostic example:

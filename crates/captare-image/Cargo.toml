@@ -17,6 +17,7 @@ base64.workspace = true
 tiny-skia = "0.12"
 swash = "0.2.10"
 fontdb = "0.24"
+unicode-bidi = "0.3.18"
 rayon = "1.12"
 kamadak-exif = "0.6"
 

@@ -19,7 +19,18 @@ pub fn places() -> Places {
 }
 
 fn labels() -> Labels {
-    Labels { upload: tr("Upload with Captare").into(), edit: tr("Edit with Captare").into(), sxcu_type: tr("ShareX custom uploader").into() }
+    Labels { upload: tr("Upload with Captare").into(), edit: tr("Edit with Captare").into(), sxcu_type: tr("ShareX Custom Uploader").into() }
+}
+
+/// Remove everything this program added to Windows while it ran: the Explorer entries,
+/// starting at sign-in and the notification name. Its settings and captures stay.
+pub fn uninstall() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        shell::remove_all(&std::env::current_exe()?, &places(), &crate::ui::autostart::startup())?;
+        captare_capture::notify::unregister_app_id()?;
+    }
+    Ok(())
 }
 
 pub fn is_on(which: Integration) -> bool {

@@ -32,8 +32,8 @@ impl B2 {
         let api_url = json_str(&av, &["apiUrl"]).ok_or_else(|| anyhow!("B2: no apiUrl"))?.to_string();
         let download_url = json_str(&av, &["downloadUrl"]).unwrap_or_default().to_string();
         let account = json_str(&av, &["accountId"]).unwrap_or_default().to_string();
-        let bucket_id = match json_str(&av, &["allowed", "bucketId"]) {
-            Some(id) => id.to_string(),
+        let bucket_id = match crate::builtin::selfhosted::b2_key_bucket(&av, &bucket)? {
+            Some(id) => id,
             None => {
                 log::debug!("b2: the key is good for all buckets, looking up {bucket}");
                 let l = ctx.send(
@@ -98,13 +98,18 @@ impl B2 {
     }
 
     pub(super) fn delete(&self, ctx: &UploadContext, name: &str) -> Result<()> {
-        let v = self.call(ctx, "b2_list_file_versions", serde_json::json!({"bucketId": self.bucket_id, "startFileName": name, "prefix": name, "maxFileCount": 1}))?;
-        let f = v["files"]
-            .as_array()
-            .and_then(|a| a.iter().find(|f| f["fileName"].as_str() == Some(name)))
-            .ok_or_else(|| anyhow!("B2: {name:?} not found"))?;
+        let v = self.call(ctx, "b2_list_file_versions", serde_json::json!({"bucketId": self.bucket_id, "startFileName": name, "prefix": name, "maxFileCount": 2}))?;
+        // Newest first.
+        let mut versions = v["files"].as_array().into_iter().flatten().filter(|f| f["fileName"].as_str() == Some(name));
+        let f = versions.next().ok_or_else(|| anyhow!("B2: {name:?} not found"))?;
         let id = f["fileId"].as_str().ok_or_else(|| anyhow!("B2: no file id"))?;
         self.call(ctx, "b2_delete_file_version", serde_json::json!({"fileName": name, "fileId": id}))?;
+        // An older version would now be listed and downloadable again. Nobody asked to
+        // destroy that one, so it is only hidden (B2 keeps it among the versions).
+        if versions.next().is_some_and(|f| f["action"].as_str() == Some("upload")) {
+            log::debug!("b2: {name} has an older version, hiding it");
+            self.call(ctx, "b2_hide_file", serde_json::json!({"bucketId": self.bucket_id, "fileName": name})).context("the file is deleted, but an older version of it is visible again")?;
+        }
         Ok(())
     }
 

@@ -126,8 +126,8 @@ impl MainWindow {
                                 t,
                             )),
                     )
-                    .child(card(Some(tr("Add Image Effects")), t).child(muted(tr("Effect preset used by the \"Add image effects\" task"), t)).child(fx))
-                    .child(card(Some(tr("Beautify Image")), t).child(muted(tr("Effect preset used by the \"Beautify image\" task"), t)).child(presets)),
+                    .child(card(Some(tr("Add Image Effects")), t).child(muted(tr("Effect preset used by the \"Add Image Effects\" task"), t)).child(fx))
+                    .child(card(Some(tr("Beautify Image")), t).child(muted(tr("Effect preset used by the \"Beautify Image\" task"), t)).child(presets)),
             ),
         )
     }
@@ -225,7 +225,7 @@ impl MainWindow {
         let auto = if o.auto_shorten_length == 0 { tr("Off").to_string() } else { trf!("Over {n} characters", n = o.auto_shorten_length) };
         card(Some(tr("Link Format")), t)
             .child(muted(tr("$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line."), t))
-            .child(Self::wide_field(tr("Copied to the Clipboard"), Some(tr("By the \"Copy URL to clipboard\" task")), copy, t))
+            .child(Self::wide_field(tr("Copied to the Clipboard"), Some(tr("By the \"Copy URL to Clipboard\" task")), copy, t))
             .child(Self::wide_field(tr("Opened"), Some(tr("By the \"Open URL\" task")), open, t))
             .child(Self::wide_field(tr("Notification Text"), None, note, t))
             .child(Self::wide_field(tr("Rewrite Links Matching"), Some(tr("A regular expression; leave empty to keep links as they are")), pattern, t))

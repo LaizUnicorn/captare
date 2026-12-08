@@ -14,6 +14,8 @@ on:
 permissions:
   contents: read
 
+# Actions and downloaded build tools are pinned (commit or SHA-256): what a release signs
+# must not change because somebody moved a tag. A test refuses an unpinned action.
 # A newer push to the same branch cancels the run it makes outdated (saves CI minutes);
 # tag builds always finish.
 concurrency:
@@ -28,11 +30,16 @@ jobs:
     name: Tests (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
+      # The video and text recognition tests do nothing without these programs.
+      - run: |
+          scripts/fetch-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+          tesseract --version
       - run: cargo test --workspace --locked
       # The ffmpeg the app fetches when there is none: still there, and it runs.
       - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
@@ -44,7 +51,7 @@ jobs:
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: rustup default stable
       - run: scripts/build-release.sh --locked
       - run: scripts/fetch-ffmpeg.sh
@@ -54,7 +61,7 @@ jobs:
           chown -R builder:builder .
           sed -i 's/^pkgrel=.*/pkgrel=1/' packaging/arch/local/PKGBUILD
           cd packaging/arch/local && sudo -u builder makepkg -f --nodeps
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-arch
           path: packaging/arch/local/*.pkg.tar.zst
@@ -65,12 +72,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: scripts/build-release.sh --locked
       - run: scripts/fetch-ffmpeg.sh
-      - run: cargo install cargo-deb --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
-      - uses: actions/upload-artifact@v4
+      - run: cargo install cargo-deb --version 3.8.0 --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-deb
           path: target/debian/*.deb
@@ -81,7 +88,7 @@ jobs:
     container: fedora:latest
     steps:
       - run: dnf install -y gcc clang rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -94,7 +101,7 @@ jobs:
           # The toolchain comes from rustup, not from Fedora's packages; tests ran above.
           rpmbuild -bb --nodeps --nocheck packaging/rpm/captare.spec
           cp ~/rpmbuild/RPMS/x86_64/captare-*.rpm .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-rpm
           path: captare-*.rpm
@@ -105,17 +112,23 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: scripts/build-release.sh --locked
       - run: scripts/fetch-ffmpeg.sh
       - name: AppImage
         run: |
           mkdir -p target/tools/appimage
-          curl -fsSL -o target/tools/appimage/appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          curl -fsSL -o target/tools/appimage/runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          cd target/tools/appimage
+          curl -fsSL --retry 3 -o appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL --retry 3 -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          SUMS
+          cd ../../..
           scripts/build-appimage.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-appimage
           path: target/Captare-x86_64.AppImage
@@ -134,9 +147,9 @@ jobs:
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: scripts/build-flatpak.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-flatpak
           path: target/Captare.flatpak
@@ -145,15 +158,15 @@ jobs:
     name: Package (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: cargo build --release --locked -p captare
       - name: FFmpeg for the installers
         shell: pwsh
         run: packaging\windows\fetch-ffmpeg.ps1 target\release
       - name: Installer (.exe)
         run: |
-          choco install innosetup -y --no-progress
+          # Part of the runner's image.
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\captare.iss
       - name: Installer (.msi)
         shell: pwsh
@@ -161,7 +174,7 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           dotnet tool install --global wix --version 5.0.2
           wix build packaging\windows\captare.wxs -arch x64 -d Version=$version -d BinDir=target\release -o "target\Captare-$version-x64.msi"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package-windows
           path: |
@@ -169,7 +182,14 @@ jobs:
             target/Captare-*-x64.msi
       # After the installers, so a packaging problem shows up without waiting for the
       # tests. Report every failing test, not just the first crate's.
-      - run: cargo test --workspace --locked --no-fail-fast
+      - name: Tests
+        shell: pwsh
+        run: |
+          # The video tests do nothing without ffmpeg.
+          $env:PATH = "$PWD\target\release;$env:PATH"
+          ffmpeg -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "no ffmpeg for the tests" }
+          cargo test --workspace --locked --no-fail-fast
       # Captare's own download of a missing ffmpeg, for real.
       - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
 
@@ -205,7 +225,7 @@ jobs:
             install: pacman -Syu --noconfirm && pacman -U --noconfirm ./*.pkg.tar.zst
             files: tar -tf ./*.pkg.tar.zst
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ matrix.artifact }}
       - run: ${{ matrix.install }}
@@ -213,7 +233,8 @@ jobs:
         run: |
           captare --version
           captare --help > /dev/null
-          captare man | head -n 3
+          captare man > /tmp/man.txt
+          head -n 3 /tmp/man.txt
           for f in /usr/share/applications/io.github.captare.Captare.desktop \
                    /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg; do
             if [ ! -f "$f" ]; then echo "missing: $f"; exit 1; fi
@@ -234,7 +255,7 @@ jobs:
     needs: [appimage]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: package-appimage
       # The libraries every desktop already has.
@@ -242,9 +263,12 @@ jobs:
       - run: |
           chmod +x Captare-x86_64.AppImage
           ./Captare-x86_64.AppImage --appimage-extract-and-run --version
-          ./Captare-x86_64.AppImage --appimage-extract-and-run man | head -n 3
-          if grep -a -q -e '/home/runner/' Captare-x86_64.AppImage; then echo 'build path in the AppImage'; exit 1; fi
-          ./Captare-x86_64.AppImage --appimage-extract 'usr/lib/captare/*' > /dev/null
+          ./Captare-x86_64.AppImage --appimage-extract-and-run man > /tmp/man.txt
+          head -n 3 /tmp/man.txt
+          ./Captare-x86_64.AppImage --appimage-extract 'usr/*' > /dev/null
+          # The AppImage itself is compressed: look into the program.
+          test -s squashfs-root/usr/bin/captare
+          if grep -a -q -e '/home/runner/' squashfs-root/usr/bin/captare; then echo 'build path in the program'; exit 1; fi
           squashfs-root/usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
           test -s /tmp/test.mp4
 
@@ -253,7 +277,7 @@ jobs:
     needs: [flatpak]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: package-flatpak
       - run: sudo apt-get update && sudo apt-get install -y flatpak
@@ -262,7 +286,8 @@ jobs:
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08
           flatpak install --user -y --noninteractive Captare.flatpak
           flatpak run io.github.captare.Captare --version
-          flatpak run io.github.captare.Captare man | head -n 3
+          flatpak run io.github.captare.Captare man > /tmp/man.txt
+          head -n 3 /tmp/man.txt
           flatpak run --command=/app/lib/captare/ffmpeg io.github.captare.Captare -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -f null -
 
   verify-windows:
@@ -270,7 +295,7 @@ jobs:
     needs: [windows]
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: package-windows
       - name: Silent install, then start
@@ -298,13 +323,28 @@ jobs:
           if ([Win32.Shell]::ExtractIconEx($exe, -1, $null, $null, 0) -lt 1) { throw "no icon in captare.exe" }
           $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
           if (-not $text.Contains('PerMonitorV2')) { throw "no DPI-aware manifest in captare.exe" }
+          # The other package is refused while this one is there.
+          $msi = (Get-ChildItem Captare-*-x64.msi | Select-Object -First 1).FullName
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn' -Wait -PassThru
+          if ($p.ExitCode -eq 0) { throw "the .msi installed over the setup.exe" }
+          # Uninstall while it runs: nothing of it stays, entries it made itself included.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Set-ItemProperty -Path $run -Name Captare -Value "`"$exe`" --background"
+          Start-Process -FilePath $exe -ArgumentList '--background'
+          Start-Sleep -Seconds 5
+          Start-Process -FilePath (Join-Path (Split-Path $exe) 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
+          if (Get-ItemProperty -Path $run -Name Captare -ErrorAction SilentlyContinue) { throw "still starts at sign-in after uninstall" }
+          if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\CaptareUpload') { throw "context menu entry left after uninstall" }
+          if (Test-Path 'HKCU:\Software\Classes\AppUserModelId\io.github.captare.Captare') { throw "notification name left after uninstall" }
 
   verify-windows-msi:
     name: Verify (Windows .msi)
     needs: [windows]
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: package-windows
       - name: Silent install without admin rights, start, uninstall
@@ -335,11 +375,15 @@ jobs:
           if ([Win32.Shell]::ExtractIconEx($exe, -1, $null, $null, 0) -lt 1) { throw "no icon in captare.exe" }
           $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
           if (-not $text.Contains('PerMonitorV2')) { throw "no DPI-aware manifest in captare.exe" }
+          # An entry the app made itself goes too.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Set-ItemProperty -Path $run -Name Captare -Value "`"$exe`" --background"
           $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
           if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
           if (Test-Path $ff) { throw "still installed after uninstall: $ff" }
           if (Test-Path $lnk) { throw "Start menu shortcut left after uninstall" }
+          if (Get-ItemProperty -Path $run -Name Captare -ErrorAction SilentlyContinue) { throw "still starts at sign-in after uninstall" }
           Write-Output 'installed, started and uninstalled cleanly'
 
   # Every package must pass its install check.
@@ -355,14 +399,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: package-*
           path: dist
           merge-multiple: true
+      - name: The tag is the packages' version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ls dist
+          test -f "dist/Captare-$version-setup.exe" && test -f "dist/Captare-$version-x64.msi"
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && ls -la
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: src
           sparse-checkout: |
@@ -416,7 +465,7 @@ jobs:
           if ! grep -q '^- ' notes.md; then echo "::error::CHANGELOG.md has nothing about $version"; exit 1; fi
           printf '\n**Full changelog**: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           cat notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           body_path: notes.md

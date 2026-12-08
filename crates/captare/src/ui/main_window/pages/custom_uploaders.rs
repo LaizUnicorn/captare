@@ -325,7 +325,7 @@ impl MainWindow {
         let name = row.uploader.as_ref().map(|u| u.name.clone()).unwrap_or_else(|_| row.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
         let rx = crate::ui::confirm::open(
             crate::ui::confirm::Confirm {
-                title: tr("Delete custom uploader").into(),
+                title: tr("Delete Custom Uploader").into(),
                 heading: trf!("Delete \"{name}\"?", name),
                 message: tr("The .sxcu file is removed from the uploaders folder.").into(),
                 details: vec![row.path.display().to_string()],
@@ -368,7 +368,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async {
-                    let files = crate::ui::dialogs::open_file_dialog(tr("Import custom uploader"), true, false, &[(tr("ShareX custom uploader"), &["sxcu", "json"])])?;
+                    let files = crate::ui::dialogs::open_file_dialog(tr("Import Custom Uploader"), true, false, &[(tr("ShareX Custom Uploader"), &["sxcu", "json"])])?;
                     anyhow::Ok(import_files(&files))
                 })
                 .await;
@@ -401,7 +401,7 @@ impl MainWindow {
             let json = sxcu::export(&u);
             let r = cx
                 .background_spawn(async move {
-                    match crate::ui::dialogs::save_file_dialog(tr("Export custom uploader"), &suggested, &[(tr("ShareX custom uploader"), &["sxcu"])])? {
+                    match crate::ui::dialogs::save_file_dialog(tr("Export Custom Uploader"), &suggested, &[(tr("ShareX Custom Uploader"), &["sxcu"])])? {
                         Some(p) => captare_core::fsutil::atomic_write(&p, json.as_bytes(), 0o600).map(|_| Some(p)).map_err(anyhow::Error::from),
                         None => Ok(None),
                     }

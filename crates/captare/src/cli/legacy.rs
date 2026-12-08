@@ -118,7 +118,7 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         return Ok((Some(Command::ImportUploaders { paths: abs(&files)? }), true));
     }
     let cmd = match action {
-        "upload" => Command::UploadPaths { paths: abs(&a.files)? },
+        "upload" => Command::UploadPaths { paths: abs(&a.files)?, workflow: a.workflow.clone() },
         "edit" => Command::EditImage { path: abs(&a.files)?.remove(0) },
         "pin" => Command::PinImage { path: abs(&a.files)?.remove(0) },
         "settings" => Command::ShowMain { page: Some(Page::Settings) },

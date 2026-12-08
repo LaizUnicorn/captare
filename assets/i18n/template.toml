@@ -58,7 +58,7 @@
 # crates/captare/src/app.rs
 "Cannot open the file or folder" = "Cannot open the file or folder"
 
-# crates/captare/src/app.rs, crates/captare/src/ui/tools/actions.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools/actions.rs
 "Cannot copy to the clipboard" = "Cannot copy to the clipboard"
 
 # crates/captare/src/app.rs
@@ -66,6 +66,21 @@
 
 # crates/captare/src/app.rs
 "Saved passwords and keys can't be read; the current ones stay in use" = "Saved passwords and keys can't be read; the current ones stay in use"
+
+# crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/tools_more.rs
+"Discard your changes?" = "Discard your changes?"
+
+# crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Quit Captare" = "Quit Captare"
+
+# crates/captare/src/app.rs
+"Quitting closes every editor, and there are edits that have not been saved, copied or uploaded." = "Quitting closes every editor, and there are edits that have not been saved, copied or uploaded."
+
+# crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs
+"Discard" = "Discard"
+
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
+"Cancel" = "Cancel"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Upload Folder" = "Upload Folder"
@@ -125,19 +140,19 @@
 "Archive" = "Archive"
 
 # crates/captare/src/archiving.rs
-"{count} files changed since they were packed and were kept" = "{count} files changed since they were packed and were kept"
+"{n} file changed since it was packed and was kept" = { one = "{n} file changed since it was packed and was kept", other = "{n} files changed since they were packed and were kept" }
 
 # crates/captare/src/archiving.rs
 "{count} archived files couldn't be deleted; Captare tries again on the next run" = "{count} archived files couldn't be deleted; Captare tries again on the next run"
 
 # crates/captare/src/archiving.rs
-"{count} files are too large to archive on their destination" = "{count} files are too large to archive on their destination"
+"{n} file is too large to archive on its destination" = { one = "{n} file is too large to archive on its destination", other = "{n} files are too large to archive on their destination" }
 
 # crates/captare/src/archiving.rs
 "Locked with classic keys: no post-quantum key is set" = "Locked with classic keys: no post-quantum key is set"
 
 # crates/captare/src/archiving.rs
-"{files} files into {archives} archives: {before} → {after}" = "{files} files into {archives} archives: {before} → {after}"
+"Files: {files}, archives: {archives}, {before} → {after}" = "Files: {files}, archives: {archives}, {before} → {after}"
 
 # crates/captare/src/archiving.rs
 "Old captures archived" = "Old captures archived"
@@ -159,6 +174,9 @@
 
 # crates/captare/src/ffmpeg.rs
 "Cannot update FFmpeg" = "Cannot update FFmpeg"
+
+# crates/captare/src/headless.rs
+"failed {n} times" = "failed {n} times"
 
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (the fallback destinations failed too: {names})"
@@ -300,6 +318,9 @@
 "Show in Folder" = "Show in Folder"
 
 # crates/captare/src/pipeline.rs
+"A copy was saved to {path}" = "A copy was saved to {path}"
+
+# crates/captare/src/pipeline.rs
 "No custom actions enabled" = "No custom actions enabled"
 
 # crates/captare/src/pipeline.rs
@@ -314,11 +335,8 @@
 # crates/captare/src/pipeline.rs
 "Cannot open the file manager" = "Cannot open the file manager"
 
-# crates/captare/src/pipeline.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Uploaded, with a problem" = "Uploaded, with a problem"
-
-# crates/captare/src/pipeline.rs
-"failed {n} times" = "failed {n} times"
 
 # crates/captare/src/pipeline.rs
 "The link rewrite rule is not a valid regular expression" = "The link rewrite rule is not a valid regular expression"
@@ -371,9 +389,6 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/tray.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
-"Cancel" = "Cancel"
-
 # crates/captare/src/pipeline.rs
 "Clipboard image unreadable" = "Clipboard image unreadable"
 
@@ -398,8 +413,8 @@
 # crates/captare/src/shell_integration.rs
 "Edit with Captare" = "Edit with Captare"
 
-# crates/captare/src/shell_integration.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX custom uploader" = "ShareX custom uploader"
+# crates/captare/src/shell_integration.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
+"ShareX Custom Uploader" = "ShareX Custom Uploader"
 
 # crates/captare/src/shell_integration.rs
 "Cannot change the Explorer integration" = "Cannot change the Explorer integration"
@@ -492,7 +507,7 @@
 "Saved {path}" = "Saved {path}"
 
 # crates/captare/src/ui/archive_window.rs
-"Extracted {count} files to {path}" = "Extracted {count} files to {path}"
+"Extracted {n} file to {path}" = { one = "Extracted {n} file to {path}", other = "Extracted {n} files to {path}" }
 
 # crates/captare/src/ui/archive_window.rs
 "Extract To" = "Extract To"
@@ -554,8 +569,8 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/history_window/views.rs, captare-tools: monitor test pattern (Monitor Test)
 "Grid" = "Grid"
 
-# crates/captare/src/ui/archive_window.rs
-"{count} files" = "{count} files"
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/tools/mod.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_remote/browser.rs
+"{n} file" = { one = "{n} file", other = "{n} files" }
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} is locked with a password"
@@ -1188,13 +1203,7 @@
 "Cut Out (X)" = "Cut Out (X)"
 
 # crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/tools_more.rs
-"Discard your changes?" = "Discard your changes?"
-
-# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/tools_more.rs
 "The edits to this image have not been saved, copied or uploaded." = "The edits to this image have not been saved, copied or uploaded."
-
-# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs
-"Discard" = "Discard"
 
 # crates/captare/src/ui/editor/mod.rs
 "Arrow" = "Arrow"
@@ -1372,6 +1381,9 @@
 
 # crates/captare/src/ui/editor/panels.rs
 "Shadow Options…" = "Shadow Options…"
+
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Automatic" = "Automatic"
 
 # crates/captare/src/ui/editor/panels.rs
 "No Fill" = "No Fill"
@@ -1736,7 +1748,7 @@
 # crates/captare/src/ui/entry_menu.rs
 "Markdown Linked Thumbnail" = "Markdown Linked Thumbnail"
 
-# crates/captare/src/ui/entry_menu.rs
+# crates/captare/src/ui/entry_menu.rs, captare-upload: uploader setting (Destination Settings)
 "File Path" = "File Path"
 
 # crates/captare/src/ui/entry_menu.rs
@@ -1751,7 +1763,7 @@
 # crates/captare/src/ui/entry_menu.rs
 "File Name with Extension" = "File Name with Extension"
 
-# crates/captare/src/ui/entry_menu.rs
+# crates/captare/src/ui/entry_menu.rs, captare-upload: uploader setting (Destination Settings)
 "Folder Path" = "Folder Path"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, captare-upload: uploader setting (Destination Settings)
@@ -1910,7 +1922,7 @@
 # crates/captare/src/ui/history_window/views.rs
 "7 Days" = "7 Days"
 
-# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "30 Days" = "30 Days"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -2561,7 +2573,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "60 Days" = "60 Days"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "90 Days" = "90 Days"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -2733,7 +2745,7 @@
 "{name}: test upload failed: {error}" = "{name}: test upload failed: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Delete custom uploader" = "Delete custom uploader"
+"Delete Custom Uploader" = "Delete Custom Uploader"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Delete \"{name}\"?" = "Delete \"{name}\"?"
@@ -2747,8 +2759,8 @@
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot delete {path}: {error}" = "Cannot delete {path}: {error}"
 
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Import custom uploader" = "Import custom uploader"
+# crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
+"Import Custom Uploader" = "Import Custom Uploader"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Imported {n} custom uploader" = { one = "Imported {n} custom uploader", other = "Imported {n} custom uploaders" }
@@ -2757,7 +2769,7 @@
 "Import failed: {error}" = "Import failed: {error}"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"Export custom uploader" = "Export custom uploader"
+"Export Custom Uploader" = "Export Custom Uploader"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Exported to {path}" = "Exported to {path}"
@@ -3084,12 +3096,6 @@
 "When an upload fails, Captare tries these in order: {names}" = "When an upload fails, Captare tries these in order: {names}"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
-"Import Custom Uploader" = "Import Custom Uploader"
-
-# crates/captare/src/ui/main_window/pages/destinations.rs
-"ShareX Custom Uploader" = "ShareX Custom Uploader"
-
-# crates/captare/src/ui/main_window/pages/destinations.rs
 "Signing in…" = "Signing in…"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -3126,7 +3132,7 @@
 "Image Effects" = "Image Effects"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
-"Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Presets are applied by the \"Add image effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task."
+"Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task." = "Presets are applied by the \"Add Image Effects\" after-capture task and by Tools → Image Effects. The \"Beautify\" preset is used by the beautify task."
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "New Preset" = "New Preset"
@@ -3264,9 +3270,6 @@
 "Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead" = "Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Automatic" = "Automatic"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "Off (Use Desktop Settings)" = "Off (Use Desktop Settings)"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3276,7 +3279,7 @@
 "Check for Updates Automatically" = "Check for Updates Automatically"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Once a day. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking"
+"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Check At" = "Check At"
@@ -3321,16 +3324,10 @@
 "Older logs and crash reports are deleted" = "Older logs and crash reports are deleted"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"1 week" = "1 week"
+"1 Week" = "1 Week"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"2 weeks" = "2 weeks"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"30 days" = "30 days"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"90 days" = "90 days"
+"2 Weeks" = "2 Weeks"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Level of Detail" = "Level of Detail"
@@ -3900,10 +3897,10 @@
 "%pn program · %h %mi %s time · %ra random · %t window title · %i counter" = "%pn program · %h %mi %s time · %ra random · %t window title · %i counter"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add image effects\" task" = "Effect preset used by the \"Add image effects\" task"
+"Effect preset used by the \"Add Image Effects\" task" = "Effect preset used by the \"Add Image Effects\" task"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify image\" task" = "Effect preset used by the \"Beautify image\" task"
+"Effect preset used by the \"Beautify Image\" task" = "Effect preset used by the \"Beautify Image\" task"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "What happens after a file is uploaded, in order."
@@ -3927,7 +3924,7 @@
 "Copied to the Clipboard" = "Copied to the Clipboard"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to clipboard\" task" = "By the \"Copy URL to clipboard\" task"
+"By the \"Copy URL to Clipboard\" task" = "By the \"Copy URL to Clipboard\" task"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "Opened" = "Opened"
@@ -3999,7 +3996,7 @@
 "Not applied yet" = "Not applied yet"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit task…" = "Edit task…"
+"Edit Task…" = "Edit Task…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkeys yet. Add one, or Reset to get the default ones back." = "No hotkeys yet. Add one, or Reset to get the default ones back."
@@ -4045,9 +4042,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Reset…" = "Reset…"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Edit Task…" = "Edit Task…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Replace every hotkey with the default ones" = "Replace every hotkey with the default ones"
@@ -4293,7 +4287,7 @@
 "Balloon text · Ctrl+Enter to finish" = "Balloon text · Ctrl+Enter to finish"
 
 # crates/captare/src/ui/pin.rs
-"Save as… (Ctrl+S)" = "Save as… (Ctrl+S)"
+"Save As… (Ctrl+S)" = "Save As… (Ctrl+S)"
 
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Original Size (0)"
@@ -4375,6 +4369,12 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Scrolling capture ended early" = "Scrolling capture ended early"
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scrolling capture is too long" = "Scrolling capture is too long"
+
+# crates/captare/src/ui/scroll_capture.rs
+"The end did not fit in the picture and was left out." = "The end did not fit in the picture and was left out."
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Finishing…"
@@ -4661,9 +4661,6 @@
 # crates/captare/src/ui/tools/mod.rs
 "Image ({mime}) could not be decoded: {error}" = "Image ({mime}) could not be decoded: {error}"
 
-# crates/captare/src/ui/tools/mod.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_remote/browser.rs
-"{n} file" = { one = "{n} file", other = "{n} files" }
-
 # crates/captare/src/ui/tools/mod.rs
 "Choose" = "Choose"
 
@@ -4719,10 +4716,16 @@
 "Add some images first" = "Add some images first"
 
 # crates/captare/src/ui/tools_extra/jobs.rs
+"Choose a watermark image first" = "Choose a watermark image first"
+
+# crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file to {folder}" = { one = "Wrote {n} file to {folder}", other = "Wrote {n} files to {folder}" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs
 "Wrote {n} file" = { one = "Wrote {n} file", other = "Wrote {n} files" }
+
+# crates/captare/src/ui/tools_extra/jobs.rs
+"{n} picture was made smaller than asked to fit the size limit" = { one = "{n} picture was made smaller than asked to fit the size limit", other = "{n} pictures were made smaller than asked to fit the size limit" }
 
 # crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more.rs
 "Save Image" = "Save Image"
@@ -4800,13 +4803,25 @@
 "{status} · {n} done" = "{status} · {n} done"
 
 # crates/captare/src/ui/tools_extra/ops.rs
+"{n} file is an animation or has several pages: only its first picture was used" = { one = "{n} file is an animation or has several pages: only its first picture was used", other = "{n} files are animations or have several pages: only their first picture was used" }
+
+# crates/captare/src/ui/tools_extra/ops.rs
 "Dimensions" = "Dimensions"
+
+# crates/captare/src/ui/tools_extra/ops.rs, captare-upload: uploader setting (Destination Settings)
+"Comment" = "Comment"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Other Metadata" = "Other Metadata"
+
+# crates/captare/src/ui/tools_extra/ops.rs
+"Data After the Picture" = "Data After the Picture"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "Metadata" = "Metadata"
 
 # crates/captare/src/ui/tools_extra/ops.rs
-"None found (no EXIF or text chunks)" = "None found (no EXIF or text chunks)"
+"None found" = "None found"
 
 # crates/captare/src/ui/tools_extra/ops.rs
 "(compressed/international text)" = "(compressed/international text)"
@@ -4929,7 +4944,7 @@
 "Use Original Folders" = "Use Original Folders"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Resize by" = "Resize by"
+"Resize By" = "Resize By"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Percentage" = "Percentage"
@@ -4944,10 +4959,10 @@
 "Height (px)" = "Height (px)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Keep aspect ratio (fit inside)" = "Keep aspect ratio (fit inside)"
+"Keep Aspect Ratio (fit inside)" = "Keep Aspect Ratio (fit inside)"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Only shrink, never enlarge" = "Only shrink, never enlarge"
+"Only Shrink, Never Enlarge" = "Only Shrink, Never Enlarge"
 
 # crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/gif.rs
 "Output" = "Output"
@@ -4983,7 +4998,7 @@
 "Loop Forever" = "Loop Forever"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Frames are fitted into the first frame's size, centred, in list order." = "Frames are fitted into the first frame's size, centred, in list order."
+"Frames are fitted into the first frame's size, centered, in list order." = "Frames are fitted into the first frame's size, centered, in list order."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Create GIF…" = "Create GIF…"
@@ -5061,10 +5076,10 @@
 "GIF Trimmer" = "GIF Trimmer"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"Open GIF" = "Open GIF"
+"Decoding…" = "Decoding…"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"Decoding…" = "Decoding…"
+"Open GIF" = "Open GIF"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "GIF file is too large to edit" = "GIF file is too large to edit"
@@ -5511,7 +5526,7 @@
 "Open in Default Player" = "Open in Default Player"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)" = "AI image analysis is not configured: set an API key under Settings → AI image analysis (Tools → Analyze image)"
+"AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI image analysis is not configured: set an API key in Tools → Analyze Image…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Loading image…"
@@ -5663,7 +5678,7 @@
 # crates/captare/src/ui/tools_remote/mod.rs
 "Ready" = "Ready"
 
-# crates/captare/src/ui/tray_menu.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/tray_menu.rs
 "Region" = "Region"
 
 # crates/captare/src/ui/tray_menu.rs
@@ -5718,7 +5733,7 @@
 "Later" = "Later"
 
 # crates/captare/src/updater.rs
-"Skip this version" = "Skip this version"
+"Skip This Version" = "Skip This Version"
 
 # crates/captare/src/updater.rs
 "Downloading Captare {version}…" = "Downloading Captare {version}…"
@@ -5728,6 +5743,9 @@
 
 # crates/captare/src/updater.rs
 "The update is installed when the recording is finished." = "The update is installed when the recording is finished."
+
+# crates/captare/src/updater.rs
+"The update is installed when you have saved your edits or closed the editor." = "The update is installed when you have saved your edits or closed the editor."
 
 # crates/captare/src/updater.rs
 "Update installed" = "Update installed"
@@ -5839,9 +5857,6 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Toggle Hotkeys" = "Toggle Hotkeys"
-
-# captare-core: HotkeyAction (tray, hotkeys, menus)
-"Quit Captare" = "Quit Captare"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Monitor {n}" = "Capture Monitor {n}"
@@ -6180,7 +6195,7 @@
 "Shadow" = "Shadow"
 
 # captare-core: image effect parameter (Image Effects)
-"Image folder (empty = dots)" = "Image folder (empty = dots)"
+"Image Folder (empty = dots)" = "Image Folder (empty = dots)"
 
 # captare-core: image effect parameter (Image Effects)
 "Dot Color" = "Dot Color"
@@ -6213,10 +6228,10 @@
 "Random Opacity" = "Random Opacity"
 
 # captare-core: image effect parameter (Image Effects)
-"Min opacity %" = "Min opacity %"
+"Min Opacity %" = "Min Opacity %"
 
 # captare-core: image effect parameter (Image Effects)
-"Max opacity %" = "Max opacity %"
+"Max Opacity %" = "Max Opacity %"
 
 # captare-core: image effect parameter (Image Effects)
 "No Overlap" = "No Overlap"
@@ -6405,13 +6420,13 @@
 "Level" = "Level"
 
 # captare-core: image effect parameter (Image Effects)
-"Red from" = "Red from"
+"Red From" = "Red From"
 
 # captare-core: image effect parameter (Image Effects)
-"Green from" = "Green from"
+"Green From" = "Green From"
 
 # captare-core: image effect parameter (Image Effects)
-"Blue from" = "Blue from"
+"Blue From" = "Blue From"
 
 # captare-core: image effect parameter (Image Effects)
 "Clear Area" = "Clear Area"
@@ -6432,7 +6447,7 @@
 "Absolute Size" = "Absolute Size"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Canvas" = "Percentage Of Canvas"
+"Percentage of Canvas" = "Percentage of Canvas"
 
 # captare-core: image effect option (Image Effects)
 "Grow" = "Grow"
@@ -6444,10 +6459,10 @@
 "Inside" = "Inside"
 
 # captare-core: image effect option (Image Effects)
-"Dont Resize" = "Dont Resize"
+"Don't Resize" = "Don't Resize"
 
 # captare-core: image effect option (Image Effects)
-"Percentage Of Watermark" = "Percentage Of Watermark"
+"Percentage of Watermark" = "Percentage of Watermark"
 
 # captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Green" = "Green"
@@ -6522,19 +6537,19 @@
 "Client ID" = "Client ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (for account uploads)" = "Client secret (for account uploads)"
+"Client Secret (for account uploads)" = "Client Secret (for account uploads)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account (optional)" = "Account (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use direct link" = "Use direct link"
+"Use Direct Link" = "Use Direct Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"User hash (optional)" = "User hash (optional)"
+"User Hash (optional)" = "User Hash (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expires after" = "Expires after"
+"Expires After" = "Expires After"
 
 # captare-upload: uploader setting (Destination Settings)
 "Instance URL" = "Instance URL"
@@ -6546,25 +6561,25 @@
 "Hard-to-guess URL" = "Hard-to-guess URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Upload endpoint" = "Upload endpoint"
+"Upload Endpoint" = "Upload Endpoint"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL prefix for relative results" = "URL prefix for relative results"
+"URL Prefix for Relative Results" = "URL Prefix for Relative Results"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key" = "API key"
+"API Key" = "API Key"
 
 # captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Expiration (seconds, 60-15552000, optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Username / email" = "Username / email"
+"Username / Email" = "Username / Email"
 
 # captare-upload: uploader setting (Destination Settings)
 "Public" = "Public"
 
 # captare-upload: uploader setting (Destination Settings)
-"API secret" = "API secret"
+"API Secret" = "API Secret"
 
 # captare-upload: uploader setting (Destination Settings)
 "Account" = "Account"
@@ -6573,10 +6588,10 @@
 "Description" = "Description"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct image link" = "Direct image link"
+"Direct Image Link" = "Direct Image Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (optional)" = "User key (optional)"
+"User Key (optional)" = "User Key (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Upload API URL" = "Upload API URL"
@@ -6585,19 +6600,19 @@
 "Email" = "Email"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct MP4 link" = "Direct MP4 link"
+"Direct MP4 Link" = "Direct MP4 Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"API key (optional)" = "API key (optional)"
+"API Key (optional)" = "API Key (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"File ID length (8-32)" = "File ID length (8-32)"
+"File ID Length (8-32)" = "File ID Length (8-32)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Domain" = "Domain"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access token" = "Access token"
+"Access Token" = "Access Token"
 
 # captare-upload: uploader setting (Destination Settings)
 "Device ID (optional)" = "Device ID (optional)"
@@ -6606,118 +6621,115 @@
 "Server" = "Server"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after days (optional)" = "Expire after days (optional)"
+"Expire After Days (optional)" = "Expire After Days (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Max downloads (optional)" = "Max downloads (optional)"
+"Max Downloads (optional)" = "Max Downloads (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret (optional)" = "Client secret (optional)"
+"Client Secret (optional)" = "Client Secret (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a shared link" = "Create a shared link"
+"Create a Shared Link" = "Create a Shared Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct (raw) link" = "Direct (raw) link"
+"Direct (raw) Link" = "Direct (raw) Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"Client secret" = "Client secret"
+"Client Secret" = "Client Secret"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID (optional)" = "Folder ID (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Anyone with the link can view" = "Anyone with the link can view"
+"Anyone with the Link Can View" = "Anyone with the Link Can View"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct download link" = "Direct download link"
+"Direct Download Link" = "Direct Download Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an anonymous view link" = "Create an anonymous view link"
+"Create an Anonymous View Link" = "Create an Anonymous View Link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder ID" = "Folder ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create an open shared link" = "Create an open shared link"
+"Create an Open Shared Link" = "Create an Open Shared Link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Privacy" = "Privacy"
 
 # captare-upload: uploader setting (Destination Settings)
-"Use youtu.be short link" = "Use youtu.be short link"
+"Use youtu.be Short Link" = "Use youtu.be Short Link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Application ID" = "Application ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Folder path" = "Folder path"
+"Endpoint" = "Endpoint"
 
 # captare-upload: uploader setting (Destination Settings)
-"Endpoint" = "Endpoint"
+"Storage Region" = "Storage Region"
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "Bucket"
 
 # captare-upload: uploader setting (Destination Settings)
-"Access key ID" = "Access key ID"
+"Access Key ID" = "Access Key ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret access key" = "Secret access key"
+"Secret Access Key" = "Secret Access Key"
 
 # captare-upload: uploader setting (Destination Settings)
-"Object path" = "Object path"
+"Object Path" = "Object Path"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL base (optional)" = "Public URL base (optional)"
+"Public URL Base (optional)" = "Public URL Base (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Path-style requests" = "Path-style requests"
+"Path-style Requests" = "Path-style Requests"
 
 # captare-upload: uploader setting (Destination Settings)
-"Set public-read ACL" = "Set public-read ACL"
+"Set Public-read ACL" = "Set Public-read ACL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage class" = "Storage class"
+"Storage Class" = "Storage Class"
 
 # captare-upload: uploader setting (Destination Settings)
-"Presigned link lifetime (seconds, 0 = off)" = "Presigned link lifetime (seconds, 0 = off)"
+"Presigned Link Lifetime (seconds, 0 = off)" = "Presigned Link Lifetime (seconds, 0 = off)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove extension from object name" = "Remove extension from object name"
+"Remove Extension from Object Name" = "Remove Extension from Object Name"
 
 # captare-upload: uploader setting (Destination Settings)
-"Make object public (predefinedAcl=publicRead)" = "Make object public (predefinedAcl=publicRead)"
+"Make Object Public (predefinedAcl=publicRead)" = "Make Object Public (predefinedAcl=publicRead)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Custom domain (optional)" = "Custom domain (optional)"
+"Custom Domain (optional)" = "Custom Domain (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Storage account" = "Storage account"
+"Storage Account" = "Storage Account"
 
 # captare-upload: uploader setting (Destination Settings)
 "Container" = "Container"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account key (Shared Key)" = "Account key (Shared Key)"
+"Account Key (Shared Key)" = "Account Key (Shared Key)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SAS token" = "SAS token"
+"SAS Token" = "SAS Token"
 
 # captare-upload: uploader setting (Destination Settings)
-"Blob path" = "Blob path"
+"Blob Path" = "Blob Path"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key ID" = "Application key ID"
+"Application Key ID" = "Application Key ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application key" = "Application key"
+"Application Key" = "Application Key"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bucket name" = "Bucket name"
-
-# captare-upload: uploader setting (Destination Settings)
-"File path" = "File path"
+"Bucket Name" = "Bucket Name"
 
 # captare-upload: uploader setting (Destination Settings)
 "Protocol" = "Protocol"
@@ -6729,49 +6741,49 @@
 "Username" = "Username"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP private key (optional)" = "SFTP private key (optional)"
+"SFTP Private Key (optional)" = "SFTP Private Key (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Key passphrase" = "Key passphrase"
+"Key Passphrase" = "Key Passphrase"
 
 # captare-upload: uploader setting (Destination Settings)
 "Sub-folder" = "Sub-folder"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP home path" = "HTTP home path"
+"HTTP Home Path" = "HTTP Home Path"
 
 # captare-upload: uploader setting (Destination Settings)
-"Add sub-folder to HTTP home path" = "Add sub-folder to HTTP home path"
+"Add Sub-folder to HTTP Home Path" = "Add Sub-folder to HTTP Home Path"
 
 # captare-upload: uploader setting (Destination Settings)
-"Remove file extension from URL" = "Remove file extension from URL"
+"Remove File Extension from URL" = "Remove File Extension from URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Browser protocol" = "Browser protocol"
+"Browser Protocol" = "Browser Protocol"
 
 # captare-upload: uploader setting (Destination Settings)
-"Active mode (FTP)" = "Active mode (FTP)"
+"Active Mode (FTP)" = "Active Mode (FTP)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Accept invalid TLS certificates (FTPS)" = "Accept invalid TLS certificates (FTPS)"
+"Accept Invalid TLS Certificates (FTPS)" = "Accept Invalid TLS Certificates (FTPS)"
 
 # captare-upload: uploader setting (Destination Settings)
-"SFTP host key fingerprint" = "SFTP host key fingerprint"
+"SFTP Host Key Fingerprint" = "SFTP Host Key Fingerprint"
 
 # captare-upload: uploader setting (Destination Settings)
 "Share" = "Share"
 
 # captare-upload: uploader setting (Destination Settings)
-"Domain / workgroup (optional)" = "Domain / workgroup (optional)"
+"Domain / Workgroup (optional)" = "Domain / Workgroup (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL of the share (optional)" = "Public URL of the share (optional)"
+"Public URL of the Share (optional)" = "Public URL of the Share (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Folder (local or mounted share)" = "Folder (local or mounted share)"
 
 # captare-upload: uploader setting (Destination Settings)
-"URL base" = "URL base"
+"URL Base" = "URL Base"
 
 # captare-upload: uploader setting (Destination Settings)
 "Directory" = "Directory"
@@ -6780,55 +6792,52 @@
 "WebDAV URL" = "WebDAV URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Password / app password" = "Password / app password"
+"Password / App Password" = "Password / App Password"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public URL template (optional)" = "Public URL template (optional)"
+"Public URL Template (optional)" = "Public URL Template (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Nextcloud server (create share link)" = "Nextcloud server (create share link)"
+"Nextcloud Server (create share link)" = "Nextcloud Server (create share link)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Direct link to file (append /preview)" = "Direct link to file (append /preview)"
+"Direct Link to File (append /preview)" = "Direct Link to File (append /preview)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Server URL" = "Server URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token" = "API token"
+"API Token" = "API Token"
 
 # captare-upload: uploader setting (Destination Settings)
 "Library ID" = "Library ID"
 
 # captare-upload: uploader setting (Destination Settings)
-"Create a share link" = "Create a share link"
+"Create a Share Link" = "Create a Share Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"Show metadata on shared link" = "Show metadata on shared link"
+"Show Metadata on Shared Link" = "Show Metadata on Shared Link"
 
 # captare-upload: uploader setting (Destination Settings)
-"API token (optional)" = "API token (optional)"
+"API Token (optional)" = "API Token (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Expire after (seconds, -1 = never)" = "Expire after (seconds, -1 = never)"
+"Expire After (seconds, -1 = never)" = "Expire After (seconds, -1 = never)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Delete after first download" = "Delete after first download"
+"Delete After First Download" = "Delete After First Download"
 
 # captare-upload: uploader setting (Destination Settings)
 "Removable" = "Removable"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protect with login (optional)" = "Protect with login (optional)"
+"Protect with Login (optional)" = "Protect with Login (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Protection password" = "Protection password"
+"Protection Password" = "Protection Password"
 
 # captare-upload: uploader setting (Destination Settings)
-"Comment" = "Comment"
-
-# captare-upload: uploader setting (Destination Settings)
-"SMTP server" = "SMTP server"
+"SMTP Server" = "SMTP Server"
 
 # captare-upload: uploader setting (Destination Settings)
 "Subject" = "Subject"
@@ -6837,16 +6846,16 @@
 "Message" = "Message"
 
 # captare-upload: uploader setting (Destination Settings)
-"Developer API key" = "Developer API key"
+"Developer API Key" = "Developer API Key"
 
 # captare-upload: uploader setting (Destination Settings)
 "Username (optional)" = "Username (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"User key (filled in automatically after login)" = "User key (filled in automatically after login)"
+"User Key (filled in automatically after login)" = "User Key (filled in automatically after login)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw link" = "Return raw link"
+"Return Raw Link" = "Return Raw Link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Visibility" = "Visibility"
@@ -6855,28 +6864,28 @@
 "Expiration" = "Expiration"
 
 # captare-upload: uploader setting (Destination Settings)
-"Syntax highlighting" = "Syntax highlighting"
+"Syntax Highlighting" = "Syntax Highlighting"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client ID (for Sign in)" = "OAuth client ID (for Sign in)"
+"OAuth Client ID (for Sign in)" = "OAuth Client ID (for Sign in)"
 
 # captare-upload: uploader setting (Destination Settings)
-"OAuth client secret" = "OAuth client secret"
+"OAuth Client Secret" = "OAuth Client Secret"
 
 # captare-upload: uploader setting (Destination Settings)
-"Personal access token (alternative)" = "Personal access token (alternative)"
+"Personal Access Token (alternative)" = "Personal Access Token (alternative)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Public gist" = "Public gist"
+"Public Gist" = "Public Gist"
 
 # captare-upload: uploader setting (Destination Settings)
-"Return raw URL" = "Return raw URL"
+"Return Raw URL" = "Return Raw URL"
 
 # captare-upload: uploader setting (Destination Settings)
 "API URL (GitHub Enterprise)" = "API URL (GitHub Enterprise)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Application / user key" = "Application / user key"
+"Application / User Key" = "Application / User Key"
 
 # captare-upload: uploader setting (Destination Settings)
 "Syntax" = "Syntax"
@@ -6885,22 +6894,22 @@
 "Encrypted (paste.ee client-side flag)" = "Encrypted (paste.ee client-side flag)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Burn after reading" = "Burn after reading"
+"Burn After Reading" = "Burn After Reading"
 
 # captare-upload: uploader setting (Destination Settings)
-"Open discussion" = "Open discussion"
+"Open Discussion" = "Open Discussion"
 
 # captare-upload: uploader setting (Destination Settings)
-"Paste password (optional)" = "Paste password (optional)"
+"Paste Password (optional)" = "Paste Password (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth user (optional)" = "HTTP auth user (optional)"
+"HTTP Auth User (optional)" = "HTTP Auth User (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"HTTP auth password" = "HTTP auth password"
+"HTTP Auth Password" = "HTTP Auth Password"
 
 # captare-upload: uploader setting (Destination Settings)
-"Account email (optional)" = "Account email (optional)"
+"Account Email (optional)" = "Account Email (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
 "Lifetime (seconds)" = "Lifetime (seconds)"
@@ -6921,22 +6930,22 @@
 "Expires (seconds, or \"onetime\"/\"never\")" = "Expires (seconds, or \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
-"Bearer token (optional)" = "Bearer token (optional)"
+"Bearer Token (optional)" = "Bearer Token (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Generic access token (alternative)" = "Generic access token (alternative)"
+"Generic Access Token (alternative)" = "Generic Access Token (alternative)"
 
 # captare-upload: uploader setting (Destination Settings)
 "YOURLS URL" = "YOURLS URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Signature token" = "Signature token"
+"Signature Token" = "Signature Token"
 
 # captare-upload: uploader setting (Destination Settings)
 "Shlink URL" = "Shlink URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Secret link" = "Secret link"
+"Secret Link" = "Secret Link"
 
 # captare-upload: uploader setting (Destination Settings)
 "Polr 1.x API" = "Polr 1.x API"
@@ -6945,7 +6954,7 @@
 "API URL" = "API URL"
 
 # captare-upload: uploader setting (Destination Settings)
-"Short link base" = "Short link base"
+"Short Link Base" = "Short Link Base"
 
 # captare-upload: uploader setting (Destination Settings)
 "Token (self-hosted, optional)" = "Token (self-hosted, optional)"
@@ -7122,7 +7131,7 @@
 "465 = TLS, 587 = STARTTLS" = "465 = TLS, 587 = STARTTLS"
 
 # captare-upload: uploader setting help (Destination Settings)
-"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings." = "\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow insecure HTTP\" in the upload settings."
+"\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings." = "\"None\" (unencrypted, e.g. a local relay on port 25) also needs \"Allow Insecure HTTP\" in the upload settings."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Comma-separated recipients" = "Comma-separated recipients"

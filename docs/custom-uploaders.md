@@ -48,7 +48,7 @@ The service answers `{"data":{"link":"https://img.example.com/AbC.png","deleteha
 | `Name` | text | Shown in lists and menus. If empty, the request URL's host is used (as in ShareX). Also the file name: `<Name>.sxcu`. |
 | `DestinationType` | flags, comma separated: `ImageUploader`, `TextUploader`, `FileUploader`, `URLShortener`, `URLSharingService` | What the uploader can be used for. Captare treats `URLShortener` and `URLSharingService` both as URL destinations. `None` alone is not usable. |
 | `RequestMethod` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Default `POST`. (`RequestType` from old files is read too.) |
-| `RequestURL` | URL, syntax allowed | Must be `http(s)://` (plain `http` only with **Allow insecure HTTP**). `{filename}` and `{input}` are percent-encoded here. |
+| `RequestURL` | URL, syntax allowed | Must be `http(s)://` (plain `http` only with **Allow Insecure HTTP**). `{filename}` and `{input}` are percent-encoded here. |
 | `Parameters` | object `name → value`, syntax allowed | Appended as the query string. |
 | `Headers` | object `name → value`, syntax allowed | Request headers, e.g. `Authorization`. A `Content-Type` here replaces the one implied by `Body`. |
 | `Body` | `None`, `MultipartFormData`, `FormURLEncoded`, `JSON`, `XML`, `Binary` | How the request carries data. |

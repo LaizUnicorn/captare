@@ -144,7 +144,7 @@ pub fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     value(name).and_then(|v| v.parse().ok())
 }
 
-/// Files from [`FILES`] (colon separated, empty entries skipped).
+/// Files from [`FILES`] (separated as in PATH, empty entries skipped).
 pub fn files() -> Vec<PathBuf> {
     value(FILES).map(|l| split_files(&l)).unwrap_or_default()
 }
@@ -155,7 +155,7 @@ pub fn window_size() -> Option<(f32, f32)> {
 }
 
 fn split_files(list: &str) -> Vec<PathBuf> {
-    list.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()
+    std::env::split_paths(list).filter(|p| !p.as_os_str().is_empty()).collect()
 }
 
 fn parse_size(v: &str) -> Option<(f32, f32)> {
@@ -169,7 +169,9 @@ mod tests {
 
     #[test]
     fn splits_file_lists() {
-        assert_eq!(split_files("/a.png::/b c.png:"), vec![PathBuf::from("/a.png"), PathBuf::from("/b c.png")]);
+        let (a, b) = if cfg!(windows) { ("C:/a.png", "C:/b c.png") } else { ("/a.png", "/b c.png") };
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        assert_eq!(split_files(&format!("{a}{sep}{sep}{b}{sep}")), vec![PathBuf::from(a), PathBuf::from(b)]);
         assert!(split_files("").is_empty());
     }
 

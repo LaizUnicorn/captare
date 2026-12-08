@@ -178,7 +178,9 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
     if running {
         return;
     }
-    flag.store(true, Ordering::SeqCst);
+    // Each run has its own: one stopped earlier is still asleep and must not go on with this.
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    AppState::get_mut(cx).auto_capture_running = flag.clone();
     let ac = AppState::config(cx).auto_capture.clone();
     log::info!("auto capture started: {:?} every {} s, limit {}", ac.kind, ac.interval_secs, ac.repeat_limit);
     pipeline::notify_text(tr("Auto capture started"), trf!("Every {seconds} s · run the action again to stop", seconds = format!("{:.0}", ac.interval_secs)), cx);
