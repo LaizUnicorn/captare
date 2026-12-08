@@ -81,7 +81,10 @@ maintainer = "Captare contributors"
 section = "graphics"
 priority = "optional"
 extended-description = "Captures regions, windows and monitors natively on Wayland and X11, records the screen, annotates screenshots and runs ShareX-style workflows (copy, save, upload, shorten, OCR, QR)."
-depends = "$auto, xdg-desktop-portal, libvulkan1"
+# Not "$auto": it also reads the shipped ffmpeg and then wants a libc6 below 2.36, which
+# keeps the package off Debian 12 and everything newer. These are captare's own libraries
+# (`dpkg-shlibdeps` on it); libc6 is the version of the Ubuntu 22.04 it is built on.
+depends = "libc6 (>= 2.35), libfontconfig1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libgcc-s1, xdg-desktop-portal, libvulkan1"
 recommends = "gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
 assets = [
   ["target/release/captare", "usr/bin/", "755"],
