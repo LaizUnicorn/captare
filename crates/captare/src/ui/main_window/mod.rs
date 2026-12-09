@@ -18,7 +18,7 @@ use crate::command::{Command, Page};
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
-use crate::ui::menu::{self, Anchor, MenuItem, MenuState, Tone};
+use crate::ui::menu::{self, Anchor, MenuItem, MenuState};
 use crate::ui::widgets::*;
 
 mod fullscreen;
@@ -26,7 +26,9 @@ mod history;
 mod menus;
 mod pages;
 pub use pages::custom_uploaders::import_paths as import_uploaders;
-pub(crate) use pages::workflows::action_icon;
+pub(crate) use pages::workflows::{action_icon, same_group};
+#[cfg(test)]
+pub(crate) use pages::workflows::is_tool;
 mod sidebar;
 mod zoom;
 
@@ -80,6 +82,8 @@ pub struct MainWindow {
     /// Settings → Archive: a public key being pasted, and why it was refused.
     archive_key_draft: String,
     archive_key_error: Option<String>,
+    /// Settings: what the search box starts with, and how often it was set from outside.
+    settings_search: (u32, String),
     /// Debug builds: open this submenu index once the test menu is shown.
     #[cfg(debug_assertions)]
     test_menu: Option<(String, Option<usize>)>,
@@ -209,6 +213,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 custom: Default::default(),
                 archive_key_draft: String::new(),
                 archive_key_error: None,
+                settings_search: (0, String::new()),
                 #[cfg(debug_assertions)]
                 test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
                     Some((n, i)) => (n.to_string(), i.parse().ok()),
@@ -269,6 +274,17 @@ pub fn show(page: Option<Page>, cx: &mut App) {
     }
 }
 
+/// Open Settings with `search` in its search box, so only what it finds is shown.
+pub fn show_setting(search: String, cx: &mut App) {
+    show(Some(Page::Settings), cx);
+    if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
+        let _ = h.update(cx, |mw, _, cx| {
+            mw.settings_search = (mw.settings_search.0 + 1, search);
+            cx.notify();
+        });
+    }
+}
+
 /// The history changed (capture, upload, deletion): reload the Home page and the
 /// History window.
 pub fn refresh_history(cx: &mut App) {
@@ -287,7 +303,7 @@ pub fn flush_edits(cx: &mut App) {
     crate::app::report_save(&AppState::config(cx).save(), cx);
     let saved = AppState::get(cx).secrets.save();
     crate::app::report_save(&saved, cx);
-    crate::app::sync_tray_workflows(cx);
+    crate::app::sync_tray(cx);
 }
 
 /// Draw the main window again, if it is open.
@@ -326,6 +342,7 @@ pub fn show_notice(text: String, cx: &mut App) {
 
 /// Mark the Home page's history stale (the History window reloads itself).
 pub fn refresh_home(cx: &mut App) {
+    crate::menu_model::refresh(cx);
     // Deferred: callers may be inside an update of the main window itself (Clear History
     // refreshes from its own handler), and updating an entity twice at once panics.
     cx.defer(|cx| {
@@ -389,8 +406,21 @@ enum ChoiceMenu {
     WorkflowFallback(u16, u8),
     /// The format of new archives.
     ArchiveFormat,
+    /// What clicking the tray icon does: 0 left, 1 double, 2 triple, 3 middle.
+    TrayClick(u8),
+    /// Add a button to one of the rows of buttons.
+    AddAction(ActionList),
     /// A workflow's image effects preset.
     WorkflowEffects(u16),
+}
+
+/// The rows of action buttons that Settings edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionList {
+    /// At the top of the tray menu.
+    Tray,
+    /// The actions toolbar.
+    Toolbar,
 }
 
 #[derive(Clone)]
@@ -419,6 +449,7 @@ fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
         (Nav::Sep, "", ""),
         (Nav::Page(Page::Effects), "effects", tr("Image Effects…")),
         (Nav::Page(Page::Settings), "settings", tr("Application Settings…")),
+        (Nav::Page(Page::Tasks), "tasks", tr("Task Settings…")),
         (Nav::Page(Page::Workflows), "keyboard", tr("Hotkey Settings…")),
         (Nav::Page(Page::Destinations), "cloud", tr("Destination Settings…")),
         (Nav::Page(Page::CustomUploaders), "file", tr("Custom Uploaders…")),
@@ -461,22 +492,16 @@ fn menu_state(mw: &mut MainWindow) -> &mut MenuState<MenuKey> {
     &mut mw.menu
 }
 
-fn shortcut_for(a: &HotkeyAction, cx: &App) -> Option<String> {
+pub(crate) fn shortcut_for(a: &HotkeyAction, cx: &App) -> Option<String> {
     AppState::config(cx).workflows.iter().find(|w| &w.action == a && w.enabled).and_then(|w| w.shortcut.as_deref()).map(shortcut_text)
 }
 
 /// A stored shortcut ("Meta+Shift+T") as it is shown everywhere ("Shift + Win + T").
-fn shortcut_text(s: &str) -> String {
+pub(crate) fn shortcut_text(s: &str) -> String {
     captare_capture::hotkeys::Accelerator::parse(s).map(|a| a.display()).unwrap_or_else(|_| s.to_string())
 }
 
-/// Menu item running a hotkey action, showing its shortcut if one is bound.
-fn run_item(label: &str, a: HotkeyAction, ic: &'static str, cx: &App) -> MenuItem {
-    let sc = shortcut_for(&a, cx);
-    MenuItem::action(label.to_string(), move |_, cx| AppState::get(cx).commands.send(Command::run(a.clone()))).icon(ic).shortcut(sc)
-}
-
-fn category(c: captare_upload::Category) -> (u8, &'static str) {
+pub(crate) fn category(c: captare_upload::Category) -> (u8, &'static str) {
     use captare_upload::Category as C;
     match c {
         C::Popular => (0, tr("Popular")),
@@ -542,14 +567,13 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn page_item(&self, label: &str, page: Page, ic: &'static str, cx: &Context<Self>) -> MenuItem {
-        let ent = cx.entity();
-        MenuItem::action(label.to_string(), move |_, cx| ent.update(cx, |mw, cx| mw.go(page, cx))).icon(ic)
-    }
-
     fn open_flyout(&mut self, f: Flyout, window: &mut Window, cx: &mut Context<Self>) {
         // The anchor is recomputed from the sidebar row on every render.
         self.menu.show(MenuKey::Flyout(f), Anchor::Beside { left: SIDEBAR_W + 4.0, top: 0.0 });
+        if f == Flyout::Capture {
+            // It lists the open windows.
+            cx.defer(crate::menu_model::refresh);
+        }
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -612,16 +636,18 @@ impl MainWindow {
     }
 
     fn flyout_items(&self, f: Flyout, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        match f {
-            Flyout::Capture => self.capture_menu(cx),
-            Flyout::Upload => self.upload_menu(cx),
-            Flyout::AfterCapture => self.after_capture_menu(cx),
-            Flyout::AfterUpload => self.after_upload_menu(cx),
-            Flyout::Destinations => self.destinations_menu(cx),
-            Flyout::Tools => self.tools_menu(cx),
-            Flyout::Workflows => self.workflows_menu(cx),
-            Flyout::Debug => debug_menu(),
-        }
+        use crate::menu_model as m;
+        let entries = match f {
+            Flyout::Capture => m::capture(cx),
+            Flyout::Upload => m::upload(cx),
+            Flyout::AfterCapture => m::after_capture(cx),
+            Flyout::AfterUpload => m::after_upload(cx),
+            Flyout::Destinations => m::destinations(cx),
+            Flyout::Workflows => m::workflows(cx),
+            Flyout::Tools => return self.tools_menu(cx),
+            Flyout::Debug => return debug_menu(),
+        };
+        entries.into_iter().map(m::menu_item).collect()
     }
 }
 

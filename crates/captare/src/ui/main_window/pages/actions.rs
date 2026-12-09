@@ -1,6 +1,5 @@
 //! Capture, Upload and Tools pages: grids of action tiles.
 
-use crate::i18n::n_;
 use crate::ui::main_window::*;
 
 impl MainWindow {
@@ -8,34 +7,33 @@ impl MainWindow {
         use CaptureKind as C;
         use HotkeyAction as A;
         let capture = [
-            (A::Capture(C::Region), "region"),
-            (A::Capture(C::RegionFreehand), "freehand"),
-            (A::Capture(C::WindowPick), "window"),
-            (A::Capture(C::ActiveWindow), "window"),
-            (A::Capture(C::ActiveMonitor), "monitor"),
-            (A::Capture(C::Fullscreen), "fullscreen"),
-            (A::Capture(C::LastRegion), "last"),
-            (A::ScrollingCapture, "scroll"),
-            (A::AutoCapture, "timer"),
-            (A::Ocr, "ocr"),
+            A::Capture(C::Region),
+            A::Capture(C::RegionTransparent),
+            A::Capture(C::RegionFreehand),
+            A::Capture(C::LastRegion),
+            A::Capture(C::CustomRegion),
+            A::Capture(C::Fullscreen),
+            A::Capture(C::ActiveMonitor),
+            A::Capture(C::ActiveWindow),
+            A::Capture(C::WindowPick),
+            A::ScrollingCapture,
+            A::AutoCapture,
+            A::Ocr,
         ];
         let record = [
-            (A::ScreenRecord, "record"),
-            (A::ScreenRecordGif, "gif"),
-            (A::ScreenRecordActiveWindow, "window"),
-            (A::ScreenRecordGifActiveWindow, "gif"),
-            (A::ScreenRecordFullscreen, "fullscreen"),
-            (A::StartScreenRecordLastRegion, "last"),
-            (A::ScreenRecordCustomRegion, "region"),
+            A::ScreenRecord,
+            A::ScreenRecordGif,
+            A::ScreenRecordActiveWindow,
+            A::ScreenRecordGifActiveWindow,
+            A::ScreenRecordFullscreen,
+            A::StartScreenRecordLastRegion,
+            A::ScreenRecordGifLastRegion,
+            A::ScreenRecordCustomRegion,
+            A::ScreenRecordGifCustomRegion,
+            A::StopRecording,
+            A::PauseRecording,
+            A::AbortRecording,
         ];
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for (a, ic) in capture {
-            grid = grid.child(action_tile(a, ic, t, cx));
-        }
-        let mut rgrid = div().flex().flex_wrap().gap_3();
-        for (a, ic) in record {
-            rgrid = rgrid.child(action_tile(a, ic, t, cx));
-        }
         let c = AppState::config(cx);
         let delay = c.task.capture_delay.round() as u32;
         let (show_cursor, magnifier, snap, quick) = (c.capture.show_cursor, c.region.show_magnifier, c.region.snap_to_windows, c.region.quick_annotate);
@@ -46,9 +44,9 @@ impl MainWindow {
             .child(heading(tr("Capture"), t))
             .child(muted(tr("Pick what to capture. Every action can also be bound to a global shortcut."), t))
             .child(section(tr("Screenshot"), t))
-            .child(grid)
+            .child(grid(capture, t, cx))
             .child(section(tr("Screen Recording"), t))
-            .child(rgrid)
+            .child(grid(record, t, cx))
             .child(section(tr("Options"), t))
             .child(
                 card(None, t)
@@ -81,18 +79,8 @@ impl MainWindow {
 
     pub(in crate::ui::main_window) fn page_upload(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         use HotkeyAction as A;
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for (a, ic) in [
-            (A::UploadFile, "file"),
-            (A::UploadFolder, "folder"),
-            (A::UploadClipboard, "clipboard"),
-            (A::UploadText, "text"),
-            (A::UploadUrl, "link"),
-            (A::ShortenUrl, "link"),
-            (A::DragDropUpload, "drop"),
-        ] {
-            grid = grid.child(action_tile(a, ic, t, cx));
-        }
+        let upload =
+            [A::UploadFile, A::UploadFolder, A::UploadClipboard, A::UploadClipboardWithViewer, A::UploadText, A::UploadUrl, A::ShortenUrl, A::DragDropUpload, A::StopUploads];
         let a = t.accent;
         div()
             .flex()
@@ -100,7 +88,7 @@ impl MainWindow {
             .child(heading(tr("Upload"), t))
             .child(muted(tr("Send files, text and links to your configured destinations."), t))
             .child(section(tr("Actions"), t))
-            .child(grid)
+            .child(grid(upload, t, cx))
             .child(section(tr("Drop Zone"), t))
             .child(
                 div()
@@ -123,56 +111,17 @@ impl MainWindow {
     }
 
     pub(in crate::ui::main_window) fn page_tools(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        use HotkeyAction as A;
-        let groups: [(&str, Vec<(HotkeyAction, &'static str)>); 4] = [
-            (
-                n_("Screen"),
-                vec![
-                    (A::ScreenColorPicker, "color"),
-                    (A::ColorPicker, "palette"),
-                    (A::Ruler, "ruler"),
-                    (A::ClassicRuler, "ruler"),
-                    (A::PinToScreen, "pin"),
-                    (A::PinToScreenFromClipboard, "clipboard"),
-                    (A::PinToScreenFromFile, "pin"),
-                    (A::PinToScreenCloseAll, "close"),
-                    (A::QrCodeScanScreen, "qr"),
-                    (A::QrCodeScanRegion, "qr"),
-                    (A::MonitorTest, "test"),
-                ],
-            ),
-            (
-                n_("Images"),
-                vec![
-                    (A::ImageEditor, "edit"),
-                    (A::ImageEffects, "effects"),
-                    (A::ImageBeautifier, "effects"),
-                    (A::ImageViewer, "image"),
-                    (A::ImageCombiner, "combine"),
-                    (A::ImageSplitter, "split"),
-                    (A::ImageThumbnailer, "grid"),
-                    (A::ImageResizer, "fit"),
-                    (A::ImageConverter, "image"),
-                    (A::ImageWatermark, "text"),
-                    (A::ImageComparer, "split"),
-                    (A::IconConverter, "image"),
-                    (A::ImageMetadata, "info"),
-                    (A::StripMetadata, "clear"),
-                ],
-            ),
-            (n_("Video"), vec![(A::VideoConverter, "video"), (A::VideoThumbnailer, "grid"), (A::VideoTrimmer, "cut"), (A::AnimatedGifMaker, "gif")]),
-            (n_("Other"), vec![(A::QrCode, "qr"), (A::HashChecker, "hash"), (A::DirectoryIndexer, "folder"), (A::ClipboardViewer, "clipboard"), (A::OpenHistory, "history")]),
-        ];
-        let mut d = div().flex().flex_col().child(heading(tr("Tools"), t));
-        for (name, items) in groups {
-            let mut grid = div().flex().flex_wrap().gap_3();
-            for (a, ic) in items {
-                grid = grid.child(action_tile(a, ic, t, cx));
-            }
-            d = d.child(section(tr(name), t)).child(grid);
+        let mut d = div().flex().flex_col().child(heading(tr("Tools"), t)).child(muted(tr("Every tool can also be bound to a global shortcut."), t));
+        for g in crate::menu_model::tool_groups() {
+            d = d.child(section(g.name, t)).child(grid(g.tools.into_iter().map(|(_, a)| a), t, cx));
         }
         d
     }
+}
+
+/// Tiles that run `actions`.
+fn grid(actions: impl IntoIterator<Item = HotkeyAction>, t: &Theme, cx: &App) -> gpui::Div {
+    div().flex().flex_wrap().gap_3().children(actions.into_iter().map(|a| action_tile(a, t, cx)))
 }
 
 fn tile(id: impl Into<ElementId>, icon_name: &'static str, label: impl Into<SharedString>, hint: Option<String>, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -202,10 +151,10 @@ fn section(title: &str, t: &Theme) -> gpui::Div {
     div().pt_4().pb_2().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_muted).child(title.to_uppercase())
 }
 
-fn action_tile(a: HotkeyAction, icon_name: &'static str, t: &Theme, cx: &App) -> gpui::Stateful<gpui::Div> {
+fn action_tile(a: HotkeyAction, t: &Theme, cx: &App) -> gpui::Stateful<gpui::Div> {
     let shortcut = shortcut_for(&a, cx);
     let label = crate::i18n::action_label(&a);
-    tile(ElementId::Name(format!("tile-{}", a.id()).into()), icon_name, label, shortcut, t).on_click(move |_, _, cx| {
+    tile(ElementId::Name(format!("tile-{}", a.id()).into()), action_icon(&a), label, shortcut, t).on_click(move |_, _, cx| {
         AppState::get(cx).commands.send(Command::run(a.clone()));
     })
 }

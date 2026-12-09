@@ -159,6 +159,9 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/tools/actions.rs
 "Capture failed" = "Yakalama başarısız oldu"
 
+# crates/captare/src/app.rs
+"Captare could not restart" = "Captare yeniden başlatılamadı"
+
 # crates/captare/src/pipeline.rs
 "Upload failed" = "Yükleme başarısız oldu"
 
@@ -289,7 +292,16 @@
 "The settings file can't be read; the current settings stay in use" = "Ayar dosyası okunamıyor; geçerli ayarlar kullanılmaya devam ediyor"
 
 # crates/captare/src/app.rs
+"Not available any more" = "Artık kullanılamıyor"
+
+# crates/captare/src/app.rs
+"The file or link of this item is gone." = "Bu ögenin dosyası veya bağlantısı artık yok."
+
+# crates/captare/src/app.rs
 "Saved passwords and keys can't be read; the current ones stay in use" = "Kayıtlı parolalar ve anahtarlar okunamıyor; geçerli olanlar kullanılmaya devam ediyor"
+
+# crates/captare/src/app.rs
+"The window is not open any more." = "Pencere artık açık değil."
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Bağlantı paylaşılamadı"
@@ -376,10 +388,19 @@
 "After Capture" = "Yakalamadan sonra"
 
 # crates/captare/src/tray.rs
-"Settings…" = "Ayarlar…"
-
-# crates/captare/src/tray.rs
 "Open Captare" = "Captare'ı aç"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Lock Position" = "Konumu kilitle"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Stay on Top" = "Üstte tut"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Open at Start" = "Başlangıçta aç"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs
+"Edit Buttons…" = "Düğmeleri düzenle…"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs
 "Workflows" = "İş akışları"
@@ -1587,6 +1608,12 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Pick Window…" = "Pencere seç…"
 
+# crates/captare/src/menu_model.rs
+"Just Once" = "Yalnızca bir kez"
+
+# crates/captare/src/menu_model.rs
+"All Capture Actions…" = "Tüm yakalama eylemleri…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitör"
 
@@ -1634,6 +1661,9 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "Ekran görüntüsü gecikmesi: {delay} sn"
+
+# crates/captare/src/menu_model.rs
+"All Upload Actions…" = "Tüm yükleme eylemleri…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "Dosya yükle…"
@@ -1830,6 +1860,9 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "Uzak depolama tarayıcısı…"
 
+# crates/captare/src/menu_model.rs
+"All Tools…" = "Tüm araçlar…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "Kısayol ayarlarından iş akışı ekle…"
 
@@ -1896,8 +1929,14 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "Uygulama ayarları…"
 
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
+"Task Settings…" = "Görev ayarları…"
+
 # crates/captare/src/ui/main_window/mod.rs
 "Hotkey Settings…" = "Kısayol tuşu ayarları…"
+
+# crates/captare/src/menu_model.rs
+"Disable Hotkeys" = "Kısayol tuşlarını devre dışı bırak"
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Custom Uploaders…" = "Özel yükleyiciler…"
@@ -1913,6 +1952,15 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Archive…" = "Arşiv…"
+
+# crates/captare/src/menu_model.rs
+"Recent Items" = "Son ögeler"
+
+# crates/captare/src/menu_model.rs
+"Restart as Administrator" = "Yönetici olarak yeniden başlat"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Actions Toolbar" = "Eylem çubuğu"
 
 # crates/captare/src/ui/main_window/mod.rs
 "About…" = "Hakkında…"
@@ -2087,6 +2135,9 @@
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Drop files here to upload them" = "Yüklemek için dosyaları buraya bırakın"
+
+# crates/captare/src/ui/main_window/pages/actions.rs
+"Every tool can also be bound to a global shortcut." = "Her araç genel bir kısayola da atanabilir."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Ekran"
@@ -2739,17 +2790,14 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Sistem ({theme})"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Add Button" = "Düğme ekle"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Bölge yakala"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Open Window" = "Pencereyi aç"
-
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Color Picker" = "Renk seçici"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Upload Clipboard" = "Panoyu yükle"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop Watching" = "İzlemeyi durdur"
@@ -2774,6 +2822,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "Üçlü tıklama"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Tray Menu Buttons" = "Tepsi menüsü düğmeleri"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Customize Buttons…" = "Düğmeleri özelleştir…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The big buttons at the top of the tray menu" = "Tepsi menüsünün üstündeki büyük düğmeler"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show Toolbar" = "Çubuğu göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A small bar on the screen with a button for each action. Files dropped on it are uploaded." = "Ekranda her eylem için bir düğme içeren küçük bir çubuk. Üzerine bırakılan dosyalar yüklenir."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Toolbar Buttons" = "Çubuk düğmeleri"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A line separates different kinds of actions" = "Farklı türdeki eylemleri bir çizgi ayırır"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "Orta tıklama"
@@ -3500,6 +3569,12 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Copy Image" = "Görüntüyü kopyala"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy File" = "Dosyayı kopyala"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy Path" = "Yolu kopyala"
 
 # crates/captare/src/ui/tools/body.rs
 "Save / Upload…" = "Kaydet / yükle…"

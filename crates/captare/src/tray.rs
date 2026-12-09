@@ -11,147 +11,28 @@
 #[cfg(target_os = "linux")]
 pub mod xembed;
 
-use captare_core::{AfterCaptureTask, CaptureKind, HotkeyAction};
+use captare_core::AfterCaptureTask;
+#[cfg(target_os = "linux")]
+use captare_core::HotkeyAction;
 
-use crate::command::{Command, Commands, Page};
+use crate::command::{Command, Commands};
 use crate::i18n::tr;
+use crate::menu_model::Entry;
 
-/// Description of the tray menu, shared by both backends (labels already translated).
-pub enum Entry {
-    Action(HotkeyAction),
-    Cmd(&'static str, Command),
-    Sub(&'static str, Vec<Entry>),
-    Toggle(AfterCaptureTask),
-    /// The user's enabled workflows (a submenu, omitted when there are none).
-    Workflows,
-    Separator,
+/// The menu for tray hosts that draw it themselves: Captare's own pop-up has the buttons
+/// at the top, here they are the first entries.
+pub fn native_menu(cx: &gpui::App) -> Vec<Entry> {
+    let mut v = crate::menu_model::button_entries(cx);
+    v.extend(crate::menu_model::tray(cx));
+    v
 }
 
-pub fn menu_model() -> Vec<Entry> {
-    use CaptureKind as C;
-    use Entry::*;
-    use HotkeyAction as A;
-    vec![
-        Sub(
-            tr("Capture"),
-            vec![
-                Action(A::Capture(C::Region)),
-                Action(A::Capture(C::RegionFreehand)),
-                Action(A::Capture(C::Fullscreen)),
-                Action(A::Capture(C::ActiveMonitor)),
-                Action(A::Capture(C::ActiveWindow)),
-                Action(A::Capture(C::WindowPick)),
-                Action(A::Capture(C::LastRegion)),
-                Separator,
-                Action(A::ScreenRecord),
-                Action(A::ScreenRecordGif),
-                Action(A::ScreenRecordActiveWindow),
-                Action(A::ScreenRecordFullscreen),
-                Action(A::StartScreenRecordLastRegion),
-                Action(A::StopRecording),
-                Action(A::PauseRecording),
-                Action(A::AbortRecording),
-                Separator,
-                Action(A::ScrollingCapture),
-                Action(A::AutoCapture),
-                Action(A::Ocr),
-            ],
-        ),
-        Sub(
-            tr("Upload"),
-            vec![
-                Action(A::UploadFile),
-                Action(A::UploadFolder),
-                Action(A::UploadClipboard),
-                Action(A::UploadClipboardWithViewer),
-                Action(A::UploadText),
-                Action(A::UploadUrl),
-                Action(A::DragDropUpload),
-                Action(A::ShortenUrl),
-                Separator,
-                Action(A::StopUploads),
-            ],
-        ),
-        Workflows,
-        // Grouped like the main window's Tools flyout: one flat list is taller than a
-        // screen, and tray menus can't scroll reliably.
-        Sub(
-            tr("Tools"),
-            vec![
-                Sub(
-                    tr("Screen & Color"),
-                    vec![
-                        Action(A::ScreenColorPicker),
-                        Action(A::ColorPicker),
-                        Action(A::Ruler),
-                        Action(A::ClassicRuler),
-                        Action(A::MouseHighlighter),
-                        Separator,
-                        Action(A::PinToScreen),
-                        Action(A::PinToScreenFromClipboard),
-                        Action(A::PinToScreenFromFile),
-                        Action(A::PinToScreenCloseAll),
-                        Separator,
-                        Action(A::QrCodeScanScreen),
-                        Action(A::QrCodeScanRegion),
-                        Separator,
-                        Action(A::BorderlessWindow),
-                        Action(A::InspectWindow),
-                        Action(A::ClipboardViewer),
-                        Action(A::MonitorTest),
-                    ],
-                ),
-                Sub(
-                    tr("Image"),
-                    vec![
-                        Action(A::ImageEditor),
-                        Action(A::PhotoEditor),
-                        Action(A::PixelEditor),
-                        Action(A::ImageEffects),
-                        Action(A::ImageBeautifier),
-                        Action(A::BackgroundRemover),
-                        Separator,
-                        Action(A::ImageViewer),
-                        Action(A::ImageComparer),
-                        Action(A::ImageCombiner),
-                        Action(A::ImageSplitter),
-                        Separator,
-                        Action(A::ImageResizer),
-                        Action(A::ImageConverter),
-                        Action(A::ImageThumbnailer),
-                        Action(A::ImageWatermark),
-                        Action(A::IconConverter),
-                        Separator,
-                        Action(A::ImageMetadata),
-                        Action(A::StripMetadata),
-                    ],
-                ),
-                Sub(
-                    tr("Video"),
-                    vec![
-                        Action(A::VideoPlayer),
-                        Action(A::VideoConverter),
-                        Action(A::VideoTrimmer),
-                        Action(A::VideoThumbnailer),
-                        Separator,
-                        Action(A::AnimatedGifMaker),
-                        Action(A::AnimatedGifTrimmer),
-                    ],
-                ),
-                Sub(tr("Data & Text"), vec![Action(A::AnalyzeImage), Action(A::QrCode), Action(A::HashChecker), Action(A::DirectoryIndexer), Action(A::RemoteStorageBrowser)]),
-            ],
-        ),
-        Separator,
-        Sub(tr("After Capture"), AfterCaptureTask::all().iter().copied().map(Toggle).collect()),
-        Separator,
-        Action(A::OpenScreenshotsFolder),
-        Action(A::OpenHistory),
-        Cmd(tr("Settings…"), Command::ShowMain { page: Some(Page::Settings) }),
-        Cmd(tr("Open Captare"), Command::ShowMain { page: None }),
-        Separator,
-        Action(A::ToggleHotkeys),
-        Action(A::Exit),
-    ]
+/// An entry's text where a row has no room of its own for the detail.
+fn native_label(label: &str, detail: &Option<(String, crate::ui::menu::Tone)>) -> String {
+    match detail {
+        Some((d, _)) => format!("{label} ({d})"),
+        None => label.to_string(),
+    }
 }
 
 /// Running tray; dropping it removes the icon.
@@ -180,15 +61,23 @@ impl Drop for TrayHandle {
 }
 
 impl TrayHandle {
-    /// Refresh checkmarks after the after-capture task list changed.
-    pub fn set_after_capture(&self, tasks: Vec<AfterCaptureTask>) {
+    /// Whether the desktop draws the menu, so it needs [`Self::set_menu`] after a change.
+    /// Captare's own pop-up is built when it opens.
+    pub fn has_native_menu(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return matches!(self.imp, LinuxTray::Sni(_));
+        #[cfg(not(target_os = "linux"))]
+        cfg!(target_os = "macos")
+    }
+
+    /// Show this menu from now on.
+    pub fn set_menu(&self, menu: Vec<Entry>) {
         #[cfg(target_os = "linux")]
         if let LinuxTray::Sni(h) = &self.imp {
-            h.update(|t| t.after_capture = tasks);
+            h.update(|t| t.menu = menu);
         }
-        // The XEmbed popup menu reads the config when it opens.
         #[cfg(any(windows, target_os = "macos"))]
-        self._icon.set_after_capture(tasks);
+        self._icon.set_menu(&menu);
     }
 
     /// Switch between the colored and the monochrome icon (`Some(color)`).
@@ -202,36 +91,6 @@ impl TrayHandle {
         }
         #[cfg(any(windows, target_os = "macos"))]
         self._icon.set_mono(mono);
-    }
-
-    /// Refresh the Workflows submenu (enabled workflow names).
-    pub fn set_workflows(&self, names: Vec<String>) {
-        #[cfg(target_os = "linux")]
-        if let LinuxTray::Sni(h) = &self.imp {
-            h.update(|t| {
-                if t.workflows != names {
-                    t.workflows = names;
-                }
-            });
-        }
-        #[cfg(any(windows, target_os = "macos"))]
-        let _ = names;
-    }
-
-    /// Rebuild the menu and tooltip after the UI language changed. Returns false when
-    /// the tray must be recreated instead (the static Windows/macOS menu).
-    pub fn relabel(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            // ksni rebuilds the menu from `menu()` on every update; the XEmbed popup is
-            // built when it opens.
-            if let LinuxTray::Sni(h) = &self.imp {
-                h.update(|_| {});
-            }
-            true
-        }
-        #[cfg(any(windows, target_os = "macos"))]
-        false
     }
 
     pub fn set_recording(&self, recording: bool) {
@@ -274,11 +133,11 @@ impl TrayHandle {
 
 /// Show the tray icon: StatusNotifierItem first, then (X11) an XEmbed system tray.
 /// Fails when the desktop has neither (see [`no_tray_hint`]).
-pub fn spawn(commands: Commands, after_capture: Vec<AfterCaptureTask>, mono: Option<[u8; 3]>, workflows: Vec<String>) -> anyhow::Result<TrayHandle> {
+pub fn spawn(commands: Commands, menu: Vec<Entry>, mono: Option<[u8; 3]>) -> anyhow::Result<TrayHandle> {
     #[cfg(target_os = "linux")]
     {
         use ksni::blocking::TrayMethods;
-        let tray = linux::SniTray { commands: commands.clone(), after_capture, recording: false, mono, workflows };
+        let tray = linux::SniTray { commands: commands.clone(), menu, recording: false, mono };
         // In a Flatpak sandbox owning the well-known name is not allowed.
         let sandboxed = std::path::Path::new("/.flatpak-info").exists();
         // Without a StatusNotifierWatcher (or host) this fails at once instead of
@@ -302,8 +161,7 @@ pub fn spawn(commands: Commands, after_capture: Vec<AfterCaptureTask>, mono: Opt
     }
     #[cfg(any(windows, target_os = "macos"))]
     {
-        let _ = workflows;
-        Ok(TrayHandle { _icon: other::OtherTray::new(commands, after_capture, mono)? })
+        Ok(TrayHandle { _icon: other::OtherTray::new(commands, &menu, mono)? })
     }
 }
 
@@ -364,12 +222,10 @@ mod linux {
 
     pub struct SniTray {
         pub commands: Commands,
-        pub after_capture: Vec<AfterCaptureTask>,
+        pub menu: Vec<Entry>,
         pub recording: bool,
         /// Monochrome icon in this color (else the colored icon).
         pub mono: Option<[u8; 3]>,
-        /// Enabled workflow names for the Workflows submenu.
-        pub workflows: Vec<String>,
     }
 
 /// Keep the activation token the panel sent with a click (Plasma does, just before
@@ -381,94 +237,38 @@ fn remember_activation_token() {
     }
 }
 
-    fn icon_for(a: &HotkeyAction) -> &'static str {
-        use HotkeyAction as A;
-        match a {
-            A::Capture(CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::LastRegion) => "select-rectangular",
-            A::Capture(CaptureKind::Fullscreen | CaptureKind::ActiveMonitor | CaptureKind::Monitor(_)) => "view-fullscreen",
-            A::Capture(_) => "window",
-            A::ScreenRecord | A::ScreenRecordGif | A::ScreenRecordActiveWindow | A::ScreenRecordFullscreen => "media-record",
-            A::StopRecording | A::AbortRecording => "media-playback-stop",
-            A::PauseRecording => "media-playback-pause",
-            A::Ocr => "edit-select-text",
-            A::UploadFile | A::UploadFolder | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload => "cloud-upload",
-            A::ShortenUrl => "insert-link",
-            A::ScreenColorPicker | A::ColorPicker => "color-picker",
-            A::Ruler => "measure",
-            A::PinToScreen | A::PinToScreenFromClipboard => "pin",
-            A::ImageEditor | A::ImageEffects => "edit-image",
-            A::QrCode | A::QrCodeScanScreen => "view-barcode-qr",
-            A::HashChecker => "document-encrypted",
-            A::OpenScreenshotsFolder => "folder-pictures",
-            A::OpenHistory | A::OpenImageHistory => "view-history",
-            A::Exit => "application-exit",
-            A::ToggleHotkeys => "input-keyboard",
-            _ => "",
-        }
+    /// The desktop's name for one of Captare's icons.
+    fn icon_name(icon: &str) -> String {
+        crate::icon_theme::names(icon).first().copied().unwrap_or_default().to_string()
     }
 
-    impl SniTray {
-        fn build(&self, entries: Vec<Entry>) -> Vec<MenuItem<Self>> {
-            entries
-                .into_iter()
-                .map(|e| match e {
-                    Entry::Separator => MenuItem::Separator,
-                    Entry::Action(a) => {
-                        let enabled = match a {
-                            HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording => self.recording,
-                            _ => true,
-                        };
-                        let label = crate::i18n::action_label(&a);
-                        let icon = icon_for(&a).to_string();
-                        StandardItem { label, icon_name: icon, enabled, activate: Box::new(move |t: &mut Self| {
-                                remember_activation_token();
-                                t.commands.send(Command::run(a.clone()))
-                            }), ..Default::default() }
-                            .into()
+    fn build(entries: &[Entry]) -> Vec<MenuItem<SniTray>> {
+        entries
+            .iter()
+            .map(|e| {
+                let i = match e {
+                    Entry::Separator => return MenuItem::Separator,
+                    Entry::Header(h) => return StandardItem { label: h.replace('_', "__"), enabled: false, ..Default::default() }.into(),
+                    Entry::Item(i) => i,
+                };
+                // An underscore marks the key of an entry.
+                let label = native_label(&i.label, &i.detail).replace('_', "__");
+                let (icon_name, enabled, cmd) = (icon_name(i.icon), i.enabled, i.cmd.clone());
+                if let Some(items) = i.submenu() {
+                    return SubMenu { label, icon_name, enabled, submenu: build(&items), ..Default::default() }.into();
+                }
+                let activate = Box::new(move |t: &mut SniTray| {
+                    remember_activation_token();
+                    if let Some(c) = &cmd {
+                        t.commands.send(c.clone());
                     }
-                    Entry::Cmd(label, c) => StandardItem {
-                        label: label.into(),
-                        activate: Box::new(move |t: &mut Self| {
-                            remember_activation_token();
-                            t.commands.send(c.clone())
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    Entry::Toggle(task) => CheckmarkItem {
-                        label: tr(task.label()).into(),
-                        checked: self.after_capture.contains(&task),
-                        activate: Box::new(move |t: &mut Self| {
-                            toggle_task(&mut t.after_capture, task);
-                            // Persist through the UI thread so config writes stay single-writer.
-                            t.commands.send(Command::SetAfterCapture { tasks: t.after_capture.clone() });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    Entry::Sub(label, items) => SubMenu { label: label.into(), submenu: self.build(items), ..Default::default() }.into(),
-                    Entry::Workflows => {
-                        let items = self
-                            .workflows
-                            .iter()
-                            .map(|n| {
-                                let name = n.clone();
-                                StandardItem {
-                                    label: n.replace('_', "__"),
-                                    activate: Box::new(move |t: &mut Self| {
-                                        remember_activation_token();
-                                        t.commands.send(Command::run(HotkeyAction::RunWorkflow(name.clone())))
-                                    }),
-                                    ..Default::default()
-                                }
-                                .into()
-                            })
-                            .collect();
-                        SubMenu { label: tr("Workflows").into(), icon_name: "media-playlist-play".into(), submenu: items, visible: !self.workflows.is_empty(), ..Default::default() }.into()
-                    }
-                })
-                .collect()
-        }
+                });
+                match i.checked {
+                    Some(checked) => CheckmarkItem { label, icon_name, enabled, checked, activate, ..Default::default() }.into(),
+                    None => StandardItem { label, icon_name, enabled, activate, ..Default::default() }.into(),
+                }
+            })
+            .collect()
     }
 
     impl ksni::Tray for SniTray {
@@ -521,7 +321,7 @@ fn remember_activation_token() {
         }
         fn menu(&self) -> Vec<MenuItem<Self>> {
             log::debug!("tray: the panel asked for the menu");
-            self.build(menu_model())
+            build(&self.menu)
         }
     }
 }
@@ -555,88 +355,84 @@ mod other {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 
     use super::*;
 
     pub struct OtherTray {
         _icon: TrayIcon,
-        checks: HashMap<AfterCaptureTask, CheckMenuItem>,
+        /// What each item of the shown menu does.
+        targets: Targets,
         /// Showing the recording icon.
         recording: std::sync::atomic::AtomicBool,
         /// The monochrome icon's color; `None` shows the colored one.
         mono: Mutex<Option<[u8; 3]>>,
     }
 
-    enum Target {
-        Cmd(Command),
-        Toggle(AfterCaptureTask),
+    type Targets = Arc<Mutex<HashMap<String, Command>>>;
+
+    fn add(entries: &[Entry], push: &mut dyn FnMut(&dyn IsMenuItem) -> anyhow::Result<()>, targets: &mut HashMap<String, Command>) -> anyhow::Result<()> {
+        for e in entries {
+            let i = match e {
+                Entry::Separator => {
+                    push(&PredefinedMenuItem::separator())?;
+                    continue;
+                }
+                Entry::Header(h) => {
+                    push(&MenuItem::new(h, false, None))?;
+                    continue;
+                }
+                Entry::Item(i) => i,
+            };
+            // An ampersand marks the key of an entry.
+            let label = native_label(&i.label, &i.detail).replace('&', "&&");
+            if let Some(items) = i.submenu() {
+                let sub = Submenu::new(label, i.enabled);
+                add(&items, &mut |m| Ok(sub.append(m)?), targets)?;
+                push(&sub)?;
+                continue;
+            }
+            let id = match i.checked {
+                Some(on) => {
+                    let m = CheckMenuItem::new(label, i.enabled, on, None);
+                    push(&m)?;
+                    m.id().0.clone()
+                }
+                None => {
+                    let m = MenuItem::new(label, i.enabled, None);
+                    push(&m)?;
+                    m.id().0.clone()
+                }
+            };
+            if let Some(c) = &i.cmd {
+                targets.insert(id, c.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The system's menu for `entries`, and what its items do.
+    fn build(entries: &[Entry]) -> anyhow::Result<(Menu, HashMap<String, Command>)> {
+        let (menu, mut targets) = (Menu::new(), HashMap::new());
+        add(entries, &mut |i| Ok(menu.append(i)?), &mut targets)?;
+        Ok((menu, targets))
     }
 
     impl OtherTray {
-        pub fn new(commands: Commands, after_capture: Vec<AfterCaptureTask>, mono: Option<[u8; 3]>) -> anyhow::Result<OtherTray> {
-            let menu = Menu::new();
-            let mut targets: HashMap<String, Target> = HashMap::new();
-            let mut checks = HashMap::new();
-            fn add(
-                entries: Vec<Entry>,
-                push: &mut dyn FnMut(&dyn tray_icon::menu::IsMenuItem) -> anyhow::Result<()>,
-                targets: &mut HashMap<String, Target>,
-                checks: &mut HashMap<AfterCaptureTask, CheckMenuItem>,
-                after: &[AfterCaptureTask],
-            ) -> anyhow::Result<()> {
-                for e in entries {
-                    match e {
-                        Entry::Separator => push(&PredefinedMenuItem::separator())?,
-                        Entry::Action(a) => {
-                            let item = MenuItem::new(crate::i18n::action_label(&a), true, None);
-                            targets.insert(item.id().0.clone(), Target::Cmd(Command::run(a)));
-                            push(&item)?;
-                        }
-                        Entry::Cmd(label, c) => {
-                            let item = MenuItem::new(label, true, None);
-                            targets.insert(item.id().0.clone(), Target::Cmd(c));
-                            push(&item)?;
-                        }
-                        Entry::Toggle(t) => {
-                            let item = CheckMenuItem::new(tr(t.label()), true, after.contains(&t), None);
-                            targets.insert(item.id().0.clone(), Target::Toggle(t));
-                            push(&item)?;
-                            checks.insert(t, item);
-                        }
-                        // Not built on Windows/macOS yet (the menu there is static).
-                        Entry::Workflows => {}
-                        Entry::Sub(label, items) => {
-                            let sub = Submenu::new(label, true);
-                            add(items, &mut |i| Ok(sub.append(i)?), targets, checks, after)?;
-                            push(&sub)?;
-                        }
-                    }
-                }
-                Ok(())
-            }
-            add(menu_model(), &mut |i| Ok(menu.append(i)?), &mut targets, &mut checks, &after_capture)?;
+        pub fn new(commands: Commands, menu: &[Entry], mono: Option<[u8; 3]>) -> anyhow::Result<OtherTray> {
+            let targets = Targets::default();
             let icon = crate::icon::tray_rgba(false, mono);
             let icon = tray_icon::Icon::from_rgba(icon.0, icon.1, icon.2)?;
             // Windows: right-click opens Captare's own themed menu (ui::tray_menu) instead of
             // the plain system one.
-            let builder = TrayIconBuilder::new().with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false);
-            #[cfg(not(windows))]
-            let builder = builder.with_menu(Box::new(menu));
-            #[cfg(windows)]
-            drop(menu);
-            let tray = builder.build()?;
-            let after = Arc::new(Mutex::new(after_capture));
-            let c2 = commands.clone();
-            MenuEvent::set_event_handler(Some(move |ev: MenuEvent| match targets.get(&ev.id.0) {
-                Some(Target::Cmd(c)) => c2.send(c.clone()),
-                Some(Target::Toggle(t)) => {
-                    let mut list = after.lock().unwrap();
-                    toggle_task(&mut list, *t);
-                    c2.send(Command::SetAfterCapture { tasks: list.clone() });
+            let tray = TrayIconBuilder::new().with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false).build()?;
+            let (c2, t2) = (commands.clone(), targets.clone());
+            MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+                let cmd = t2.lock().ok().and_then(|t| t.get(&ev.id.0).cloned());
+                if let Some(c) = cmd {
+                    c2.send(c);
                 }
-                None => {}
             }));
             TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| match ev {
                 TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } => commands.send(Command::TrayClick),
@@ -648,7 +444,9 @@ mod other {
                 }
                 _ => {}
             }));
-            Ok(OtherTray { _icon: tray, checks, recording: std::sync::atomic::AtomicBool::new(false), mono: Mutex::new(mono) })
+            let t = OtherTray { _icon: tray, targets, recording: std::sync::atomic::AtomicBool::new(false), mono: Mutex::new(mono) };
+            t.set_menu(menu);
+            Ok(t)
         }
 
         /// Show (or stop showing) that a recording runs: the icon and its tooltip.
@@ -679,9 +477,19 @@ mod other {
             }
         }
 
-        pub fn set_after_capture(&self, tasks: Vec<AfterCaptureTask>) {
-            for (t, item) in &self.checks {
-                item.set_checked(tasks.contains(t));
+        /// Replace the menu (macOS; on Windows there is none).
+        pub fn set_menu(&self, entries: &[Entry]) {
+            if cfg!(windows) {
+                return;
+            }
+            match build(entries) {
+                Ok((menu, targets)) => {
+                    if let Ok(mut t) = self.targets.lock() {
+                        *t = targets;
+                    }
+                    self._icon.set_menu(Some(Box::new(menu)));
+                }
+                Err(e) => log::warn!("cannot build the tray menu: {e:#}"),
             }
         }
     }

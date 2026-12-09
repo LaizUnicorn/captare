@@ -175,6 +175,9 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/tools/actions.rs
 "Capture failed" = "Acquisizione non riuscita"
 
+# crates/captare/src/app.rs
+"Captare could not restart" = "Impossibile riavviare Captare"
+
 # crates/captare/src/pipeline.rs
 "Upload failed" = "Caricamento non riuscito"
 
@@ -305,7 +308,16 @@
 "The settings file can't be read; the current settings stay in use" = "Impossibile leggere il file delle impostazioni; restano in uso quelle attuali"
 
 # crates/captare/src/app.rs
+"Not available any more" = "Non più disponibile"
+
+# crates/captare/src/app.rs
+"The file or link of this item is gone." = "Il file o il link di questo elemento non esiste più."
+
+# crates/captare/src/app.rs
 "Saved passwords and keys can't be read; the current ones stay in use" = "Impossibile leggere le password e le chiavi salvate; restano in uso quelle attuali"
+
+# crates/captare/src/app.rs
+"The window is not open any more." = "La finestra non è più aperta."
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "Condivisione del link non riuscita"
@@ -392,10 +404,19 @@
 "After Capture" = "Dopo l'acquisizione"
 
 # crates/captare/src/tray.rs
-"Settings…" = "Impostazioni…"
-
-# crates/captare/src/tray.rs
 "Open Captare" = "Apri Captare"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Lock Position" = "Blocca posizione"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Stay on Top" = "Mantieni in primo piano"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Open at Start" = "Apri all'avvio"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs
+"Edit Buttons…" = "Modifica pulsanti…"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs
 "Workflows" = "Flussi di lavoro"
@@ -1603,6 +1624,12 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Pick Window…" = "Scegli finestra…"
 
+# crates/captare/src/menu_model.rs
+"Just Once" = "Solo una volta"
+
+# crates/captare/src/menu_model.rs
+"All Capture Actions…" = "Tutte le azioni di cattura…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitor"
 
@@ -1650,6 +1677,9 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "Ritardo schermata: {delay} s"
+
+# crates/captare/src/menu_model.rs
+"All Upload Actions…" = "Tutte le azioni di caricamento…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "Carica file…"
@@ -1846,6 +1876,9 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "Browser archivio remoto…"
 
+# crates/captare/src/menu_model.rs
+"All Tools…" = "Tutti gli strumenti…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "Aggiungi flussi di lavoro dalle impostazioni delle scorciatoie…"
 
@@ -1912,8 +1945,14 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "Impostazioni applicazione…"
 
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
+"Task Settings…" = "Impostazioni attività…"
+
 # crates/captare/src/ui/main_window/mod.rs
 "Hotkey Settings…" = "Impostazioni scorciatoie…"
+
+# crates/captare/src/menu_model.rs
+"Disable Hotkeys" = "Disattiva scorciatoie"
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Custom Uploaders…" = "Caricatori personalizzati…"
@@ -1929,6 +1968,15 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Archive…" = "Archivio…"
+
+# crates/captare/src/menu_model.rs
+"Recent Items" = "Elementi recenti"
+
+# crates/captare/src/menu_model.rs
+"Restart as Administrator" = "Riavvia come amministratore"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Actions Toolbar" = "Barra delle azioni"
 
 # crates/captare/src/ui/main_window/mod.rs
 "About…" = "Informazioni…"
@@ -2103,6 +2151,9 @@
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Drop files here to upload them" = "Rilascia qui i file per caricarli"
+
+# crates/captare/src/ui/main_window/pages/actions.rs
+"Every tool can also be bound to a global shortcut." = "Ogni strumento può anche essere associato a una scorciatoia globale."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Schermo"
@@ -2755,17 +2806,14 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "Sistema ({theme})"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Add Button" = "Aggiungi pulsante"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Cattura area"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Open Window" = "Apri finestra"
-
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Color Picker" = "Selettore colore"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Upload Clipboard" = "Carica appunti"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop Watching" = "Interrompi monitoraggio"
@@ -2790,6 +2838,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "Triplo clic"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Tray Menu Buttons" = "Pulsanti del menu nell'area di notifica"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Customize Buttons…" = "Personalizza pulsanti…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The big buttons at the top of the tray menu" = "I pulsanti grandi in cima al menu dell'area di notifica"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show Toolbar" = "Mostra barra"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A small bar on the screen with a button for each action. Files dropped on it are uploaded." = "Una piccola barra sullo schermo con un pulsante per ogni azione. I file trascinati sulla barra vengono caricati."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Toolbar Buttons" = "Pulsanti della barra"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A line separates different kinds of actions" = "Una linea separa i diversi tipi di azioni"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "Clic centrale"
@@ -3516,6 +3585,12 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Copy Image" = "Copia immagine"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy File" = "Copia file"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy Path" = "Copia percorso"
 
 # crates/captare/src/ui/tools/body.rs
 "Save / Upload…" = "Salva / carica…"

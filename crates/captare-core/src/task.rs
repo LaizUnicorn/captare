@@ -120,6 +120,8 @@ pub enum HotkeyAction {
     OpenImageHistory,
     OpenScreenshotsFolder,
     OpenSettings,
+    /// Show or close the bar of actions that stays on the screen.
+    ActionsToolbar,
     ToggleHotkeys,
     RunWorkflow(String),
     Exit,
@@ -275,6 +277,7 @@ impl HotkeyAction {
             OpenImageHistory => "Open History",
             OpenScreenshotsFolder => "Open Screenshots Folder",
             OpenSettings => "Open Settings",
+            ActionsToolbar => "Actions Toolbar",
             ToggleHotkeys => "Toggle Hotkeys",
             RunWorkflow(_) => "Workflow: {name}",
             Exit => "Quit Captare",
@@ -373,6 +376,7 @@ impl HotkeyAction {
             OpenHistory,
             OpenScreenshotsFolder,
             OpenSettings,
+            ActionsToolbar,
             ToggleHotkeys,
             Exit,
         ]
@@ -700,7 +704,7 @@ fn yes() -> bool {
 
 /// A task list that skips names it does not know (a typo, or a task from a newer
 /// version) instead of failing, which would reset the whole config to defaults.
-fn lenient_list<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn lenient_list<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + std::fmt::Debug,

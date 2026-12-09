@@ -30,7 +30,7 @@ const COL_GAP: f32 = 4.0;
 
 pub type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Muted,
     Accent,
@@ -48,6 +48,8 @@ pub struct Action {
     /// Keep the menu open after running (checklists, confirmations).
     pub keep_open: bool,
     pub danger: bool,
+    /// Off: drawn faded, and clicking does nothing.
+    pub enabled: bool,
     pub run: Run,
 }
 
@@ -73,7 +75,7 @@ pub enum MenuItem {
 
 impl MenuItem {
     pub fn action(label: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        MenuItem::Action(Action { icon: None, label: label.into(), detail: None, shortcut: None, checked: None, keep_open: false, danger: false, run: Rc::new(run) })
+        MenuItem::Action(Action { icon: None, label: label.into(), detail: None, shortcut: None, checked: None, keep_open: false, danger: false, enabled: true, run: Rc::new(run) })
     }
 
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
@@ -140,6 +142,13 @@ impl MenuItem {
     pub fn danger(mut self, on: bool) -> Self {
         if let MenuItem::Action(a) = &mut self {
             a.danger = on;
+        }
+        self
+    }
+
+    pub fn enabled(mut self, on: bool) -> Self {
+        if let MenuItem::Action(a) = &mut self {
+            a.enabled = on;
         }
         self
     }
@@ -417,7 +426,11 @@ fn render_item<V: 'static, K: PartialEq + 'static>(
                         set_path(&ent, get, hover_prefix.clone(), cx);
                     }
                 })
+                .when(!a.enabled, |d| d.opacity(0.45).cursor_default())
                 .on_click(move |_, window, cx| {
+                    if !a2.enabled {
+                        return;
+                    }
                     if !a2.keep_open {
                         ent2.update(cx, |v, cx| {
                             get(v).close();
@@ -479,7 +492,7 @@ fn row_base(id: ElementId, t: &Theme) -> gpui::Stateful<gpui::Div> {
 
 /// The leading icon: a checked item with an icon shows it highlighted (as in ShareX),
 /// one without an icon shows a check mark.
-fn lead_icon(checked: Option<bool>, ic: Option<&'static str>, color: Rgba, t: &Theme) -> AnyElement {
+pub fn lead_icon(checked: Option<bool>, ic: Option<&'static str>, color: Rgba, t: &Theme) -> AnyElement {
     match (checked, ic) {
         (Some(true), Some(ic)) => div()
             .size(px(20.0))
@@ -498,11 +511,11 @@ fn lead_icon(checked: Option<bool>, ic: Option<&'static str>, color: Rgba, t: &T
     }
 }
 
-fn lead_slot(child: AnyElement) -> gpui::Div {
+pub fn lead_slot(child: AnyElement) -> gpui::Div {
     div().w(px(18.0)).flex_none().flex().items_center().justify_center().child(child)
 }
 
-fn detail_el(text: SharedString, tone: Tone, t: &Theme) -> gpui::Div {
+pub fn detail_el(text: SharedString, tone: Tone, t: &Theme) -> gpui::Div {
     let color: Rgba = match tone {
         Tone::Muted => t.text_muted,
         Tone::Accent => t.accent,

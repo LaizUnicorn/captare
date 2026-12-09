@@ -19,14 +19,12 @@ use crate::{pipeline, ui};
 pub(crate) struct TrayGlobal(pub(crate) Option<crate::tray::TrayHandle>);
 impl Global for TrayGlobal {}
 
-fn workflow_names(w: &[captare_core::task::Workflow]) -> Vec<String> {
-    w.iter().filter(|w| w.enabled).map(|w| w.name.clone()).collect()
-}
-
-/// Bring the tray's Workflows submenu up to date (after the config was saved).
-pub fn sync_tray_workflows(cx: &App) {
-    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref()) {
-        t.set_workflows(workflow_names(&AppState::config(cx).workflows));
+/// Bring the tray menu up to date (after settings, the recording or the history changed).
+pub fn sync_tray(cx: &App) {
+    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref())
+        && t.has_native_menu()
+    {
+        t.set_menu(crate::tray::native_menu(cx));
     }
 }
 
@@ -152,6 +150,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         #[cfg(windows)]
         cx.set_reduce_motion(!captare_capture::animations_enabled());
         crate::archiving::start(cx);
+        crate::menu_model::refresh(cx);
+        if AppState::config(cx).actions_toolbar.open_at_start {
+            ui::actions_toolbar::open(cx);
+        }
     #[cfg(debug_assertions)]
     if let Some((x, y)) = crate::debug_hooks::value(crate::debug_hooks::TRAY_MENU).and_then(|v| {
         let (x, y) = v.split_once(',')?;
@@ -522,8 +524,8 @@ pub fn set_tray_visible(on: bool, cx: &mut App) {
     }
     let cfg = AppState::config(cx);
     let mono = (cfg.general.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color);
-    let (after, workflows) = (cfg.task.after_capture.clone(), workflow_names(&cfg.workflows));
-    match crate::tray::spawn(AppState::get(cx).commands.from("the tray icon"), after, mono, workflows) {
+    let menu = if cfg!(windows) { Vec::new() } else { crate::tray::native_menu(cx) };
+    match crate::tray::spawn(AppState::get(cx).commands.from("the tray icon"), menu, mono) {
         Ok(t) => {
             log::info!("tray icon shown ({}{})", t.kind(), if mono.is_some() { ", monochrome" } else { "" });
             if ui::recording::is_recording(cx) {
@@ -556,11 +558,7 @@ fn apply_language(cx: &mut App) {
     if now != before {
         log::info!("UI language: {now}");
         cx.global_mut::<Theme>().font_fallbacks = crate::i18n::font_fallbacks(now);
-        let rebuilt = cx.global::<TrayGlobal>().0.as_ref().is_none_or(|t| t.relabel());
-        if !rebuilt {
-            set_tray_visible(false, cx);
-            set_tray_visible(AppState::config(cx).general.show_tray_icon, cx);
-        }
+        sync_tray(cx);
     }
     cx.refresh_windows();
 }
@@ -590,9 +588,8 @@ pub fn apply_config(before: &Config, cx: &mut App) {
     set_tray_visible(g.show_tray_icon, cx);
     if let Some(t) = &cx.global::<TrayGlobal>().0 {
         t.set_mono((g.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
-        t.set_after_capture(AppState::config(cx).task.after_capture.clone());
     }
-    sync_tray_workflows(cx);
+    sync_tray(cx);
     if before.general.hotkey_backend != g.hotkey_backend {
         // Running shortcuts keep the backend they were started with.
         stop_hotkeys(cx);
@@ -747,12 +744,22 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             cx.refresh_windows();
         }
         Command::SetAfterCapture { tasks } => {
-            AppState::update_config(cx, |c| c.task.after_capture = tasks.clone());
-            if let Some(t) = &cx.global::<TrayGlobal>().0 {
-                t.set_after_capture(tasks);
-            }
+            AppState::update_config(cx, |c| c.task.after_capture = tasks);
             cx.refresh_windows();
         }
+        Command::Set { setting } => {
+            AppState::update_config(cx, |c| setting.apply(c));
+            cx.refresh_windows();
+        }
+        Command::Entry { id, key } => {
+            let entry = AppState::get(cx).history.lock().ok().and_then(|h| h.get(id).ok().flatten());
+            if !entry.is_some_and(|e| ui::entry_menu::run(key, &[e], cx)) {
+                pipeline::notify_text(tr("Not available any more"), tr("The file or link of this item is gone."), cx);
+            }
+        }
+        Command::CaptureWindow { id } => capture_window(id, cx),
+        Command::RestartAsAdmin => restart_as_admin(cx),
+        Command::ShowSetting { search } => ui::main_window::show_setting(search, cx),
         Command::Quit => ask_then_quit(cx),
         Command::ReloadSecrets => match Secrets::load_strict() {
             Ok(s) => {
@@ -828,9 +835,69 @@ fn run_workflow_reply(name: String, reply: Option<crate::command::Responder>, cx
     }
 }
 
+/// Bring a window to the front and capture it, as ShareX's window list does.
+fn capture_window(id: String, cx: &mut App) {
+    #[cfg(windows)]
+    cx.spawn(async move |cx| {
+        if !captare_capture::activate_window(&id) {
+            let e = anyhow::anyhow!("{}", tr("The window is not open any more."));
+            return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx));
+        }
+        // It has to be in front and drawn first.
+        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+        cx.update(|cx| pipeline::capture(CaptureKind::ActiveWindow, None, cx));
+    })
+    .detach();
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        pipeline::capture(CaptureKind::WindowPick, None, cx);
+    }
+}
+
+/// Start Captare again as administrator and quit this one, which windows of programs that
+/// run as administrator need (their hotkeys and captures don't reach an ordinary one).
+fn restart_as_admin(cx: &mut App) {
+    #[cfg(windows)]
+    ask_then(
+        |cx| {
+            // New `captare` processes wait for this one to exit instead of handing over.
+            crate::ipc::hold_commands(true);
+            cx.spawn(async move |cx| {
+                let started = cx
+                    .background_spawn(async move {
+                        let exe = captare_core::programs::current_exe()?;
+                        captare_capture::run_elevated(&exe)
+                    })
+                    .await;
+                cx.update(|cx| match started {
+                    Ok(true) => quit_app(cx),
+                    Ok(false) => {
+                        log::info!("not restarted as administrator: the user said no");
+                        crate::ipc::hold_commands(false);
+                    }
+                    Err(e) => {
+                        crate::ipc::hold_commands(false);
+                        pipeline::error(tr("Captare could not restart"), &e, cx);
+                    }
+                });
+            })
+            .detach();
+        },
+        cx,
+    );
+    #[cfg(not(windows))]
+    let _ = cx;
+}
+
 /// Quit, asking first when an editor has changes that would be lost.
 pub(crate) fn ask_then_quit(cx: &mut App) {
-    let Some(editor) = ui::csd::unsaved(cx) else { return quit_app(cx) };
+    ask_then(quit_app, cx);
+}
+
+/// Do `quit` (which closes every window), asking first when edits would be lost.
+fn ask_then(quit: fn(&mut App), cx: &mut App) {
+    let Some(editor) = ui::csd::unsaved(cx) else { return quit(cx) };
     // `captare quit` made the instance turn commands away: not while the question is open.
     crate::ipc::keep_running();
     let heading = tr("Discard your changes?");
@@ -852,7 +919,7 @@ pub(crate) fn ask_then_quit(cx: &mut App) {
     };
     cx.spawn(async move |cx| {
         if ui::confirm::ask(spec, cx).await.confirmed {
-            cx.update(quit_app);
+            cx.update(quit);
         } else {
             log::info!("not quitting: the edits are kept");
         }
@@ -917,6 +984,7 @@ pub fn set_tray_recording(recording: bool, cx: &App) {
     if let Some(t) = &cx.global::<TrayGlobal>().0 {
         t.set_recording(recording);
     }
+    sync_tray(cx);
 }
 
 pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) {
@@ -1015,6 +1083,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::OpenMainWindow => ui::main_window::show(None, cx),
         A::OpenHistory | A::OpenImageHistory => ui::history_window::open(cx),
         A::OpenSettings => ui::main_window::show(Some(Page::Settings), cx),
+        A::ActionsToolbar => ui::actions_toolbar::toggle(cx),
         A::OpenScreenshotsFolder => {
             // Created when missing (a fresh install has no screenshots yet); failures are
             // reported instead of doing nothing.

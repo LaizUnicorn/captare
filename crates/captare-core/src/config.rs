@@ -47,6 +47,8 @@ pub struct Config {
     pub archive: ArchiveSettings,
     /// The debug log.
     pub logging: crate::logs::Logging,
+    /// The bar of actions that stays on the screen.
+    pub actions_toolbar: ActionsToolbar,
     /// Set when the settings file couldn't be read and these are the defaults: saving
     /// them never replaces that file.
     #[serde(skip)]
@@ -371,6 +373,46 @@ pub struct General {
     /// Tray icon look: Captare's colored icon, or a monochrome glyph tinted like the
     /// panel's other icons.
     pub tray_icon_style: TrayIconStyle,
+    /// The buttons at the top of the tray menu, in order.
+    #[serde(deserialize_with = "crate::task::lenient_list")]
+    pub tray_buttons: Vec<HotkeyAction>,
+}
+
+impl General {
+    pub fn default_tray_buttons() -> Vec<HotkeyAction> {
+        use HotkeyAction as A;
+        vec![A::Capture(CaptureKind::Region), A::Capture(CaptureKind::Fullscreen), A::ScreenRecord, A::OpenHistory]
+    }
+}
+
+/// The actions toolbar (ShareX's): a small bar with a button for each action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionsToolbar {
+    /// Its buttons, in order.
+    #[serde(deserialize_with = "crate::task::lenient_list")]
+    pub actions: Vec<HotkeyAction>,
+    /// Open it when Captare starts.
+    pub open_at_start: bool,
+    /// Dragging does not move it.
+    pub lock_position: bool,
+    /// Keep it above other windows.
+    pub stay_on_top: bool,
+    /// Where it was left (window units); none: the bottom right corner.
+    pub position: Option<[i32; 2]>,
+}
+
+impl ActionsToolbar {
+    pub fn default_actions() -> Vec<HotkeyAction> {
+        use HotkeyAction as A;
+        vec![A::Capture(CaptureKind::Region), A::Capture(CaptureKind::Fullscreen), A::ScreenRecord, A::UploadFile, A::UploadClipboardWithViewer]
+    }
+}
+
+impl Default for ActionsToolbar {
+    fn default() -> Self {
+        ActionsToolbar { actions: Self::default_actions(), open_at_start: false, lock_position: false, stay_on_top: true, position: None }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -432,6 +474,7 @@ impl Default for General {
             file_manager: String::new(),
             import_metadata: ImportMetadata::Ask,
             tray_icon_style: TrayIconStyle::Color,
+            tray_buttons: General::default_tray_buttons(),
         }
     }
 }
@@ -441,6 +484,8 @@ impl Default for General {
 pub struct CaptureSettings {
     pub backend: CaptureBackend,
     pub show_cursor: bool,
+    /// The screenshot delay is for the next capture only: it then goes back to 0.
+    pub delay_once: bool,
     /// Include window decorations/shadow when capturing a window.
     pub window_decorations: bool,
     pub window_shadow: bool,
@@ -462,6 +507,7 @@ impl Default for CaptureSettings {
         Self {
             backend: CaptureBackend::Auto,
             show_cursor: false,
+            delay_once: false,
             window_decorations: true,
             window_shadow: false,
             custom_region: None,
@@ -1035,6 +1081,7 @@ impl Default for Config {
             notifications: NotificationSettings::default(),
             archive: ArchiveSettings::default(),
             logging: Default::default(),
+            actions_toolbar: ActionsToolbar::default(),
             load_error: None,
         }
     }

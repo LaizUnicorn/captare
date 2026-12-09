@@ -201,6 +201,8 @@ one, tests, debugging, and building every package format.
    allow them).
 3. Drag over what you want, then press <kbd>Enter</kbd>. By default the capture is saved
    and copied to the clipboard; choose what else happens in **After Capture Tasks**.
+4. Right-click the tray icon for everything else. The pen at the top of that menu chooses
+   its big buttons, and **Actions Toolbar** keeps your favorite actions on the screen.
 
 From a terminal: `captare region`, `captare fullscreen`, `captare upload file.png`,
 `captare history list`… See [the command line guide](docs/cli.md) or `man captare`.

@@ -56,6 +56,9 @@ pub const RUN: &str = "CAPTARE_TEST_RUN";
 /// tray icon at that point does.
 pub const TRAY_MENU: &str = "CAPTARE_TEST_TRAY_MENU";
 
+/// `5` or `3.0`: the tray menu opens in this submenu (row numbers from 0).
+pub const TRAY_MENU_PATH: &str = "CAPTARE_TEST_TRAY_MENU_PATH";
+
 /// Tool windows: index of the option to preselect (hash algorithm, video preset,
 /// index format).
 pub const OPTION: &str = "CAPTARE_TEST_OPTION";

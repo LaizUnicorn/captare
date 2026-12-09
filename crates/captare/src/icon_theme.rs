@@ -164,7 +164,7 @@ pub fn installed() -> Vec<(String, String)> {
 }
 
 /// Freedesktop names to try for a Captare icon name, in order.
-fn candidates(name: &str) -> &'static [&'static str] {
+pub fn names(name: &str) -> &'static [&'static str] {
     match name {
         "region" => &["select-rectangular", "transform-crop"],
         "freehand" | "pen" => &["draw-freehand", "draw-brush"],
@@ -241,6 +241,10 @@ fn candidates(name: &str) -> &'static [&'static str] {
         "sort" => &["view-sort", "view-sort-ascending"],
         "chevron-right" => &["arrow-right", "go-next"],
         "chevron-left" => &["arrow-left", "go-previous"],
+        "print" => &["document-print"],
+        "bell" => &["notifications", "preferences-desktop-notification"],
+        "shield" => &["security-high", "system-lock-screen"],
+        "toolbar" => &["configure-toolbars", "view-list-icons"],
         "shadow" => &["object-shadow", "kdenlive-show-effects"],
         "fill" => &["format-fill-color"],
         "bold" => &["format-text-bold"],
@@ -303,7 +307,7 @@ pub fn resolve(theme: &str, name: &str) -> Option<PathBuf> {
             return hit.clone();
         }
         // Oversized files are skipped (an icon is a few KB; this bounds the parser's work).
-        let found = candidates(name).iter().find_map(|c| find_in_theme(theme, c, 0)).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= 512 * 1024));
+        let found = names(name).iter().find_map(|c| find_in_theme(theme, c, 0)).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= 512 * 1024));
         cache.insert(key, found.clone());
         return found;
     }

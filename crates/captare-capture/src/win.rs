@@ -767,6 +767,27 @@ pub fn toast_window(hwnd: isize) {
     }
 }
 
+/// Move a window of this process by `dx`, `dy` and make it `w`×`h` (pixels).
+pub fn move_and_size(hwnd: isize, dx: i32, dy: i32, w: i32, h: i32) {
+    let hwnd = HWND(hwnd as *mut _);
+    let mut r = RECT::default();
+    // SAFETY: a valid out pointer, then a size change on a window handle of this process.
+    unsafe {
+        if GetWindowRect(hwnd, &mut r).is_ok() {
+            let _ = SetWindowPos(hwnd, None, r.left + dx, r.top + dy, w, h, windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Keep a window of this process above the others, or no longer.
+pub fn set_topmost(hwnd: isize, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST;
+    // SAFETY: a z-order change on a window handle of this process.
+    unsafe {
+        let _ = SetWindowPos(HWND(hwnd as *mut _), Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 /// A full-screen program (game, video, presentation) is in front.
 pub fn fullscreen_in_front() -> bool {
     user_busy(0)
@@ -984,6 +1005,48 @@ pub fn print_file(path: &Path) -> Result<()> {
         31 | 27 => bail!("no app on this PC prints {} files", path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()),
         n => bail!("printing failed (ShellExecuteW {n})"),
     }
+}
+
+/// Whether this process runs as administrator.
+pub fn is_elevated() -> bool {
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let (mut token, mut e, mut len) = (Default::default(), TOKEN_ELEVATION::default(), 0u32);
+    // SAFETY: queries about this process; the out pointers are valid for their sizes and
+    // the token is closed again.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let r = GetTokenInformation(token, TokenElevation, Some(&mut e as *mut _ as *mut _), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len);
+        let _ = CloseHandle(token);
+        r.is_ok() && e.TokenIsElevated != 0
+    }
+}
+
+/// Start `exe` as administrator. Windows asks the user first, and this waits for the answer;
+/// `Ok(false)`: they said no.
+pub fn run_elevated(exe: &Path) -> Result<bool> {
+    let (verb, target) = (wide("runas"), wide(&exe.to_string_lossy()));
+    // SAFETY: NUL-terminated wide strings that outlive the call.
+    let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    match r.0 as isize {
+        n if n > 32 => Ok(true),
+        // SE_ERR_ACCESSDENIED: the question was answered with No.
+        5 => Ok(false),
+        n => bail!("Windows could not start Captare as administrator (ShellExecuteW {n})"),
+    }
+}
+
+/// Bring a window of any program (a [`WindowInfo`] id) to the front; false when it is gone.
+pub fn activate_window(id: &str) -> bool {
+    let Some(hwnd) = id.strip_prefix("0x").and_then(|h| isize::from_str_radix(h, 16).ok()) else { return false };
+    // SAFETY: only asks whether the handle is a window.
+    if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(hwnd as *mut _))) }.as_bool() {
+        return false;
+    }
+    force_foreground(hwnd);
+    true
 }
 
 /// Reveal a file in Explorer with it selected.

@@ -47,7 +47,7 @@ impl Group {
             | A::PauseRecording
             | A::AbortRecording => Group::ScreenRecord,
             A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::StopUploads | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl => Group::Upload,
-            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
+            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
             _ => Group::Tools,
         }
     }
@@ -80,7 +80,10 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
     match a {
         A::Capture(C::Fullscreen) => "fullscreen",
         A::Capture(C::ActiveMonitor | C::Monitor(_)) => "monitor",
-        A::Capture(C::ActiveWindow | C::WindowPick) => "window",
+        A::Capture(C::ActiveWindow) => "window",
+        A::Capture(C::WindowPick) => "select",
+        A::Capture(C::RegionFreehand) => "freehand",
+        A::Capture(C::CustomRegion) => "crop",
         A::Capture(C::LastRegion) => "last",
         A::Capture(_) => "region",
         A::StartAutoCapture | A::StopAutoCapture | A::AutoCapture => "timer",
@@ -94,7 +97,8 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::UploadText => "text",
         A::UploadUrl | A::ShortenUrl => "link",
         A::UploadFolder | A::DirectoryIndexer | A::OpenScreenshotsFolder => "folder",
-        A::UploadFile | A::DragDropUpload => "upload",
+        A::UploadFile => "file",
+        A::DragDropUpload => "drop",
         A::ColorPicker | A::PhotoEditor => "palette",
         A::ScreenColorPicker => "color",
         A::Ruler | A::ClassicRuler => "ruler",
@@ -111,12 +115,14 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::StripMetadata => "clear",
         A::BackgroundRemover => "eraser",
         A::PixelEditor => "pixelate",
-        A::AnimatedGifTrimmer | A::AnimatedGifMaker => "gif",
-        A::VideoPlayer | A::VideoConverter | A::VideoThumbnailer | A::VideoTrimmer => "video",
+        A::AnimatedGifMaker => "gif",
+        A::AnimatedGifTrimmer | A::VideoTrimmer => "cut",
+        A::VideoPlayer => "play",
+        A::VideoConverter => "video",
         A::AnalyzeImage | A::InspectWindow => "search",
         A::RemoteStorageBrowser => "cloud",
         A::BorderlessWindow => "window",
-        A::ImageThumbnailer => "grid",
+        A::ImageThumbnailer | A::VideoThumbnailer => "grid",
         A::QrCode | A::QrCodeScanRegion | A::QrCodeScanScreen => "qr",
         A::HashChecker => "hash",
         A::MonitorTest => "test",
@@ -124,10 +130,59 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::OpenHistory | A::OpenImageHistory => "history",
         A::OpenSettings => "settings",
         A::ToggleHotkeys => "keyboard",
+        A::ActionsToolbar => "toolbar",
         A::RunWorkflow(_) => "workflow",
         A::Exit => "window-close",
         _ => "image",
     }
+}
+
+/// Whether an action is one of the tools.
+#[cfg(test)]
+pub(crate) fn is_tool(a: &HotkeyAction) -> bool {
+    Group::of(a) == Group::Tools
+}
+
+/// Every action, grouped as in ShareX's task menu, then `workflows` by name; `pick` gets the
+/// chosen one.
+pub(in crate::ui::main_window) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>, pick: impl Fn(HotkeyAction, &mut App) + Clone + 'static) -> Vec<MenuItem> {
+    let all = HotkeyAction::all();
+    let mut menu: Vec<MenuItem> = Group::ALL
+        .into_iter()
+        .map(|g| {
+            let items = all
+                .iter()
+                .filter(|a| Group::of(a) == g)
+                .map(|a| {
+                    let (a2, pick) = (a.clone(), pick.clone());
+                    let item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| pick(a2.clone(), cx)).icon(action_icon(a));
+                    if current == Some(a) { item.checked(true) } else { item }
+                })
+                .collect();
+            let sub = MenuItem::submenu(g.label(), items).icon(g.icon());
+            if current.is_some_and(|c| Group::of(c) == g && !matches!(c, HotkeyAction::RunWorkflow(_))) { sub.checked(true) } else { sub }
+        })
+        .collect();
+    if !workflows.is_empty() {
+        let chosen = |n: &str| matches!(current, Some(HotkeyAction::RunWorkflow(c)) if c == n);
+        let any = workflows.iter().any(|n| chosen(n));
+        let items = workflows
+            .into_iter()
+            .map(|n| {
+                let (on, label, pick) = (chosen(&n), n.clone(), pick.clone());
+                let item = MenuItem::action(label, move |_, cx| pick(HotkeyAction::RunWorkflow(n.clone()), cx)).icon("workflow");
+                if on { item.checked(true) } else { item }
+            })
+            .collect();
+        let sub = MenuItem::submenu(tr("Workflows"), items).icon("workflow");
+        menu.push(if any { sub.checked(true) } else { sub });
+    }
+    menu
+}
+
+/// Where the groups of a row of action buttons change.
+pub(crate) fn same_group(a: &HotkeyAction, b: &HotkeyAction) -> bool {
+    Group::of(a) == Group::of(b)
 }
 
 /// How a row's hotkey stands, for the icon at its end.
@@ -480,33 +535,7 @@ impl MainWindow {
     pub(in crate::ui::main_window) fn hotkey_task_menu(&self, target: Option<usize>, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let current = target.and_then(|i| AppState::config(cx).workflows.get(i)).map(|w| w.action.clone());
         let ent = cx.entity();
-        let all = HotkeyAction::all();
-        Group::ALL
-            .into_iter()
-            .map(|g| {
-                let items = all
-                    .iter()
-                    .filter(|a| Group::of(a) == g)
-                    .map(|a| {
-                        let (a2, ent) = (a.clone(), ent.clone());
-                        let mut item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| {
-                            let a = a2.clone();
-                            ent.update(cx, |mw, cx| mw.set_task(target, a, cx));
-                        })
-                        .icon(action_icon(a));
-                        if current.as_ref() == Some(a) {
-                            item = item.checked(true);
-                        }
-                        item
-                    })
-                    .collect();
-                let mut sub = MenuItem::submenu(g.label(), items).icon(g.icon());
-                if current.as_ref().is_some_and(|c| Group::of(c) == g) {
-                    sub = sub.checked(true);
-                }
-                sub
-            })
-            .collect()
+        action_menu(current.as_ref(), Vec::new(), move |a, cx| ent.update(cx, |mw, cx| mw.set_task(target, a, cx)))
     }
 
     /// Give row `target` (or a new row) the task `action`.
