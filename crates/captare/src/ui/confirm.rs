@@ -183,7 +183,7 @@ pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     let (w, h, min) = if spec.changes.is_empty() { (460.0, h, (360.0, 180.0)) } else { (560.0, h + 330.0, (420.0, 400.0)) };
     let opts = crate::ui::window::tool_window_options(&spec.title, w, h, min, cx);
     log::debug!("{}asking: {}", crate::trail::current(), spec.heading);
-    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+    let res = crate::ui::window::open_dialog(cx, opts, move |window, cx| {
         let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);

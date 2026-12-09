@@ -150,6 +150,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         #[cfg(windows)]
         cx.set_reduce_motion(!captare_capture::animations_enabled());
         crate::archiving::start(cx);
+        crate::backup::start(cx);
         crate::menu_model::refresh(cx);
         if AppState::config(cx).actions_toolbar.open_at_start {
             ui::actions_toolbar::open(cx);
@@ -939,6 +940,7 @@ pub(crate) fn quit_app(cx: &mut App) {
             crate::ipc::begin_shutdown();
             ui::main_window::flush_edits(cx);
             crate::crash::end();
+            ui::placement::save();
             cx.quit();
         },
         cx,

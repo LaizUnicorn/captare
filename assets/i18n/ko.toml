@@ -85,6 +85,9 @@
 "Archive" = "아카이브"
 
 # crates/captare/src/archiving.rs
+"A backup is running; archive when it is done" = "백업이 진행 중입니다. 끝난 뒤 보관하세요"
+
+# crates/captare/src/archiving.rs
 "{n} file changed since it was packed and was kept" = { other = "파일 {n}개는 압축된 후 변경되어 그대로 두었습니다" }
 
 # crates/captare/src/archiving.rs
@@ -104,6 +107,9 @@
 
 # crates/captare/src/archiving.rs
 "Nothing is old enough to archive" = "아카이브할 만큼 오래된 항목이 없습니다"
+
+# crates/captare/src/backup.rs
+"Nothing to back up: choose what to back up in Settings → Backup" = "백업할 항목이 없습니다. 설정 → 백업에서 백업할 항목을 선택하세요"
 
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (대체 대상도 모두 실패했습니다: {names})"
@@ -1208,9 +1214,6 @@
 "Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically." = "효과를 클릭하여 설정을 편집하세요. 효과는 위에서 아래로 적용되며 변경 사항은 자동으로 저장됩니다."
 
 # crates/captare/src/ui/effects.rs
-"Close Effect List" = "효과 목록 닫기"
-
-# crates/captare/src/ui/effects.rs
 "Add Effect" = "효과 추가"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs
@@ -1218,6 +1221,237 @@
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/actions.rs
 "Task failed" = "작업 실패"
+
+# crates/captare/src/ui/effects.rs
+"Set an exact width and height" = "정확한 너비와 높이 지정"
+
+# crates/captare/src/ui/effects.rs
+"Make it larger or smaller by a percentage" = "비율로 크게 또는 작게"
+
+# crates/captare/src/ui/effects.rs
+"Turn it by any angle" = "원하는 각도로 회전"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it left to right" = "좌우 반전"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it top to bottom" = "상하 반전"
+
+# crates/captare/src/ui/effects.rs
+"Cut away the edges" = "가장자리 잘라내기"
+
+# crates/captare/src/ui/effects.rs
+"Cut away plain borders" = "단색 테두리 잘라내기"
+
+# crates/captare/src/ui/effects.rs
+"Round off the corners" = "모서리 둥글게 만들기"
+
+# crates/captare/src/ui/effects.rs
+"Add space around it" = "주위에 여백 추가"
+
+# crates/captare/src/ui/effects.rs
+"Fit it to a fixed aspect ratio" = "고정 가로세로 비율에 맞추기"
+
+# crates/captare/src/ui/effects.rs
+"Slant it sideways or up and down" = "옆으로 또는 위아래로 기울이기"
+
+# crates/captare/src/ui/effects.rs
+"A plain border around it" = "단순한 테두리 추가"
+
+# crates/captare/src/ui/effects.rs
+"Transparent space around it" = "주위에 투명한 여백 추가"
+
+# crates/captare/src/ui/effects.rs
+"A border with gradients and dashes" = "그라데이션과 점선 테두리"
+
+# crates/captare/src/ui/effects.rs
+"Fill see-through parts with a color" = "투명한 부분을 색으로 채우기"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a gradient" = "그라데이션 위에 올리기"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a picture" = "그림 위에 올리기"
+
+# crates/captare/src/ui/effects.rs
+"Show see-through parts as a checkerboard" = "투명한 부분을 체크무늬로 표시"
+
+# crates/captare/src/ui/effects.rs
+"Stamp text in a corner" = "모서리에 텍스트 넣기"
+
+# crates/captare/src/ui/effects.rs
+"Stamp a logo in a corner" = "모서리에 로고 넣기"
+
+# crates/captare/src/ui/effects.rs
+"Place another picture on it" = "다른 그림 얹기"
+
+# crates/captare/src/ui/effects.rs
+"Write text on it" = "텍스트 쓰기"
+
+# crates/captare/src/ui/effects.rs
+"Text with outline and shadow" = "윤곽선과 그림자가 있는 텍스트"
+
+# crates/captare/src/ui/effects.rs
+"Scatter pictures across it" = "그림을 여기저기 흩뿌리기"
+
+# crates/captare/src/ui/effects.rs
+"Make it partly see-through" = "일부를 투명하게 만들기"
+
+# crates/captare/src/ui/effects.rs
+"Only black and white, no grays" = "흑백만, 회색 없음"
+
+# crates/captare/src/ui/effects.rs
+"Lighter or darker" = "더 밝게 또는 더 어둡게"
+
+# crates/captare/src/ui/effects.rs
+"Tint it with one color" = "한 가지 색으로 물들이기"
+
+# crates/captare/src/ui/effects.rs
+"More or less difference between light and dark" = "명암 차이를 더 크게 또는 작게"
+
+# crates/captare/src/ui/effects.rs
+"Brighten or darken the midtones" = "중간 톤을 밝게 또는 어둡게"
+
+# crates/captare/src/ui/effects.rs
+"Remove the color" = "색 제거"
+
+# crates/captare/src/ui/effects.rs
+"Shift every color around the color wheel" = "모든 색을 색상환에서 이동"
+
+# crates/captare/src/ui/effects.rs
+"Turn it into a negative" = "네거티브로 바꾸기"
+
+# crates/captare/src/ui/effects.rs
+"Mix the color channels by hand" = "색상 채널을 직접 혼합"
+
+# crates/captare/src/ui/effects.rs
+"A faded instant-photo look" = "바랜 즉석 사진 느낌"
+
+# crates/captare/src/ui/effects.rs
+"Swap one color for another" = "한 색을 다른 색으로 바꾸기"
+
+# crates/captare/src/ui/effects.rs
+"Stronger or weaker colors" = "색을 더 진하게 또는 연하게"
+
+# crates/captare/src/ui/effects.rs
+"Adjust one range of colors" = "한 가지 색 범위 조정"
+
+# crates/captare/src/ui/effects.rs
+"An old brown photo look" = "오래된 갈색 사진 느낌"
+
+# crates/captare/src/ui/effects.rs
+"Soften it evenly" = "고르게 부드럽게 만들기"
+
+# crates/captare/src/ui/effects.rs
+"Fewer bits for each color" = "색마다 비트 수 줄이기"
+
+# crates/captare/src/ui/effects.rs
+"Keep only the edges" = "가장자리만 남기기"
+
+# crates/captare/src/ui/effects.rs
+"A raised, stamped look" = "볼록하게 찍힌 느낌"
+
+# crates/captare/src/ui/effects.rs
+"A smooth, natural blur" = "부드럽고 자연스러운 흐림"
+
+# crates/captare/src/ui/effects.rs
+"A soft light around it" = "주위에 은은한 빛"
+
+# crates/captare/src/ui/effects.rs
+"Your own filter kernel" = "나만의 필터 커널"
+
+# crates/captare/src/ui/effects.rs
+"A strong sharpen" = "강한 선명하게"
+
+# crates/captare/src/ui/effects.rs
+"A line around its shape" = "모양을 따라 선 추가"
+
+# crates/captare/src/ui/effects.rs
+"Big square pixels" = "큰 사각형 픽셀"
+
+# crates/captare/src/ui/effects.rs
+"A mirror image below it" = "아래에 거울상 추가"
+
+# crates/captare/src/ui/effects.rs
+"Shift the red, green and blue apart" = "빨강, 초록, 파랑을 어긋나게 이동"
+
+# crates/captare/src/ui/effects.rs
+"A shadow behind it" = "뒤에 그림자 추가"
+
+# crates/captare/src/ui/effects.rs
+"Crisper details" = "더 또렷한 디테일"
+
+# crates/captare/src/ui/effects.rs
+"Cut it into shifted strips" = "어긋난 띠로 자르기"
+
+# crates/captare/src/ui/effects.rs
+"Even out small specks" = "작은 얼룩 고르게 만들기"
+
+# crates/captare/src/ui/effects.rs
+"Ragged, torn paper edges" = "거칠게 찢어진 종이 가장자리"
+
+# crates/captare/src/ui/effects.rs
+"Wavy edges" = "물결 모양 가장자리"
+
+# crates/captare/src/ui/effects.rs
+"Stretch the tones to the full range" = "색조를 전체 범위로 늘리기"
+
+# crates/captare/src/ui/effects.rs
+"Like a longer or shorter exposure" = "노출 시간을 길게 또는 짧게 한 듯이"
+
+# crates/captare/src/ui/effects.rs
+"Set the black, white and middle points" = "검정, 흰색, 중간 지점 설정"
+
+# crates/captare/src/ui/effects.rs
+"Fewer shades, poster-like" = "색조 단계를 줄여 포스터처럼"
+
+# crates/captare/src/ui/effects.rs
+"Invert the brightest tones" = "가장 밝은 색조 반전"
+
+# crates/captare/src/ui/effects.rs
+"Black or white by brightness" = "밝기에 따라 검정 또는 흰색으로"
+
+# crates/captare/src/ui/effects.rs
+"Boost dull colors, spare strong ones" = "칙칙한 색은 살리고 강한 색은 유지"
+
+# crates/captare/src/ui/effects.rs
+"Warmer or cooler, greener or pinker" = "더 따뜻하게 또는 차갑게, 더 초록 또는 분홍으로"
+
+# crates/captare/src/ui/effects.rs
+"Swap the red, green and blue" = "빨강, 초록, 파랑 바꾸기"
+
+# crates/captare/src/ui/effects.rs
+"Darken the edges" = "가장자리 어둡게"
+
+# crates/captare/src/ui/effects.rs
+"Add film grain" = "필름 그레인 추가"
+
+# crates/captare/src/ui/effects.rs
+"A blur in one direction" = "한 방향으로 흐림"
+
+# crates/captare/src/ui/effects.rs
+"Remove noise, keep the edges" = "가장자리는 살리고 노이즈 제거"
+
+# crates/captare/src/ui/effects.rs
+"Sharpen with fine control" = "세밀하게 조절하며 선명하게"
+
+# crates/captare/src/ui/effects.rs
+"A window title bar around it" = "창 제목 표시줄로 감싸기"
+
+# crates/captare/src/ui/effects.rs
+"A shadow inside the edges" = "가장자리 안쪽에 그림자"
+
+# crates/captare/src/ui/effects.rs
+"Fade the edges out" = "가장자리를 서서히 투명하게"
+
+# crates/captare/src/ui/effects.rs
+"Lay a gradient over it" = "그라데이션 덮기"
+
+# crates/captare/src/ui/effects.rs
+"Search Effects" = "효과 검색"
+
+# crates/captare/src/ui/effects.rs
+"No effect matches the search" = "검색과 일치하는 효과가 없습니다"
 
 # crates/captare/src/ui/effects.rs
 "Image Effects: {name}" = "이미지 효과: {name}"
@@ -1548,6 +1782,27 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Last 30 Days" = "최근 30일"
+
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/backup.rs
+"Archives" = "보관 파일"
+
+# crates/captare/src/ui/history_window/views.rs
+"Files in Archives" = "보관 파일 속 파일"
+
+# crates/captare/src/ui/history_window/views.rs
+"Before Packing" = "압축 전"
+
+# crates/captare/src/ui/history_window/views.rs
+"Archive Size" = "보관 파일 크기"
+
+# crates/captare/src/ui/history_window/views.rs
+"Encrypted" = "암호화됨"
+
+# crates/captare/src/ui/history_window/views.rs
+"On Destinations" = "대상에 있음"
+
+# crates/captare/src/ui/history_window/views.rs
+"Moved or Deleted" = "이동되었거나 삭제됨"
 
 # crates/captare/src/ui/main_window/history.rs
 "the link leads to a web page, not to the file itself" = "링크가 파일이 아니라 웹 페이지로 연결됩니다"
@@ -2704,6 +2959,72 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Never" = "안 함"
 
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Automatically" = "자동으로 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Keep copies of your captures, archives, history and settings in a folder or on a destination. Each backup is one archive, made and checked like the archives above, that opens outside Captare too" = "캡처, 보관 파일, 기록, 설정의 사본을 폴더나 대상에 보관합니다. 각 백업은 위의 보관 파일처럼 만들고 검사하는 하나의 보관 파일이며 Captare 밖에서도 열립니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"How Often" = "빈도"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Last Backup" = "마지막 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the screenshots folder" = "스크린샷 폴더 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the recordings folder" = "녹화 폴더 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the archives in those folders, encrypted ones included" = "해당 폴더의 보관 파일 백업(암호화된 것 포함)"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the history and its thumbnails" = "기록과 썸네일 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "설정, 워크플로, 사용자 지정 업로더를 백업합니다. 비밀번호와 키는 이 컴퓨터용으로 암호화된 채 유지됩니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up To" = "백업 위치"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A folder (another drive, a USB stick, a network share) or one of your destinations" = "폴더(다른 드라이브, USB 메모리, 네트워크 공유) 또는 대상 중 하나"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backup Folder" = "백업 폴더"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups to Keep" = "보관할 백업 수"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Older ones are deleted, never a full backup that newer ones need" = "오래된 것부터 삭제하며, 새 백업에 필요한 전체 백업은 삭제하지 않습니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Full Backup Every" = "전체 백업 간격"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full" = "중간 백업에는 마지막 전체 백업 이후 바뀐 것만 담기며, 기록과 설정은 매번 전부 담깁니다. 1: 매번 전체 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup" = { other = "백업 {n}회마다" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Encrypt Backups" = "백업 암호화"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above" = "위의 보관에서 설정한 키나 비밀번호로 백업을 보관 파일처럼 잠급니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Now" = "지금 백업"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Open Backup Folder" = "백업 폴더 열기"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backing Up…" = "백업 중…"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "큰 파일을 업로드하기 전에 확인"
 
@@ -2891,7 +3212,22 @@
 "Cannot open the folder dialog" = "폴더 대화 상자를 열 수 없음"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Export and Import" = "내보내기 및 가져오기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "백업"
+
+# crates/captare/src/backup.rs
+"A backup is already running" = "백업이 이미 진행 중입니다"
+
+# crates/captare/src/backup.rs
+"Archiving is running; back up when it is done" = "보관 작업이 진행 중입니다. 끝난 뒤 백업하세요"
+
+# crates/captare/src/backup.rs
+"{name} in {place}: {files} files, {before} → {after}" = "{place}의 {name}: 파일 {files}개, {before} → {after}"
+
+# crates/captare/src/backup.rs
+"Backup Made" = "백업 완료"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings…" = "설정 내보내기…"
@@ -3234,6 +3570,12 @@
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Recording" = "녹화"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads" = "업로드"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"History & Storage" = "기록 및 저장소"
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Stop" = "중지"
@@ -3732,6 +4074,24 @@
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "개인 키를 {path}에 저장했습니다. 사본을 안전한 곳에 보관하세요"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Hourly" = "매시간"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every 6 Hours" = "6시간마다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Daily" = "매일"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Weekly" = "매주"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Monthly" = "매월"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A Folder" = "폴더"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "단축 중…"
@@ -4691,7 +5051,7 @@
 "Preview" = "미리 보기"
 
 # crates/captare/src/ui/archive_window.rs
-"Select a file to see it here; double-click to view it full size" = "파일을 선택하면 여기에 표시됩니다. 두 번 클릭하면 전체 크기로 봅니다"
+"Select a file to see it here. Double-click to open it in its program; click it again more slowly to hide this panel" = "파일을 선택하면 여기에 표시됩니다. 두 번 클릭하면 해당 프로그램에서 열리고, 천천히 한 번 더 클릭하면 이 패널이 숨겨집니다"
 
 # crates/captare/src/ui/archive_window.rs
 "Inside the Archive" = "아카이브 내용"

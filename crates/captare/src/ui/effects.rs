@@ -33,6 +33,9 @@ pub struct EffectsView {
     generation: u64,
     rendering: bool,
     adding: bool,
+    /// The effect list: what was typed in its search box, and the category shown (`None`: all).
+    add_query: String,
+    add_category: Option<&'static str>,
     selected: Option<usize>,
     save_pending: bool,
     /// The preset was deleted on the Image Effects page while this window works on an image:
@@ -472,8 +475,9 @@ impl EffectsView {
             if fold.visible() {
                 for p in e.params() {
                     let ctl = self.control(i, &p, &t, window, cx);
-                    params =
-                        params.child(div().flex().flex_wrap().items_center().justify_between().gap_2().child(div().text_xs().text_color(t.text_muted).child(tr(p.label))).child(ctl));
+                    params = params.child(
+                        div().flex().flex_wrap().items_center().justify_between().gap_x_3().gap_y_1().min_h(px(34.0)).child(div().text_sm().text_color(t.text).child(tr(p.label))).child(ctl),
+                    );
                 }
             }
             list = list.child(
@@ -481,9 +485,9 @@ impl EffectsView {
                     .id(ElementId::Name(format!("fx-{i}").into()))
                     .p_2()
                     .rounded(px(t.radius))
-                    .bg(if sel { t.selection_bg() } else { t.surface })
+                    .bg(t.surface)
                     .border_1()
-                    .border_color(with_alpha(t.border, 0.6))
+                    .border_color(if sel { with_alpha(t.accent, 0.7) } else { with_alpha(t.border, 0.6) })
                     .child(
                         div()
                             .id(ElementId::Name(format!("fxh-{i}").into()))
@@ -496,8 +500,17 @@ impl EffectsView {
                                 cx.notify();
                             }))
                             .child(motion::fold_arrow("chevron-right", 0.5, fold.progress, t.text_muted, 14.0))
-                            .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(format!("{}. {}", i + 1, tr(e.name()))))
-                            .child(div().text_xs().text_color(t.text_muted).child(e.category()))
+                            .child(category_badge(e.category(), 24.0, &t))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap_1p5()
+                                    .child(div().flex_none().text_xs().text_color(t.text_muted).child(format!("{}.", i + 1)))
+                                    .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(tr(e.name()))),
+                            )
                             .child(
                                 icon_button("chevron-up", tr("Move Up"), &t)
                                     .size(px(26.0))
@@ -545,28 +558,11 @@ impl EffectsView {
                                 }
                             }))),
                     )
-                    .when(fold.visible(), |d| d.child(fold.wrap(0.0, div().pt_2().child(params)))),
+                    .when(fold.visible(), |d| d.child(fold.wrap(0.0, div().mt_2().pt_2().px_1().border_t_1().border_color(with_alpha(t.border, 0.6)).child(params)))),
             );
         }
-        let mut catalog = div().flex().flex_col().gap_2();
         let adding = motion::fold("fx-add-fold", self.adding, window, cx);
-        if adding.visible() {
-            for (cat, effects) in ImageEffect::catalog_by_category() {
-                let mut group = div().flex().flex_wrap().gap_1();
-                for (j, e) in effects.into_iter().enumerate() {
-                    let name = tr(e.name());
-                    group = group.child(button(ElementId::Name(format!("cat-{cat}-{j}").into()), name, ButtonKind::Normal, &t).h(px(28.0)).on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            v.preset.effects.push(e.clone());
-                            v.selected = Some(v.preset.effects.len() - 1);
-                            v.adding = false;
-                            v.changed(cx);
-                        },
-                    )));
-                }
-                catalog = catalog.child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_muted).child(tr(cat).to_uppercase())).child(group);
-            }
-        }
+        let catalog = adding.visible().then(|| self.effect_picker(&t, window, cx));
         let can_apply = self.apply_to_image && self.image.is_some();
         let preview_label = match &self.image {
             Some((_, name)) => trf!("Preview: {name}", name),
@@ -629,7 +625,7 @@ impl EffectsView {
             .child(
                 div()
                     .id("fx-side")
-                    .w(px(400.0))
+                    .w(px(440.0))
                     .flex_none()
                     .h_full()
                     .flex()
@@ -648,13 +644,13 @@ impl EffectsView {
                                 .child(div().id("fx-title").min_w_0().truncate().tooltip(text_tooltip(self.preset.name.clone())).child(heading(self.preset.name.clone(), &t)))
                                 .child(muted(tr("Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically."), &t))
                                 .child(list)
-                                .child(icon_text_button("add-fx", "plus", if self.adding { tr("Close Effect List") } else { tr("Add Effect") }, ButtonKind::Normal, &t).on_click(
-                                    cx.listener(|v, _, _, cx| {
-                                        v.adding = !v.adding;
+                                .when(!self.adding, |d| {
+                                    d.child(icon_text_button("add-fx", "plus", tr("Add Effect"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| {
+                                        v.adding = true;
                                         cx.notify();
-                                    }),
-                                ))
-                                .when(adding.visible(), |d| d.child(adding.wrap(8.0, catalog))),
+                                    })))
+                                })
+                                .when_some(catalog, |d, c| d.child(adding.wrap(8.0, c))),
                         )),
                     )
                     .child(
@@ -697,6 +693,223 @@ impl EffectsView {
     }
 }
 
+/// The effect categories, in the order the list shows them, with their icons.
+const CATEGORIES: [(&str, &str); 4] = [("Adjustments", "color"), ("Filters", "effects"), ("Drawings", "pen"), ("Manipulations", "crop")];
+
+fn category_icon(category: &str) -> &'static str {
+    CATEGORIES.iter().find(|(c, _)| *c == category).map_or("effects", |(_, i)| i)
+}
+
+/// A category's icon on a tinted square.
+fn category_badge(category: &str, side: f32, t: &Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(side))
+        .rounded(px(t.radius.min(side / 3.0)))
+        .bg(with_alpha(t.accent, 0.14))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(category_icon(category), t.accent, side * 0.6))
+}
+
+/// What an effect does, in a few words.
+fn about(e: &ImageEffect) -> &'static str {
+    use ImageEffect::*;
+    match e {
+        Resize { .. } => tr("Set an exact width and height"),
+        Scale { .. } => tr("Make it larger or smaller by a percentage"),
+        Rotate { .. } => tr("Turn it by any angle"),
+        FlipHorizontal => tr("Mirror it left to right"),
+        FlipVertical => tr("Mirror it top to bottom"),
+        Crop { .. } => tr("Cut away the edges"),
+        AutoCrop { .. } => tr("Cut away plain borders"),
+        RoundedCorners { .. } => tr("Round off the corners"),
+        Canvas { .. } => tr("Add space around it"),
+        ForceProportions { .. } => tr("Fit it to a fixed aspect ratio"),
+        Skew { .. } => tr("Slant it sideways or up and down"),
+        Border { .. } => tr("A plain border around it"),
+        Padding { .. } => tr("Transparent space around it"),
+        DrawBorder { .. } => tr("A border with gradients and dashes"),
+        Background { .. } => tr("Fill see-through parts with a color"),
+        BackgroundGradient { .. } => tr("Put it on a gradient"),
+        DrawBackgroundImage { .. } => tr("Put it on a picture"),
+        DrawCheckerboard { .. } => tr("Show see-through parts as a checkerboard"),
+        Watermark { .. } => tr("Stamp text in a corner"),
+        WatermarkImage { .. } => tr("Stamp a logo in a corner"),
+        DrawImage { .. } => tr("Place another picture on it"),
+        DrawText { .. } => tr("Write text on it"),
+        DrawTextEx { .. } => tr("Text with outline and shadow"),
+        DrawParticles { .. } => tr("Scatter pictures across it"),
+        Alpha { .. } => tr("Make it partly see-through"),
+        BlackWhite => tr("Only black and white, no grays"),
+        Brightness { .. } => tr("Lighter or darker"),
+        Colorize { .. } => tr("Tint it with one color"),
+        Contrast { .. } => tr("More or less difference between light and dark"),
+        Gamma { .. } => tr("Brighten or darken the midtones"),
+        Grayscale => tr("Remove the color"),
+        Hue { .. } => tr("Shift every color around the color wheel"),
+        Invert => tr("Turn it into a negative"),
+        MatrixColor { .. } => tr("Mix the color channels by hand"),
+        Polaroid => tr("A faded instant-photo look"),
+        ReplaceColor { .. } => tr("Swap one color for another"),
+        Saturation { .. } => tr("Stronger or weaker colors"),
+        SelectiveColor { .. } => tr("Adjust one range of colors"),
+        Sepia => tr("An old brown photo look"),
+        Blur { .. } => tr("Soften it evenly"),
+        ColorDepth { .. } => tr("Fewer bits for each color"),
+        EdgeDetect => tr("Keep only the edges"),
+        Emboss => tr("A raised, stamped look"),
+        GaussianBlur { .. } => tr("A smooth, natural blur"),
+        Glow { .. } => tr("A soft light around it"),
+        MatrixConvolution { .. } => tr("Your own filter kernel"),
+        MeanRemoval => tr("A strong sharpen"),
+        Outline { .. } => tr("A line around its shape"),
+        Pixelate { .. } => tr("Big square pixels"),
+        Reflection { .. } => tr("A mirror image below it"),
+        RgbSplit { .. } => tr("Shift the red, green and blue apart"),
+        Shadow { .. } => tr("A shadow behind it"),
+        Sharpen => tr("Crisper details"),
+        Slice { .. } => tr("Cut it into shifted strips"),
+        Smooth => tr("Even out small specks"),
+        TornEdge { .. } => tr("Ragged, torn paper edges"),
+        WaveEdge { .. } => tr("Wavy edges"),
+        AutoContrast => tr("Stretch the tones to the full range"),
+        Exposure { .. } => tr("Like a longer or shorter exposure"),
+        Levels { .. } => tr("Set the black, white and middle points"),
+        Posterize { .. } => tr("Fewer shades, poster-like"),
+        Solarize { .. } => tr("Invert the brightest tones"),
+        Threshold { .. } => tr("Black or white by brightness"),
+        Vibrance { .. } => tr("Boost dull colors, spare strong ones"),
+        TemperatureTint { .. } => tr("Warmer or cooler, greener or pinker"),
+        ChannelSwap { .. } => tr("Swap the red, green and blue"),
+        Vignette { .. } => tr("Darken the edges"),
+        AddNoise { .. } => tr("Add film grain"),
+        MotionBlur { .. } => tr("A blur in one direction"),
+        MedianFilter { .. } => tr("Remove noise, keep the edges"),
+        UnsharpMask { .. } => tr("Sharpen with fine control"),
+        WindowFrame { .. } => tr("A window title bar around it"),
+        InnerShadow { .. } => tr("A shadow inside the edges"),
+        EdgeFeather { .. } => tr("Fade the edges out"),
+        GradientOverlay { .. } => tr("Lay a gradient over it"),
+    }
+}
+
+impl EffectsView {
+    /// The list of effects to add: a search box, the categories as tabs and the effects as
+    /// even cards with what each does.
+    fn effect_picker(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let (edited, field) = edited_text_field(ElementId::Name("fx-add-search".into()), &self.add_query, tr("Search Effects"), window, cx);
+        if let Some(q) = edited {
+            self.add_query = q;
+        }
+        let search = captare_core::search::Search::new(&self.add_query);
+        let fits = |e: &ImageEffect| search.is_empty() || search.text(tr(e.name()), false) || search.text(e.name(), false) || search.text(about(e), false) || search.name(tr(e.name()));
+        let effects: Vec<ImageEffect> = ImageEffect::catalog_by_category()
+            .into_iter()
+            .filter(|(c, _)| search.is_empty() && self.add_category.is_none_or(|a| a == *c) || !search.is_empty())
+            .flat_map(|(_, list)| list)
+            .filter(|e| fits(e))
+            .collect();
+        let tabs = {
+            // One strip, like the other switches in the app.
+            let mut d = div().flex().gap(px(2.0)).p(px(2.0)).rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border);
+            let all = std::iter::once((None, tr("All"))).chain(CATEGORIES.iter().map(|(c, _)| (Some(*c), tr(c))));
+            for (k, (cat, label)) in all.enumerate() {
+                let on = search.is_empty() && self.add_category == cat;
+                d = d.child(
+                    div()
+                        .id(ElementId::Name(format!("fx-cat-{k}").into()))
+                        .flex_auto()
+                        .px_1p5()
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px((t.radius - 2.0).max(2.0)))
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(t.accent).text_color(t.accent_text))
+                        .when(!on, |d| d.text_color(t.text_muted).hover(|s| s.bg(t.surface_hover)))
+                        .child(label)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.add_category = cat;
+                            v.add_query.clear();
+                            cx.notify();
+                        })),
+                );
+            }
+            d
+        };
+        let mut grid = div().grid().grid_cols(2).gap_1p5();
+        for (j, e) in effects.iter().enumerate() {
+            let e = e.clone();
+            let what = about(&e);
+            grid = grid.child(
+                div()
+                    .id(ElementId::Name(format!("fx-pick-{}", e.name()).into()))
+                    .min_w_0()
+                    .p_2()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .rounded(px(t.radius))
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(with_alpha(t.border, 0.6))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover).border_color(with_alpha(t.accent, 0.6)))
+                    .tooltip(text_tooltip(format!("{}\n{}", tr(e.name()), what)))
+                    .child(category_badge(e.category(), 28.0, t))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(tr(e.name())))
+                            .child(div().text_xs().line_height(gpui::relative(1.35)).line_clamp(2).text_color(t.text_muted).child(what)),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        log::debug!("image effect added: {} (#{j} in the list)", e.name());
+                        v.preset.effects.push(e.clone());
+                        v.selected = Some(v.preset.effects.len() - 1);
+                        v.adding = false;
+                        v.changed(cx);
+                    })),
+            );
+        }
+        div()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(t.radius))
+            .bg(t.bg)
+            .border_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Add Effect")))
+                    .child(icon_button("close", tr("Close"), t).size(px(24.0)).on_click(cx.listener(|v, _, _, cx| {
+                        v.adding = false;
+                        cx.notify();
+                    }))),
+            )
+            .child(div().flex().items_center().gap_1().child(div().flex_1().min_w_0().child(field)).child(search_help("fx-add-search-help", &self.add_query, t)))
+            .child(tabs)
+            .child(if effects.is_empty() {
+                muted(search_problem(&self.add_query).unwrap_or_else(|| tr("No effect matches the search").to_string()), t).into_any_element()
+            } else {
+                grid.into_any_element()
+            })
+    }
+}
+
 fn open_window(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset: EffectPreset, cx: &mut App) {
     open_window_with(image, apply_to_image, preset, None, cx)
 }
@@ -723,6 +936,8 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
                 generation: 0,
                 rendering: false,
                 adding: false,
+                add_query: String::new(),
+                add_category: None,
                 selected: None,
                 save_pending: false,
                 deleted: false,

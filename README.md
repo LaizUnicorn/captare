@@ -118,6 +118,14 @@ file has been read back from the archive and matches. It's off until you turn it
   WebDAV can be archived there.
 - **A Viewer** to search, preview, play, open and save archived files without unpacking them.
 
+### Backup
+
+Captare can back up your screenshots, recordings, archives, history and settings, each one
+your choice, every hour, six hours, day, week or month. Each backup is one archive, made
+and checked like the archives above (and encrypted the same way if you like), kept in a
+folder of your choice or on one of your destinations. A full backup every few runs, and in
+between only what changed. You choose how many to keep. It's off until you turn it on.
+
 ### Tools
 
 Color picker, ruler, pin to screen, QR code maker and scanner, OCR, hash checker, image

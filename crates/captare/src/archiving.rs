@@ -357,6 +357,13 @@ fn lock_file() -> Option<std::fs::File> {
 /// Run in the background and report in a notification. `manual` runs report even when
 /// there was nothing to do.
 pub fn run(manual: bool, cx: &mut App) {
+    if crate::backup::is_running() {
+        log::info!("archiving not started: a backup is running; tried again later");
+        if manual {
+            crate::pipeline::notify_text(tr("Archive"), tr("A backup is running; archive when it is done"), cx);
+        }
+        return;
+    }
     if is_running() {
         log::info!("archiving not started: it is already running");
         if manual {
@@ -458,7 +465,7 @@ pub fn start(cx: &mut App) {
             let due = cx.update(|cx| {
                 let a = &AppState::config(cx).archive;
                 let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                (a.enabled && a.last_run != today && !is_running()).then_some(today)
+                (a.enabled && a.last_run != today && !is_running() && !crate::backup::is_running()).then_some(today)
             });
             if let Some(today) = due {
                 log::debug!("the daily archiving is due");

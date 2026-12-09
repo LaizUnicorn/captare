@@ -93,6 +93,17 @@ pub fn default_screenshots_dir() -> PathBuf {
         .join("Captare")
 }
 
+/// Default folder for backups: `~/Documents/Captare Backups`.
+pub fn default_backups_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("backups");
+    }
+    UserDirs::new()
+        .and_then(|u| u.document_dir().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| home().join("Documents"))
+        .join("Captare Backups")
+}
+
 /// Default directory screen recordings are saved to: `~/Videos/Captare`.
 pub fn default_recordings_dir() -> PathBuf {
     UserDirs::new()

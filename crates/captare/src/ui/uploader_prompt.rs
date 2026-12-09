@@ -163,7 +163,7 @@ pub fn open(req: Interaction, cx: &mut App) -> oneshot::Receiver<Option<String>>
         Interaction::Output { .. } => (tr("Custom Uploader Output"), 560.0, 380.0),
     };
     let opts = crate::ui::window::tool_window_options(title, w, h, (320.0, 180.0), cx);
-    let res = crate::ui::window::open(cx, opts, move |window, cx| {
+    let res = crate::ui::window::open_dialog(cx, opts, move |window, cx| {
         let view = cx.new(|cx| PromptView { req, field: None, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);

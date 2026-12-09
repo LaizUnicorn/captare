@@ -100,6 +100,13 @@ impl Search {
             Some(r) => build(r).map(Kind::Regex),
             None => Self::text_kind(s),
         };
+        // What kind of search, never what was typed.
+        match &kind {
+            Ok(Kind::Regex(_)) => log::trace!("search: a regular expression"),
+            Ok(Kind::Text { name: Some(_), .. }) => log::trace!("search: wildcards"),
+            Ok(_) => {}
+            Err(e) => log::trace!("search: the pattern has a mistake: {e}"),
+        }
         Search { plain: s.to_lowercase(), kind: kind.unwrap_or_else(Kind::Invalid) }
     }
 

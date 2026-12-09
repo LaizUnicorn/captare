@@ -5,6 +5,7 @@
 //! Files are taken out on demand into a private folder to open, or saved where the user
 //! chooses; locked archives ask for their password or private key file.
 
+use crate::ui::clicks::Click;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -109,6 +110,10 @@ pub struct ArchiveWindow {
     previews: HashMap<i64, Preview>,
     /// The file shown full size inside the window.
     viewing: Option<i64>,
+    /// Tells a quick double click (open) from a slow one (side panel).
+    clicks: crate::ui::clicks::Clicks,
+    /// The side panel was put away with a slow double click.
+    panel_hidden: bool,
     /// Plays the shown file when it moves.
     player: Option<Entity<crate::ui::player::Player>>,
     /// Thumbnails being made for the grid, and files already tried.
@@ -206,6 +211,8 @@ pub fn open(cx: &mut App) {
                 open_after_load: None,
                 previews: HashMap::new(),
                 viewing: None,
+                clicks: Default::default(),
+                panel_hidden: false,
                 player: None,
                 thumbs_running: false,
                 thumbs_tried: HashSet::new(),
@@ -897,7 +904,7 @@ impl Render for ArchiveWindow {
                             .min_h_0()
                             .when(width >= 820.0 && !self.archives.is_empty(), |d| d.child(self.sidebar(&t, cx)))
                             .child(div().flex_1().min_w_0().h_full().child(body))
-                            .when(width >= 700.0 && !self.files.is_empty(), |d| {
+                            .when(width >= 700.0 && !self.files.is_empty() && !self.panel_hidden, |d| {
                                 d.child(match &selected {
                                     Some(f) => self.preview(f, &t, cx),
                                     None => self.no_preview(&t),
@@ -1147,14 +1154,14 @@ impl ArchiveWindow {
         scrolls("arch-side", list).into_any_element()
     }
 
-    fn click(&mut self, id: i64, double: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn click(&mut self, id: i64, ev: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.menu.close();
         self.focus.focus(window, cx);
         self.selected = Some(id);
-        if double {
-            self.view_file(id, cx);
-        } else {
-            self.ensure_preview(id, cx);
+        match self.clicks.classify(id, ev.click_count(), !ev.modifiers().modified(), std::time::Instant::now()) {
+            Click::Double => self.run(Job::Open(id), cx),
+            Click::Slow => self.panel_hidden = !self.panel_hidden,
+            Click::Single => self.ensure_preview(id, cx),
         }
         cx.notify();
     }
@@ -1168,7 +1175,7 @@ impl ArchiveWindow {
     fn list(&self, t: &Theme, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Room left for the list beside the archives and the preview section.
         let side = if width >= 820.0 && !self.archives.is_empty() { 250.0 } else { 0.0 };
-        let preview = if width >= 700.0 { PREVIEW_W } else { 0.0 };
+        let preview = if width >= 700.0 && !self.panel_hidden { PREVIEW_W } else { 0.0 };
         let show_archive = width - side - preview >= 620.0;
         let ids: Vec<i64> = self.shown().iter().map(|f| f.id).collect();
         let header = div()
@@ -1208,7 +1215,7 @@ impl ArchiveWindow {
                             .cursor_pointer()
                             .when(sel, |d| d.bg(with_alpha(t.accent, 0.15)))
                             .hover(|d| d.bg(with_alpha(t.text, 0.05)))
-                            .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev.click_count() >= 2, window, cx)))
+                            .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                             .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
                             .child(icon(kind_icon(f.kind), t.text_muted, 16.0))
                             .child(div().w(px(124.0)).flex_none().text_xs().text_color(t.text_muted).child(f.modified.format("%Y-%m-%d %H:%M").to_string()))
@@ -1249,7 +1256,7 @@ impl ArchiveWindow {
                     .border_2()
                     .border_color(if sel { t.accent } else { with_alpha(t.border, 0.5) })
                     .cursor_pointer()
-                    .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev.click_count() >= 2, window, cx)))
+                    .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
                     .child(div().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview))
                     .child(div().px_2().py_1p5().text_xs().truncate().child(f.file_name().to_string())),
@@ -1451,7 +1458,7 @@ impl ArchiveWindow {
             .border_color(t.border)
             .child(icon("image", t.text_muted, 40.0))
             .child(div().text_sm().text_color(t.text_muted).child(tr("Preview")))
-            .child(muted(tr("Select a file to see it here; double-click to view it full size"), t).text_xs().text_center())
+            .child(muted(tr("Select a file to see it here. Double-click to open it in its program; click it again more slowly to hide this panel"), t).text_xs().text_center())
             .into_any_element()
     }
 

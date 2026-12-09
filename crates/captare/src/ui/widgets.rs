@@ -304,6 +304,8 @@ pub fn stepper<V: 'static>(
     };
     let dec = on_step.clone();
     // At least `value_width`: longer values (other languages, larger fonts) widen the box.
+    // Full-size steppers share one width so a column of them lines up.
+    let value_width = if compact { value_width } else { value_width.max(72.0) };
     let value = div().min_w(px(value_width)).text_center().text_sm().whitespace_nowrap().child(shown.into());
     // A rounded, darker box like the segmented controls, so steppers match them.
     div()

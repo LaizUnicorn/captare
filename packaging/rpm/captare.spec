@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.12
+Version:        0.1.13
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -73,6 +73,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Wed Dec 09 2026 Captare contributors - 0.1.13-1
+- Backups, archives in Stats, windows reopen where they were left, tidier Image Effects and Settings
+
 * Wed Dec 09 2026 Captare contributors - 0.1.12-1
 - Wildcards and regular expressions in every search box
 

@@ -11,6 +11,7 @@ mod i18n;
 mod app;
 mod archiving;
 mod archiving_remote;
+mod backup;
 mod changelog;
 mod cli;
 mod command;

@@ -84,6 +84,9 @@
 "Archive" = "Arşiv"
 
 # crates/captare/src/archiving.rs
+"A backup is running; archive when it is done" = "Bir yedekleme sürüyor; bittiğinde arşivleyin"
+
+# crates/captare/src/archiving.rs
 "{n} file changed since it was packed and was kept" = { other = "Paketlendikten sonra değişen {n} dosya korundu" }
 
 # crates/captare/src/archiving.rs
@@ -103,6 +106,9 @@
 
 # crates/captare/src/archiving.rs
 "Nothing is old enough to archive" = "Arşivlenecek kadar eski bir şey yok"
+
+# crates/captare/src/backup.rs
+"Nothing to back up: choose what to back up in Settings → Backup" = "Yedeklenecek bir şey yok: Ayarlar → Yedekleme'de neyin yedekleneceğini seçin"
 
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (yedek hedefler de başarısız oldu: {names})"
@@ -1207,9 +1213,6 @@
 "Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically." = "Ayarlarını düzenlemek için bir efekte tıklayın. Efektler yukarıdan aşağıya uygulanır; değişiklikler otomatik olarak kaydedilir."
 
 # crates/captare/src/ui/effects.rs
-"Close Effect List" = "Efekt listesini kapat"
-
-# crates/captare/src/ui/effects.rs
 "Add Effect" = "Efekt ekle"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs
@@ -1217,6 +1220,237 @@
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/actions.rs
 "Task failed" = "Görev başarısız oldu"
+
+# crates/captare/src/ui/effects.rs
+"Set an exact width and height" = "Tam genişlik ve yükseklik belirle"
+
+# crates/captare/src/ui/effects.rs
+"Make it larger or smaller by a percentage" = "Yüzde ile büyüt veya küçült"
+
+# crates/captare/src/ui/effects.rs
+"Turn it by any angle" = "Herhangi bir açıyla döndür"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it left to right" = "Soldan sağa yansıt"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it top to bottom" = "Yukarıdan aşağıya yansıt"
+
+# crates/captare/src/ui/effects.rs
+"Cut away the edges" = "Kenarları kes"
+
+# crates/captare/src/ui/effects.rs
+"Cut away plain borders" = "Düz kenarlıkları kes"
+
+# crates/captare/src/ui/effects.rs
+"Round off the corners" = "Köşeleri yuvarlat"
+
+# crates/captare/src/ui/effects.rs
+"Add space around it" = "Çevresine boşluk ekle"
+
+# crates/captare/src/ui/effects.rs
+"Fit it to a fixed aspect ratio" = "Sabit bir en boy oranına sığdır"
+
+# crates/captare/src/ui/effects.rs
+"Slant it sideways or up and down" = "Yana veya yukarı aşağı eğ"
+
+# crates/captare/src/ui/effects.rs
+"A plain border around it" = "Çevresinde düz bir kenarlık"
+
+# crates/captare/src/ui/effects.rs
+"Transparent space around it" = "Çevresinde saydam boşluk"
+
+# crates/captare/src/ui/effects.rs
+"A border with gradients and dashes" = "Gradyan ve kesikli çizgili kenarlık"
+
+# crates/captare/src/ui/effects.rs
+"Fill see-through parts with a color" = "Saydam kısımları bir renkle doldur"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a gradient" = "Gradyanın üzerine koy"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a picture" = "Bir resmin üzerine koy"
+
+# crates/captare/src/ui/effects.rs
+"Show see-through parts as a checkerboard" = "Saydam kısımları dama deseni olarak göster"
+
+# crates/captare/src/ui/effects.rs
+"Stamp text in a corner" = "Köşeye metin damgala"
+
+# crates/captare/src/ui/effects.rs
+"Stamp a logo in a corner" = "Köşeye logo damgala"
+
+# crates/captare/src/ui/effects.rs
+"Place another picture on it" = "Üzerine başka bir resim yerleştir"
+
+# crates/captare/src/ui/effects.rs
+"Write text on it" = "Üzerine metin yaz"
+
+# crates/captare/src/ui/effects.rs
+"Text with outline and shadow" = "Çerçeveli ve gölgeli metin"
+
+# crates/captare/src/ui/effects.rs
+"Scatter pictures across it" = "Üzerine resimler serp"
+
+# crates/captare/src/ui/effects.rs
+"Make it partly see-through" = "Kısmen saydam yap"
+
+# crates/captare/src/ui/effects.rs
+"Only black and white, no grays" = "Sadece siyah beyaz, gri yok"
+
+# crates/captare/src/ui/effects.rs
+"Lighter or darker" = "Daha açık veya daha koyu"
+
+# crates/captare/src/ui/effects.rs
+"Tint it with one color" = "Tek bir renkle renklendir"
+
+# crates/captare/src/ui/effects.rs
+"More or less difference between light and dark" = "Aydınlık ve karanlık arasındaki fark"
+
+# crates/captare/src/ui/effects.rs
+"Brighten or darken the midtones" = "Orta tonları aç veya koyulaştır"
+
+# crates/captare/src/ui/effects.rs
+"Remove the color" = "Rengi kaldır"
+
+# crates/captare/src/ui/effects.rs
+"Shift every color around the color wheel" = "Tüm renkleri renk çemberinde kaydır"
+
+# crates/captare/src/ui/effects.rs
+"Turn it into a negative" = "Negatife çevir"
+
+# crates/captare/src/ui/effects.rs
+"Mix the color channels by hand" = "Renk kanallarını elle karıştır"
+
+# crates/captare/src/ui/effects.rs
+"A faded instant-photo look" = "Soluk bir anlık fotoğraf görünümü"
+
+# crates/captare/src/ui/effects.rs
+"Swap one color for another" = "Bir rengi başka bir renkle değiştir"
+
+# crates/captare/src/ui/effects.rs
+"Stronger or weaker colors" = "Daha güçlü veya zayıf renkler"
+
+# crates/captare/src/ui/effects.rs
+"Adjust one range of colors" = "Tek bir renk aralığını ayarla"
+
+# crates/captare/src/ui/effects.rs
+"An old brown photo look" = "Eski kahverengi fotoğraf görünümü"
+
+# crates/captare/src/ui/effects.rs
+"Soften it evenly" = "Eşit şekilde yumuşat"
+
+# crates/captare/src/ui/effects.rs
+"Fewer bits for each color" = "Her renk için daha az bit"
+
+# crates/captare/src/ui/effects.rs
+"Keep only the edges" = "Yalnızca kenarları tut"
+
+# crates/captare/src/ui/effects.rs
+"A raised, stamped look" = "Kabartmalı, damgalı görünüm"
+
+# crates/captare/src/ui/effects.rs
+"A smooth, natural blur" = "Yumuşak, doğal bir bulanıklık"
+
+# crates/captare/src/ui/effects.rs
+"A soft light around it" = "Çevresinde yumuşak bir ışık"
+
+# crates/captare/src/ui/effects.rs
+"Your own filter kernel" = "Kendi filtre çekirdeğin"
+
+# crates/captare/src/ui/effects.rs
+"A strong sharpen" = "Güçlü bir keskinleştirme"
+
+# crates/captare/src/ui/effects.rs
+"A line around its shape" = "Şeklinin çevresinde bir çizgi"
+
+# crates/captare/src/ui/effects.rs
+"Big square pixels" = "Büyük kare pikseller"
+
+# crates/captare/src/ui/effects.rs
+"A mirror image below it" = "Altında ayna görüntüsü"
+
+# crates/captare/src/ui/effects.rs
+"Shift the red, green and blue apart" = "Kırmızıyı, yeşili ve maviyi birbirinden kaydır"
+
+# crates/captare/src/ui/effects.rs
+"A shadow behind it" = "Arkasında bir gölge"
+
+# crates/captare/src/ui/effects.rs
+"Crisper details" = "Daha net ayrıntılar"
+
+# crates/captare/src/ui/effects.rs
+"Cut it into shifted strips" = "Kaydırılmış şeritlere böl"
+
+# crates/captare/src/ui/effects.rs
+"Even out small specks" = "Küçük lekeleri gider"
+
+# crates/captare/src/ui/effects.rs
+"Ragged, torn paper edges" = "Düzensiz, yırtık kâğıt kenarları"
+
+# crates/captare/src/ui/effects.rs
+"Wavy edges" = "Dalgalı kenarlar"
+
+# crates/captare/src/ui/effects.rs
+"Stretch the tones to the full range" = "Tonları tam aralığa genişlet"
+
+# crates/captare/src/ui/effects.rs
+"Like a longer or shorter exposure" = "Daha uzun veya kısa pozlama gibi"
+
+# crates/captare/src/ui/effects.rs
+"Set the black, white and middle points" = "Siyah, beyaz ve orta noktaları ayarla"
+
+# crates/captare/src/ui/effects.rs
+"Fewer shades, poster-like" = "Daha az ton, poster görünümü"
+
+# crates/captare/src/ui/effects.rs
+"Invert the brightest tones" = "En parlak tonları ters çevir"
+
+# crates/captare/src/ui/effects.rs
+"Black or white by brightness" = "Parlaklığa göre siyah veya beyaz"
+
+# crates/captare/src/ui/effects.rs
+"Boost dull colors, spare strong ones" = "Soluk renkleri artır, güçlüleri koru"
+
+# crates/captare/src/ui/effects.rs
+"Warmer or cooler, greener or pinker" = "Daha sıcak veya soğuk, daha yeşil veya pembe"
+
+# crates/captare/src/ui/effects.rs
+"Swap the red, green and blue" = "Kırmızı, yeşil ve maviyi değiştir"
+
+# crates/captare/src/ui/effects.rs
+"Darken the edges" = "Kenarları karart"
+
+# crates/captare/src/ui/effects.rs
+"Add film grain" = "Film greni ekle"
+
+# crates/captare/src/ui/effects.rs
+"A blur in one direction" = "Tek yönde bulanıklık"
+
+# crates/captare/src/ui/effects.rs
+"Remove noise, keep the edges" = "Kenarları koruyarak gürültüyü gider"
+
+# crates/captare/src/ui/effects.rs
+"Sharpen with fine control" = "İnce ayarla keskinleştir"
+
+# crates/captare/src/ui/effects.rs
+"A window title bar around it" = "Çevresinde pencere başlık çubuğu"
+
+# crates/captare/src/ui/effects.rs
+"A shadow inside the edges" = "Kenarların içinde gölge"
+
+# crates/captare/src/ui/effects.rs
+"Fade the edges out" = "Kenarları soldur"
+
+# crates/captare/src/ui/effects.rs
+"Lay a gradient over it" = "Üzerine gradyan bindir"
+
+# crates/captare/src/ui/effects.rs
+"Search Effects" = "Efektlerde ara"
+
+# crates/captare/src/ui/effects.rs
+"No effect matches the search" = "Aramayla eşleşen efekt yok"
 
 # crates/captare/src/ui/effects.rs
 "Image Effects: {name}" = "Görüntü efektleri: {name}"
@@ -1547,6 +1781,27 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Last 30 Days" = "Son 30 gün"
+
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/backup.rs
+"Archives" = "Arşivler"
+
+# crates/captare/src/ui/history_window/views.rs
+"Files in Archives" = "Arşivlerdeki dosyalar"
+
+# crates/captare/src/ui/history_window/views.rs
+"Before Packing" = "Paketlemeden önce"
+
+# crates/captare/src/ui/history_window/views.rs
+"Archive Size" = "Arşiv boyutu"
+
+# crates/captare/src/ui/history_window/views.rs
+"Encrypted" = "Şifreli"
+
+# crates/captare/src/ui/history_window/views.rs
+"On Destinations" = "Hedeflerde"
+
+# crates/captare/src/ui/history_window/views.rs
+"Moved or Deleted" = "Taşınmış veya silinmiş"
 
 # crates/captare/src/ui/main_window/history.rs
 "the link leads to a web page, not to the file itself" = "bağlantı dosyanın kendisine değil, bir web sayfasına gidiyor"
@@ -2703,6 +2958,72 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Never" = "Asla"
 
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Automatically" = "Otomatik yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Keep copies of your captures, archives, history and settings in a folder or on a destination. Each backup is one archive, made and checked like the archives above, that opens outside Captare too" = "Yakalamalarınızın, arşivlerinizin, geçmişinizin ve ayarlarınızın kopyalarını bir klasörde veya bir hedefte saklayın. Her yedek, yukarıdaki arşivler gibi oluşturulup denetlenen ve Captare dışında da açılan tek bir arşivdir"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"How Often" = "Ne sıklıkla"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Last Backup" = "Son yedek"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the screenshots folder" = "Ekran görüntüleri klasörünü yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the recordings folder" = "Kayıtlar klasörünü yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the archives in those folders, encrypted ones included" = "Bu klasörlerdeki arşivleri, şifreliler dahil, yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the history and its thumbnails" = "Geçmişi ve küçük resimlerini yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Ayarları, iş akışlarını ve özel yükleyicileri yedekle. Parolalar ve anahtarlar bu bilgisayar için şifreli kalır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up To" = "Yedekleme yeri"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Bir klasör (başka bir sürücü, USB bellek, ağ paylaşımı) veya hedeflerinizden biri"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backup Folder" = "Yedek klasörü"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups to Keep" = "Saklanacak yedek sayısı"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Older ones are deleted, never a full backup that newer ones need" = "Eskiler silinir, ama yenilerin ihtiyaç duyduğu tam yedek asla"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Full Backup Every" = "Tam yedek sıklığı"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full" = "Aradaki yedekler yalnızca son tam yedekten bu yana değişenleri içerir; geçmiş ve ayarlar her seferinde eksiksizdir. 1: her yedek tamdır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup" = { other = "{n} yedekte bir" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Encrypt Backups" = "Yedekleri şifrele"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above" = "Yedekleri arşivler gibi, yukarıda Arşiv'de ayarlanan anahtar veya parolayla kilitle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Now" = "Şimdi yedekle"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Open Backup Folder" = "Yedek klasörünü aç"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backing Up…" = "Yedekleniyor…"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Büyük dosyaları yüklemeden önce sor"
 
@@ -2890,7 +3211,22 @@
 "Cannot open the folder dialog" = "Klasör penceresi açılamıyor"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Export and Import" = "Dışa ve İçe Aktar"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Yedekleme"
+
+# crates/captare/src/backup.rs
+"A backup is already running" = "Zaten bir yedekleme sürüyor"
+
+# crates/captare/src/backup.rs
+"Archiving is running; back up when it is done" = "Arşivleme sürüyor; bittiğinde yedekleyin"
+
+# crates/captare/src/backup.rs
+"{name} in {place}: {files} files, {before} → {after}" = "{place} içinde {name}: {files} dosya, {before} → {after}"
+
+# crates/captare/src/backup.rs
+"Backup Made" = "Yedek oluşturuldu"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings…" = "Ayarları dışa aktar…"
@@ -3233,6 +3569,12 @@
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Recording" = "Kaydediliyor"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads" = "Yüklemeler"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"History & Storage" = "Geçmiş ve Depolama"
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Stop" = "Durdur"
@@ -3731,6 +4073,24 @@
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Özel anahtar şuraya kaydedildi: {path}. Bir kopyasını güvenli bir yerde saklayın"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Hourly" = "Saatlik"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every 6 Hours" = "6 saatte bir"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Daily" = "Günlük"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Weekly" = "Haftalık"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Monthly" = "Aylık"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A Folder" = "Bir klasör"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Kısaltılıyor…"
@@ -4690,7 +5050,7 @@
 "Preview" = "Önizleme"
 
 # crates/captare/src/ui/archive_window.rs
-"Select a file to see it here; double-click to view it full size" = "Burada görmek için bir dosya seçin; tam boyutta görüntülemek için çift tıklayın"
+"Select a file to see it here. Double-click to open it in its program; click it again more slowly to hide this panel" = "Burada görmek için bir dosya seçin. Çift tıklama dosyayı kendi programında açar; daha yavaş ikinci bir tıklama bu paneli gizler"
 
 # crates/captare/src/ui/archive_window.rs
 "Inside the Archive" = "Arşivin içi"
