@@ -15,6 +15,7 @@ pub mod naming;
 pub mod paths;
 pub mod programs;
 pub mod result_format;
+pub mod search;
 pub mod task;
 pub mod version;
 

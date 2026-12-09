@@ -44,6 +44,8 @@ captare shorten https://example.com/a/long/link
 captare destinations list --kind image
 
 captare history list --limit 5 --json           # also search, show, open, copy-url, delete
+captare history search "*.{png,jpg}"            # wildcards; text alone is found anywhere
+captare history search "/^shot_[0-9]+/"         # a regular expression between slashes
 captare history clear                           # asks first (--yes in scripts); files are kept
 
 captare qr encode "hello" -o qr.png ; captare qr decode qr.png ; captare qr scan

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use captare_core::search::Search;
 use captare_core::logs::{self, Entry};
 use captare_upload::{DataKind, UploadData};
 use gpui::{App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Subscription, Window, WindowHandle, div, prelude::*, px};
@@ -86,16 +87,16 @@ pub fn open_log(cx: &mut App) {
     }
 }
 
-/// Whether `e` is serious enough and has every word of `search` (lower case).
-fn matches(e: &Entry, level: Level, search: &str) -> bool {
+/// Whether `e` is serious enough and fits `search`.
+fn matches(e: &Entry, level: Level, search: &Search) -> bool {
     if e.level > level {
         return false;
     }
     if search.is_empty() {
         return true;
     }
-    let text = format!("{} {} {}", e.level, e.area, e.text).to_lowercase();
-    search.split_whitespace().all(|w| text.contains(w))
+    // A line each: "^" in a regular expression is the start of any of them.
+    search.text(&format!("{}\n{}\n{}", e.level, e.area, e.text), true)
 }
 
 impl LogWindow {
@@ -109,7 +110,7 @@ impl LogWindow {
         self.revision = logs::revision();
         let all = logs::entries();
         self.total = all.len();
-        let search = self.search.read(cx).as_str().trim().to_lowercase();
+        let search = Search::new(self.search.read(cx).as_str());
         self.shown = all.into_iter().filter(|e| matches(e, self.level, &search)).collect();
         if (to_end || at_end) && !self.shown.is_empty() {
             self.scroll.scroll_to_item(self.shown.len() - 1, gpui::ScrollStrategy::Top);
@@ -177,6 +178,7 @@ impl LogWindow {
             .items_center()
             .gap_2()
             .child(div().flex_1().min_w(px(180.0)).child(search))
+            .child(search_help("debug-log-search-help", self.search.read(cx).as_str(), t))
             .child(segmented(
                 "debug-log-level",
                 &levels,
@@ -220,7 +222,7 @@ impl LogWindow {
 
     fn list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.shown.is_empty() {
-            return div().size_full().flex().items_center().justify_center().child(muted(tr("No messages match"), t)).into_any_element();
+            return div().size_full().flex().items_center().justify_center().child(muted(search_problem(self.search.read(cx).as_str()).unwrap_or_else(|| tr("No messages match").into()), t)).into_any_element();
         }
         let rows = gpui::uniform_list(
             "debug-log-list",
@@ -652,7 +654,9 @@ mod tests {
     #[test]
     fn the_log_filters_by_level_and_words() {
         let e = Entry { at: chrono::Local::now(), level: Level::Warn, area: "Upload".into(), text: "imgur refused the file".into(), times: 1 };
-        assert!(matches(&e, Level::Warn, "") && matches(&e, Level::Trace, "") && !matches(&e, Level::Error, ""));
-        assert!(matches(&e, Level::Trace, "refused upload") && !matches(&e, Level::Trace, "upload accepted"));
+        let fits = |level, s: &str| matches(&e, level, &Search::new(s));
+        assert!(fits(Level::Warn, "") && fits(Level::Trace, "") && !fits(Level::Error, ""));
+        assert!(fits(Level::Trace, "refused upload") && !fits(Level::Trace, "upload accepted"));
+        assert!(fits(Level::Trace, "img*file") && fits(Level::Trace, "/^upload$/") && !fits(Level::Trace, "/^refused/"));
     }
 }

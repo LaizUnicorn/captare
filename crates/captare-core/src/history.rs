@@ -6,6 +6,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::search::Search;
 use crate::{fsutil, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +109,7 @@ pub struct Uploaded {
 
 #[derive(Debug, Clone, Default)]
 pub struct HistoryQuery {
+    /// What was typed: see [`crate::search`].
     pub search: Option<String>,
     pub kind: Option<EntryKind>,
     pub host: Option<String>,
@@ -392,7 +394,11 @@ impl History {
         let start = std::time::Instant::now();
         let mut sql = format!("SELECT {COLS} FROM history WHERE 1=1");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
-        if let Some(s) = q.search.as_ref().filter(|s| !s.is_empty()) {
+        let search = q.search.as_deref().map(Search::new).filter(|s| !s.is_empty());
+        if let Some(s) = search.as_ref().filter(|s| !s.is_plain()) {
+            self.add_search(s)?;
+            sql.push_str(" AND (fits(file_name) OR fits(url) OR tags_fit(tags))");
+        } else if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             // Parameterized LIKE with escaped wildcards - no SQL injection, no wildcard abuse.
             let pat = format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
             sql.push_str(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')");
@@ -428,6 +434,17 @@ impl History {
         let ms = start.elapsed().as_millis();
         log::log!(if ms >= 250 { log::Level::Debug } else { log::Level::Trace }, "{} entries read ({ms} ms)", found.len());
         Ok(found)
+    }
+
+    /// Give the next statement `fits(name)` and `tags_fit(tags)`, which search for `s`.
+    fn add_search(&self, s: &Search) -> Result<()> {
+        use rusqlite::functions::{Context, FunctionFlags};
+        let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY;
+        let for_names = s.clone();
+        self.conn.create_scalar_function("fits", 1, flags, move |c: &mut Context<'_>| Ok(c.get::<Option<String>>(0)?.is_some_and(|v| for_names.name(&v))))?;
+        let for_tags = s.clone();
+        self.conn.create_scalar_function("tags_fit", 1, flags, move |c: &mut Context<'_>| Ok(c.get::<Option<String>>(0)?.is_some_and(|v| for_tags.tags(&v))))?;
+        Ok(())
     }
 
     pub fn count(&self) -> Result<u64> {
@@ -552,7 +569,11 @@ impl History {
     pub fn archived_files(&self, search: Option<&str>) -> Result<Vec<ArchivedFile>> {
         let mut sql = format!("SELECT {ARCHIVE_COLS} FROM archive_files");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
-        if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
+        let parsed = search.map(Search::new).filter(|s| !s.is_empty());
+        if let Some(s) = parsed.as_ref().filter(|s| !s.is_plain()) {
+            self.add_search(s)?;
+            sql.push_str(" WHERE fits(member) OR fits(archive)");
+        } else if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
             let pat = format!("%{}%", s.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
             sql.push_str(" WHERE member LIKE ? ESCAPE '\\' OR archive LIKE ? ESCAPE '\\'");
             args.extend([pat.clone().into(), pat.into()]);
@@ -686,6 +707,8 @@ mod tests {
         // `_` is literal in the search, not a wildcard.
         assert_eq!(h.archived_files(Some("a_b")).unwrap().len(), 1);
         assert_eq!(h.archived_files(Some("x_y")).unwrap().len(), 0);
+        assert_eq!(h.archived_files(Some("a_?.*")).unwrap().len(), 1);
+        assert_eq!(h.archived_files(Some("/^nothing/")).unwrap().len(), 0);
         h.delete(id).unwrap();
         assert_eq!(h.archived_files(None).unwrap()[0].history_id, None);
         h.forget_archive(&f.archive).unwrap();
@@ -834,5 +857,20 @@ mod tests {
         assert_eq!(st.by_kind[0], (EntryKind::Image, 2));
         assert_eq!(st.by_day.len(), 2);
         assert_eq!(st.by_day[0].1, 2);
+    }
+
+    #[test]
+    fn wildcards_and_regular_expressions() {
+        let h = History::open_in_memory().unwrap();
+        for (name, url, tags) in [("shot_1.png", None, Some("work, trip")), ("shot_12.jpg", Some("https://example.com/a?id=5"), None), ("notes.txt", None, None)] {
+            let mut e = HistoryEntry::new(EntryKind::File, name);
+            (e.url, e.tags) = (url.map(Into::into), tags.map(Into::into));
+            h.add(&e).unwrap();
+        }
+        let found = |s: &str, limit, offset| h.query(&HistoryQuery { search: Some(s.into()), limit, offset, ..Default::default() }).unwrap().len();
+        assert_eq!((found("shot_?.png", 0, 0), found("shot*", 0, 0), found("*.{png,txt}", 0, 0)), (1, 2, 2));
+        assert_eq!((found(r"/_\d{2}\./", 0, 0), found("tri?", 0, 0), found("?id=5", 0, 0)), (1, 1, 1));
+        // Pages count only what fits, another search replaces the last one, and a mistake finds nothing.
+        assert_eq!((found("shot*", 1, 1), found("shot*", 1, 2), found("note*", 0, 0), found("/(/", 0, 0), found(" shot ", 0, 0)), (1, 0, 1, 0, 2));
     }
 }

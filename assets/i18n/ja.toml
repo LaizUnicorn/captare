@@ -1322,6 +1322,9 @@
 "Dismiss" = "閉じる"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "検索に一致するファイルはありません。"
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "まだ何もアーカイブされていません"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6843,6 +6846,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "カスタムアップローダーの出力"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "テキストまたはパターンを入力します:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - ワイルドカード: * は任意の文字列、? は 1 文字"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - これらの文字のいずれか。[!a-f] はそれ以外"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - 複数のうちのいずれか"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - スラッシュで囲んだ正規表現"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "パターンに誤りがあります: {error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "URL をコピー"

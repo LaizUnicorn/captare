@@ -1322,6 +1322,9 @@
 "Dismiss" = "Dispensar"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "Nenhum arquivo corresponde à busca."
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "Nada foi arquivado ainda"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6843,6 +6846,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "Saída do serviço de envio personalizado"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "Digite qualquer texto ou use um padrão:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - curingas: * é qualquer texto, ? é um caractere"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - um destes caracteres; [!a-f]: nenhum deles"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - uma entre várias opções"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - uma expressão regular entre barras"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "O padrão tem um erro: {error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "Copiar URLs"

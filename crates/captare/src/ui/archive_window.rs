@@ -947,6 +947,7 @@ impl ArchiveWindow {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(search))
+                    .child(search_help("archive-search-help", self.search.read(cx).as_str(), t))
                     .child(
                         icon_text_button("arch-now", "archive", if running { tr("Archiving…") } else { tr("Archive Now") }, ButtonKind::Normal, t).when(!running, |b| {
                             b.on_click(cx.listener(|w, _, _, cx| {
@@ -1082,6 +1083,11 @@ impl ArchiveWindow {
     }
 
     fn empty(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let typed = self.search.read(cx).as_str();
+        if !typed.trim().is_empty() {
+            let msg = search_problem(typed).unwrap_or_else(|| tr("No files match the search.").into());
+            return div().size_full().flex().items_center().justify_center().child(muted(msg, t)).into_any_element();
+        }
         let days = AppState::config(cx).archive.older_than_days;
         div()
             .size_full()

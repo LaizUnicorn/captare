@@ -3,6 +3,16 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.12 - 2026-12-09
+
+### Added
+- Every search box takes wildcards (`*.png`, `shot_??.{png,jpg}`) and regular expressions
+  between slashes (`/^shot_[0-9]+/`): Home, History, Archive, Settings, the Debug Log and
+  `captare history search`. The icon beside the box explains them
+
+### Fixed
+- The Archive window no longer says that nothing was archived when a search finds nothing
+
 ## 0.1.11 - 2026-12-09
 
 ### Added

@@ -174,6 +174,7 @@ impl MainWindow {
     pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let (search_state, search_el) = text_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
         let search = search_state.read(cx).as_str().to_string();
+        let typed = search.clone();
         thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
         let changed = LAST.with(|l| {
             let mut l = l.borrow_mut();
@@ -231,7 +232,11 @@ impl MainWindow {
         let empty = (self.history.is_empty() && !self.history_loading).then(|| match &self.history_error {
             Some(err) => div().py_12().flex().justify_center().child(div().max_w(px(560.0)).text_sm().text_color(t.danger).child(trf!("Cannot read the history: {error}", error = err))),
             None => div().py_12().flex().justify_center().child(muted(
-                if filtered { tr("No entries match the search or filter.") } else { tr("Nothing here yet - your captures and uploads will appear here.") },
+                match search_problem(&self.history_search) {
+                    Some(p) => p,
+                    None if filtered => tr("No entries match the search or filter.").into(),
+                    None => tr("Nothing here yet - your captures and uploads will appear here.").into(),
+                },
                 t,
             )),
         });
@@ -305,7 +310,7 @@ impl MainWindow {
                     .detach();
                 })),
             ))
-            .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).child(search_el)).child(segmented(
+            .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(
                 "hkind",
                 &kinds,
                 &self.history_kind,

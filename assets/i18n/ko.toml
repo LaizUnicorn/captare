@@ -1307,6 +1307,9 @@
 "Dismiss" = "닫기"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "검색과 일치하는 파일이 없습니다."
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "아직 아카이브된 항목이 없습니다"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6828,6 +6831,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "사용자 지정 업로더 출력"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "텍스트를 입력하거나 패턴을 사용하세요:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - 와일드카드: *는 임의의 텍스트, ?는 한 글자"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - 이 문자 중 하나, [!a-f]는 그 외의 문자"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - 여러 개 중 하나"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - 슬래시 사이의 정규식"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "패턴에 오류가 있습니다: {error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "URL 복사"

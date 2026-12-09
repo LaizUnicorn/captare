@@ -1306,6 +1306,9 @@
 "Dismiss" = "Kapat"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "Aramayla eşleşen dosya yok."
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "Henüz hiçbir şey arşivlenmedi"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6827,6 +6830,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "Özel yükleyici çıktısı"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "Herhangi bir metin yazın veya desen kullanın:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - joker karakterler: * herhangi bir metin, ? tek karakter"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - bu karakterlerden biri; [!a-f]: hiçbiri"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - birkaç seçenekten biri"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - eğik çizgiler arasında düzenli ifade"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "Desende bir hata var: {error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "URL'leri kopyala"

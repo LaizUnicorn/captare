@@ -235,6 +235,29 @@ pub fn heading(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(text.into())
 }
 
+/// Beside every search box: what can be typed there, or what is wrong with the pattern.
+pub fn search_help(id: &'static str, typed: &str, theme: &Theme) -> Stateful<Div> {
+    let problem = search_problem(typed);
+    let color = if problem.is_some() { theme.danger } else { theme.text_muted };
+    let text = problem.unwrap_or_else(|| {
+        [
+            tr("Type any text, or use a pattern:"),
+            "",
+            tr("*.png - wildcards: * is any text, ? is one character"),
+            tr("[a-f]* - one of these characters; [!a-f]: none of them"),
+            tr("*.{png,jpg} - one of several"),
+            tr("/^shot_[0-9]+/ - a regular expression between slashes"),
+        ]
+        .join("\n")
+    });
+    div().id(id).flex_none().size(px(24.0)).flex().items_center().justify_center().child(icon("info", color, 16.0)).tooltip(text_tooltip(text))
+}
+
+/// Why a search finds nothing: a mistake in its pattern.
+pub fn search_problem(typed: &str) -> Option<String> {
+    captare_core::search::Search::new(typed).problem().map(|e| trf!("The pattern has a mistake: {error}", error = e))
+}
+
 pub fn muted(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div().text_sm().text_color(theme.text_muted).child(text.into())
 }

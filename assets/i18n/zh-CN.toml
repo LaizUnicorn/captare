@@ -1322,6 +1322,9 @@
 "Dismiss" = "忽略"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "没有与搜索匹配的文件。"
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "尚未归档任何内容"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6843,6 +6846,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "自定义上传器输出"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "输入任意文本，或使用模式："
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - 通配符：* 表示任意文本，? 表示一个字符"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - 这些字符之一；[!a-f]：不是其中任何一个"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - 多个选项之一"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - 斜杠之间的正则表达式"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "模式有错误：{error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "复制 URL"

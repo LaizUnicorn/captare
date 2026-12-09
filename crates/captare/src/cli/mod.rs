@@ -490,7 +490,8 @@ pub enum HistoryCmd {
     },
     /// Find entries by file name, link or tag
     Search {
-        /// Text to look for
+        /// Text, wildcards ("*.png", "shot_??.{png,jpg}") or a regular expression between
+        /// slashes ("/^shot_[0-9]+/")
         query: String,
         /// Show at most this many entries
         #[arg(short = 'n', long, default_value_t = 20)]
