@@ -584,6 +584,33 @@ impl History {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Write a consistent copy of the whole database to `dest` (which must not exist), while
+    /// it stays in use.
+    pub fn copy_to(&self, dest: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", params![dest.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Every archive the records know, with how many files it holds and their size.
+    pub fn archive_summaries(&self) -> Result<Vec<ArchiveSummary>> {
+        // A file kept for several History entries has a row for each: count it once.
+        let mut stmt = self.conn.prepare(
+            "SELECT archive, dest, remote, MAX(remote_size), COUNT(*), COALESCE(SUM(size), 0) FROM              (SELECT DISTINCT archive, member, size, dest, remote, remote_size FROM archive_files) GROUP BY archive, dest, remote ORDER BY archive",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ArchiveSummary {
+                archive: PathBuf::from(r.get::<_, String>(0)?),
+                remote: match (r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?) {
+                    (Some(dest), Some(path)) => Some(RemoteArchive { dest, path, size: r.get::<_, Option<i64>>(3)?.and_then(|s| u64::try_from(s).ok()) }),
+                    _ => None,
+                },
+                files: r.get::<_, i64>(4)?.max(0) as u64,
+                bytes: r.get::<_, i64>(5)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Forget an archive's files (the archive was deleted or moved away).
     pub fn forget_archive(&self, archive: &Path) -> Result<()> {
         let n = self.conn.execute("DELETE FROM archive_files WHERE archive=?1", params![archive.to_string_lossy()])?;
@@ -631,6 +658,17 @@ impl ArchivedFile {
     pub fn file_name(&self) -> &str {
         self.member.rsplit('/').next().unwrap_or(&self.member)
     }
+}
+
+/// One archive and what is in it, for the statistics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveSummary {
+    /// The archive's path (a name for display when it is on a destination).
+    pub archive: PathBuf,
+    pub remote: Option<RemoteArchive>,
+    pub files: u64,
+    /// The files' size before packing.
+    pub bytes: u64,
 }
 
 fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
@@ -709,10 +747,15 @@ mod tests {
         assert_eq!(h.archived_files(Some("x_y")).unwrap().len(), 0);
         assert_eq!(h.archived_files(Some("a_?.*")).unwrap().len(), 1);
         assert_eq!(h.archived_files(Some("/^nothing/")).unwrap().len(), 0);
+        // The same file for a second entry counts once; an archive on a destination apart.
+        let remote = RemoteArchive { dest: "s3".into(), path: "a/2026-02.7z".into(), size: Some(7) };
+        h.add_archived(&[ArchivedFile { history_id: None, ..f.clone() }, ArchivedFile { archive: "s3: a/2026-02.7z".into(), remote: Some(remote.clone()), ..f.clone() }]).unwrap();
+        let sums = h.archive_summaries().unwrap();
+        assert_eq!(sums.iter().map(|s| (s.files, s.bytes, s.remote.clone())).collect::<Vec<_>>(), vec![(1, 10, None), (1, 10, Some(remote))]);
         h.delete(id).unwrap();
         assert_eq!(h.archived_files(None).unwrap()[0].history_id, None);
         h.forget_archive(&f.archive).unwrap();
-        assert!(h.archived_files(None).unwrap().is_empty());
+        assert_eq!(h.archived_files(None).unwrap().len(), 1);
     }
 
     #[test]

@@ -275,7 +275,8 @@ impl MainWindow {
                 .child(row(
                     tr("Capture Backend"),
                     Some(&trf!("In use: {backend}", backend = backend_name)),
-                    segmented(
+                    // Only one choice (Windows): no switch to flip.
+                    if capture_backend_choices(capture.backend).len() < 2 { setting_rows::only_choice(tr("Automatic"), t) } else { segmented(
                         "cb",
                         &capture_backend_choices(capture.backend),
                         &capture.backend,
@@ -305,7 +306,7 @@ impl MainWindow {
                             r2(cx);
                         },
                         t,
-                    ),
+                    ) },
                     t,
                 ))
                 .child(row(
@@ -730,6 +731,7 @@ impl MainWindow {
                 )),
         );
         cards.push(self.archive_settings(t, window, cx));
+        cards.push(self.backup_settings(t, window, cx));
         cards.push(
             card(Some(tr("Text Recognition")), t)
                 .when(!windows_ocr_languages().is_empty(), |d| d.children(ocr_engine_rows(&ocr, t)))
@@ -791,6 +793,36 @@ impl MainWindow {
         let (state, field) = text_field(ElementId::Name(format!("settings-search-{}", self.settings_search.0).into()), self.settings_search.1.clone(), tr("Search settings"), window, cx);
         let search = state.read(cx).as_str().to_string();
         let searching = !search.trim().is_empty();
+        // The sections: all cards, or one group of them (a search looks through all of them).
+        let section = self.settings_section.clone().filter(|_| !searching);
+        let sections = {
+            let mut d = div().flex().flex_wrap().gap(px(2.0)).p(px(2.0)).rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border);
+            for (k, key) in std::iter::once(None).chain(SECTIONS.iter().map(|(s, _)| Some(*s))).enumerate() {
+                let name = key.map(str::to_string);
+                let on = !searching && section == name;
+                let label = key.map_or(tr("All"), tr);
+                d = d.child(
+                    div()
+                        .id(ElementId::Name(format!("set-section-{k}").into()))
+                        .px_3()
+                        .py_1()
+                        .rounded(px((t.radius - 2.0).max(2.0)))
+                        .text_sm()
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(t.accent).text_color(t.accent_text))
+                        .when(!on, |d| d.text_color(t.text_muted).hover(|s| s.bg(t.surface_hover).text_color(t.text)))
+                        .child(label)
+                        .on_click(cx.listener(move |mw, _, _, cx| {
+                            log::debug!("settings section: {}", name.as_deref().unwrap_or("all"));
+                            mw.settings_section = name.clone();
+                            cx.notify();
+                        })),
+                );
+            }
+            d
+        };
+        let cards: Vec<Rows> = cards.into_iter().filter(|c| section.as_deref().is_none_or(|s| section_of(c.title().unwrap_or("")) == s)).collect();
         let shown = setting_rows::render(cards, &search, t);
         let elsewhere = if searching { self.settings_elsewhere(&search, t, cx) } else { None };
         let none = shown.is_empty() && elsewhere.is_none();
@@ -805,6 +837,7 @@ impl MainWindow {
                     d.child(icon_button("close", tr("Clear"), t).on_click(move |_, _, cx| state.update(cx, |s, cx| s.emplace("", cx))))
                 }),
             )
+            .child(sections)
             .children(shown)
             .children(elsewhere)
             .when(none, |d| d.child(muted(search_problem(&search).unwrap_or_else(|| tr("No settings match your search.").into()), t)))
@@ -978,7 +1011,7 @@ impl MainWindow {
                 t,
             ))
         })
-        .child(block(tr("Show a Test Notification"), div().pt_1().child(button("notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+        .child(block(tr("Show a Test Notification"), div().flex().pt_1().child(button("notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(|_, _, cx| {
             let path = captare_core::paths::config_file();
             crate::pipeline::notify(
                 tr("Test notification"),
@@ -995,7 +1028,9 @@ impl MainWindow {
         let label = label.into();
         let open = self.menu.open == Some(MenuKey::Choice(which));
         button(ElementId::Name(format!("choice-{which:?}").into()), "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .min_w(px(170.0))
             .max_w(px(280.0))
+            .justify_between()
             .child(div().min_w_0().truncate().child(label))
             .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
             .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
@@ -1032,6 +1067,7 @@ impl MainWindow {
             })
             .collect(),
             ChoiceMenu::ArchiveFormat => self.archive_format_menu(cx),
+            ChoiceMenu::BackupPlace => self.backup_place_menu(cx),
             ChoiceMenu::TrayClick(n) => super::workflows::action_menu(Some(tray_click(&mut AppState::config(cx).general.clone(), n)), workflow_names(cx), move |a, cx| {
                 AppState::update_config(cx, |c| *tray_click(&mut c.general, n) = a);
                 cx.refresh_windows();
@@ -1064,7 +1100,9 @@ impl MainWindow {
         let label = language_choice_label(&setting);
         let open = self.menu.open == Some(MenuKey::Language);
         button("language", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .min_w(px(170.0))
             .max_w(px(280.0))
+            .justify_between()
             .child(div().min_w_0().truncate().child(label))
             .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
@@ -1083,7 +1121,9 @@ impl MainWindow {
         let label = file_manager_label(&AppState::config(cx).general.file_manager);
         let open = self.menu.open == Some(MenuKey::FileManager);
         button("file-manager", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .min_w(px(170.0))
             .max_w(px(280.0))
+            .justify_between()
             .child(div().min_w_0().truncate().child(label))
             .child(icon("chevron-down", if open { t.accent_text } else { t.text_muted }, 14.0))
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
@@ -1143,15 +1183,29 @@ impl MainWindow {
         let sys = crate::icon_theme::system_theme_cached().map(|s| trf!("System ({theme})", theme = s)).unwrap_or_else(|| tr("System").into());
         let mut opts: Vec<(String, String)> = vec![(crate::icon_theme::BUILTIN.into(), "Captare".into()), (crate::icon_theme::SYSTEM.into(), sys)];
         opts.extend(crate::icon_theme::installed());
-        let mut d = div().flex().flex_wrap().gap_1().justify_end();
+        // One strip, like the other switches (Theme just above).
+        let mut d = div().flex().flex_wrap().justify_end().max_w_full().p(px(2.0)).gap(px(2.0)).rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border);
         for (id, label) in opts {
             let sel = id == current;
-            d = d.child(button(ElementId::Name(format!("it-{id}").into()), label, if sel { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(move |_, _, cx| {
-                let v = id.clone();
-                crate::icon_theme::set(&v);
-                AppState::update_config(cx, |c| c.general.icon_theme = v);
-                cx.refresh_windows();
-            }));
+            d = d.child(
+                div()
+                    .id(ElementId::Name(format!("it-{id}").into()))
+                    .px_3()
+                    .py_1()
+                    .rounded(px((t.radius - 2.0).max(2.0)))
+                    .text_sm()
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .when(sel, |d| d.bg(t.accent).text_color(t.accent_text))
+                    .when(!sel, |d| d.hover(|s| s.bg(t.surface_hover)))
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        let v = id.clone();
+                        crate::icon_theme::set(&v);
+                        AppState::update_config(cx, |c| c.general.icon_theme = v);
+                        cx.refresh_windows();
+                    }),
+            );
         }
         d
     }
@@ -1313,7 +1367,7 @@ impl MainWindow {
                 }))),
         );
         cards.push(
-            card(Some(tr("Backup")), t).child(block(
+            card(Some(tr("Export and Import")), t).child(block(
                 format!("{} {}", tr("Export Settings…"), tr("Import Settings…")),
                 div()
                     .flex()
@@ -1532,6 +1586,21 @@ fn file_manager_label(id: &str) -> String {
         };
     }
     list.into_iter().find(|(i, _)| i == id).map(|(_, l)| l).unwrap_or_else(|| id.trim_end_matches(".desktop").to_string())
+}
+
+/// The groups of cards on the Settings page, by their (English) titles.
+const SECTIONS: [(&str, &[&str]); 6] = [
+    (crate::i18n::n_("General"), &[crate::i18n::n_("General"), crate::i18n::n_("Updates"), crate::i18n::n_("Tray Icon"), crate::i18n::n_("Actions Toolbar"), crate::i18n::n_("Windows Integration"), crate::i18n::n_("Files"), crate::i18n::n_("Debug Log")]),
+    (crate::i18n::n_("Capture"), &[crate::i18n::n_("Capture"), crate::i18n::n_("Scrolling Capture")]),
+    (crate::i18n::n_("Recording"), &[crate::i18n::n_("Screen Recording")]),
+    (crate::i18n::n_("Uploads"), &[crate::i18n::n_("Uploads & Privacy"), crate::i18n::n_("Watch Folders")]),
+    (crate::i18n::n_("Tools"), &[crate::i18n::n_("Text Recognition"), crate::i18n::n_("Screen Color Picker")]),
+    (crate::i18n::n_("History & Storage"), &[crate::i18n::n_("History"), crate::i18n::n_("Archive"), crate::i18n::n_("Backup"), crate::i18n::n_("Export and Import")]),
+];
+
+/// The section a card (by its shown title) is in; General for any not listed.
+fn section_of(title: &str) -> &'static str {
+    SECTIONS.iter().find(|(_, cards)| cards.iter().any(|c| tr(c) == title)).map_or(SECTIONS[0].0, |(s, _)| s)
 }
 
 /// Most buttons in a row of them: more than the tray menu's header or a bar has room for.

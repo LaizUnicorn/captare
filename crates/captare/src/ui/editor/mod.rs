@@ -606,7 +606,7 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
     };
     log::info!("{}editor opens {what} ({}×{})", crate::trail::current(), image.width(), image.height());
     let opts = window_options(image.width(), image.height(), &Prefs::load(), cx);
-    let res = crate::ui::window::open_bare(cx, opts, move |window, cx| {
+    let res = crate::ui::window::open_bare_unremembered(cx, opts, move |window, cx| {
         crate::ui::window::trace_first_frame("Editor", window);
         let view = cx.new(|cx| Editor::new(image, mode, Some(tx), cx));
         let fh = view.read(cx).focus.clone();

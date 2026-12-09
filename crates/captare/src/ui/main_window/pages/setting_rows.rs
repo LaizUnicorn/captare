@@ -43,6 +43,11 @@ pub fn segmented<T: Clone + PartialEq + 'static>(id: &str, options: &[(T, &'stat
     Choices { words, el: widgets::segmented(id, options, selected, on_select, t) }
 }
 
+/// A choice that has only one option: its name, not a switch.
+pub fn only_choice(label: &'static str, t: &Theme) -> Choices {
+    Choices { words: label.to_string(), el: widgets::muted(label, t) }
+}
+
 pub struct SettingRow {
     title: String,
     words: String,
@@ -94,6 +99,10 @@ pub fn card(title: Option<&str>, _: &Theme) -> Rows {
 }
 
 impl Rows {
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
     pub fn child(mut self, p: impl Into<Part>) -> Self {
         self.parts.push(p.into());
         self

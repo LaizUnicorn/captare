@@ -1,0 +1,459 @@
+//! Backups, as set in Settings → Backup (off until turned on).
+//!
+//! Each run packs what is chosen (screenshots, recordings, archives, the history and the
+//! settings) into one archive, made and checked like the archives of old captures (same
+//! format, compression and encryption), and keeps it in a folder or on a destination. Every
+//! few runs it is a full backup; in between only the files changed since the last full one
+//! go in ("Changes"), with the history and settings whole each time. Restoring needs the
+//! last full backup and the newest one after it; both open in 7-Zip, tar or age outside
+//! Captare too. Older backups beyond the number to keep are deleted, never one that a newer
+//! backup still needs.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use anyhow::{anyhow, bail, Context as _, Result};
+use captare_core::config::{ArchiveFormat, Config, Secrets};
+use captare_core::history::History;
+use captare_tools::archive::{self, Group, Lock, Member, Options};
+use captare_upload::browse;
+use captare_upload::UploadData;
+use gpui::{App, AppContext as _};
+
+use crate::i18n::tr;
+use crate::state::AppState;
+use crate::trail::{level, ms};
+
+/// The start of every backup's name; the date and kind follow.
+pub const PREFIX: &str = "Captare Backup ";
+const FULL: &str = "Full";
+const CHANGES: &str = "Changes";
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+/// Set to stop the running backup at the next file.
+pub static CANCEL: AtomicBool = AtomicBool::new(false);
+
+pub fn is_running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+/// What a run did.
+#[derive(Debug, Default, Clone)]
+pub struct Summary {
+    pub name: String,
+    /// Where it went, for display: the folder or the destination's name.
+    pub place: String,
+    pub full: bool,
+    pub files: usize,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    /// Older backups deleted.
+    pub removed: usize,
+    /// When it was made (Unix seconds).
+    pub at: i64,
+}
+
+/// How backups are locked: as archives are, when backups are to be encrypted.
+pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
+    if !cfg.backup.encrypt {
+        return Ok(Lock::None);
+    }
+    let mut c = cfg.clone();
+    c.archive.encrypt = true;
+    crate::archiving::lock(&c, secrets)
+}
+
+/// Whether the next backup is a full one.
+pub fn next_is_full(b: &captare_core::config::BackupSettings) -> bool {
+    b.last_full == 0 || b.full_every <= 1 || b.since_full + 1 >= b.full_every
+}
+
+/// Whether a backup is due at `now` (Unix seconds).
+pub fn is_due(b: &captare_core::config::BackupSettings, now: i64) -> bool {
+    b.enabled && now - b.last_run >= b.interval.hours() * 3600
+}
+
+/// An archive Captare made or a file it is making.
+fn is_archive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".age") || ArchiveFormat::from_file_name(&lower).is_some()
+}
+
+/// Not worth keeping: hidden, system clutter, unfinished.
+fn is_junk(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    name.starts_with('.') || ["desktop.ini", "thumbs.db"].contains(&lower.as_str()) || lower.ends_with(".partial") || lower.ends_with(".tmp")
+}
+
+/// Add the files under `dir` to `out`, named `prefix/…` with `/` separators. `keep` says
+/// which files go in; `skip` folders are left out (the backups themselves).
+fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>) {
+    fn visit(dir: &Path, rel: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>, depth: usize) {
+        if depth > 16 || skip.iter().any(|s| dir.starts_with(s)) {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            log::debug!("cannot read {} for the backup", dir.display());
+            return;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(meta) = e.metadata() else { continue };
+            if is_junk(&name) || meta.file_type().is_symlink() {
+                continue;
+            }
+            let path = e.path();
+            let inner = format!("{rel}/{name}");
+            if meta.is_dir() {
+                visit(&path, &inner, keep, skip, seen, out, depth + 1);
+            } else if meta.is_file() && keep(&name, &meta) && seen.insert(path.clone()) {
+                out.push(Member { path, name: inner, size: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) });
+            }
+        }
+    }
+    visit(dir, prefix, keep, skip, seen, out, 0);
+}
+
+/// The files of a backup: changed since `since` (all when `None`) for captures and
+/// thumbnails, and the history (copied into `work`) and settings whole.
+fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<History>, work: &Path) -> Result<Vec<Member>> {
+    let b = &cfg.backup;
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // Never the backups themselves, nor what a run works with.
+    let skip = vec![b.folder.clone(), work.to_path_buf(), crate::archiving::scratch_dir()];
+    let newer = |m: &std::fs::Metadata| since.is_none_or(|s| m.modified().is_ok_and(|t| t > s));
+    for (on, dir, prefix) in [(b.include_screenshots, &cfg.output.screenshots_dir, "Screenshots"), (b.include_recordings, &cfg.recording.output_dir, "Recordings")] {
+        if !on && !b.include_archives {
+            continue;
+        }
+        // Archives go in when chosen; other files when their folder is.
+        let keep = |name: &str, m: &std::fs::Metadata| if is_archive_name(name) { b.include_archives } else { on } && newer(m);
+        let before = out.len();
+        walk(dir, prefix, &keep, &skip, &mut seen, &mut out);
+        log::debug!("backup: {} files from {} ({prefix})", out.len() - before, dir.display());
+    }
+    if b.include_history {
+        let copy = work.join("history.sqlite3");
+        let _ = std::fs::remove_file(&copy);
+        history.lock().map_err(|_| anyhow!("the history database is unavailable"))?.copy_to(&copy).context("copying the history database")?;
+        let meta = std::fs::metadata(&copy)?;
+        out.push(Member { path: copy, name: "History/history.sqlite3".into(), size: meta.len(), modified: meta.modified().unwrap_or_else(|_| SystemTime::now()) });
+        walk(&captare_core::paths::thumbnails_dir(), "History/thumbnails", &|_, m| newer(m), &skip, &mut seen, &mut out);
+    }
+    if b.include_settings {
+        let before = out.len();
+        walk(&captare_core::paths::config_dir(), "Settings", &|_, _| true, &skip, &mut seen, &mut out);
+        log::debug!("backup: {} settings files", out.len() - before);
+    }
+    Ok(out)
+}
+
+/// Which backups to delete so that `keep` remain: never the newest full backup and those
+/// after it (they need it). `names` are the backups there, in any order.
+pub fn to_remove(names: &[String], keep: usize) -> Vec<String> {
+    let mut all: Vec<&String> = names.iter().filter(|n| n.starts_with(PREFIX)).collect();
+    // The date in the name sorts them oldest first.
+    all.sort();
+    let last_full = all.iter().rposition(|n| n[PREFIX.len()..].contains(FULL));
+    let keep_from = all.len().saturating_sub(keep.max(1));
+    let keep_from = last_full.map_or(keep_from, |f| keep_from.min(f));
+    // The changes after an older full backup that stays need it: keep it too.
+    let mut out: Vec<String> = all[..keep_from].iter().map(|s| (*s).clone()).collect();
+    if let Some(first_kept) = all.get(keep_from)
+        && !first_kept[PREFIX.len()..].contains(FULL)
+        && let Some(base) = all[..keep_from].iter().rposition(|n| n[PREFIX.len()..].contains(FULL))
+    {
+        out.retain(|n| n != all[base]);
+    }
+    out
+}
+
+/// Make a backup now. Blocking.
+pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::archiving_remote::Env, now: chrono::DateTime<chrono::Local>) -> Result<Summary> {
+    let t = std::time::Instant::now();
+    let b = &cfg.backup;
+    let full = next_is_full(b);
+    let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
+    let work = crate::archiving::scratch_dir().join("backup");
+    let _ = std::fs::remove_dir_all(&work);
+    captare_core::fsutil::ensure_private_dir(&work)?;
+    let members = collect(cfg, since, history, &work)?;
+    if members.is_empty() {
+        bail!("{}", tr("Nothing to back up: choose what to back up in Settings → Backup"));
+    }
+    let stem = format!("{PREFIX}{} {}", now.format("%Y-%m-%d %H%M"), if full { FULL } else { CHANGES });
+    let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
+    let mut s = Summary { full, at: now.timestamp(), files: members.len(), bytes_in: members.iter().map(|m| m.size).sum(), ..Default::default() };
+    log::info!("backing up {} files ({} bytes), {}, to {}", s.files, s.bytes_in, if full { "full" } else { "changes since the last full backup" }, b.destination.as_deref().unwrap_or(&b.folder.display().to_string()));
+    match &b.destination {
+        None => {
+            captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
+            let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
+            s.name = made.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            s.bytes_out = made.size;
+            s.place = b.folder.display().to_string();
+            let names: Vec<String> = std::fs::read_dir(&b.folder)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| is_archive_name(n)).collect();
+            for old in to_remove(&names, b.keep as usize) {
+                match std::fs::remove_file(b.folder.join(&old)) {
+                    Ok(()) => {
+                        log::info!("removed the old backup {old}");
+                        s.removed += 1;
+                    }
+                    Err(e) => log::log!(level(log::Level::Warn), "cannot remove the old backup {old}: {e}"),
+                }
+            }
+        }
+        Some(id) => {
+            let out = work.join("out");
+            captare_core::fsutil::ensure_private_dir(&out)?;
+            let made = archive::make(&Group { dir: out, stem: stem.clone(), members, folder: None }, &opts, &CANCEL)?;
+            let options = env.config.uploader_options(id);
+            let folder = crate::archiving_remote::start_folder(id, &options);
+            let listed = env.with(id, None, &CANCEL, |reg, ctx| browse::list(reg, id, ctx, &folder))?;
+            let taken: HashSet<String> = listed.iter().map(|e| e.name.to_lowercase()).collect();
+            let name = archive::free_file_name(&stem, &archive::extension(&opts), |n| taken.contains(&n.to_lowercase()));
+            let up_opts = browse::upload_options(id, &options, &folder).ok_or_else(|| anyhow!("this destination can't upload into a chosen folder"))?;
+            let data = UploadData::File { path: made.path.clone(), name: name.clone(), mime: "application/octet-stream".into() };
+            env.with(id, Some(&up_opts), &CANCEL, |reg, ctx| captare_upload::upload(reg, id, ctx, &data)).context("uploading the backup")?;
+            let listed = env.with(id, None, &CANCEL, |reg, ctx| browse::list(reg, id, ctx, &folder))?;
+            let up = listed.iter().find(|e| !e.is_dir && e.name == name).ok_or_else(|| anyhow!("the uploaded backup {name} isn't on the destination"))?;
+            if up.size.is_some_and(|n| n != made.size) {
+                bail!("the uploaded backup {name} has the wrong size");
+            }
+            log::debug!("{name} is on {id} ({} ms)", ms(t));
+            let _ = std::fs::remove_file(&made.path);
+            s.name = name;
+            s.bytes_out = made.size;
+            s.place = env.name(id);
+            let names: Vec<String> = listed.iter().filter(|e| !e.is_dir && is_archive_name(&e.name)).map(|e| e.name.clone()).collect();
+            for old in to_remove(&names, b.keep as usize) {
+                let Some(e) = listed.iter().find(|e| e.name == old) else { continue };
+                match env.with(id, None, &CANCEL, |reg, ctx| browse::delete(reg, id, ctx, &e.path)) {
+                    Ok(()) => {
+                        log::info!("removed the old backup {old} from {id}");
+                        s.removed += 1;
+                    }
+                    Err(e) => log::log!(level(log::Level::Warn), "cannot remove the old backup {old} from {id}: {e:#}"),
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    log::info!("backup {} made in {}: {} files, {} → {} bytes, {} old backups removed ({} ms)", s.name, s.place, s.files, s.bytes_in, s.bytes_out, s.removed, ms(t));
+    Ok(s)
+}
+
+/// Back up in the background. `manual` runs report success too; automatic ones only problems.
+pub fn run(manual: bool, cx: &mut App) {
+    if is_running() || crate::archiving::is_running() {
+        log::info!("backup not started: {}", if is_running() { "one is running" } else { "archiving is running; tried again later" });
+        if manual {
+            crate::pipeline::notify_text(tr("Backup"), if is_running() { tr("A backup is already running") } else { tr("Archiving is running; back up when it is done") }, cx);
+        }
+        return;
+    }
+    let cfg = AppState::config(cx).clone();
+    let lock = match lock(&cfg, &AppState::get(cx).secrets) {
+        Ok(l) => l,
+        Err(e) => {
+            crate::pipeline::error(tr("Backup"), &e, cx);
+            return;
+        }
+    };
+    RUNNING.store(true, Ordering::SeqCst);
+    CANCEL.store(false, Ordering::SeqCst);
+    cx.refresh_windows();
+    let history = AppState::get(cx).history.clone();
+    let env = crate::archiving_remote::Env { registry: AppState::get(cx).registry.clone(), config: cfg.clone(), secrets: AppState::get(cx).secrets.clone() };
+    log::info!("{} backup started", if manual { "a" } else { "the scheduled" });
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { run_blocking(&cfg, lock, &history, &env, chrono::Local::now()) }).await;
+        cx.update(|cx| {
+            RUNNING.store(false, Ordering::SeqCst);
+            crate::ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
+            match r {
+                Ok(s) => {
+                    AppState::update_config(cx, |c| {
+                        c.backup.last_run = s.at;
+                        if s.full {
+                            c.backup.last_full = s.at;
+                            c.backup.since_full = 0;
+                        } else {
+                            c.backup.since_full += 1;
+                        }
+                    });
+                    if manual {
+                        use crate::ui::widgets::human_size;
+                        let body = trf!("{name} in {place}: {files} files, {before} → {after}", name = s.name, place = s.place, files = s.files, before = human_size(s.bytes_in), after = human_size(s.bytes_out));
+                        crate::pipeline::notify_text(tr("Backup Made"), body, cx);
+                    }
+                }
+                Err(e) => {
+                    // Tried again at the next check, not at once.
+                    let now = chrono::Local::now().timestamp();
+                    AppState::update_config(cx, |c| c.backup.last_run = c.backup.last_run.max(now - c.backup.interval.hours() * 3600 + 3600));
+                    log::error!("the backup failed: {e:#}");
+                    crate::pipeline::error(tr("Backup"), &e, cx);
+                }
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// The schedule: checks every ten minutes, a few minutes after start, whether a backup is
+/// due while backups are on.
+pub fn start(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(3 * 60)).await;
+        loop {
+            let due = cx.update(|cx| is_due(&AppState::config(cx).backup, chrono::Local::now().timestamp()) && !is_running());
+            if due {
+                log::debug!("a scheduled backup is due");
+                cx.update(|cx| run(false, cx));
+            }
+            cx.background_executor().timer(Duration::from_secs(10 * 60)).await;
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(s: &str) -> String {
+        format!("{PREFIX}{s}.7z")
+    }
+
+    #[test]
+    fn old_backups_go_but_not_one_still_needed() {
+        let names = vec![n("2026-01-01 1200 Full"), n("2026-01-02 1200 Changes"), n("2026-01-03 1200 Changes"), n("2026-01-04 1200 Full"), n("2026-01-05 1200 Changes"), "notes.txt".into()];
+        assert_eq!(to_remove(&names, 2), vec![n("2026-01-01 1200 Full"), n("2026-01-02 1200 Changes"), n("2026-01-03 1200 Changes")]);
+        // Keeping three would leave changes without their full backup: it stays.
+        assert_eq!(to_remove(&names, 3), vec![n("2026-01-02 1200 Changes")]);
+        // The newest full backup is never removed, even with "keep 1".
+        assert_eq!(to_remove(&names, 1), vec![n("2026-01-01 1200 Full"), n("2026-01-02 1200 Changes"), n("2026-01-03 1200 Changes")]);
+        assert!(to_remove(&names, 10).is_empty());
+    }
+
+    #[test]
+    fn schedule() {
+        let mut b = captare_core::config::BackupSettings::default();
+        assert!(!is_due(&b, 1_000_000) && next_is_full(&b));
+        b.enabled = true;
+        b.last_run = 1_000_000;
+        assert!(!is_due(&b, 1_000_000 + 23 * 3600) && is_due(&b, 1_000_000 + 24 * 3600));
+        (b.last_full, b.since_full, b.full_every) = (1, 5, 7);
+        assert!(!next_is_full(&b));
+        b.since_full = 6;
+        assert!(next_is_full(&b));
+    }
+
+    /// Full, then changes only, to a folder and to a shared-folder destination; the old
+    /// ones go as set.
+    #[test]
+    fn backs_up_to_a_folder_and_a_destination() {
+        let t = tempfile::tempdir().unwrap();
+        let shots = t.path().join("shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("a.png"), "first").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(shots.join("a.png")).unwrap().set_modified(old).unwrap();
+        let mut cfg = Config::default();
+        cfg.output.screenshots_dir = shots.clone();
+        cfg.recording.output_dir = shots.clone();
+        cfg.archive.format = ArchiveFormat::Zip;
+        (cfg.backup.include_settings, cfg.backup.keep, cfg.backup.full_every) = (false, 2, 3);
+        cfg.backup.folder = t.path().join("backups");
+        std::fs::create_dir_all(t.path().join("share")).unwrap();
+        let mut o = toml::Table::new();
+        o.insert("directory".into(), toml::Value::String(t.path().join("share").to_str().unwrap().into()));
+        cfg.uploaders.insert("shared_folder".into(), o);
+        let h = Mutex::new(History::open_in_memory().unwrap());
+        let members = |p: &Path| {
+            let mut v = Vec::new();
+            archive::read(p, &mut |name, _| {
+                // Not the thumbnails the computer running the test happens to have.
+                if !name.starts_with("History/thumbnails/") {
+                    v.push(name.to_string());
+                }
+                Ok(true)
+            })
+            .unwrap();
+            v.sort();
+            v
+        };
+        for dest in [None, Some("shared_folder".to_string())] {
+            cfg.backup.destination = dest.clone();
+            (cfg.backup.last_full, cfg.backup.since_full) = (0, 0);
+            let place = if dest.is_some() { t.path().join("share") } else { cfg.backup.folder.clone() };
+            let mut made = Vec::new();
+            for minute in 0..4i64 {
+                let env = crate::archiving_remote::Env { registry: std::sync::Arc::new(captare_upload::Registry::new(vec![])), config: cfg.clone(), secrets: Secrets::default() };
+                let at = chrono::Local::now() - chrono::Duration::minutes(30 - minute);
+                if minute == 1 {
+                    std::fs::write(shots.join("b.png"), "second").unwrap();
+                }
+                let s = run_blocking(&cfg, Lock::None, &h, &env, at).unwrap();
+                assert!(place.join(&s.name).exists(), "{dest:?} {}", s.name);
+                made.push((s.name.clone(), members(&place.join(&s.name))));
+                cfg.backup.last_run = s.at;
+                if s.full {
+                    (cfg.backup.last_full, cfg.backup.since_full) = (s.at, 0);
+                } else {
+                    cfg.backup.since_full += 1;
+                }
+            }
+            assert!(made[0].0.ends_with("Full.zip") && made[1].0.ends_with("Changes.zip") && made[3].0.ends_with("Full.zip"), "{made:?}");
+            assert_eq!(made[0].1, ["History/history.sqlite3", "Screenshots/a.png"]);
+            // Only the new file and the history.
+            assert_eq!(made[1].1, ["History/history.sqlite3", "Screenshots/b.png"]);
+            // Keep 2: the newest two, and the full backup the older of them needs.
+            let mut left: Vec<String> = std::fs::read_dir(&place).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(PREFIX)).collect();
+            left.sort();
+            assert_eq!(left, [made[0].0.clone(), made[2].0.clone(), made[3].0.clone()]);
+            let _ = std::fs::remove_file(shots.join("b.png"));
+        }
+    }
+
+    #[test]
+    fn collects_what_is_chosen() {
+        let t = tempfile::tempdir().unwrap();
+        let shots = t.path().join("shots");
+        std::fs::create_dir_all(shots.join("2026-01")).unwrap();
+        for f in ["2026-01/a.png", "b.png", "2025-12.7z", ".hidden", "c.png.partial"] {
+            std::fs::write(shots.join(f), "x").unwrap();
+        }
+        let mut cfg = Config::default();
+        cfg.output.screenshots_dir = shots.clone();
+        cfg.recording.output_dir = shots.clone();
+        cfg.backup.folder = shots.join("backups");
+        (cfg.backup.include_history, cfg.backup.include_settings) = (false, false);
+        std::fs::create_dir_all(&cfg.backup.folder).unwrap();
+        std::fs::write(cfg.backup.folder.join(n("2026-01-01 1200 Full")), "x").unwrap();
+        let h = Mutex::new(History::open_in_memory().unwrap());
+        let work = t.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let names = |cfg: &Config| {
+            let mut v: Vec<String> = collect(cfg, None, &h, &work).unwrap().into_iter().map(|m| m.name).collect();
+            v.sort();
+            v
+        };
+        // The same folder twice counts once; no backups, hidden or unfinished files.
+        assert_eq!(names(&cfg), ["Screenshots/2025-12.7z", "Screenshots/2026-01/a.png", "Screenshots/b.png"]);
+        cfg.backup.include_archives = false;
+        assert_eq!(names(&cfg), ["Screenshots/2026-01/a.png", "Screenshots/b.png"]);
+        (cfg.backup.include_archives, cfg.backup.include_screenshots, cfg.backup.include_recordings) = (true, false, false);
+        assert_eq!(names(&cfg), ["Screenshots/2025-12.7z"]);
+        cfg.backup.include_history = true;
+        assert!(names(&cfg).contains(&"History/history.sqlite3".to_string()));
+        // Changes only: nothing is newer than now.
+        assert!(collect(&cfg, Some(SystemTime::now() + Duration::from_secs(60)), &h, &work).unwrap().iter().all(|m| m.name.starts_with("History/")));
+    }
+}

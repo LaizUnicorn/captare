@@ -84,7 +84,7 @@ pub fn show_message(heading: &str, message: &str, cx: &mut gpui::App) {
     let lines = message.chars().count() / 60 + message.lines().count();
     let h = (150.0 + 20.0 * lines as f32).min(480.0);
     let opts = crate::ui::window::tool_window_options(heading, 480.0, h, (360.0, 160.0), cx);
-    match crate::ui::window::open(cx, opts, |window, cx| {
+    match crate::ui::window::open_dialog(cx, opts, |window, cx| {
         let view = cx.new(|cx| MessageView { heading: heading_s.clone(), message: message_s.clone(), focus: cx.focus_handle() });
         view.read(cx).focus.clone().focus(window, cx);
         view

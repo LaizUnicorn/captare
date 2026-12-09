@@ -51,7 +51,7 @@ impl Env {
         UploadSettings { random_file_name: false, ..self.config.upload.clone() }
     }
 
-    fn with<R>(&self, id: &str, options: Option<&toml::Table>, cancel: &AtomicBool, f: impl FnOnce(&Registry, &UploadContext) -> R) -> R {
+    pub(crate) fn with<R>(&self, id: &str, options: Option<&toml::Table>, cancel: &AtomicBool, f: impl FnOnce(&Registry, &UploadContext) -> R) -> R {
         let own = self.config.uploader_options(id);
         let settings = self.settings();
         let progress = |_: u64, _: u64| {};
@@ -100,7 +100,7 @@ fn folder_option(id: &str) -> &'static str {
 
 /// The folder Captare uploads to on `id` (the fixed part of its folder option), where the
 /// walk starts. `""` is the destination's root.
-fn start_folder(id: &str, options: &toml::Table) -> String {
+pub(crate) fn start_folder(id: &str, options: &toml::Table) -> String {
     let v = options.get(folder_option(id)).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if service(id) == "google_drive" {
         return v;

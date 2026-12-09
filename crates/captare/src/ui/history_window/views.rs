@@ -1,5 +1,6 @@
 //! The entry list, thumbnail grid, toolbar and statistics view.
 
+use crate::ui::clicks::Click;
 use super::*;
 
 impl HistoryWindow {
@@ -305,11 +306,17 @@ impl HistoryWindow {
                 hw.menu.close();
                 hw.dropdown = None;
                 hw.focus.focus(window, cx);
-                if ev.click_count() >= 2 {
-                    hw.select(id, cx);
-                    hw.open_entry(id, window, cx);
-                } else {
-                    hw.click_entry(id, &ev.modifiers(), cx);
+                match hw.clicks.classify(id, ev.click_count(), !ev.modifiers().modified(), std::time::Instant::now()) {
+                    Click::Double => {
+                        hw.select(id, cx);
+                        hw.open_entry(id, window, cx);
+                    }
+                    Click::Slow => {
+                        hw.select(id, cx);
+                        hw.panel_hidden = !hw.panel_hidden;
+                        cx.notify();
+                    }
+                    Click::Single => hw.click_entry(id, &ev.modifiers(), cx),
                 }
             }))
             .on_mouse_down(
@@ -373,11 +380,17 @@ impl HistoryWindow {
                         hw.menu.close();
                         hw.dropdown = None;
                         hw.focus.focus(window, cx);
-                        if ev.click_count() >= 2 {
-                            hw.select(id, cx);
-                            hw.open_entry(id, window, cx);
-                        } else {
-                            hw.click_entry(id, &ev.modifiers(), cx);
+                        match hw.clicks.classify(id, ev.click_count(), !ev.modifiers().modified(), std::time::Instant::now()) {
+                            Click::Double => {
+                                hw.select(id, cx);
+                                hw.open_entry(id, window, cx);
+                            }
+                            Click::Slow => {
+                                hw.select(id, cx);
+                                hw.panel_hidden = !hw.panel_hidden;
+                                cx.notify();
+                            }
+                            Click::Single => hw.click_entry(id, &ev.modifiers(), cx),
                         }
                     }))
                     .on_mouse_down(
@@ -534,6 +547,21 @@ impl HistoryWindow {
             .flex_col()
             .gap_3()
             .child(summary)
+            .children(self.archive_stats.as_ref().map(|a| {
+                card(Some(tr("Archives")), t).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_8()
+                        .child(stat_block(a.archives.to_string(), tr("Archives"), t))
+                        .child(stat_block(a.files.to_string(), tr("Files in Archives"), t))
+                        .child(stat_block(human_size(a.bytes), tr("Before Packing"), t))
+                        .child(stat_block(human_size(a.packed), tr("Archive Size"), t))
+                        .child(stat_block(a.encrypted.to_string(), tr("Encrypted"), t))
+                        .child(stat_block(a.on_destinations.to_string(), tr("On Destinations"), t))
+                        .when(a.missing > 0, |d| d.child(stat_block(a.missing.to_string(), tr("Moved or Deleted"), t))),
+                )
+            }))
             .child(
                 card(Some(tr("Last 30 Days")), t).child(chart).child(
                     div()

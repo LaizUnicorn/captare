@@ -84,6 +84,9 @@
 "Archive" = "Archiwum"
 
 # crates/captare/src/archiving.rs
+"A backup is running; archive when it is done" = "Trwa tworzenie kopii zapasowej; archiwizuj, gdy się zakończy"
+
+# crates/captare/src/archiving.rs
 "{n} file changed since it was packed and was kept" = { one = "{n} plik zmienił się od czasu spakowania i został zachowany", few = "{n} pliki zmieniły się od czasu spakowania i zostały zachowane", many = "{n} plików zmieniło się od czasu spakowania i zostało zachowanych" }
 
 # crates/captare/src/archiving.rs
@@ -103,6 +106,9 @@
 
 # crates/captare/src/archiving.rs
 "Nothing is old enough to archive" = "Nic nie jest wystarczająco stare, aby to zarchiwizować"
+
+# crates/captare/src/backup.rs
+"Nothing to back up: choose what to back up in Settings → Backup" = "Nie ma czego kopiować: wybierz, co kopiować, w Ustawienia → Kopia zapasowa"
 
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (zapasowe miejsca docelowe również zawiodły: {names})"
@@ -1207,9 +1213,6 @@
 "Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically." = "Kliknij efekt, aby edytować jego ustawienia. Efekty są stosowane od góry do dołu; zmiany są zapisywane automatycznie."
 
 # crates/captare/src/ui/effects.rs
-"Close Effect List" = "Zamknij listę efektów"
-
-# crates/captare/src/ui/effects.rs
 "Add Effect" = "Dodaj efekt"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs
@@ -1217,6 +1220,237 @@
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/actions.rs
 "Task failed" = "Zadanie nie powiodło się"
+
+# crates/captare/src/ui/effects.rs
+"Set an exact width and height" = "Ustaw dokładną szerokość i wysokość"
+
+# crates/captare/src/ui/effects.rs
+"Make it larger or smaller by a percentage" = "Powiększ lub pomniejsz o procent"
+
+# crates/captare/src/ui/effects.rs
+"Turn it by any angle" = "Obróć o dowolny kąt"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it left to right" = "Odbij w poziomie"
+
+# crates/captare/src/ui/effects.rs
+"Mirror it top to bottom" = "Odbij w pionie"
+
+# crates/captare/src/ui/effects.rs
+"Cut away the edges" = "Odetnij krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"Cut away plain borders" = "Odetnij jednolite obramowania"
+
+# crates/captare/src/ui/effects.rs
+"Round off the corners" = "Zaokrąglij rogi"
+
+# crates/captare/src/ui/effects.rs
+"Add space around it" = "Dodaj odstęp wokół"
+
+# crates/captare/src/ui/effects.rs
+"Fit it to a fixed aspect ratio" = "Dopasuj do stałych proporcji"
+
+# crates/captare/src/ui/effects.rs
+"Slant it sideways or up and down" = "Pochyl w poziomie lub w pionie"
+
+# crates/captare/src/ui/effects.rs
+"A plain border around it" = "Zwykłe obramowanie wokół"
+
+# crates/captare/src/ui/effects.rs
+"Transparent space around it" = "Przezroczysty odstęp wokół"
+
+# crates/captare/src/ui/effects.rs
+"A border with gradients and dashes" = "Obramowanie z gradientami i kreskami"
+
+# crates/captare/src/ui/effects.rs
+"Fill see-through parts with a color" = "Wypełnij przezroczyste części kolorem"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a gradient" = "Umieść na gradiencie"
+
+# crates/captare/src/ui/effects.rs
+"Put it on a picture" = "Umieść na obrazie"
+
+# crates/captare/src/ui/effects.rs
+"Show see-through parts as a checkerboard" = "Pokaż przezroczyste części jako szachownicę"
+
+# crates/captare/src/ui/effects.rs
+"Stamp text in a corner" = "Umieść tekst w rogu"
+
+# crates/captare/src/ui/effects.rs
+"Stamp a logo in a corner" = "Umieść logo w rogu"
+
+# crates/captare/src/ui/effects.rs
+"Place another picture on it" = "Nałóż na to inny obraz"
+
+# crates/captare/src/ui/effects.rs
+"Write text on it" = "Napisz na tym tekst"
+
+# crates/captare/src/ui/effects.rs
+"Text with outline and shadow" = "Tekst z konturem i cieniem"
+
+# crates/captare/src/ui/effects.rs
+"Scatter pictures across it" = "Rozsyp obrazy po całości"
+
+# crates/captare/src/ui/effects.rs
+"Make it partly see-through" = "Spraw, by była częściowo przezroczysta"
+
+# crates/captare/src/ui/effects.rs
+"Only black and white, no grays" = "Tylko czerń i biel, bez szarości"
+
+# crates/captare/src/ui/effects.rs
+"Lighter or darker" = "Jaśniej lub ciemniej"
+
+# crates/captare/src/ui/effects.rs
+"Tint it with one color" = "Zabarw jednym kolorem"
+
+# crates/captare/src/ui/effects.rs
+"More or less difference between light and dark" = "Większa lub mniejsza różnica między jasnym a ciemnym"
+
+# crates/captare/src/ui/effects.rs
+"Brighten or darken the midtones" = "Rozjaśnij lub przyciemnij półcienie"
+
+# crates/captare/src/ui/effects.rs
+"Remove the color" = "Usuń kolor"
+
+# crates/captare/src/ui/effects.rs
+"Shift every color around the color wheel" = "Przesuń wszystkie kolory po kole barw"
+
+# crates/captare/src/ui/effects.rs
+"Turn it into a negative" = "Zamień na negatyw"
+
+# crates/captare/src/ui/effects.rs
+"Mix the color channels by hand" = "Ręcznie mieszaj kanały kolorów"
+
+# crates/captare/src/ui/effects.rs
+"A faded instant-photo look" = "Wyblakły wygląd zdjęcia natychmiastowego"
+
+# crates/captare/src/ui/effects.rs
+"Swap one color for another" = "Zamień jeden kolor na inny"
+
+# crates/captare/src/ui/effects.rs
+"Stronger or weaker colors" = "Mocniejsze lub słabsze kolory"
+
+# crates/captare/src/ui/effects.rs
+"Adjust one range of colors" = "Dostosuj jeden zakres kolorów"
+
+# crates/captare/src/ui/effects.rs
+"An old brown photo look" = "Wygląd starej brązowej fotografii"
+
+# crates/captare/src/ui/effects.rs
+"Soften it evenly" = "Zmiękcz równomiernie"
+
+# crates/captare/src/ui/effects.rs
+"Fewer bits for each color" = "Mniej bitów na kolor"
+
+# crates/captare/src/ui/effects.rs
+"Keep only the edges" = "Zostaw tylko krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"A raised, stamped look" = "Wypukły, tłoczony wygląd"
+
+# crates/captare/src/ui/effects.rs
+"A smooth, natural blur" = "Gładkie, naturalne rozmycie"
+
+# crates/captare/src/ui/effects.rs
+"A soft light around it" = "Miękka poświata wokół"
+
+# crates/captare/src/ui/effects.rs
+"Your own filter kernel" = "Własne jądro filtra"
+
+# crates/captare/src/ui/effects.rs
+"A strong sharpen" = "Mocne wyostrzenie"
+
+# crates/captare/src/ui/effects.rs
+"A line around its shape" = "Linia wokół kształtu"
+
+# crates/captare/src/ui/effects.rs
+"Big square pixels" = "Duże kwadratowe piksele"
+
+# crates/captare/src/ui/effects.rs
+"A mirror image below it" = "Odbicie lustrzane pod spodem"
+
+# crates/captare/src/ui/effects.rs
+"Shift the red, green and blue apart" = "Rozsuń kanały czerwony, zielony i niebieski"
+
+# crates/captare/src/ui/effects.rs
+"A shadow behind it" = "Cień za spodem"
+
+# crates/captare/src/ui/effects.rs
+"Crisper details" = "Wyraźniejsze szczegóły"
+
+# crates/captare/src/ui/effects.rs
+"Cut it into shifted strips" = "Potnij na przesunięte paski"
+
+# crates/captare/src/ui/effects.rs
+"Even out small specks" = "Wygładź drobne plamki"
+
+# crates/captare/src/ui/effects.rs
+"Ragged, torn paper edges" = "Postrzępione, rozdarte krawędzie papieru"
+
+# crates/captare/src/ui/effects.rs
+"Wavy edges" = "Faliste krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"Stretch the tones to the full range" = "Rozciągnij tony na pełny zakres"
+
+# crates/captare/src/ui/effects.rs
+"Like a longer or shorter exposure" = "Jak dłuższy lub krótszy czas naświetlania"
+
+# crates/captare/src/ui/effects.rs
+"Set the black, white and middle points" = "Ustaw punkt czerni, bieli i środka"
+
+# crates/captare/src/ui/effects.rs
+"Fewer shades, poster-like" = "Mniej odcieni, jak na plakacie"
+
+# crates/captare/src/ui/effects.rs
+"Invert the brightest tones" = "Odwróć najjaśniejsze tony"
+
+# crates/captare/src/ui/effects.rs
+"Black or white by brightness" = "Czerń lub biel według jasności"
+
+# crates/captare/src/ui/effects.rs
+"Boost dull colors, spare strong ones" = "Wzmocnij blade kolory, oszczędź mocne"
+
+# crates/captare/src/ui/effects.rs
+"Warmer or cooler, greener or pinker" = "Cieplej lub chłodniej, bardziej zielono lub różowo"
+
+# crates/captare/src/ui/effects.rs
+"Swap the red, green and blue" = "Zamień czerwony, zielony i niebieski"
+
+# crates/captare/src/ui/effects.rs
+"Darken the edges" = "Przyciemnij krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"Add film grain" = "Dodaj ziarno filmowe"
+
+# crates/captare/src/ui/effects.rs
+"A blur in one direction" = "Rozmycie w jednym kierunku"
+
+# crates/captare/src/ui/effects.rs
+"Remove noise, keep the edges" = "Usuń szum, zachowaj krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"Sharpen with fine control" = "Wyostrz z precyzyjną kontrolą"
+
+# crates/captare/src/ui/effects.rs
+"A window title bar around it" = "Pasek tytułu okna wokół"
+
+# crates/captare/src/ui/effects.rs
+"A shadow inside the edges" = "Cień wewnątrz krawędzi"
+
+# crates/captare/src/ui/effects.rs
+"Fade the edges out" = "Wygaś krawędzie"
+
+# crates/captare/src/ui/effects.rs
+"Lay a gradient over it" = "Nałóż gradient"
+
+# crates/captare/src/ui/effects.rs
+"Search Effects" = "Szukaj efektów"
+
+# crates/captare/src/ui/effects.rs
+"No effect matches the search" = "Żaden efekt nie pasuje do wyszukiwania"
 
 # crates/captare/src/ui/effects.rs
 "Image Effects: {name}" = "Efekty obrazu: {name}"
@@ -1547,6 +1781,27 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Last 30 Days" = "Ostatnie 30 dni"
+
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/backup.rs
+"Archives" = "Archiwa"
+
+# crates/captare/src/ui/history_window/views.rs
+"Files in Archives" = "Pliki w archiwach"
+
+# crates/captare/src/ui/history_window/views.rs
+"Before Packing" = "Przed spakowaniem"
+
+# crates/captare/src/ui/history_window/views.rs
+"Archive Size" = "Rozmiar archiwów"
+
+# crates/captare/src/ui/history_window/views.rs
+"Encrypted" = "Zaszyfrowane"
+
+# crates/captare/src/ui/history_window/views.rs
+"On Destinations" = "W miejscach docelowych"
+
+# crates/captare/src/ui/history_window/views.rs
+"Moved or Deleted" = "Przeniesione lub usunięte"
 
 # crates/captare/src/ui/main_window/history.rs
 "the link leads to a web page, not to the file itself" = "link prowadzi do strony internetowej, a nie do samego pliku"
@@ -2703,6 +2958,72 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Never" = "Nigdy"
 
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Automatically" = "Twórz kopie automatycznie"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Keep copies of your captures, archives, history and settings in a folder or on a destination. Each backup is one archive, made and checked like the archives above, that opens outside Captare too" = "Przechowuj kopie zrzutów, archiwów, historii i ustawień w folderze lub w miejscu docelowym. Każda kopia to jedno archiwum, tworzone i sprawdzane jak archiwa powyżej, które otwiera się też poza Captare"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"How Often" = "Jak często"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Last Backup" = "Ostatnia kopia"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the screenshots folder" = "Kopiuj folder zrzutów ekranu"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the recordings folder" = "Kopiuj folder nagrań"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the archives in those folders, encrypted ones included" = "Kopiuj archiwa z tych folderów, także zaszyfrowane"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up the history and its thumbnails" = "Kopiuj historię i jej miniatury"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Kopiuj ustawienia, przepływy pracy i własne programy wysyłające. Hasła i klucze pozostają zaszyfrowane dla tego komputera"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up To" = "Kopiuj do"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Folder (inny dysk, pendrive, udział sieciowy) lub jedno z miejsc docelowych"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backup Folder" = "Folder kopii"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups to Keep" = "Liczba zachowanych kopii"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Older ones are deleted, never a full backup that newer ones need" = "Starsze są usuwane, nigdy pełna kopia potrzebna nowszym"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Full Backup Every" = "Pełna kopia co"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full" = "Kopie pośrednie zawierają tylko zmiany od ostatniej pełnej, z całą historią i ustawieniami. 1: każda kopia jest pełna"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup" = { one = "{n} kopię", few = "{n} kopie", many = "{n} kopii" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Encrypt Backups" = "Szyfruj kopie"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above" = "Zabezpieczaj kopie jak archiwa, kluczem lub hasłem ustawionym w sekcji Archiwum powyżej"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back Up Now" = "Utwórz kopię teraz"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Open Backup Folder" = "Otwórz folder kopii"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backing Up…" = "Tworzenie kopii…"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Pytaj przed przesłaniem dużych plików"
 
@@ -2890,7 +3211,22 @@
 "Cannot open the folder dialog" = "Nie można otworzyć okna wyboru folderu"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Export and Import" = "Eksport i import"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Kopia zapasowa"
+
+# crates/captare/src/backup.rs
+"A backup is already running" = "Kopia zapasowa już trwa"
+
+# crates/captare/src/backup.rs
+"Archiving is running; back up when it is done" = "Trwa archiwizacja; utwórz kopię, gdy się zakończy"
+
+# crates/captare/src/backup.rs
+"{name} in {place}: {files} files, {before} → {after}" = "{name} w {place}: plików: {files}, {before} → {after}"
+
+# crates/captare/src/backup.rs
+"Backup Made" = "Utworzono kopię zapasową"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export Settings…" = "Eksportuj ustawienia…"
@@ -3233,6 +3569,12 @@
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Recording" = "Nagrywanie"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads" = "Przesyłanie"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"History & Storage" = "Historia i pamięć"
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Stop" = "Zatrzymaj"
@@ -3731,6 +4073,24 @@
 
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Private key saved to {path}. Keep a copy somewhere safe" = "Klucz prywatny zapisano w {path}. Przechowuj kopię w bezpiecznym miejscu"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Hourly" = "Co godzinę"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every 6 Hours" = "Co 6 godzin"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Daily" = "Codziennie"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Weekly" = "Co tydzień"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Monthly" = "Co miesiąc"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A Folder" = "Folder"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Skracanie…"
@@ -4690,7 +5050,7 @@
 "Preview" = "Podgląd"
 
 # crates/captare/src/ui/archive_window.rs
-"Select a file to see it here; double-click to view it full size" = "Wybierz plik, aby go tu zobaczyć; kliknij dwukrotnie, aby wyświetlić go w pełnym rozmiarze"
+"Select a file to see it here. Double-click to open it in its program; click it again more slowly to hide this panel" = "Wybierz plik, aby zobaczyć go tutaj. Dwukrotne kliknięcie otwiera go w jego programie; wolniejsze ponowne kliknięcie ukrywa ten panel"
 
 # crates/captare/src/ui/archive_window.rs
 "Inside the Archive" = "Zawartość archiwum"

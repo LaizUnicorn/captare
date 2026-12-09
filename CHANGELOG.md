@@ -3,6 +3,31 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.13 - 2026-12-09
+
+### Added
+- Every window opens where you left it: the same place, size and screen, maximized or full
+  screen if it was. Questions open where the last one was, at the size their text needs
+- Backups (Settings → Backup, off until turned on): choose what to back up (screenshots,
+  recordings, archives, history, settings), where to (a folder or a destination) and how
+  often. Each backup is one archive that opens outside Captare too, encrypted if you like; a
+  full backup every few runs and only the changes in between, with old ones removed
+- Stats show your archives: how many, the files in them, their size before and after
+  packing, how many are encrypted or kept on destinations
+
+### Improved
+- Image Effects: adding an effect opens a tidy list with a search box, the categories as
+  tabs and a card for each effect saying what it does; an open effect's settings sit under
+  a line in its card instead of a heavy colored block
+- Settings: tabs at the top show one group at a time (General, Capture, Recording, Uploads,
+  Tools, History & Storage); number boxes and drop-downs line up, Icons is a switch like
+  Theme, and a choice with only one option is no longer shown as a switch. The old "Backup"
+  card for exporting and importing settings is now "Export and Import"
+- The log now also notes double clicks, where windows are saved, the kind of search typed
+  (never the text), effects added, Settings tabs and every backup step
+- In History and the Archive a double click opens the file in its program, whatever kind
+  it is; clicking the same file again more slowly shows or hides the side panel
+
 ## 0.1.12 - 2026-12-09
 
 ### Added

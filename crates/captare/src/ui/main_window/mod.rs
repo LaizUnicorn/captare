@@ -84,6 +84,8 @@ pub struct MainWindow {
     archive_key_error: Option<String>,
     /// Settings: what the search box starts with, and how often it was set from outside.
     settings_search: (u32, String),
+    /// The Settings section shown on its own (`None`: all of them).
+    settings_section: Option<String>,
     /// Debug builds: open this submenu index once the test menu is shown.
     #[cfg(debug_assertions)]
     test_menu: Option<(String, Option<usize>)>,
@@ -214,6 +216,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 archive_key_draft: String::new(),
                 archive_key_error: None,
                 settings_search: (0, String::new()),
+                settings_section: None,
                 #[cfg(debug_assertions)]
                 test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
                     Some((n, i)) => (n.to_string(), i.parse().ok()),
@@ -406,6 +409,8 @@ enum ChoiceMenu {
     WorkflowFallback(u16, u8),
     /// The format of new archives.
     ArchiveFormat,
+    /// Where backups go.
+    BackupPlace,
     /// What clicking the tray icon does: 0 left, 1 double, 2 triple, 3 middle.
     TrayClick(u8),
     /// Add a button to one of the rows of buttons.

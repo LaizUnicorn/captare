@@ -145,6 +145,10 @@ pub struct HistoryWindow {
     sort: HistorySort,
     /// Plays the selected entry's file in the side panel.
     player: Option<Entity<crate::ui::player::Player>>,
+    /// Tells a quick double click (open) from a slow one (side panel).
+    clicks: crate::ui::clicks::Clicks,
+    /// The side panel was put away with a slow double click.
+    panel_hidden: bool,
     /// Scroll state of the (virtualized) list view.
     list_scroll: gpui::UniformListScrollHandle,
     /// Scroll state of the grid view.
@@ -181,6 +185,8 @@ pub struct HistoryWindow {
     search: Entity<EditableTextState>,
     tags: Entity<EditableTextState>,
     stats: Option<Result<HistoryStats, String>>,
+    /// The archives, for the statistics (none when nothing was archived).
+    archive_stats: Option<ArchiveStats>,
     /// The view options last written to the config (saved again only when they change).
     saved_prefs: captare_core::config::HistoryViewPrefs,
     focus: FocusHandle,
@@ -263,6 +269,8 @@ fn open_view(stats: bool, cx: &mut App) {
                 error: None,
                 notice: None,
                 player: None,
+                clicks: Default::default(),
+                panel_hidden: false,
                 sort: HistorySort::Newest,
                 list_scroll: gpui::UniformListScrollHandle::new(),
                 grid_scroll: gpui::ScrollHandle::new(),
@@ -290,6 +298,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 search,
                 tags,
                 stats: None,
+                archive_stats: None,
                 saved_prefs: Default::default(),
                 focus,
                 _subs: subs,
@@ -414,16 +423,25 @@ impl HistoryWindow {
             let st = cx
                 .background_spawn(async move {
                     match hist.lock() {
-                        Ok(h) => h.stats().map_err(|e| format!("{e:#}")),
+                        Ok(h) => {
+                            let archives = h.archive_summaries().inspect_err(|e| log::warn!("cannot read the archive records for the statistics: {e:#}")).unwrap_or_default();
+                            drop(h);
+                            h_stats(&hist).map(|st| (st, ArchiveStats::of(&archives)))
+                        }
                         Err(_) => Err(tr("The history database is unavailable.").to_string()),
                     }
                 })
                 .await;
+            let (st, archives) = match st {
+                Ok((st, a)) => (Ok(st), a),
+                Err(e) => (Err(e), None),
+            };
             if let Err(e) = &st {
                 crate::trail::error("cannot read the history statistics", e);
             }
             let _ = this.update(cx, |hw, cx| {
                 hw.stats = Some(st);
+                hw.archive_stats = archives;
                 cx.notify();
             });
         })
@@ -1066,7 +1084,7 @@ impl HistoryWindow {
         let toolbar = self.toolbar(&t, narrow, cx);
         let selected = self.selected_entry().cloned();
         let bulk = self.marked.len() > 1;
-        let show_preview = selected.is_some() && self.view != View::Stats;
+        let show_preview = selected.is_some() && self.view != View::Stats && !self.panel_hidden;
         let list_width = if show_preview { width - 300.0 } else { width };
         let body = match self.view {
             View::List => self.list(&t, list_width, cx),
@@ -1297,5 +1315,66 @@ mod tests {
         assert_eq!(from.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
         assert_eq!(to.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
         assert_eq!(custom_bounds("", "x"), (None, None));
+    }
+}
+
+fn h_stats(hist: &std::sync::Mutex<captare_core::history::History>) -> Result<HistoryStats, String> {
+    match hist.lock() {
+        Ok(h) => h.stats().map_err(|e| format!("{e:#}")),
+        Err(_) => Err(tr("The history database is unavailable.").to_string()),
+    }
+}
+
+/// The archives in numbers: those on this computer and on destinations, encrypted or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ArchiveStats {
+    pub archives: u64,
+    pub files: u64,
+    /// What the files took before packing.
+    pub bytes: u64,
+    /// What the archives take, where it is known.
+    pub packed: u64,
+    pub encrypted: u64,
+    pub on_destinations: u64,
+    /// Archives on this computer that are gone (moved or deleted).
+    pub missing: u64,
+}
+
+impl ArchiveStats {
+    /// `None` when nothing was archived. Reads the headers of the archives on this computer
+    /// to tell which are encrypted; those on destinations by their name (`.age`).
+    fn of(list: &[captare_core::history::ArchiveSummary]) -> Option<ArchiveStats> {
+        if list.is_empty() {
+            return None;
+        }
+        let t = std::time::Instant::now();
+        let mut s = ArchiveStats::default();
+        for a in list {
+            s.archives += 1;
+            s.files += a.files;
+            s.bytes += a.bytes;
+            match &a.remote {
+                Some(r) => {
+                    s.on_destinations += 1;
+                    s.packed += r.size.unwrap_or(0);
+                    if r.path.to_ascii_lowercase().ends_with(".age") || a.archive.to_string_lossy().to_ascii_lowercase().ends_with(".age") {
+                        s.encrypted += 1;
+                    }
+                }
+                None => match std::fs::metadata(&a.archive) {
+                    Ok(m) => {
+                        s.packed += m.len();
+                        match captare_tools::archive::locked(&a.archive) {
+                            Ok(captare_tools::archive::Locked::No) => {}
+                            Ok(_) => s.encrypted += 1,
+                            Err(e) => log::debug!("cannot tell whether {} is encrypted: {e:#}", a.archive.display()),
+                        }
+                    }
+                    Err(_) => s.missing += 1,
+                },
+            }
+        }
+        log::debug!("archive statistics: {s:?} ({} ms)", t.elapsed().as_millis());
+        Some(s)
     }
 }

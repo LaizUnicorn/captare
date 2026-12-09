@@ -45,6 +45,8 @@ pub struct Config {
     pub notifications: NotificationSettings,
     /// Archiving of old captures (off by default).
     pub archive: ArchiveSettings,
+    /// Backups of captures, archives, history and settings (off by default).
+    pub backup: BackupSettings,
     /// The debug log.
     pub logging: crate::logs::Logging,
     /// The bar of actions that stays on the screen.
@@ -1080,6 +1082,7 @@ impl Default for Config {
             ai: AiSettings::default(),
             notifications: NotificationSettings::default(),
             archive: ArchiveSettings::default(),
+            backup: BackupSettings::default(),
             logging: Default::default(),
             actions_toolbar: ActionsToolbar::default(),
             load_error: None,
@@ -1236,6 +1239,96 @@ impl Default for ArchiveSettings {
             public_keys: Vec::new(),
             key_file: None,
             last_run: String::new(),
+        }
+    }
+}
+
+/// How often backups are made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupInterval {
+    Hourly,
+    EverySixHours,
+    #[default]
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl BackupInterval {
+    pub const ALL: [BackupInterval; 5] = [Self::Hourly, Self::EverySixHours, Self::Daily, Self::Weekly, Self::Monthly];
+
+    pub fn hours(self) -> i64 {
+        match self {
+            Self::Hourly => 1,
+            Self::EverySixHours => 6,
+            Self::Daily => 24,
+            Self::Weekly => 24 * 7,
+            Self::Monthly => 24 * 30,
+        }
+    }
+}
+
+/// Backups: each run packs what is chosen into one archive (format, compression and
+/// encryption as for archives) and keeps it in a folder or on a destination. A full backup
+/// now and then, and in between only what changed since the last full one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupSettings {
+    pub enabled: bool,
+    pub interval: BackupInterval,
+    pub include_screenshots: bool,
+    pub include_recordings: bool,
+    /// Archives in the capture folders (left out of the two above when this is off).
+    pub include_archives: bool,
+    /// The history database and its thumbnails.
+    pub include_history: bool,
+    /// Settings, workflows and custom uploaders (secrets stay encrypted for this computer).
+    pub include_settings: bool,
+    /// Folder backups are written to.
+    pub folder: PathBuf,
+    /// A destination (uploader id) to keep them on instead of the folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    /// How many backups to keep; older ones are deleted (never the last full one while
+    /// newer backups need it).
+    pub keep: u32,
+    /// Every this many backups is a full one (1: always full).
+    pub full_every: u32,
+    /// Lock backups as archives are locked (Settings → Archive).
+    pub encrypt: bool,
+    /// When the last backup was made (Unix seconds), and the last full one.
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub last_run: i64,
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub last_full: i64,
+    /// Backups made since the last full one.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub since_full: u32,
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval: BackupInterval::default(),
+            include_screenshots: true,
+            include_recordings: true,
+            include_archives: true,
+            include_history: true,
+            include_settings: true,
+            folder: crate::paths::default_backups_dir(),
+            destination: None,
+            keep: 10,
+            full_every: 7,
+            encrypt: false,
+            last_run: 0,
+            last_full: 0,
+            since_full: 0,
         }
     }
 }

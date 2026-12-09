@@ -1,6 +1,7 @@
 //! Shared window construction: every decorated Captare window uses the same app id,
 //! icon and title format.
 
+use crate::ui::placement::Remember;
 use gpui::{App, Bounds, Pixels, SharedString, WindowBounds, WindowOptions, point, px, size};
 
 /// `"{title} - Captare"`, the title of every secondary window.
@@ -104,7 +105,17 @@ pub fn open<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, true, build)
+    open_with(cx, opts, true, Some(Remember::All), build)
+}
+
+/// [`open`] for a question: it opens where the last one like it was left, at the size its
+/// text needs.
+pub fn open_dialog<V: 'static + gpui::Render>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    open_with(cx, opts, true, Some(Remember::Place), build)
 }
 
 /// [`open`] for a window that merges the window buttons into its own top bar
@@ -114,13 +125,23 @@ pub fn open_bare<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, false, build)
+    open_with(cx, opts, false, Some(Remember::All), build)
+}
+
+/// [`open_bare`] for a window that places itself (the editor has its own setting for it).
+pub fn open_bare_unremembered<V: 'static + gpui::Render>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    open_with(cx, opts, false, None, build)
 }
 
 fn open_with<V: 'static + gpui::Render>(
     cx: &mut App,
     mut opts: WindowOptions,
     title_bar: bool,
+    remember: Option<Remember>,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
     let title = opts.titlebar.as_ref().and_then(|t| t.title.clone()).unwrap_or_default();
@@ -129,13 +150,22 @@ fn open_with<V: 'static + gpui::Render>(
     if grown && let Some(WindowBounds::Windowed(b)) = &mut opts.window_bounds {
         b.size.height += px(crate::ui::csd::BAR_H);
     }
+    // Where it was left (saved with the title bar already in its size).
+    if let Some(r) = remember {
+        crate::ui::placement::apply(&title, r, &mut opts, cx);
+    }
     log::debug!("{}window \"{title}\" opens", crate::trail::current());
     cx.open_window(opts, move |window, cx| {
+        let key = title.to_string();
         crate::ui::csd::register(window, title, grown, cx);
         // Any window may be the only open one when the system switches to dark or light.
         crate::theme::Theme::follow_system(window.appearance(), cx);
         window.observe_window_appearance(|window, cx| crate::theme::Theme::follow_system(window.appearance(), cx)).detach();
-        build(window, cx)
+        let view = build(window, cx);
+        if remember.is_some() {
+            view.update(cx, |_, cx| cx.observe_window_bounds(window, move |_, window, cx| crate::ui::placement::note(&key, window, cx)).detach());
+        }
+        view
     })
 }
 
