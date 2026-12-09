@@ -1,115 +1,98 @@
 //! The tray menu as a small popup window in Captare's own look: on Windows (instead of the
 //! plain system menu) and for the XEmbed tray icon (X11 trays have no menu protocol).
-//! Same entries as the other tray menus ([`crate::tray::menu_model`]), with icons, a
-//! header with quick capture buttons, and submenus that open in place with a back row,
-//! so the window never needs room beside it.
+//! Same entries as the other tray menus and the sidebar's ([`crate::menu_model`]), a header
+//! with the buttons chosen in Settings, and submenus that open in place with a back row,
+//! so the window never needs room beside it. The actions toolbar's menu looks the same.
 //!
 //! It closes after an item ran, on Esc, when the icon is clicked again, when another
 //! window is clicked (Windows), or when the pointer has left it for a moment.
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Bounds, Context, ElementId, MouseButton, SharedString, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size};
+use gpui::{App, Bounds, Context, ElementId, MouseButton, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size};
 
-use captare_core::{AfterCaptureTask, HotkeyAction};
+use captare_core::HotkeyAction;
 
 use crate::command::Command;
 use crate::i18n::tr;
+use crate::menu_model::{self, Entry, Item};
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
-use crate::tray::Entry;
+use crate::ui::menu::{detail_el, lead_icon, lead_slot};
 use crate::ui::widgets::*;
 
-const WIDTH: f32 = 300.0;
-const ROW: f32 = 32.0;
+/// Wide enough for the longest name with its shortcut.
+const WIDTH: f32 = 368.0;
+const TOOLBAR_MENU_WIDTH: f32 = 220.0;
+const ROW: f32 = 28.0;
 const SEP: f32 = 9.0;
-/// The header: title row and quick capture buttons.
-const HEADER: f32 = 104.0;
-const MAX_H: f32 = 640.0;
+/// The buttons at the top: how many are in a row, their height and the space between.
+const PER_ROW: usize = 4;
+const TILE: f32 = 54.0;
+const TILE_GAP: f32 = 6.0;
 
-/// A menu row resolved against the current config.
-enum Row {
-    Run { label: SharedString, icon: &'static str, enabled: bool, cmd: Command },
-    Toggle { label: SharedString, checked: bool, task: AfterCaptureTask },
-    Sub { label: SharedString, icon: &'static str, items: Vec<Row> },
-    Sep,
+/// Which menu the pop-up shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    Tray,
+    Toolbar,
 }
 
-fn cmd_icon(cmd: &Command) -> &'static str {
-    match cmd {
-        Command::ShowMain { page: Some(_) } => "settings",
-        Command::ShowMain { page: None } => "home",
-        _ => "image",
+impl Menu {
+    fn width(self) -> f32 {
+        match self {
+            Menu::Tray => WIDTH,
+            Menu::Toolbar => TOOLBAR_MENU_WIDTH,
+        }
     }
 }
 
-/// A submenu's icon: the icon of what it opens with (a group of groups: tools).
-fn sub_icon(items: &[Entry]) -> &'static str {
-    match items.first() {
-        Some(Entry::Action(a)) => crate::ui::main_window::action_icon(a),
-        Some(Entry::Sub(..)) => "tools",
-        Some(Entry::Toggle(_)) => "check",
-        _ => "more",
+fn entries(menu: Menu, cx: &App) -> Vec<Entry> {
+    match menu {
+        Menu::Tray => menu_model::tray(cx),
+        Menu::Toolbar => menu_model::toolbar(cx),
     }
 }
 
-fn rows(entries: Vec<Entry>, cx: &App) -> Vec<Row> {
-    let cfg = AppState::config(cx);
-    let recording = crate::ui::recording::is_recording(cx);
-    entries
-        .into_iter()
-        .filter_map(|e| {
-            Some(match e {
-                Entry::Separator => Row::Sep,
-                Entry::Action(a) => {
-                    let enabled = !matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || recording;
-                    Row::Run { label: crate::i18n::action_label(&a).into(), icon: crate::ui::main_window::action_icon(&a), enabled, cmd: Command::run(a) }
-                }
-                Entry::Cmd(label, cmd) => Row::Run { label: label.into(), icon: cmd_icon(&cmd), enabled: true, cmd },
-                Entry::Toggle(task) => Row::Toggle { label: tr(task.label()).into(), checked: cfg.task.after_capture.contains(&task), task },
-                Entry::Sub(label, items) => Row::Sub { label: label.into(), icon: sub_icon(&items), items: rows(items, cx) },
-                Entry::Workflows => {
-                    let items: Vec<Row> = cfg
-                        .workflows
-                        .iter()
-                        .filter(|w| w.enabled)
-                        .map(|w| Row::Run { label: w.name.clone().into(), icon: "workflow", enabled: true, cmd: Command::run(HotkeyAction::RunWorkflow(w.name.clone())) })
-                        .collect();
-                    if items.is_empty() {
-                        return None;
-                    }
-                    Row::Sub { label: tr("Workflows").into(), icon: "workflow", items }
-                }
-            })
-        })
-        .collect()
+/// Height of the header: the title row and the buttons.
+fn header_height(menu: Menu, cx: &App) -> f32 {
+    if menu != Menu::Tray {
+        return 0.0;
+    }
+    let rows = AppState::config(cx).general.tray_buttons.len().div_ceil(PER_ROW) as f32;
+    42.0 + if rows > 0.0 { 2.0 + rows * (TILE + TILE_GAP) } else { 0.0 }
 }
 
-fn height(items: &[Row]) -> f32 {
-    items.iter().map(|r| if matches!(r, Row::Sep) { SEP } else { ROW }).sum::<f32>() + 12.0
+fn height(items: &[Entry]) -> f32 {
+    items.iter().map(|r| if matches!(r, Entry::Separator) { SEP } else { ROW }).sum::<f32>() + 16.0
 }
 
-/// Height of the level at `path` (the top level has the header, others a back row).
-#[cfg(windows)]
-fn level_height(all: &[Row], path: &[usize]) -> f32 {
-    let mut level = all;
+/// The entries at `path` (indices of the open submenus) and the submenu's name.
+fn level(mut items: Vec<Entry>, path: &[usize]) -> (Vec<Entry>, Option<String>) {
+    let mut title = None;
     for &i in path {
-        match level.get(i) {
-            Some(Row::Sub { items, .. }) => level = items,
+        match items.get(i) {
+            Some(Entry::Item(it)) if it.items.is_some() => {
+                title = Some(it.label.clone());
+                items = it.submenu().unwrap_or_default();
+            }
             _ => break,
         }
     }
-    height(level) + if path.is_empty() { HEADER } else { ROW }
+    (items, title)
 }
 
-/// The tallest level, so the window fits every submenu without resizing.
-#[cfg_attr(windows, allow(dead_code))]
-fn max_height(items: &[Row], depth: usize) -> f32 {
-    let own = height(items) + if depth > 0 { ROW } else { 0.0 };
-    items.iter().filter_map(|r| if let Row::Sub { items, .. } = r { Some(max_height(items, depth + 1)) } else { None }).fold(own, f32::max)
+/// Height of the level at `path` (the top level has the header, others a back row).
+fn level_height(menu: Menu, path: &[usize], cx: &App) -> f32 {
+    let (items, title) = level(entries(menu, cx), path);
+    height(&items) + if title.is_none() { header_height(menu, cx) } else { ROW }
 }
 
 pub struct TrayMenu {
+    menu: Menu,
+    /// Room on the screen: a longer level scrolls.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    max_h: f32,
     /// Indices of the open submenus.
     path: Vec<usize>,
     opened: Instant,
@@ -135,29 +118,39 @@ impl TrayMenu {
     }
 
     /// Windows: size the popup to the shown level (other systems size it once for the
-    /// tallest level).
+    /// top level; longer ones scroll).
     #[cfg(windows)]
     fn fit(&self, window: &mut Window, cx: &App) {
         use windows::Win32::Foundation::{HWND, RECT};
-        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
-        let h = level_height(&rows(crate::tray::menu_model(), cx), &self.path).min(MAX_H);
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+        let h = level_height(self.menu, &self.path, cx).min(self.max_h);
         let Some(hwnd) = crate::ui::overlay::win32_handle(window) else { return };
         let s = window.scale_factor();
         let hwnd = HWND(hwnd as *mut _);
-        let mut r = RECT::default();
-        // SAFETY: the handle is this live window's; the rectangle is a valid out pointer.
-        if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+        let (mut r, mut inner) = (RECT::default(), RECT::default());
+        // SAFETY: the handle is this live window's; the rectangles are valid out pointers.
+        if unsafe { GetWindowRect(hwnd, &mut r).and_then(|_| GetClientRect(hwnd, &mut inner)) }.is_err() {
+            return;
+        }
+        let new_h = (h * s).round() as i32;
+        let taller = new_h - inner.bottom;
+        if taller.abs() <= 1 {
             return;
         }
         // gpui resizes (keeping the top left corner) so it draws at the new size; a menu
         // above the taskbar then moves up to keep its bottom edge.
-        window.resize(gpui::size(px(WIDTH), px(h)));
+        window.resize(gpui::size(px(self.menu.width()), px(h)));
         if self.upward {
-            let new_h = (h * s).round() as i32;
-            // SAFETY: as above.
-            unsafe {
-                let _ = SetWindowPos(hwnd, None, r.left, r.bottom - new_h, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-            }
+            let hwnd = hwnd.0 as isize;
+            // Later, like gpui's own resizing: Windows tells the window at once, while the
+            // app is busy here.
+            cx.spawn(async move |_| {
+                // SAFETY: moves a window of this process; a closed one only fails.
+                unsafe {
+                    let _ = SetWindowPos(HWND(hwnd as *mut _), None, r.left, r.top - taller, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            })
+            .detach();
         }
     }
 
@@ -168,19 +161,8 @@ impl TrayMenu {
 impl Render for TrayMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
-        let all = rows(crate::tray::menu_model(), cx);
-        // Walk down the open submenus.
-        let mut level: &[Row] = &all;
-        let mut title: Option<SharedString> = None;
-        for &i in &self.path {
-            match level.get(i) {
-                Some(Row::Sub { label, items, .. }) => {
-                    title = Some(label.clone());
-                    level = items;
-                }
-                _ => break,
-            }
-        }
+        let (items, title) = level(entries(self.menu, cx), &self.path);
+        let top = title.is_none();
         if window.is_window_hovered() {
             self.last_hover = Some(Instant::now());
         }
@@ -188,7 +170,7 @@ impl Render for TrayMenu {
         if let Some(title) = title {
             list = list.child(
                 row_base("tray-back".into(), &t)
-                    .child(icon("chevron-left", t.text_muted, 16.0))
+                    .child(lead_slot(icon("chevron-left", t.text_muted, 16.0).into_any_element()))
                     .child(div().flex_1().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                     .on_click(cx.listener(|v, _, window, cx| {
                         let mut p = v.path.clone();
@@ -197,47 +179,23 @@ impl Render for TrayMenu {
                     })),
             );
         }
-        for (i, r) in level.iter().enumerate() {
-            let id: ElementId = ElementId::Name(format!("tray-{}-{i}", self.path.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(".")).into());
-            list = list.child(match r {
-                Row::Sep => div().h(px(SEP)).flex_none().flex().items_center().px_2().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
-                Row::Run { label, icon: ic, enabled, cmd } => {
-                    let cmd = cmd.clone();
-                    let d = row_base(id, &t).child(icon(ic, t.text_muted, 16.0)).child(div().flex_1().truncate().child(label.clone()));
-                    if *enabled {
-                        d.on_click(move |_, window, cx| {
-                            AppState::get(cx).commands.from("the tray menu").send(cmd.clone());
-                            TrayMenu::close(window);
-                        })
-                        .into_any_element()
-                    } else {
-                        d.opacity(0.45).cursor_default().into_any_element()
-                    }
-                }
-                Row::Toggle { label, checked, task } => {
-                    let task = *task;
-                    row_base(id, &t)
-                        .child(div().w(px(16.0)).when(*checked, |d| d.child(icon("check", t.accent, 16.0))))
-                        .child(div().flex_1().truncate().child(label.clone()))
-                        .child(mini_switch(*checked, &t))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let mut tasks = AppState::config(cx).task.after_capture.clone();
-                            crate::tray::toggle_task(&mut tasks, task);
-                            AppState::get(cx).commands.from("the tray menu").send(Command::SetAfterCapture { tasks });
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                }
-                Row::Sub { label, icon: ic, .. } => row_base(id, &t)
-                    .child(icon(ic, t.text_muted, 16.0))
-                    .child(div().flex_1().truncate().child(label.clone()))
-                    .child(icon("chevron-right", t.text_muted, 14.0))
-                    .on_click(cx.listener(move |v, _, window, cx| {
-                        let mut p = v.path.clone();
-                        p.push(i);
-                        v.go(p, window, cx);
-                    }))
+        for (i, e) in items.into_iter().enumerate() {
+            let id = ElementId::Name(format!("tray-{}-{i}", self.path.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(".")).into());
+            list = list.child(match e {
+                Entry::Separator => div().h(px(SEP)).flex_none().flex().items_center().px_2().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
+                Entry::Header(h) => div()
+                    .h(px(ROW))
+                    .flex_none()
+                    .flex()
+                    .items_end()
+                    .px_2p5()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.text_muted)
+                    .child(h.to_uppercase())
                     .into_any_element(),
+                Entry::Item(it) => self.row(id, i, it, &t, cx),
             });
         }
         window_root(&t)
@@ -255,34 +213,70 @@ impl Render for TrayMenu {
             .border_color(t.border)
             .text_sm()
             .on_mouse_down(MouseButton::Right, |_, w, _| TrayMenu::close(w))
-            .when(self.path.is_empty(), |d| d.child(header(&t, cx)))
-            .child(crate::ui::scroll::scrolls("tray-menu-list", list))
+            .when(top && self.menu == Menu::Tray, |d| d.child(header(&t, cx)))
+            // An id per level: each one opens at its top.
+            .child(crate::ui::scroll::scrolls(ElementId::Name(format!("tray-list-{:?}", self.path).into()), list))
     }
 }
 
-/// The app's name and the most used actions as big buttons, like the main window's home.
+impl TrayMenu {
+    /// One entry: icon (highlighted while it is on), name, then what is chosen, the
+    /// shortcut or the arrow of a submenu.
+    fn row(&self, id: ElementId, i: usize, it: Item, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let keep = it.keeps_open();
+        let sub = it.items.is_some();
+        let d = row_base(id, t)
+            .child(lead_slot(lead_icon(it.checked, Some(it.icon), t.text_muted, t)))
+            .child(div().flex_1().min_w(px(90.0)).truncate().child(it.label))
+            .children(it.detail.map(|(text, tone)| detail_el(text.into(), tone, t).flex_shrink(1.0).min_w_0()))
+            .children(it.shortcut.filter(|_| !sub).map(|s| div().flex_none().pl_2().text_xs().text_color(t.text_muted).child(s)))
+            .when(sub, |d| d.child(icon("chevron-right", t.text_muted, 14.0)));
+        if !it.enabled {
+            return d.opacity(0.45).cursor_default().into_any_element();
+        }
+        if sub {
+            return d
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    let mut p = v.path.clone();
+                    p.push(i);
+                    v.go(p, window, cx);
+                }))
+                .into_any_element();
+        }
+        let Some(cmd) = it.cmd else { return d.into_any_element() };
+        // A choice among several goes back to where it shows what was chosen.
+        let choice = !keep && matches!(&cmd, Command::Set { setting } if !setting.is_switch());
+        d.on_click(cx.listener(move |v, _, window, cx| {
+            AppState::get(cx).commands.from(if v.menu == Menu::Tray { "the tray menu" } else { "the actions toolbar" }).send(cmd.clone());
+            if choice {
+                let mut p = v.path.clone();
+                p.pop();
+                v.go(p, window, cx);
+            } else if !keep {
+                TrayMenu::close(window);
+            }
+        }))
+        .into_any_element()
+    }
+}
+
+/// The app's name, and the buttons chosen in Settings.
 fn header(t: &Theme, cx: &App) -> gpui::Div {
-    use captare_core::CaptureKind as C;
     let recording = crate::ui::recording::is_recording(cx);
-    let record = if recording { HotkeyAction::StopRecording } else { HotkeyAction::ScreenRecord };
-    let tiles = [HotkeyAction::Capture(C::Region), HotkeyAction::Capture(C::Fullscreen), record, HotkeyAction::OpenHistory];
-    let mut row = div().flex().gap_1p5();
-    for (i, a) in tiles.into_iter().enumerate() {
+    let actions = menu_model::buttons(&AppState::config(cx).general.tray_buttons, cx);
+    let any = !actions.is_empty();
+    let width = (WIDTH - 2.0 - 20.0 - (PER_ROW - 1) as f32 * TILE_GAP) / PER_ROW as f32;
+    let mut tiles = div().flex().flex_wrap().gap(px(TILE_GAP));
+    for (i, a) in actions.into_iter().enumerate() {
         let hover = t.surface_hover;
-        let label: SharedString = match &a {
-            HotkeyAction::Capture(C::Region) => tr("Region").into(),
-            HotkeyAction::Capture(C::Fullscreen) => tr("Screen").into(),
-            HotkeyAction::StopRecording => tr("Stop").into(),
-            HotkeyAction::ScreenRecord => tr("Record").into(),
-            _ => tr("History").into(),
-        };
-        let color = if matches!(a, HotkeyAction::StopRecording) { t.danger } else { t.accent };
+        let color = if a == HotkeyAction::StopRecording { t.danger } else { t.accent };
         let cmd = Command::run(a.clone());
-        row = row.child(
+        tiles = tiles.child(
             div()
                 .id(ElementId::Name(format!("tray-tile-{i}").into()))
-                .flex_1()
-                .h(px(54.0))
+                .w(px(width))
+                .h(px(TILE))
+                .px_1()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -295,7 +289,8 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(icon(crate::ui::main_window::action_icon(&a), color, 18.0))
-                .child(div().text_xs().text_color(t.text_muted).child(label))
+                .child(div().max_w_full().truncate().text_xs().text_color(t.text_muted).child(menu_model::short_label(&a)))
+                .tooltip(text_tooltip(crate::i18n::action_label(&a)))
                 .on_click(move |_, window, cx| {
                     AppState::get(cx).commands.from("the tray menu").send(cmd.clone());
                     TrayMenu::close(window);
@@ -320,28 +315,23 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
                 .gap_2()
                 .child(crate::ui::csd::app_icon(18.0))
                 .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).child("Captare"))
-                .when(recording, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Recording")))),
+                .when(recording, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Recording"))))
+                .child(bare_icon_button("edit", "tray-customize".into(), t).size(px(20.0)).tooltip(tooltip_text(tr("Customize Buttons…"))).on_click(|_, window, cx| {
+                    AppState::get(cx).commands.from("the tray menu").send(Command::ShowSetting { search: tr("Tray Menu Buttons").into() });
+                    TrayMenu::close(window);
+                })),
         )
-        .child(row)
-}
-
-/// A small read-only switch for toggle rows (the row itself toggles).
-fn mini_switch(on: bool, t: &Theme) -> gpui::Div {
-    div()
-        .w(px(26.0))
-        .h(px(14.0))
-        .flex_none()
-        .rounded_full()
-        .p(px(2.0))
-        .flex()
-        .when(on, |d| d.justify_end())
-        .bg(if on { t.accent } else { with_alpha(t.text_muted, 0.35) })
-        .child(div().size(px(10.0)).rounded_full().bg(gpui::rgba(0xffffffff)))
+        .when(any, |d| d.child(tiles))
 }
 
 fn row_base(id: ElementId, t: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = with_alpha(t.accent, 0.14);
     div().id(id).h(px(ROW)).flex_none().flex().items_center().gap_2p5().px_2p5().rounded(px(t.radius)).cursor_pointer().hover(move |s| s.bg(hover))
+}
+
+/// Debug builds: the submenu a test opens the menu in.
+fn start_path() -> Vec<usize> {
+    crate::debug_hooks::value(crate::debug_hooks::TRAY_MENU_PATH).map(|v| v.split('.').filter_map(|i| i.parse().ok()).collect()).unwrap_or_default()
 }
 
 struct OpenMenu(Option<WindowHandle<TrayMenu>>);
@@ -354,18 +344,34 @@ pub fn close(cx: &mut App) -> bool {
     h.update(cx, |_, w, _| w.remove_window()).is_ok()
 }
 
-/// Open the menu near `(x, y)` (screen coordinates of the click on the icon), flipped
-/// to stay on the screen (panels at the bottom open it upwards).
+/// What the menu shows changed: draw the open one again, at its new height.
+pub fn redraw(cx: &mut App) {
+    if let Some(h) = cx.try_global::<OpenMenu>().and_then(|m| m.0) {
+        let _ = h.update(cx, |v, window, cx| {
+            v.fit(window, cx);
+            cx.notify();
+        });
+    }
+}
+
+/// Open the tray menu near `(x, y)` (screen coordinates of the click on the icon).
 pub fn open(x: i32, y: i32, cx: &mut App) {
+    open_menu(Menu::Tray, x, y, cx);
+    // The recent items and the open windows as they are now.
+    menu_model::refresh(cx);
+}
+
+/// Open the actions toolbar's own menu at `(x, y)`.
+pub fn open_toolbar_menu(x: i32, y: i32, cx: &mut App) {
+    open_menu(Menu::Toolbar, x, y, cx);
+}
+
+/// Flipped to stay on the screen (panels at the bottom open it upwards).
+fn open_menu(menu: Menu, x: i32, y: i32, cx: &mut App) {
     if close(cx) {
         return;
     }
-    let all = rows(crate::tray::menu_model(), cx);
-    #[cfg(windows)]
-    let h = level_height(&all, &[]).min(MAX_H);
-    #[cfg(not(windows))]
-    let h = (max_height(&all, 0) + HEADER).min(MAX_H);
-    let (x, y) = (x as f32, y as f32);
+    let (x, y, width) = (x as f32, y as f32, menu.width());
     let displays = cx.displays();
     let holds = |d: &&std::rc::Rc<dyn gpui::PlatformDisplay>| {
         let b = d.bounds();
@@ -386,11 +392,13 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
             (l, t, l + f32::from(b.size.width), t + f32::from(b.size.height))
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
-    let left = if x + WIDTH > dr { x - WIDTH } else { x }.clamp(dl, (dr - WIDTH).max(dl));
+    let left = if x + width > dr { x - width } else { x }.clamp(dl, (dr - width).max(dl));
+    let max_h = ((y - dt).max(db - y) - 4.0).max(200.0);
+    let h = level_height(menu, &[], cx).min(max_h);
     let upward = y + h > db;
     let top = if upward { y - h } else { y }.clamp(dt, (db - h).max(dt));
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(left), px(top)), size(px(WIDTH), px(h))))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(left), px(top)), size(px(width), px(h))))),
         titlebar: None,
         kind: WindowKind::PopUp,
         is_resizable: false,
@@ -406,7 +414,7 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            TrayMenu { path: Vec::new(), opened: Instant::now(), last_hover: None, was_active: false, focus, upward }
+            TrayMenu { menu, max_h, path: start_path(), opened: Instant::now(), last_hover: None, was_active: false, focus, upward }
         })
     });
     match res {
@@ -417,6 +425,10 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
                     let keep = handle.update(cx, |v, w, _| {
+                        // (Debug builds keep a menu that a test opened.)
+                        if crate::debug_hooks::flag(crate::debug_hooks::TRAY_MENU) {
+                            return true;
+                        }
                         if w.is_window_hovered() {
                             v.last_hover = Some(Instant::now());
                         }

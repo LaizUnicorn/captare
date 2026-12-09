@@ -97,6 +97,31 @@ pub enum Command {
     SetAfterCapture {
         tasks: Vec<captare_core::AfterCaptureTask>,
     },
+    /// Change a setting from a menu. Never sent by the command line.
+    #[serde(skip)]
+    Set {
+        setting: Setting,
+    },
+    /// Do something with a capture or upload of the history (the tray menu's Recent
+    /// Items). Never sent by the command line.
+    #[serde(skip)]
+    Entry {
+        id: i64,
+        key: crate::ui::entry_menu::Key,
+    },
+    /// Bring the window with this id to the front and capture it (Windows).
+    #[serde(skip)]
+    CaptureWindow {
+        id: String,
+    },
+    /// Start again with administrator rights (Windows).
+    #[serde(skip)]
+    RestartAsAdmin,
+    /// Open Settings at what matches this search.
+    #[serde(skip)]
+    ShowSetting {
+        search: String,
+    },
     /// Settings changed the tray icon style (applied without a restart).
     SetTrayStyle {
         style: captare_core::config::TrayIconStyle,
@@ -147,6 +172,54 @@ pub enum Command {
     /// grabs the screen itself asks this first, so it doesn't catch an overlay that is
     /// just closing.
     WaitForOverlay,
+}
+
+/// A setting that menus change (see [`crate::menu_model`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Setting {
+    /// Turn these on or off.
+    AfterCapture(captare_core::AfterCaptureTask),
+    AfterUpload(captare_core::AfterUploadTask),
+    ShowCursor,
+    DelayOnce,
+    ToolbarLock,
+    ToolbarOnTop,
+    ToolbarAtStart,
+    /// Choose these.
+    Delay(u32),
+    EffectsPreset(String),
+    Destination(captare_upload::DataKind, String),
+    ShareService(String),
+}
+
+impl Setting {
+    /// Whether it turns something on or off, rather than choosing one of several.
+    pub fn is_switch(&self) -> bool {
+        !matches!(self, Setting::Delay(_) | Setting::EffectsPreset(_) | Setting::Destination(..) | Setting::ShareService(_))
+    }
+
+    pub fn apply(self, c: &mut captare_core::Config) {
+        use captare_upload::DataKind as K;
+        match self {
+            Setting::AfterCapture(t) => crate::tray::toggle_task(&mut c.task.after_capture, t),
+            Setting::AfterUpload(t) => match c.task.after_upload.iter().position(|x| *x == t) {
+                Some(i) => drop(c.task.after_upload.remove(i)),
+                None => c.task.after_upload.push(t),
+            },
+            Setting::ShowCursor => c.capture.show_cursor = !c.capture.show_cursor,
+            Setting::DelayOnce => c.capture.delay_once = !c.capture.delay_once,
+            Setting::ToolbarLock => c.actions_toolbar.lock_position = !c.actions_toolbar.lock_position,
+            Setting::ToolbarOnTop => c.actions_toolbar.stay_on_top = !c.actions_toolbar.stay_on_top,
+            Setting::ToolbarAtStart => c.actions_toolbar.open_at_start = !c.actions_toolbar.open_at_start,
+            Setting::Delay(s) => c.task.capture_delay = s as f32,
+            Setting::EffectsPreset(n) => c.task.effects_preset = Some(n),
+            Setting::Destination(K::Image, id) => c.task.image_destination = id,
+            Setting::Destination(K::Text, id) => c.task.text_destination = id,
+            Setting::Destination(K::File, id) => c.task.file_destination = id,
+            Setting::Destination(K::Url, id) => c.task.url_shortener = id,
+            Setting::ShareService(id) => c.share_service = id,
+        }
+    }
 }
 
 /// `captare status` as reported by the running instance.
@@ -290,6 +363,11 @@ impl std::fmt::Display for Command {
             | Command::TrayMiddleClick
             | Command::TrayMenu { .. }
             | Command::SetTrayStyle { .. }
+            | Command::Set { .. }
+            | Command::Entry { .. }
+            | Command::CaptureWindow { .. }
+            | Command::RestartAsAdmin
+            | Command::ShowSetting { .. }
             | Command::Quit
             | Command::ReloadSecrets
             | Command::Status

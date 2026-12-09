@@ -27,6 +27,7 @@ pub mod tools_extra;
 pub mod tools_more;
 pub mod toast;
 pub mod tools_remote;
+pub mod actions_toolbar;
 pub mod tray_menu;
 pub mod uploader_prompt;
 pub mod widgets;

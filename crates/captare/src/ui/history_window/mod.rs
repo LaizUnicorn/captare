@@ -1128,7 +1128,7 @@ impl HistoryWindow {
     }
 }
 
-fn kind_icon(k: EntryKind) -> &'static str {
+pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
     match k {
         EntryKind::Image => "image",
         EntryKind::Video => "video",

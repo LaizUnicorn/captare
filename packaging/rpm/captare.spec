@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.10
+Version:        0.1.11
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -73,6 +73,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Wed Dec 09 2026 Captare contributors - 0.1.11-1
+- A fuller tray menu with buttons you choose, and the Actions Toolbar
+
 * Tue Dec 08 2026 Captare contributors - 0.1.10-1
 - Asks before quitting with unsaved edits; unsaveable captures get a copy
 - Many fixes in captures, uploads, the archive, the editor and the tools

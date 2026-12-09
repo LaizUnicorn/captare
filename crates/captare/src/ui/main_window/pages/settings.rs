@@ -788,7 +788,7 @@ impl MainWindow {
 
     /// The Settings page: the search box, then every card or only what matches.
     fn search_page(&self, cards: Vec<Rows>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (state, field) = text_field(ElementId::Name("settings-search".into()), String::new(), tr("Search settings"), window, cx);
+        let (state, field) = text_field(ElementId::Name(format!("settings-search-{}", self.settings_search.0).into()), self.settings_search.1.clone(), tr("Search settings"), window, cx);
         let search = state.read(cx).as_str().to_string();
         let searching = !search.trim().is_empty();
         let shown = setting_rows::render(cards, &search, t);
@@ -1032,6 +1032,11 @@ impl MainWindow {
             })
             .collect(),
             ChoiceMenu::ArchiveFormat => self.archive_format_menu(cx),
+            ChoiceMenu::TrayClick(n) => super::workflows::action_menu(Some(tray_click(&mut AppState::config(cx).general.clone(), n)), workflow_names(cx), move |a, cx| {
+                AppState::update_config(cx, |c| *tray_click(&mut c.general, n) = a);
+                cx.refresh_windows();
+            }),
+            ChoiceMenu::AddAction(list) => super::workflows::action_menu(None, workflow_names(cx), move |a, cx| list.edit(cx, |l| l.push(a))),
             ChoiceMenu::WorkflowDest(..) | ChoiceMenu::WorkflowFallback(..) | ChoiceMenu::WorkflowEffects(_) => self.workflow_choice_menu(which, cx),
             ChoiceMenu::Click(button) => {
                 let current = [n.left_click, n.right_click, n.middle_click][button.min(2) as usize];
@@ -1151,19 +1156,54 @@ impl MainWindow {
         d
     }
 
+    /// Edit a row of action buttons: move, remove, add, back to the default ones.
+    fn action_list(&self, list: ActionList, title: &'static str, hint: &'static str, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let actions = list.get(AppState::config(cx)).clone();
+        let n = actions.len();
+        let id = |what: &str, i: usize| ElementId::Name(format!("{list:?}-{what}-{i}").into());
+        let mut rows = div().flex().flex_col().gap_0p5();
+        for (i, a) in actions.iter().enumerate() {
+            let step = |ic: &'static str, tip: &'static str, what: &str, on: bool, to: usize| {
+                bare_icon_button(ic, id(what, i), t).tooltip(tooltip_text(tip)).when(!on, |b| b.opacity(0.3)).when(on, |b| b.on_click(move |_, _, cx| list.edit(cx, |l| if i.max(to) < l.len() { l.swap(i, to) })))
+            };
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .rounded(px(t.radius))
+                    .bg(with_alpha(t.surface_hover, 0.5))
+                    .child(icon(action_icon(a), t.accent, 16.0))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(crate::i18n::action_label(a)))
+                    .child(step("chevron-up", tr("Move Up"), "up", i > 0, i.saturating_sub(1)))
+                    .child(step("chevron-down", tr("Move Down"), "down", i + 1 < n, i + 1))
+                    .child(bare_icon_button("trash", id("remove", i), t).tooltip(tooltip_text(tr("Remove"))).on_click(move |_, _, cx| {
+                        list.edit(cx, |l| if i < l.len() { drop(l.remove(i)) })
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .py_2()
+            .child(div().flex().flex_col().child(div().text_sm().child(title)).child(div().text_xs().text_color(t.text_muted).child(hint)))
+            .child(rows)
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .when(n < MAX_BUTTONS, |d| d.child(self.choice_picker(ChoiceMenu::AddAction(list), tr("Add Button"), t, cx)))
+                    .when(actions != list.defaults(), |d| d.child(button(id("reset", 0), tr("Reset"), ButtonKind::Ghost, t).on_click(move |_, _, cx| list.edit(cx, |l| *l = list.defaults())))),
+            )
+    }
+
     pub(in crate::ui::main_window) fn extra_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
-        use HotkeyAction as A;
         let (general, color_format, watch_folders) = {
             let c = AppState::config(cx);
             (c.general.clone(), c.region.color_format.clone(), c.watch_folders.clone())
         };
-        let tray_opts: [(HotkeyAction, &str); 5] = [
-            (A::Capture(CaptureKind::Region), tr("Capture Region")),
-            (A::Capture(CaptureKind::Fullscreen), tr("Full Screen")),
-            (A::OpenMainWindow, tr("Open Window")),
-            (A::ScreenColorPicker, tr("Color Picker")),
-            (A::UploadClipboard, tr("Upload Clipboard")),
-        ];
         let color_fmt = self.bound_text("color-fmt", color_format, "$hex", |c, v| c.region.color_format = v, window, cx);
         let mut folders = div().flex().flex_col().gap_1();
         for (i, f) in watch_folders.iter().enumerate() {
@@ -1202,66 +1242,31 @@ impl MainWindow {
                     ),
                     t,
                 ))
-                .child(row(
-                    tr("Left Click"),
-                    None,
-                    segmented(
-                        "tray-left",
-                        &tray_opts,
-                        &general.tray_click_action,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.general.tray_click_action = v);
-                            cx.refresh_windows();
-                        },
-                        t,
-                    ),
-                    t,
-                ))
-                .child(row(
-                    tr("Double Click"),
-                    None,
-                    segmented(
-                        "tray-double",
-                        &tray_opts,
-                        &general.tray_double_click_action,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.general.tray_double_click_action = v);
-                            cx.refresh_windows();
-                        },
-                        t,
-                    ),
-                    t,
-                ))
-                .child(row(
-                    tr("Triple Click"),
-                    None,
-                    segmented(
-                        "tray-triple",
-                        &tray_opts,
-                        &general.tray_triple_click_action,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.general.tray_triple_click_action = v);
-                            cx.refresh_windows();
-                        },
-                        t,
-                    ),
-                    t,
-                ))
-                .child(row(
-                    tr("Middle Click"),
-                    None,
-                    segmented(
-                        "tray-mid",
-                        &tray_opts,
-                        &general.tray_middle_click_action,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.general.tray_middle_click_action = v);
-                            cx.refresh_windows();
-                        },
-                        t,
-                    ),
-                    t,
+                .children([tr("Left Click"), tr("Double Click"), tr("Triple Click"), tr("Middle Click")].into_iter().enumerate().map(|(n, label)| {
+                    let n = n as u8;
+                    let mut g = general.clone();
+                    row(label, None, self.choice_picker(ChoiceMenu::TrayClick(n), crate::i18n::action_label(tray_click(&mut g, n)), t, cx), t)
+                }))
+                .child(block(
+                    format!("{} {}", tr("Tray Menu Buttons"), tr("Customize Buttons…")),
+                    self.action_list(ActionList::Tray, tr("Tray Menu Buttons"), tr("The big buttons at the top of the tray menu"), t, cx),
                 )),
+        );
+        let bar = AppState::config(cx).actions_toolbar.clone();
+        cards.push(
+            card(Some(tr("Actions Toolbar")), t)
+                .child(row(
+                    tr("Show Toolbar"),
+                    Some(tr("A small bar on the screen with a button for each action. Files dropped on it are uploaded.")),
+                    switch("bar-show", crate::ui::actions_toolbar::is_open(cx), t).on_click(|_, _, cx| {
+                        AppState::get(cx).commands.send(Command::run(HotkeyAction::ActionsToolbar));
+                    }),
+                    t,
+                ))
+                .child(row(tr("Open at Start"), None, self.toggle("bar-start", bar.open_at_start, |c| c.actions_toolbar.open_at_start = !c.actions_toolbar.open_at_start, t), t))
+                .child(row(tr("Stay on Top"), None, self.toggle("bar-top", bar.stay_on_top, |c| c.actions_toolbar.stay_on_top = !c.actions_toolbar.stay_on_top, t), t))
+                .child(row(tr("Lock Position"), None, self.toggle("bar-lock", bar.lock_position, |c| c.actions_toolbar.lock_position = !c.actions_toolbar.lock_position, t), t))
+                .child(block(tr("Toolbar Buttons"), self.action_list(ActionList::Toolbar, tr("Toolbar Buttons"), tr("A line separates different kinds of actions"), t, cx))),
         );
         cards.push(
             card(Some(tr("Screen Color Picker")), t)
@@ -1527,4 +1532,47 @@ fn file_manager_label(id: &str) -> String {
         };
     }
     list.into_iter().find(|(i, _)| i == id).map(|(_, l)| l).unwrap_or_else(|| id.trim_end_matches(".desktop").to_string())
+}
+
+/// Most buttons in a row of them: more than the tray menu's header or a bar has room for.
+const MAX_BUTTONS: usize = 16;
+
+impl ActionList {
+    fn get(self, c: &Config) -> &Vec<HotkeyAction> {
+        match self {
+            ActionList::Tray => &c.general.tray_buttons,
+            ActionList::Toolbar => &c.actions_toolbar.actions,
+        }
+    }
+
+    fn defaults(self) -> Vec<HotkeyAction> {
+        match self {
+            ActionList::Tray => captare_core::config::General::default_tray_buttons(),
+            ActionList::Toolbar => captare_core::config::ActionsToolbar::default_actions(),
+        }
+    }
+
+    fn edit(self, cx: &mut App, f: impl FnOnce(&mut Vec<HotkeyAction>)) {
+        AppState::update_config(cx, |c| {
+            f(match self {
+                ActionList::Tray => &mut c.general.tray_buttons,
+                ActionList::Toolbar => &mut c.actions_toolbar.actions,
+            })
+        });
+        cx.refresh_windows();
+    }
+}
+
+/// The action of a click on the tray icon ([`ChoiceMenu::TrayClick`]).
+fn tray_click(g: &mut captare_core::config::General, n: u8) -> &mut HotkeyAction {
+    match n {
+        0 => &mut g.tray_click_action,
+        1 => &mut g.tray_double_click_action,
+        2 => &mut g.tray_triple_click_action,
+        _ => &mut g.tray_middle_click_action,
+    }
+}
+
+fn workflow_names(cx: &App) -> Vec<String> {
+    AppState::config(cx).workflows.iter().filter(|w| w.enabled).map(|w| w.name.clone()).collect()
 }

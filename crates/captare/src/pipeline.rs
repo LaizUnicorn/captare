@@ -305,6 +305,17 @@ pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOver
         let delay = ov.delay.unwrap_or(task.capture_delay);
         if delay > 0.0 {
             log::debug!("{t}waiting {delay} s before the capture");
+            // "Just Once": the delay was for this capture.
+            if ov.delay.is_none() {
+                cx.update(|cx| {
+                    let c = AppState::config(cx);
+                    let own = c.workflows.iter().any(|w| Some(&w.name) == workflow.as_ref() && w.task.is_some());
+                    if c.capture.delay_once && !own {
+                        AppState::update_config(cx, |c| c.task.capture_delay = 0.0);
+                        cx.refresh_windows();
+                    }
+                });
+            }
             cx.background_executor().timer(std::time::Duration::from_secs_f32(delay.min(300.0))).await;
         }
         match capture_inner(kind, workflow, task, ov.cursor, cx).await {

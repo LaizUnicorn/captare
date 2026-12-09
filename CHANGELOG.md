@@ -3,6 +3,27 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.11 - 2026-12-09
+
+### Added
+- Tray menu: Recent Items, Task Settings, Archive, Actions Toolbar, Restart as Administrator
+  (Windows), recording and capture options, and a list of open windows to capture (Windows)
+- The buttons at the top of the tray menu can be chosen: the pen in the menu, or Settings >
+  Tray Icon
+- Actions Toolbar: a small bar on the screen with a button for each action you pick
+- All Capture Actions, All Upload Actions and All Tools in the menus open the pages with
+  every action as a tile
+- A screenshot delay can be for one capture only
+- Clicks on the tray icon can run any action or workflow
+
+### Improved
+- The tray menu and the main window's menus have the same entries, icons, shortcuts and
+  check marks
+- The tray menu uses the height of the screen before it scrolls
+
+### Fixed
+- The tray menu moved down a little with each submenu
+
 ## 0.1.10 - 2026-12-08
 
 ### Added

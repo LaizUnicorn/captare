@@ -169,6 +169,32 @@ fn applies(key: Key, entries: &[HistoryEntry]) -> bool {
     }
 }
 
+/// What a short menu offers for one entry: the keys with their name and icon there.
+/// Looks at the disk, so not for the UI thread.
+pub fn quick_keys(e: &HistoryEntry, archived: bool) -> Vec<(Key, &'static str, &'static str)> {
+    let es = std::slice::from_ref(e);
+    let mut v = Vec::new();
+    if existing(e).is_none() && archived {
+        v.push((Key::Open, tr("Open from Archive"), "archive"));
+    } else if applies(Key::Open, es) {
+        v.push((Key::Open, tr("Open"), if existing(e).is_some() { "open" } else { "link" }));
+    }
+    let link = e.best_url().is_some_and(|u| !u.is_empty());
+    let all = [
+        (Key::OpenFolder, tr("Show in Folder"), "folder"),
+        (Key::CopyImage, tr("Copy Image"), "clipboard"),
+        (Key::CopyFile, tr("Copy File"), "copy"),
+        (Key::CopyLink, tr("Copy Link"), "link"),
+        (Key::CopyPath, tr("Copy Path"), "copy"),
+        (Key::Edit, tr("Edit Image"), "edit"),
+        (Key::Pin, tr("Pin to Screen"), "pin"),
+        (Key::Upload, tr("Upload File"), "upload"),
+        (Key::Download, tr("Download"), "save"),
+    ];
+    v.extend(all.into_iter().filter(|(k, _, _)| applies(*k, es) && (*k != Key::CopyLink || link)));
+    v
+}
+
 /// Do what `key` stands for with `entries`; false when it doesn't apply to them.
 pub fn run(key: Key, entries: &[HistoryEntry], cx: &mut App) -> bool {
     // The file was packed into an archive: take it out there.

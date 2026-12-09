@@ -54,7 +54,7 @@ impl AppState {
         }
         let saved = st.config.save();
         crate::app::report_save(&saved, cx);
-        crate::app::sync_tray_workflows(cx);
+        crate::app::sync_tray(cx);
     }
 
     /// Run `f` with the capturer on the calling (background) thread, creating it on first use.

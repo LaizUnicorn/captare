@@ -31,6 +31,7 @@ mod shell_integration;
 mod state;
 mod theme;
 mod trail;
+mod menu_model;
 mod tray;
 mod ui;
 mod updater;

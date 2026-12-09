@@ -175,6 +175,9 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/tools/actions.rs
 "Capture failed" = "キャプチャに失敗しました"
 
+# crates/captare/src/app.rs
+"Captare could not restart" = "Captare を再起動できませんでした"
+
 # crates/captare/src/pipeline.rs
 "Upload failed" = "アップロードに失敗しました"
 
@@ -305,7 +308,16 @@
 "The settings file can't be read; the current settings stay in use" = "設定ファイルを読み込めません。現在の設定を引き続き使用します"
 
 # crates/captare/src/app.rs
+"Not available any more" = "利用できなくなりました"
+
+# crates/captare/src/app.rs
+"The file or link of this item is gone." = "この項目のファイルまたはリンクはもうありません。"
+
+# crates/captare/src/app.rs
 "Saved passwords and keys can't be read; the current ones stay in use" = "保存済みのパスワードとキーを読み込めません。現在のものを引き続き使用します"
+
+# crates/captare/src/app.rs
+"The window is not open any more." = "ウィンドウはもう開いていません。"
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "リンクの共有に失敗しました"
@@ -392,10 +404,19 @@
 "After Capture" = "キャプチャ後"
 
 # crates/captare/src/tray.rs
-"Settings…" = "設定…"
-
-# crates/captare/src/tray.rs
 "Open Captare" = "Captare を開く"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Lock Position" = "位置を固定"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Stay on Top" = "常に手前に表示"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Open at Start" = "起動時に開く"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs
+"Edit Buttons…" = "ボタンを編集…"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs
 "Workflows" = "ワークフロー"
@@ -1603,6 +1624,12 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Pick Window…" = "ウィンドウを選択…"
 
+# crates/captare/src/menu_model.rs
+"Just Once" = "1 回のみ"
+
+# crates/captare/src/menu_model.rs
+"All Capture Actions…" = "すべてのキャプチャ操作…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "モニター"
 
@@ -1650,6 +1677,9 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "キャプチャの遅延: {delay} 秒"
+
+# crates/captare/src/menu_model.rs
+"All Upload Actions…" = "すべてのアップロード操作…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "ファイルをアップロード…"
@@ -1846,6 +1876,9 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "リモートストレージブラウザー…"
 
+# crates/captare/src/menu_model.rs
+"All Tools…" = "すべてのツール…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "ホットキー設定からワークフローを追加…"
 
@@ -1912,8 +1945,14 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "アプリケーションの設定…"
 
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
+"Task Settings…" = "タスクの設定…"
+
 # crates/captare/src/ui/main_window/mod.rs
 "Hotkey Settings…" = "ホットキーの設定…"
+
+# crates/captare/src/menu_model.rs
+"Disable Hotkeys" = "ホットキーを無効にする"
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Custom Uploaders…" = "カスタムアップローダー…"
@@ -1929,6 +1968,15 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Archive…" = "アーカイブ…"
+
+# crates/captare/src/menu_model.rs
+"Recent Items" = "最近の項目"
+
+# crates/captare/src/menu_model.rs
+"Restart as Administrator" = "管理者として再起動"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Actions Toolbar" = "アクションツールバー"
 
 # crates/captare/src/ui/main_window/mod.rs
 "About…" = "バージョン情報…"
@@ -2103,6 +2151,9 @@
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Drop files here to upload them" = "ここにファイルをドロップしてアップロード"
+
+# crates/captare/src/ui/main_window/pages/actions.rs
+"Every tool can also be bound to a global shortcut." = "すべてのツールはグローバルショートカットにも割り当てられます。"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "画面"
@@ -2755,17 +2806,14 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "システム ({theme})"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Add Button" = "ボタンを追加"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "領域をキャプチャ"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Open Window" = "ウィンドウを開く"
-
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Color Picker" = "カラーピッカー"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Upload Clipboard" = "クリップボードをアップロード"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop Watching" = "監視を停止"
@@ -2790,6 +2838,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "トリプルクリック"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Tray Menu Buttons" = "トレイメニューのボタン"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Customize Buttons…" = "ボタンをカスタマイズ…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The big buttons at the top of the tray menu" = "トレイメニューの上部にある大きなボタン"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show Toolbar" = "ツールバーを表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A small bar on the screen with a button for each action. Files dropped on it are uploaded." = "操作ごとのボタンを並べた、画面上の小さなバーです。ドロップしたファイルはアップロードされます。"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Toolbar Buttons" = "ツールバーのボタン"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A line separates different kinds of actions" = "異なる種類の操作は線で区切られます"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "中クリック"
@@ -3516,6 +3585,12 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Copy Image" = "画像をコピー"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy File" = "ファイルをコピー"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy Path" = "パスをコピー"
 
 # crates/captare/src/ui/tools/body.rs
 "Save / Upload…" = "保存 / アップロード…"

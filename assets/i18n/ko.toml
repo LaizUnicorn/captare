@@ -160,6 +160,9 @@
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/tools/actions.rs
 "Capture failed" = "캡처 실패"
 
+# crates/captare/src/app.rs
+"Captare could not restart" = "Captare를 다시 시작할 수 없습니다"
+
 # crates/captare/src/pipeline.rs
 "Upload failed" = "업로드 실패"
 
@@ -290,7 +293,16 @@
 "The settings file can't be read; the current settings stay in use" = "설정 파일을 읽을 수 없어 현재 설정을 계속 사용합니다"
 
 # crates/captare/src/app.rs
+"Not available any more" = "더 이상 사용할 수 없음"
+
+# crates/captare/src/app.rs
+"The file or link of this item is gone." = "이 항목의 파일 또는 링크가 더 이상 없습니다."
+
+# crates/captare/src/app.rs
 "Saved passwords and keys can't be read; the current ones stay in use" = "저장된 비밀번호와 키를 읽을 수 없어 현재 값을 계속 사용합니다"
+
+# crates/captare/src/app.rs
+"The window is not open any more." = "창이 더 이상 열려 있지 않습니다."
 
 # crates/captare/src/pipeline.rs
 "Sharing the link failed" = "링크 공유 실패"
@@ -377,10 +389,19 @@
 "After Capture" = "캡처 후"
 
 # crates/captare/src/tray.rs
-"Settings…" = "설정…"
-
-# crates/captare/src/tray.rs
 "Open Captare" = "Captare 열기"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Lock Position" = "위치 잠금"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Stay on Top" = "항상 위에 표시"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Open at Start" = "시작할 때 열기"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs
+"Edit Buttons…" = "버튼 편집…"
 
 # crates/captare/src/tray.rs, crates/captare/src/ui/main_window/mod.rs
 "Workflows" = "워크플로"
@@ -1588,6 +1609,12 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Pick Window…" = "창 선택…"
 
+# crates/captare/src/menu_model.rs
+"Just Once" = "한 번만"
+
+# crates/captare/src/menu_model.rs
+"All Capture Actions…" = "모든 캡처 작업…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "모니터"
 
@@ -1635,6 +1662,9 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "스크린샷 지연: {delay}초"
+
+# crates/captare/src/menu_model.rs
+"All Upload Actions…" = "모든 업로드 작업…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "파일 업로드…"
@@ -1831,6 +1861,9 @@
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "원격 저장소 브라우저…"
 
+# crates/captare/src/menu_model.rs
+"All Tools…" = "모든 도구…"
+
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "단축키 설정에서 워크플로 추가…"
 
@@ -1897,8 +1930,14 @@
 # crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "애플리케이션 설정…"
 
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
+"Task Settings…" = "작업 설정…"
+
 # crates/captare/src/ui/main_window/mod.rs
 "Hotkey Settings…" = "단축키 설정…"
+
+# crates/captare/src/menu_model.rs
+"Disable Hotkeys" = "단축키 사용 안 함"
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Custom Uploaders…" = "사용자 지정 업로더…"
@@ -1914,6 +1953,15 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Archive…" = "아카이브…"
+
+# crates/captare/src/menu_model.rs
+"Recent Items" = "최근 항목"
+
+# crates/captare/src/menu_model.rs
+"Restart as Administrator" = "관리자 권한으로 다시 시작"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Actions Toolbar" = "작업 도구 모음"
 
 # crates/captare/src/ui/main_window/mod.rs
 "About…" = "정보…"
@@ -2088,6 +2136,9 @@
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Drop files here to upload them" = "업로드하려면 여기에 파일을 놓으세요"
+
+# crates/captare/src/ui/main_window/pages/actions.rs
+"Every tool can also be bound to a global shortcut." = "모든 도구는 전역 단축키에 지정할 수도 있습니다."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "화면"
@@ -2740,17 +2791,14 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "시스템 ({theme})"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Add Button" = "버튼 추가"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "영역 캡처"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Open Window" = "창 열기"
-
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Color Picker" = "색상 선택기"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Upload Clipboard" = "클립보드 업로드"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop Watching" = "감시 중지"
@@ -2775,6 +2823,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "트리플 클릭"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Tray Menu Buttons" = "트레이 메뉴 버튼"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
+"Customize Buttons…" = "버튼 사용자 지정…"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The big buttons at the top of the tray menu" = "트레이 메뉴 위쪽의 큰 버튼"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show Toolbar" = "도구 모음 표시"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A small bar on the screen with a button for each action. Files dropped on it are uploaded." = "작업마다 버튼이 하나씩 있는 화면 위의 작은 막대입니다. 여기에 놓은 파일은 업로드됩니다."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Toolbar Buttons" = "도구 모음 버튼"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A line separates different kinds of actions" = "서로 다른 종류의 작업은 선으로 구분됩니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Middle Click" = "가운데 클릭"
@@ -3501,6 +3570,12 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Copy Image" = "이미지 복사"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy File" = "파일 복사"
+
+# crates/captare/src/ui/entry_menu.rs
+"Copy Path" = "경로 복사"
 
 # crates/captare/src/ui/tools/body.rs
 "Save / Upload…" = "저장 / 업로드…"
