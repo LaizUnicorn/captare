@@ -963,6 +963,9 @@
 "Dismiss" = "Dismiss"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "No files match the search."
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "Nothing has been archived yet"
 
 # crates/captare/src/ui/archive_window.rs
@@ -5782,6 +5785,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "Custom Uploader Output"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "Type any text, or use a pattern:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - wildcards: * is any text, ? is one character"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - one of these characters; [!a-f]: none of them"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - one of several"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - a regular expression between slashes"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "The pattern has a mistake: {error}"
 
 # crates/captare/src/updater.rs
 "Cannot check for updates" = "Cannot check for updates"

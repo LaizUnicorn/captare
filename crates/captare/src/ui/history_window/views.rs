@@ -140,7 +140,7 @@ impl HistoryWindow {
                     .items_center()
                     .gap_2()
                     // Statistics cover the whole history: no search or filters there.
-                    .child(if stats { div().flex_1().child(muted(tr("Statistics for the whole history"), t)) } else { div().flex_1().min_w(px(160.0)).child(search) })
+                    .child(if stats { div().flex_1().child(muted(tr("Statistics for the whole history"), t)) } else { div().flex_1().min_w(px(160.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search)).child(search_help("hw-search-help", self.search.read(cx).as_str(), t)) })
                     .child(segmented(
                         "hw-view",
                         &views,
@@ -419,7 +419,11 @@ impl HistoryWindow {
         }
         if self.entries.is_empty() && !self.loading {
             let filtered = self.host.is_some() || self.favorites_only || self.range != Range::Any || self.kind.is_some() || !self.search.read(cx).as_str().trim().is_empty();
-            let msg = if filtered { tr("No entries match the search or filters.") } else { tr("No history yet - captures and uploads appear here.") };
+            let msg = match search_problem(self.search.read(cx).as_str()) {
+                Some(p) => p,
+                None if filtered => tr("No entries match the search or filters.").into(),
+                None => tr("No history yet - captures and uploads appear here.").into(),
+            };
             return div().p_8().flex().justify_center().child(muted(msg, t)).into_any_element();
         }
         if !self.has_more {

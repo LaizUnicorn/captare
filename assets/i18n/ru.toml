@@ -1322,6 +1322,9 @@
 "Dismiss" = "Скрыть"
 
 # crates/captare/src/ui/archive_window.rs
+"No files match the search." = "Нет файлов, соответствующих запросу."
+
+# crates/captare/src/ui/archive_window.rs
 "Nothing has been archived yet" = "Пока ничего не заархивировано"
 
 # crates/captare/src/ui/archive_window.rs
@@ -6843,6 +6846,24 @@
 
 # crates/captare/src/ui/uploader_prompt.rs
 "Custom Uploader Output" = "Вывод пользовательского загрузчика"
+
+# crates/captare/src/ui/widgets.rs
+"Type any text, or use a pattern:" = "Введите любой текст или шаблон:"
+
+# crates/captare/src/ui/widgets.rs
+"*.png - wildcards: * is any text, ? is one character" = "*.png - подстановочные знаки: * - любой текст, ? - один символ"
+
+# crates/captare/src/ui/widgets.rs
+"[a-f]* - one of these characters; [!a-f]: none of them" = "[a-f]* - один из этих символов; [!a-f]: ни один из них"
+
+# crates/captare/src/ui/widgets.rs
+"*.{png,jpg} - one of several" = "*.{png,jpg} - один из нескольких вариантов"
+
+# crates/captare/src/ui/widgets.rs
+"/^shot_[0-9]+/ - a regular expression between slashes" = "/^shot_[0-9]+/ - регулярное выражение между косыми чертами"
+
+# crates/captare/src/ui/widgets.rs
+"The pattern has a mistake: {error}" = "В шаблоне ошибка: {error}"
 
 # crates/captare/src/ui/history_window (multi-selection)
 "Copy URLs" = "Копировать URL"

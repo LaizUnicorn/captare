@@ -36,6 +36,9 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
             print_list(&h.query(&q)?, out);
         }
         HistoryCmd::Search { query, limit } => {
+            if let Some(e) = captare_core::search::Search::new(query).problem() {
+                bail!("the pattern {query} has a mistake: {e}");
+            }
             let q = HistoryQuery { search: Some(query.clone()), limit: (*limit).max(1), ..HistoryQuery::default() };
             print_list(&h.query(&q)?, out);
         }

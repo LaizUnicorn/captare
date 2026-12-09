@@ -801,13 +801,13 @@ impl MainWindow {
             .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
             .child(heading(tr("Settings"), t))
             .child(
-                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).when(searching, |d| {
+                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).child(search_help("settings-search-help", &search, t)).when(searching, |d| {
                     d.child(icon_button("close", tr("Clear"), t).on_click(move |_, _, cx| state.update(cx, |s, cx| s.emplace("", cx))))
                 }),
             )
             .children(shown)
             .children(elsewhere)
-            .when(none, |d| d.child(muted(tr("No settings match your search."), t)))
+            .when(none, |d| d.child(muted(search_problem(&search).unwrap_or_else(|| tr("No settings match your search.").into()), t)))
     }
 
     /// Matching settings that live on other pages, with a button to go there.
@@ -822,12 +822,12 @@ impl MainWindow {
             (Page::Effects, plain(tr("Image Effects…")), vec![]),
         ];
         let mut q = Query::new(search);
-        let hit = |q: &Query, page: &str, items: &[&str]| q.matches(page) || items.iter().any(|i| q.matches(&format!("{page} {i}")));
+        let hit = |q: &Query, page: &str, items: &[&str]| q.matches(page) || items.iter().any(|i| q.matches(&format!("{page}\n{i}")));
         q.anywhere = !pages.iter().any(|(_, name, items)| hit(&q, name, items));
         let mut found = pages.into_iter().filter(|(_, name, items)| hit(&q, name, items)).peekable();
         found.peek()?;
         Some(crate::ui::widgets::card(Some(tr("On Other Pages")), t).children(found.map(|(page, name, items)| {
-            let which: Vec<&str> = items.into_iter().filter(|i| q.matches(&format!("{name} {i}"))).collect();
+            let which: Vec<&str> = items.into_iter().filter(|i| q.matches(&format!("{name}\n{i}"))).collect();
             crate::ui::widgets::row(
                 name.to_string(),
                 (!which.is_empty()).then(|| which.join(" · ")).as_deref(),

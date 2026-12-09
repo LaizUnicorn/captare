@@ -2,6 +2,7 @@
 //! show only the settings that match. `card`, `row` and `segmented` stand in for the
 //! widgets of the same names.
 
+use captare_core::search::Search;
 use gpui::{AnyElement, App, Div, IntoElement, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme::Theme;
@@ -50,7 +51,7 @@ pub struct SettingRow {
 
 pub fn row(title: impl Into<SharedString>, desc: Option<&str>, control: impl Control, t: &Theme) -> SettingRow {
     let title = title.into();
-    let words = format!("{title} {} {}", desc.unwrap_or(""), control.words());
+    let words = format!("{title}\n{}\n{}", desc.unwrap_or(""), control.words());
     SettingRow { title: title.to_string(), words, el: widgets::row(title, desc, control, t).into_any_element() }
 }
 
@@ -112,15 +113,15 @@ impl Rows {
     }
 
     fn any(&self, q: &Query, context: &str) -> bool {
-        let context = format!("{context} {}", self.title.as_deref().unwrap_or(""));
+        let context = format!("{context}\n{}", self.title.as_deref().unwrap_or(""));
         let mut above = "";
         self.parts.iter().any(|p| match p {
             Part::Row(r) => {
                 above = &r.title;
-                q.matches(&format!("{context} {}", r.words))
+                q.matches(&format!("{context}\n{}", r.words))
             }
             Part::Note(_) => false,
-            Part::Group { rows, .. } => rows.any(q, &format!("{context} {above}")),
+            Part::Group { rows, .. } => rows.any(q, &format!("{context}\n{above}")),
         })
     }
 
@@ -139,12 +140,12 @@ impl Rows {
 
     /// The elements that match, groups flattened.
     fn found(self, q: &Query, context: &str, out: &mut Vec<AnyElement>) {
-        let context = format!("{context} {}", self.title.as_deref().unwrap_or(""));
+        let context = format!("{context}\n{}", self.title.as_deref().unwrap_or(""));
         let (mut above, mut shown) = (String::new(), false);
         for p in self.parts {
             match p {
                 Part::Row(r) => {
-                    shown = q.matches(&format!("{context} {}", r.words));
+                    shown = q.matches(&format!("{context}\n{}", r.words));
                     above = r.title;
                     if shown {
                         out.push(r.el);
@@ -152,7 +153,7 @@ impl Rows {
                 }
                 Part::Note(n) if shown => out.push(n),
                 Part::Note(_) => {}
-                Part::Group { rows, .. } => rows.found(q, &format!("{context} {above}"), out),
+                Part::Group { rows, .. } => rows.found(q, &format!("{context}\n{above}"), out),
             }
         }
     }
@@ -179,7 +180,7 @@ pub fn render(cards: Vec<Rows>, search: &str, t: &Theme) -> Vec<Div> {
 
 /// What was typed in the search box.
 pub struct Query {
-    terms: Vec<String>,
+    search: Search,
     /// Also match inside words. Off at first, so "mic" finds Microphone and not
     /// "Automatic"; used when nothing starts with the words typed (and needed for
     /// languages that join words or write without spaces).
@@ -188,17 +189,16 @@ pub struct Query {
 
 impl Query {
     pub fn new(s: &str) -> Self {
-        Self { terms: s.to_lowercase().split_whitespace().map(Into::into).collect(), anywhere: false }
+        Self { search: Search::new(s), anywhere: false }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
+        self.search.is_empty()
     }
 
-    /// Every word typed is in `text`.
+    /// Every word typed is in `text`, or the pattern fits it.
     pub fn matches(&self, text: &str) -> bool {
-        let text = text.to_lowercase();
-        self.terms.iter().all(|term| text.match_indices(term.as_str()).any(|(i, _)| self.anywhere || text[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric())))
+        self.search.text(text, self.anywhere)
     }
 }
 
@@ -233,13 +233,15 @@ mod tests {
         // The card's title counts, and every word has to match.
         assert_eq!(count("recording format", cards()), 1);
         assert_eq!(count("general mp4", cards()), 0);
+        // Patterns: the note under Microphone comes with it.
+        assert_eq!((count("m*p4", cards()), count("/^micro/", cards()), count("/^(theme|video)/", cards()), count("/(/", cards())), (1, 2, 2, 0));
         assert_eq!(count("nothing like this", cards()), 0);
     }
 
     #[test]
     fn inside_words_when_nothing_starts_with_it() {
         assert_eq!(count("cuts", cards()), 1);
-        let q = Query { terms: vec!["上传".into()], anywhere: true };
+        let q = Query { search: Search::new("上传"), anywhere: true };
         assert!(q.matches("失败的上传"));
         assert!(Query::new("  ").is_empty());
     }

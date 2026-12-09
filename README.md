@@ -133,6 +133,7 @@ test patterns, mouse highlighter and more.
 - File naming templates (`%y-%mo-%d_%h-%mi-%s` and friends) and folders by month, week or
   year.
 - A search box in the settings that finds any option by name.
+- Wildcards (`*.png`) and regular expressions (`/^shot_[0-9]+/`) in every search box.
 - A Debug menu for when something doesn't work: a live log of every step (connections,
   server answers, programs, errors), crash reports, display diagnostics and test uploads.
 - 14 languages: English, Español, Português (Brasil), Français, Deutsch, Italiano,
