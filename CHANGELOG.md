@@ -47,6 +47,23 @@ About page and, when there is an update, in the update window.
   short areas and can't be spoiled by starting another capture; pinned pictures open
   centred on scaled displays
 
+## 0.1.14 - 2026-12-09
+
+### Added
+- Command line: `captare backup` backs up now (`--dry-run` lists what would go in, `--full`
+  makes a full backup) and `captare backup list` lists the backups
+- Command line: `captare archive list` lists the archives or, with `--files` or a search,
+  the files in them; `captare archive extract` takes files out, encrypted archives and
+  those kept on destinations included
+- Command line: `captare history stats` shows the Stats view's numbers, archives included,
+  and `captare open actions-toolbar` shows or hides the Actions Toolbar
+
+### Fixed
+- A backup and archiving can no longer run at the same time in two Captares (the app and
+  the command line)
+- Taking files out of a locked archive with a wrong password no longer leaves an empty
+  folder behind
+
 ## 0.1.13 - 2026-12-09
 
 ### Added

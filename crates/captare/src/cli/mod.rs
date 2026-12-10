@@ -24,6 +24,7 @@ use serde::Serialize;
 use crate::command::{Command, Page};
 
 mod archive;
+mod backup;
 mod capture;
 pub mod clipboard;
 mod config;
@@ -147,8 +148,13 @@ pub enum Cmd {
     Ocr(OcrArgs),
     /// Compute or check file checksums
     Hash(HashArgs),
-    /// Pack old screenshots and recordings into archives, as set in Settings → Archive
+    /// Pack old captures into archives (as set in Settings → Archive), list the archives and
+    /// take files out of them
+    #[command(long_about = ARCHIVE_HELP, args_conflicts_with_subcommands = true)]
     Archive(ArchiveArgs),
+    /// Back up now, as set in Settings → Backup, or list the backups
+    #[command(long_about = BACKUP_HELP, args_conflicts_with_subcommands = true)]
+    Backup(BackupArgs),
     /// Show or remove private metadata (GPS, camera, dates) in images
     Metadata {
         #[command(subcommand)]
@@ -210,6 +216,33 @@ pub enum Cmd {
     #[command(external_subcommand)]
     Legacy(Vec<OsString>),
 }
+
+const ARCHIVE_HELP: &str = "Pack old screenshots and recordings into archives, as set in Settings → Archive, \
+list the archives and take files out of them.
+
+Without a subcommand, archive now (the same work as the app's daily run).
+
+Examples:
+  captare archive --dry-run          # what would be archived
+  captare archive                    # archive now
+  captare archive list               # the archives, with their files and sizes
+  captare archive list '*.mp4'       # archived files named like this
+  captare archive extract 2026-11.7z -o ~/restored
+  captare archive extract 2026-11.7z.age shot.png --key ~/captare.key
+  captare archive extract 2026-11.7z --password-stdin < password.txt";
+
+const BACKUP_HELP: &str = "Back up now, as set in Settings → Backup, or list the backups.
+
+A backup holds what Settings → Backup chooses (screenshots, recordings, archives, the history \
+and the settings) and goes to the backup folder or the destination chosen there. Every few \
+runs it is a full backup; in between only the changes since the last full one go in. This \
+works even while scheduled backups are off.
+
+Examples:
+  captare backup --dry-run    # what would go in
+  captare backup              # back up now
+  captare backup --full       # a full backup now
+  captare backup list";
 
 const CAPTURE_HELP: &str = "Take a screenshot.
 
@@ -523,6 +556,8 @@ pub enum HistoryCmd {
         /// Entry number (see `captare history list`)
         id: i64,
     },
+    /// Numbers: entries by kind, host and file type, the busiest days, and the archives
+    Stats,
     /// Remove every entry and thumbnail (your files are kept)
     Clear {
         /// Don't ask for confirmation
@@ -598,6 +633,8 @@ impl AlgorithmArg {
 
 #[derive(Args, Debug)]
 pub struct ArchiveArgs {
+    #[command(subcommand)]
+    pub cmd: Option<ArchiveCmd>,
     /// Only list what would be archived
     #[arg(long)]
     pub dry_run: bool,
@@ -606,6 +643,57 @@ pub struct ArchiveArgs {
     pub older_than: Option<u32>,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum ArchiveCmd {
+    /// List the archives (or with --files, the files in them), as the Archive viewer shows them
+    List {
+        /// List the archived files instead of the archives
+        #[arg(long)]
+        files: bool,
+        /// Only files whose name matches: text, wildcards ("*.png") or a regular expression
+        /// between slashes (implies --files)
+        #[arg(value_name = "SEARCH")]
+        search: Option<String>,
+    },
+    /// Take files out of an archive (all of them unless some are named)
+    Extract {
+        /// The archive: its name or path as `captare archive list` shows it, or any archive
+        /// file Captare made
+        archive: String,
+        /// Files to take out, as `captare archive list --files` names them (default: all)
+        #[arg(value_name = "FILE")]
+        files: Vec<String>,
+        /// Folder to put them in (default: the current folder)
+        #[arg(short, long, value_name = "DIR")]
+        output: Option<PathBuf>,
+        /// Read the archive's password from the first line of standard input (default: the
+        /// password saved in Settings → Archive)
+        #[arg(long)]
+        password_stdin: bool,
+        /// Private key file for archives encrypted to a public key (default: the one chosen
+        /// in Settings → Archive)
+        #[arg(long, value_name = "FILE")]
+        key: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct BackupArgs {
+    #[command(subcommand)]
+    pub cmd: Option<BackupCmd>,
+    /// Only list what would go into the backup
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Make a full backup, even when only changes are due
+    #[arg(long)]
+    pub full: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BackupCmd {
+    /// List the backups in the backup folder or on the destination, oldest first
+    List,
+}
 #[derive(Args, Debug)]
 pub struct HashArgs {
     /// Files to hash
@@ -804,6 +892,8 @@ pub enum OpenTarget {
     ImageHistory,
     /// The screenshots folder in the file manager
     ScreenshotsFolder,
+    /// Show or hide the Actions Toolbar
+    ActionsToolbar,
 }
 
 impl OpenTarget {
@@ -828,6 +918,7 @@ impl OpenTarget {
             OpenTarget::Archive => Command::ShowArchive,
             OpenTarget::DebugLog => Command::ShowDebugLog,
             OpenTarget::DisplayDiagnostics => Command::ShowDisplayDiagnostics,
+            OpenTarget::ActionsToolbar => Command::run(A::ActionsToolbar),
             OpenTarget::ScreenshotsFolder => Command::run(A::OpenScreenshotsFolder),
         }
     }

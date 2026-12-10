@@ -43,6 +43,7 @@ fn run_command(cli: &Cli, cmd: &Cmd) -> anyhow::Result<()> {
         Cmd::Ocr(a) => super::tools::ocr(a, out),
         Cmd::Hash(a) => super::tools::hash(a, out),
         Cmd::Archive(a) => super::archive::run(a, out),
+        Cmd::Backup(a) => super::backup::run(a, out),
         Cmd::Metadata { cmd } => super::tools::metadata(cmd, out),
         Cmd::Image { cmd } => super::tools::image(cmd, out),
         Cmd::Color { cmd: ColorCmd::Pick { format } } => color_pick(format.as_deref(), out),

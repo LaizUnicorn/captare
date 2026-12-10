@@ -711,36 +711,12 @@ fn remote_env(cx: &App) -> crate::archiving_remote::Env {
     crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() }
 }
 
-/// The archive on this computer: itself, or a private copy downloaded once per session
-/// from its destination.
-fn local_archive(archive: &Path, remote: Option<&RemoteArchive>, env: &crate::archiving_remote::Env) -> anyhow::Result<PathBuf> {
-    let Some(r) = remote else { return Ok(archive.to_path_buf()) };
-    let key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        r.hash(&mut h);
-        format!("{:016x}", h.finish())
-    };
-    let dir = crate::archiving::scratch_dir().join("remote").join(key);
-    captare_core::fsutil::ensure_private_dir(&dir)?;
-    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
-    let path = dir.join(captare_core::fsutil::sanitize_file_name(&name));
-    // One download at a time: two files of the same archive would both write it.
-    static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
-    if !path.is_file() {
-        let tmp = dir.join(".download.partial");
-        env.download(r, &tmp)?;
-        std::fs::rename(&tmp, &path)?;
-    }
-    Ok(path)
-}
 
 /// A file taken out of its archive into a private folder of its own, once per session.
 fn extract_cached(f: &ArchivedFile, env: &crate::archiving_remote::Env, unlock: &Unlock) -> anyhow::Result<PathBuf> {
     let scratch = crate::archiving::scratch_dir();
     once(&scratch.join("open").join(f.id.to_string()), |d| {
-        let archive = local_archive(&f.archive, f.remote.as_ref(), env)?;
+        let archive = crate::archiving_remote::local_copy(&f.archive, f.remote.as_ref(), env)?;
         archive::extract(&archive, &f.member, unlock, &scratch, d)
     })
 }
@@ -813,11 +789,11 @@ fn do_job(job: &Job, file: Option<&ArchivedFile>, archive: &Path, remote: Option
         }
         Job::SaveTo(_, dir) => {
             let f = f()?;
-            let local = local_archive(&f.archive, f.remote.as_ref(), env)?;
+            let local = crate::archiving_remote::local_copy(&f.archive, f.remote.as_ref(), env)?;
             Done::Saved(archive::extract(&local, &f.member, unlock, &scratch, dir)?)
         }
         Job::ExtractAll(_, dir) => {
-            let local = local_archive(archive, remote, env)?;
+            let local = crate::archiving_remote::local_copy(archive, remote, env)?;
             let (folder, n) = archive::extract_all(&local, unlock, &scratch, dir)?;
             Done::Extracted(folder, n)
         }

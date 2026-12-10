@@ -3,6 +3,7 @@
 //! List and grid views with search, kind/host/date/favorite filters, a preview panel,
 //! per-entry actions (also on right click), statistics, and paged loading.
 
+use crate::archiving::ArchiveStats;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -1277,6 +1278,12 @@ impl HistoryWindow {
     }
 }
 
+fn h_stats(hist: &std::sync::Mutex<captare_core::history::History>) -> Result<HistoryStats, String> {
+    match hist.lock() {
+        Ok(h) => h.stats().map_err(|e| format!("{e:#}")),
+        Err(_) => Err(tr("The history database is unavailable.").to_string()),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1330,66 +1337,5 @@ mod tests {
         assert_eq!(from.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
         assert_eq!(to.unwrap().date_naive(), chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
         assert_eq!(custom_bounds("", "x"), (None, None));
-    }
-}
-
-fn h_stats(hist: &std::sync::Mutex<captare_core::history::History>) -> Result<HistoryStats, String> {
-    match hist.lock() {
-        Ok(h) => h.stats().map_err(|e| format!("{e:#}")),
-        Err(_) => Err(tr("The history database is unavailable.").to_string()),
-    }
-}
-
-/// The archives in numbers: those on this computer and on destinations, encrypted or not.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ArchiveStats {
-    pub archives: u64,
-    pub files: u64,
-    /// What the files took before packing.
-    pub bytes: u64,
-    /// What the archives take, where it is known.
-    pub packed: u64,
-    pub encrypted: u64,
-    pub on_destinations: u64,
-    /// Archives on this computer that are gone (moved or deleted).
-    pub missing: u64,
-}
-
-impl ArchiveStats {
-    /// `None` when nothing was archived. Reads the headers of the archives on this computer
-    /// to tell which are encrypted; those on destinations by their name (`.age`).
-    fn of(list: &[captare_core::history::ArchiveSummary]) -> Option<ArchiveStats> {
-        if list.is_empty() {
-            return None;
-        }
-        let t = std::time::Instant::now();
-        let mut s = ArchiveStats::default();
-        for a in list {
-            s.archives += 1;
-            s.files += a.files;
-            s.bytes += a.bytes;
-            match &a.remote {
-                Some(r) => {
-                    s.on_destinations += 1;
-                    s.packed += r.size.unwrap_or(0);
-                    if r.path.to_ascii_lowercase().ends_with(".age") || a.archive.to_string_lossy().to_ascii_lowercase().ends_with(".age") {
-                        s.encrypted += 1;
-                    }
-                }
-                None => match std::fs::metadata(&a.archive) {
-                    Ok(m) => {
-                        s.packed += m.len();
-                        match captare_tools::archive::locked(&a.archive) {
-                            Ok(captare_tools::archive::Locked::No) => {}
-                            Ok(_) => s.encrypted += 1,
-                            Err(e) => log::debug!("cannot tell whether {} is encrypted: {e:#}", a.archive.display()),
-                        }
-                    }
-                    Err(_) => s.missing += 1,
-                },
-            }
-        }
-        log::debug!("archive statistics: {s:?} ({} ms)", t.elapsed().as_millis());
-        Some(s)
     }
 }

@@ -217,6 +217,20 @@ fn other_commands_parse() {
         &["history", "copy-url", "3"],
         &["history", "delete", "3"],
         &["history", "clear", "--yes"],
+        &["history", "stats", "--json"],
+        &["archive"],
+        &["archive", "--dry-run", "--older-than", "30"],
+        &["archive", "list"],
+        &["archive", "list", "--files", "--json"],
+        &["archive", "list", "*.png"],
+        &["archive", "extract", "2026-11.7z"],
+        &["archive", "extract", "2026-11.7z", "a/shot.png", "b.png", "-o", "out", "--password-stdin"],
+        &["archive", "extract", "2026-11.7z.age", "--key", "my.key"],
+        &["backup"],
+        &["backup", "--dry-run", "--json"],
+        &["backup", "--full"],
+        &["backup", "list"],
+        &["open", "actions-toolbar"],
         &["qr", "encode", "hello", "-o", "q.png"],
         &["qr", "encode", "-", "-o", "-", "--size", "4"],
         &["qr", "decode", "q.png"],
@@ -268,6 +282,9 @@ fn other_commands_parse() {
     assert!(try_parse(&["image", "resize", "a", "-o", "b", "--scale", "5", "--width", "3"]).is_err());
     assert!(try_parse(&["history", "open", "3", "--url", "--folder"]).is_err());
     assert!(try_parse(&["open", "nowhere"]).is_err());
+    assert!(try_parse(&["archive", "--dry-run", "list"]).is_err(), "run flags are not list flags");
+    assert!(try_parse(&["backup", "--full", "list"]).is_err());
+    assert!(try_parse(&["archive", "extract"]).is_err(), "needs the archive");
     assert!(try_parse(&["shorten"]).is_err());
     assert!(try_parse(&["hash"]).is_err());
 }
@@ -340,6 +357,7 @@ fn open_targets_map_to_commands() {
     assert_eq!(OpenTarget::Settings.command(), Command::ShowMain { page: Some(Page::Settings) });
     assert_eq!(OpenTarget::Stats.command(), Command::ShowStats);
     assert_eq!(OpenTarget::ScreenshotsFolder.command(), Command::run(HotkeyAction::OpenScreenshotsFolder));
+    assert_eq!(OpenTarget::ActionsToolbar.command(), Command::run(HotkeyAction::ActionsToolbar));
 }
 
 #[test]

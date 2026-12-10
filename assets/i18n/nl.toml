@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "Niets is oud genoeg om te archiveren"
 
 # crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Archiveren of een back-up is bezig in een andere Captare"
+
+# crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Niets om te back-uppen: kies wat er geback-upt wordt in Instellingen → Back-up"
 
 # crates/captare/src/headless.rs

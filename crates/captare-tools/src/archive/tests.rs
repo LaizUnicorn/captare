@@ -149,6 +149,11 @@ fn wrong_or_missing_password_is_refused() {
         assert!(list(&a.path, &Unlock::default(), &scratch).is_err(), "{f:?} opened without a password");
         let wrong = Unlock { password: Some(SecretString::from("wrong".to_string())), key_file: None };
         assert!(list(&a.path, &wrong, &scratch).is_err(), "{f:?} opened with a wrong password");
+        // Nothing taken out leaves no empty folder behind.
+        let dest = dir.path().join("out");
+        fs::create_dir_all(&dest).unwrap();
+        assert!(extract_all(&a.path, &wrong, &scratch, &dest).is_err());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0, "{f:?} left a folder");
     }
 }
 

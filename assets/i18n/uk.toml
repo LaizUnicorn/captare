@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "Немає нічого достатньо старого для архівування"
 
 # crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Архівування або резервне копіювання триває в іншому екземплярі Captare"
+
+# crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Нічого копіювати: виберіть, що копіювати, у Налаштування → Резервне копіювання"
 
 # crates/captare/src/headless.rs

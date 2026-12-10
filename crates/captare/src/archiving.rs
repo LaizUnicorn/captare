@@ -344,8 +344,8 @@ fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &
     log::info!("archived {} files into {}: {} → {} bytes in {} ms", g.members.len(), made.path.display(), g.bytes(), made.size, ms(t));
 }
 
-/// An exclusive lock shared by the app and `captare archive`, held while it lives.
-fn lock_file() -> Option<std::fs::File> {
+/// An exclusive lock shared by the app, `captare archive` and backups, held while it lives.
+pub(crate) fn lock_file() -> Option<std::fs::File> {
     let file = captare_core::paths::data_dir().join("archive.lock");
     let failed = |e: &dyn std::fmt::Display| log::debug!("cannot lock {}: {e}", file.display());
     captare_core::fsutil::ensure_private_dir(&captare_core::paths::data_dir()).map_err(|e| failed(&e)).ok()?;
@@ -529,6 +529,60 @@ fn empty(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> usize {
         }
     }
     left
+}
+
+/// The archives in numbers: those on this computer and on destinations, encrypted or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ArchiveStats {
+    pub archives: u64,
+    pub files: u64,
+    /// What the files took before packing.
+    pub bytes: u64,
+    /// What the archives take, where it is known.
+    pub packed: u64,
+    pub encrypted: u64,
+    pub on_destinations: u64,
+    /// Archives on this computer that are gone (moved or deleted).
+    pub missing: u64,
+}
+
+impl ArchiveStats {
+    /// `None` when nothing was archived. Reads the headers of the archives on this computer
+    /// to tell which are encrypted; those on destinations by their name (`.age`).
+    pub fn of(list: &[captare_core::history::ArchiveSummary]) -> Option<ArchiveStats> {
+        if list.is_empty() {
+            return None;
+        }
+        let t = std::time::Instant::now();
+        let mut s = ArchiveStats::default();
+        for a in list {
+            s.archives += 1;
+            s.files += a.files;
+            s.bytes += a.bytes;
+            match &a.remote {
+                Some(r) => {
+                    s.on_destinations += 1;
+                    s.packed += r.size.unwrap_or(0);
+                    if r.path.to_ascii_lowercase().ends_with(".age") || a.archive.to_string_lossy().to_ascii_lowercase().ends_with(".age") {
+                        s.encrypted += 1;
+                    }
+                }
+                None => match std::fs::metadata(&a.archive) {
+                    Ok(m) => {
+                        s.packed += m.len();
+                        match captare_tools::archive::locked(&a.archive) {
+                            Ok(captare_tools::archive::Locked::No) => {}
+                            Ok(_) => s.encrypted += 1,
+                            Err(e) => log::debug!("cannot tell whether {} is encrypted: {e:#}", a.archive.display()),
+                        }
+                    }
+                    Err(_) => s.missing += 1,
+                },
+            }
+        }
+        log::debug!("archive statistics: {s:?} ({} ms)", t.elapsed().as_millis());
+        Some(s)
+    }
 }
 
 #[cfg(test)]
