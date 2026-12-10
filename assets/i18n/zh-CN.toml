@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "没有足够旧的文件需要归档"
 
 # crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "另一个 Captare 正在进行归档或备份"
+
+# crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "没有可备份的内容：请在 设置 → 备份 中选择要备份的内容"
 
 # crates/captare/src/headless.rs

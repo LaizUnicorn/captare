@@ -108,6 +108,9 @@
 "Nothing is old enough to archive" = "Arşivlenecek kadar eski bir şey yok"
 
 # crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Arşivleme veya yedekleme başka bir Captare örneğinde çalışıyor"
+
+# crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Yedeklenecek bir şey yok: Ayarlar → Yedekleme'de neyin yedekleneceğini seçin"
 
 # crates/captare/src/headless.rs

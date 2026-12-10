@@ -179,6 +179,9 @@
 "Nothing is old enough to archive" = "Nothing is old enough to archive"
 
 # crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Archiving or a backup is running in another Captare"
+
+# crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Nothing to back up: choose what to back up in Settings → Backup"
 
 # crates/captare/src/backup.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs

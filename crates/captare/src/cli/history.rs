@@ -88,6 +88,7 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
             let _ = std::fs::remove_file(headless::thumbnail_path(*id));
             out.info(format!("Removed history entry {id} (the file itself is kept)"));
         }
+        HistoryCmd::Stats => stats(&h, out)?,
         HistoryCmd::Clear { yes } => {
             let n = h.count()?;
             if n == 0 {
@@ -161,4 +162,61 @@ fn print_list(entries: &[HistoryEntry], out: Out) {
         })
         .collect();
     table(&["ID", "DATE", "KIND", "NAME", "LINK / FILE"], &rows, out);
+}
+
+/// What the Stats view shows, in the terminal.
+fn stats(h: &History, out: Out) -> anyhow::Result<()> {
+    let st = h.stats()?;
+    let archives = crate::archiving::ArchiveStats::of(&h.archive_summaries()?);
+    let mut busiest = st.by_day.clone();
+    busiest.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+    busiest.truncate(5);
+    if out.json {
+        let pairs = |v: &[(String, u64)]| v.iter().map(|(k, n)| serde_json::json!({ "name": k, "entries": n })).collect::<Vec<_>>();
+        let kinds: Vec<(String, u64)> = st.by_kind.iter().map(|(k, n)| (k.as_str().to_string(), *n)).collect();
+        out.json(&serde_json::json!({
+            "entries": st.total,
+            "bytes": st.total_size,
+            "first_day": st.by_day.first().map(|d| d.0.to_string()),
+            "last_day": st.by_day.last().map(|d| d.0.to_string()),
+            "active_days": st.by_day.len(),
+            "by_kind": pairs(&kinds),
+            "by_host": pairs(&st.by_host),
+            "by_extension": pairs(&st.by_extension),
+            "by_day": st.by_day.iter().map(|(d, n)| serde_json::json!({ "day": d.to_string(), "entries": n })).collect::<Vec<_>>(),
+            "archives": archives,
+        }));
+        return Ok(());
+    }
+    let size = crate::ui::widgets::human_size;
+    out.line(format!("Entries: {} ({})", st.total, size(st.total_size)));
+    if let (Some(first), Some(last)) = (st.by_day.first(), st.by_day.last()) {
+        out.line(format!("From {} to {}, on {} days", first.0, last.0, st.by_day.len()));
+    }
+    let section = |title: &str, rows: Vec<(String, u64)>| {
+        if rows.is_empty() {
+            return;
+        }
+        out.line("");
+        out.line(format!("{title}:"));
+        let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+        for (k, n) in rows.into_iter().take(10) {
+            out.line(format!("  {k:<w$}  {n}"));
+        }
+    };
+    section("By kind", st.by_kind.iter().map(|(k, n)| (k.as_str().to_string(), *n)).collect());
+    section("By host", st.by_host.clone());
+    section("By file type", st.by_extension.clone());
+    section("Busiest days", busiest.iter().map(|(d, n)| (d.to_string(), *n)).collect());
+    if let Some(a) = archives {
+        out.line("");
+        out.line("Archives:");
+        out.line(format!("  {} archives, {} files: {} packed into {}", a.archives, a.files, size(a.bytes), size(a.packed)));
+        for (n, what) in [(a.encrypted, "encrypted"), (a.on_destinations, "on destinations"), (a.missing, "missing from this computer")] {
+            if n > 0 {
+                out.line(format!("  {n} {what}"));
+            }
+        }
+    }
+    Ok(())
 }

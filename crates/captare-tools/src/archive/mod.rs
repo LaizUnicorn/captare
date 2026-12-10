@@ -666,7 +666,14 @@ pub fn extract_all(archive: &Path, unlock: &Unlock, scratch: &Path, dest_dir: &P
         count += 1;
         Ok(true)
     })
-    .inspect_err(|_| log::warn!("only some files of {} were taken out; they are in {}", archive.display(), folder.display()))?;
+    .inspect_err(|_| {
+        // Nothing taken out (a wrong password, say): no empty folder left behind.
+        if count == 0 && fs::remove_dir_all(&folder).is_ok() {
+            log::debug!("nothing was taken out of {}", archive.display());
+        } else {
+            log::warn!("only some files of {} were taken out; they are in {}", archive.display(), folder.display())
+        }
+    })?;
     log::info!("took {count} files out of {} to {}", archive.display(), folder.display());
     Ok((folder, count))
 }

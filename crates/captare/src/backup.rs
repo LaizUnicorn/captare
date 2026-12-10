@@ -66,6 +66,17 @@ pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
     crate::archiving::lock(&c, secrets)
 }
 
+/// Note a backup made in the settings: when, and how many runs since the last full one.
+pub fn record(c: &mut Config, s: &Summary) {
+    c.backup.last_run = s.at;
+    if s.full {
+        c.backup.last_full = s.at;
+        c.backup.since_full = 0;
+    } else {
+        c.backup.since_full += 1;
+    }
+}
+
 /// Whether the next backup is a full one.
 pub fn next_is_full(b: &captare_core::config::BackupSettings) -> bool {
     b.last_full == 0 || b.full_every <= 1 || b.since_full + 1 >= b.full_every
@@ -172,9 +183,68 @@ pub fn to_remove(names: &[String], keep: usize) -> Vec<String> {
     out
 }
 
+/// What the next backup would hold: whether it is a full one, and its files (name inside
+/// the backup, size). Nothing is written but a copy of the history, removed again.
+pub fn plan(cfg: &Config, history: &Mutex<History>) -> Result<(bool, Vec<(String, u64)>)> {
+    let b = &cfg.backup;
+    let full = next_is_full(b);
+    let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
+    let work = crate::archiving::scratch_dir().join("backup-plan");
+    let _ = std::fs::remove_dir_all(&work);
+    captare_core::fsutil::ensure_private_dir(&work)?;
+    let members = collect(cfg, since, history, &work);
+    let _ = std::fs::remove_dir_all(&work);
+    Ok((full, members?.into_iter().map(|m| (m.name, m.size)).collect()))
+}
+
+/// A backup kept in the backup folder or on the destination.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Kept {
+    pub name: String,
+    pub size: Option<u64>,
+    /// When it was made (Unix seconds), from its name.
+    pub made: Option<i64>,
+    pub full: bool,
+}
+
+/// The backups in the backup folder or on the destination, oldest first, and where they are.
+pub fn list(cfg: &Config, env: &crate::archiving_remote::Env) -> Result<(String, Vec<Kept>)> {
+    let b = &cfg.backup;
+    let (place, found): (String, Vec<(String, Option<u64>)>) = match &b.destination {
+        None => {
+            let names = match std::fs::read_dir(&b.folder) {
+                Ok(rd) => rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| (e.file_name().to_string_lossy().to_string(), e.metadata().ok().map(|m| m.len()))).collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(e).with_context(|| format!("reading {}", b.folder.display())),
+            };
+            (b.folder.display().to_string(), names)
+        }
+        Some(id) => {
+            let options = env.config.uploader_options(id);
+            let folder = crate::archiving_remote::start_folder(id, &options);
+            let listed = env.with(id, None, &CANCEL, |reg, ctx| browse::list(reg, id, ctx, &folder))?;
+            (env.name(id), listed.into_iter().filter(|e| !e.is_dir).map(|e| (e.name, e.size)).collect())
+        }
+    };
+    let mut out: Vec<Kept> = found
+        .into_iter()
+        .filter(|(n, _)| n.starts_with(PREFIX) && is_archive_name(n))
+        .map(|(name, size)| {
+            let rest = &name[PREFIX.len()..];
+            let made = rest.get(..15).and_then(|d| chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%d %H%M").ok()).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).map(|d| d.timestamp());
+            Kept { full: rest.contains(FULL), name, size, made }
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    log::debug!("{} backups in {place}", out.len());
+    Ok((place, out))
+}
+
 /// Make a backup now. Blocking.
 pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::archiving_remote::Env, now: chrono::DateTime<chrono::Local>) -> Result<Summary> {
     let t = std::time::Instant::now();
+    // Not while archiving or another backup runs in another Captare (the app or `captare backup`).
+    let _lock = crate::archiving::lock_file().ok_or_else(|| anyhow!("{}", tr("Archiving or a backup is running in another Captare")))?;
     let b = &cfg.backup;
     let full = next_is_full(b);
     let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
@@ -277,15 +347,7 @@ pub fn run(manual: bool, cx: &mut App) {
             crate::ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
             match r {
                 Ok(s) => {
-                    AppState::update_config(cx, |c| {
-                        c.backup.last_run = s.at;
-                        if s.full {
-                            c.backup.last_full = s.at;
-                            c.backup.since_full = 0;
-                        } else {
-                            c.backup.since_full += 1;
-                        }
-                    });
+                    AppState::update_config(cx, |c| record(c, &s));
                     if manual {
                         use crate::ui::widgets::human_size;
                         let body = trf!("{name} in {place}: {files} files, {before} → {after}", name = s.name, place = s.place, files = s.files, before = human_size(s.bytes_in), after = human_size(s.bytes_out));
