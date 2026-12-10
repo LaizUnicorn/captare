@@ -108,6 +108,15 @@
 "Nothing is old enough to archive" = "Arşivlenecek kadar eski bir şey yok"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "{name} yedekleme hedefi artık yok; Ayarlar → Yedekleme'den başka bir hedef seçin"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "Oraya yedeklemeden önce {name} hedefini Hedefler'de ayarlayın"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "Bağlantıya sahip herkes {name} üzerinden indirebilir: oraya yedeklemek için Yedekleri şifrele seçeneğini açın"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Arşivleme veya yedekleme başka bir Captare örneğinde çalışıyor"
 
 # crates/captare/src/backup.rs
@@ -2974,6 +2983,18 @@
 "Last Backup" = "Son yedek"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "Yedekleme yöntemi"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "rsync ve rclone'un tuttuğu gibi her dosyanın bir kopyası: her yedekleme yalnızca yeni ve değişmiş dosyaları gönderir, burada silinen dosyalar yedekte kalır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "Yedekleme başına bir arşiv: birkaç yedekte bir tam arşiv, aradakilerde yalnızca değişiklikler"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "Her dosyayı kopyala"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "Ekran görüntüleri klasörünü yedekle"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -2992,7 +3013,15 @@
 "Back Up To" = "Yedekleme yeri"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Bir klasör (başka bir sürücü, USB bellek, ağ paylaşımı) veya hedeflerinizden biri"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "Bir klasör (başka bir sürücü, USB bellek, ağ paylaşımı) veya hedeflerinizden herhangi biri"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "Ayarla"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "Ayarla…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Yedek klasörü"
@@ -3016,6 +3045,9 @@
 "Encrypt Backups" = "Yedekleri şifrele"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "Yedekleri arşivler gibi, yukarıda Arşiv'de ayarlanan anahtar veya parolayla kilitle. Her dosya ayrı ayrı şifrelenir (name.age) ve tek başına age ile açılır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "Yedekleri arşivler gibi, yukarıda Arşiv'de ayarlanan anahtar veya parolayla kilitle"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3026,6 +3058,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "Yedekleniyor…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "Ayarlanmamış"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "Eski yedekler silinir"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "Tüm yedekler saklanır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "Herkese açık, her zaman şifreli"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Büyük dosyaları yüklemeden önce sor"
@@ -3224,6 +3268,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "Arşivleme sürüyor; bittiğinde yedekleyin"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "{place} konumuna {files} yeni veya değişmiş dosya kopyalandı, {unchanged} dosya zaten oradaydı"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{place} içinde {name}: {files} dosya, {before} → {after}"
@@ -4094,6 +4141,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "Bir klasör"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} henüz ayarlanmadı: oraya yedeklemeden önce Hedefler'de ayarlayın"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} dosyaları listeleyemez veya silemez: her yedek orada kalır ve bağlantısı Geçmiş'te saklanır"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "Bağlantıya sahip herkes {name} üzerinden indirebilir, bu yüzden oradaki yedekler her zaman şifrelenir"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Kısaltılıyor…"

@@ -109,6 +109,15 @@
 "Nothing is old enough to archive" = "아카이브할 만큼 오래된 항목이 없습니다"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "백업 대상 {name}이(가) 더 이상 없습니다. 설정 → 백업에서 다른 대상을 선택하세요"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "{name}에 백업하기 전에 대상에서 설정하세요"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "링크가 있으면 누구나 {name}에서 다운로드할 수 있습니다. 이곳에 백업하려면 백업 암호화를 켜세요"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "다른 Captare에서 아카이브 작업 또는 백업이 실행 중입니다"
 
 # crates/captare/src/backup.rs
@@ -2975,6 +2984,18 @@
 "Last Backup" = "마지막 백업"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "백업 방식"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "rsync와 rclone처럼 각 파일의 사본을 유지합니다. 각 백업은 새 파일과 변경된 파일만 보내며, 여기서 삭제한 파일은 백업에 남습니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "백업마다 보관 파일 하나를 만듭니다. 몇 번에 한 번은 전체 백업을, 그 사이에는 변경 내용만 담습니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "파일별로 복사"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "스크린샷 폴더 백업"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -2993,7 +3014,15 @@
 "Back Up To" = "백업 위치"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "폴더(다른 드라이브, USB 메모리, 네트워크 공유) 또는 대상 중 하나"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "폴더(다른 드라이브, USB 메모리, 네트워크 공유) 또는 아무 대상"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "설정"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "설정…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "백업 폴더"
@@ -3017,6 +3046,9 @@
 "Encrypt Backups" = "백업 암호화"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "위의 보관에서 설정한 키나 비밀번호로 백업을 보관 파일처럼 잠급니다. 각 파일은 개별적으로 암호화되며(name.age) age만으로 따로 열 수 있습니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "위의 보관에서 설정한 키나 비밀번호로 백업을 보관 파일처럼 잠급니다"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3027,6 +3059,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "백업 중…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "설정 안 됨"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "오래된 백업 삭제"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "모든 백업 보관"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "공개, 항상 암호화"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "큰 파일을 업로드하기 전에 확인"
@@ -3225,6 +3269,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "보관 작업이 진행 중입니다. 끝난 뒤 백업하세요"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "새 파일 또는 변경된 파일 {files}개를 {place}에 복사했습니다. {unchanged}개는 이미 있습니다"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{place}의 {name}: 파일 {files}개, {before} → {after}"
@@ -4095,6 +4142,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "폴더"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name}이(가) 아직 설정되지 않았습니다. 이곳에 백업하기 전에 대상에서 설정하세요"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name}은(는) 파일을 나열하거나 삭제할 수 없습니다. 모든 백업이 그곳에 남고 해당 링크는 기록에 보관됩니다"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "링크가 있으면 누구나 {name}에서 다운로드할 수 있으므로 그곳의 백업은 항상 암호화됩니다"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "단축 중…"

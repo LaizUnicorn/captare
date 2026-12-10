@@ -284,6 +284,19 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
         None => path.clone(),
     };
     let (pw, k) = (password_stdin, key.is_some());
+    // A file encrypted on its own (a mirror backup's `photo.png.age`): decrypt it.
+    if archive::is_single_file(&local) {
+        if !wanted.is_empty() {
+            return Err(usage(format!("{} is one encrypted file, not an archive: give no file names", path.display())));
+        }
+        let made = archive::decrypt_file(&local, &unlock, &dest).map_err(|e| explain_locked(e, pw, k))?;
+        if out.json {
+            out.json(&[&made]);
+        } else {
+            out.line(made.display());
+        }
+        return Ok(());
+    }
     if wanted.is_empty() {
         let (folder, n) = archive::extract_all(&local, &unlock, &scratch, &dest).map_err(|e| explain_locked(e, pw, k))?;
         if out.json {

@@ -124,6 +124,15 @@
 "Nothing is old enough to archive" = "Nada é antigo o suficiente para arquivar"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "O destino de backup {name} não existe mais; escolha outro em Configurações → Backup"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "Configure {name} em Destinos antes de fazer backup nele"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "Qualquer pessoa com um link pode baixar de {name}: ative Criptografar backups para fazer backup lá"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Um arquivamento ou backup está em andamento em outra instância do Captare"
 
 # crates/captare/src/backup.rs
@@ -2990,6 +2999,18 @@
 "Last Backup" = "Último backup"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "Como fazer backup"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "Uma cópia de cada arquivo, como a que o rsync e o rclone mantêm: cada backup envia só os arquivos novos e alterados, e os arquivos excluídos aqui continuam no backup"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "Um arquivo compactado por backup: um completo a cada alguns backups e só as alterações entre eles"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "Copiar cada arquivo"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "Fazer backup da pasta de capturas de tela"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3008,7 +3029,15 @@
 "Back Up To" = "Fazer backup em"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Uma pasta (outra unidade, um pen drive, um compartilhamento de rede) ou um dos seus destinos"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "Uma pasta (outra unidade, um pen drive, um compartilhamento de rede) ou qualquer um dos seus destinos"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "Configurar"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "Configurar…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Pasta de backup"
@@ -3032,6 +3061,9 @@
 "Encrypt Backups" = "Criptografar backups"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "Proteger os backups como os arquivos compactados, com a chave ou senha definida em Arquivar acima. Cada arquivo é criptografado separadamente (name.age) e abre sozinho com o age"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "Proteger os backups como os arquivos compactados, com a chave ou senha definida em Arquivar acima"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3042,6 +3074,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "Fazendo backup…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "Não configurado"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "Backups antigos removidos"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "Todos os backups mantidos"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "Públicos, sempre criptografados"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Perguntar antes de enviar arquivos grandes"
@@ -3240,6 +3284,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "O arquivamento está em andamento; faça o backup quando terminar"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "{files} arquivos novos ou alterados copiados para {place}, {unchanged} já estavam lá"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{name} em {place}: {files} arquivos, {before} → {after}"
@@ -4110,6 +4157,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "Uma pasta"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} ainda não está configurado: configure-o em Destinos antes de fazer backup nele"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} não pode listar nem excluir arquivos: todo backup fica lá, e o link dele é guardado no Histórico"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "Qualquer pessoa com um link pode baixar de {name}, por isso os backups lá são sempre criptografados"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Encurtando…"

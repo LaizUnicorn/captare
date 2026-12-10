@@ -124,6 +124,15 @@
 "Nothing is old enough to archive" = "Немає нічого достатньо старого для архівування"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "Місце призначення резервної копії {name} більше не існує; виберіть інше в Налаштування → Резервне копіювання"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "Налаштуйте {name} у розділі «Призначення», перш ніж копіювати туди"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "Завантажити з {name} може будь-хто, хто має посилання: увімкніть «Шифрувати копії», щоб копіювати туди"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Архівування або резервне копіювання триває в іншому екземплярі Captare"
 
 # crates/captare/src/backup.rs
@@ -2990,6 +2999,18 @@
 "Last Backup" = "Остання копія"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "Спосіб копіювання"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "Копія кожного файлу, як у rsync і rclone: кожна резервна копія передає лише нові та змінені файли, а видалені тут файли залишаються в копії"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "Один архів на копію: раз на кілька копій — повний, а між ними — лише зміни"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "Копіювати кожен файл"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "Копіювати теку знімків екрана"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3008,7 +3029,15 @@
 "Back Up To" = "Куди копіювати"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Тека (інший диск, USB-накопичувач, мережева тека) або одне з місць призначення"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "Тека (інший диск, USB-накопичувач, мережева тека) або будь-яке з ваших місць призначення"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "Налаштувати"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "Налаштувати…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Тека копій"
@@ -3032,6 +3061,9 @@
 "Encrypt Backups" = "Шифрувати копії"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "Захищати копії як архіви — ключем або паролем із розділу «Архів» вище. Кожен файл шифрується окремо (name.age) і відкривається сам по собі за допомогою age"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "Захищати копії як архіви — ключем або паролем із розділу «Архів» вище"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3042,6 +3074,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "Копіювання…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "Не налаштовано"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "Старі копії видаляються"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "Усі копії зберігаються"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "Публічні, завжди зашифровані"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Питати перед вивантаженням великих файлів"
@@ -3240,6 +3284,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "Триває архівування; створіть копію після його завершення"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "Скопійовано нових або змінених файлів до {place}: {files}, уже були там: {unchanged}"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{name} у {place}: файлів: {files}, {before} → {after}"
@@ -4110,6 +4157,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "Тека"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} ще не налаштовано: налаштуйте його в розділі «Призначення», перш ніж копіювати туди"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} не може показувати список файлів або видаляти їх: кожна копія залишається там, а її посилання зберігається в розділі «Історія»"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "Завантажити з {name} може будь-хто, хто має посилання, тому копії там завжди шифруються"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Скорочення…"

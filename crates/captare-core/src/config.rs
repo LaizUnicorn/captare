@@ -1269,6 +1269,18 @@ impl BackupInterval {
     }
 }
 
+/// How backups are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupMode {
+    /// One archive per run: a full one now and then, only the changes in between.
+    #[default]
+    Archives,
+    /// A copy of each file, as rsync and rclone keep them: each run sends only new and
+    /// changed files, and files deleted here stay in the backup.
+    Mirror,
+}
+
 /// Backups: each run packs what is chosen into one archive (format, compression and
 /// encryption as for archives) and keeps it in a folder or on a destination. A full backup
 /// now and then, and in between only what changed since the last full one.
@@ -1277,6 +1289,7 @@ impl BackupInterval {
 pub struct BackupSettings {
     pub enabled: bool,
     pub interval: BackupInterval,
+    pub mode: BackupMode,
     pub include_screenshots: bool,
     pub include_recordings: bool,
     /// Archives in the capture folders (left out of the two above when this is off).
@@ -1316,6 +1329,7 @@ impl Default for BackupSettings {
         Self {
             enabled: false,
             interval: BackupInterval::default(),
+            mode: BackupMode::default(),
             include_screenshots: true,
             include_recordings: true,
             include_archives: true,

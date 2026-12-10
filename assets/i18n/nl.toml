@@ -124,6 +124,15 @@
 "Nothing is old enough to archive" = "Niets is oud genoeg om te archiveren"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "De back-upbestemming {name} bestaat niet meer; kies een andere in Instellingen → Back-up"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "Stel {name} in via Bestemmingen voordat u er een back-up naar maakt"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "Iedereen met een link kan downloaden van {name}: zet Back-ups versleutelen aan om daar een back-up te maken"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Archiveren of een back-up is bezig in een andere Captare"
 
 # crates/captare/src/backup.rs
@@ -2990,6 +2999,18 @@
 "Last Backup" = "Laatste back-up"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "Back-upmethode"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "Een kopie van elk bestand, zoals rsync en rclone die bijhouden: elke back-up verstuurt alleen nieuwe en gewijzigde bestanden, en bestanden die hier zijn verwijderd blijven in de back-up"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "Eén archief per back-up: om de paar back-ups een volledig archief, daartussen alleen de wijzigingen"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "Elk bestand kopiëren"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "De map met schermafbeeldingen back-uppen"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3008,7 +3029,15 @@
 "Back Up To" = "Back-up naar"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "Een map (een andere schijf, een USB-stick, een netwerkshare) of een van uw bestemmingen"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "Een map (een ander station, een USB-stick, een netwerkshare) of een van uw bestemmingen"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "Instellen"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "Instellen…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Back-upmap"
@@ -3032,6 +3061,9 @@
 "Encrypt Backups" = "Back-ups versleutelen"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "Back-ups vergrendelen zoals archieven, met de sleutel of het wachtwoord bij Archief hierboven. Elk bestand wordt afzonderlijk versleuteld (name.age) en opent los met age"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "Back-ups vergrendelen zoals archieven, met de sleutel of het wachtwoord bij Archief hierboven"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3042,6 +3074,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "Back-up maken…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "Niet ingesteld"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "Oude back-ups verwijderd"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "Alle back-ups bewaard"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "Openbaar, altijd versleuteld"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "Vragen voor het uploaden van grote bestanden"
@@ -3240,6 +3284,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "Archiveren loopt; maak een back-up als het klaar is"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "{files} nieuwe of gewijzigde bestanden gekopieerd naar {place}, {unchanged} stonden er al"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{name} in {place}: {files} bestanden, {before} → {after}"
@@ -4110,6 +4157,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "Een map"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} is nog niet ingesteld: stel het in via Bestemmingen voordat u daar een back-up maakt"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} kan geen bestanden weergeven of verwijderen: elke back-up blijft daar staan en de link wordt bewaard in Geschiedenis"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "Iedereen met een link kan downloaden van {name}, dus back-ups daar zijn altijd versleuteld"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "Inkorten…"

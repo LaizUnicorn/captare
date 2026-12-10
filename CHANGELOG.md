@@ -3,6 +3,21 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.15 - 2026-12-09
+
+### Added
+- Back up to any destination that takes files: S3, FTP/SFTP, WebDAV, cloud drives, SMB,
+  custom uploaders and more, set up or not yet (Settings → Backup shows how to set one up).
+  Where Captare can't list or delete files, every backup stays there and its link is kept
+  in History. Public file hosts take only encrypted backups
+- Backups as a copy of each file, like rsync or rclone: each backup sends only new and
+  changed files, files deleted here stay in the backup, and when encrypted each file is
+  encrypted on its own and opens alone with age
+- Terminal: `captare backup destinations` lists where backups can go, `backup list` shows
+  each file's link where there is one, and `archive extract` also opens a single file a
+  backup encrypted (`photo.png.age`); `config set` refuses a public host for unencrypted
+  backups
+
 ## 0.1.14 - 2026-12-09
 
 ### Added

@@ -124,6 +124,15 @@
 "Nothing is old enough to archive" = "アーカイブ対象となる古いファイルはありません"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "バックアップ先 {name} は存在しなくなりました。「設定 → バックアップ」で別の場所を選んでください"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "バックアップする前に「アップロード先」で {name} を設定してください"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "{name} はリンクを知っていれば誰でもダウンロードできます。そこにバックアップするには「バックアップを暗号化」をオンにしてください"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "別の Captare でアーカイブ処理またはバックアップが実行中です"
 
 # crates/captare/src/backup.rs
@@ -2990,6 +2999,18 @@
 "Last Backup" = "前回のバックアップ"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "バックアップ方法"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "rsync や rclone と同様に、各ファイルのコピーを保持します。各バックアップでは新規および変更されたファイルのみを送信し、ここで削除したファイルはバックアップに残ります"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "バックアップごとに 1 つのアーカイブを作成します。数回に 1 回は完全なもの、その間は変更分のみです"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "ファイルごとにコピー"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "スクリーンショット フォルダーをバックアップ"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3008,7 +3029,15 @@
 "Back Up To" = "バックアップ先"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "フォルダー (別のドライブ、USB メモリ、ネットワーク共有) または送信先のいずれか"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "フォルダー (別のドライブ、USB メモリ、ネットワーク共有) またはいずれかのアップロード先"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "セットアップ"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "セットアップ…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "バックアップ フォルダー"
@@ -3032,6 +3061,9 @@
 "Encrypt Backups" = "バックアップを暗号化"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "上のアーカイブで設定したキーまたはパスワードで、アーカイブと同様にバックアップをロックします。各ファイルは個別に暗号化され (name.age)、単独で age で開けます"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "上のアーカイブで設定したキーまたはパスワードで、アーカイブと同様にバックアップをロックします"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3042,6 +3074,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "バックアップ中…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "未設定"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "古いバックアップを削除"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "すべてのバックアップを保持"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "公開、常に暗号化"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "大きなファイルをアップロードする前に確認"
@@ -3240,6 +3284,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "アーカイブ中です。完了後にバックアップしてください"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "新規または変更された {files} 個のファイルを {place} にコピーしました。{unchanged} 個は既にあります"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{place} の {name}: {files} 個のファイル、{before} → {after}"
@@ -4110,6 +4157,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "フォルダー"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} はまだ設定されていません。そこにバックアップする前に「アップロード先」で設定してください"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} はファイルの一覧表示や削除ができません。すべてのバックアップがそこに残り、そのリンクは履歴に保存されます"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "{name} はリンクを知っていれば誰でもダウンロードできるため、そこへのバックアップは常に暗号化されます"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "短縮中…"
