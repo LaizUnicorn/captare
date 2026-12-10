@@ -77,7 +77,8 @@ pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
 impl Analyze {
     fn set_image(&mut self, img: image::RgbaImage, png: Vec<u8>, source: String) {
         self.image_size = img.dimensions();
-        if let Some(old) = self.preview.replace(crate::images::into_render(img)) {
+        // Shown smaller when a side is longer than one texture can be.
+        if let Some(old) = self.preview.replace(crate::ui::tools::render_to_fit(&img)) {
             self.stale.push(old);
         }
         self.png = Some(Arc::new(png));

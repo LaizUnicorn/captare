@@ -1137,6 +1137,10 @@ pub fn delete_preset(c: &mut Config, name: &str) {
             clear(&mut t.effects_preset);
         }
     }
+    // As a rename follows it: a later preset given the same name must not take its place.
+    if c.beautify_preset == name {
+        c.beautify_preset = Config::default().beautify_preset;
+    }
 }
 
 /// Presets from an exported file: one preset or a list, as JSON, or TOML with
@@ -1250,9 +1254,11 @@ mod tests {
     fn delete_clears_references() {
         let mut c = config();
         c.task.effects_preset = Some("A".into());
+        c.beautify_preset = "A".into();
         delete_preset(&mut c, "A");
         assert_eq!(c.effect_presets.len(), 1);
         assert_eq!(c.task.effects_preset, None);
+        assert_eq!(c.beautify_preset, Config::default().beautify_preset, "the Beautify task goes back to its default");
     }
 
     #[test]

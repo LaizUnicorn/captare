@@ -1025,7 +1025,7 @@ fn rename(old: &std::path::Path, name: &str) -> anyhow::Result<std::path::PathBu
     let new = old.with_file_name(name);
     // Where capitals don't count, `Shot.png` "exists" when `shot.png` gets that name.
     let same = || matches!((std::fs::canonicalize(old), std::fs::canonicalize(&new)), (Ok(a), Ok(b)) if a == b);
-    anyhow::ensure!(!new.exists() || same(), "{} already exists", new.display());
+    anyhow::ensure!(!new.exists() || same(), "{}", trf!("{path} already exists", path = new.display()));
     std::fs::rename(old, &new).map_err(|e| anyhow::anyhow!("{}: {e}", old.display()))?;
     Ok(new)
 }

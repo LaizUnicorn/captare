@@ -289,7 +289,8 @@ impl Session {
                     if modifiers.alt && !self.settings.snap_sizes.is_empty() {
                         // Snap to the nearest preset size (physical pixels on the monitor
                         // under the anchor), keeping the drag direction.
-                        let scale = self.layout.monitor_at(anchor.0 as i32, anchor.1 as i32).map(|m| m.scale_xy().0 as f32).unwrap_or(1.0).max(0.1);
+                        // Floored: left of or above the primary monitor coordinates are negative.
+                        let scale = self.layout.monitor_at(anchor.0.floor() as i32, anchor.1.floor() as i32).map(|m| m.scale_xy().0 as f32).unwrap_or(1.0).max(0.1);
                         let (dx, dy) = (p.0 - anchor.0, p.1 - anchor.1);
                         let (w, h) = snap_size((dx.abs(), dy.abs()), &self.settings.snap_sizes, scale);
                         b = (anchor.0 + w * if dx < 0.0 { -1.0 } else { 1.0 }, anchor.1 + h * if dy < 0.0 { -1.0 } else { 1.0 });

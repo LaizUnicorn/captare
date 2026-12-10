@@ -611,7 +611,7 @@ fn parse_bracket(inner: &str) -> Result<Sel> {
     }
     if let Some(f) = inner.strip_prefix('?') {
         let f = f.trim();
-        let f = f.strip_prefix('(').and_then(|f| f.strip_suffix(')')).unwrap_or(f);
+        let f = outer_parens(f).unwrap_or(f);
         return Ok(Sel::Filter(f.trim().to_string()));
     }
     let parts = split_top(inner, ',');
@@ -673,6 +673,38 @@ fn split_top(s: &str, sep: char) -> Vec<String> {
         }
     }
     parts
+}
+
+/// What is inside the parentheses around all of `s`: `(a) && (b)` has none.
+fn outer_parens(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('(')?.strip_suffix(')')?;
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in inner.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(inner)
 }
 
 /// Split on a two-character operator (`&&`, `||`) outside quotes and parentheses.
@@ -742,7 +774,7 @@ fn filter_matches(item: &Value, expr: &str, depth: usize) -> Result<bool> {
         }
         return Ok(true);
     }
-    if let Some(inner) = expr.strip_prefix('(').and_then(|e| e.strip_suffix(')')) {
+    if let Some(inner) = outer_parens(expr) {
         return filter_matches(item, inner, depth);
     }
     if let Some(neg) = expr.strip_prefix('!') {
@@ -848,7 +880,6 @@ struct Node {
 fn parse_xml(input: &str) -> Result<Vec<Node>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(input);
-    reader.config_mut().trim_text(true);
     // nodes[0] is a synthetic document root.
     let mut nodes = vec![Node::default()];
     let mut stack = vec![0usize];
@@ -908,6 +939,13 @@ fn parse_xml(input: &str) -> Result<Vec<Node>> {
             }
             Event::Eof => break,
             _ => {}
+        }
+    }
+    // Trimmed once the whole text is in: trimming each piece would also drop the spaces
+    // around an entity ("Tom &amp; Jerry").
+    for n in &mut nodes {
+        if n.text.trim().len() != n.text.len() {
+            n.text = n.text.trim().to_string();
         }
     }
     Ok(nodes)
@@ -1090,6 +1128,21 @@ fn all_text(nodes: &[Node], n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filters_in_several_parentheses() {
+        let doc = r#"{"files":[{"a":1,"b":2,"url":"x"},{"a":1,"b":3,"url":"y"}]}"#;
+        assert_eq!(json_path(doc, "$.files[?(@.a == 1) && (@.b == 3)].url").unwrap(), "y");
+        assert_eq!(json_path(doc, "$.files[?((@.b == 3) || (@.b == 4)) && @.a == 1].url").unwrap(), "y");
+        assert_eq!(json_path(doc, "$.files[?(@.url == 'y)')].url").ok(), None);
+        assert_eq!(json_path(doc, "$.files[?(@.b == 2)].url").unwrap(), "x");
+    }
+
+    #[test]
+    fn xml_text_keeps_spaces_around_entities() {
+        assert_eq!(xml_path("<r><t>Tom &amp; Jerry</t></r>", "/r/t").unwrap(), "Tom & Jerry");
+        assert_eq!(xml_path("<r><t>  a &lt; b  </t></r>", "/r/t").unwrap(), "a < b");
+    }
+
     use super::*;
     use std::sync::Mutex;
 

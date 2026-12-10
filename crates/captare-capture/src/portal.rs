@@ -142,10 +142,13 @@ pub fn open_directory(path: &Path) -> Result<()> {
             Err(e) => log::debug!("file manager: {e:#}; trying the portal"),
         }
         if crate::services::portal_version("org.freedesktop.portal.OpenURI").is_some_and(|v| v >= 3) {
-            let file = std::fs::File::open(path)?;
-            match with_timeout(CALL_TIMEOUT, async { ashpd::desktop::open_uri::OpenDirectoryRequest::default().send(&file).await.map(|_| ()) }) {
-                Ok(()) => return Ok(()),
-                Err(e) => log::debug!("OpenDirectory portal failed ({e}); trying xdg-open"),
+            // A file that is gone (moved, deleted) still has its folder to show.
+            match std::fs::File::open(path) {
+                Ok(file) => match with_timeout(CALL_TIMEOUT, async { ashpd::desktop::open_uri::OpenDirectoryRequest::default().send(&file).await.map(|_| ()) }) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => log::debug!("OpenDirectory portal failed ({e}); trying xdg-open"),
+                },
+                Err(e) => log::debug!("{} can't be handed to the portal ({e}); opening its folder", path.display()),
             }
         }
         open_with_helpers(&dir.to_string_lossy())

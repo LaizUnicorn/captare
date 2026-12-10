@@ -251,7 +251,7 @@ impl MainWindow {
         let list = AppState::config(cx).upload.copy_formats.clone();
         let mut c = card(Some(tr("Your Copy Formats")), t).child(muted(tr("Extra \"Copy\" choices in History and the After Upload window, with the same variables."), t));
         for (i, f) in list.iter().enumerate() {
-            let name = self.bound_text(&format!("cf-name-{i}"), f.name.clone(), "Name", move |c, v| {
+            let name = self.bound_text(&format!("cf-name-{i}"), f.name.clone(), tr("Name"), move |c, v| {
                 if let Some(f) = c.upload.copy_formats.get_mut(i) {
                     f.name = v;
                 }

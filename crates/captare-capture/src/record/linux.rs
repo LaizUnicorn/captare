@@ -381,6 +381,9 @@ fn prepare_wayland(opts: &RecordingOptions) -> Result<Prepared> {
 
 fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
     let gst = gst_launch()?;
+    // Before gst-launch starts: without ffmpeg it would be left running with nothing
+    // reading its output.
+    let ffmpeg_path = ffmpeg()?;
     let Prepared { cast, layout, stream_rect, .. } = match prepared {
         Some(p) => p,
         None => prepare_wayland(&opts)?,
@@ -416,7 +419,7 @@ fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<R
     let pipe = gst_child.stdout.take().ok_or_else(|| anyhow!("no gst stdout"))?;
 
     let out_path = intermediate.clone().unwrap_or_else(|| opts.output.clone());
-    let mut ff = Command::new(ffmpeg()?);
+    let mut ff = Command::new(ffmpeg_path);
     ff.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i", "pipe:0"]);
     ff.args(ffmpeg_output_args(if intermediate.is_some() { VideoFormat::Gif } else { opts.format }, opts.quality, audio));
     ff.arg(super::path_arg(&out_path)).stdin(Stdio::from(pipe)).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -429,6 +432,7 @@ fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<R
         }
         Err(e) => {
             let _ = gst_child.kill();
+            let _ = gst_child.wait();
             return Err(e).context("starting ffmpeg");
         }
     };

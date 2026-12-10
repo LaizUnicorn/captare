@@ -574,7 +574,8 @@ pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(Cus
     }
     captare_core::fsutil::ensure_private_dir(dir)?;
     let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
-    let same_file = previous.is_some_and(|p| p == file);
+    // A rename that only changes letter case names the same file on Windows and macOS.
+    let same_file = previous.is_some_and(|p| p == file || std::fs::canonicalize(p).ok().is_some_and(|p| std::fs::canonicalize(&file).ok() == Some(p)));
     if !same_file && file.exists() {
         bail!("another custom uploader is already saved as {}", file.display());
     }
@@ -583,7 +584,7 @@ pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(Cus
     }
     captare_core::fsutil::atomic_write(&file, export(&u).as_bytes(), 0o600)?;
     log::info!("custom uploader {:?} saved as {}", u.name, file.display());
-    if let Some(p) = previous.filter(|p| *p != file)
+    if let Some(p) = previous.filter(|_| !same_file)
         && let Err(e) = std::fs::remove_file(p)
     {
         log::warn!("the old file {} of the renamed uploader stays behind: {e}", p.display());
@@ -1188,6 +1189,13 @@ pub(crate) mod tests {
         assert!(save_json("{", dir.path(), Some(&p2)).is_err());
         assert!(save_json(&template("Second").replace("https://example.com/api/upload", ""), dir.path(), Some(&p2)).is_err());
         assert!(p2.exists());
+        // Changing only the letter case keeps the uploader (one file on any file system).
+        let (u, p3) = save_json(&template("SECOND"), dir.path(), Some(&p2)).unwrap();
+        assert_eq!(u.name, "SECOND");
+        assert!(p3.exists());
+        let files = list_dir(dir.path());
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].uploader.as_ref().unwrap().name, "SECOND");
         // A broken file is listed with its error.
         std::fs::write(dir.path().join("broken.sxcu"), "nope").unwrap();
         let files = list_dir(dir.path());

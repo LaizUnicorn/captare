@@ -108,6 +108,9 @@
 "Nothing is old enough to archive" = "Nic nie jest wystarczająco stare, aby to zarchiwizować"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "Nic się nie zmieniło od ostatniej pełnej kopii"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Archiwizacja lub kopia zapasowa trwa w innym oknie Captare"
 
 # crates/captare/src/backup.rs
@@ -1536,6 +1539,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Nie można zmienić nazwy pliku: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} już istnieje"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Odtwórz w większym oknie"
 
@@ -2575,6 +2581,9 @@
 "Add Account" = "Dodaj konto"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "konto o tej nazwie już istnieje"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "Nie można dodać konta"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2684,6 +2693,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "Importuj ustawienia efektów"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} jest za duży na plik ustawień wstępnych"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "Zaimportowano: {names}."
@@ -3278,6 +3290,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Moje języki: języki z Twojego profilu Windows. Więcej: Ustawienia > Czas i język > Język i region"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "Pokazuj w menu kontekstowym Eksploratora"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "„Prześlij za pomocą Captare” przy plikach, „Edytuj za pomocą Captare” przy obrazach (Windows 11: w Pokaż więcej opcji)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "Pokazuj w menu Wyślij do"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Przesyła pliki wysłane do Captare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "Otwieraj pliki niestandardowych usług przesyłania (.sxcu)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "Dwukrotne kliknięcie pliku usługi przesyłania ShareX dodaje go do Captare"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Integracja z Windows"

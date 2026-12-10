@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "アーカイブ対象となる古いファイルはありません"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "前回の完全バックアップから変更はありません"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "別の Captare でアーカイブ処理またはバックアップが実行中です"
 
 # crates/captare/src/backup.rs
@@ -1552,6 +1555,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "ファイル名を変更できません: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} は既に存在します"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "大きなウィンドウで再生"
 
@@ -2591,6 +2597,9 @@
 "Add Account" = "アカウントを追加"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "この名前のアカウントは既にあります"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "アカウントを追加できません"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2700,6 +2709,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "効果プリセットをインポート"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} はプリセットファイルとしては大きすぎます"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "{names} をインポートしました。"
@@ -3294,6 +3306,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "自分の言語: Windows プロファイルの言語です。追加: 設定 > 時刻と言語 > 言語と地域"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "エクスプローラーの右クリックメニューに表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "ファイルに「Captare でアップロード」、画像に「Captare で編集」(Windows 11: 「その他のオプションを確認」の中)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "「送る」メニューに表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Captare に送られたファイルをアップロードします"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "カスタムアップローダーファイル (.sxcu) を開く"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "ShareX のアップローダーファイルをダブルクリックすると Captare に追加されます"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows との統合"

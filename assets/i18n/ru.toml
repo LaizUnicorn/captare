@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "Нет достаточно старых файлов для архивации"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "С последней полной копии ничего не изменилось"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "Архивация или резервное копирование выполняется в другом экземпляре Captare"
 
 # crates/captare/src/backup.rs
@@ -1552,6 +1555,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Не удаётся переименовать файл: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} уже существует"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Воспроизвести в большом окне"
 
@@ -2591,6 +2597,9 @@
 "Add Account" = "Добавить аккаунт"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "учётная запись с таким именем уже есть"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "Не удаётся добавить аккаунт"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2700,6 +2709,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "Импорт пресетов эффектов"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} слишком велик для файла набора настроек"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "Импортировано: {names}."
@@ -3294,6 +3306,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Мои языки - языки вашего профиля Windows. Добавить: Параметры > Время и язык > Язык и регион"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "Показывать в контекстном меню Проводника"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "«Загрузить через Captare» для файлов, «Изменить в Captare» для изображений (Windows 11: в разделе «Показать дополнительные параметры»)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "Показывать в меню «Отправить»"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Загружает файлы, отправленные в Captare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "Открывать файлы пользовательских загрузчиков (.sxcu)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "Двойной щелчок по файлу загрузчика ShareX добавляет его в Captare"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Интеграция с Windows"

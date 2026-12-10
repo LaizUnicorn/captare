@@ -55,9 +55,11 @@ pub fn fullscreen_in_front() -> bool {
     false
 }
 
-/// The pop-ups on screen, newest last, to stack new ones beside them.
+/// The pop-ups on screen, newest last, to stack new ones beside them: each one's corner,
+/// the top-left of the screen area it is on, and its place there.
 #[derive(Default)]
-struct Open(Vec<(WindowHandle<Toast>, ToastPlacement, Slot)>);
+struct Open(Vec<OpenToast>);
+type OpenToast = (WindowHandle<Toast>, ToastPlacement, (i32, i32), Slot);
 impl Global for Open {}
 
 /// Where a pop-up sits in its column: the distance from the corner, and its height.
@@ -104,10 +106,12 @@ pub fn show(spec: Spec, cx: &mut App) {
         + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
     let (area, display_id) = screen_area(s.screen, cx);
-    // Below (or above) the pop-ups still open in this corner.
+    // Below (or above) the pop-ups still open in this corner of this screen (those on
+    // another screen leave this one's corner free).
+    let screen = (f32::from(area.origin.x).round() as i32, f32::from(area.origin.y).round() as i32);
     let mut open = std::mem::take(&mut cx.default_global::<Open>().0);
-    open.retain(|(h, _, _)| h.update(cx, |_, _, _| ()).is_ok());
-    let offset = free_place(open.iter().filter(|(_, p, _)| *p == s.placement).map(|(_, _, s)| *s).collect(), h);
+    open.retain(|(h, ..)| h.update(cx, |_, _, _| ()).is_ok());
+    let offset = free_place(open.iter().filter(|(_, p, at, _)| *p == s.placement && *at == screen).map(|(.., s)| *s).collect(), h);
     cx.default_global::<Open>().0 = open;
     let (ax, ay) = (f32::from(area.origin.x), f32::from(area.origin.y));
     let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
@@ -170,7 +174,7 @@ pub fn show(spec: Spec, cx: &mut App) {
                     captare_capture::exclude_from_capture(hwnd);
                 }
             }
-            cx.default_global::<Open>().0.push((handle, placement, Slot { from: offset, height: h }));
+            cx.default_global::<Open>().0.push((handle, placement, screen, Slot { from: offset, height: h }));
         }
         Err(e) => log::warn!("notification pop-up unavailable{}: {e:#}", if error { " (error)" } else { "" }),
     }

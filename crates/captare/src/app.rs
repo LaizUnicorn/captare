@@ -334,13 +334,15 @@ pub fn set_hotkeys_enabled(on: bool, cx: &mut App) {
 }
 
 /// The global shortcuts for the config: enabled workflows with a shortcut, one per
-/// workflow name (the first wins, as for `workflow:<name>`).
+/// workflow name (the first wins, as for `workflow:<name>`: a key that ran a later
+/// workflow of the same name would start the first one's action).
 pub fn hotkey_bindings(workflows: &[captare_core::task::Workflow]) -> Vec<captare_capture::hotkeys::Binding> {
     let mut seen = std::collections::HashSet::new();
     workflows
         .iter()
-        .filter(|w| w.enabled && !w.name.trim().is_empty())
+        .filter(|w| !w.name.trim().is_empty())
         .filter(|w| seen.insert(w.name.as_str()))
+        .filter(|w| w.enabled)
         .filter_map(|w| {
             let s = w.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
             Some(captare_capture::hotkeys::Binding { id: w.name.clone(), label: w.name.clone(), accelerator: s.to_string() })
@@ -1189,7 +1191,10 @@ mod tests {
         let mut blank = Workflow::new(HotkeyAction::ScreenColorPicker, Some("Ctrl+2"));
         blank.name = " ".into();
         let unbound = Workflow::new(HotkeyAction::ScreenRecord, None);
-        let b = hotkey_bindings(&[off, first, dup, blank, unbound]);
+        // A later workflow named like a turned-off one: its key would run the first one.
+        let mut shadowed = Workflow::new(HotkeyAction::ScreenRecordGif, Some("Ctrl+3"));
+        shadowed.name = off.name.clone();
+        let b = hotkey_bindings(&[off, first, dup, blank, unbound, shadowed]);
         assert_eq!(b.len(), 1, "{b:?}");
         assert_eq!((b[0].id.as_str(), b[0].accelerator.as_str()), ("Region", "Print"));
     }

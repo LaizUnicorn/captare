@@ -730,7 +730,7 @@ pub(super) fn draw_spotlight(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     let r = s.frect();
     let (w, h) = (canvas.width() as f32, canvas.height() as f32);
     let strength = if s.style.effect_strength.is_finite() { s.style.effect_strength } else { 60.0 };
-    // `effect_strength` ≤ 1 is treated as unset (default 10 is too weak to read as a spotlight).
+    // `effect_strength` ≤ 10 is treated as unset (default 10 is too weak to read as a spotlight).
     let dim = if strength > 10.0 { strength.clamp(0.0, 100.0) } else { 60.0 } / 100.0;
     let color = if s.style.fill.0[3] > 0 { s.style.fill } else { Rgba::BLACK };
     let mut pb = PathBuilder::new();

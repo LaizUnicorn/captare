@@ -711,7 +711,6 @@ fn remote_env(cx: &App) -> crate::archiving_remote::Env {
     crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() }
 }
 
-
 /// A file taken out of its archive into a private folder of its own, once per session.
 fn extract_cached(f: &ArchivedFile, env: &crate::archiving_remote::Env, unlock: &Unlock) -> anyhow::Result<PathBuf> {
     let scratch = crate::archiving::scratch_dir();
@@ -800,7 +799,6 @@ fn do_job(job: &Job, file: Option<&ArchivedFile>, archive: &Path, remote: Option
     })
 }
 
-/// An archive's name for display: `2026-11.7z` under its folder.
 /// An archive's name for display, with its destination when it is kept on one.
 fn label_of(p: &Path, remote: Option<&RemoteArchive>, cx: &App) -> String {
     match remote {
@@ -812,6 +810,7 @@ fn label_of(p: &Path, remote: Option<&RemoteArchive>, cx: &App) -> String {
     }
 }
 
+/// An archive's name for display: `2026-11.7z` under its folder.
 fn archive_label(p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match p.parent().and_then(|d| d.file_name()) {
@@ -914,7 +913,9 @@ impl ArchiveWindow {
             .bg(t.surface)
             .text_sm()
             .text_color(t.text);
-        let kinds: [(Option<EntryKind>, &'static str); 4] = [(None, tr("All")), (Some(EntryKind::Image), tr("Images")), (Some(EntryKind::Video), tr("Videos")), (Some(EntryKind::File), tr("Files"))];
+        // Text files (shown in the window too) have a choice of their own, as in History.
+        let kinds: [(Option<EntryKind>, &'static str); 5] =
+            [(None, tr("All")), (Some(EntryKind::Image), tr("Images")), (Some(EntryKind::Video), tr("Videos")), (Some(EntryKind::File), tr("Files")), (Some(EntryKind::Text), tr("Text"))];
         let running = crate::archiving::is_running();
         div()
             .flex()

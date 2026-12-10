@@ -420,7 +420,12 @@ impl HistoryWindow {
                 .on_click(cx.listener(move |hw, _, _, cx| {
                     f(hw);
                     hw.dropdown = None;
-                    hw.reload(cx);
+                    // Showing or hiding a column changes no results: keep the place.
+                    if which == Dropdown::Columns {
+                        cx.notify();
+                    } else {
+                        hw.reload(cx);
+                    }
                 }))
         };
         let mut rows = 0usize;

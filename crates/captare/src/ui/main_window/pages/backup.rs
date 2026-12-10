@@ -85,6 +85,7 @@ impl MainWindow {
                     Some(tr("Older ones are deleted, never a full backup that newer ones need")),
                     stepper("backup-keep", b.keep.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
                         AppState::update_config(cx, |c| c.backup.keep = (c.backup.keep as i64 + d * if shift { 10 } else { 1 }).clamp(1, 1000) as u32);
+                        cx.notify();
                     }),
                     t,
                 ))
@@ -93,6 +94,7 @@ impl MainWindow {
                     Some(tr("Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full")),
                     stepper("backup-full", trn!("{n} backup", "{n} backups", b.full_every), 96.0, false, t, cx, |_, d, _, cx| {
                         AppState::update_config(cx, |c| c.backup.full_every = (c.backup.full_every as i64 + d).clamp(1, 100) as u32);
+                        cx.notify();
                     }),
                     t,
                 ))

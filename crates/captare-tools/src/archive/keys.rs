@@ -87,6 +87,9 @@ pub fn recipients(keys: &[String], preferred: KeyKind) -> Result<(KeyKind, Vec<B
     let kind = if has(preferred) {
         preferred
     } else if parsed.is_empty() {
+        if keys.iter().any(|k| !k.trim().is_empty()) {
+            bail!("none of the public keys set for archive encryption is valid")
+        }
         bail!("no public key is set for archive encryption")
     } else {
         let other = if preferred == KeyKind::PostQuantum { KeyKind::Classic } else { KeyKind::PostQuantum };
@@ -136,6 +139,9 @@ mod tests {
         // Falls back to the kind that is there.
         assert_eq!(recipients(&keys[..1], KeyKind::PostQuantum).unwrap().0, KeyKind::Classic);
         assert!(recipients(&[], KeyKind::PostQuantum).is_err());
+        // A key that is set but broken is not reported as no key at all.
+        let bad = recipients(&["age1notakey".into()], KeyKind::PostQuantum).err().unwrap().to_string();
+        assert!(bad.contains("valid"), "{bad}");
         assert!(pq.identity_file_text().contains(&pq.public));
     }
 }

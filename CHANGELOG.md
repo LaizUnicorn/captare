@@ -48,6 +48,56 @@ About page and, when there is an update, in the update window.
   countdown; scrolling captures no longer catch Captare's own notice, leave no gaps on
   short areas and can't be spoiled by starting another capture; pinned pictures open
   centred on scaled displays
+- The main window comes to the front properly at start-up, and a quit refused while
+  Captare was busy no longer leaves it turning away every later command
+- Questions and the After Capture, Before Upload and custom uploader windows only answer a
+  new key press: an Enter still held from the capture no longer uploads or confirms unasked;
+  Esc closes the Upload Finished window
+- Editor: a click inside a hollow shape's box no longer selects it; the eyedropper (K)
+  colors the selected shapes; images inserted from the Image menu land in the cropped area
+- Scrolling capture says so when it can't scroll the area itself and asks you to scroll;
+  notifications on another screen no longer push new ones away from the corner; the
+  capture screen picks the right monitor left of the main one for preset sizes and
+  inserted pictures; pins change opacity with Cmd+wheel on macOS
+- File names made from window titles such as CON or NUL, or ending in a dot, are saved
+  correctly on Windows; folders typed as `~\...` point into the home folder; a history
+  limit of 0 keeps every entry instead of deleting them all; a shortcut never starts a
+  turned-off workflow that shares its name with another
+- Settings: steppers show their limited value at once; a few settings and messages that
+  stayed in English are translated; moving an effect preset after reloading the settings
+  no longer crashes; the sign-in notice names the destination; backups follow a renamed
+  custom uploader; deleting the Beautify preset puts the Beautify task back to its default
+- History keeps its place when a column is shown or hidden, Download leaves no temporary
+  file behind when it fails, and the Archive window can show only text files
+- Uploads: a host's error page is not retried over and over when the request was
+  refused; an expired cloud sign-in says to sign in again; declining the Flickr sign-in
+  says so; Seafile uploads renamed by the server are found under their real name; text
+  files saved as UTF-8 with BOM upload without a hidden character; custom uploaders:
+  renaming by letter case works, JSON filters with several parenthesized conditions work
+  and `{xml:...}` results keep the spaces around `&amp;`
+- Backups can't be broken by closing the Archive window while they run and leave nothing
+  behind when they fail; an empty changes-only backup says nothing has changed
+- Updates: a download that breaks off leaves nothing behind, the badge stays away for a
+  skipped version, and FFmpeg updates don't fail while FFmpeg is starting or being scanned
+- Command line: `config edit` works with an editor whose path has spaces; `capture
+  active-monitor` finds the active monitor where the pointer position is unknown; region
+  selection is refused while a scrolling capture runs; uploading a folder given by a link
+  or junction uploads its files; archive commands say which password or key failed, list
+  remote archives as encrypted in JSON too, and extracting leaves no empty folder for a
+  mistyped name
+- Tools: a cancelled job says Cancelled; some "choose first" messages now show; the Video
+  Trimmer makes an .mkv for a video without an extension; Shorten URL and Borderless
+  Window ignore a second click while busy; Analyze Image shows very large pictures; the
+  Monitor Test hint comes and goes as it should; the Clipboard Viewer shows its summary
+  once; quick emoji picks are all remembered; tools reading a helper program's progress
+  no longer stop at a line that isn't valid text
+- Archive encryption says when the public keys set are invalid; the Outline effect takes
+  any padding; sizes just under a MiB or GiB show as 1.0 MiB/GiB
+- Linux: Show Cursor works on GNOME; a failed Wayland recording start leaves no
+  gst-launch running; Show in Folder opens the folder when the file is gone; Start With
+  the Desktop works for programs in folders whose names contain $, % or quotes
+- macOS: the monitor under the pointer is found at screen edges, and window capture
+  started with a click no longer picks a window at once
 
 ## 0.1.14 - 2026-12-09
 

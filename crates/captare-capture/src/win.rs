@@ -564,7 +564,8 @@ pub fn cursor_logical() -> Option<(i32, i32)> {
 fn window_shot(mut info: WindowInfo, show_cursor: bool) -> Result<WindowShot> {
     let mons = physical_monitors();
     let physical = info.logical;
-    let scale = monitor_for(&mons, physical).map(|m| m.monitor.scale).unwrap_or(1.0);
+    // Pixels per logical unit: with differently scaled monitors a unit is a pixel.
+    let scale = monitor_for(&mons, physical).map(|m| m.unit).unwrap_or(1.0);
     // Outside the desktop there is nothing to grab but black.
     let desktop = mons.iter().fold(Rect::default(), |acc, m| acc.union(&m.physical));
     let visible = physical.intersect(&desktop).ok_or_else(|| anyhow!("the window is not on any monitor"))?;

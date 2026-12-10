@@ -258,7 +258,10 @@ impl Editor {
             }
             Some(Drag::Handle { moved: false, .. }) => {}
             Some(Drag::Marquee { start, end, additive }) => {
-                let hits = self.shapes_in(start, end);
+                // A click beside every shape selects none, even inside one's box (a hollow
+                // rectangle, a long diagonal arrow): only a dragged box picks by bounds.
+                let zoom = if self.last_zoom > 0.0 { self.last_zoom } else { 1.0 };
+                let hits = if marquee_is_click(start, end, zoom) { Vec::new() } else { self.shapes_in(start, end) };
                 if additive {
                     for i in hits {
                         if !self.is_selected(i) {
@@ -428,7 +431,10 @@ impl Editor {
         self.finish_text(cx);
         self.menu = None;
         if t == Tool::Eyedropper {
+            // As from the color popover: the picked color is for the selected shapes and
+            // the color target in use, so neither is reset.
             self.start_pick();
+            return;
         }
         self.tool = t;
         if t != Tool::Select {
@@ -575,5 +581,27 @@ impl Editor {
             }
             None => {}
         }
+    }
+}
+
+/// A selection box from `start` to `end` (image px) so small on the screen at `zoom` that it
+/// was a click, not a drag.
+fn marquee_is_click(start: IPoint, end: IPoint, zoom: f32) -> bool {
+    (end.x - start.x).abs() * zoom < 3.0 && (end.y - start.y).abs() * zoom < 3.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_is_no_selection_box() {
+        let p = |x, y| IPoint::new(x, y);
+        assert!(marquee_is_click(p(10.0, 10.0), p(10.0, 10.0), 1.0));
+        assert!(marquee_is_click(p(10.0, 10.0), p(12.0, 11.0), 1.0));
+        // The same image distance is a drag when zoomed in, a click when zoomed out.
+        assert!(!marquee_is_click(p(10.0, 10.0), p(12.0, 10.0), 4.0));
+        assert!(marquee_is_click(p(10.0, 10.0), p(30.0, 30.0), 0.1));
+        assert!(!marquee_is_click(p(10.0, 10.0), p(10.0, 40.0), 1.0));
     }
 }

@@ -4,7 +4,6 @@
 use crate::ui::placement::Remember;
 use gpui::{App, Bounds, Pixels, SharedString, WindowBounds, WindowOptions, point, px, size};
 
-/// `"{title} - Captare"`, the title of every secondary window.
 /// Bring an open window to the front. On Wayland a background app may only raise its
 /// window with an activation token from the desktop (tray click, shortcut, launcher);
 /// without one the compositor just marks it as wanting attention.
@@ -18,6 +17,7 @@ pub fn raise(window: &mut gpui::Window) {
     window.activate();
 }
 
+/// `"{title} - Captare"`, the title of every secondary window.
 pub fn title(name: &str) -> String {
     format!("{name} - Captare")
 }

@@ -307,6 +307,12 @@ impl Editor {
         self.add_shape(s, cx);
     }
 
+    /// The centre of the visible (cropped) part of the image, in base coordinates.
+    pub(super) fn visible_centre(&self) -> IPoint {
+        let r = self.doc.region();
+        IPoint::new(r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0)
+    }
+
     pub(super) fn insert_from_screen(&mut self, at: IPoint, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let (shots, windows) = match crate::pipeline::grab(cx, true).await {

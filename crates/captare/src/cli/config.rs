@@ -260,6 +260,23 @@ fn editor(visual: Option<String>, editor: Option<String>) -> String {
     set(visual).or_else(|| set(editor)).unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into())
 }
 
+/// The editor setting as a program and its arguments. A program whose path has spaces
+/// (`C:\Program Files\…\notepad++.exe`) can be quoted, or given alone unquoted.
+fn editor_command(editor: &str) -> Option<(String, Vec<String>)> {
+    let editor = editor.trim();
+    let words = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    if let Some(q) = editor.chars().next().filter(|c| matches!(c, '"' | '\''))
+        && let Some((program, rest)) = editor[1..].split_once(q)
+    {
+        return (!program.is_empty()).then(|| (program.to_string(), words(rest)));
+    }
+    if std::path::Path::new(editor).is_file() {
+        return Some((editor.to_string(), Vec::new()));
+    }
+    let mut all = words(editor);
+    (!all.is_empty()).then(|| (all.remove(0), all))
+}
+
 fn edit(out: Out) -> anyhow::Result<()> {
     let terminal = std::io::stdin().is_terminal();
     // On Windows the editor has a window, and the released Captare never has the terminal's
@@ -287,9 +304,8 @@ fn edit(out: Out) -> anyhow::Result<()> {
     let _guard = Remove(tmp.clone());
     let editor = editor(std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok());
     // No shell: the editor setting is split into a program and its arguments.
-    let mut words = editor.split_whitespace();
-    let program = words.next().ok_or_else(|| anyhow!("$EDITOR is empty"))?;
-    let args: Vec<&str> = words.collect();
+    let (program, args) = editor_command(&editor).ok_or_else(|| anyhow!("$EDITOR is empty"))?;
+    let program = program.as_str();
     let mut refused = String::new();
     loop {
         let status = std::process::Command::new(program).args(&args).arg(&tmp).status().with_context(|| format!("starting the editor `{program}`"))?;
@@ -393,6 +409,23 @@ mod tests {
         assert_eq!(editor(s("code -w"), s("nano")), "code -w");
         assert_eq!(editor(s(" "), s("nano")), "nano");
         assert_eq!(editor(None, None), if cfg!(windows) { "notepad" } else { "vi" });
+    }
+
+    #[test]
+    fn editors_with_spaces_in_their_path() {
+        let c = |s: &str| editor_command(s);
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(c("code -w"), Some(("code".into(), v(&["-w"]))));
+        assert_eq!(c("\"/opt/my editor/ed\" --wait"), Some(("/opt/my editor/ed".into(), v(&["--wait"]))));
+        assert_eq!(c("'/opt/my editor/ed'"), Some(("/opt/my editor/ed".into(), vec![])));
+        assert_eq!(c("  "), None);
+        assert_eq!(c("\"\""), None);
+        // A whole path with spaces, unquoted, when it is a file.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("my editor.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let s = exe.display().to_string();
+        assert_eq!(c(&s), Some((s.clone(), vec![])));
     }
 
     #[test]

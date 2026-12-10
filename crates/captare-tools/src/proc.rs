@@ -133,14 +133,22 @@ pub fn run(
         let so = child.stdout.take().expect("piped stdout");
         let h = std::thread::spawn(move || {
             use std::io::BufRead;
-            for line in std::io::BufReader::new(so).lines() {
-                match line {
-                    Ok(l) => {
-                        if tx.send(l).is_err() {
+            // Bytes, not `lines()`: a line that is not UTF-8 must not stop the draining,
+            // or the program blocks on a full pipe until the timeout.
+            let mut r = std::io::BufReader::new(so);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                            buf.pop();
+                        }
+                        if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
                             break;
                         }
                     }
-                    Err(_) => break,
                 }
             }
             Vec::new()
@@ -279,4 +287,33 @@ pub fn tool_command(program: impl AsRef<OsStr>) -> Command {
         c.creation_flags(0x0800_0000);
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_that_are_not_utf8_keep_the_output_flowing() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("out.bin");
+        std::fs::write(&p, b"a\xff\r\nb\nprogress=end\n").unwrap();
+        #[cfg(windows)]
+        let c = {
+            let mut c = tool_command("cmd");
+            c.arg("/C").arg("type").arg(&p);
+            c
+        };
+        #[cfg(not(windows))]
+        let c = {
+            let mut c = tool_command("cat");
+            c.arg(&p);
+            c
+        };
+        let got = std::sync::Mutex::new(Vec::<String>::new());
+        let cb = |l: &str| got.lock().unwrap().push(l.to_string());
+        let out = run(c, None, Duration::from_secs(30), None, Some(&cb)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(*got.lock().unwrap(), ["a\u{fffd}", "b", "progress=end"]);
+    }
 }

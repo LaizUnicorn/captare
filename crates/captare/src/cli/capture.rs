@@ -272,10 +272,16 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
         CaptureKind::Monitor(_) | CaptureKind::ActiveMonitor => {
             let idx = match kind {
                 CaptureKind::Monitor(i) => i as usize,
+                // The monitor under the pointer; where the desktop doesn't tell the pointer
+                // position (sway, niri, GNOME, …), the one with the focused window, as in
+                // the app.
                 _ => {
                     let monitors = c.layout()?.monitors;
-                    let pointer = c.cursor_position();
-                    pointer.and_then(|(x, y)| monitors.iter().position(|m| m.logical.contains(x, y))).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0)
+                    let point = c.cursor_position().or_else(|| {
+                        let w = c.active_window().ok().flatten()?;
+                        (!w.logical.is_empty()).then(|| (w.logical.x + w.logical.w / 2, w.logical.y + w.logical.h / 2))
+                    });
+                    point.and_then(|(x, y)| monitors.iter().position(|m| m.logical.contains(x, y))).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0)
                 }
             };
             // Only this monitor is waited for (another one may be frozen).

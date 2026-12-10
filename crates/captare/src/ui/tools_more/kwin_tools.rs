@@ -296,6 +296,10 @@ impl WindowsView {
     }
 
     fn toggle(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        // A second click before KWin answered would switch it straight back.
+        if self.busy {
+            return;
+        }
         let Some(id) = self.selected.clone() else {
             return;
         };

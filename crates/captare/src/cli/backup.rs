@@ -72,7 +72,7 @@ pub fn run(a: &BackupArgs, out: Out) -> anyhow::Result<()> {
             let v: Vec<_> = files.iter().map(|(name, size)| json!({ "name": name, "bytes": size })).collect();
             out.json(&json!({ "full": full, "place": &place, "files": v, "bytes": bytes }));
         } else if files.is_empty() {
-            out.info("Nothing to back up: choose what to back up in Settings → Backup");
+            out.info(crate::backup::nothing_to_back_up(&cfg.backup, full));
         } else {
             for (name, size) in &files {
                 out.line(format!("{name} ({})", human_size(*size)));

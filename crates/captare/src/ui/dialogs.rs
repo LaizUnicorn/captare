@@ -119,7 +119,8 @@ impl MessageView {
         window_root(&t)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, w, _| {
-                if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
+                // Not a key held from before the message opened: it would close it unread.
+                if !ev.is_held && matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
                     w.remove_window();
                 }
             }))

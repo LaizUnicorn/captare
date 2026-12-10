@@ -133,7 +133,8 @@ impl Render for Pin {
             )
             .on_scroll_wheel(cx.listener(|p, ev: &ScrollWheelEvent, w, cx| {
                 let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
-                if ev.modifiers.control {
+                // Ctrl (Cmd on macOS), as for the keys.
+                if ev.modifiers.control || ev.modifiers.platform {
                     p.opacity = (p.opacity + if dy > 0.0 { 0.05 } else { -0.05 }).clamp(0.15, 1.0);
                 } else {
                     let f = if dy > 0.0 { 1.08 } else { 1.0 / 1.08 };
@@ -236,7 +237,13 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         cx.new(|_| Pin { image: Arc::new(image), render, zoom: fit, opacity: 1.0, base_size: base, menu: false, path, focus })
     });
     match res {
-        Ok(h) => PINS.with(|p| p.borrow_mut().push(h.into())),
+        Ok(h) => {
+            // Forget the pins closed since (each one's own Esc or Close).
+            let mut pins = PINS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+            pins.retain(|p| p.update(cx, |_, _, _| ()).is_ok());
+            pins.push(h.into());
+            PINS.with(|p| p.borrow_mut().extend(pins));
+        }
         Err(e) => log::error!("cannot open pin window: {e:#}"),
     }
 }

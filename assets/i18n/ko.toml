@@ -109,6 +109,9 @@
 "Nothing is old enough to archive" = "아카이브할 만큼 오래된 항목이 없습니다"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "마지막 전체 백업 이후 바뀐 것이 없습니다"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "다른 Captare에서 아카이브 작업 또는 백업이 실행 중입니다"
 
 # crates/captare/src/backup.rs
@@ -1537,6 +1540,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "파일 이름을 바꿀 수 없음: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path}이(가) 이미 있습니다"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "더 큰 창에서 재생"
 
@@ -2576,6 +2582,9 @@
 "Add Account" = "계정 추가"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "이 이름의 계정이 이미 있습니다"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "계정을 추가할 수 없음"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2685,6 +2694,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "효과 프리셋 가져오기"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path}은(는) 사전 설정 파일로는 너무 큽니다"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "가져온 프리셋: {names}."
@@ -3279,6 +3291,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "내 언어: Windows 프로필의 언어입니다. 추가: 설정 > 시간 및 언어 > 언어 및 지역"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "탐색기 오른쪽 클릭 메뉴에 표시"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "파일에 \"Captare로 업로드\", 그림에 \"Captare로 편집\" (Windows 11: 더 많은 옵션 표시 안)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "보내기 메뉴에 표시"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Captare로 보낸 파일을 업로드합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "사용자 지정 업로더 파일(.sxcu) 열기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "ShareX 업로더 파일을 두 번 클릭하면 Captare에 추가됩니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows 통합"

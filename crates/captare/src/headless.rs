@@ -391,20 +391,23 @@ pub struct FileUpload {
 pub const FOLDER_UPLOAD_LIMIT: usize = 1000;
 
 /// Files to upload from `paths`, with folders replaced by the files in them (all levels;
-/// links are not followed). Sorted per folder, so a batch cut at `limit` is predictable.
+/// links inside them are not followed, but a link given in `paths` itself is, like a folder
+/// given by its link or junction). Sorted per folder, so a batch cut at `limit` is predictable.
 /// Returns the files and how many there were in all (counting stops at 100 000).
 pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::path::PathBuf>, usize) {
     const COUNT_CAP: usize = 100_000;
     let mut out = Vec::new();
     let mut total = 0usize;
     // Depth first, in name order: a stack popped from the end gets reversed listings.
-    let mut stack: Vec<std::path::PathBuf> = paths.iter().rev().cloned().collect();
-    while let Some(p) = stack.pop() {
+    // With whether the path was given (rather than found in a folder).
+    let mut stack: Vec<(std::path::PathBuf, bool)> = paths.iter().rev().map(|p| (p.clone(), true)).collect();
+    while let Some((p, given)) = stack.pop() {
         if total >= COUNT_CAP {
             log::debug!("stopped counting the files at {COUNT_CAP}");
             break;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+        let meta = if given { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) };
+        let Ok(meta) = meta else {
             log::debug!("{} is missing or unreadable", p.display());
             // Kept, so the upload reports it as missing.
             total += 1;
@@ -418,11 +421,11 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
                 Ok(rd) => {
                     let mut children: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
                     children.sort();
-                    stack.extend(children.into_iter().rev());
+                    stack.extend(children.into_iter().rev().map(|c| (c, false)));
                 }
                 Err(e) => log::log!(trail::level(log::Level::Warn), "folder {} left out: {e}", p.display()),
             }
-        } else if meta.is_file() || meta.file_type().is_symlink() && paths.contains(&p) {
+        } else if meta.is_file() {
             total += 1;
             if out.len() < limit {
                 out.push(p);
@@ -606,6 +609,30 @@ mod tests {
         let long = encode(&RgbaImage::from_fn(64, 16_385, |x, y| image::Rgba([x as u8, y as u8, (x * y) as u8, 255])), &config).unwrap();
         assert!(long.format == ImageFormat::Png && long.bytes.len() > 1024);
         assert_eq!(captare_image::encode::decode(&long.bytes).unwrap().height(), 16_385);
+    }
+
+    #[test]
+    fn folders_are_expanded_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("shots");
+        for f in ["b.png", "a.png", "sub/c.png"] {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        let missing = dir.path().join("gone.png");
+        let (files, total) = expand_folders(&[d.clone(), missing.clone()], 2);
+        assert_eq!((files, total), (vec![d.join("a.png"), d.join("b.png")], 4));
+        let (files, _) = expand_folders(&[d.clone(), missing.clone()], 10);
+        assert_eq!(files, [d.join("a.png"), d.join("b.png"), d.join("sub/c.png"), missing]);
+        // A folder given by its link is expanded; links inside folders are not followed.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&d, &link).unwrap();
+            std::os::unix::fs::symlink(&d, d.join("sub/loop")).unwrap();
+            let (files, _) = expand_folders(std::slice::from_ref(&link), 10);
+            assert_eq!(files, [link.join("a.png"), link.join("b.png"), link.join("sub/c.png")]);
+        }
     }
 
     #[test]

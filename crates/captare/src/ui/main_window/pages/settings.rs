@@ -887,6 +887,7 @@ impl MainWindow {
                     Some(tr("Mouse wheel steps between frames")),
                     stepper("sc-amount", s.scroll_amount.to_string(), 36.0, false, t, cx, |_, d, _, cx| {
                         AppState::update_config(cx, |c| c.scrolling.scroll_amount = (c.scrolling.scroll_amount as i64 + d).clamp(1, 20) as u32);
+                        cx.notify();
                     }),
                     t,
                 ))
@@ -895,6 +896,7 @@ impl MainWindow {
                     Some(tr("Give slow pages longer to settle")),
                     stepper("sc-delay", format!("{} ms", s.scroll_delay_ms), 64.0, false, t, cx, |_, d, shift, cx| {
                         AppState::update_config(cx, |c| c.scrolling.scroll_delay_ms = (c.scrolling.scroll_delay_ms as i64 + d * if shift { 500 } else { 50 }).clamp(50, 5000) as u32);
+                        cx.notify();
                     }),
                     t,
                 ))
@@ -910,6 +912,7 @@ impl MainWindow {
             None,
             stepper("sc-max", s.max_frames.to_string(), 44.0, false, t, cx, |_, d, shift, cx| {
                 AppState::update_config(cx, |c| c.scrolling.max_frames = (c.scrolling.max_frames as i64 + d * if shift { 10 } else { 1 }).clamp(2, 500) as u32);
+                cx.notify();
             }),
             t,
         ))
@@ -1490,11 +1493,12 @@ fn ocr_engine_rows(ocr: &captare_core::config::OcrSettings, t: &Theme) -> Vec<se
 
 /// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
 fn shell_settings(t: &Theme) -> Rows {
+    use crate::i18n::n_;
     use captare_capture::shell::Integration as I;
     let rows: [(I, &'static str, &'static str, &'static str); 3] = [
-        (I::ContextMenu, "shell-menu", "Show in Explorer's Right-Click Menu", "\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)"),
-        (I::SendTo, "shell-sendto", "Show in the Send To Menu", "Uploads the files sent to Captare"),
-        (I::Sxcu, "shell-sxcu", "Open Custom Uploader Files (.sxcu)", "Double-clicking a ShareX custom uploader file adds it to Captare"),
+        (I::ContextMenu, "shell-menu", n_("Show in Explorer's Right-Click Menu"), n_("\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)")),
+        (I::SendTo, "shell-sendto", n_("Show in the Send To Menu"), n_("Uploads the files sent to Captare")),
+        (I::Sxcu, "shell-sxcu", n_("Open Custom Uploader Files (.sxcu)"), n_("Double-clicking a ShareX custom uploader file adds it to Captare")),
     ];
     let mut c = card(Some(tr("Windows Integration")), t);
     for (which, id, label, help) in rows {

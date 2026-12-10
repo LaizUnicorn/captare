@@ -263,11 +263,16 @@ fn download(e: HistoryEntry, cx: &mut App) {
         let r = cx
             .background_spawn(async move {
                 let temp = crate::ui::tools::download(&url, &config.upload)?;
-                let name = temp.file_name().ok_or_else(|| anyhow::anyhow!("the download has no name"))?.to_owned();
-                // Beside the captures of today: their folder, the download's own name.
-                let like = crate::headless::output_path(&config.task, &Default::default(), "png", &config.output.screenshots_dir)?;
-                let saved = captare_core::fsutil::write_unique(&like.with_file_name(name), &std::fs::read(&temp)?)?;
+                let keep = || -> anyhow::Result<PathBuf> {
+                    let name = temp.file_name().ok_or_else(|| anyhow::anyhow!("the download has no name"))?.to_owned();
+                    // Beside the captures of today: their folder, the download's own name.
+                    let like = crate::headless::output_path(&config.task, &Default::default(), "png", &config.output.screenshots_dir)?;
+                    Ok(captare_core::fsutil::write_unique(&like.with_file_name(name), &std::fs::read(&temp)?)?)
+                };
+                // The temporary copy goes whether or not it could be kept.
+                let saved = keep();
                 let _ = std::fs::remove_file(&temp);
+                let saved = saved?;
                 if existing(&e).is_none()
                     && let Ok(h) = history.lock()
                 {

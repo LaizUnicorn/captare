@@ -145,8 +145,12 @@ impl UploadData {
 }
 
 /// The text of a file: UTF-8, UTF-16 with a byte order mark (Windows PowerShell's `>`),
-/// else Windows-1252 ("ANSI"). Anything with NUL bytes is not text.
-pub fn decode_text(bytes: Vec<u8>) -> Result<String> {
+/// else Windows-1252 ("ANSI"). Anything with NUL bytes is not text. A UTF-8 byte order
+/// mark (Notepad's "UTF-8 with BOM") is left out, as the UTF-16 ones are.
+pub fn decode_text(mut bytes: Vec<u8>) -> Result<String> {
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        bytes.drain(..3);
+    }
     let utf16 = |unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes[2..].as_chunks().0.iter().map(|c| unit(*c)).collect();
         String::from_utf16_lossy(&units)
@@ -723,7 +727,6 @@ fn check_links(r: &mut UploadResult, up: &dyn Uploader, kind: DataKind) -> Resul
     Ok(())
 }
 
-/// Shorten `url` with the shortener `id`, returning the short URL.
 /// Share `url` with the custom URL sharing service `id`. Returns the server's answer.
 pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
     http::validate_url(url, true).map_err(|e| anyhow!("cannot share: {e}"))?;
@@ -753,6 +756,7 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     r
 }
 
+/// Shorten `url` with the shortener `id`, returning the short URL.
 pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
     http::validate_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
@@ -910,6 +914,7 @@ mod tests {
         };
         let utf16 = |bom: u16, f: fn(u16) -> [u8; 2]| std::iter::once(bom).chain("né €\r\n".encode_utf16()).flat_map(f).collect::<Vec<u8>>();
         assert_eq!(text("né €".as_bytes()).unwrap(), "né €");
+        assert_eq!(text("\u{feff}né €".as_bytes()).unwrap(), "né €");
         assert_eq!(text(&utf16(0xfeff, u16::to_le_bytes)).unwrap(), "né €\r\n");
         assert_eq!(text(&utf16(0xfeff, u16::to_be_bytes)).unwrap(), "né €\r\n");
         assert_eq!(text(b"n\xe9 \x80 \x93x\x94").unwrap(), "né € “x”");

@@ -151,7 +151,7 @@
 # crates/captare/src/archiving.rs
 "Archiving is running in another Captare" = "Archiving is running in another Captare"
 
-# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs
+# crates/captare/src/archiving.rs, crates/captare/src/archiving_remote.rs, crates/captare/src/ui/tools/mod.rs, crates/captare/src/ui/tools_extra/jobs.rs
 "Cancelled" = "Cancelled"
 
 # crates/captare/src/archiving.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -182,10 +182,13 @@
 "Nothing is old enough to archive" = "Nothing is old enough to archive"
 
 # crates/captare/src/backup.rs
-"Archiving or a backup is running in another Captare" = "Archiving or a backup is running in another Captare"
+"Nothing has changed since the last full backup" = "Nothing has changed since the last full backup"
 
 # crates/captare/src/backup.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Nothing to back up: choose what to back up in Settings → Backup"
+
+# crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Archiving or a backup is running in another Captare"
 
 # crates/captare/src/backup.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Backup" = "Backup"
@@ -953,6 +956,9 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Files" = "Files"
 
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+"Text" = "Text"
+
 # crates/captare/src/ui/archive_window.rs
 "Archiving…" = "Archiving…"
 
@@ -1010,7 +1016,7 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "Date" = "Date"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Name" = "Name"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
@@ -1603,9 +1609,6 @@
 
 # crates/captare/src/ui/editor/mod.rs
 "Hand" = "Hand"
-
-# crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
-"Text" = "Text"
 
 # crates/captare/src/ui/editor/mod.rs
 "Cross" = "Cross"
@@ -2419,6 +2422,9 @@
 
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Cannot rename the file: {error}"
+
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} already exists"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Play in a Larger Window"
@@ -3522,6 +3528,9 @@
 "Add Account" = "Add Account"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "there is already an account with this name"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "Cannot add the account"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -3613,6 +3622,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "Import Effect Presets"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} is too large for a preset file"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "Imported {names}."
@@ -4323,6 +4335,24 @@
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "Show in Explorer's Right-Click Menu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "Show in the Send To Menu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Uploads the files sent to Captare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "Open Custom Uploader Files (.sxcu)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "Double-clicking a ShareX custom uploader file adds it to Captare"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows Integration"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4821,9 +4851,6 @@
 "Scrolling capture" = "Scrolling capture"
 
 # crates/captare/src/ui/scroll_capture.rs
-"Scroll the content slowly. Capture finishes when it stops moving." = "Scroll the content slowly. Capture finishes when it stops moving."
-
-# crates/captare/src/ui/scroll_capture.rs
 "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving." = "This window does not scroll by itself. Scroll it slowly; capture finishes when it stops moving."
 
 # crates/captare/src/ui/scroll_capture.rs
@@ -4834,6 +4861,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "The end did not fit in the picture and was left out." = "The end did not fit in the picture and was left out."
+
+# crates/captare/src/ui/scroll_capture.rs
+"Scroll the content slowly. Capture finishes when it stops moving." = "Scroll the content slowly. Capture finishes when it stops moving."
 
 # crates/captare/src/ui/scroll_capture.rs
 "Finishing…" = "Finishing…"

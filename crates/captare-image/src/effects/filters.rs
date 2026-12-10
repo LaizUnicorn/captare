@@ -112,7 +112,7 @@ pub(super) fn outline(img: &RgbaImage, size: u32, padding: u32, color: Rgba, out
         return img.clone();
     }
     let d2 = edt(&inside, w, h);
-    let (min_r, max_r) = (padding.min(4096) as f32, (padding + size.clamp(1, 4096) + 1) as f32);
+    let (min_r, max_r) = (padding.min(4096) as f32, (padding.min(4096) + size.clamp(1, 4096) + 1) as f32);
     let mut ring = RgbaImage::new(w as u32, h as u32);
     ring.par_chunks_mut(4).enumerate().for_each(|(i, p)| {
         let d = d2[i].sqrt();
@@ -390,4 +390,16 @@ pub(super) fn wave_edge(img: RgbaImage, depth: u32, range: u32, sides: [bool; 4]
         pts.push((0.0, last));
     }
     mask_with(img, &pts, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_takes_any_padding() {
+        let img = RgbaImage::from_pixel(4, 4, Px([9, 9, 9, 255]));
+        let out = outline(&img, 4096, u32::MAX, Rgba([255, 0, 0, 255]), false);
+        assert_eq!(out.dimensions(), (4, 4));
+    }
 }

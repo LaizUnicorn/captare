@@ -46,6 +46,7 @@ pub fn command_name() -> String {
 /// The line that starts Captare (in the background) from a window manager's own
 /// startup config, and the file it goes in: `None` for desktops that run XDG autostart
 /// entries (and unknown ones). `cmd` is [`command_name`].
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn wm_startup(desktop: captare_capture::Desktop, cmd: &str) -> Option<(&'static str, String)> {
     use captare_capture::Desktop as D;
     use captare_capture::hotkeys::snippets::sh_quote;
@@ -71,6 +72,7 @@ pub fn wm_startup(desktop: captare_capture::Desktop, cmd: &str) -> Option<(&'sta
 
 /// Hyprland with its Lua config (`hyprland.lua`; it ignores `hyprland.conf` then):
 /// start Captare once when Hyprland starts.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn hyprland_lua_startup(cmd: &str) -> (&'static str, String) {
     let lua = format!("{} -b", captare_capture::hotkeys::snippets::sh_quote(cmd)).replace('\\', "\\\\").replace('"', "\\\"");
     ("~/.config/hypr/hyprland.lua", format!("hl.on(\"hyprland.start\", function()\n    hl.exec_cmd(\"{lua}\")\nend)"))
@@ -116,6 +118,16 @@ pub fn is_enabled() -> Option<bool> {
     }
 }
 
+/// `arg` quoted for a desktop entry's `Exec` key per the Desktop Entry spec: the quoting
+/// rule's escapes, each backslash doubled again for the string rule that is applied first,
+/// and `%` doubled (a field code otherwise), so a path with `$`, `%` or `\` starts the
+/// right file.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn exec_quote(arg: &str) -> String {
+    let quoted = arg.replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$");
+    format!("\"{}\"", quoted.replace('\\', "\\\\").replace('%', "%%"))
+}
+
 /// An autostart entry runs unless it is `Hidden=true` or GNOME's switch is off.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn entry_enabled(text: &str) -> bool {
@@ -155,9 +167,8 @@ pub fn set(on: bool) -> anyhow::Result<()> {
         };
     }
     captare_core::fsutil::ensure_dir(&dir, 0o755)?;
-    // Quote the path per the Desktop Entry spec (Exec field escaping).
     let exe = exe()?;
-    let quoted = format!("\"{}\"", exe.replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$"));
+    let quoted = exec_quote(&exe);
     let body = format!(
         "[Desktop Entry]\nType=Application\nName=Captare\nComment=Screenshot and screen recording tool\nExec={quoted} --background\nIcon={id}\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-KDE-autostart-phase=2\n",
         id = captare_core::APP_ID
@@ -213,7 +224,7 @@ pub fn set(on: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{entry_enabled, hyprland_lua_startup, wm_startup};
+    use super::{entry_enabled, exec_quote, hyprland_lua_startup, wm_startup};
     use captare_capture::Desktop as D;
 
     #[test]
@@ -235,6 +246,14 @@ mod tests {
         for d in [D::Kde, D::Gnome, D::Xfce, D::Cinnamon, D::Mate, D::Budgie, D::Lxqt, D::Lxde, D::Cosmic, D::Other] {
             assert_eq!(wm_startup(d, "captare"), None, "{d:?} runs XDG autostart entries");
         }
+    }
+
+    #[test]
+    fn exec_lines_quote_every_special_character() {
+        assert_eq!(exec_quote("/opt/my apps/captare"), r#""/opt/my apps/captare""#);
+        assert_eq!(exec_quote("/home/a/100%/$x/captare"), r#""/home/a/100%%/\\$x/captare""#);
+        // In the file: \\\\ for a backslash, \\" for a quote, \\` for a backtick.
+        assert_eq!(exec_quote(r#"/a\b"c`d"#), r#""/a\\\\b\\"c\\`d""#);
     }
 
     #[test]

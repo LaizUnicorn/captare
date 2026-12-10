@@ -325,8 +325,8 @@ fn put_in_place(new: &Path, dir: &Path, version: &str) -> Result<PathBuf> {
     if let Err(e) = std::fs::rename(&from, &exe) {
         log::debug!("{} can't be replaced directly ({e}); moving the old one away first", exe.display());
         // Windows doesn't replace a running program (a recording), but renames it.
-        std::fs::rename(&exe, &old).with_context(|| format!("replacing {}", exe.display()))?;
-        if let Err(e) = std::fs::rename(&from, &exe) {
+        rename_soon(&exe, &old).with_context(|| format!("replacing {}", exe.display()))?;
+        if let Err(e) = rename_soon(&from, &exe) {
             let _ = std::fs::rename(&old, &exe);
             return Err(e).with_context(|| format!("replacing {}", exe.display()));
         }
@@ -335,6 +335,23 @@ fn put_in_place(new: &Path, dir: &Path, version: &str) -> Result<PathBuf> {
     let note = dir.join(programs::FFMPEG_VERSION_FILE);
     std::fs::write(&note, version).with_context(|| format!("writing {}", note.display()))?;
     Ok(exe)
+}
+
+/// Rename, trying again for a moment: a program that is just starting, or that a virus
+/// scanner is reading, can't be renamed for a short while (Windows: "being used by another
+/// process").
+fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if tries < 20 && from.exists() => {
+                tries += 1;
+                log::debug!("{} can't be renamed yet ({e}); trying again", from.display());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
 }
 
 /// Take the program and its licence files out of the archive. The program comes last and
@@ -491,7 +508,11 @@ mod tests {
         let (dir, exe) = (t.path(), t.path().join(PROGRAM));
         // Some program that keeps running: this test's own.
         std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
-        let mut running = std::process::Command::new(&exe).args(["--ignored", "--exact", "ffmpeg::tests::sleeps"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut running = std::process::Command::new(&exe).args(["--ignored", "--exact", "ffmpeg::tests::sleeps"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // Replaced once it runs: while Windows (or a virus scanner) is still starting it, it
+        // can't be renamed at all.
+        let mut first = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(running.stdout.take().unwrap()), &mut first).unwrap();
         let replace = |v: &str| {
             let new = dir.join("new");
             std::fs::create_dir_all(&new)?;

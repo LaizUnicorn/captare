@@ -404,6 +404,11 @@ impl ToolView {
                         v.s.status.clear();
                         done(v, t, cx)
                     }
+                    // Stopped with Cancel: not a failure.
+                    Err(_) if own.load(Ordering::Relaxed) => {
+                        log::info!("tool job cancelled");
+                        v.s.status = tr("Cancelled").into();
+                    }
                     Err(e) => {
                         crate::trail::error("tool failed", &e);
                         v.s.status = trf!("Failed: {error}", error = format!("{e:#}"))
@@ -428,7 +433,8 @@ impl ToolView {
         self.s.stale.drain(window);
         let t = Theme::get(cx).clone();
         let body = self.body(window, cx);
-        let status = self.s.status.clone();
+        // The Clipboard Viewer shows its status above the content already.
+        let status = if self.tool == Tool::ClipboardViewer { String::new() } else { self.s.status.clone() };
         div()
             .size_full()
             .flex()

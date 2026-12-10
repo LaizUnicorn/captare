@@ -101,7 +101,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     let began = std::time::Instant::now();
     let bar = cx.update(|cx| open_bar(region, cx));
     if !auto {
-        cx.update(|cx| pipeline::notify_text(tr("Scrolling capture"), tr("Scroll the content slowly. Capture finishes when it stops moving."), cx));
+        let_the_user_scroll(cx);
     }
     // Let the overlay go away before the first frame.
     cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -121,6 +121,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             if let Err(e) = captare_capture::scroll_area(region, -25, s.real_wheel) {
                 log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
+                let_the_user_scroll(cx);
                 break;
             }
             cx.background_executor().timer(delay).await;
@@ -191,12 +192,14 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                 if let Err(e) = redo {
                     log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                     auto = false;
+                    let_the_user_scroll(cx);
                     continue;
                 }
                 cx.background_executor().timer(delay).await;
                 if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
                     log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                     auto = false;
+                    let_the_user_scroll(cx);
                     continue;
                 }
                 cx.background_executor().timer(delay).await;
@@ -210,6 +213,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
                 log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
+                let_the_user_scroll(cx);
                 continue;
             }
             cx.background_executor().timer(delay).await;
@@ -265,6 +269,12 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     if let Err(e) = pipeline::process_image(img, Default::default(), task, cx).await {
         cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
     }
+}
+
+/// Captare can't scroll the area after all: tell the user to scroll it, as when automatic
+/// scrolling is off (they were waiting for it to move by itself).
+fn let_the_user_scroll(cx: &mut AsyncApp) {
+    cx.update(|cx| pipeline::notify_text(tr("Scrolling capture"), tr("Scroll the content slowly. Capture finishes when it stops moving."), cx));
 }
 
 /// The most one wheel notch scrolls in common programs, in logical pixels (three lines of

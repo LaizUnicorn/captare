@@ -106,7 +106,17 @@ fn save_usage(entries: Vec<(&'static str, u32, u64)>) {
     if cfg!(test) {
         return;
     }
+    // Quick picks each start a writer: one at a time, and an older list never replaces
+    // a newer one already written.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
+        let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+        if *written > seq {
+            return;
+        }
+        *written = seq;
         let file = UsageFile { entries: entries.into_iter().map(|(e, count, last)| UsageEntry { emoji: e.to_string(), count, last }).collect() };
         let path = usage_file();
         let r = serde_json::to_vec(&file)
@@ -139,7 +149,8 @@ fn remember(e: &'static str) {
 /// Count a pick of `e` at `now` (ms) and keep the list within `MAX_TRACKED`.
 fn record_pick(u: &mut Vec<(&'static str, u32, u64)>, e: &'static str, now: u64) {
     // Strictly increasing, so two picks in the same millisecond keep their order.
-    let now = u.iter().map(|x| x.2 + 1).max().unwrap_or(0).max(now);
+    // Saturating: the times come from a file that may have been edited by hand.
+    let now = u.iter().map(|x| x.2.saturating_add(1)).max().unwrap_or(0).max(now);
     match u.iter_mut().find(|x| x.0 == e) {
         Some(x) => {
             x.1 = x.1.saturating_add(1);
@@ -288,6 +299,14 @@ mod tests {
         assert_eq!(u.len(), MAX_TRACKED);
         assert!(u.iter().any(|x| x.0 == new), "the just-picked emoji stays");
         assert!(!u.iter().any(|x| x.0 == all[0]), "the oldest of the least used goes");
+    }
+
+    #[test]
+    fn a_hand_edited_time_does_not_overflow() {
+        let all: Vec<&'static str> = emojis::iter().map(|e| e.as_str()).collect();
+        let mut u = vec![(all[0], 1, u64::MAX)];
+        record_pick(&mut u, all[1], 5);
+        assert_eq!(u.len(), 2);
     }
 
     #[test]

@@ -114,13 +114,14 @@ impl Editor {
             .child(heading(tr("File"), theme))
             .child(item("op-new", "plus", tr("New Image…"), "Ctrl+N", theme).on_click(run(|e, _, _| e.open_dialog(Dialog::NewImage))))
             .child(item("op-open", "folder", tr("Open Image…"), "Ctrl+O", theme).on_click(run(|e, _, cx| e.action_open(cx))))
+            // In the middle of the visible (cropped) part, as pasted pictures are.
             .child(item("op-insf", "image", tr("Insert Image File…"), "", theme).on_click(run(|e, _, cx| {
-                let (w, h) = e.base_size();
-                e.insert_sticker(IPoint::new(w / 4.0, h / 4.0), cx)
+                let at = e.visible_centre();
+                e.insert_sticker(at, cx)
             })))
             .child(item("op-inss", "screen-image", tr("Insert Image from Screen…"), "", theme).on_click(run(|e, _, cx| {
-                let (w, h) = e.base_size();
-                e.insert_from_screen(IPoint::new(w / 2.0, h / 2.0), cx)
+                let at = e.visible_centre();
+                e.insert_from_screen(at, cx)
             })))
             .child(item("op-print", "file", tr("Print…"), "Ctrl+P", theme).on_click(run(|e, _, cx| e.action_print(cx))))
             .child(heading(tr("Size"), theme))

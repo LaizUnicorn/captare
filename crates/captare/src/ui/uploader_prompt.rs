@@ -144,7 +144,9 @@ impl PromptView {
         }
         window_root(&t)
             .track_focus(&self.focus)
+            // Only a fresh press answers, not a key held from before the window opened.
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
+                _ if ev.is_held => {}
                 "escape" => v.finish(None, w),
                 "enter" => v.ok(w, cx),
                 _ => {}

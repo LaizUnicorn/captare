@@ -121,7 +121,9 @@ impl AfterCaptureView {
         div()
             .id("after-capture")
             .track_focus(&self.focus)
+            // The Enter that ended the capture, still held, must not choose the tasks too.
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                _ if ev.is_held => {}
                 "escape" => v.finish(None, w),
                 "enter" if !v.quick => {
                     let tasks = v.tasks.clone();
@@ -269,7 +271,9 @@ impl BeforeUploadView {
         div()
             .id("before-upload")
             .track_focus(&self.focus)
+            // A held Enter (the one that ended the capture) must not upload unasked.
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
+                _ if ev.is_held => {}
                 "escape" => v.finish(false, w, cx),
                 "enter" => v.finish(true, w, cx),
                 _ => {}
@@ -345,6 +349,8 @@ pub struct AfterUploadView {
     file_name: Option<String>,
     is_image: bool,
     copied: Option<&'static str>,
+    /// Made on the first frame, for Esc (closes the window like the other task windows).
+    focus: Option<FocusHandle>,
 }
 
 impl Render for AfterUploadView {
@@ -369,8 +375,17 @@ impl AfterUploadView {
         }
     }
 
-    fn render_root(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
+        let focus = match &self.focus {
+            Some(f) => f.clone(),
+            None => {
+                let f = cx.focus_handle();
+                f.focus(window, cx);
+                self.focus = Some(f.clone());
+                f
+            }
+        };
         let r = self.result.clone();
         let link_row = |id: &'static str, label: &'static str, value: Option<String>, cx: &mut Context<Self>| {
             value.map(|v| {
@@ -460,6 +475,12 @@ impl AfterUploadView {
             .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("COPY AS"))).child(copy_as.flex_none()))
             .when(best.is_some(), |d| d.child(div().text_xs().text_color(t.text_muted).child(tr("SHARE"))).child(share.flex_none()));
         div()
+            .track_focus(&focus)
+            .on_key_down(|ev: &KeyDownEvent, w, _| {
+                if ev.keystroke.key == "escape" && !ev.is_held {
+                    w.remove_window();
+                }
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -487,7 +508,7 @@ impl AfterUploadView {
 pub fn after_upload_window(result: UploadResult, file: Option<PathBuf>, file_name: Option<String>, is_image: bool, cx: &mut App) {
     let opts = options(tr("Upload finished"), 680.0, 560.0, cx);
     let image = file.clone().filter(|_| is_image);
-    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, file_name, is_image, copied: None })) {
+    match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, file_name, is_image, copied: None, focus: None })) {
         // The preview is decoded in the background and appears when ready.
         Ok(h) => {
             if let Some(p) = image {
@@ -565,6 +586,7 @@ mod tests {
             file_name: Some(name.into()),
             is_image: false,
             copied: None,
+            focus: None,
         };
         let expand = |v: AfterUploadView| captare_core::result_format::expand("$filename: $url", &v.vars());
         assert_eq!(expand(view(Some("/home/user/clip.mp4"), "clip.mp4")), "clip.mp4: https://h.example/1");

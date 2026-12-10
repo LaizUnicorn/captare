@@ -708,6 +708,10 @@ impl ToolView {
     }
 
     pub(super) fn shorten(&mut self, url: String, cx: &mut Context<Self>) {
+        // A second click while the first link is shortened would shorten it twice.
+        if self.s.busy {
+            return;
+        }
         self.s.busy = true;
         self.s.status = tr("Shortening…").into();
         let task = AppState::config(cx).task_for(self.workflow.as_deref());

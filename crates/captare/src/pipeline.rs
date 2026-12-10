@@ -612,6 +612,11 @@ pub fn select(kind: CaptureKind, ov: CaptureOverrides, reply: Responder, cx: &mu
         log::warn!("{t}selection not started: a capture overlay is already open");
         return reply.send(Reply::error("a capture overlay is already open"));
     }
+    // As for captures: the screen grab would land in the scrolling capture's frames.
+    if crate::ui::scroll_capture::running() {
+        log::warn!("{t}selection not started: a scrolling capture is running");
+        return reply.send(Reply::error("a scrolling capture is running"));
+    }
     let show_cursor = AppState::config(cx).capture.show_cursor;
     log::info!("{t}selection {} for the command line", HotkeyActionId(kind));
     t.spawn(cx, async move |cx| {

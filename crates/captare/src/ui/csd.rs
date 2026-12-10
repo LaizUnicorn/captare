@@ -447,6 +447,7 @@ impl Default for Layout {
 
 /// Parse GNOME's `button-layout` (`"appmenu:minimize,maximize,close"`); entries other
 /// than the three window buttons (appmenu, icon, menu, spacer) are skipped.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn parse_layout(s: &str) -> Option<Layout> {
     let (l, r) = s.trim().split_once(':')?;
     let list = |side: &str| {

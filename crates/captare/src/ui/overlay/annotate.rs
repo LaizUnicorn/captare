@@ -343,7 +343,7 @@ impl Session {
         self.adrag = None;
         self.drag = None;
         let scale = self.shot_for(at.0, at.1).map(|s| s.monitor.scale_xy().0 as f32).unwrap_or(1.0);
-        let mon = self.layout.monitor_at(at.0 as i32, at.1 as i32).map(|m| m.logical).unwrap_or_else(|| self.layout.bounds());
+        let mon = self.layout.monitor_at(at.0.floor() as i32, at.1.floor() as i32).map(|m| m.logical).unwrap_or_else(|| self.layout.bounds());
         // Held here: only the surfaces keep the session alive, and without it the capture
         // would end as cancelled when they close.
         let session = cx.entity();

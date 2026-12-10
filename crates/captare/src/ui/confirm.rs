@@ -134,7 +134,10 @@ impl ConfirmView {
         let kind = if s.danger { ButtonKind::Danger } else { ButtonKind::Primary };
         window_root(&t)
             .track_focus(&self.focus)
+            // A key still held from before the question (the Enter or Delete that led to it)
+            // repeats into it: only a fresh press answers.
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                _ if ev.is_held => {}
                 "escape" => v.finish(false, true, w),
                 "enter" => v.finish(true, false, w),
                 _ => {}
