@@ -47,6 +47,7 @@ captare history list --limit 5 --json           # also search, show, open, copy-
 captare history search "*.{png,jpg}"            # wildcards; text alone is found anywhere
 captare history search "/^shot_[0-9]+/"         # a regular expression between slashes
 captare history clear                           # asks first (--yes in scripts); files are kept
+captare history stats                           # the Stats view: kinds, hosts, days, archives
 
 captare qr encode "hello" -o qr.png ; captare qr decode qr.png ; captare qr scan
 captare ocr shot.png ; captare ocr --screen
@@ -55,11 +56,23 @@ captare image convert a.png -o a.webp ; captare image resize a.png -o b.png --sc
 captare image effects a.png -o b.png --preset Showcase
 captare color pick                              # via the app
 
-# Pack old captures away now, as set in Settings → Archive.
+# Pack old captures away now, as set in Settings → Archive (--dry-run: only list).
 captare archive --older-than 90
+captare archive list                            # the archives; --files or a search for files
+captare archive list "*.mp4"
+captare archive extract 2026-11.7z -o restored  # all files, or name some after the archive
+captare archive extract 2026-11.7z.age shot.png --key my.key
+captare archive extract 2026-11.7z --password-stdin < password.txt
+# Encrypted archives open with the password or key file saved in Settings → Archive unless
+# given here; archives kept on a destination are downloaded first.
+
+# Back up now, as set in Settings → Backup (even while scheduled backups are off).
+captare backup --dry-run                        # what would go in; --full for a full backup
+captare backup ; captare backup list
 
 captare record start [--gif] [--fullscreen|--window] ; captare record stop   # via the app
 captare open settings ; captare status ; captare quit   # quit waits until it has exited
+captare open actions-toolbar                    # show or hide the Actions Toolbar
 captare workflow list ; captare workflow run "Upload to S3"
 captare config get capture.backend ; captare config set general.play_sounds false
 captare config edit                             # $EDITOR; checked before saving

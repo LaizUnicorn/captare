@@ -547,6 +547,31 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     Ok((made, removed, bytes))
 }
 
+/// The archive on this computer: itself, or a private copy downloaded once per session
+/// from its destination.
+pub fn local_copy(archive: &Path, remote: Option<&RemoteArchive>, env: &Env) -> anyhow::Result<PathBuf> {
+    let Some(r) = remote else { return Ok(archive.to_path_buf()) };
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        r.hash(&mut h);
+        format!("{:016x}", h.finish())
+    };
+    let dir = crate::archiving::scratch_dir().join("remote").join(key);
+    captare_core::fsutil::ensure_private_dir(&dir)?;
+    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
+    let path = dir.join(captare_core::fsutil::sanitize_file_name(&name));
+    // One download at a time: two files of the same archive would both write it.
+    static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+    if !path.is_file() {
+        let tmp = dir.join(".download.partial");
+        env.download(r, &tmp)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
