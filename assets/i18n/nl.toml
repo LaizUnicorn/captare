@@ -3133,6 +3133,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Knop toevoegen"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Verplaatsen naar map met schermafdrukken"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Gebied vastleggen"
 
@@ -6860,6 +6863,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "Gevolgde mappen werken niet"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Kan het bestand niet naar de map met schermafdrukken verplaatsen"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "Gevolgde map niet gevonden"

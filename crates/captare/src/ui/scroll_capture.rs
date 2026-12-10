@@ -34,6 +34,11 @@ impl Drop for RunningGuard {
     }
 }
 
+/// A scrolling capture is selecting or scrolling its area.
+pub fn running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
+
 /// Start a scrolling capture; while one runs, the same command stops it.
 pub fn start(workflow: Option<String>, cx: &mut App) {
     if RUNNING.load(Ordering::SeqCst) {
@@ -135,6 +140,10 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     }
 
     let mut unchanged = 0;
+    let mut notches = step_notches(s.scroll_amount, region.h);
+    if notches < s.scroll_amount.clamp(1, 20) as i32 {
+        log::debug!("{t}scrolling capture: {notches} notches a step for an area {} high", region.h);
+    }
     while failed.is_none() && frames.len() < max_frames {
         if CANCEL.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
             break;
@@ -172,12 +181,33 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                 break;
             }
         } else {
+            // A step that went past all the frame before showed would leave a gap in the
+            // picture: go back and take smaller steps.
+            if auto && notches > 1 && frames.last().is_some_and(|l| !captare_image::tools::frames_overlap(l, &f)) {
+                let smaller = (notches / 2).max(1);
+                log::info!("{t}scrolling capture: a step of {notches} notches left a gap; going back and scrolling {smaller} at a time");
+                let redo = captare_capture::scroll_area(region, -notches, s.real_wheel);
+                notches = smaller;
+                if let Err(e) = redo {
+                    log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                    auto = false;
+                    continue;
+                }
+                cx.background_executor().timer(delay).await;
+                if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
+                    log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
+                    auto = false;
+                    continue;
+                }
+                cx.background_executor().timer(delay).await;
+                continue;
+            }
             unchanged = 0;
             frames.push(f);
             FRAMES.store(frames.len() as u32, Ordering::SeqCst);
         }
         if auto {
-            if let Err(e) = captare_capture::scroll_area(region, s.scroll_amount.clamp(1, 20) as i32, s.real_wheel) {
+            if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
                 log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
                 continue;
@@ -235,6 +265,18 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     if let Err(e) = pipeline::process_image(img, Default::default(), task, cx).await {
         cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
     }
+}
+
+/// The most one wheel notch scrolls in common programs, in logical pixels (three lines of
+/// text; a browser's 100 pixels).
+const NOTCH: i32 = 100;
+
+/// Wheel notches for each step: the setting, but fewer for an area so short that the
+/// setting's step would scroll past everything it shows (a third of it stays, for the
+/// frames to be matched).
+fn step_notches(amount: u32, region_h: i32) -> i32 {
+    let fits = (region_h.max(0) * 2 / 3 / NOTCH).max(1);
+    (amount.clamp(1, 20) as i32).min(fits)
 }
 
 /// One frame of the area. Never with the cursor: a pointer over the area would make every
@@ -479,4 +521,22 @@ fn result_window(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Choice> {
         crate::pipeline::error(tr("Cannot open the Scrolling Capture window"), &e, cx);
     }
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_areas_take_smaller_steps() {
+        // Tall: the setting.
+        assert_eq!(step_notches(2, 1000), 2);
+        assert_eq!(step_notches(5, 1000), 5);
+        assert_eq!(step_notches(50, 4000), 20);
+        // Short: what keeps a third of the area in both frames, at least one notch.
+        assert_eq!(step_notches(5, 300), 2);
+        assert_eq!(step_notches(2, 200), 1);
+        assert_eq!(step_notches(3, 40), 1);
+        assert_eq!(step_notches(0, 1000), 1);
+    }
 }

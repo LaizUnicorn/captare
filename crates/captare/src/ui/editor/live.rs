@@ -50,6 +50,12 @@ impl Editor {
     /// Start a live preview that hides the shapes at `skip` from the background layer.
     pub(super) fn begin_live(&mut self, skip: Vec<usize>, window: &Window, cx: &mut Context<Self>) {
         self.end_live_now();
+        // Shapes above the edited ones are drawn over them in the patch, so the background
+        // leaves them out too: an edited shape keeps its place in the stack.
+        let skip: Vec<usize> = match skip.iter().min() {
+            Some(&lo) => (lo..self.doc.shapes.len()).collect(),
+            None => skip,
+        };
         let device = self.effective_zoom(window.scale_factor()) * window.scale_factor();
         let scale = device.min(self.render_scale()).max(0.02);
         let token = TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -78,18 +84,16 @@ impl Editor {
         .detach();
     }
 
-    /// The shapes being edited right now, in drawing order.
+    /// The shapes the patch draws, in drawing order: the edited ones and every shape above
+    /// them (they would otherwise show under the edited ones until the drag ends).
     fn live_shapes(&self) -> Vec<Shape> {
-        match &self.drag {
-            Some(Drag::Draw { shape, .. }) => vec![shape.clone()],
-            Some(Drag::Handle { index, .. }) => self.doc.shapes.get(*index).cloned().into_iter().collect(),
-            Some(Drag::Move { .. }) => {
-                let mut idx = self.sel.clone();
-                idx.sort_unstable();
-                idx.iter().filter_map(|i| self.doc.shapes.get(*i).cloned()).collect()
-            }
-            _ => Vec::new(),
-        }
+        let lowest = match &self.drag {
+            Some(Drag::Draw { shape, .. }) => return vec![shape.clone()],
+            Some(Drag::Handle { index, .. }) => Some(*index),
+            Some(Drag::Move { .. }) => self.sel.iter().min().copied(),
+            _ => None,
+        };
+        lowest.map(|lo| self.doc.shapes.get(lo..).unwrap_or_default().to_vec()).unwrap_or_default()
     }
 
     /// Note that the edited shapes changed; renders a new patch when none is in flight.

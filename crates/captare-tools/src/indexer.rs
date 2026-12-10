@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -34,11 +36,13 @@ pub struct IndexOptions {
     pub include_files: bool,
     pub show_sizes: bool,
     pub follow_symlinks: bool,
+    /// Stops the walk with an error once set.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for IndexOptions {
     fn default() -> Self {
-        Self { format: IndexFormat::Html, max_depth: 0, include_hidden: false, include_files: true, show_sizes: true, follow_symlinks: false }
+        Self { format: IndexFormat::Html, max_depth: 0, include_hidden: false, include_files: true, show_sizes: true, follow_symlinks: false, cancel: None }
     }
 }
 
@@ -90,12 +94,15 @@ impl Walker<'_> {
         let mut files = Vec::new();
         let mut total = 0u64;
         for e in entries {
+            if self.opts.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                bail!("cancelled");
+            }
             self.count += 1;
             if self.count > MAX_ENTRIES {
                 bail!("directory tree has more than {MAX_ENTRIES} entries");
             }
             let fname = e.file_name().to_string_lossy().into_owned();
-            if !self.opts.include_hidden && fname.starts_with('.') {
+            if !self.opts.include_hidden && (fname.starts_with('.') || hidden_by_attribute(&e)) {
                 continue;
             }
             let Ok(ft) = e.file_type() else { continue };
@@ -133,6 +140,20 @@ impl Walker<'_> {
         node.children.extend(files);
         Ok(node)
     }
+}
+
+/// Whether Windows marks the entry Hidden or System (always false elsewhere).
+#[cfg(windows)]
+fn hidden_by_attribute(e: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+    e.metadata().map(|m| m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn hidden_by_attribute(_: &std::fs::DirEntry) -> bool {
+    false
 }
 
 pub fn build_tree(root: &Path, opts: &IndexOptions) -> Result<Node> {
@@ -342,6 +363,30 @@ mod tests {
         assert!(t.contains("└── ") && t.contains(".hidden"));
         let shallow = index(d.path(), &IndexOptions { format: IndexFormat::Text, max_depth: 1, ..Default::default() }).unwrap();
         assert!(!shallow.contains("a.txt"));
+    }
+
+    #[test]
+    fn cancel_stops_the_walk() {
+        let d = fixture();
+        let cancel = Arc::new(AtomicBool::new(true));
+        assert!(index(d.path(), &IndexOptions { cancel: Some(cancel.clone()), ..Default::default() }).is_err());
+        cancel.store(false, Ordering::Relaxed);
+        assert!(index(d.path(), &IndexOptions { cancel: Some(cancel), ..Default::default() }).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_hidden_attribute_is_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("secret")).unwrap();
+        std::fs::write(d.path().join("secret/inside.txt"), b"x").unwrap();
+        std::fs::write(d.path().join("shown.txt"), b"x").unwrap();
+        let ok = std::process::Command::new("attrib").arg("+h").arg(d.path().join("secret")).status().unwrap();
+        assert!(ok.success());
+        let t = index(d.path(), &IndexOptions { format: IndexFormat::Text, ..Default::default() }).unwrap();
+        assert!(t.contains("shown.txt") && !t.contains("secret") && !t.contains("inside.txt"), "{t}");
+        let t = index(d.path(), &IndexOptions { format: IndexFormat::Text, include_hidden: true, ..Default::default() }).unwrap();
+        assert!(t.contains("secret") && t.contains("inside.txt"), "{t}");
     }
 
     #[cfg(unix)]

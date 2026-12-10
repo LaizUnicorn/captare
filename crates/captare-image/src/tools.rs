@@ -186,6 +186,30 @@ fn find_shift(a: &[(u64, bool)], b: &[(u64, bool)], top: usize, bottom: usize) -
     best.filter(|(_, r)| *r >= 0.75).map(|(s, _)| s)
 }
 
+/// Whether `next`, taken after a scroll, still shows part of what `prev` showed (or the
+/// same), so [`stitch_scroll`] can join them without a gap. Rows unchanged at the top and
+/// bottom of both count as fixed, as in [`stitch_scroll`].
+pub fn frames_overlap(prev: &RgbaImage, next: &RgbaImage) -> bool {
+    if prev.dimensions() != next.dimensions() || prev.width() == 0 || prev.height() == 0 {
+        return false;
+    }
+    let (a, b) = (row_hashes(prev), row_hashes(next));
+    let hu = a.len();
+    let mut header = 0;
+    while header < hu && a[header].0 == b[header].0 {
+        header += 1;
+    }
+    let mut footer = 0;
+    while footer < hu - header && a[hu - 1 - footer].0 == b[hu - 1 - footer].0 {
+        footer += 1;
+    }
+    if header + footer >= hu {
+        return true;
+    }
+    let (header, footer) = (header.min(hu / 3), footer.min(hu / 3));
+    find_shift(&a, &b, header, hu - footer).is_some()
+}
+
 /// Stitch frames of a scrolling capture into one tall image.
 ///
 /// Rows identical at the same position in consecutive frames at the very top and bottom
@@ -344,5 +368,18 @@ mod tests {
         let (out, cut) = stitch_scroll(&[unlike(1), unlike(2)]);
         assert!(cut);
         assert_eq!(out.dimensions(), (4, MAX_DIMENSION));
+    }
+
+    #[test]
+    fn overlap_between_two_frames() {
+        let p = page(300);
+        // Scrolled less than the content: they overlap.
+        assert!(frames_overlap(&frame(&p, 0, 100), &frame(&p, 40, 100)));
+        // Not scrolled at all.
+        assert!(frames_overlap(&frame(&p, 40, 100), &frame(&p, 40, 100)));
+        // Scrolled past the frame before: a gap.
+        assert!(!frames_overlap(&frame(&p, 0, 100), &frame(&p, 120, 100)));
+        // Frames of different sizes are never joined as one.
+        assert!(!frames_overlap(&frame(&p, 0, 100), &frame(&p, 0, 90)));
     }
 }

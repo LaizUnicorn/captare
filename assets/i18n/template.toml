@@ -44,6 +44,9 @@
 "Watch folders aren't working" = "Watch folders aren't working"
 
 # crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Cannot move the file to the screenshots folder"
+
+# crates/captare/src/app.rs
 "Watch folder not found" = "Watch folder not found"
 
 # crates/captare/src/app.rs
@@ -4201,6 +4204,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Add Button"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Move to Screenshots Folder"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop Watching" = "Stop Watching"

@@ -464,6 +464,12 @@ impl Default for ThumbnailOptions {
 
 /// Extract `count` evenly spaced frames, returned with their timestamps (seconds).
 pub fn extract_frames(input: &Path, opts: &ThumbnailOptions) -> Result<Vec<(f64, RgbaImage)>> {
+    extract_frames_with(input, opts, &|_| {}, &AtomicBool::new(false))
+}
+
+/// [`extract_frames`] with `progress` (0.0-1.0) after each frame; stops with an error
+/// once `cancel` is set.
+pub fn extract_frames_with(input: &Path, opts: &ThumbnailOptions, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Vec<(f64, RgbaImage)>> {
     let info = probe(input)?;
     if info.width == 0 {
         bail!("{} has no video stream", input.display());
@@ -483,13 +489,17 @@ pub fn extract_frames(input: &Path, opts: &ThumbnailOptions) -> Result<Vec<(f64,
         if i == count as usize && !frames.is_empty() {
             break;
         }
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            bail!("cancelled");
+        }
         let mut c = proc::tool_command(&ffmpeg);
         c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss"]);
         c.arg(format!("{t:.3}"));
         c.args(["-i", &in_arg, "-frames:v", "1", "-vf"]);
         c.arg(format!("scale={width}:-2:flags=bicubic"));
         c.args(["-f", "image2pipe", "-vcodec", "png", "pipe:1"]);
-        let out = proc::run(c, None, Duration::from_secs(60), None, None)?;
+        let out = proc::run(c, None, Duration::from_secs(60), Some(cancel), None)?;
+        progress(((i + 1) as f32 / count as f32).min(1.0));
         if !out.status.success() || out.stdout.is_empty() {
             log::warn!("frame at {t:.2}s failed: {}", out.stderr_tail());
             continue;
@@ -591,7 +601,9 @@ mod tests {
             assert_eq!(*last.lock().unwrap(), 1.0);
         }
 
-        let frames = extract_frames(&vid, &ThumbnailOptions { count: 4, width: 100, ..Default::default() }).unwrap();
+        let last = Mutex::new(0.0f32);
+        let frames = extract_frames_with(&vid, &ThumbnailOptions { count: 4, width: 100, ..Default::default() }, &|p| *last.lock().unwrap() = p, &cancel).unwrap();
+        assert_eq!(*last.lock().unwrap(), 1.0);
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[0].1.width(), 100);
         let sheet = contact_sheet(&frames, 2, 4, [0, 0, 0, 255]);
@@ -600,6 +612,7 @@ mod tests {
         cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         let out = vid.with_file_name("cancel.mp4");
         assert!(convert(&vid, &out, &ConvertOptions::default(), &|_| {}, &cancel).is_err());
+        assert!(extract_frames_with(&vid, &ThumbnailOptions { count: 4, width: 100, ..Default::default() }, &|_| {}, &cancel).is_err());
         let _ = std::fs::remove_dir_all(vid.parent().unwrap());
     }
 

@@ -631,10 +631,38 @@ fn start_watchers(cx: &mut App) {
     let on_missing = move |p| {
         let _ = missing_tx.unbounded_send(p);
     };
-    match captare_tools::watch::FolderWatcher::start(folders, move |p| commands.send(Command::UploadPaths { paths: vec![p], workflow: None }), on_missing) {
+    let (new_tx, mut new_files) = futures::channel::mpsc::unbounded::<std::path::PathBuf>();
+    let on_new = move |p| {
+        let _ = new_tx.unbounded_send(p);
+    };
+    match captare_tools::watch::FolderWatcher::start(folders, on_new, on_missing) {
         Ok(w) => AppState::get_mut(cx)._watcher = Some(w),
         Err(e) => return pipeline::error(tr("Watch folders aren't working"), &e, cx),
     }
+    // New files: moved to the screenshots folder first where their folder says so (with
+    // the settings of that moment), then uploaded. Ends with the watcher.
+    cx.spawn(async move |cx| {
+        while let Some(p) = new_files.next().await {
+            let target = cx.update(|cx| crate::headless::watch_move_target(AppState::config(cx), &p));
+            let p = match target {
+                Some(dir) => {
+                    let from = p.clone();
+                    match cx.background_spawn(async move { crate::headless::move_into(&from, &dir) }).await {
+                        Ok(moved) => moved,
+                        // Uploaded from where it is.
+                        Err(e) => {
+                            log::warn!("{e:#}");
+                            cx.update(|cx| pipeline::error(tr("Cannot move the file to the screenshots folder"), &e, cx));
+                            p
+                        }
+                    }
+                }
+                None => p,
+            };
+            commands.send(Command::UploadPaths { paths: vec![p], workflow: None });
+        }
+    })
+    .detach();
     // Ends with the watcher, which holds the sender.
     cx.spawn(async move |cx| {
         while let Some(p) = missing.next().await {

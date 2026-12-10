@@ -3117,6 +3117,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Düğme ekle"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Ekran görüntüleri klasörüne taşı"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Bölge yakala"
 
@@ -6844,6 +6847,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "İzlenen klasörler çalışmıyor"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Dosya ekran görüntüleri klasörüne taşınamıyor"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "İzlenen klasör bulunamadı"

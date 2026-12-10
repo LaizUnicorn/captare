@@ -228,6 +228,9 @@ fn open_view(stats: bool, cx: &mut App) {
                 if stats {
                     hw.view = View::Stats;
                     hw.load_stats(cx);
+                } else if hw.view == View::Stats {
+                    // "History…" after "Stats…": back to the list or grid last used.
+                    hw.view = if hw.saved_prefs.view == "grid" { View::Grid } else { View::List };
                 }
                 crate::ui::csd::set_title(window, &window_title());
                 // Keep the scroll position and selection.
@@ -606,6 +609,8 @@ impl HistoryWindow {
             }
             Bulk::DeleteFiles => {
                 if !self.confirm_delete {
+                    // The question is asked in the side panel: show it.
+                    self.panel_hidden = false;
                     self.confirm_delete = true;
                 } else {
                     self.confirm_delete = false;
@@ -744,6 +749,7 @@ impl HistoryWindow {
                 self.select(id, cx);
                 self.editing_tags = false;
                 self.renaming = true;
+                self.panel_hidden = false;
                 let name = e.file_path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| e.file_name.clone());
                 self.tags.update(cx, |s, cx| s.emplace(&name, cx));
                 let fh = self.tags.read(cx).focus_handle(cx);
@@ -753,6 +759,7 @@ impl HistoryWindow {
                 self.select(id, cx);
                 self.renaming = false;
                 self.editing_tags = true;
+                self.panel_hidden = false;
                 let t = e.tags.clone().unwrap_or_default();
                 self.tags.update(cx, |s, cx| s.emplace(&t, cx));
                 let fh = self.tags.read(cx).focus_handle(cx);
@@ -768,6 +775,7 @@ impl HistoryWindow {
             Action::DeleteFile => {
                 if !self.confirm_delete {
                     self.select(id, cx);
+                    self.panel_hidden = false;
                     self.confirm_delete = true;
                 } else {
                     self.confirm_delete = false;
@@ -812,7 +820,11 @@ impl HistoryWindow {
                 self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
                 if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
                     x.file_name = name;
-                    x.file_path = Some(new);
+                    x.file_path = Some(new.clone());
+                }
+                // A grid card showing the file itself (no thumbnail) follows the new name.
+                if let Some(img) = self.grid_images.get_mut(&id).filter(|p| **p == old) {
+                    *img = new;
                 }
             }
             Err(e) => {
@@ -922,6 +934,8 @@ impl HistoryWindow {
         let per_row = if self.view == View::Grid { self.grid_columns(window) } else { 1 };
         let page = if self.view == View::List { 12 } else { per_row * 3 };
         let next = match (k, cur) {
+            // Enter in the search field moves into the results, like ↓.
+            ("enter", _) if in_search => Some(cur.unwrap_or(0)),
             ("down" | "up" | "left" | "right" | "home" | "pagedown" | "pageup", None) => Some(0),
             ("end", _) => Some(usize::MAX),
             ("home", _) => Some(0),
@@ -978,7 +992,8 @@ impl HistoryWindow {
 
     /// Cards per row in the grid view (matches the wrapping layout).
     fn grid_columns(&self, window: &Window) -> usize {
-        let preview = if !self.marked.is_empty() { 300.0 } else { 0.0 };
+        // The same test as the side panel's in `render_root`.
+        let preview = if self.selected.is_some() && !self.panel_hidden && self.view != View::Stats { 300.0 } else { 0.0 };
         let avail = f32::from(window.viewport_size().width) - preview - 32.0;
         let gap = 12.0;
         (((avail + gap) / (self.thumb as f32 + gap)).floor() as usize).max(1)

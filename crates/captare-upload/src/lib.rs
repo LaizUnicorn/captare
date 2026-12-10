@@ -205,6 +205,77 @@ pub fn is_cancelled(e: &anyhow::Error) -> bool {
     e.is::<Cancelled>()
 }
 
+/// The server took the upload (it answered 2xx) but its answer can't be used: it couldn't
+/// be read, had no link, or the link isn't a web address. The file may well be stored by
+/// now, so trying again, or sending it to a fallback destination, would store another
+/// copy the user never gets a link to. Keeps the server's answer (shortened) so the user
+/// sees what came back. Find it with [`is_unusable_answer`].
+#[derive(Debug)]
+pub struct UnusableAnswer {
+    pub message: String,
+    /// The server's answer, shortened to one line of at most 300 characters.
+    pub response: String,
+}
+
+impl UnusableAnswer {
+    pub fn new(message: impl Into<String>, response: &str) -> UnusableAnswer {
+        UnusableAnswer { message: message.into(), response: http::snippet(response) }
+    }
+}
+
+impl std::fmt::Display for UnusableAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.response.is_empty() {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{} (response: {})", self.message, self.response)
+        }
+    }
+}
+
+impl std::error::Error for UnusableAnswer {}
+
+/// A server's answer with an error status (not 2xx), see [`is_retryable`].
+#[derive(Debug)]
+pub struct HttpStatus {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+/// Whether the server took the upload but answered with something unusable, see [`UnusableAnswer`].
+pub fn is_unusable_answer(e: &anyhow::Error) -> bool {
+    e.is::<UnusableAnswer>()
+}
+
+/// Whether another try could go better: after a network failure, a server error (5xx), a
+/// timeout (408) or "too many requests" (429). Not after the user cancelled, a refusal
+/// before sending, an unusable 2xx answer (the file may be stored already), or another
+/// 4xx answer (the same request gets the same answer). Errors without a known status
+/// (network failures, most built-in uploaders' own messages) are tried again.
+pub fn is_retryable(e: &anyhow::Error) -> bool {
+    if is_cancelled(e) || is_refused(e) || is_unusable_answer(e) {
+        return false;
+    }
+    match e.downcast_ref::<HttpStatus>() {
+        Some(s) => s.status >= 500 || matches!(s.status, 408 | 429),
+        None => true,
+    }
+}
+
+/// Whether a fallback destination must not be tried after `e`: the user cancelled, or the
+/// file may already be stored at the first one ([`UnusableAnswer`]).
+pub fn stops_fallbacks(e: &anyhow::Error) -> bool {
+    is_cancelled(e) || is_unusable_answer(e)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UploadResult {
     pub url: Option<String>,
@@ -637,7 +708,8 @@ fn check_links(r: &mut UploadResult, up: &dyn Uploader, kind: DataKind) -> Resul
         // "Browser protocol" of an FTP server can be ftp(s).
         let ftp = id == "ftp" && what == "link";
         match link.as_deref().map(|u| check_result_url(u, ftp)) {
-            Some(Err(e)) if required => return Err(e),
+            // The upload went through: this must not be tried again.
+            Some(Err(e)) if required => return Err(UnusableAnswer::new(format!("{e:#}"), &r.response).into()),
             Some(Err(e)) => {
                 *link = None;
                 bad.push((what, e));
@@ -700,7 +772,17 @@ fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error 
             out = out.replace(v.as_str(), "[hidden]");
         }
     }
-    if out == msg { e } else { anyhow!(out) }
+    if out == msg {
+        return e;
+    }
+    // Keep the kind of error, which decides about retries and fallbacks.
+    if is_unusable_answer(&e) {
+        return UnusableAnswer { message: out, response: String::new() }.into();
+    }
+    if let Some(s) = e.downcast_ref::<HttpStatus>() {
+        return HttpStatus { status: s.status, message: out }.into();
+    }
+    anyhow!(out)
 }
 
 /// Returned URLs end up in the clipboard and the browser: only http(s) (and ftp(s) where

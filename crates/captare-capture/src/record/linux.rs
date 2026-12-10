@@ -16,13 +16,38 @@ use super::area::{monitor_of, on_screen, remember_token, stream_area, stream_fit
 use super::{even, ffmpeg, ffmpeg_output_args, is_animated_image, Recorder, RecordingOptions, StopMode};
 use crate::util::which;
 
-pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
+pub(super) fn start(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
     if opts.codec == captare_core::config::VideoCodec::Hevc && matches!(opts.format, VideoFormat::Mp4 | VideoFormat::Mkv) {
         log::warn!("recordings on Linux are always H.264: the HEVC setting is ignored");
     }
     match crate::session_kind() {
-        crate::SessionKind::Wayland => start_wayland(opts),
+        crate::SessionKind::Wayland => start_wayland(opts, prepared),
         _ => start_x11(opts),
+    }
+}
+
+/// Wayland: ask the portal for the screen or window to record (its dialog shows unless the
+/// permission is remembered). X11 needs nothing in advance.
+pub(super) fn prepare(opts: &RecordingOptions) -> Result<Option<Prepared>> {
+    match crate::session_kind() {
+        crate::SessionKind::Wayland => prepare_wayland(opts).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// A screen cast the user agreed to, waiting for the recording to start.
+pub(super) struct Prepared {
+    cast: Cast,
+    layout: Layout,
+    /// Where the shared screen or window is (logical).
+    stream_rect: Rect,
+    window: bool,
+}
+
+impl Prepared {
+    /// The shared screen (logical); unknown for a window, which can move.
+    pub(super) fn area(&self) -> Option<Rect> {
+        (!self.window).then_some(self.stream_rect)
     }
 }
 
@@ -309,8 +334,12 @@ fn split_launch(s: &str) -> Vec<String> {
     out
 }
 
-fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
-    let gst = which("gst-launch-1.0").ok_or_else(|| anyhow!("gst-launch-1.0 not found (install `gstreamer` and `gst-plugins-base`)"))?;
+fn gst_launch() -> Result<PathBuf> {
+    which("gst-launch-1.0").ok_or_else(|| anyhow!("gst-launch-1.0 not found (install `gstreamer` and `gst-plugins-base`)"))
+}
+
+fn prepare_wayland(opts: &RecordingOptions) -> Result<Prepared> {
+    gst_launch()?;
     if !gst_has("pipewiresrc") {
         bail!("the GStreamer PipeWire plugin (pipewiresrc) is not installed (install `gst-plugin-pipewire`)");
     }
@@ -347,6 +376,15 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
     if !fits {
         bail!("the desktop shared another screen than the one to record; start again and pick {} when it asks", target_monitor.as_ref().map_or("the region's screen", |m| m.name.as_str()));
     }
+    Ok(Prepared { cast, layout, stream_rect, window: opts.window })
+}
+
+fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
+    let gst = gst_launch()?;
+    let Prepared { cast, layout, stream_rect, .. } = match prepared {
+        Some(p) => p,
+        None => prepare_wayland(&opts)?,
+    };
     let (fw, fh, crop) = stream_crop(&layout, stream_rect, opts.region);
     log::debug!("frames of {fw}x{fh}, cut to {}", crop.as_ref().map(crate::util::rect_text).unwrap_or_else(|| "nothing (whole)".into()));
     if fw < 2 || fh < 2 {
@@ -362,6 +400,7 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
     let fd = cast.fd;
     let mut gst_cmd = Command::new(gst);
     gst_cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    super::end_with_us(&mut gst_cmd);
     // SAFETY: only async-signal-safe fcntl in the child, clearing CLOEXEC on the
     // PipeWire remote fd so gst-launch inherits exactly that descriptor.
     unsafe {
@@ -381,6 +420,7 @@ fn start_wayland(opts: RecordingOptions) -> Result<Recorder> {
     ff.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i", "pipe:0"]);
     ff.args(ffmpeg_output_args(if intermediate.is_some() { VideoFormat::Gif } else { opts.format }, opts.quality, audio));
     ff.arg(super::path_arg(&out_path)).stdin(Stdio::from(pipe)).stdout(Stdio::null()).stderr(Stdio::piped());
+    super::end_with_us(&mut ff);
     log::debug!("running {}", crate::util::command_text(&ff));
     let ff_child = match ff.spawn() {
         Ok(mut c) => {
@@ -490,6 +530,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
         c.arg(super::path_arg(intermediate.as_ref().unwrap_or(&opts.output)));
         let stderr = std::fs::File::create(&err_log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
         c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(stderr);
+        super::end_with_us(&mut c);
         log::debug!("running {}", crate::util::command_text(&c));
         Ok(c)
     };

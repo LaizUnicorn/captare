@@ -130,24 +130,29 @@ fn glyph(e: &'static str) -> Option<Arc<RenderImage>> {
 fn remember(e: &'static str) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
     let snapshot = with_usage(|u| {
-        // Strictly increasing, so two picks in the same millisecond keep their order.
-        let now = u.iter().map(|x| x.2 + 1).max().unwrap_or(0).max(now);
-        match u.iter_mut().find(|x| x.0 == e) {
-            Some(x) => {
-                x.1 = x.1.saturating_add(1);
-                x.2 = now;
-            }
-            None => u.push((e, 1, now)),
-        }
-        if u.len() > MAX_TRACKED {
-            // Forget the least used (the oldest of those).
-            if let Some(i) = u.iter().enumerate().min_by_key(|(_, x)| (x.1, x.2)).map(|(i, _)| i) {
-                u.remove(i);
-            }
-        }
+        record_pick(u, e, now);
         u.clone()
     });
     save_usage(snapshot);
+}
+
+/// Count a pick of `e` at `now` (ms) and keep the list within `MAX_TRACKED`.
+fn record_pick(u: &mut Vec<(&'static str, u32, u64)>, e: &'static str, now: u64) {
+    // Strictly increasing, so two picks in the same millisecond keep their order.
+    let now = u.iter().map(|x| x.2 + 1).max().unwrap_or(0).max(now);
+    match u.iter_mut().find(|x| x.0 == e) {
+        Some(x) => {
+            x.1 = x.1.saturating_add(1);
+            x.2 = now;
+        }
+        None => u.push((e, 1, now)),
+    }
+    if u.len() > MAX_TRACKED {
+        // Forget the least used (the oldest of those), never the one just picked.
+        if let Some(i) = u.iter().enumerate().filter(|(_, x)| x.0 != e).min_by_key(|(_, x)| (x.1, x.2)).map(|(i, _)| i) {
+            u.remove(i);
+        }
+    }
 }
 
 /// Latest first.
@@ -271,6 +276,18 @@ mod tests {
         let pos = |e: &str| top.iter().position(|x| *x == e);
         assert!(pos(faces[2]) < pos(faces[1]), "three picks rank above two");
         assert!(top.len() <= MOST_USED);
+    }
+
+    #[test]
+    fn a_new_pick_is_never_evicted() {
+        let all: Vec<&'static str> = emojis::iter().map(|e| e.as_str()).collect();
+        // A full list where everything was picked twice: the new pick has the lowest count.
+        let mut u: Vec<(&'static str, u32, u64)> = all.iter().take(MAX_TRACKED).enumerate().map(|(i, e)| (*e, 2, i as u64)).collect();
+        let new = all[MAX_TRACKED];
+        record_pick(&mut u, new, 0);
+        assert_eq!(u.len(), MAX_TRACKED);
+        assert!(u.iter().any(|x| x.0 == new), "the just-picked emoji stays");
+        assert!(!u.iter().any(|x| x.0 == all[0]), "the oldest of the least used goes");
     }
 
     #[test]

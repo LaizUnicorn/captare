@@ -437,7 +437,7 @@ impl Response {
         if self.is_success() {
             Ok(self)
         } else {
-            Err(anyhow!("server returned HTTP {}: {}", self.status, snippet(&self.body)))
+            Err(crate::HttpStatus { status: self.status, message: format!("server returned HTTP {}: {}", self.status, snippet(&self.body)) }.into())
         }
     }
 }

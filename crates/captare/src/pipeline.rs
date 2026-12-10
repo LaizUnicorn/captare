@@ -299,6 +299,13 @@ pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOver
         crate::command::reply(reply, Reply::error("a capture overlay is already open"));
         return;
     }
+    // A screen grab now would land in the scrolling capture's frames, and its overlay
+    // would take the scrolling.
+    if crate::ui::scroll_capture::running() {
+        log::warn!("{t}capture {} not started: a scrolling capture is running", HotkeyActionId(kind));
+        crate::command::reply(reply, Reply::error("a scrolling capture is running"));
+        return;
+    }
     let task = AppState::config(cx).task_for(workflow.as_deref());
     log::info!("{t}capture {}{}", HotkeyActionId(kind), trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
@@ -490,13 +497,23 @@ async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) ->
     Ok(Some((cx.background_spawn(async move { captare_capture::stitch(&shots, rect) }).await, rect)))
 }
 
+/// Whether a capture for `workflow` shows the mouse cursor: a workflow with its own task
+/// settings uses its own "Show Cursor" (so turning it off there works), any other capture
+/// the global "Show Cursor".
+pub fn shows_cursor(config: &Config, workflow: Option<&str>) -> bool {
+    match workflow.and_then(|n| config.workflows.iter().find(|w| w.name == n)).and_then(|w| w.task.as_ref()) {
+        Some(task) => task.show_cursor,
+        None => config.capture.show_cursor,
+    }
+}
+
 async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSettings, cursor: Option<bool>, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     let t = trail::current();
     let meta = CaptureMeta { window: None };
     let (cap, backend, cursor_on, deco) = cx.update(|cx| {
         let st = AppState::get(cx);
         let c = task.capture.clone().unwrap_or_else(|| (&st.config.capture).into());
-        (st.capturer.clone(), st.config.capture.backend, cursor.unwrap_or(st.config.capture.show_cursor || task.show_cursor), c.window_decorations)
+        (st.capturer.clone(), st.config.capture.backend, cursor.unwrap_or(shows_cursor(&st.config, workflow.as_deref())), c.window_decorations)
     });
     match kind {
         CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
@@ -693,6 +710,25 @@ mod capture_tests {
     use super::*;
 
     #[test]
+    fn a_workflow_with_its_own_settings_decides_about_the_cursor() {
+        let mut config = Config::default();
+        config.capture.show_cursor = true;
+        let workflow = |name: &str, task: Option<TaskSettings>| captare_core::Workflow { name: name.into(), action: captare_core::HotkeyAction::Capture(CaptureKind::Fullscreen), shortcut: None, enabled: true, task };
+        config.workflows = vec![
+            workflow("own, off", Some(TaskSettings { show_cursor: false, ..TaskSettings::default() })),
+            workflow("own, on", Some(TaskSettings { show_cursor: true, ..TaskSettings::default() })),
+            workflow("global", None),
+        ];
+        assert!(!shows_cursor(&config, Some("own, off")), "the workflow turned it off");
+        assert!(shows_cursor(&config, Some("own, on")));
+        assert!(shows_cursor(&config, Some("global")));
+        assert!(shows_cursor(&config, None));
+        config.capture.show_cursor = false;
+        assert!(shows_cursor(&config, Some("own, on")), "the workflow turned it on");
+        assert!(!shows_cursor(&config, Some("global")) && !shows_cursor(&config, None));
+    }
+
+    #[test]
     fn stored_regions_are_limited_to_the_screen() {
         // One 1920×1080 panel at 125 %: 1536×864 logical.
         let m = captare_core::Monitor {
@@ -752,8 +788,11 @@ pub async fn run_overlay(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, window
 
 /// When the last overlay closed, and how long a screen grab waits after that for the
 /// compositor to take its surfaces off screen.
+/// It is taken when the selection is made, but the surfaces fade for up to 170 ms more
+/// before they are removed (`CAPTURE_FADE_MS` in the overlay): the wait covers that fade
+/// and then the 150 ms the compositor needs.
 static OVERLAY_CLOSED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(170 + 150);
 
 async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     use AfterCaptureTask as T;

@@ -36,6 +36,7 @@ use crate::ui::widgets::fill;
 use crate::ui::widgets::{color_swatch, icon, icon_button, tool_button};
 
 mod annotate;
+mod live;
 mod paint;
 mod session;
 mod shapes;
@@ -206,6 +207,7 @@ impl ATool {
 /// Fade-in of the dimming when the overlay appears.
 const OPEN_FADE_MS: u64 = 160;
 /// Fade-out (with flash) after a capture, and after cancelling.
+/// (`pipeline::OVERLAY_SETTLE` waits this long, then some: keep the two in step.)
 const CAPTURE_FADE_MS: u64 = 170;
 const CANCEL_FADE_MS: u64 = 110;
 /// Speed of the marching-ants border, in pixels per second.
@@ -231,6 +233,8 @@ enum ADrag {
         handle: AHandle,
         /// The shape as it was when the drag began.
         from: Box<Shape>,
+        /// The undo step is taken at the first real change, so a click adds none.
+        changed: bool,
     },
     /// "Insert image from screen": choosing the source area.
     Clone {
@@ -259,6 +263,15 @@ struct Layer {
     wanted: Vec<Shape>,
     generation: u64,
     busy: bool,
+    /// The generation `composite` shows, and its pixels (what live patches draw over).
+    rendered: u64,
+    under: Option<Arc<captare_image::annotate::Pixmap>>,
+    /// The shape being edited, drawn exactly: physical-pixel rect and image.
+    patch: Option<(Rect, Arc<RenderImage>)>,
+    patch_busy: bool,
+    patch_dirty: bool,
+    /// After the drag: drop the patch once the composite of this generation is shown.
+    drop_patch_at: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -419,6 +432,12 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
             wanted: vec![],
             generation: 0,
             busy: false,
+            rendered: 0,
+            under: None,
+            patch: None,
+            patch_busy: false,
+            patch_dirty: false,
+            drop_patch_at: None,
         })
         .collect();
     // Only Windows tells where the mouse is before it moves.
@@ -478,6 +497,9 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         #[cfg(debug_assertions)]
         if annotate && crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_ANNOTATE) {
             session.update(cx, |s, cx| s.add_test_annotations(cx));
+            if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_DRAG) {
+                test_drag(session.clone(), cx);
+            }
         }
         // Debug builds only: auto-confirm after N ms so the overlay lifecycle can be
         // tested without input injection.
@@ -603,6 +625,52 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
         .detach();
     }
     handles
+}
+
+/// Debug builds: see [`crate::debug_hooks::OVERLAY_DRAG`].
+#[cfg(debug_assertions)]
+fn test_drag(session: Entity<Session>, cx: &mut App) {
+    let wait = |ms| std::time::Duration::from_millis(ms);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait(1500)).await;
+        // The sample arrow, bent, and a point on its curve away from the handles.
+        let grab = session.update(cx, |s, cx| {
+            let i = s.shapes.iter().position(|sh| matches!(sh.kind, ShapeKind::Arrow { .. }))?;
+            let sh = &mut s.shapes[i];
+            let mid = IPoint::new((sh.start.x + sh.end.x) / 2.0, (sh.start.y + sh.end.y) / 2.0);
+            sh.set_bend_through(IPoint::new(mid.x + 40.0, mid.y - 40.0));
+            let on = sh.line_points()[10];
+            let on = IPoint::new(on.x, on.y);
+            s.selected_shape = None;
+            s.tool = ATool::Select;
+            s.schedule_render(cx);
+            Some(on)
+        });
+        let Some(on) = grab else { return };
+        cx.background_executor().timer(wait(1500)).await;
+        eprintln!("overlay-drag before");
+        cx.background_executor().timer(wait(2500)).await;
+        session.update(cx, |s, cx| {
+            if let Some(i) = s.shape_at(on) {
+                s.selected_shape = Some(i);
+                s.adrag = Some(ADrag::Move { index: i, last: on, moved: false });
+            }
+            cx.notify();
+        });
+        for i in 1..=40 {
+            let p = (on.x + i as f32 * 4.0, on.y + i as f32 * 2.0);
+            session.update(cx, |s, cx| s.on_move(p, Default::default(), cx));
+            cx.background_executor().timer(wait(16)).await;
+        }
+        eprintln!("overlay-drag holding");
+        cx.background_executor().timer(wait(2500)).await;
+        session.update(cx, |s, cx| s.on_up((on.x + 160.0, on.y + 80.0), cx));
+        eprintln!("overlay-drag dropped");
+        cx.background_executor().timer(wait(2500)).await;
+        eprintln!("overlay-drag done");
+        session.update(cx, |s, cx| s.cancel(cx));
+    })
+    .detach();
 }
 
 pub(crate) fn match_display(displays: &[std::rc::Rc<dyn gpui::PlatformDisplay>], mon: &Monitor) -> Option<gpui::DisplayId> {

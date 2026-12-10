@@ -757,6 +757,12 @@ impl CustomUploader {
             Ok(a)
         };
 
+        // A form body brings its own Content-Type (with the multipart boundary): one set in
+        // the uploader's headers would be sent as well, and servers reject the request.
+        if matches!(self.body_type(), BodyType::MultipartFormData | BodyType::FormUrlEncoded) && has_ct {
+            log::debug!("{}: the Content-Type header is left out, the form body sets its own", self.name);
+            req.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+        }
         req = match self.body_type() {
             BodyType::None => req,
             BodyType::MultipartFormData => {
@@ -800,7 +806,7 @@ impl CustomUploader {
             } else {
                 syntax::eval(&self.error_message, &post).ok().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or_else(|| h::snippet(&resp.body))
             };
-            bail!("{} returned HTTP {}: {}", self.name, resp.status, msg);
+            return Err(crate::HttpStatus { status: resp.status, message: format!("{} returned HTTP {}: {}", self.name, resp.status, msg) }.into());
         }
         if sharing {
             return Ok(UploadResult { host: self.name.clone(), response: crate::truncate(&resp.body, 4096), ..Default::default() });
@@ -819,9 +825,10 @@ impl CustomUploader {
                 // Responses often end with a newline; a URL never does.
                 Ok(u) => u.trim().to_string(),
                 Err(e) if crate::is_cancelled(&e) => return Err(e),
+                // The server took the upload: another try would store another copy.
                 Err(e) => match server_error() {
-                    Some(m) => bail!("{}: {m}", self.name),
-                    None => bail!("could not parse {} response: {e} (response: {})", self.name, h::snippet(&resp.body)),
+                    Some(m) => return Err(crate::UnusableAnswer::new(format!("{}: {m}", self.name), &resp.body).into()),
+                    None => return Err(crate::UnusableAnswer::new(format!("could not parse {} response: {e}", self.name), &resp.body).into()),
                 },
             }
         };
@@ -832,8 +839,8 @@ impl CustomUploader {
                 return Ok(UploadResult { host: self.name.clone(), response: crate::truncate(&resp.body, 4096), ..Default::default() });
             }
             match server_error() {
-                Some(m) => bail!("{}: {m}", self.name),
-                None => bail!("{} returned no URL (response: {})", self.name, h::snippet(&resp.body)),
+                Some(m) => return Err(crate::UnusableAnswer::new(format!("{}: {m}", self.name), &resp.body).into()),
+                None => return Err(crate::UnusableAnswer::new(format!("{} returned no URL", self.name), &resp.body).into()),
             }
         }
         let with_out = Ctx { output_url: Some(&main), ..post };
@@ -1115,6 +1122,53 @@ pub(crate) mod tests {
         let data = UploadData::Bytes { data: std::sync::Arc::new(vec![1]), name: "a.png".into(), mime: "image/png".into() };
         let e = crate::upload(&crate::Registry::new(vec![u]), "custom:My Host", &ctx, &data).unwrap_err();
         assert!(crate::is_cancelled(&e), "{e:#}");
+    }
+
+    #[test]
+    fn a_form_body_sends_its_own_content_type_only() {
+        use crate::mock::{serve, Env, Reply};
+        let data = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
+        let content_types = |body: &str, ct_name: &str| {
+            let (base, rx) = serve(1, |_| Reply::ok(r#"{"data":{"link":"https://i.example/1"}}"#));
+            let json = IMGUR_LIKE
+                .replace("https://api.example.com/upload", &format!("{base}/upload"))
+                .replace(r#""Bearer abc123""#, &format!(r#""Bearer abc123", "{ct_name}": "multipart/form-data""#))
+                .replace("MultipartFormData", body);
+            let env = Env::new();
+            crate::upload(&crate::Registry::new(vec![parse(&json).unwrap()]), "custom:My Host", &env.ctx(), &data).unwrap();
+            let req = rx.recv().unwrap();
+            req.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone()).collect::<Vec<_>>()
+        };
+        let multipart = content_types("MultipartFormData", "Content-Type");
+        assert!(multipart.len() == 1 && multipart[0].contains("boundary="), "{multipart:?}");
+        let form = content_types("FormURLEncoded", "content-TYPE");
+        assert_eq!(form, ["application/x-www-form-urlencoded"]);
+        // Other bodies keep the user's header.
+        assert_eq!(content_types("Binary", "Content-Type"), ["multipart/form-data"]);
+    }
+
+    #[test]
+    fn an_unusable_2xx_answer_keeps_the_response_and_is_not_retryable() {
+        use crate::mock::{serve, Env, Reply};
+        let data = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
+        let env = Env::new();
+        let run = |reply: Reply, url: &str| {
+            let (base, _rx) = serve(1, move |_| Reply { status: reply.status, headers: reply.headers.clone(), body: reply.body.clone() });
+            let json = IMGUR_LIKE.replace("https://api.example.com/upload", &format!("{base}/upload")).replace("{json:data.link}", url);
+            crate::upload(&crate::Registry::new(vec![parse(&json).unwrap()]), "custom:My Host", &env.ctx(), &data).unwrap_err()
+        };
+        // Can't be parsed, no link, and a link that isn't one.
+        for (body, url) in [("<html>oops</html>", "{json:data.link}"), (r#"{"data":{}}"#, "{json:data.link}"), (r#"{"data":{"link":"javascript:x"}}"#, "{json:data.link}")] {
+            let e = run(Reply::ok(body), url);
+            assert!(crate::is_unusable_answer(&e) && !crate::is_retryable(&e), "{e:#}");
+            assert!(format!("{e:#}").contains(body), "the answer is shown: {e:#}");
+        }
+        // Error statuses: only server errors and 429 are worth another try.
+        for (status, retry) in [(500, true), (503, true), (429, true), (400, false), (404, false)] {
+            let e = run(Reply { status, headers: vec![], body: "no".into() }, "{json:data.link}");
+            assert_eq!(crate::is_retryable(&e), retry, "{status}: {e:#}");
+            assert!(!crate::is_unusable_answer(&e));
+        }
     }
 
     #[test]

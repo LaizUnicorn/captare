@@ -164,6 +164,11 @@ pub fn show(spec: Spec, cx: &mut App) {
             #[cfg(windows)]
             if let Some(hwnd) = handle.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                 captare_capture::toast_window(hwnd);
+                // A pop-up never belongs in a screenshot or a recording (the scrolling
+                // capture's hint sat in its frames).
+                if !crate::debug_hooks::flash_visible_to_capture() {
+                    captare_capture::exclude_from_capture(hwnd);
+                }
             }
             cx.default_global::<Open>().0.push((handle, placement, Slot { from: offset, height: h }));
         }

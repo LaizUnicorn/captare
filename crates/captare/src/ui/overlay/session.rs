@@ -61,7 +61,7 @@ impl Session {
             OverlayMode::ColorPicker => {
                 let c = self.pixel_at(self.cursor.0, self.cursor.1);
                 Some(OverlayResult {
-                    region: Rect::new(self.cursor.0 as i32, self.cursor.1 as i32, 1, 1),
+                    region: Rect::new(self.cursor.0.floor() as i32, self.cursor.1.floor() as i32, 1, 1),
                     polygon: None,
                     window: None,
                     action,
@@ -87,7 +87,7 @@ impl Session {
                     (s.to_rect(), None)
                 } else if let Some(w) = &window {
                     (w.logical, None)
-                } else if let Some(m) = self.layout.monitor_at(self.cursor.0 as i32, self.cursor.1 as i32) {
+                } else if let Some(m) = self.layout.monitor_at(self.cursor.0.floor() as i32, self.cursor.1.floor() as i32) {
                     (m.logical, None)
                 } else {
                     return self.cancel(cx);
@@ -172,6 +172,19 @@ impl Session {
             return;
         }
         if button == MouseButton::Right {
+            // During a drag: cancel just that drag.
+            if self.adrag.is_some() {
+                self.cancel_adrag(cx);
+                cx.notify();
+                return;
+            }
+            if self.drag.take().is_some() {
+                if self.mode == OverlayMode::Freehand {
+                    self.freehand.clear();
+                }
+                cx.notify();
+                return;
+            }
             // Right click: deselect the shape, then the region; cancel when nothing is selected.
             if self.selected_shape.take().is_some() {
                 cx.notify();
@@ -226,7 +239,7 @@ impl Session {
     /// Keep the annotation toolbar on the monitor the mouse is on. Where the user dragged
     /// it on the last monitor, it goes to the same place on the next one.
     fn toolbar_follow(&mut self, p: (f32, f32)) {
-        let Some(to) = self.shots.iter().position(|s| s.monitor.logical.contains(p.0 as i32, p.1 as i32)) else { return };
+        let Some(to) = self.shots.iter().position(|s| s.monitor.logical.contains(p.0.floor() as i32, p.1.floor() as i32)) else { return };
         let from = self.toolbar_monitor.replace(to);
         // While it is being dragged, it is wherever the mouse takes it.
         if from == Some(to) || self.toolbar_grab.is_some() {
@@ -239,6 +252,11 @@ impl Session {
                 self.toolbar_pos = Some(same_place(pos, self.toolbar_size, old, new));
             }
         }
+    }
+
+    /// A mouse drag of any kind is in progress.
+    pub(super) fn dragging(&self) -> bool {
+        self.adrag.is_some() || self.drag.is_some() || self.toolbar_grab.is_some()
     }
 
     pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
@@ -329,6 +347,13 @@ impl Session {
         match (self.mode, drag) {
             (OverlayMode::Window, _) => return self.finish(QuickAction::Default, cx),
             (OverlayMode::Freehand, Some(Drag::Freehand)) => {
+                // A click without a shape is no selection (it used to capture the whole
+                // monitor): start again.
+                if self.freehand.len() <= 2 {
+                    self.freehand.clear();
+                    cx.notify();
+                    return;
+                }
                 return self.finish(QuickAction::Default, cx);
             }
             (OverlayMode::Ruler, _) => {}
@@ -360,10 +385,29 @@ impl Session {
             }
             return;
         }
+        // In the middle of a drag only Esc counts: it cancels that drag. Other keys would
+        // act on a shape that is still moving, or capture without the one being drawn.
+        if self.adrag.is_some() {
+            if k == "escape" {
+                self.cancel_adrag(cx);
+                cx.notify();
+            }
+            return;
+        }
+        if self.drag.is_some() && self.mode != OverlayMode::ColorPicker {
+            if k == "escape" {
+                self.drag = None;
+                if self.mode == OverlayMode::Freehand {
+                    self.freehand.clear();
+                }
+                cx.notify();
+            }
+            return;
+        }
         match k {
             "escape" => {
                 // Close the picker / deselect / leave the tool first; cancel last.
-                if self.emoji_at.take().is_some() || self.selected_shape.take().is_some() || self.adrag.take().is_some() {
+                if self.emoji_at.take().is_some() || self.selected_shape.take().is_some() {
                 } else if self.annotate && self.tool != ATool::Region {
                     self.set_tool(ATool::Region, cx);
                 } else {
@@ -413,9 +457,11 @@ impl Session {
                         s.y += dy;
                     }
                 } else {
-                    // Move the cursor-point (pixel-precise color picking/magnifier).
-                    self.cursor.0 += dx;
-                    self.cursor.1 += dy;
+                    // Move the cursor-point by one screen pixel (precise color picking and
+                    // magnifier), however the monitor is scaled.
+                    let (sx, sy) = self.shot_for(self.cursor.0, self.cursor.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));
+                    self.cursor.0 += dx / sx.max(0.1) as f32;
+                    self.cursor.1 += dy / sy.max(0.1) as f32;
                 }
             }
             key if self.annotate && !ctrl && !m.alt && ATool::by_key(key).is_some() => {
@@ -440,8 +486,10 @@ impl Session {
 
     pub(super) fn ruler_text(&self) -> Option<String> {
         let (a, b) = self.ruler?;
-        let dx = b.0 - a.0;
-        let dy = b.1 - a.1;
+        // In screen pixels, as the size label and screenshots count them.
+        let (sx, sy) = self.shot_for(a.0, a.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));
+        let dx = (b.0 - a.0) * sx as f32;
+        let dy = (b.1 - a.1) * sy as f32;
         let len = (dx * dx + dy * dy).sqrt();
         let ang = (-dy).atan2(dx).to_degrees();
         Some(trf!("W {w}  H {h}  Length {length}  Angle {angle}°", w = format!("{:.0}", dx.abs()), h = format!("{:.0}", dy.abs()), length = format!("{len:.1}"), angle = format!("{ang:.1}")))

@@ -250,8 +250,10 @@ pub enum EditorMode {
 enum Drag {
     Draw { shape: Shape, last: IPoint },
     Move { last: IPoint, moved: bool },
-    /// `from` is the shape as it was when the drag began.
-    Handle { index: usize, handle: Handle, from: Box<Shape> },
+    /// `from` is the shape as it was when the drag began; `grab` is where the pointer
+    /// went down and `at` where the handle was then, so the handle keeps its distance
+    /// from the pointer. `moved`: the pointer has moved (an undo step was taken).
+    Handle { index: usize, handle: Handle, from: Box<Shape>, grab: IPoint, at: IPoint, moved: bool },
     Pan { last: gpui::Point<Pixels> },
     Marquee { start: IPoint, end: IPoint, additive: bool },
     Crop { start: IPoint, end: IPoint },
@@ -285,8 +287,8 @@ pub struct Editor {
     /// operations like rotate or resize are undoable too.
     history: Vec<Document>,
     future: Vec<Document>,
-    /// Tag and time of the last coalescable undo step.
-    undo_tag: Option<(&'static str, std::time::Instant)>,
+    /// Tag, time and selected shape ids of the last coalescable undo step.
+    undo_tag: Option<(&'static str, std::time::Instant, Vec<u64>)>,
     prefs: Prefs,
     color_target: ColorTarget,
     menu: Option<Menu>,
@@ -296,6 +298,11 @@ pub struct Editor {
     /// Selected shape indices; the last one is the primary (its options are shown).
     sel: Vec<usize>,
     rendered: Option<Arc<RenderImage>>,
+    /// The image without the shape whose text is being edited, shown instead of
+    /// `rendered` meanwhile so the text isn't seen twice.
+    text_under: Option<Arc<RenderImage>>,
+    /// Tells a finished `text_under` render whether it is still wanted.
+    text_under_token: u64,
     rendered_size: (u32, u32),
     render_generation: u64,
     /// Replaced textures, released from the GPU atlas on the next frame.
@@ -358,6 +365,8 @@ impl Editor {
             tool_before_pick: Tool::Select,
             sel: Vec::new(),
             rendered: None,
+            text_under: None,
+            text_under_token: 0,
             rendered_size: (0, 0),
             render_generation: 0,
             stale: Vec::new(),

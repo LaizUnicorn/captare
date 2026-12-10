@@ -3,6 +3,50 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+- Capture screen: a bent arrow, a dashed line or a blur now looks the same while it is drawn,
+  moved or reshaped as when it is dropped (it showed as a plain straight outline), and a
+  moved shape stays under the shapes on top of it. The same goes for the editor
+- Capture screen: a drag that ends on another monitor ends there (the shape kept following
+  the mouse); Esc or a right click during a drag cancels just that drag and puts the shape
+  back; Delete, Undo, Enter and the capture keys wait until the drag is over; the toolbar
+  shows the selected shape's own color and sizes; the trash button while typing a text
+  deletes that text, not another; a click on a handle adds no undo step; a click in
+  freehand capture no longer captures the whole monitor; the ruler and the color picker's
+  arrow keys count screen pixels on scaled displays
+- Editor: Esc while drawing cancels the drawing instead of closing the editor; Undo and
+  other keys wait until a drag is over; typing a color code no longer switches tools; a
+  text is edited in its own font, size and color; balloon text that outgrew its balloon is
+  no longer cut off (the balloon grows); pasted pictures and text land in the cropped
+  area; thin lines are easier to click at any zoom; the eyedropper picks the color of
+  annotations too; copied Clone areas paste as the picture they showed into other images
+- History: Delete File, Rename and Edit Tags show their question even with the side panel
+  hidden (a second Delete removed the file unasked); Enter in the search box goes to the
+  results instead of opening the selected files; "History…" after "Stats…" opens the
+  list; the grid's arrow keys and a renamed file's card are right with the panel hidden
+- Windows left bigger than a screen that has since changed open fully on it
+- Uploads: an answer the server sent but Captare couldn't read is shown, not sent again
+  (each retry and fallback stored another copy); custom uploaders with their own
+  Content-Type header work with form bodies; a workflow's own Show Cursor setting counts
+- Watch folders: "Move to Screenshots Folder" moves new files before uploading them
+- Command line: piped uploads leave no missing file in the history; direct captures
+  advance the `%i` counter
+- Tools: the Image Effects and Photo Editor previews match the saved file on large
+  pictures; Sharpen, Smooth and the other 3×3 filters leave no dark edge next to
+  transparency; long jobs show their progress and can be cancelled; the Image Splitter
+  makes a new folder each run; the ruler counts screen pixels; the Hash Checker accepts
+  a pasted SHA256SUMS line or hashes with colons; the Directory Indexer skips hidden
+  Windows folders; the Video Thumbnailer draws its timestamps; a file added twice to a
+  tool's list is listed once
+- Recording: a second press of the record hotkey while the screen is being frozen no
+  longer cancels the recording; ffmpeg stops if Captare is closed unexpectedly; on Linux
+  the control bar stays out of the video, and the screen-share question comes before the
+  countdown; scrolling captures no longer catch Captare's own notice, leave no gaps on
+  short areas and can't be spoiled by starting another capture; pinned pictures open
+  centred on scaled displays
+
 ## 0.1.13 - 2026-12-09
 
 ### Added

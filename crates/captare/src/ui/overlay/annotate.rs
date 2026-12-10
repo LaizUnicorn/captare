@@ -41,6 +41,9 @@ impl Session {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.adrag.is_some() {
+            return;
+        }
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.shapes, prev));
@@ -50,6 +53,9 @@ impl Session {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.adrag.is_some() {
+            return;
+        }
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.shapes, next));
@@ -59,6 +65,20 @@ impl Session {
     }
 
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.adrag.is_some() {
+            return;
+        }
+        if let Some(te) = &self.text_edit {
+            if te.index.is_some() && te.index == self.selected_shape {
+                // Deleting the text being typed: drop the edit with it.
+                self.text_edit = None;
+            } else {
+                // Close the field first; its text may move the shapes along.
+                self.finish_text(cx);
+                cx.notify();
+                return;
+            }
+        }
         if let Some(i) = self.selected_shape.take().filter(|i| *i < self.shapes.len()) {
             self.push_undo();
             self.shapes.remove(i);
@@ -107,8 +127,7 @@ impl Session {
             let tol = 7.0 * self.units_at(p);
             let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= tol && (hp.y - p.1).abs() <= tol));
             if let Some((h, _)) = hit {
-                self.push_undo();
-                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()) });
+                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()), changed: false });
                 cx.notify();
                 return;
             }
@@ -160,10 +179,50 @@ impl Session {
                     }
                     self.selected_shape = None;
                     self.adrag = Some(ADrag::Draw(shape));
+                    self.request_patches(cx);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// Esc or a right click during a drag: drop what was being drawn, or put the moved or
+    /// reshaped shape back where it was.
+    pub(super) fn cancel_adrag(&mut self, cx: &mut Context<Self>) {
+        match self.adrag.take() {
+            Some(ADrag::Move { moved: true, .. }) => {
+                // The first move took an undo step: it holds the shapes from before.
+                if let Some(prev) = self.history.pop() {
+                    self.shapes = prev;
+                }
+            }
+            Some(ADrag::Handle { index, from, changed, .. }) => {
+                if let Some(s) = self.shapes.get_mut(index).filter(|s| s.id == from.id) {
+                    *s = *from;
+                }
+                if changed {
+                    self.history.pop();
+                }
+            }
+            _ => {}
+        }
+        self.end_live(cx);
+    }
+
+    /// Colour and levels the toolbar shows: the selected shape's own, else the tool's.
+    pub(super) fn shown_style(&self) -> (CRgba, usize, usize, usize) {
+        let (mut color, mut w, mut f, mut st) = (self.current_color(), self.width_level, self.font_level, self.strength_level);
+        if let Some(s) = self.selected_shape.and_then(|i| self.shapes.get(i)) {
+            let k = self.units_at((s.start.x, s.start.y)).max(0.01);
+            let nearest = |levels: &[f32; 3], v: f32| (0..3).min_by(|a, b| (levels[*a] - v).abs().total_cmp(&(levels[*b] - v).abs())).unwrap_or(1);
+            color = s.style.stroke;
+            w = nearest(&WIDTHS, s.style.width / k);
+            f = nearest(&FONT_SIZES, s.style.font_size / k);
+            if matches!(s.kind, ShapeKind::Blur | ShapeKind::Pixelate) {
+                st = nearest(&STRENGTHS, s.style.effect_strength / k);
+            }
+        }
+        (color, w, f, st)
     }
 
     pub(super) fn step_number(&self) -> u32 {
@@ -206,20 +265,30 @@ impl Session {
                 *moved = true;
                 rerender = true;
             }
-            Some(ADrag::Handle { index, handle, from }) => {
+            Some(ADrag::Handle { index, handle, from, changed }) => {
                 let h = *handle;
-                if let Some(s) = self.shapes.get_mut(*index).filter(|s| s.id == from.id) {
-                    s.clone_from(from);
-                    s.drag_handle(h, ip, shift);
+                let mut moved = from.as_ref().clone();
+                moved.drag_handle(h, ip, shift);
+                let first = !*changed && moved != **from;
+                *changed |= first;
+                let i = *index;
+                if first {
+                    self.push_undo();
+                }
+                if let Some(s) = self.shapes.get_mut(i).filter(|s| s.id == moved.id) {
+                    *s = moved;
                 }
                 rerender = true;
             }
             Some(ADrag::Clone { end, .. }) => *end = p,
             None => {}
         }
+        // The first move takes the shape out of the composite (re-rendered only when what
+        // it shows changes); after that only the patch changes.
         if rerender {
             self.schedule_render(cx);
         }
+        self.request_patches(cx);
         cx.notify();
     }
 
@@ -232,7 +301,7 @@ impl Session {
                     self.add_shape(shape, cx);
                 }
             }
-            ADrag::Move { .. } | ADrag::Handle { .. } => self.schedule_render(cx),
+            ADrag::Move { .. } | ADrag::Handle { .. } => {}
             ADrag::Clone { start, end } => {
                 let r = self.layout.clamp(&RectF::from_points(start, end).to_rect());
                 if r.w >= 3 && r.h >= 3 {
@@ -240,7 +309,7 @@ impl Session {
                 }
             }
         }
-        cx.notify();
+        self.end_live(cx);
     }
 
     /// Copy an area of the frozen screenshot as a movable image shape.
@@ -507,9 +576,10 @@ impl Session {
         if self.mode == OverlayMode::Transparent {
             return;
         }
-        let skip = self.text_edit.as_ref().and_then(|t| t.index);
+        // The text being typed, and the shape a drag edits (drawn live over the rest).
+        let skip: Vec<usize> = self.text_edit.as_ref().and_then(|t| t.index).into_iter().chain(self.live_range()).collect();
         for i in 0..self.layers.len().min(self.shots.len()) {
-            let wanted = shapes_for_monitor(&self.shapes, skip, &self.shots[i].monitor);
+            let wanted = shapes_for_monitor(&self.shapes, &skip, &self.shots[i].monitor);
             let layer = &mut self.layers[i];
             if wanted == layer.wanted {
                 continue;
@@ -534,26 +604,34 @@ impl Session {
             let Ok((shapes, generation)) = this.update(cx, |s, _| (s.layers[i].wanted.clone(), s.layers[i].generation)) else {
                 return;
             };
-            let img = if shapes.is_empty() {
-                None
-            } else {
-                Some(
-                    cx.background_spawn(async move {
-                        let mut d = doc.lock().unwrap_or_else(|e| e.into_inner());
-                        d.shapes = shapes;
-                        crate::images::into_render(d.render())
+            // Rendered even with no shapes: live drawing needs the pixels underneath.
+            let rendered = cx
+                .background_spawn(async move {
+                    let mut d = doc.lock().unwrap_or_else(|e| e.into_inner());
+                    d.shapes = shapes;
+                    d.render_pixmap(1.0).map(|pm| {
+                        let img = crate::images::into_render(captare_image::from_pixmap(&pm));
+                        (Arc::new(pm), img)
                     })
-                    .await,
-                )
-            };
+                })
+                .await;
             let _ = this.update(cx, |s, cx| {
                 let layer = &mut s.layers[i];
+                let (under, img) = rendered.unzip();
                 if let Some(old) = std::mem::replace(&mut layer.composite, img) {
                     layer.stale.push(old);
                 }
+                layer.under = under;
+                layer.rendered = generation;
                 layer.busy = false;
+                if layer.drop_patch_at.is_some_and(|g| generation >= g) {
+                    layer.drop_patch_at = None;
+                    layer.stale.extend(layer.patch.take().map(|p| p.1));
+                }
                 if layer.generation != generation && !s.closing {
                     s.kick_render(i, cx);
+                } else if layer.patch_dirty || (layer.patch.is_none() && s.live_shape().is_some()) {
+                    s.request_patch_at(i, cx);
                 }
                 cx.notify();
             });

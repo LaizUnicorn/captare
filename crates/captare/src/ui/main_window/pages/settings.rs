@@ -1268,6 +1268,13 @@ impl MainWindow {
                     .gap_2()
                     .child(icon("folder", t.text_muted, 16.0))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(f.path.display().to_string()))
+                    // New files are moved there before they are uploaded.
+                    .child(div().flex_none().text_xs().text_color(t.text_muted).child(tr("Move to Screenshots Folder")))
+                    .child(self.toggle(&format!("wf-move-{i}"), f.move_to_screenshots_dir, move |c| {
+                        if let Some(w) = c.watch_folders.get_mut(i) {
+                            w.move_to_screenshots_dir = !w.move_to_screenshots_dir;
+                        }
+                    }, t))
                     .child(icon_button("trash", tr("Stop Watching"), t).id(ElementId::Name(format!("wf-rm-{i}").into())).on_click(move |_, _, cx| {
                         AppState::update_config(cx, |c| {
                             if i < c.watch_folders.len() {

@@ -3117,6 +3117,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Dodaj przycisk"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Przenieś do folderu zrzutów ekranu"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Przechwyć obszar"
 
@@ -6844,6 +6847,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "Obserwowane foldery nie działają"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Nie można przenieść pliku do folderu zrzutów ekranu"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "Nie znaleziono obserwowanego folderu"

@@ -121,6 +121,11 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 let plan = headless::plan_file(&f.path, &f.original)?;
                 (plan.kind, plan.entry, plan.data)
             };
+            // Standard input was saved to a temporary file that is gone after the upload:
+            // history keeps its name only, not a path that leads nowhere.
+            if input == "-" {
+                entry.file_path = None;
+            }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
             let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
@@ -561,6 +566,28 @@ mod tests {
         let files = vec![("x.bin".to_string(), Prepared { path: bin.clone(), original: bin }, false)];
         let res = upload_files(&env, &files, &opts, &|_, _| {}, out);
         assert!(res[0].error.as_deref().is_some_and(|e| e.contains("server on fire")), "{res:?}");
+    }
+
+    /// Data from standard input is recorded by name only: its temporary file is removed.
+    #[test]
+    fn stdin_uploads_record_no_path() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, _rx) = serve(1, |_| Reply::ok("https://i.example/s"));
+        let host = captare_upload::sxcu::parse(&format!(r#"{{"Version":"15.0.0","Name":"Mock","DestinationType":"FileUploader","RequestURL":"{base}/up","Body":"Binary"}}"#)).unwrap();
+        let mut config = Config::default();
+        config.upload.allow_insecure_http = true;
+        config.upload.timeout_secs = 10;
+        let task = TaskSettings { file_destination: "custom:Mock".into(), ..TaskSettings::default() };
+        let env = Env { config, task, secrets: Secrets::default(), registry: Registry::new(vec![host]), history: std::sync::Mutex::new(History::open_in_memory().unwrap()) };
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("stdin.bin");
+        std::fs::write(&tmp, [1u8, 2, 3]).unwrap();
+        let files = vec![("-".to_string(), Prepared { path: tmp.clone(), original: tmp }, false)];
+        let res = upload_files(&env, &files, &UploadOptions::default(), &|_, _| {}, Out { json: true, quiet: true });
+        assert_eq!(res[0].error, None);
+        let entries = env.history.lock().unwrap().query(&Default::default()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].file_name.as_str(), entries[0].file_path.as_deref()), ("stdin.bin", None));
     }
 
     /// "Retry Failed Uploads" counts here too, and all tries use one (random) name: a file

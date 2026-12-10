@@ -149,8 +149,59 @@ pub(crate) enum StopMode {
     FfmpegQ,
 }
 
+/// What a recording needs from the desktop before it can start: on Wayland the screen
+/// cast the user agreed to in the portal's dialog. Elsewhere it holds nothing. Dropping it
+/// gives the screen cast up.
+pub struct Prepared {
+    #[cfg(target_os = "linux")]
+    cast: Option<linux::Prepared>,
+}
+
+impl Prepared {
+    /// Nothing asked for yet: [`Recorder::start_prepared`] asks for itself.
+    pub fn none() -> Prepared {
+        Prepared {
+            #[cfg(target_os = "linux")]
+            cast: None,
+        }
+    }
+
+    /// The part of the desktop the video will show (logical), when the desktop decided it
+    /// (the screen shared in the portal's dialog).
+    pub fn area(&self) -> Option<Rect> {
+        #[cfg(target_os = "linux")]
+        {
+            self.cast.as_ref().and_then(|c| c.area())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+}
+
+/// Ask the desktop for what a recording with `opts` needs, before the countdown: on Wayland
+/// this shows the portal's dialog to choose a screen or window, so the countdown counts down
+/// to the recording itself. Elsewhere it returns at once.
+pub fn prepare(opts: &RecordingOptions) -> Result<Prepared> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(Prepared { cast: linux::prepare(opts)? })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = opts;
+        Ok(Prepared::none())
+    }
+}
+
 impl Recorder {
     pub fn start(opts: RecordingOptions) -> Result<Recorder> {
+        Recorder::start_prepared(opts, Prepared::none())
+    }
+
+    /// [`Recorder::start`] with what [`prepare`] got from the desktop.
+    pub fn start_prepared(opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
         log::debug!(
             "starting a recording: {}, {:?} ({:?}, encoder {:?}), {} fps, quality {}, cursor: {}, system sound: {}, microphone: {}, at most {} s (0: no limit), to {}",
             match (&opts.region, &opts.monitor) {
@@ -183,10 +234,11 @@ impl Recorder {
         }
         #[cfg(target_os = "linux")]
         {
-            linux::start(opts)
+            linux::start(opts, prepared.cast)
         }
         #[cfg(any(windows, target_os = "macos"))]
         {
+            let _ = prepared;
             native::start(opts)
         }
     }
@@ -570,6 +622,90 @@ pub(crate) fn no_window(c: &mut Command) {
     }
     #[cfg(not(windows))]
     let _ = c;
+}
+
+/// Linux: a recorder process started with `c` gets SIGTERM when Captare ends, even when
+/// Captare is killed, so it never goes on recording by itself (ffmpeg then finishes its
+/// file). The signal is tied to the thread that starts the process; Captare starts
+/// recorders on its background threads, which last as long as it does.
+#[cfg(target_os = "linux")]
+pub(crate) fn end_with_us(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    let parent = std::process::id() as libc::pid_t;
+    // SAFETY: only async-signal-safe calls (prctl, getppid) in the child, and no
+    // allocation: the error is made from a plain number.
+    unsafe {
+        c.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong, 0, 0, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Captare ended before the line above: nobody would send the signal.
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Windows: the job that holds the recorder processes. It is never closed, so Windows
+/// closes it when Captare ends, however that happens, and ends the processes in it.
+#[cfg(windows)]
+fn recorder_job() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // The handle as a number: a raw handle can't be kept in a static.
+    static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: a new unnamed job, then a limit set on it with a structure of the size given.
+        unsafe {
+            let job = match CreateJobObjectW(None, windows::core::PCWSTR::null()) {
+                Ok(j) => j,
+                Err(e) => {
+                    log::warn!("recordings may go on if Captare is killed: no job object ({e})");
+                    return None;
+                }
+            };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if let Err(e) = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&info) as u32) {
+                log::warn!("recordings may go on if Captare is killed: the job object refused its limit ({e})");
+                return None;
+            }
+            Some(job.0 as usize)
+        }
+    });
+    job.map(|j| HANDLE(j as *mut std::ffi::c_void))
+}
+
+/// Windows: end the recorder process `child` when Captare ends, even when Captare is
+/// killed, so it never goes on recording by itself.
+#[cfg(windows)]
+pub(crate) fn end_with_us(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    let Some(job) = recorder_job() else { return };
+    // SAFETY: both handles are valid: the job lives as long as Captare, `child` is running.
+    if let Err(e) = unsafe { windows::Win32::System::JobObjects::AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) } {
+        log::warn!("ffmpeg (PID {}) may go on if Captare is killed: {e}", child.id());
+    }
+}
+
+/// Let recorder processes still finishing their files go on after Captare quits (quitting
+/// gave up waiting for them). Only Windows ends them with Captare in a way that can be
+/// lifted; on Linux ffmpeg gets SIGTERM and still finishes its file.
+pub fn let_finishing_recorders_go_on() {
+    #[cfg(windows)]
+    if let Some(job) = recorder_job() {
+        use windows::Win32::System::JobObjects::{JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
+        let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: the job is valid; the structure (no limits) has the size given.
+        if let Err(e) = unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&info) as u32) } {
+            log::warn!("ffmpeg ends with Captare: {e}");
+        }
+    }
 }
 
 /// Two-pass palette GIF / APNG / animated WebP from an intermediate video.

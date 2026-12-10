@@ -33,8 +33,11 @@ impl ExtraView {
         self.status.clear();
         match slot {
             Pick::Inputs => {
-                self.files.extend(files);
-                self.files.dedup();
+                for f in files {
+                    if !self.files.contains(&f) {
+                        self.files.push(f);
+                    }
+                }
                 self.files_changed(cx);
             }
             Pick::Single => {

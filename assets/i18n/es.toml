@@ -3133,6 +3133,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Añadir botón"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Mover a la carpeta de capturas"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Capturar región"
 
@@ -6860,6 +6863,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "Las carpetas vigiladas no funcionan"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "No se puede mover el archivo a la carpeta de capturas"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "Carpeta vigilada no encontrada"
