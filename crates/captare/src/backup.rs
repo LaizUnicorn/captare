@@ -266,6 +266,12 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
     Ok(out)
 }
 
+/// Why a backup has no files: nothing is chosen, or nothing changed since the last full one.
+pub fn nothing_to_back_up(b: &captare_core::config::BackupSettings, full: bool) -> &'static str {
+    let chosen = b.include_screenshots || b.include_recordings || b.include_archives || b.include_history || b.include_settings;
+    if chosen && !full { tr("Nothing has changed since the last full backup") } else { tr("Nothing to back up: choose what to back up in Settings → Backup") }
+}
+
 /// Which backups to delete so that `keep` remain: never the newest full backup and those
 /// after it (they need it). `names` are the backups there, in any order.
 pub fn to_remove(names: &[String], keep: usize) -> Vec<String> {
@@ -360,12 +366,22 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
     let b = &cfg.backup;
     let full = next_is_full(b);
     let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
-    let work = crate::archiving::scratch_dir().join("backup");
+    // In the folder only the holder of the lock uses: closing the Archive window or
+    // starting the app removes everything else in the scratch folder.
+    let work = crate::archiving::work_dir().join("backup");
     let _ = std::fs::remove_dir_all(&work);
     captare_core::fsutil::ensure_private_dir(&work)?;
+    // The copy of the history and the packed backup go also when the run fails.
+    struct Remove(PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _remove = Remove(work.clone());
     let members = collect(cfg, since, history, &work)?;
     if members.is_empty() {
-        bail!("{}", tr("Nothing to back up: choose what to back up in Settings → Backup"));
+        bail!("{}", nothing_to_back_up(b, full));
     }
     let stem = format!("{PREFIX}{} {}", now.format("%Y-%m-%d %H%M"), if full { FULL } else { CHANGES });
     let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
@@ -455,7 +471,6 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
     log::info!("backup {} made in {}: {} files, {} → {} bytes, {} old backups removed ({} ms)", s.name, s.place, s.files, s.bytes_in, s.bytes_out, s.removed, ms(t));
     Ok(s)
 }
@@ -549,6 +564,16 @@ pub(crate) mod tests {
         // The newest full backup is never removed, even with "keep 1".
         assert_eq!(to_remove(&names, 1), vec![n("2026-01-01 1200 Full"), n("2026-01-02 1200 Changes"), n("2026-01-03 1200 Changes")]);
         assert!(to_remove(&names, 10).is_empty());
+    }
+
+    #[test]
+    fn an_empty_backup_says_why() {
+        let mut b = captare_core::config::BackupSettings::default();
+        (b.include_history, b.include_settings) = (false, false);
+        assert_eq!(nothing_to_back_up(&b, false), "Nothing has changed since the last full backup");
+        assert!(nothing_to_back_up(&b, true).starts_with("Nothing to back up"));
+        (b.include_screenshots, b.include_recordings, b.include_archives) = (false, false, false);
+        assert!(nothing_to_back_up(&b, false).starts_with("Nothing to back up"));
     }
 
     #[test]

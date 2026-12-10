@@ -579,13 +579,15 @@ pub fn serve(commands: Commands) -> anyhow::Result<()> {
                 let _ = reader.get_mut().write_all(format!("closing {}\n", std::process::id()).as_bytes());
                 continue;
             }
-            if is_quit(&env.command) {
-                // From now on, a new `captare` starts its own instance instead of
-                // handing its command to this one (unless the user decides to stay). The
-                // socket stays until then, to say so.
-                SHUTTING_DOWN.store(true, Ordering::SeqCst);
-            }
+            // From now on, a new `captare` starts its own instance instead of handing its
+            // command to this one (unless the user decides to stay). The socket stays until
+            // then, to say so. Only once the command is taken: a quit refused as `busy`
+            // left an instance that turned every command away without quitting.
+            let quitting = is_quit(&env.command);
             if !env.wait {
+                if quitting {
+                    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+                }
                 commands.send(env.command);
                 let _ = reader.get_mut().write_all(b"ok\n");
                 continue;
@@ -595,6 +597,9 @@ pub fn serve(commands: Commands) -> anyhow::Result<()> {
                 log::warn!("IPC: refused, {MAX_WAITERS} commands already wait for an answer: {}", env.command);
                 let _ = reader.get_mut().write_all(b"busy\n");
                 continue;
+            }
+            if quitting {
+                SHUTTING_DOWN.store(true, Ordering::SeqCst);
             }
             let (responder, rx) = Responder::new();
             commands.send_with_reply(env.command, responder);

@@ -487,8 +487,8 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
                 pm.fill_path(p, &paint_of(s.style.stroke), FillRule::Winding, ttf, None);
             }
         }
-        ShapeKind::SpeechBalloon { text, tail } => {
-            let fill = if s.style.fill.0[3] > 0 { s.style.fill } else { Rgba::WHITE };
+        ShapeKind::SpeechBalloon { tail, .. } => {
+            let fill = s.balloon_fill();
             let radius = if s.style.corner_radius > 0.0 { s.style.corner_radius } else { (r.w().min(r.h()) * 0.25).min(24.0) };
             let body = rounded_rect(r.x0, r.y0, r.w().max(1.0), r.h().max(1.0), radius);
             let c = r.center();
@@ -522,30 +522,11 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
                 pm.fill_path(p, &fp, FillRule::Winding, tf, None);
             }
             let size = s.font_size();
-            let pad = size * BALLOON_PAD;
-            let inner = (r.w() - 2.0 * pad).max(size * 2.0);
-            let l = crate::text::layout_aligned(
-                text,
-                size,
-                &s.style.font_family,
-                s.style.bold,
-                s.style.italic,
-                Some(inner),
-                s.style.text_align.factor(),
-            );
-            if let Some(path) = &l.path {
-                let tx = match s.style.text_align {
-                    TextAlign::Center => c.x - l.width / 2.0,
-                    TextAlign::Left => r.x0 + pad,
-                    TextAlign::Right => r.x1 - pad - l.width,
-                };
-                let ty = match s.style.text_valign {
-                    VAlign::Top => r.y0 + pad,
-                    VAlign::Middle => c.y - l.height / 2.0,
-                    VAlign::Bottom => r.y1 - pad - l.height,
-                };
-                let ttf = tf.pre_translate(tx, ty);
-                let paint = paint_of(contrast(fill));
+            if let Some((l, at)) = s.balloon_text_layout()
+                && let Some(path) = &l.path
+            {
+                let ttf = tf.pre_translate(at.x, at.y);
+                let paint = paint_of(s.text_color());
                 pm.fill_path(path, &paint, FillRule::Winding, ttf, None);
                 if s.style.underline
                     && let Some(u) = underline_path(&l, size)
@@ -749,7 +730,7 @@ pub(super) fn draw_spotlight(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     let r = s.frect();
     let (w, h) = (canvas.width() as f32, canvas.height() as f32);
     let strength = if s.style.effect_strength.is_finite() { s.style.effect_strength } else { 60.0 };
-    // `effect_strength` ≤ 1 is treated as unset (default 10 is too weak to read as a spotlight).
+    // `effect_strength` ≤ 10 is treated as unset (default 10 is too weak to read as a spotlight).
     let dim = if strength > 10.0 { strength.clamp(0.0, 100.0) } else { 60.0 } / 100.0;
     let color = if s.style.fill.0[3] > 0 { s.style.fill } else { Rgba::BLACK };
     let mut pb = PathBuilder::new();

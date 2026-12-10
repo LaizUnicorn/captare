@@ -102,6 +102,11 @@ pub const OVERLAY_FRAMES: &str = "CAPTARE_TEST_OVERLAY_FRAMES";
 /// inside the app (with [`OVERLAY_FRAMES`], measures frame pacing without input).
 pub const OVERLAY_GLIDE: &str = "CAPTARE_TEST_OVERLAY_GLIDE";
 
+/// Capture overlay, with [`OVERLAY_ANNOTATE`]: bend the sample arrow, drag it from inside
+/// the app and hold it mid-drag for a while (stderr says when), then drop it and cancel,
+/// to check that a shape looks the same while it moves.
+pub const OVERLAY_DRAG: &str = "CAPTARE_TEST_OVERLAY_DRAG";
+
 /// Set to leave the capture animation and the recording bar visible to screen capture (so a
 /// test can grab them); a number also sets the animation's length in milliseconds.
 pub const FLASH_VISIBLE: &str = "CAPTARE_TEST_FLASH_VISIBLE";

@@ -165,7 +165,8 @@ impl Render for Editor {
         let zoom = self.effective_zoom(window.scale_factor());
         self.last_zoom = zoom;
         let img_rect = self.image_rect(zoom);
-        let rendered = self.rendered.clone();
+        // While a shape's text is edited, the image without that shape.
+        let rendered = self.text_under.clone().or_else(|| self.rendered.clone());
         let accent = theme.accent;
 
         // Screen points of a shape for `paint_preview`: its path, or its start and end.
@@ -174,6 +175,8 @@ impl Render for Editor {
                 ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => {
                     points.iter().map(|p| self.to_screen(*p, zoom)).collect()
                 }
+                // Bent lines and arrows: points along the curve.
+                ShapeKind::Line | ShapeKind::Arrow { .. } => s.line_points().iter().map(|p| self.to_screen(*p, zoom)).collect(),
                 _ => vec![self.to_screen(s.start, zoom), self.to_screen(s.end, zoom)],
             }
         };
@@ -193,7 +196,7 @@ impl Render for Editor {
         if !has_patch {
             match &self.drag {
                 Some(Drag::Draw { shape, .. }) => fallback.push((shape.clone(), screen_points(shape))),
-                Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { .. }) => {
+                Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
                     for &i in &self.sel {
                         if let Some(s) = self.doc.shapes.get(i) {
                             fallback.push((s.clone(), screen_points(s)));
@@ -390,23 +393,49 @@ impl Render for Editor {
                 .size_full(),
             );
 
-        let canvas_host = if let Some((_, at, state)) = &self.text_edit {
+        let canvas_host = if let Some((index, at, state)) = &self.text_edit {
             let p = self.to_screen(*at, zoom);
             let origin = self.canvas.origin;
-            let st = self.style();
+            // Typed in the look it will have: the edited shape's own style, else the
+            // style a new one gets. (Shown upright even when the shape is turned.)
+            let edited = index.and_then(|i| self.doc.shapes.get(i));
+            let new_shape;
+            let shown = match edited {
+                Some(s) => s,
+                None => {
+                    let kind = if self.tool == Tool::Balloon {
+                        ShapeKind::SpeechBalloon { text: String::new(), tail: *at }
+                    } else {
+                        ShapeKind::Text { text: String::new(), background: false, outline: false }
+                    };
+                    new_shape = Shape::new(kind, *at, *at, self.style().clone());
+                    &new_shape
+                }
+            };
+            let st = &shown.style;
             let fs = (st.font_size * zoom).max(10.0);
+            // A balloon's text wraps inside it: the box is as wide as the balloon.
+            let min_w = match &shown.kind {
+                ShapeKind::SpeechBalloon { .. } if edited.is_some() => px(((shown.end.x - shown.start.x).abs() * zoom).max(160.0)),
+                _ => px(160.0),
+            };
+            let family = st.font_family.clone();
             canvas_host.child(
-                div().absolute().left(p.x - origin.x).top(p.y - origin.y).min_w(px(160.0)).child(
+                div().absolute().left(p.x - origin.x).top(p.y - origin.y).min_w(min_w).child(
                     text_area("editor-text")
                         .state(state.downgrade())
                         .placeholder(tr("Type text · Ctrl+Enter to finish"))
                         .placeholder_color(theme.text_muted)
                         .caret_color(crate::ui::widgets::hsla(theme.accent))
-                        .min_w(px(160.0))
+                        .min_w(min_w)
                         .px_2()
                         .py_1()
                         .text_size(px(fs))
-                        .text_color(from_core(if self.tool == Tool::Balloon { CRgba::BLACK } else { st.stroke }))
+                        .text_color(from_core(shown.text_color()))
+                        // The generic "sans-serif" keeps the theme's font.
+                        .when(family != "sans-serif" && !family.is_empty(), |t| t.font_family(family))
+                        .when(st.bold, |t| t.font_weight(gpui::FontWeight::BOLD))
+                        .when(st.italic, |t| t.italic())
                         .bg(with_alpha(theme.surface, 0.85))
                         .border_1()
                         .border_color(theme.accent)
@@ -474,35 +503,82 @@ pub(crate) fn paint_preview(window: &mut Window, s: &Shape, pts: &[gpui::Point<P
     match &s.kind {
         ShapeKind::Freehand { .. } => stroke(window, pts, col, w),
         ShapeKind::Highlighter { .. } => stroke(window, pts, with_alpha(col, 0.45), px((s.style.width * zoom).max(8.0))),
-        ShapeKind::Line | ShapeKind::Arrow { .. } => {
+        ShapeKind::Line | ShapeKind::Arrow { .. } | ShapeKind::FreehandArrow { .. } => {
             stroke(window, pts, col, w);
-            if matches!(s.kind, ShapeKind::Arrow { .. }) && pts.len() == 2 {
-                let (a, b) = (pts[0], pts[1]);
-                let ang = f32::from(b.y - a.y).atan2(f32::from(b.x - a.x));
+            let (at_start, at_end) = match s.kind {
+                ShapeKind::Arrow { head, .. } => (matches!(head, ArrowHead::Start | ArrowHead::Both), matches!(head, ArrowHead::End | ArrowHead::Both)),
+                ShapeKind::FreehandArrow { .. } => (false, true),
+                _ => (false, false),
+            };
+            // A head at each chosen end, pointing along the last stretch of the path.
+            let head = |window: &mut Window, tip: gpui::Point<Pixels>, from: gpui::Point<Pixels>| {
+                let ang = f32::from(tip.y - from.y).atan2(f32::from(tip.x - from.x));
                 let len = (f32::from(w) * 4.0).max(12.0);
-                let l = point(b.x - px(len * (ang - 0.45).cos()), b.y - px(len * (ang - 0.45).sin()));
-                let r = point(b.x - px(len * (ang + 0.45).cos()), b.y - px(len * (ang + 0.45).sin()));
+                let l = point(tip.x - px(len * (ang - 0.45).cos()), tip.y - px(len * (ang - 0.45).sin()));
+                let r = point(tip.x - px(len * (ang + 0.45).cos()), tip.y - px(len * (ang + 0.45).sin()));
                 let mut pb = PathBuilder::fill();
-                pb.move_to(b);
+                pb.move_to(tip);
                 pb.line_to(l);
                 pb.line_to(r);
                 pb.close();
                 if let Ok(path) = pb.build() {
                     window.paint_path(path, col);
                 }
+            };
+            // The point a few pixels back from an end, so a curve's head follows the curve.
+            let back = |ends: Vec<gpui::Point<Pixels>>| {
+                let tip = *ends.first()?;
+                let from = ends.iter().find(|p| (f32::from(p.x - tip.x)).hypot(f32::from(p.y - tip.y)) >= 3.0).copied()?;
+                Some((tip, from))
+            };
+            if at_end && let Some((tip, from)) = back(pts.iter().rev().copied().collect()) {
+                head(window, tip, from);
+            }
+            if at_start && let Some((tip, from)) = back(pts.to_vec()) {
+                head(window, tip, from);
             }
         }
+        // Kinds whose drawn box isn't their start and end points: a box around them.
+        ShapeKind::Text { .. } | ShapeKind::Step { .. } | ShapeKind::Cursor => outline_box(window, s, pts, zoom, accent),
         ShapeKind::Ellipse if pts.len() == 2 => {
             let b = Bounds::from_corners(point(pts[0].x.min(pts[1].x), pts[0].y.min(pts[1].y)), point(pts[0].x.max(pts[1].x), pts[0].y.max(pts[1].y)));
-            let (cx0, cy0) = (f32::from(b.center().x), f32::from(b.center().y));
+            let c = b.center();
+            let (cx0, cy0) = (f32::from(c.x), f32::from(c.y));
             let (rx, ry) = (f32::from(b.size.width) / 2.0, f32::from(b.size.height) / 2.0);
+            let rot = s.rot();
             let ring: Vec<_> = (0..=48)
                 .map(|i| {
                     let t = i as f32 / 48.0 * std::f32::consts::TAU;
-                    point(px(cx0 + rx * t.cos()), px(cy0 + ry * t.sin()))
+                    turn(point(px(cx0 + rx * t.cos()), px(cy0 + ry * t.sin())), c, rot)
                 })
                 .collect();
             stroke(window, &ring, col, w);
+        }
+        _ if pts.len() == 2 && s.rot() != 0.0 => {
+            // A turned box: its corners, turned with it.
+            let Some(corners) = s.box_corners() else {
+                return outline_box(window, s, pts, zoom, accent);
+            };
+            let o = pts[0];
+            let at = |p: IPoint| point(o.x + px((p.x - s.start.x) * zoom), o.y + px((p.y - s.start.y) * zoom));
+            let mut ring: Vec<_> = corners.iter().map(|p| at(*p)).collect();
+            ring.push(ring[0]);
+            if matches!(s.kind, ShapeKind::Rectangle) {
+                if s.style.fill.0[3] > 0 {
+                    let mut pb = PathBuilder::fill();
+                    pb.move_to(ring[0]);
+                    for p in &ring[1..4] {
+                        pb.line_to(*p);
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, from_core(s.style.fill));
+                    }
+                }
+                stroke(window, &ring, col, w);
+            } else {
+                stroke(window, &ring, accent, px(1.5));
+            }
         }
         _ if pts.len() == 2 => {
             let b = Bounds::from_corners(point(pts[0].x.min(pts[1].x), pts[0].y.min(pts[1].y)), point(pts[0].x.max(pts[1].x), pts[0].y.max(pts[1].y)));
@@ -517,6 +593,28 @@ pub(crate) fn paint_preview(window: &mut Window, s: &Shape, pts: &[gpui::Point<P
                 _ => window.paint_quad(crate::ui::widgets::outline(b, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5))),
             }
         }
-        _ => {}
+        _ => outline_box(window, s, pts, zoom, accent),
     }
+}
+
+/// `p` turned by `deg` degrees around `c` (screen points; the same turn as the shapes').
+fn turn(p: gpui::Point<Pixels>, c: gpui::Point<Pixels>, deg: f32) -> gpui::Point<Pixels> {
+    if deg == 0.0 {
+        return p;
+    }
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let (dx, dy) = (f32::from(p.x - c.x), f32::from(p.y - c.y));
+    point(c.x + px(dx * cos - dy * sin), c.y + px(dx * sin + dy * cos))
+}
+
+/// A dashed box around the whole shape, for kinds the quick preview has no outline
+/// for. `pts[0]` is where the shape's start point shows.
+fn outline_box(window: &mut Window, s: &Shape, pts: &[gpui::Point<Pixels>], zoom: f32, accent: gpui::Rgba) {
+    let Some(o) = pts.first().copied() else {
+        return;
+    };
+    let r = s.bounds();
+    let at = |x: f32, y: f32| point(o.x + px((x - s.start.x) * zoom), o.y + px((y - s.start.y) * zoom));
+    let b = Bounds::from_corners(at(r.x as f32, r.y as f32), at(r.right() as f32, r.bottom() as f32));
+    window.paint_quad(crate::ui::widgets::outline(b, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5)));
 }

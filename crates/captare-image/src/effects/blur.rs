@@ -223,6 +223,10 @@ pub fn pixelate(img: &RgbaImage, size: u32) -> RgbaImage {
 }
 
 /// 3×3 convolution on RGB (alpha preserved), edges clamped.
+///
+/// The colour of a see-through neighbour counts only as far as it is opaque (premultiplied);
+/// the rest is filled with the centre pixel, the way the image edge is clamped, so hidden
+/// colour behind transparent padding never bleeds in as a dark fringe.
 pub(super) fn convolve3(img: &RgbaImage, k: [f32; 9], div: f32, bias: f32) -> RgbaImage {
     let (w, h) = img.dimensions();
     let src = img.as_raw();
@@ -230,6 +234,8 @@ pub(super) fn convolve3(img: &RgbaImage, k: [f32; 9], div: f32, bias: f32) -> Rg
     let stride = w as usize * 4;
     out.par_chunks_mut(stride).enumerate().for_each(|(y, row)| {
         for x in 0..w as usize {
+            let ci = y * stride + x * 4;
+            let centre = [src[ci] as f32, src[ci + 1] as f32, src[ci + 2] as f32];
             let mut acc = [0f32; 3];
             for ky in 0..3 {
                 let sy = (y as isize + ky as isize - 1).clamp(0, h as isize - 1) as usize;
@@ -237,9 +243,10 @@ pub(super) fn convolve3(img: &RgbaImage, k: [f32; 9], div: f32, bias: f32) -> Rg
                     let sx = (x as isize + kx as isize - 1).clamp(0, w as isize - 1) as usize;
                     let i = sy * stride + sx * 4;
                     let kv = k[ky * 3 + kx];
-                    acc[0] += src[i] as f32 * kv;
-                    acc[1] += src[i + 1] as f32 * kv;
-                    acc[2] += src[i + 2] as f32 * kv;
+                    let a = src[i + 3] as f32 / 255.0;
+                    for c in 0..3 {
+                        acc[c] += (src[i + c] as f32 * a + centre[c] * (1.0 - a)) * kv;
+                    }
                 }
             }
             for c in 0..3 {
@@ -293,5 +300,37 @@ pub(super) fn gaussian_blur(img: &RgbaImage, radius: u32) -> RgbaImage {
     match Pixmap::from_vec(data, size) {
         Some(p) => from_pixmap(&p),
         None => img.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn convolve3_ignores_colour_under_transparency() {
+        // An opaque grey square on transparent padding whose hidden colour is black.
+        let mut img = RgbaImage::from_pixel(6, 6, image::Rgba([0, 0, 0, 0]));
+        for y in 2..4 {
+            for x in 2..4 {
+                img.put_pixel(x, y, image::Rgba([200, 200, 200, 255]));
+            }
+        }
+        let smooth = convolve3(&img, [1.0; 9], 9.0, 0.0);
+        let sharpen = convolve3(&img, [0.0, -2.0, 0.0, -2.0, 11.0, -2.0, 0.0, -2.0, 0.0], 3.0, 0.0);
+        for out in [&smooth, &sharpen] {
+            for y in 2..4 {
+                for x in 2..4 {
+                    assert_eq!(out.get_pixel(x, y).0, [200, 200, 200, 255], "no fringe at {x},{y}");
+                }
+            }
+            assert_eq!(out.get_pixel(0, 0).0[3], 0, "alpha kept");
+        }
+        // Half-opaque neighbours count half.
+        let mut img = RgbaImage::from_pixel(3, 1, image::Rgba([100, 100, 100, 255]));
+        img.put_pixel(0, 0, image::Rgba([10, 10, 10, 0]));
+        img.put_pixel(2, 0, image::Rgba([250, 250, 250, 255]));
+        let out = convolve3(&img, [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0], 3.0, 0.0);
+        assert_eq!(out.get_pixel(1, 0).0, [150, 150, 150, 255]);
     }
 }

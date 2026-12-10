@@ -87,6 +87,9 @@ pub fn thumbnails_dir() -> PathBuf {
 
 /// Default directory screenshots are saved to: `~/Pictures/Captare`.
 pub fn default_screenshots_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("screenshots");
+    }
     UserDirs::new()
         .and_then(|u| u.picture_dir().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| home().join("Pictures"))
@@ -106,6 +109,9 @@ pub fn default_backups_dir() -> PathBuf {
 
 /// Default directory screen recordings are saved to: `~/Videos/Captare`.
 pub fn default_recordings_dir() -> PathBuf {
+    if let Some(h) = test_home() {
+        return h.join("recordings");
+    }
     UserDirs::new()
         .and_then(|u| u.video_dir().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| home().join("Videos"))

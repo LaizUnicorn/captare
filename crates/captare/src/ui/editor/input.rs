@@ -41,20 +41,19 @@ impl Editor {
         if let (Some(i), 1) = (self.primary(), self.sel.len()) {
             let tol = 8.0 / zoom;
             let rotate = self.doc.shapes.get(i).and_then(|s| s.rotate_handle(ROTATE_GAP / zoom)).map(|p| (Handle::Rotate, p));
-            if let Some((h, _)) = self
+            if let Some((h, at)) = self
                 .doc
                 .shapes
                 .get(i)
                 .and_then(|s| rotate.into_iter().chain(s.handles()).find(|(_, hp)| (hp.x - raw.x).abs() <= tol && (hp.y - raw.y).abs() <= tol))
             {
-                self.push_undo();
-                self.drag = Some(Drag::Handle { index: i, handle: h, from: Box::new(self.doc.shapes[i].clone()) });
-                self.begin_live(vec![i], window, cx);
+                // The undo snapshot and the live preview start on the first actual movement.
+                self.drag = Some(Drag::Handle { index: i, handle: h, from: Box::new(self.doc.shapes[i].clone()), grab: raw, at, moved: false });
                 return;
             }
         }
         match self.tool {
-            Tool::Select => match self.doc.shape_at(raw) {
+            Tool::Select => match self.shape_under(raw) {
                 Some(i) if ctrl => self.toggle_selected(i),
                 Some(i) => {
                     if !self.is_selected(i) {
@@ -80,17 +79,16 @@ impl Editor {
             Tool::Clone => self.drag = Some(Drag::Clone { start: p, end: p }),
             Tool::Emoji => self.menu = Some(Menu::Emoji(p)),
             Tool::Eyedropper => {
-                let (bw, bh) = self.base_size();
-                if raw.x >= 0.0 && raw.y >= 0.0 && raw.x < bw && raw.y < bh {
-                    let px = self.doc.base.get_pixel(raw.x as u32, raw.y as u32).0;
+                // The color as shown, annotations included.
+                if let Some(px) = self.doc.color_at(raw) {
                     self.tool = self.tool_before_pick;
-                    self.set_color(CRgba([px[0], px[1], px[2], 255]), cx);
+                    self.set_color(CRgba([px.0[0], px.0[1], px.0[2], 255]), cx);
                 }
             }
             Tool::ScreenImage => self.insert_from_screen(p, cx),
             Tool::Sticker => self.insert_sticker(p, cx),
             t if t.is_text() => {
-                let hit = self.doc.shape_at(raw).filter(|i| matches!(self.doc.shapes[*i].kind, ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. }));
+                let hit = self.shape_under(raw).filter(|i| matches!(self.doc.shapes[*i].kind, ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. }));
                 match hit {
                     Some(i) => self.edit_text_of(i, window, cx),
                     None => self.start_text(None, p, String::new(), window, cx),
@@ -137,6 +135,26 @@ impl Editor {
             let sel = self.sel.clone();
             self.begin_live(sel, window, cx);
         }
+        // A handle only clicked changes nothing: the undo step starts once it moves.
+        if let Some(Drag::Handle { index, grab, moved: false, .. }) = &self.drag
+            && (grab.x != raw.x || grab.y != raw.y)
+        {
+            let index = *index;
+            self.push_undo();
+            self.begin_live(vec![index], window, cx);
+            if let Some(Drag::Handle { moved, .. }) = &mut self.drag {
+                *moved = true;
+            }
+        }
+        // Where a dragged handle goes: as far from where it was as the pointer moved, so
+        // it doesn't jump onto the pointer. Rotation follows it off the grid.
+        let handle_to = match &self.drag {
+            Some(Drag::Handle { handle, grab, at, .. }) => {
+                let to = IPoint::new(at.x + raw.x - grab.x, at.y + raw.y - grab.y);
+                Some(if *handle == Handle::Rotate { to } else { self.snap(to) })
+            }
+            _ => None,
+        };
         let mut shapes_changed = false;
         match &mut self.drag {
             Some(Drag::Draw { shape, last }) => {
@@ -180,16 +198,15 @@ impl Editor {
                 *moved = true;
                 shapes_changed = true;
             }
-            Some(Drag::Handle { index, handle, from }) => {
-                let h = *handle;
-                // Still the same shape (an undo during the drag can put another one there).
+            Some(Drag::Handle { index, handle, from, moved: true, .. }) => {
+                // Still the same shape.
                 if let Some(s) = self.doc.shapes.get_mut(*index).filter(|s| s.id == from.id) {
                     s.clone_from(from);
-                    // Rotation follows the pointer itself, not the grid.
-                    s.drag_handle(h, if h == Handle::Rotate { raw } else { p }, shift);
+                    s.drag_handle(*handle, handle_to.unwrap_or(p), shift);
                 }
                 shapes_changed = true;
             }
+            Some(Drag::Handle { moved: false, .. }) => {}
             Some(Drag::Pan { last }) => {
                 self.pan.0 += f32::from(ev.position.x - last.x);
                 self.pan.1 += f32::from(ev.position.y - last.y);
@@ -229,12 +246,22 @@ impl Editor {
                     self.finish_live();
                 }
             }
-            Some(Drag::Handle { .. }) => {
-                self.commit(cx);
-                self.finish_live();
+            Some(Drag::Handle { index, from, moved: true, .. }) => {
+                if self.doc.shapes.get(index).is_some_and(|s| *s == *from) {
+                    // Moved back to where it started: no change, no undo step.
+                    self.history.pop();
+                    self.end_live_now();
+                } else {
+                    self.commit(cx);
+                    self.finish_live();
+                }
             }
+            Some(Drag::Handle { moved: false, .. }) => {}
             Some(Drag::Marquee { start, end, additive }) => {
-                let hits = self.shapes_in(start, end);
+                // A click beside every shape selects none, even inside one's box (a hollow
+                // rectangle, a long diagonal arrow): only a dragged box picks by bounds.
+                let zoom = if self.last_zoom > 0.0 { self.last_zoom } else { 1.0 };
+                let hits = if marquee_is_click(start, end, zoom) { Vec::new() } else { self.shapes_in(start, end) };
                 if additive {
                     for i in hits {
                         if !self.is_selected(i) {
@@ -291,9 +318,20 @@ impl Editor {
             }
             return;
         }
-        if matches!(self.menu, Some(Menu::Dialog(_))) {
-            if k == "escape" {
+        // Typing in a text field (the custom color's hex code, a dialog's sizes): the
+        // keys are for the field. Esc closes the popover or dialog.
+        if (self.focus.contains_focused(window, cx) && !self.focus.is_focused(window)) || matches!(self.menu, Some(Menu::Dialog(_))) {
+            if k == "escape" && self.menu.is_some() {
                 self.menu = None;
+                self.focus.focus(window, cx);
+                cx.notify();
+            }
+            return;
+        }
+        // While dragging, Esc cancels the drag and the other keys wait for the release.
+        if self.drag.is_some() {
+            if k == "escape" {
+                self.cancel_drag();
                 cx.notify();
             }
             return;
@@ -367,6 +405,20 @@ impl Editor {
         cx.notify();
     }
 
+    /// Esc during a drag: drop it, and put back what it had changed (the undo step taken
+    /// for it goes too).
+    fn cancel_drag(&mut self) {
+        match self.drag.take() {
+            Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
+                if let Some(before) = self.history.pop() {
+                    self.doc = before;
+                }
+            }
+            _ => {}
+        }
+        self.end_live_now();
+    }
+
     /// Switch to the Eyedropper, keeping the selection and what the color is for.
     pub(super) fn start_pick(&mut self) {
         if self.tool != Tool::Eyedropper {
@@ -379,7 +431,10 @@ impl Editor {
         self.finish_text(cx);
         self.menu = None;
         if t == Tool::Eyedropper {
+            // As from the color popover: the picked color is for the selected shapes and
+            // the color target in use, so neither is reset.
             self.start_pick();
+            return;
         }
         self.tool = t;
         if t != Tool::Select {
@@ -424,6 +479,48 @@ impl Editor {
         let at = s.start;
         self.select_only(i);
         self.start_text(Some(i), at, text, window, cx);
+        // Hide the shape while its text is typed over it, so it isn't seen twice.
+        self.render_text_under(i, cx);
+    }
+
+    /// Render the image without shape `i` (in the background) and show it while that
+    /// shape's text is being edited.
+    fn render_text_under(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.text_under_token += 1;
+        let token = self.text_under_token;
+        let doc = self.doc.clone();
+        let scale = self.render_scale();
+        let task = cx.background_spawn(async move { doc.render_pixmap_without(scale, &[i]).map(|pm| crate::images::into_render(captare_image::from_pixmap(&pm))) });
+        cx.spawn(async move |this, cx| {
+            let img = task.await;
+            let _ = this.update(cx, |e, cx| match img {
+                Some(img) if e.text_under_token == token && e.text_edit.as_ref().is_some_and(|(idx, ..)| *idx == Some(i)) => {
+                    if let Some(old) = e.text_under.replace(img) {
+                        e.stale.push(old);
+                    }
+                    cx.notify();
+                }
+                Some(img) => e.stale.push(img),
+                None => {}
+            });
+        })
+        .detach();
+    }
+
+    /// The text edit is over. `changed`: the shape changed (and a new render is on its
+    /// way), so the image without it stays up until then rather than the old one.
+    fn drop_text_under(&mut self, changed: bool) {
+        self.text_under_token += 1;
+        let Some(img) = self.text_under.take() else {
+            return;
+        };
+        if changed {
+            if let Some(old) = self.rendered.replace(img) {
+                self.stale.push(old);
+            }
+        } else {
+            self.stale.push(img);
+        }
     }
 
     pub(super) fn finish_text(&mut self, cx: &mut Context<Self>) {
@@ -440,6 +537,7 @@ impl Editor {
                         self.doc.shapes.remove(i);
                     }
                     self.sel.clear();
+                    self.drop_text_under(true);
                     self.commit(cx);
                 } else {
                     let changed = matches!(
@@ -448,10 +546,18 @@ impl Editor {
                     );
                     if changed {
                         self.push_undo();
-                        if let Some(ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. }) = self.doc.shapes.get_mut(i).map(|s| &mut s.kind) {
-                            *t = text;
+                        if let Some(s) = self.doc.shapes.get_mut(i) {
+                            if let ShapeKind::Text { text: t, .. } | ShapeKind::SpeechBalloon { text: t, .. } = &mut s.kind {
+                                *t = text;
+                            }
+                            // A balloon grows to hold all of its text.
+                            s.grow_to_fit_text();
                         }
+                        self.drop_text_under(true);
                         self.commit(cx);
+                    } else {
+                        // The shown image still has the shape as it is.
+                        self.drop_text_under(false);
                     }
                 }
             }
@@ -467,6 +573,7 @@ impl Editor {
                 let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
                 let pad = if balloon { s.style.font_size * 0.8 } else { 4.0 };
                 s.end = IPoint { x: at.x + w + pad * 2.0, y: at.y + h + pad * 2.0 };
+                s.grow_to_fit_text();
                 if balloon && let ShapeKind::SpeechBalloon { tail, .. } = &mut s.kind {
                     *tail = IPoint { x: at.x + 20.0, y: s.end.y + 50.0 };
                 }
@@ -474,5 +581,27 @@ impl Editor {
             }
             None => {}
         }
+    }
+}
+
+/// A selection box from `start` to `end` (image px) so small on the screen at `zoom` that it
+/// was a click, not a drag.
+fn marquee_is_click(start: IPoint, end: IPoint, zoom: f32) -> bool {
+    (end.x - start.x).abs() * zoom < 3.0 && (end.y - start.y).abs() * zoom < 3.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_is_no_selection_box() {
+        let p = |x, y| IPoint::new(x, y);
+        assert!(marquee_is_click(p(10.0, 10.0), p(10.0, 10.0), 1.0));
+        assert!(marquee_is_click(p(10.0, 10.0), p(12.0, 11.0), 1.0));
+        // The same image distance is a drag when zoomed in, a click when zoomed out.
+        assert!(!marquee_is_click(p(10.0, 10.0), p(12.0, 10.0), 4.0));
+        assert!(marquee_is_click(p(10.0, 10.0), p(30.0, 30.0), 0.1));
+        assert!(!marquee_is_click(p(10.0, 10.0), p(10.0, 40.0), 1.0));
     }
 }

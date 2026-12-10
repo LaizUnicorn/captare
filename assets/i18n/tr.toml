@@ -108,6 +108,9 @@
 "Nothing is old enough to archive" = "Arşivlenecek kadar eski bir şey yok"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "Son tam yedekten bu yana hiçbir şey değişmedi"
+
+# crates/captare/src/backup.rs
 "The backup destination {name} no longer exists; choose another in Settings → Backup" = "{name} yedekleme hedefi artık yok; Ayarlar → Yedekleme'den başka bir hedef seçin"
 
 # crates/captare/src/backup.rs
@@ -1545,6 +1548,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Dosya yeniden adlandırılamıyor: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} zaten var"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Daha büyük pencerede oynat"
 
@@ -2584,6 +2590,9 @@
 "Add Account" = "Hesap ekle"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "bu adla bir hesap zaten var"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "Hesap eklenemiyor"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2693,6 +2702,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "Efekt hazır ayarlarını içe aktar"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} bir hazır ayar dosyası için çok büyük"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "İçe aktarıldı: {names}."
@@ -3164,6 +3176,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Düğme ekle"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Ekran görüntüleri klasörüne taşı"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Bölge yakala"
 
@@ -3322,6 +3337,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Dillerim: Windows profilinizdeki diller. Daha fazlası: Ayarlar > Saat ve dil > Dil ve bölge"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "Gezgin'in sağ tık menüsünde göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "Dosyalarda \"Captare ile yükle\", resimlerde \"Captare ile düzenle\" (Windows 11: Daha fazla seçenek göster altında)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "Gönder menüsünde göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Captare'ye gönderilen dosyaları yükler"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "Özel yükleyici dosyalarını (.sxcu) aç"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "Bir ShareX yükleyici dosyasına çift tıklamak onu Captare'ye ekler"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows tümleştirmesi"
@@ -6903,6 +6936,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "İzlenen klasörler çalışmıyor"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Dosya ekran görüntüleri klasörüne taşınamıyor"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "İzlenen klasör bulunamadı"

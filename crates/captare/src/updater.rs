@@ -385,16 +385,24 @@ pub(crate) fn download(agent: &ureq::Agent, name: &str, url: &str, sha256: &str,
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut size = 0;
-    loop {
-        let n = reader.read(&mut buf).with_context(|| format!("downloading {name}"))?;
-        if n == 0 {
-            break;
+    let written = (|| -> Result<()> {
+        loop {
+            let n = reader.read(&mut buf).with_context(|| format!("downloading {name}"))?;
+            if n == 0 {
+                break;
+            }
+            size += n;
+            hasher.update(&buf[..n]);
+            std::io::Write::write_all(&mut file, &buf[..n])?;
         }
-        size += n;
-        hasher.update(&buf[..n]);
-        std::io::Write::write_all(&mut file, &buf[..n])?;
+        Ok(file.sync_all()?)
+    })();
+    if let Err(e) = written {
+        // A broken-off download isn't left behind (an AppImage's sits beside it).
+        drop(file);
+        let _ = std::fs::remove_file(dest);
+        return Err(e);
     }
-    file.sync_all()?;
     let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let matches = got.eq_ignore_ascii_case(sha256);
     log::info!("downloaded {name}: {size} bytes in {} ms, SHA-256 {got} {}", crate::trail::ms(t), if matches { "as expected".to_string() } else { format!("instead of {sha256}") });
@@ -480,7 +488,8 @@ pub fn start(cx: &mut App) {
         if available.is_empty() { "none" } else { &available },
         if state.skipped.is_empty() { "none" } else { &state.skipped }
     );
-    set_available(is_newer(&available, current()), cx);
+    // Not for a version the user chose to skip, as after a check.
+    set_available(is_newer(&available, current()) && available != state.skipped, cx);
     cx.spawn(async move |cx| {
         // Let the app settle (and the network come up at login) first.
         cx.background_executor().timer(Duration::from_secs(60)).await;

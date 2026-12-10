@@ -369,8 +369,12 @@ impl History {
     }
 
     /// Keep the favorites and the newest `max` other entries; returns the ids removed (so
-    /// their thumbnails can be deleted too).
+    /// their thumbnails can be deleted too). `max` 0 means no limit: as elsewhere in the
+    /// settings (a hand-edited `max_entries = 0` removed every entry, even the new one).
     pub fn trim(&self, max: u32) -> Result<Vec<i64>> {
+        if max == 0 {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn.prepare(
             "DELETE FROM history WHERE favorite = 0 AND id NOT IN (SELECT id FROM history WHERE favorite = 0 ORDER BY created DESC LIMIT ?1) RETURNING id",
         )?;
@@ -799,6 +803,9 @@ mod tests {
         // Wildcards from user input are literal.
         let r = h.query(&HistoryQuery { search: Some("%".into()), ..Default::default() }).unwrap();
         assert!(r.is_empty());
+        // No limit: nothing goes.
+        assert!(h.trim(0).unwrap().is_empty());
+        assert_eq!(h.count().unwrap(), 5);
         let mut removed = h.trim(2).unwrap();
         removed.sort();
         assert_eq!(removed, vec![1, 2, 3], "trim must report removed ids so thumbnails can go too");

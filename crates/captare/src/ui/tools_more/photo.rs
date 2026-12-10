@@ -1,6 +1,7 @@
 //! Photo editor: non-destructive adjustments (exposure, contrast, colour…) plus rotate,
-//! flip and crop, with a debounced live preview rendered from a downscaled copy. The
-//! same edit list is applied at full resolution when saving, copying or finishing.
+//! flip and crop, with a debounced live preview rendered from a downscaled copy (from the
+//! full image when sharpening, see [`render_preview`]). The same edit list is applied at
+//! full resolution when saving, copying or finishing.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -162,6 +163,18 @@ fn render_edits(img: &RgbaImage, e: &Edits) -> RgbaImage {
         out = apply_geo(out, g);
     }
     captare_image::effects::apply(out, &effects(&e.adj))
+}
+
+/// The preview picture. Sharpen works on neighbouring pixels, so on a downscaled copy it
+/// would look far stronger than in the saved file: with sharpening the edits run on the
+/// full image and only the result shrinks to the preview size.
+fn render_preview(source: &RgbaImage, base: &RgbaImage, e: &Edits) -> RgbaImage {
+    if e.adj.sharpen.round() < 1.0 || source.dimensions() == base.dimensions() {
+        return render_edits(base, e);
+    }
+    let full = render_edits(source, e);
+    let (w, h) = geo_dims(base.width(), base.height(), &e.geo);
+    captare_image::ops::resize(&full, w.max(1), h.max(1), image::imageops::FilterType::Triangle)
 }
 
 /// Whether a change of `key` goes on with the last one (a slider being dragged). Clicks, such
@@ -361,7 +374,7 @@ impl PhotoEditor {
 
     /// Re-render the preview after `delay_ms` unless another change supersedes it.
     fn refresh(&mut self, delay_ms: u64, cx: &mut Context<Self>) {
-        let Some(base) = self.base.clone() else {
+        let (Some(source), Some(base)) = (self.source.clone(), self.base.clone()) else {
             return;
         };
         self.preview_gen += 1;
@@ -374,7 +387,7 @@ impl PhotoEditor {
                     return;
                 }
             }
-            let img = cx.background_spawn(async move { crate::images::into_render(render_edits(&base, &edits)) }).await;
+            let img = cx.background_spawn(async move { crate::images::into_render(render_preview(&source, &base, &edits)) }).await;
             let _ = this.update(cx, |v, cx| {
                 if v.preview_gen == generation {
                     let old = v.preview.replace(img);
@@ -826,6 +839,24 @@ mod tests {
         assert_eq!(geo_dims(40, 20, &e.geo), (10, 20));
         // The same crop fractions give proportional results at preview size.
         assert_eq!(geo_dims(400, 200, &e.geo), (100, 200));
+    }
+
+    #[test]
+    fn sharpen_preview_matches_the_output() {
+        // A soft 1-px-scale texture: sharpening the shrunk copy would exaggerate it.
+        let src = RgbaImage::from_fn(400, 200, |x, y| {
+            let v = if (x / 2 + y / 2) % 2 == 0 { 120 } else { 136 };
+            image::Rgba([v, v, v, 255])
+        });
+        let base = captare_image::encode::thumbnail(&src, 100, 100);
+        let e = Edits { geo: vec![Geo::RotR], adj: Adjust { sharpen: 3.0, ..Default::default() } };
+        let shown = render_preview(&src, &base, &e);
+        assert_eq!(shown.dimensions(), geo_dims(base.width(), base.height(), &e.geo));
+        let expected = captare_image::ops::resize(&render_edits(&src, &e), shown.width(), shown.height(), image::imageops::FilterType::Triangle);
+        assert_eq!(shown, expected);
+        // Without sharpening the small copy is used as before.
+        let plain = Edits { geo: vec![], adj: Adjust { exposure: 0.3, ..Default::default() } };
+        assert_eq!(render_preview(&src, &base, &plain), render_edits(&base, &plain));
     }
 
     #[test]

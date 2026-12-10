@@ -556,6 +556,7 @@ fn seafile_login_upload_share() {
     let r = run("seafile", &env, &png()).unwrap();
     assert_eq!(r.url.as_deref(), Some("https://sea.example/f/abc/"));
     assert_eq!(r.updated_secrets[0], ("seafile.token".to_string(), "SEAT".to_string()));
+    assert_eq!(r.remote_name.as_deref(), Some("shot (1).png"));
     assert_eq!(get(&form(&rx.recv().unwrap()), "username").as_deref(), Some("u@x"));
     let mk = rx.recv().unwrap();
     assert_eq!(mk.header("authorization"), Some("Token SEAT"));

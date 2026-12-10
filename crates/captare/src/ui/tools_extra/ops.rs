@@ -304,10 +304,17 @@ fn read_frame(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
     captare_image::encode::decode(&out.stdout)
 }
 
+/// Where a stream-copy trim of `input` goes: its own container, or Matroska (which takes
+/// any stream) for a file without an extension ([`ext_of`] would say "png" there).
+fn trimmed_name(input: &Path) -> PathBuf {
+    let ext = input.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| !e.is_empty()).unwrap_or_else(|| "mkv".into());
+    input.with_file_name(format!("{}_trimmed.{ext}", input.file_stem().unwrap_or_default().to_string_lossy()))
+}
+
 /// Lossless (stream copy) trim. Cuts land on keyframes, as with any stream copy.
 pub(super) fn trim_copy(input: &Path, start: f64, end: f64, cancel: &AtomicBool) -> anyhow::Result<PathBuf> {
     captare_tools::proc::require_file(input)?;
-    let target = input.with_file_name(format!("{}_trimmed.{}", input.file_stem().unwrap_or_default().to_string_lossy(), ext_of(input)));
+    let target = trimmed_name(input);
     let (out, f) = fsutil::create_unique(&target)?;
     drop(f);
     let mut c = captare_tools::proc::tool_command(ffmpeg()?);
@@ -402,6 +409,12 @@ mod tests {
         assert_eq!(tried.take(), [7200.0, 7199.5]);
         assert!(or_just_before(0.2, read).is_err());
         assert_eq!(tried.take(), [0.2]);
+    }
+
+    #[test]
+    fn a_trimmed_video_keeps_a_video_container() {
+        assert_eq!(trimmed_name(Path::new("dir/clip.MP4")), Path::new("dir/clip_trimmed.mp4"));
+        assert_eq!(trimmed_name(Path::new("dir/clip")), Path::new("dir/clip_trimmed.mkv"));
     }
 
     #[test]

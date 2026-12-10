@@ -120,7 +120,8 @@ impl MainWindow {
                         )
                         .child(
                             small(format!("fx-up-{i}"), "chevron-up", tr("Move Up")).when(i == 0, |d| d.opacity(0.35)).on_click(move |_, _, cx| {
-                                if i > 0 {
+                                // The list may have shrunk since it was drawn (Reload Config).
+                                if i > 0 && i < AppState::config(cx).effect_presets.len() {
                                     AppState::update_config(cx, |c| c.effect_presets.swap(i, i - 1));
                                     cx.refresh_windows();
                                 }
@@ -250,7 +251,7 @@ fn import(cx: &mut App) {
                     return anyhow::Ok(None);
                 };
                 let meta = std::fs::metadata(&path)?;
-                anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{} is too large for a preset file", path.display());
+                anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", trf!("{path} is too large for a preset file", path = path.display()));
                 Ok(Some(std::fs::read_to_string(&path)?))
             })
             .await;

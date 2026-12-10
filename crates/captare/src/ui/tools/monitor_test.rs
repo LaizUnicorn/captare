@@ -92,7 +92,7 @@ fn open(monitors: Vec<Monitor>, cx: &mut App) {
             }
             cx.new(|cx| {
                 cx.observe(&model2, |_, _, cx| cx.notify()).detach();
-                MonitorTest { model: model2, image: None, pending: None, focus, primary: i == 0, last_move: Instant::now() }
+                MonitorTest { model: model2, image: None, pending: None, focus, primary: i == 0, last_move: Instant::now(), hint_timer: false }
             })
         });
         match res {
@@ -122,7 +122,12 @@ struct MonitorTest {
     /// Shows the control panel (the first monitor).
     primary: bool,
     last_move: Instant,
+    /// A repaint is due when the hint shown after a mouse move is to go away.
+    hint_timer: bool,
 }
+
+/// How long the hint stays after the mouse last moved (with the controls hidden).
+const HINT_FOR: Duration = Duration::from_secs(2);
 
 impl MonitorTest {
     /// Render the pattern for the current settings in the background (latest wins).
@@ -184,7 +189,14 @@ impl Render for MonitorTest {
                     _ => {}
                 }
             }))
-            .on_mouse_move(cx.listener(|v, _, _, _| v.last_move = Instant::now()))
+            .on_mouse_move(cx.listener(|v, _, _, cx| {
+                let shown = v.last_move.elapsed() < HINT_FOR;
+                v.last_move = Instant::now();
+                // Show the hint now (nothing else repaints the window while the mouse moves).
+                if v.primary && !shown && !v.model.read(cx).controls {
+                    cx.notify();
+                }
+            }))
             // Clicking the pattern itself (not the panel) shows hidden controls.
             .on_mouse_down(
                 MouseButton::Left,
@@ -210,7 +222,20 @@ impl Render for MonitorTest {
             }));
         if self.primary && controls {
             root = root.child(div().absolute().top(px(24.0)).left_0().w_full().flex().justify_center().child(self.panel(pattern, &theme, cx)));
-        } else if self.primary && self.last_move.elapsed() < Duration::from_secs(2) {
+        } else if self.primary && self.last_move.elapsed() < HINT_FOR {
+            if !self.hint_timer {
+                // Paint again once it is due to go (moving on keeps it: checked then).
+                self.hint_timer = true;
+                let left = HINT_FOR.saturating_sub(self.last_move.elapsed()) + Duration::from_millis(50);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(left).await;
+                    let _ = this.update(cx, |v, cx| {
+                        v.hint_timer = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             root = root.child(
                 div()
                     .absolute()

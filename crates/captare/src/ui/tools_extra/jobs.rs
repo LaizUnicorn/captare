@@ -33,8 +33,11 @@ impl ExtraView {
         self.status.clear();
         match slot {
             Pick::Inputs => {
-                self.files.extend(files);
-                self.files.dedup();
+                for f in files {
+                    if !self.files.contains(&f) {
+                        self.files.push(f);
+                    }
+                }
                 self.files_changed(cx);
             }
             Pick::Single => {
@@ -374,6 +377,7 @@ impl ExtraView {
         .detach();
         cx.spawn(async move |this, cx| {
             let at = std::time::Instant::now();
+            let own = cancel.clone();
             let r = cx.background_spawn(async move { work(cancel, count) }).await;
             log::debug!("tool job {} after {} ms", if r.is_ok() { "done" } else { "failed" }, crate::trail::ms(at));
             let _ = this.update(cx, |v, cx| {
@@ -382,6 +386,11 @@ impl ExtraView {
                     Ok(t) => {
                         v.status.clear();
                         done(v, t, cx)
+                    }
+                    // Stopped with Cancel: not a failure.
+                    Err(_) if own.load(Ordering::Relaxed) => {
+                        log::info!("tool job cancelled");
+                        v.status = tr("Cancelled").into();
                     }
                     Err(e) => {
                         crate::trail::error("tool failed", &e);
@@ -434,6 +443,7 @@ impl ExtraView {
             Err(e) => {
                 crate::trail::error("tool failed", &e);
                 self.status = format!("{e:#}");
+                cx.notify();
                 return;
             }
         };
@@ -571,13 +581,13 @@ impl ExtraView {
     pub(super) fn make_icon(&mut self, cx: &mut Context<Self>) {
         let Some(src) = self.source.clone() else {
             self.status = tr("Choose an image first").into();
-            return;
+            return cx.notify();
         };
         let mut sizes = self.ico_sizes.clone();
         sizes.sort_unstable();
         if sizes.is_empty() {
             self.status = tr("Select at least one size").into();
-            return;
+            return cx.notify();
         }
         let name = self.files.first().and_then(|p| p.file_stem()).map(|s| format!("{}.ico", s.to_string_lossy())).unwrap_or_else(|| "icon.ico".into());
         self.job(
@@ -607,7 +617,7 @@ impl ExtraView {
             Err(e) => {
                 crate::trail::error("cannot name the copy without metadata", &e);
                 self.status = format!("{e:#}");
-                return;
+                return cx.notify();
             }
         };
         let png_compression = AppState::config(cx).output.png_compression;
@@ -634,7 +644,7 @@ impl ExtraView {
     pub(super) fn make_gif(&mut self, cx: &mut Context<Self>) {
         if self.files.len() < 2 {
             self.status = tr("Add at least two images").into();
-            return;
+            return cx.notify();
         }
         let files = self.files.clone();
         let (delay, scale, looping) = (self.gif_delay.clamp(20, 60_000), self.gif_scale.clamp(5, 400), self.gif_loop);
@@ -663,7 +673,7 @@ impl ExtraView {
         let (start, end) = (self.t_start.max(0.0), self.t_end.min(info.duration_secs.max(0.0)));
         if end - start < 0.1 {
             self.status = tr("The end must be after the start").into();
-            return;
+            return cx.notify();
         }
         let copy = self.copy_streams;
         self.job(

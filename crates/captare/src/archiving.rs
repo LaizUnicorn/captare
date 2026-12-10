@@ -486,6 +486,9 @@ pub fn scratch_dir() -> PathBuf {
     captare_core::paths::cache_dir().join("run").join("archive-view")
 }
 
+/// The start of the name of a `captare archive extract` folder in [`scratch_dir`].
+pub const CLI_SCRATCH: &str = "cli-";
+
 /// What a run works with; only for the one holding [`lock_file`].
 pub fn work_dir() -> PathBuf {
     scratch_dir().join("work")
@@ -502,7 +505,10 @@ pub fn clean_viewed(opened: &HashSet<i64>) {
     let dir = scratch_dir();
     let files = dir.join("open");
     let keep = opened.iter().map(|id| files.join(id.to_string())).chain(["remote", "links"].map(|d| dir.join(d))).chain([work_dir()]).collect::<HashSet<_>>();
-    clean(&dir, &|p| keep.contains(p));
+    // Nor what a `captare archive extract` running now works with (its own folder,
+    // removed when it ends; leftovers go at the app's next start).
+    let cli = |p: &Path| p.parent() == Some(dir.as_path()) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(CLI_SCRATCH));
+    clean(&dir, &|p| keep.contains(p) || cli(p));
 }
 
 fn clean(dir: &Path, keep: &dyn Fn(&Path) -> bool) {

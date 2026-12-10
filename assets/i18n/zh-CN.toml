@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "没有足够旧的文件需要归档"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "自上次完整备份以来没有变化"
+
+# crates/captare/src/backup.rs
 "The backup destination {name} no longer exists; choose another in Settings → Backup" = "备份目标 {name} 已不存在；请在“设置 → 备份”中选择其他目标"
 
 # crates/captare/src/backup.rs
@@ -1561,6 +1564,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "无法重命名文件：{error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} 已存在"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "在更大的窗口中播放"
 
@@ -2600,6 +2606,9 @@
 "Add Account" = "添加账户"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "已有同名账户"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "无法添加账户"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2709,6 +2718,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "导入效果预设"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} 太大，不能作为预设文件"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "已导入 {names}。"
@@ -3180,6 +3192,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "添加按钮"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "移动到截图文件夹"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "捕获区域"
 
@@ -3338,6 +3353,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "我的语言：你的 Windows 配置文件中的语言。添加更多：设置 > 时间和语言 > 语言和区域"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "显示在资源管理器右键菜单中"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "文件上显示“使用 Captare 上传”，图片上显示“使用 Captare 编辑”（Windows 11：在“显示更多选项”中）"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "显示在“发送到”菜单中"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "上传发送到 Captare 的文件"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "打开自定义上传器文件 (.sxcu)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "双击 ShareX 自定义上传器文件即可将其添加到 Captare"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows 集成"
@@ -6919,6 +6952,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "监视文件夹无法工作"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "无法将文件移动到截图文件夹"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "找不到监视文件夹"

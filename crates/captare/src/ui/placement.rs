@@ -80,6 +80,28 @@ fn visible(b: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
     })
 }
 
+/// `b` moved, and shrunk if need be, onto the screen that shows most of it, unless every
+/// corner already is on a screen (a window spread over two monitors stays as it was).
+/// A window left bigger than a screen that has since changed would otherwise open with
+/// its title bar buttons out of reach.
+fn onto_screen(b: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    let on = |p: gpui::Point<Pixels>| screens.iter().any(|s| s.contains(&p));
+    let inset = px(1.0);
+    let corners = [b.origin, point(b.right() - inset, b.top()), point(b.left(), b.bottom() - inset), point(b.right() - inset, b.bottom() - inset)];
+    if corners.into_iter().all(on) {
+        return b;
+    }
+    let area = |s: &Bounds<Pixels>| {
+        let i = b.intersect(s).size;
+        f32::from(i.width).max(0.0) * f32::from(i.height).max(0.0)
+    };
+    let Some(s) = screens.iter().max_by(|a, c| area(a).total_cmp(&area(c))) else { return b };
+    let sz = size(b.size.width.min(s.size.width), b.size.height.min(s.size.height));
+    let x = b.left().max(s.left()).min(s.right() - sz.width);
+    let y = b.top().max(s.top()).min(s.bottom() - sz.height);
+    Bounds::new(point(x, y), sz)
+}
+
 /// Where `default` (the window's own choice) should open instead, if it was left
 /// somewhere that is still on a screen.
 fn restored(saved: Option<Placement>, default: Bounds<Pixels>, remember: Remember, screens: &[Bounds<Pixels>], positions: bool) -> Option<WindowBounds> {
@@ -96,7 +118,7 @@ fn restored(saved: Option<Placement>, default: Bounds<Pixels>, remember: Remembe
         if !visible(b, screens) {
             return None;
         }
-        b
+        onto_screen(b, screens)
     } else {
         Bounds::centered_at(default.center(), size)
     };
@@ -191,6 +213,14 @@ mod tests {
         // Questions keep their size and state; without positions the size still counts.
         assert_eq!(restored(p(100.0, 50.0, State::Maximized), default, Remember::Place, &screens, true), Some(WindowBounds::Windowed(b(100.0, 50.0, 1100.0, 720.0))));
         assert_eq!(restored(p(100.0, 50.0, State::Normal), default, Remember::All, &[], false), Some(WindowBounds::Windowed(Bounds::centered_at(default.center(), size(px(960.0), px(1040.0))))));
+        // Left bigger than the screen it is on now: brought onto it, whole.
+        let big = Some(Placement { x: 100.0, y: 100.0, w: 2400.0, h: 1500.0, state: State::Normal });
+        assert_eq!(restored(big, default, Remember::All, &screens[..1], true), Some(WindowBounds::Windowed(b(0.0, 0.0, 1920.0, 1040.0))));
+        // Spread over both monitors on purpose: left alone.
+        let spread = Some(Placement { x: 1500.0, y: 100.0, w: 1000.0, h: 800.0, state: State::Normal });
+        assert_eq!(restored(spread, default, Remember::All, &screens, true), Some(WindowBounds::Windowed(b(1500.0, 100.0, 1000.0, 800.0))));
+        // Hanging off the bottom: pulled up.
+        assert_eq!(restored(p(100.0, 500.0, State::Normal), default, Remember::All, &screens, true), Some(WindowBounds::Windowed(b(100.0, 0.0, 960.0, 1040.0))));
         assert_eq!(restored(Some(Placement { x: 0.0, y: 0.0, w: f32::NAN, h: 10.0, state: State::Normal }), default, Remember::All, &screens, true), None);
     }
 }

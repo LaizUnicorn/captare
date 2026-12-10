@@ -352,7 +352,11 @@ fn parse_tokens(resp: &Response) -> Result<Tokens> {
             );
             Ok(Tokens { access_token: a, refresh_token: refresh, expires_at: expires_in.map(|e| now + e).unwrap_or(0) })
         }
-        _ => bail!("token request failed (HTTP {}): {}", resp.status, error.unwrap_or_else(|| snippet(&resp.body))),
+        _ => {
+            let message = format!("token request failed (HTTP {}): {}", resp.status, error.unwrap_or_else(|| snippet(&resp.body)));
+            // A refused request (a spent or revoked refresh token, say) is not tried again.
+            if resp.is_success() { bail!(message) } else { Err(crate::HttpStatus { status: resp.status, message }.into()) }
+        }
     }
 }
 
@@ -486,7 +490,14 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     if let Some(s) = secret.as_deref() {
         form.push(("client_secret", s));
     }
-    let mut t = token_request(&token_url, &form, ctx.settings, ctx.cancel).inspect_err(|_| log::debug!("{id}: renewing the {} token failed", p.name))?;
+    let mut t = token_request(&token_url, &form, ctx.settings, ctx.cancel).map_err(|e| {
+        log::debug!("{id}: renewing the {} token failed", p.name);
+        // 400 invalid_grant / 401: the sign-in itself is no longer valid.
+        match e.downcast_ref::<crate::HttpStatus>().map(|s| s.status) {
+            Some(400 | 401) => e.context(format!("{} session expired; sign in again", p.name)),
+            _ => e,
+        }
+    })?;
     log::info!("{id}: {} sign-in renewed", p.name);
     if t.refresh_token.is_none() {
         t.refresh_token = Some(refresh.clone());
@@ -591,6 +602,10 @@ pub(crate) fn flickr_authorize(
     open_url(&format!("{}?oauth_token={}&perms=write", urls.authorize, pct(&req_token)))?;
     let tok = req_token.as_str();
     let cb = wait_for_redirect(&listener, cancel, &|q| param(q, "oauth_token") == Some(tok) || param(q, "denied") == Some(tok))?;
+    // Denying access sends back `denied=<request token>` and no `oauth_token`.
+    if g(&cb, "denied").as_deref() == Some(req_token.as_str()) {
+        bail!("Flickr sign-in was not approved");
+    }
     if g(&cb, "oauth_token").as_deref() != Some(req_token.as_str()) {
         bail!("Flickr sign-in response did not match this request");
     }
@@ -735,7 +750,33 @@ mod tests {
         let resp = Response { status: 200, headers: vec![], body: "access_token=abc&login=me".into(), url: String::new() };
         assert_eq!(parse_tokens(&resp).unwrap().access_token, "abc");
         let bad = Response { status: 400, headers: vec![], body: r#"{"error":"invalid_grant"}"#.into(), url: String::new() };
-        assert!(parse_tokens(&bad).unwrap_err().to_string().contains("invalid_grant"));
+        let e = parse_tokens(&bad).unwrap_err();
+        assert!(e.to_string().contains("invalid_grant"));
+        // Refused: the same request would be refused again.
+        assert!(!crate::is_retryable(&e));
+        let busy = Response { status: 503, headers: vec![], body: "busy".into(), url: String::new() };
+        assert!(crate::is_retryable(&parse_tokens(&busy).unwrap_err()));
+    }
+
+    #[test]
+    fn flickr_denied_says_so() {
+        let (base, _rx) = serve(1, |_| Reply::ok("oauth_callback_confirmed=true&oauth_token=REQ&oauth_token_secret=S"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let redirect = format!("http://127.0.0.1:{port}/callback");
+        let r2 = redirect.clone();
+        let browser = move |_: &str| -> Result<()> {
+            let t = format!("{r2}?denied=REQ");
+            std::thread::spawn(move || {
+                let _ = ureq::get(&t).call();
+            });
+            Ok(())
+        };
+        let urls = OAuth1Urls { request_token: "", authorize: "https://a.invalid/authorize", access_token: "" };
+        let urls = OAuth1Urls { request_token: Box::leak(format!("{base}/request").into_boxed_str()), ..urls };
+        let cancel = AtomicBool::new(false);
+        let Err(e) = flickr_authorize(urls, "K", "S", listener, &redirect, &insecure_settings(), &browser, &cancel) else { panic!("signed in") };
+        assert!(e.to_string().contains("not approved"), "{e:#}");
     }
 
     #[test]

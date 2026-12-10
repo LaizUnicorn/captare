@@ -25,18 +25,21 @@ impl Editor {
     }
 
     /// Like [`Editor::push_undo`], but repeated edits with the same `tag` in quick
-    /// succession (key repeat while nudging) share one undo step.
+    /// succession (key repeat while nudging) to the same selected shapes share one
+    /// undo step.
     pub(super) fn push_undo_coalesced(&mut self, tag: &'static str) {
         let now = std::time::Instant::now();
-        if let Some((t, at)) = self.undo_tag
-            && t == tag
-            && now.duration_since(at).as_millis() < 900
+        let ids: Vec<u64> = self.sel.iter().filter_map(|i| self.doc.shapes.get(*i)).map(|s| s.id).collect();
+        if let Some((t, at, same)) = &self.undo_tag
+            && *t == tag
+            && *same == ids
+            && now.duration_since(*at).as_millis() < 900
         {
-            self.undo_tag = Some((tag, now));
+            self.undo_tag = Some((tag, now, ids));
             return;
         }
         self.push_undo();
-        self.undo_tag = Some((tag, now));
+        self.undo_tag = Some((tag, now, ids));
     }
 
     pub(super) fn rerender(&mut self, cx: &mut Context<Self>) {
@@ -121,6 +124,7 @@ impl Editor {
             self.future.push(std::mem::replace(&mut self.doc, prev));
             self.sel.clear();
             self.undo_tag = None;
+            self.restore_step_start();
             self.commit(cx);
         }
     }
@@ -131,7 +135,16 @@ impl Editor {
             self.history.push(std::mem::replace(&mut self.doc, next));
             self.sel.clear();
             self.undo_tag = None;
+            self.restore_step_start();
             self.commit(cx);
+        }
+    }
+
+    /// After undo or redo: "Start At" goes back to what the restored steps were
+    /// numbered from (steps are always renumbered from it, so the first one shows it).
+    fn restore_step_start(&mut self) {
+        if let Some(n) = first_step_number(&self.doc) {
+            self.prefs.step_start = n;
         }
     }
 
@@ -281,15 +294,23 @@ impl Editor {
             return;
         };
         let (w, h) = (img.width() as f32, img.height() as f32);
-        let (bw, bh) = self.base_size();
+        // Sized for, and by default centred on, the visible (cropped) part.
+        let region = self.doc.region();
+        let (bw, bh) = (region.w as f32, region.h as f32);
         let scale = (bw * 0.6 / w).min(bh * 0.6 / h).min(1.0);
         let (sw, sh) = (w * scale, h * scale);
-        let at = at.unwrap_or(IPoint { x: bw / 2.0, y: bh / 2.0 });
+        let at = at.unwrap_or(IPoint { x: region.x as f32 + bw / 2.0, y: region.y as f32 + bh / 2.0 });
         let origin = if corner { at } else { IPoint { x: at.x - sw / 2.0, y: at.y - sh / 2.0 } };
         let mut s = self.new_shape(ShapeKind::Image { png: Arc::new(png) }, origin);
         s.end = IPoint { x: origin.x + sw, y: origin.y + sh };
         self.tool = Tool::Select;
         self.add_shape(s, cx);
+    }
+
+    /// The centre of the visible (cropped) part of the image, in base coordinates.
+    pub(super) fn visible_centre(&self) -> IPoint {
+        let r = self.doc.region();
+        IPoint::new(r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0)
     }
 
     pub(super) fn insert_from_screen(&mut self, at: IPoint, cx: &mut Context<Self>) {
@@ -345,8 +366,9 @@ impl Editor {
     }
 
     fn insert_text(&mut self, t: String, cx: &mut Context<Self>) {
-        let (bw, bh) = self.base_size();
-        let at = IPoint { x: bw / 3.0, y: bh / 3.0 };
+        // In the visible (cropped) part.
+        let region = self.doc.region();
+        let at = IPoint { x: region.x as f32 + region.w as f32 / 3.0, y: region.y as f32 + region.h as f32 / 3.0 };
         let bg = self.tool == Tool::TextBackground;
         let s = self.new_shape(ShapeKind::Text { text: t, background: bg, outline: !bg }, at);
         self.add_shape(s, cx);
@@ -598,6 +620,11 @@ fn scale_box(s: &mut Shape, k: f32) {
     (s.start, s.end) = (at(s.start), at(s.end));
 }
 
+/// The number of the first step marker in drawing order, if there is one.
+fn first_step_number(doc: &Document) -> Option<u32> {
+    doc.shapes.iter().find_map(|s| if let ShapeKind::Step { number } = s.kind { Some(number) } else { None })
+}
+
 /// How much image memory the undo history may hold (ShareX's editor keeps a similar
 /// limit): about four 4K screenshots' worth of whole-image changes beyond the current one.
 const UNDO_MEMORY_LIMIT: usize = 512 * 1024 * 1024;
@@ -630,6 +657,18 @@ mod edit_tests {
         assert_eq!(out.get_pixel(0, 50)[0], 255, "untouched outside it");
         let out = effect_on(&white, captare_core::Rect::new(0, 0, 100, 100), &e);
         assert!(out.get_pixel(0, 50)[0] < 240);
+    }
+
+    #[test]
+    fn start_at_follows_the_first_step() {
+        let mut doc = Document::new(RgbaImage::new(10, 10));
+        assert_eq!(first_step_number(&doc), None);
+        doc.shapes.push(Shape::new(ShapeKind::Rectangle, IPoint::new(0.0, 0.0), IPoint::new(5.0, 5.0), Style::default()));
+        for _ in 0..2 {
+            doc.shapes.push(Shape::new(ShapeKind::Step { number: 0 }, IPoint::new(1.0, 1.0), IPoint::new(1.0, 1.0), Style::default()));
+        }
+        doc.renumber_steps(7);
+        assert_eq!(first_step_number(&doc), Some(7));
     }
 
     #[test]

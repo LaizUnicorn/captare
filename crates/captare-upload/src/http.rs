@@ -423,12 +423,14 @@ impl Response {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
+    /// The body as JSON. When it is not JSON and the status is an error, the error is an
+    /// [`crate::HttpStatus`], so a 4xx answer is not tried again (see [`crate::is_retryable`]).
     pub fn json(&self) -> Result<serde_json::Value> {
-        serde_json::from_str(&self.body).with_context(|| {
+        serde_json::from_str(&self.body).map_err(|e| {
             if self.is_success() {
-                format!("invalid JSON response: {}", snippet(&self.body))
+                anyhow::Error::new(e).context(format!("invalid JSON response: {}", snippet(&self.body)))
             } else {
-                format!("server returned HTTP {}: {}", self.status, snippet(&self.body))
+                crate::HttpStatus { status: self.status, message: format!("server returned HTTP {}: {}", self.status, snippet(&self.body)) }.into()
             }
         })
     }
@@ -437,7 +439,7 @@ impl Response {
         if self.is_success() {
             Ok(self)
         } else {
-            Err(anyhow!("server returned HTTP {}: {}", self.status, snippet(&self.body)))
+            Err(crate::HttpStatus { status: self.status, message: format!("server returned HTTP {}: {}", self.status, snippet(&self.body)) }.into())
         }
     }
 }
@@ -1009,8 +1011,18 @@ mod tests {
     #[test]
     fn json_error_mentions_status() {
         let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new() };
-        let e = format!("{:#}", r.json().unwrap_err());
+        let err = r.json().unwrap_err();
+        let e = format!("{err:#}");
         assert!(e.contains("HTTP 503") && e.contains("Service Unavailable"), "{e}");
+        assert!(crate::is_retryable(&err));
+        // A 4xx page that is not JSON is the server's final answer: not tried again.
+        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), url: String::new() };
+        let err = r.json().unwrap_err();
+        assert_eq!(err.downcast_ref::<crate::HttpStatus>().map(|s| s.status), Some(403));
+        assert!(!crate::is_retryable(&err));
+        // A 2xx answer that is not JSON stays a plain error.
+        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), url: String::new() };
+        assert!(r.json().unwrap_err().downcast_ref::<crate::HttpStatus>().is_none());
     }
 
     #[test]

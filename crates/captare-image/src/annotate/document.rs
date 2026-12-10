@@ -274,7 +274,48 @@ impl Document {
 
     /// Topmost shape under `p` (image coordinates).
     pub fn shape_at(&self, p: Point) -> Option<usize> {
-        self.shapes.iter().rposition(|s| s.hit_test(p, 4.0))
+        self.shape_at_within(p, 4.0)
+    }
+
+    /// Topmost shape under `p` (image coordinates), counting a miss by up to
+    /// `tolerance` image pixels as a hit. A view zoomed out passes a larger tolerance,
+    /// so thin shapes stay as easy to click as on screen.
+    pub fn shape_at_within(&self, p: Point, tolerance: f32) -> Option<usize> {
+        let tol = if tolerance.is_finite() { tolerance.clamp(0.0, 10_000.0) } else { 4.0 };
+        self.shapes.iter().rposition(|s| s.hit_test(p, tol))
+    }
+
+    /// The color shown at image point `p`, annotations included, or `None` when the
+    /// point is outside the visible (cropped) image. Only a small area around the
+    /// point is rendered.
+    pub fn color_at(&self, p: Point) -> Option<Rgba> {
+        const AROUND: i32 = 64;
+        if !p.x.is_finite() || !p.y.is_finite() {
+            return None;
+        }
+        let region = self.region();
+        let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+        if x < region.x || y < region.y || x >= region.right() || y >= region.bottom() {
+            return None;
+        }
+        let area = Rect::new(x - AROUND, y - AROUND, 2 * AROUND + 1, 2 * AROUND + 1).intersect(&region)?;
+        let mut part = self.clone();
+        part.crop = Some(area);
+        part.canvas_padding = 0;
+        let img = part.render();
+        img.get_pixel_checked((x - area.x) as u32, (y - area.y) as u32).map(|px| Rgba(px.0))
+    }
+
+    /// A copy of `s` that no longer depends on this document's image: a cloned area
+    /// becomes a picture of the pixels it shows now. Other shapes are copied as they are.
+    pub fn detached(&self, s: &Shape) -> Shape {
+        let mut t = s.clone();
+        if let ShapeKind::Clone { source } = &s.kind
+            && let Ok(png) = crate::encode::encode_png(&crate::tools::crop(&self.base, *source))
+        {
+            t.kind = ShapeKind::Image { png: Arc::new(png) };
+        }
+        t
     }
 
     /// Number step markers in drawing order starting at `start` (ShareX keeps steps

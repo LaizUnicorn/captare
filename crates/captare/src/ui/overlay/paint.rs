@@ -57,30 +57,46 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
     let cell = zoom as f32;
     let total = n as f32 * cell;
     let (ox, oy) = mag_origin(cur, total, bounds.size);
+    // On whole pixels, so neighbouring cells meet without a seam.
+    let (ox, oy) = (ox.round(), oy.round());
     let frame = Bounds::new(point(px(ox), px(oy)), size(px(total), px(total)));
     let radius = total / 2.0;
     let (cxm, cym) = (ox + radius, oy + radius);
-    let frame_radius = if circle { radius + 2.0 } else { 6.0 };
-    window.paint_quad(fill(frame.dilate(px(2.0)), gpui::rgb(0x000000)).corner_radii(px(frame_radius)));
+    if circle {
+        // ShareX's round magnifier: a white ring around the pixels...
+        window.paint_quad(fill(frame.dilate(px(1.0)), gpui::rgb(0xffffff)).corner_radii(px(radius + 1.0)));
+    } else {
+        window.paint_quad(fill(frame.dilate(px(2.0)), gpui::rgb(0x000000)).corner_radii(px(6.0)));
+    }
     for (i, p) in pixels.iter().enumerate() {
-        let x = (i as u32 % n) as f32 * cell;
-        let y = (i as u32 / n) as f32 * cell;
+        let x = ox + (i as u32 % n) as f32 * cell;
+        let y = oy + (i as u32 / n) as f32 * cell;
         let c = p.map(|c| gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]]))).unwrap_or(gpui::rgb(0x202020));
-        let mut q = Bounds::new(point(px(ox + x), px(oy + y)), size(px(cell), px(cell)));
+        let q = Bounds::new(point(px(x), px(y)), size(px(cell), px(cell)));
         if circle {
-            // Clip cells to the circle: skip cells fully outside, trim edge cells to a chord.
-            let (qx0, qx1) = (ox + x, ox + x + cell);
-            let yc = (oy + y + cell / 2.0) - cym;
-            if yc.abs() >= radius {
+            // The round magnifier ends exactly on its circle, as ShareX's does: cells across
+            // the edge are cut along the curve (no square corners outside the border).
+            let corners = [(x, y), (x + cell, y), (x, y + cell), (x + cell, y + cell)];
+            let inside = |(px_, py_): (f32, f32)| (px_ - cxm).hypot(py_ - cym) <= radius;
+            if !corners.into_iter().all(inside) {
+                let near = (x.max(cxm.min(x + cell)) - cxm).hypot(y.max(cym.min(y + cell)) - cym);
+                if near >= radius {
+                    continue;
+                }
+                let poly = clip_to_disc(&[(x, y), (x + cell, y), (x + cell, y + cell), (x, y + cell)], (cxm, cym), radius);
+                if poly.len() >= 3 {
+                    let mut pb = PathBuilder::fill();
+                    pb.move_to(point(px(poly[0].0), px(poly[0].1)));
+                    for &(a, b) in &poly[1..] {
+                        pb.line_to(point(px(a), px(b)));
+                    }
+                    pb.close();
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, c);
+                    }
+                }
                 continue;
             }
-            let half = (radius * radius - yc * yc).sqrt();
-            let (lx, rx) = (cxm - half, cxm + half);
-            let (a, b) = (qx0.max(lx), qx1.min(rx));
-            if b <= a {
-                continue;
-            }
-            q = Bounds::new(point(px(a), px(oy + y)), size(px(b - a), px(cell)));
         }
         window.paint_quad(fill(q, c));
     }
@@ -105,7 +121,45 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
     }
     let c = (n / 2) as f32 * cell;
     window.paint_quad(crate::ui::widgets::outline(Bounds::new(point(px(ox + c), px(oy + c)), size(px(cell), px(cell))), gpui::rgb(0xffffff), gpui::BorderStyle::Solid));
-    window.paint_quad(crate::ui::widgets::outline(frame, accent, gpui::BorderStyle::Solid).corner_radii(px(if circle { radius } else { 4.0 })));
+    if circle {
+        // ...and a thin black one on their edge.
+        window.paint_quad(crate::ui::widgets::outline(frame, gpui::rgb(0x000000), gpui::BorderStyle::Solid).corner_radii(px(radius)));
+    } else {
+        window.paint_quad(crate::ui::widgets::outline(frame, accent, gpui::BorderStyle::Solid).corner_radii(px(4.0)));
+    }
+}
+
+/// The part of the convex polygon `poly` inside the circle at `c` with radius `r` (the
+/// circle as a 128-sided polygon; clipped edge by edge, Sutherland-Hodgman).
+fn clip_to_disc(poly: &[(f32, f32)], c: (f32, f32), r: f32) -> Vec<(f32, f32)> {
+    const SIDES: usize = 128;
+    let at = |k: usize| {
+        let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+        (c.0 + r * a.cos(), c.1 + r * a.sin())
+    };
+    let mut out = poly.to_vec();
+    for k in 0..SIDES {
+        if out.is_empty() {
+            break;
+        }
+        let (a, b) = (at(k), at(k + 1));
+        // Inside: on the circle's side of the edge a→b (the centre's side).
+        let side = |p: (f32, f32)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        let keep = side(c).signum();
+        let input = std::mem::take(&mut out);
+        for (i, &p) in input.iter().enumerate() {
+            let q = input[(i + 1) % input.len()];
+            let (sp, sq) = (side(p) * keep, side(q) * keep);
+            if sp >= 0.0 {
+                out.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let t = sp / (sp - sq);
+                out.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
+            }
+        }
+    }
+    out
 }
 
 /// Length of one dash plus its gap, in logical pixels.
@@ -163,6 +217,19 @@ pub(super) fn ease_out(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cells_are_cut_along_the_circle() {
+        let area = |p: &[(f32, f32)]| (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum::<f32>().abs() / 2.0;
+        // A cell well inside stays whole; one outside goes; one across the edge is cut.
+        let cell = |x: f32, y: f32| [(x, y), (x + 10.0, y), (x + 10.0, y + 10.0), (x, y + 10.0)];
+        assert!((area(&clip_to_disc(&cell(-5.0, -5.0), (0.0, 0.0), 50.0)) - 100.0).abs() < 0.01);
+        assert!(clip_to_disc(&cell(60.0, 60.0), (0.0, 0.0), 50.0).len() < 3);
+        let cut = clip_to_disc(&cell(30.0, 30.0), (0.0, 0.0), 50.0);
+        assert!(area(&cut) > 1.0 && area(&cut) < 100.0);
+        // Nothing of it outside the circle.
+        assert!(cut.iter().all(|p| p.0.hypot(p.1) <= 50.01));
+    }
 
     #[test]
     fn perimeter_spans_cover_corners() {

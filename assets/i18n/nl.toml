@@ -124,6 +124,9 @@
 "Nothing is old enough to archive" = "Niets is oud genoeg om te archiveren"
 
 # crates/captare/src/backup.rs
+"Nothing has changed since the last full backup" = "Er is niets veranderd sinds de laatste volledige back-up"
+
+# crates/captare/src/backup.rs
 "The backup destination {name} no longer exists; choose another in Settings → Backup" = "De back-upbestemming {name} bestaat niet meer; kies een andere in Instellingen → Back-up"
 
 # crates/captare/src/backup.rs
@@ -1561,6 +1564,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Kan het bestand niet hernoemen: {error}"
 
+# crates/captare/src/ui/history_window/mod.rs
+"{path} already exists" = "{path} bestaat al"
+
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Afspelen in een groter venster"
 
@@ -2600,6 +2606,9 @@
 "Add Account" = "Account toevoegen"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
+"there is already an account with this name" = "er is al een account met deze naam"
+
+# crates/captare/src/ui/main_window/pages/destinations.rs
 "Cannot add the account" = "Kan het account niet toevoegen"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -2709,6 +2718,9 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Import Effect Presets" = "Effectvoorinstellingen importeren"
+
+# crates/captare/src/ui/main_window/pages/effects.rs
+"{path} is too large for a preset file" = "{path} is te groot voor een voorinstellingenbestand"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Imported {names}." = "{names} geïmporteerd."
@@ -3180,6 +3192,9 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Knop toevoegen"
 
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Move to Screenshots Folder" = "Verplaatsen naar map met schermafdrukken"
+
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Capture Region" = "Gebied vastleggen"
 
@@ -3338,6 +3353,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "Mijn talen: die van je Windows-profiel. Meer: Instellingen > Tijd en taal > Taal en regio"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in Explorer's Right-Click Menu" = "Tonen in het snelmenu van Verkenner"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" on files, \"Edit with Captare\" on pictures (Windows 11: under Show more options)" = "\"Uploaden met Captare\" bij bestanden, \"Bewerken met Captare\" bij afbeeldingen (Windows 11: onder Meer opties weergeven)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show in the Send To Menu" = "Tonen in het menu Kopiëren naar"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Uploads the files sent to Captare" = "Uploadt de bestanden die naar Captare zijn gestuurd"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Open Custom Uploader Files (.sxcu)" = "Bestanden van aangepaste uploaders (.sxcu) openen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Double-clicking a ShareX custom uploader file adds it to Captare" = "Dubbelklikken op een ShareX-uploaderbestand voegt het toe aan Captare"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Windows Integration" = "Windows-integratie"
@@ -6919,6 +6952,9 @@
 
 # crates/captare/src/app.rs
 "Watch folders aren't working" = "Gevolgde mappen werken niet"
+
+# crates/captare/src/app.rs
+"Cannot move the file to the screenshots folder" = "Kan het bestand niet naar de map met schermafdrukken verplaatsen"
 
 # crates/captare/src/app.rs
 "Watch folder not found" = "Gevolgde map niet gevonden"

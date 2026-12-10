@@ -26,6 +26,8 @@ impl OverlayView {
     pub(super) fn preview_points(&self, s: &Shape) -> Vec<Point<Pixels>> {
         match &s.kind {
             ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => points.iter().map(|p| self.local(p.x, p.y)).collect(),
+            // Bent lines and arrows: points along the curve.
+            ShapeKind::Line | ShapeKind::Arrow { .. } => s.line_points().iter().map(|p| self.local(p.x, p.y)).collect(),
             _ => vec![self.local(s.start.x, s.start.y), self.local(s.end.x, s.end.y)],
         }
     }
@@ -74,7 +76,7 @@ impl Render for OverlayView {
         let selection = s.selection;
         let hovered = s.hovered_window.and_then(|i| s.windows.get(i)).map(|w| RectF::from_rect(w.logical));
         let cursor = s.cursor;
-        let on_this_monitor = self.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32);
+        let on_this_monitor = self.monitor.logical.contains(cursor.0.floor() as i32, cursor.1.floor() as i32);
         let dragging = s.drag.is_some() || s.adrag.is_some();
         let ruler = s.ruler;
         let annotate = s.annotate;
@@ -138,7 +140,7 @@ impl Render for OverlayView {
             OverlayMode::Ruler => tr("Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"),
         };
         let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
-        let cursor_monitor = s.layout.monitor_at(cursor.0 as i32, cursor.1 as i32).map(|m| m.name == self.monitor.name);
+        let cursor_monitor = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| m.name == self.monitor.name);
         let hint_here = cursor_monitor.unwrap_or(first_monitor);
         let image = (mode != OverlayMode::Transparent).then(|| s.layers.get(self.index).map(|l| l.composite.clone().unwrap_or_else(|| l.original.clone()))).flatten();
         let mon = self.monitor.clone();
@@ -148,14 +150,11 @@ impl Render for OverlayView {
         let sess = self.session.clone();
 
         // Annotation overlays in local coordinates.
-        let preview = match &s.adrag {
-            Some(ADrag::Draw(shape)) => Some((shape.clone(), self.preview_points(shape))),
-            Some(ADrag::Move { index, .. } | ADrag::Handle { index, .. }) => {
-                // The composite lags behind while dragging: outline the live geometry.
-                s.shapes.get(*index).map(|sh| (sh.clone(), self.preview_points(sh)))
-            }
-            _ => None,
-        };
+        // The edited shape drawn exactly: a patch over the composite, in screenshot pixels.
+        let shot_width = s.shots.get(self.index).map(|m| m.image.width()).unwrap_or(1).max(1) as f32;
+        let patch = s.layers.get(self.index).and_then(|l| l.patch.clone());
+        // Until the first patch arrives: a quick outline of the live geometry.
+        let preview = if patch.is_some() { None } else { s.live_shape().map(|sh| { let pts = self.preview_points(&sh); (sh, pts) }) };
         let clone_rect = match &s.adrag {
             Some(ADrag::Clone { start, end }) => Some(self.local_rect(RectF::from_points(*start, *end))),
             _ => None,
@@ -177,21 +176,25 @@ impl Render for OverlayView {
             };
         let toolbar_local = s.toolbar_pos.map(|(x, y)| self.local(x, y));
         let grabbing = s.toolbar_grab.is_some();
+        let (color, width_level, font_level, strength_level) = s.shown_style();
         let tb_state = ToolbarState {
             tool,
             opts: s.options_tool().opts(),
-            color: s.current_color(),
-            width_level: s.width_level,
-            font_level: s.font_level,
-            strength_level: s.strength_level,
+            color,
+            width_level,
+            font_level,
+            strength_level,
             can_undo: !s.history.is_empty(),
             can_redo: !s.future.is_empty(),
             has_selected: s.selected_shape.is_some(),
         };
         let text_edit =
-            s.text_edit.as_ref().filter(|t| self.monitor.logical.contains(t.at.0 as i32, t.at.1 as i32)).map(|t| (self.local(t.at.0, t.at.1), t.state.clone(), t.balloon));
-        let text_style = (s.style.stroke, FONT_SIZES[s.font_level]);
-        let emoji_at = s.emoji_at.filter(|p| self.monitor.logical.contains(p.0 as i32, p.1 as i32)).map(|p| self.local(p.0, p.1));
+            s.text_edit.as_ref().filter(|t| self.monitor.logical.contains(t.at.0.floor() as i32, t.at.1.floor() as i32)).map(|t| (self.local(t.at.0, t.at.1), t.state.clone(), t.balloon));
+        let text_style = match s.text_edit.as_ref().and_then(|t| t.index).and_then(|i| s.shapes.get(i)) {
+            Some(sh) => (sh.style.stroke, sh.style.font_size / self.units()),
+            None => (s.style.stroke, FONT_SIZES[s.font_level]),
+        };
+        let emoji_at = s.emoji_at.filter(|p| self.monitor.logical.contains(p.0.floor() as i32, p.1.floor() as i32)).map(|p| self.local(p.0, p.1));
 
         // Convert selection etc. to local coordinates.
         let sel_local = selection.map(|r| self.local_rect(r));
@@ -240,11 +243,37 @@ impl Render for OverlayView {
                     this.refocus(window, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                let p = this.global(ev.position);
-                this.session.update(cx, |s, cx| s.on_move(p, ev.modifiers, cx));
-            }))
+            // Moves and the release reach the surface the press was on even when the
+            // pointer is over another monitor (Windows keeps the mouse there during a
+            // drag), so they are taken wherever the pointer is.
+            .on_mouse_move_all({
+                let view = cx.entity().downgrade();
+                move |ev: &MouseMoveEvent, phase, _, _, cx: &mut App| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    let _ = view.update(cx, |this, cx| {
+                        let p = this.global(ev.position);
+                        this.session.update(cx, |s, cx| {
+                            // A release that never arrived (it happened outside every
+                            // surface): end the drag instead of carrying on with no
+                            // button held.
+                            if ev.pressed_button != Some(MouseButton::Left) && s.dragging() {
+                                s.on_up(p, cx);
+                            }
+                            s.on_move(p, ev.modifiers, cx)
+                        });
+                    });
+                }
+            })
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                    let p = this.global(ev.position);
+                    this.session.update(cx, |s, cx| s.on_up(p, cx));
+                }),
+            )
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                     let p = this.global(ev.position);
@@ -260,6 +289,11 @@ impl Render for OverlayView {
                     move |bounds, _, window, _cx| {
                         if let Some(image) = image.clone() {
                             let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, image, 0, false);
+                            if let Some((r, img)) = patch.clone() {
+                                let k = f32::from(bounds.size.width) / shot_width;
+                                let at = Bounds::new(bounds.origin + point(px(r.x as f32 * k), px(r.y as f32 * k)), size(px(r.w as f32 * k), px(r.h as f32 * k)));
+                                let _ = window.paint_image(bounds, at, Default::default(), 0.0, img, 0, false);
+                            }
                         }
                         // Everything else goes in a layer above the screenshot: within one
                         // layer gpui draws images after quads, which hid the dimming.
@@ -362,7 +396,7 @@ impl Render for OverlayView {
                 && (mode == OverlayMode::ColorPicker || (selection.is_none() && !dragging))
                 && let Some(c) = center_color
             {
-                let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0 as i32, cursor.1 as i32, c[0], c[1], c[2]);
+                let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0.floor() as i32, cursor.1.floor() as i32, c[0], c[1], c[2]);
                 let mag_size = mag_px as f32 * mag_zoom as f32;
                 let (lx, ly) = mag_origin(cur_local, mag_size, view);
                 let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
@@ -477,7 +511,12 @@ impl Render for OverlayView {
             );
         }
         if toolbar_here {
-            let tb = self.annotation_toolbar(&tb_state, &theme, cx);
+            let tb = self.annotation_toolbar(&tb_state, &theme, cx).on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    cx.defer_in(window, |this, window, cx| this.refocus(window, cx));
+                }),
+            );
             root = match toolbar_local {
                 Some(p) => root.child(div().absolute().left(p.x).top(p.y).opacity(fade).child(tb)),
                 None => root.child(div().absolute().top(px(12.0) - px(10.0 * (1.0 - open_t))).left_0().w_full().flex().justify_center().opacity(fade).child(tb)),

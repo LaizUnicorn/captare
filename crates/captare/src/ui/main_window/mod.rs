@@ -134,21 +134,21 @@ fn when_open(cx: &mut App, f: impl FnOnce(isize) + 'static) {
     cx.spawn(async move |cx| {
         for _ in 0..20 {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
-            let done = cx.update(|cx| {
-                let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return false };
+            let hwnd = cx.update(|cx| {
+                let h = cx.try_global::<MainHandle>().and_then(|m| m.0)?;
                 #[cfg(windows)]
                 let hwnd = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten();
                 #[cfg(not(windows))]
                 let hwnd = h.update(cx, |_, window, _| crate::ui::window::raise(window)).ok().map(|_| 0);
-                match (hwnd, f.take()) {
-                    (Some(hwnd), Some(f)) => {
-                        f(hwnd);
-                        true
-                    }
-                    _ => false,
-                }
+                hwnd
             });
-            if done {
+            // Outside the update: bringing a window forward makes Windows send it activation
+            // messages right away, which gpui can't take while the app is borrowed (the
+            // activation was lost and "already borrowed" logged).
+            if let Some(hwnd) = hwnd
+                && let Some(f) = f.take()
+            {
+                f(hwnd);
                 break;
             }
         }

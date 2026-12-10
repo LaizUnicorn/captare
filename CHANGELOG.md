@@ -3,6 +3,102 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.16 - 2026-12-10
+
+### Fixed
+- Capture screen: the round magnifier ends cleanly on its circle, framed in a white and a
+  thin black ring as in ShareX (square pixels stuck out past a coloured outline)
+- Capture screen: a bent arrow, a dashed line or a blur now looks the same while it is drawn,
+  moved or reshaped as when it is dropped (it showed as a plain straight outline), and a
+  moved shape stays under the shapes on top of it. The same goes for the editor
+- Capture screen: a drag that ends on another monitor ends there (the shape kept following
+  the mouse); Esc or a right click during a drag cancels just that drag and puts the shape
+  back; Delete, Undo, Enter and the capture keys wait until the drag is over; the toolbar
+  shows the selected shape's own color and sizes; the trash button while typing a text
+  deletes that text, not another; a click on a handle adds no undo step; a click in
+  freehand capture no longer captures the whole monitor; the ruler and the color picker's
+  arrow keys count screen pixels on scaled displays
+- Editor: Esc while drawing cancels the drawing instead of closing the editor; Undo and
+  other keys wait until a drag is over; typing a color code no longer switches tools; a
+  text is edited in its own font, size and color; balloon text that outgrew its balloon is
+  no longer cut off (the balloon grows); pasted pictures and text land in the cropped
+  area; thin lines are easier to click at any zoom; the eyedropper picks the color of
+  annotations too; copied Clone areas paste as the picture they showed into other images
+- History: Delete File, Rename and Edit Tags show their question even with the side panel
+  hidden (a second Delete removed the file unasked); Enter in the search box goes to the
+  results instead of opening the selected files; "History…" after "Stats…" opens the
+  list; the grid's arrow keys and a renamed file's card are right with the panel hidden
+- Windows left bigger than a screen that has since changed open fully on it
+- Uploads: an answer the server sent but Captare couldn't read is shown, not sent again
+  (each retry and fallback stored another copy); custom uploaders with their own
+  Content-Type header work with form bodies; a workflow's own Show Cursor setting counts
+- Watch folders: "Move to Screenshots Folder" moves new files before uploading them
+- Command line: piped uploads leave no missing file in the history; direct captures
+  advance the `%i` counter
+- Tools: the Image Effects and Photo Editor previews match the saved file on large
+  pictures; Sharpen, Smooth and the other 3×3 filters leave no dark edge next to
+  transparency; long jobs show their progress and can be cancelled; the Image Splitter
+  makes a new folder each run; the ruler counts screen pixels; the Hash Checker accepts
+  a pasted SHA256SUMS line or hashes with colons; the Directory Indexer skips hidden
+  Windows folders; the Video Thumbnailer draws its timestamps; a file added twice to a
+  tool's list is listed once
+- Recording: a second press of the record hotkey while the screen is being frozen no
+  longer cancels the recording; ffmpeg stops if Captare is closed unexpectedly; on Linux
+  the control bar stays out of the video, and the screen-share question comes before the
+  countdown; scrolling captures no longer catch Captare's own notice, leave no gaps on
+  short areas and can't be spoiled by starting another capture; pinned pictures open
+  centred on scaled displays
+- The main window comes to the front properly at start-up, and a quit refused while
+  Captare was busy no longer leaves it turning away every later command
+- Questions and the After Capture, Before Upload and custom uploader windows only answer a
+  new key press: an Enter still held from the capture no longer uploads or confirms unasked;
+  Esc closes the Upload Finished window
+- Editor: a click inside a hollow shape's box no longer selects it; the eyedropper (K)
+  colors the selected shapes; images inserted from the Image menu land in the cropped area
+- Scrolling capture says so when it can't scroll the area itself and asks you to scroll;
+  notifications on another screen no longer push new ones away from the corner; the
+  capture screen picks the right monitor left of the main one for preset sizes and
+  inserted pictures; pins change opacity with Cmd+wheel on macOS
+- File names made from window titles such as CON or NUL, or ending in a dot, are saved
+  correctly on Windows; folders typed as `~\...` point into the home folder; a history
+  limit of 0 keeps every entry instead of deleting them all; a shortcut never starts a
+  turned-off workflow that shares its name with another
+- Settings: steppers show their limited value at once; a few settings and messages that
+  stayed in English are translated; moving an effect preset after reloading the settings
+  no longer crashes; the sign-in notice names the destination; backups follow a renamed
+  custom uploader; deleting the Beautify preset puts the Beautify task back to its default
+- History keeps its place when a column is shown or hidden, Download leaves no temporary
+  file behind when it fails, and the Archive window can show only text files
+- Uploads: a host's error page is not retried over and over when the request was
+  refused; an expired cloud sign-in says to sign in again; declining the Flickr sign-in
+  says so; Seafile uploads renamed by the server are found under their real name; text
+  files saved as UTF-8 with BOM upload without a hidden character; custom uploaders:
+  renaming by letter case works, JSON filters with several parenthesized conditions work
+  and `{xml:...}` results keep the spaces around `&amp;`
+- Backups can't be broken by closing the Archive window while they run and leave nothing
+  behind when they fail; an empty changes-only backup says nothing has changed
+- Updates: a download that breaks off leaves nothing behind, the badge stays away for a
+  skipped version, and FFmpeg updates don't fail while FFmpeg is starting or being scanned
+- Command line: `config edit` works with an editor whose path has spaces; `capture
+  active-monitor` finds the active monitor where the pointer position is unknown; region
+  selection is refused while a scrolling capture runs; uploading a folder given by a link
+  or junction uploads its files; archive commands say which password or key failed, list
+  remote archives as encrypted in JSON too, and extracting leaves no empty folder for a
+  mistyped name
+- Tools: a cancelled job says Cancelled; some "choose first" messages now show; the Video
+  Trimmer makes an .mkv for a video without an extension; Shorten URL and Borderless
+  Window ignore a second click while busy; Analyze Image shows very large pictures; the
+  Monitor Test hint comes and goes as it should; the Clipboard Viewer shows its summary
+  once; quick emoji picks are all remembered; tools reading a helper program's progress
+  no longer stop at a line that isn't valid text
+- Archive encryption says when the public keys set are invalid; the Outline effect takes
+  any padding; sizes just under a MiB or GiB show as 1.0 MiB/GiB
+- Linux: Show Cursor works on GNOME; a failed Wayland recording start leaves no
+  gst-launch running; Show in Folder opens the folder when the file is gone; Start With
+  the Desktop works for programs in folders whose names contain $, % or quotes
+- macOS: the monitor under the pointer is found at screen edges, and window capture
+  started with a click no longer picks a window at once
+
 ## 0.1.15 - 2026-12-09
 
 ### Added

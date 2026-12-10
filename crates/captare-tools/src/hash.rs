@@ -123,11 +123,17 @@ pub fn hash_file(a: Algorithm, path: &Path, progress: &dyn Fn(u64, u64), cancel:
     Ok(h.finish())
 }
 
-/// Compare two hex digests: trims whitespace, ignores case, constant time.
+/// The digest part of a pasted hash: the first word (so a SHA256SUMS line "hash  file" works),
+/// without ':' or '-' separators, in lower case.
+fn normalize_digest(s: &str) -> String {
+    s.split_whitespace().next().unwrap_or("").chars().filter(|c| *c != ':' && *c != '-').collect::<String>().to_ascii_lowercase()
+}
+
+/// Compare two hex digests: takes the first word of each, ignores ':' and '-' separators and case, constant time.
 pub fn compare(a: &str, b: &str) -> bool {
     use subtle::ConstantTimeEq;
-    let a = a.trim().to_ascii_lowercase();
-    let b = b.trim().to_ascii_lowercase();
+    let a = normalize_digest(a);
+    let b = normalize_digest(b);
     if a.is_empty() || a.len() != b.len() {
         return false;
     }
@@ -174,5 +180,16 @@ mod tests {
         assert!(!compare("abc", "abd"));
         assert!(!compare("", ""));
         assert!(!compare("abc", "abcd"));
+    }
+
+    #[test]
+    fn compare_accepts_sums_lines_and_separators() {
+        assert!(compare("abcdef  photo.png", "ABCDEF"));
+        assert!(compare("abcdef *photo.png", "abcdef"));
+        assert!(compare("AB:CD:EF", "abcdef"));
+        assert!(compare("ab-cd-ef", "ab:cd:ef"));
+        assert!(!compare("abcdef  photo.png", "abcdee"));
+        assert!(!compare("  photo.png", ""));
+        assert!(!compare(":-:", ""));
     }
 }

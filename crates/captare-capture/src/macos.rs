@@ -127,7 +127,8 @@ fn capture_window(id: u32, info: WindowInfo) -> Result<WindowShot> {
 fn cursor() -> Option<(i32, i32)> {
     let src = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
     let p = CGEvent::new(src).ok()?.location();
-    Some((p.x.round() as i32, p.y.round() as i32))
+    // Not rounded: at a display's far edge that would be on the next one.
+    Some((p.x.floor() as i32, p.y.floor() as i32))
 }
 
 impl Backend for MacBackend {
@@ -180,8 +181,14 @@ impl Backend for MacBackend {
     }
 
     fn capture_window_interactive(&self, _show_cursor: bool, _decorations: bool) -> Result<WindowShot> {
-        // Wait for a left click (Escape cancels), then capture the window under it.
+        // Wait for a left click (Escape cancels), then capture the window under it. A
+        // button still held from the click that started this is let go of first, as on
+        // Windows: it would pick the window under it at once.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        // SAFETY: a plain state query (state 0 = combined session, button 0 = left).
+        while unsafe { CGEventSourceButtonState(0, 0) } && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         loop {
             // SAFETY: plain state queries (state 0 = combined session, button 0 = left, key 53 = Escape).
             let (down, esc) = unsafe { (CGEventSourceButtonState(0, 0), CGEventSourceKeyState(0, 53)) };

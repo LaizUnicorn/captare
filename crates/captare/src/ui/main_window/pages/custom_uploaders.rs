@@ -92,6 +92,12 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
         AppState::update_config(cx, |c| {
             c.task.fallbacks.lists_mut().into_iter().for_each(fix_list);
             fix_list(&mut c.archive.destinations);
+            // Backups follow a rename (and a removed account goes to the service's first one).
+            if let Some(n) = &new
+                && c.backup.destination.as_deref() == Some(old.as_str())
+            {
+                c.backup.destination = Some(n.clone());
+            }
             for w in c.workflows.iter_mut() {
                 if let Some(t) = &mut w.task {
                     t.fallbacks.lists_mut().into_iter().for_each(fix_list);

@@ -55,6 +55,47 @@ static STARTING: AtomicBool = AtomicBool::new(false);
 /// `captare record stop`).
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
+/// The screen is being grabbed for a recording's region selection: its overlay is not
+/// on the screen yet.
+static SELECTING: AtomicBool = AtomicBool::new(false);
+
+/// Clears [`SELECTING`] however the selection ends.
+struct SelectingGuard;
+impl Drop for SelectingGuard {
+    fn drop(&mut self) {
+        SELECTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// What the record hotkey does while a recording is being set up and no overlay is open.
+#[derive(Debug, PartialEq, Eq)]
+enum Again {
+    /// The screen is grabbed for the region selection: the press is ignored. It used to
+    /// cancel the recording, which only showed once a region had been chosen.
+    Ignore,
+    /// Counting down, starting ffmpeg or downloading it: cancel.
+    Cancel,
+}
+
+fn hotkey_again(selecting: bool) -> Again {
+    if selecting { Again::Ignore } else { Again::Cancel }
+}
+
+/// Let the user choose the region to record. `captare record stop` before the overlay
+/// shows skips it (`None`); the record hotkey then is ignored (see [`hotkey_again`]).
+async fn select_region(cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::ui::overlay::OverlayResult>> {
+    SELECTING.store(true, Ordering::SeqCst);
+    let selecting = SelectingGuard;
+    let (shots, windows) = crate::pipeline::grab(cx, true).await?;
+    if CANCEL.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    // From here the overlay is open (`run_overlay` says so before it yields), and the
+    // hotkey is ignored for that reason.
+    drop(selecting);
+    Ok(crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await)
+}
+
 /// Clears [`STARTING`] however the start-up task ends.
 struct StartingGuard;
 impl Drop for StartingGuard {
@@ -159,6 +200,7 @@ pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
             if !quit_waits(writing, PROCESSING.load(Ordering::SeqCst) > 0, begun.elapsed(), saved.elapsed()) {
                 if writing {
                     // ffmpeg goes on by itself where it can; nothing is deleted.
+                    record::let_finishing_recorders_go_on();
                     let dir = captare_core::paths::runtime_dir();
                     log::warn!("quitting before the recording was finished; its files are in {} and the recordings folder", dir.display());
                     cx.update(|cx| crate::pipeline::notify_text(tr("Recording not finished"), trf!("Its files are kept in the recordings folder and in {dir}", dir = dir.display()), cx));
@@ -197,6 +239,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
     }
     // The hotkey again during the countdown cancels it.
     if toggle && STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
+        if hotkey_again(SELECTING.load(Ordering::SeqCst)) == Again::Ignore {
+            log::info!("record pressed again while the region selection opens: ignored");
+            return crate::command::reply(reply, Reply::error("a region is being selected for the recording"));
+        }
         log::info!("record pressed again: the recording being started is cancelled");
         CANCEL.store(true, Ordering::SeqCst);
         return crate::command::reply(reply, Reply::cancelled());
@@ -226,13 +272,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
         let (region, window) = match target {
             Target::Region => {
-                let (shots, windows) = match crate::pipeline::grab(cx, true).await {
-                    Ok(v) => v,
+                let res = match select_region(cx).await {
+                    Ok(Some(res)) => res,
+                    Ok(None) => {
+                        log::info!("{t}recording cancelled: no region selected");
+                        return crate::command::reply(reply, Reply::cancelled());
+                    }
                     Err(e) => return fail(&e, reply, cx),
-                };
-                let Some(res) = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
-                    log::info!("{t}recording cancelled: no region selected");
-                    return crate::command::reply(reply, Reply::cancelled());
                 };
                 cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                 (Some(res.region), false)
@@ -245,13 +291,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 match r {
                     Some(r) => (Some(Rect::from_array(r)), false),
                     None => {
-                        let (shots, windows) = match crate::pipeline::grab(cx, true).await {
-                            Ok(v) => v,
+                        let res = match select_region(cx).await {
+                            Ok(Some(res)) => res,
+                            Ok(None) => {
+                                log::info!("{t}recording cancelled: no region selected");
+                                return crate::command::reply(reply, Reply::cancelled());
+                            }
                             Err(e) => return fail(&e, reply, cx),
-                        };
-                        let Some(res) = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
-                            log::info!("{t}recording cancelled: no region selected");
-                            return crate::command::reply(reply, Reply::cancelled());
                         };
                         cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                         (Some(res.region), false)
@@ -280,6 +326,20 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             opts.microphone,
             if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
         );
+        // Wayland: the portal's dialog (which screen or window to share) comes before the
+        // countdown, so the countdown ends when the recording starts.
+        let ask = opts.clone();
+        let prepared = match cx.background_spawn(t.follow(async move { record::prepare(&ask) })).await {
+            Ok(p) => p,
+            Err(e) => return fail(&e, reply, cx),
+        };
+        if CANCEL.load(Ordering::SeqCst) {
+            log::info!("{t}recording cancelled before the countdown");
+            return crate::command::reply(reply, Reply::cancelled());
+        }
+        // What the video shows (for keeping the bar out of it where it can't be hidden):
+        // the region, the shared screen, or (X11) every screen. Unknown for a window.
+        let recorded = region.or_else(|| prepared.area()).or_else(|| if window { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
         let (countdown, max) = cx.update(|cx| {
             let r = &AppState::config(cx).recording;
             (r.countdown.min(30), r.max_duration)
@@ -287,7 +347,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
         // The bar (with the countdown and Cancel) and the region's border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
-        let (bar, border) = cx.update(|cx| (open_bar(region, slot.clone(), gif, max, starts_at, cx), open_border(region, cx)));
+        let (bar, border) = cx.update(|cx| (open_bar(region, recorded, slot.clone(), gif, max, starts_at, cx), open_border(region, cx)));
         let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, border, cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
@@ -301,7 +361,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         let begun = Instant::now();
         let started = cx
             .background_spawn(t.follow(async move {
-                let rec = Recorder::start(opts)?;
+                let rec = Recorder::start_prepared(opts, prepared)?;
                 // Cancelled while ffmpeg was starting.
                 if CANCEL.load(Ordering::SeqCst) {
                     rec.abort();
@@ -646,7 +706,35 @@ pub(crate) fn bar_position(m: Option<&captare_core::Monitor>, r: Rect, (w, h): (
     (left + (width - w) / 2.0, if top > 60.0 { top - h - 12.0 } else { bottom + 12.0 })
 }
 
-fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
+/// Where the bar goes when the video would show it (Linux, where it can't be left out).
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum Spot {
+    /// It is outside what is recorded.
+    Keep,
+    /// To this monitor, which isn't recorded.
+    Move(usize),
+    /// Nowhere: every monitor is recorded. The tray and the hotkey still stop it.
+    Hide,
+}
+
+/// Where a bar at `bar` goes so it stays out of a video of `recorded` (all logical): a
+/// monitor that isn't recorded, the primary one first.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: Rect) -> Spot {
+    if bar.intersect(&recorded).is_none() {
+        return Spot::Keep;
+    }
+    let free = |m: &&captare_core::Monitor| m.logical.intersect(&recorded).is_none();
+    match monitors.iter().filter(free).find(|m| m.primary).or_else(|| monitors.iter().find(free)) {
+        Some(m) => Spot::Move(monitors.iter().position(|o| std::ptr::eq(o, m)).unwrap_or(0)),
+        None => Spot::Hide,
+    }
+}
+
+/// `recorded`: what the video shows (logical), when known.
+#[allow(clippy::too_many_arguments)]
+fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
     let w = 260.0;
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
@@ -656,16 +744,18 @@ fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: In
         Some(m) => Some(crate::ui::window::monitor_area(m)),
         None => crate::ui::window::primary_area(cx),
     };
-    let display_id = region_monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
+    #[allow(unused_mut)]
+    let mut display_id = region_monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
     let (x, y) = match (region, disp) {
         (Some(r), _) => bar_position(region_monitor.as_ref(), r, (w, h)),
         (None, Some(b)) => (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0),
         _ => (100.0, 12.0),
     };
     // Keep the bar on the monitor: a region filling the monitor's height has no room
-    // above or below it (the bar then sits inside it, which is fine: it is left out of
-    // capture), and one at a side edge would push it off.
-    let (x, y) = match disp {
+    // above or below it (the bar then sits inside it, which is fine on Windows: it is left
+    // out of capture), and one at a side edge would push it off.
+    #[allow(unused_mut)]
+    let (mut x, mut y) = match disp {
         Some(b) => {
             let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
             let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
@@ -673,6 +763,31 @@ fn open_bar(region: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: In
         }
         None => (x, y),
     };
+    #[cfg(target_os = "linux")]
+    let mut disp = disp;
+    // Linux can't leave the bar out of the video: put it on a monitor that isn't recorded,
+    // or show none. (Window units are logical units on Linux.)
+    #[cfg(target_os = "linux")]
+    if let (Some(area), Some(layout)) = (recorded, crate::ui::window::known_layout()) {
+        let bar = Rect::new(x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32);
+        match bar_spot(&layout.monitors, area, bar) {
+            Spot::Keep => {}
+            Spot::Move(i) => {
+                let m = &layout.monitors[i];
+                let b = crate::ui::window::monitor_area(m);
+                log::info!("the recording bar goes to {}, which isn't recorded", m.name);
+                (x, y) = (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0);
+                disp = Some(b);
+                display_id = crate::ui::overlay::match_display(&cx.displays(), m);
+            }
+            Spot::Hide => {
+                log::info!("no recording bar: every screen is recorded and it would be in the video; the tray menu and the record hotkey stop the recording");
+                return None;
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = recorded;
     // On Wayland compositors without layer-shell (GNOME) the bar is a plain undecorated
     // window placed by the compositor; on X11 an override-redirect popup at (x, y).
     #[allow(unused_mut)]
@@ -835,6 +950,45 @@ mod tests {
         std::fs::write(dir.join("clip.gif"), b"x").unwrap();
         assert_eq!(Reserved::new(&dir.join("clip.gif")).unwrap().0, dir.join("clip (2).gif"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_hotkey_again_only_cancels_once_the_region_is_chosen() {
+        assert_eq!(hotkey_again(true), Again::Ignore);
+        assert_eq!(hotkey_again(false), Again::Cancel);
+    }
+
+    fn monitor(name: &str, logical: Rect, primary: bool) -> captare_core::Monitor {
+        captare_core::Monitor {
+            name: name.into(),
+            description: String::new(),
+            logical,
+            physical_width: logical.w as u32,
+            physical_height: logical.h as u32,
+            scale: 1.0,
+            refresh_mhz: 60_000,
+            primary,
+        }
+    }
+
+    #[test]
+    fn the_bar_stays_out_of_the_video() {
+        let left = monitor("DP-1", Rect::new(0, 0, 1920, 1080), false);
+        let right = monitor("DP-2", Rect::new(1920, 0, 1920, 1080), true);
+        let both = [left.clone(), right.clone()];
+        let bar = Rect::new(830, 12, 260, 44);
+        // A region below the bar: it stays.
+        assert_eq!(bar_spot(&both, Rect::new(100, 200, 800, 600), bar), Spot::Keep);
+        // The left screen whole: to the right one.
+        assert_eq!(bar_spot(&both, left.logical, bar), Spot::Move(1));
+        // The right one whole: to the left one.
+        assert_eq!(bar_spot(&both, right.logical, Rect::new(2750, 12, 260, 44)), Spot::Move(0));
+        // Every screen (X11 full screen), or the only one: none.
+        assert_eq!(bar_spot(&both, Rect::new(0, 0, 3840, 1080), bar), Spot::Hide);
+        assert_eq!(bar_spot(std::slice::from_ref(&left), left.logical, bar), Spot::Hide);
+        // A free primary screen comes first.
+        let third = monitor("HDMI-1", Rect::new(-1920, 0, 1920, 1080), false);
+        assert_eq!(bar_spot(&[third, left.clone(), right], left.logical, bar), Spot::Move(2));
     }
 
     #[test]

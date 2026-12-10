@@ -32,6 +32,8 @@ pub struct EffectsView {
     stale: crate::ui::tools_more::Stale,
     generation: u64,
     rendering: bool,
+    /// A render runs in the background; changes meanwhile start the next one when it ends.
+    in_flight: bool,
     adding: bool,
     /// The effect list: what was typed in its search box, and the category shown (`None`: all).
     add_query: String,
@@ -58,8 +60,9 @@ pub type ApplyFn = std::rc::Rc<dyn Fn(RgbaImage, &mut App)>;
 struct EffectWindows(Vec<WindowHandle<EffectsView>>);
 impl Global for EffectWindows {}
 
-/// Largest preview size: effects run on the real pixels (sizes in effect settings are
-/// pixels), only huge images are reduced first.
+/// Largest preview picture. Effects always run on the full-size image (sizes in effect
+/// settings are pixels, so the preview matches the saved file); only the result is
+/// reduced for display.
 const PREVIEW_MAX: (u32, u32) = (2560, 1600);
 
 const SWATCHES: &[u32] = &[0x000000, 0xffffff, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0x8b5cf6, 0xec4899, 0x6b7280];
@@ -81,6 +84,11 @@ fn sample() -> RgbaImage {
         }
     }
     img
+}
+
+/// The rendered result, reduced to fit [`PREVIEW_MAX`] when larger.
+fn preview_of(out: RgbaImage) -> RgbaImage {
+    if out.width() > PREVIEW_MAX.0 || out.height() > PREVIEW_MAX.1 { captare_image::encode::thumbnail(&out, PREVIEW_MAX.0, PREVIEW_MAX.1) } else { out }
 }
 
 /// A parameter value for its text field: integers plainly, floats without trailing zeros.
@@ -143,27 +151,38 @@ fn gradient_presets() -> Vec<(&'static str, Gradient)> {
 impl EffectsView {
     fn rerender(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        let generation = self.generation;
         self.rendering = true;
+        // One full-size render at a time: quick edits don't pile up renders.
+        if !self.in_flight {
+            self.start_render(cx);
+        }
+    }
+
+    fn start_render(&mut self, cx: &mut Context<Self>) {
+        self.in_flight = true;
+        let generation = self.generation;
         let src = self.image.as_ref().map(|(i, _)| i.clone());
         let effects = self.preset.effects.clone();
         cx.spawn(async move |this, cx| {
             let img = cx
                 .background_spawn(async move {
                     let src = match src {
-                        Some(i) if i.width() > PREVIEW_MAX.0 || i.height() > PREVIEW_MAX.1 => captare_image::encode::thumbnail(&i, PREVIEW_MAX.0, PREVIEW_MAX.1),
                         Some(i) => (*i).clone(),
                         None => sample(),
                     };
-                    crate::images::into_render(captare_image::effects::apply(src, &effects))
+                    crate::images::into_render(preview_of(captare_image::effects::apply(src, &effects)))
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
+                v.in_flight = false;
                 if v.generation == generation {
                     let old = v.preview.replace(img);
                     v.stale.push(old);
                     v.rendering = false;
                     cx.notify();
+                } else {
+                    // Settings changed while it ran: render the latest ones.
+                    v.start_render(cx);
                 }
             });
         })
@@ -935,6 +954,7 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
                 stale: Default::default(),
                 generation: 0,
                 rendering: false,
+                in_flight: false,
                 adding: false,
                 add_query: String::new(),
                 add_category: None,
@@ -1117,6 +1137,10 @@ pub fn delete_preset(c: &mut Config, name: &str) {
             clear(&mut t.effects_preset);
         }
     }
+    // As a rename follows it: a later preset given the same name must not take its place.
+    if c.beautify_preset == name {
+        c.beautify_preset = Config::default().beautify_preset;
+    }
 }
 
 /// Presets from an exported file: one preset or a list, as JSON, or TOML with
@@ -1158,6 +1182,23 @@ pub fn export_preset(p: &EffectPreset) -> String {
 mod tests {
     use super::*;
     use captare_core::effects::ImageEffect;
+
+    /// Effects run at full size and only the result shrinks, so a pixel border keeps its
+    /// share of the picture: a 3000 px image with a 30 px border shows it as 1 % per side.
+    #[test]
+    fn preview_shrinks_only_the_result() {
+        let big = RgbaImage::from_pixel(3000, 1000, image::Rgba([255, 255, 255, 255]));
+        let out = captare_image::effects::apply(big, &[ImageEffect::Border { width: 30, color: CRgba::BLACK }]);
+        let full_w = out.width();
+        let shown = preview_of(out);
+        assert!(shown.width() <= PREVIEW_MAX.0 && shown.height() <= PREVIEW_MAX.1);
+        let k = shown.width() as f32 / full_w as f32;
+        let border_px = shown.enumerate_pixels().filter(|(_, y, p)| *y == shown.height() / 2 && p.0[0] < 128).count() as f32 / 2.0;
+        let expect = (full_w - 3000) as f32 / 2.0 * k;
+        assert!((border_px - expect).abs() <= 1.5, "{border_px} vs {expect}");
+        let small = RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255]));
+        assert_eq!(preview_of(small.clone()), small);
+    }
 
     #[test]
     fn option_labels_read_well() {
@@ -1213,9 +1254,11 @@ mod tests {
     fn delete_clears_references() {
         let mut c = config();
         c.task.effects_preset = Some("A".into());
+        c.beautify_preset = "A".into();
         delete_preset(&mut c, "A");
         assert_eq!(c.effect_presets.len(), 1);
         assert_eq!(c.task.effects_preset, None);
+        assert_eq!(c.beautify_preset, Config::default().beautify_preset, "the Beautify task goes back to its default");
     }
 
     #[test]

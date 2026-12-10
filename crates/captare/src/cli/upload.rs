@@ -121,6 +121,11 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 let plan = headless::plan_file(&f.path, &f.original)?;
                 (plan.kind, plan.entry, plan.data)
             };
+            // Standard input was saved to a temporary file that is gone after the upload:
+            // history keeps its name only, not a path that leads nowhere.
+            if input == "-" {
+                entry.file_path = None;
+            }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
             let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
@@ -257,10 +262,11 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
             fsutil::ensure_private_dir(&dir)?;
             let dir = dir.join(format!("{:016x}", rand::random::<u64>()));
             fsutil::ensure_private_dir(&dir)?;
+            // Removed also when the data can't be written (a full disk).
+            stdin_dir = Some(StdinDir(dir.clone()));
             let p = dir.join(stdin_name(a.name.as_deref(), &data, a.text));
             let mut file = fsutil::create_private_file(&p)?;
             std::io::Write::write_all(&mut file, &data)?;
-            stdin_dir = Some(StdinDir(dir));
             inputs.push(Input::Stdin(p));
         } else {
             let p = std::path::absolute(f)?;
@@ -311,6 +317,7 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
             }
         }
     }
+    let given: Vec<(PathBuf, String)> = scanned.iter().map(|(p, _)| p.clone()).zip(names.iter().cloned()).collect();
     let (prepared, failed) = import::resolve(scanned, strip);
     // `resolve` keeps the order of the files it could prepare; match them to names.
     let mut named = Vec::new();
@@ -337,7 +344,8 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     let mut results = upload_files(&env, &named, &opts, &progress, out);
     drop(stdin_dir);
     for f in failed {
-        results.push(Uploaded { input: f.clone(), error: Some(format!("could not remove metadata, not uploaded: {f}")), ..Uploaded::default() });
+        let (input, e) = split_failed(&f, &given);
+        results.push(Uploaded { input, error: Some(format!("could not remove metadata, not uploaded: {e}")), ..Uploaded::default() });
     }
 
     // The links are printed also when they can't be copied.
@@ -359,6 +367,15 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     }
     let errors: Vec<String> = results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.input))).collect();
     if errors.is_empty() { copied } else { Err(anyhow!(errors.join("\n"))) }
+}
+
+/// A file `import::resolve` couldn't clean is named "path: error": the input as it was given
+/// (`-` for standard input, not its temporary file) and the error alone.
+fn split_failed(failed: &str, given: &[(PathBuf, String)]) -> (String, String) {
+    given
+        .iter()
+        .find_map(|(p, name)| failed.strip_prefix(&format!("{}: ", p.display())).map(|e| (name.clone(), e.to_string())))
+        .unwrap_or_else(|| (failed.to_string(), failed.to_string()))
 }
 
 pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
@@ -457,6 +474,14 @@ mod tests {
         assert!(!strip_metadata(M::Ask, false, true));
         assert!(!strip_metadata(M::Strip, false, true));
         assert!(strip_metadata(M::Keep, true, false));
+    }
+
+    #[test]
+    fn files_that_could_not_be_cleaned_are_named_as_given() {
+        let given = vec![(PathBuf::from("/a/x.jpg"), "/a/x.jpg".to_string()), (PathBuf::from("/run/cli/1/stdin.jpg"), "-".to_string())];
+        assert_eq!(split_failed("/a/x.jpg: damaged", &given), ("/a/x.jpg".into(), "damaged".into()));
+        assert_eq!(split_failed("/run/cli/1/stdin.jpg: damaged", &given), ("-".into(), "damaged".into()));
+        assert_eq!(split_failed("odd", &given), ("odd".into(), "odd".into()));
     }
 
     #[test]
@@ -561,6 +586,28 @@ mod tests {
         let files = vec![("x.bin".to_string(), Prepared { path: bin.clone(), original: bin }, false)];
         let res = upload_files(&env, &files, &opts, &|_, _| {}, out);
         assert!(res[0].error.as_deref().is_some_and(|e| e.contains("server on fire")), "{res:?}");
+    }
+
+    /// Data from standard input is recorded by name only: its temporary file is removed.
+    #[test]
+    fn stdin_uploads_record_no_path() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, _rx) = serve(1, |_| Reply::ok("https://i.example/s"));
+        let host = captare_upload::sxcu::parse(&format!(r#"{{"Version":"15.0.0","Name":"Mock","DestinationType":"FileUploader","RequestURL":"{base}/up","Body":"Binary"}}"#)).unwrap();
+        let mut config = Config::default();
+        config.upload.allow_insecure_http = true;
+        config.upload.timeout_secs = 10;
+        let task = TaskSettings { file_destination: "custom:Mock".into(), ..TaskSettings::default() };
+        let env = Env { config, task, secrets: Secrets::default(), registry: Registry::new(vec![host]), history: std::sync::Mutex::new(History::open_in_memory().unwrap()) };
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("stdin.bin");
+        std::fs::write(&tmp, [1u8, 2, 3]).unwrap();
+        let files = vec![("-".to_string(), Prepared { path: tmp.clone(), original: tmp }, false)];
+        let res = upload_files(&env, &files, &UploadOptions::default(), &|_, _| {}, Out { json: true, quiet: true });
+        assert_eq!(res[0].error, None);
+        let entries = env.history.lock().unwrap().query(&Default::default()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].file_name.as_str(), entries[0].file_path.as_deref()), ("stdin.bin", None));
     }
 
     /// "Retry Failed Uploads" counts here too, and all tries use one (random) name: a file

@@ -468,7 +468,7 @@ impl FieldSync {
     }
 }
 
-/// Secret text field: same as [`text_field`] but shows dots unless revealed.
+/// A small rounded label in `color`.
 pub fn badge(text: impl Into<SharedString>, color: Rgba) -> Div {
     div().px_2().py(px(1.0)).rounded_full().text_xs().bg(with_alpha(color, 0.16)).text_color(color).child(text.into())
 }
@@ -478,7 +478,8 @@ pub fn human_size(n: u64) -> String {
     const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut v = n as f64;
     let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
+    // 1023.96 KiB shows as "1.0 MiB", not as "1024.0 KiB".
+    while v >= 1023.95 && i < U.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
@@ -549,6 +550,18 @@ mod tests {
         let w = super::soft_wrap(&"x".repeat(60));
         assert_eq!(w.replace('\u{200b}', ""), "x".repeat(60));
         assert!(w.split('\u{200b}').all(|p| p.chars().count() <= 24));
+    }
+
+    #[test]
+    fn sizes_never_show_1024_of_a_unit() {
+        use super::human_size;
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+        assert_eq!(human_size(1024), "1.0 KiB");
+        assert_eq!(human_size(1536), "1.5 KiB");
+        assert_eq!(human_size(1024 * 1024 - 1), "1.0 MiB");
+        assert_eq!(human_size(1024 * 1024 - 60), "1023.9 KiB");
+        assert_eq!(human_size(u64::MAX), "16777216.0 TiB");
     }
 
     use super::FieldSync;

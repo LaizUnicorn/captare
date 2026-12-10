@@ -67,10 +67,10 @@ fn shape_touches(s: &Shape, r: &Rect) -> bool {
 }
 
 /// Shapes for one monitor's composite, in that monitor's physical pixel space.
-pub(super) fn shapes_for_monitor(shapes: &[Shape], skip: Option<usize>, mon: &Monitor) -> Vec<Shape> {
+pub(super) fn shapes_for_monitor(shapes: &[Shape], skip: &[usize], mon: &Monitor) -> Vec<Shape> {
     let (sx, sy) = mon.scale_xy();
     let origin = (mon.logical.x as f32, mon.logical.y as f32);
-    shapes.iter().enumerate().filter(|(i, s)| Some(*i) != skip && shape_touches(s, &mon.logical)).map(|(_, s)| transform_shape(s, origin, (sx as f32, sy as f32))).collect()
+    shapes.iter().enumerate().filter(|(i, s)| !skip.contains(i) && shape_touches(s, &mon.logical)).map(|(_, s)| transform_shape(s, origin, (sx as f32, sy as f32))).collect()
 }
 
 #[cfg(test)]
@@ -129,12 +129,12 @@ mod tests {
         let left = shape(ShapeKind::Rectangle, (100.0, 100.0), (200.0, 200.0));
         let right = shape(ShapeKind::Rectangle, (1636.0, 100.0), (1736.0, 200.0));
         let spot = shape(ShapeKind::Spotlight, (10.0, 10.0), (20.0, 20.0));
-        let v = shapes_for_monitor(&[left, right, spot], None, &mon);
+        let v = shapes_for_monitor(&[left, right, spot], &[], &mon);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].start, IPoint::new(125.0, 125.0));
         assert_eq!(v[0].end, IPoint::new(250.0, 250.0));
         assert!(matches!(v[1].kind, ShapeKind::Spotlight));
-        assert!(shapes_for_monitor(&[shape(ShapeKind::Rectangle, (1636.0, 100.0), (1736.0, 200.0))], Some(0), &mon).is_empty());
+        assert!(shapes_for_monitor(&[shape(ShapeKind::Rectangle, (1636.0, 100.0), (1736.0, 200.0))], &[0], &mon).is_empty());
     }
 
     #[test]

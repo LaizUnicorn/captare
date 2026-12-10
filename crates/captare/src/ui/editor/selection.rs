@@ -7,8 +7,31 @@ use super::*;
 
 /// Shapes copied with Ctrl+C / Ctrl+X, shared between editor windows. They are also
 /// put on the system clipboard as JSON text with this prefix.
-static SHAPE_CLIPBOARD: Mutex<Vec<Shape>> = Mutex::new(Vec::new());
+static SHAPE_CLIPBOARD: Mutex<Option<ShapeClip>> = Mutex::new(None);
 const CLIP_PREFIX: &str = "captare-shapes:";
+
+/// How far (screen pixels) a click may miss a shape and still pick it.
+const HIT_SLOP: f32 = 6.0;
+
+/// Copied shapes and the image they were copied from.
+struct ShapeClip {
+    /// The image the shapes were copied from (held weakly: only to tell it apart).
+    source: std::sync::Weak<RgbaImage>,
+    /// The shapes as they were.
+    shapes: Vec<Shape>,
+    /// The same shapes not tied to that image (cloned areas turned into pictures),
+    /// for pasting into another image.
+    detached: Vec<Shape>,
+    /// The JSON put on the system clipboard (of `detached`).
+    json: String,
+}
+
+impl ShapeClip {
+    /// The shapes to paste into an editor showing `base`.
+    fn shapes_for(&self, base: &Arc<RgbaImage>) -> Vec<Shape> {
+        if std::sync::Weak::ptr_eq(&self.source, &Arc::downgrade(base)) { self.shapes.clone() } else { self.detached.clone() }
+    }
+}
 
 /// New order of `n` items after moving the `sel` indices one step / all the way.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,10 +134,17 @@ impl Editor {
         self.commit(cx);
     }
 
+    /// The topmost shape under image point `p`, allowing a miss of a few screen pixels
+    /// at the current zoom.
+    pub(super) fn shape_under(&self, p: IPoint) -> Option<usize> {
+        let zoom = if self.last_zoom > 0.0 { self.last_zoom } else { 1.0 };
+        self.doc.shape_at_within(p, HIT_SLOP / zoom)
+    }
+
     /// Delete the topmost shape under `p` (ShareX: right-click).
     pub(super) fn delete_at(&mut self, p: IPoint, cx: &mut Context<Self>) -> bool {
         self.finish_text(cx);
-        let Some(i) = self.doc.shape_at(p) else {
+        let Some(i) = self.shape_under(p) else {
             return false;
         };
         self.push_undo();
@@ -197,15 +227,19 @@ impl Editor {
         if shapes.is_empty() {
             return false;
         }
-        if let Ok(json) = serde_json::to_string(&shapes) {
+        // Cloned areas show this image's pixels: elsewhere they paste as pictures.
+        let detached: Vec<Shape> = shapes.iter().map(|s| self.doc.detached(s)).collect();
+        let json = serde_json::to_string(&detached).unwrap_or_default();
+        if !json.is_empty() {
+            let text = format!("{CLIP_PREFIX}{json}");
             std::thread::spawn(move || {
-                if let Err(e) = captare_capture::clipboard::set_text(format!("{CLIP_PREFIX}{json}")) {
+                if let Err(e) = captare_capture::clipboard::set_text(text) {
                     log::debug!("shape clipboard: {e:#}");
                 }
             });
         }
         if let Ok(mut c) = SHAPE_CLIPBOARD.lock() {
-            *c = shapes;
+            *c = Some(ShapeClip { source: Arc::downgrade(&self.doc.base), shapes, detached, json });
         }
         true
     }
@@ -222,8 +256,15 @@ impl Editor {
         let Some(json) = text.strip_prefix(CLIP_PREFIX) else {
             return false;
         };
-        let Ok(shapes) = serde_json::from_str::<Vec<Shape>>(json) else {
-            return false;
+        // Our own copy: pasted back into the same image, cloned areas stay clones.
+        let own = SHAPE_CLIPBOARD.lock().ok().and_then(|c| c.as_ref().filter(|c| c.json == json).map(|c| c.shapes_for(&self.doc.base)));
+        let shapes = match own {
+            Some(s) => s,
+            // Another program's copy, already without cloned areas.
+            None => match serde_json::from_str::<Vec<Shape>>(json) {
+                Ok(s) => s,
+                Err(_) => return false,
+            },
         };
         self.insert_copies(shapes, 16.0, 16.0, cx);
         true
@@ -232,7 +273,7 @@ impl Editor {
     /// Paste from the in-process shape clipboard (used when the system clipboard
     /// cannot be read).
     pub(super) fn paste_shapes_local(&mut self, cx: &mut Context<Self>) -> bool {
-        let shapes = SHAPE_CLIPBOARD.lock().map(|c| c.clone()).unwrap_or_default();
+        let shapes = SHAPE_CLIPBOARD.lock().ok().and_then(|c| c.as_ref().map(|c| c.shapes_for(&self.doc.base))).unwrap_or_default();
         if shapes.is_empty() {
             return false;
         }

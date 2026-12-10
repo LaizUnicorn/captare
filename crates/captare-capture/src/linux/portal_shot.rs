@@ -40,9 +40,10 @@ impl PortalBackend {
         PortalBackend { name: "gnome", gnome_shell: true, shell_denied: AtomicBool::new(false) }
     }
 
-    fn whole(&self, interactive: bool) -> Result<RgbaImage> {
+    /// The whole desktop. `cursor` only reaches GNOME Shell: the portal has no such option.
+    fn whole(&self, interactive: bool, cursor: bool) -> Result<RgbaImage> {
         if self.gnome_shell && !interactive && !self.shell_denied.load(Ordering::Relaxed) {
-            match gnome_shell_screenshot() {
+            match gnome_shell_screenshot(cursor) {
                 Ok(img) => return Ok(img),
                 Err(e) => {
                     log::info!("GNOME Shell screenshot unavailable, using the portal from now on: {e:#}");
@@ -181,7 +182,7 @@ fn remove_portal_file(path: &Path) {
     }
 }
 
-fn gnome_shell_screenshot() -> Result<RgbaImage> {
+fn gnome_shell_screenshot(cursor: bool) -> Result<RgbaImage> {
     let conn = zbus::blocking::connection::Builder::session()?.method_timeout(Duration::from_secs(10)).build()?;
     let dir = crate::util::runtime_dir()?;
     let file: PathBuf = dir.join(format!("gnome-shot-{}.png", std::process::id()));
@@ -190,7 +191,8 @@ fn gnome_shell_screenshot() -> Result<RgbaImage> {
         "/org/gnome/Shell/Screenshot",
         Some("org.gnome.Shell.Screenshot"),
         "Screenshot",
-        &(false, false, file.to_string_lossy().as_ref()),
+        // (include_cursor, flash, filename)
+        &(cursor, false, file.to_string_lossy().as_ref()),
     )?;
     let (ok, used): (bool, String) = reply.body().deserialize()?;
     if !ok {
@@ -214,11 +216,11 @@ impl Backend for PortalBackend {
         super::session_layout()
     }
 
-    fn capture_monitors(&self, _show_cursor: bool) -> Result<Vec<MonitorShot>> {
+    fn capture_monitors(&self, show_cursor: bool) -> Result<Vec<MonitorShot>> {
         let layout = super::session_layout()
             .map_err(|e| log::warn!("no monitor layout: {e:#}"))
             .unwrap_or_default();
-        let img = self.whole(false)?;
+        let img = self.whole(false, show_cursor)?;
         Ok(crate::split_workspace_image(&img, &layout))
     }
 

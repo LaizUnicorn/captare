@@ -162,8 +162,8 @@ fn list(files: bool, search: Option<&str>, out: Out) -> anyhow::Result<()> {
             .iter()
             .map(|a| {
                 let here = a.remote.is_none();
-                let (packed, locked) = if here { (std::fs::metadata(&a.archive).ok().map(|m| m.len()), archive::locked(&a.archive).ok().map(|l| l != Locked::No)) } else { (a.remote.as_ref().and_then(|r| r.size), None) };
-                json!({ "archive": a.archive, "destination": a.remote.as_ref().map(|r| &r.dest), "files": a.files, "bytes": a.bytes, "packed": packed, "encrypted": locked, "missing": here && !a.archive.is_file() })
+                let packed = if here { std::fs::metadata(&a.archive).ok().map(|m| m.len()) } else { a.remote.as_ref().and_then(|r| r.size) };
+                json!({ "archive": a.archive, "destination": a.remote.as_ref().map(|r| &r.dest), "files": a.files, "bytes": a.bytes, "packed": packed, "encrypted": encrypted(a), "missing": here && !a.archive.is_file() })
             })
             .collect();
         out.json(&v);
@@ -173,11 +173,12 @@ fn list(files: bool, search: Option<&str>, out: Out) -> anyhow::Result<()> {
         let rows: Vec<[String; 5]> = all
             .iter()
             .map(|a| {
+                let locked = if encrypted(a) == Some(true) { "encrypted" } else { "" };
                 let (packed, note) = match &a.remote {
-                    Some(r) => (r.size, if a.archive.to_string_lossy().to_ascii_lowercase().ends_with(".age") { "encrypted" } else { "" }),
+                    Some(r) => (r.size, locked),
                     None => match std::fs::metadata(&a.archive) {
                         Err(_) => (None, "missing"),
-                        Ok(m) => (Some(m.len()), if matches!(archive::locked(&a.archive), Ok(Locked::Password | Locked::Key)) { "encrypted" } else { "" }),
+                        Ok(m) => (Some(m.len()), locked),
                     },
                 };
                 [a.files.to_string(), human_size(a.bytes), packed.map(human_size).unwrap_or_default(), note.to_string(), where_is(a, &env)]
@@ -186,6 +187,15 @@ fn list(files: bool, search: Option<&str>, out: Out) -> anyhow::Result<()> {
         table(&["FILES", "SIZE", "PACKED", "NOTE", "ARCHIVE"], &rows, out);
     }
     Ok(())
+}
+
+/// Whether an archive is encrypted: read from its header on this computer, by its name
+/// (`.age`) on a destination, as the Stats view tells it. `None`: it can't be read.
+fn encrypted(a: &ArchiveSummary) -> Option<bool> {
+    match &a.remote {
+        Some(r) => Some([r.path.clone(), a.archive.to_string_lossy().into_owned()].iter().any(|n| n.to_ascii_lowercase().ends_with(".age"))),
+        None => archive::locked(&a.archive).ok().map(|l| l != Locked::No),
+    }
 }
 
 /// The archive `name` means: a file, or one the history knows by its path or file name.
@@ -227,13 +237,29 @@ fn read_password() -> anyhow::Result<SecretString> {
     Ok(SecretString::from(pw))
 }
 
+/// Where the password or key file that was tried came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Given {
+    No,
+    /// On the command line.
+    Here,
+    /// In Settings → Archive.
+    Saved,
+}
+
 /// Explain what a locked archive needs, from the command line.
-fn explain_locked(e: anyhow::Error, password_given: bool, key_given: bool) -> anyhow::Error {
+fn explain_locked(e: anyhow::Error, password: Given, key: Given) -> anyhow::Error {
     match archive::locked_out(&e) {
-        Some(Locked::Password) if password_given => anyhow!("the password doesn't open this archive"),
-        Some(Locked::Password) => anyhow!("this archive is locked with a password: pipe it in with --password-stdin"),
-        Some(Locked::Key) if key_given => e.context("the key file doesn't open this archive"),
-        Some(Locked::Key) => anyhow!("this archive is locked with a key: give your private key file with --key FILE"),
+        Some(Locked::Password) => match password {
+            Given::Here => anyhow!("the password doesn't open this archive"),
+            Given::Saved => anyhow!("the password saved in Settings → Archive doesn't open this archive: pipe the right one in with --password-stdin"),
+            Given::No => anyhow!("this archive is locked with a password: pipe it in with --password-stdin"),
+        },
+        Some(Locked::Key) => match key {
+            Given::Here => e.context("the key file doesn't open this archive"),
+            Given::Saved => e.context("the key file chosen in Settings → Archive doesn't open this archive: give the right one with --key FILE"),
+            Given::No => anyhow!("this archive is locked with a key: give your private key file with --key FILE"),
+        },
         _ => e,
     }
 }
@@ -247,15 +273,18 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
     {
         return Err(usage(format!("no key file {}", k.display())));
     }
+    let given = |here: bool, saved: bool| if here { Given::Here } else if saved { Given::Saved } else { Given::No };
+    let (pw, k) = (given(password_stdin, password.is_some()), given(key.is_some(), cfg.archive.key_file.is_some()));
     let unlock = Unlock { password, key_file: key.map(Path::to_path_buf).or_else(|| cfg.archive.key_file.clone()) };
     let dest = match output {
         Some(d) => d.to_path_buf(),
         None => std::env::current_dir()?,
     };
-    std::fs::create_dir_all(&dest).with_context(|| format!("creating {}", dest.display()))?;
+    // Found first: a mistyped name makes no folder.
     let (path, remote) = find_archive(name)?;
+    std::fs::create_dir_all(&dest).with_context(|| format!("creating {}", dest.display()))?;
     // Decrypted and downloaded copies stay in a folder of this run's own, removed after.
-    let scratch = crate::archiving::scratch_dir().join(format!("cli-{}", std::process::id()));
+    let scratch = crate::archiving::scratch_dir().join(format!("{}{}", crate::archiving::CLI_SCRATCH, std::process::id()));
     captare_core::fsutil::ensure_private_dir(&scratch)?;
     struct Cleanup(Vec<PathBuf>);
     impl Drop for Cleanup {
@@ -265,25 +294,29 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
             }
         }
     }
-    let mut cleanup = Cleanup(vec![scratch.clone()]);
+    let _cleanup = Cleanup(vec![scratch.clone()]);
     let local = match &remote {
         Some(r) => {
             let env = env()?;
             out.info(format!("Downloading {} from {}…", path.display(), env.name(&r.dest)));
-            let copy = crate::archiving_remote::local_copy(&path, Some(r), &env);
+            // Into this run's own folder: the app's copy of it (which the Archive viewer
+            // may be using) is left alone.
+            let dir = scratch.join("download");
+            captare_core::fsutil::ensure_private_dir(&dir)?;
+            let name = path.file_name().map(|n| captare_core::fsutil::sanitize_file_name(&n.to_string_lossy())).filter(|n| !n.is_empty()).unwrap_or_else(|| "archive".into());
+            let copy = dir.join(name);
+            let downloaded = env.download(r, &copy);
             let updated = captare_upload::browse::take_updated_secrets();
             if !updated.is_empty()
                 && let Err(e) = crate::headless::store_updated_secrets(&updated)
             {
                 log::error!("{e:#}");
             }
-            let copy = copy?;
-            cleanup.0.extend(copy.parent().map(Path::to_path_buf));
+            downloaded?;
             copy
         }
         None => path.clone(),
     };
-    let (pw, k) = (password_stdin, key.is_some());
     // A file encrypted on its own (a mirror backup's `photo.png.age`): decrypt it.
     if archive::is_single_file(&local) {
         if !wanted.is_empty() {
@@ -328,4 +361,21 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_archive_says_which_password_or_key_failed() {
+        let pw = |given: Given| explain_locked(anyhow!(archive::WRONG_PASSWORD), given, Given::No).to_string();
+        assert_eq!(pw(Given::Here), "the password doesn't open this archive");
+        assert!(pw(Given::Saved).contains("saved in Settings") && pw(Given::Saved).contains("--password-stdin"), "{}", pw(Given::Saved));
+        assert!(pw(Given::No).contains("pipe it in"));
+        let key = |given: Given| format!("{:#}", explain_locked(anyhow!(archive::NEEDS_KEY), Given::No, given));
+        assert!(key(Given::No).contains("--key FILE"));
+        assert!(key(Given::Saved).contains("chosen in Settings"), "{}", key(Given::Saved));
+        assert_eq!(explain_locked(anyhow!("disk full"), Given::Saved, Given::Saved).to_string(), "disk full", "other errors stay");
+    }
 }

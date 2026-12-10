@@ -33,8 +33,89 @@ impl Shape {
         !self.is_line_like() && self.points().is_none() && !matches!(self.kind, ShapeKind::Step { .. } | ShapeKind::Cursor)
     }
 
-    pub(super) fn rot(&self) -> f32 {
+    /// The rotation in degrees the shape is drawn with (0 for kinds that don't turn).
+    pub fn rot(&self) -> f32 {
         if self.rotatable() && self.rotation.is_finite() { self.rotation } else { 0.0 }
+    }
+
+    /// The four corners of the box the shape is drawn in, turned with the shape (image
+    /// coordinates), for quick outlines. Text uses its text box. `None` for lines,
+    /// paths, steps and cursors, which have no such box.
+    pub fn box_corners(&self) -> Option<[Point; 4]> {
+        if self.is_line_like() || self.points().is_some() || matches!(self.kind, ShapeKind::Step { .. } | ShapeKind::Cursor) {
+            return None;
+        }
+        let r = self.rotation_box();
+        let c = r.center();
+        let rot = self.rot();
+        Some([Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)].map(|p| p.rotate_around(c, rot)))
+    }
+
+    /// The color text and balloon text are drawn in: the main color for text, and black
+    /// or white (whichever shows on the fill) for a speech balloon.
+    pub fn text_color(&self) -> Rgba {
+        match self.kind {
+            ShapeKind::SpeechBalloon { .. } => contrast(self.balloon_fill()),
+            _ => self.style.stroke,
+        }
+    }
+
+    /// A speech balloon's body color: its fill, or white when it has none.
+    pub(super) fn balloon_fill(&self) -> Rgba {
+        if self.style.fill.0[3] > 0 { self.style.fill } else { Rgba::WHITE }
+    }
+
+    /// A speech balloon's text laid out as it is drawn, and where its top-left goes
+    /// (image coordinates, before the balloon's rotation). `None` for other shapes.
+    pub(super) fn balloon_text_layout(&self) -> Option<(crate::text::TextLayout, Point)> {
+        let ShapeKind::SpeechBalloon { text, .. } = &self.kind else {
+            return None;
+        };
+        let r = self.frect();
+        let c = r.center();
+        let size = self.font_size();
+        let pad = size * BALLOON_PAD;
+        let inner = (r.w() - 2.0 * pad).max(size * 2.0);
+        let l = crate::text::layout_aligned(text, size, &self.style.font_family, self.style.bold, self.style.italic, Some(inner), self.style.text_align.factor());
+        let tx = match self.style.text_align {
+            TextAlign::Center => c.x - l.width / 2.0,
+            TextAlign::Left => r.x0 + pad,
+            TextAlign::Right => r.x1 - pad - l.width,
+        };
+        let ty = match self.style.text_valign {
+            VAlign::Top => r.y0 + pad,
+            VAlign::Middle => c.y - l.height / 2.0,
+            VAlign::Bottom => r.y1 - pad - l.height,
+        };
+        Some((l, Point::new(tx, ty)))
+    }
+
+    /// The box a speech balloon's text takes up (before the balloon's rotation), if it
+    /// has any text.
+    pub(super) fn balloon_text_box(&self) -> Option<FRect> {
+        let (l, at) = self.balloon_text_layout()?;
+        l.path.as_ref()?;
+        Some(FRect { x0: at.x, y0: at.y, x1: at.x + l.width, y1: at.y + l.height })
+    }
+
+    /// Grow a speech balloon so all of its text fits inside it, keeping its top-left
+    /// corner where it is. Returns whether it changed; other shapes never do.
+    pub fn grow_to_fit_text(&mut self) -> bool {
+        let Some((l, _)) = self.balloon_text_layout() else {
+            return false;
+        };
+        if l.path.is_none() {
+            return false;
+        }
+        let r = self.frect();
+        let pad = self.font_size() * BALLOON_PAD;
+        let (w, h) = (r.w().max(l.width + 2.0 * pad), r.h().max(l.height + 2.0 * pad));
+        if w <= r.w() + 0.01 && h <= r.h() + 0.01 {
+            return false;
+        }
+        let corner = Point::new(r.x0 + w, r.y0 + h).rotate_around(r.center(), self.rot());
+        self.drag_handle(Handle::BottomRight, corner, false);
+        true
     }
 
     pub(super) fn stroke_w(&self) -> f32 {
@@ -118,7 +199,7 @@ impl Shape {
     }
 
     /// Curve sample points for lines/arrows: a quadratic through the bend point.
-    pub(super) fn line_points(&self) -> Vec<Point> {
+    pub fn line_points(&self) -> Vec<Point> {
         let (a, b) = (self.start, self.end);
         let Some(h) = self.bend_point() else { return vec![a, b] };
         let d = b.sub(a);
@@ -232,8 +313,16 @@ impl Shape {
             }
             ShapeKind::SpeechBalloon { tail, .. } => {
                 let r = self.frect();
+                let rot = self.rot();
                 // The outline is drawn outside the body, in its full width.
-                r.rotated_aabb(self.rot()).union_pt(tail.rotate_around(r.center(), self.rot())).expand(self.stroke_w() + 1.0)
+                let mut b = r.rotated_aabb(rot).union_pt(tail.rotate_around(r.center(), rot)).expand(self.stroke_w() + 1.0);
+                // Text too long for the body runs past it.
+                if let Some(t) = self.balloon_text_box() {
+                    for p in [Point::new(t.x0, t.y0), Point::new(t.x1, t.y0), Point::new(t.x1, t.y1), Point::new(t.x0, t.y1)] {
+                        b = b.union_pt(p.rotate_around(r.center(), rot));
+                    }
+                }
+                b
             }
             ShapeKind::Step { .. } => {
                 let r = self.step_radius() * 1.12;

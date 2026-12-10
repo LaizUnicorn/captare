@@ -802,4 +802,89 @@ mod tests {
         let p = out.get_pixel(85, 85);
         assert!(p[0] > 200 && p[1] < 80, "red shadow offset to bottom-right: {p:?}");
     }
+
+    #[test]
+    fn balloons_grow_to_fit_their_text() {
+        let text = "one two three four five six seven eight nine ten eleven twelve";
+        let mut b = shape(ShapeKind::SpeechBalloon { text: text.into(), tail: Point::new(40.0, 120.0) }, (10.0, 10.0), (110.0, 40.0));
+        let Some(t) = b.balloon_text_box() else {
+            return; // No fonts on this system: nothing is drawn.
+        };
+        assert!(t.y1 > 40.0, "the text runs past the small balloon: {t:?}");
+        // The bounds (and so the area redrawn) hold all of the text.
+        let r = b.bounds();
+        assert!(r.bottom() as f32 >= t.y1 && r.y as f32 <= t.y0, "{r:?} {t:?}");
+        assert!(b.grow_to_fit_text());
+        let f = b.frect();
+        let t = b.balloon_text_box().unwrap();
+        assert_eq!((f.x0, f.y0), (10.0, 10.0), "the top-left corner stays");
+        assert!(t.y0 >= f.y0 && t.y1 <= f.y1 && t.x0 >= f.x0 && t.x1 <= f.x1, "{f:?} {t:?}");
+        assert!(matches!(b.kind, ShapeKind::SpeechBalloon { tail, .. } if tail == Point::new(40.0, 120.0)));
+        assert!(!b.grow_to_fit_text(), "already fits");
+        let mut r = shape(ShapeKind::Rectangle, (0.0, 0.0), (5.0, 5.0));
+        assert!(!r.grow_to_fit_text());
+    }
+
+    #[test]
+    fn balloon_text_shows_on_its_fill() {
+        let mut b = shape(ShapeKind::SpeechBalloon { text: "hi".into(), tail: Point::new(0.0, 80.0) }, (10.0, 10.0), (60.0, 40.0));
+        assert_eq!(b.text_color(), Rgba([0x11, 0x11, 0x11, 255]), "dark on the default white body");
+        b.style.fill = Rgba([0, 0, 0, 255]);
+        assert_eq!(b.text_color(), Rgba::WHITE);
+        let t = shape(ShapeKind::Text { text: "x".into(), background: false, outline: false }, (0.0, 0.0), (0.0, 0.0));
+        assert_eq!(t.text_color(), t.style.stroke);
+    }
+
+    #[test]
+    fn box_corners_turn_with_the_shape() {
+        let mut r = shape(ShapeKind::Rectangle, (10.0, 10.0), (30.0, 20.0));
+        assert_eq!(r.box_corners().unwrap(), [Point::new(10.0, 10.0), Point::new(30.0, 10.0), Point::new(30.0, 20.0), Point::new(10.0, 20.0)]);
+        r.rotation = 90.0;
+        let c = r.box_corners().unwrap();
+        let (xs, ys): (Vec<f32>, Vec<f32>) = c.iter().map(|p| (p.x, p.y)).unzip();
+        let span = |v: &[f32]| v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min);
+        assert!((span(&xs) - 10.0).abs() < 1e-3 && (span(&ys) - 20.0).abs() < 1e-3, "{c:?}");
+        assert!(shape(ShapeKind::Step { number: 1 }, (5.0, 5.0), (5.0, 5.0)).box_corners().is_none());
+        assert!(shape(ShapeKind::Line, (0.0, 0.0), (5.0, 5.0)).box_corners().is_none());
+    }
+
+    #[test]
+    fn hits_within_a_tolerance() {
+        let mut d = doc();
+        let mut l = shape(ShapeKind::Line, (0.0, 50.0), (100.0, 50.0));
+        l.style.width = 2.0;
+        d.add(l);
+        assert_eq!(d.shape_at(Point::new(50.0, 60.0)), None);
+        assert_eq!(d.shape_at_within(Point::new(50.0, 60.0), 12.0), Some(0));
+        assert_eq!(d.shape_at_within(Point::new(50.0, 60.0), f32::NAN), None);
+    }
+
+    #[test]
+    fn color_at_includes_annotations() {
+        let mut d = Document::new(RgbaImage::from_pixel(100, 100, image::Rgba([255, 255, 255, 255])));
+        let mut r = shape(ShapeKind::Rectangle, (20.0, 20.0), (60.0, 60.0));
+        r.style.fill = Rgba([0, 0, 255, 255]);
+        r.style.shadow = false;
+        d.add(r);
+        assert_eq!(d.color_at(Point::new(40.5, 40.5)), Some(Rgba([0, 0, 255, 255])));
+        assert_eq!(d.color_at(Point::new(90.0, 90.0)), Some(Rgba([255, 255, 255, 255])));
+        assert_eq!(d.color_at(Point::new(-1.0, 5.0)), None);
+        d.crop = Some(Rect::new(0, 0, 30, 30));
+        assert_eq!(d.color_at(Point::new(40.0, 40.0)), None, "cropped away");
+        assert_eq!(d.color_at(Point::new(25.0, 25.0)), Some(Rgba([0, 0, 255, 255])));
+    }
+
+    #[test]
+    fn detached_clones_keep_their_pixels() {
+        let d = doc();
+        let c = shape(ShapeKind::Clone { source: Rect::new(10, 20, 4, 3) }, (50.0, 50.0), (54.0, 53.0));
+        let t = d.detached(&c);
+        let ShapeKind::Image { png } = &t.kind else { panic!("{:?}", t.kind) };
+        let img = crate::encode::decode(png).unwrap();
+        assert_eq!(img.dimensions(), (4, 3));
+        assert_eq!(img.get_pixel(1, 2), d.base.get_pixel(11, 22));
+        assert_eq!((t.start, t.end), (c.start, c.end));
+        let r = shape(ShapeKind::Rectangle, (0.0, 0.0), (5.0, 5.0));
+        assert_eq!(d.detached(&r), r);
+    }
 }

@@ -254,7 +254,7 @@ impl MainWindow {
                 let new_id = captare_upload::accounts::id(&base2, &name);
                 let check = captare_upload::accounts::check_name(&name).and_then(|_| {
                     if AppState::config(cx).uploaders.contains_key(&new_id) || AppState::get(cx).registry.get(&new_id).is_some() {
-                        anyhow::bail!("there is already an account with this name")
+                        anyhow::bail!("{}", tr("there is already an account with this name"))
                     }
                     Ok(())
                 });
@@ -414,6 +414,8 @@ fn sign_in(id: String, cx: &mut App) {
     let options = st.config.uploader_options(&id);
     let secrets = st.secrets.clone();
     let settings = st.config.upload.clone();
+    // The service's name for the notice, not its id.
+    let shown = registry.get(&id).map(|u| u.name()).unwrap_or_else(|| id.clone());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(old) = SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).replace(cancel.clone()) {
         old.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -438,7 +440,7 @@ fn sign_in(id: String, cx: &mut App) {
                 }
                 let saved = st.secrets.save();
                 crate::app::report_save(&saved, cx);
-                crate::pipeline::notify_text(tr("Signed in"), id.clone(), cx);
+                crate::pipeline::notify_text(tr("Signed in"), shown.clone(), cx);
                 cx.refresh_windows();
             }
             // Replaced by a newer sign-in.

@@ -158,7 +158,8 @@ pub fn run(a: &BackupArgs, out: Out) -> anyhow::Result<()> {
                 out.json(&json!({ "mode": "archives", "full": full, "place": &place, "files": v, "bytes": bytes }));
             }
         } else if files.is_empty() && unchanged == 0 {
-            out.info("Nothing to back up: choose what to back up in Settings → Backup");
+            // Copying each file has no full backups to compare with.
+            out.info(crate::backup::nothing_to_back_up(&cfg.backup, full || mirror));
         } else {
             for (name, size) in &files {
                 out.line(format!("{name} ({})", human_size(*size)));

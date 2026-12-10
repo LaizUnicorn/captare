@@ -202,6 +202,21 @@ pub fn sanitize_file_name(name: &str) -> String {
         }
         out.push_str(&ext);
     }
+    // Windows drops a trailing dot (the file would get another name than the one kept),
+    // and `CON`, `NUL`, `COM1`… (with any extension) name devices, not files.
+    #[cfg(windows)]
+    {
+        out.truncate(out.trim_end_matches(['.', ' ']).len());
+        if out.is_empty() {
+            out = "capture".to_string();
+        }
+        let stem = out.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+        if device {
+            out.insert(0, '_');
+        }
+    }
     out
 }
 
@@ -225,9 +240,14 @@ pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// Expand a leading `~/` to the home directory.
+/// Expand a leading `~/` (also `~\` on Windows, as Captare shows such paths) to the home
+/// directory.
 pub fn expand_home(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
+    #[cfg(windows)]
+    let rest = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\"));
+    #[cfg(not(windows))]
+    let rest = p.strip_prefix("~/");
+    if let Some(rest) = rest {
         crate::paths::home().join(rest)
     } else if p == "~" {
         crate::paths::home()
@@ -271,6 +291,19 @@ mod tests {
         assert_eq!(sanitize_file_name("..."), "capture");
         assert_eq!(sanitize_file_name("a\0b\nc"), "a_b_c");
         assert_eq!(sanitize_file_name("shot\u{202e}gnp.exe"), "shot_gnp.exe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_device_names_and_trailing_dots() {
+        assert_eq!(sanitize_file_name("CON"), "_CON");
+        assert_eq!(sanitize_file_name("nul.png"), "_nul.png");
+        assert_eq!(sanitize_file_name("Com1 .tar.zst"), "_Com1 .tar.zst");
+        assert_eq!(sanitize_file_name("LPT9"), "_LPT9");
+        assert_eq!(sanitize_file_name("console.png"), "console.png");
+        assert_eq!(sanitize_file_name("COM10.png"), "COM10.png");
+        assert_eq!(sanitize_file_name("shot. ."), "shot");
+        assert_eq!(expand_home("~\\Pictures"), crate::paths::home().join("Pictures"));
     }
 
     #[test]

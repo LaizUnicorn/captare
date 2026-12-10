@@ -43,7 +43,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     let config = load_config()?;
     let task = task_for(&config, cli.workflow.as_deref())?;
     let config = config.with_task(&task);
-    let cursor = o.cursor().unwrap_or(config.capture.show_cursor || task.show_cursor);
+    let cursor = o.cursor().unwrap_or(crate::pipeline::shows_cursor(&config, cli.workflow.as_deref()));
     let t = std::time::Instant::now();
     let (image, window) = acquire(kind, o.geometry, o.delay, cursor, &config)?;
     log::info!(
@@ -70,6 +70,8 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         height: Some(image.height()),
         auto_increment: config.output.auto_increment + 1,
     };
+    // "%i" counts every capture, as in the app.
+    save_counter(ctx.auto_increment);
 
     let mut result = DirectResult { width: image.width(), height: image.height(), ..DirectResult::default() };
     let to_stdout = o.output.as_deref().is_some_and(is_dash);
@@ -155,6 +157,29 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         }
     }
     all_errors(errors)
+}
+
+/// Save `used` as the "%i" counter, so the next capture gets the next number. The settings
+/// are read again for it: the ones in use here carry the workflow's own settings, which
+/// must not become the global ones. A running app is told to reload them. A counter that
+/// can't be saved doesn't stop the capture.
+fn save_counter(used: u64) {
+    let saved = load_config().and_then(|mut c| {
+        if c.output.auto_increment >= used {
+            return Ok(false);
+        }
+        c.output.auto_increment = used;
+        c.save().context("saving the settings")?;
+        Ok(true)
+    });
+    match saved {
+        Ok(true) => {
+            log::debug!("the %i counter is now {used}");
+            tell_running(Command::ReloadConfig);
+        }
+        Ok(false) => {}
+        Err(e) => log::warn!("could not save the %i counter: {e:#}"),
+    }
 }
 
 /// A single error as it is (it can carry its own exit code), several in one.
@@ -247,10 +272,16 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
         CaptureKind::Monitor(_) | CaptureKind::ActiveMonitor => {
             let idx = match kind {
                 CaptureKind::Monitor(i) => i as usize,
+                // The monitor under the pointer; where the desktop doesn't tell the pointer
+                // position (sway, niri, GNOME, …), the one with the focused window, as in
+                // the app.
                 _ => {
                     let monitors = c.layout()?.monitors;
-                    let pointer = c.cursor_position();
-                    pointer.and_then(|(x, y)| monitors.iter().position(|m| m.logical.contains(x, y))).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0)
+                    let point = c.cursor_position().or_else(|| {
+                        let w = c.active_window().ok().flatten()?;
+                        (!w.logical.is_empty()).then(|| (w.logical.x + w.logical.w / 2, w.logical.y + w.logical.h / 2))
+                    });
+                    point.and_then(|(x, y)| monitors.iter().position(|m| m.logical.contains(x, y))).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0)
                 }
             };
             // Only this monitor is waited for (another one may be frozen).

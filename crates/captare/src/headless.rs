@@ -294,9 +294,11 @@ pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext,
             Ok(r) => return Ok(r),
             // Cancel in a custom uploader's question.
             Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
-            // Another try would end the same way.
+            // Another try would end the same way, or store a second copy (the server took
+            // the file but its answer was unusable). Only network failures, 5xx, 408 and
+            // 429 are tried again.
             Err(e) if captare_upload::is_refused(&e) => return Err(e),
-            Err(e) if attempt < retries && !stopped() => {
+            Err(e) if attempt < retries && !stopped() && captare_upload::is_retryable(&e) => {
                 attempt += 1;
                 log::warn!("{}upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}", trail::current());
                 // A short, growing pause; "Stop all uploads" still ends it at once.
@@ -341,6 +343,15 @@ pub fn upload_through(
                 return Ok(r);
             }
             Err(e) if captare_upload::is_cancelled(&e) => return Err(e),
+            // The server took the file but its answer was unusable: a fallback would store
+            // a second copy. The error shows the server's answer.
+            Err(e) if captare_upload::stops_fallbacks(&e) => {
+                log::warn!("{}{dest} took the upload but its answer is unusable: no other destination is tried", trail::current());
+                if let Some(f) = &first {
+                    log::warn!("{}the main destination had failed: {f:#}", trail::current());
+                }
+                return Err(e);
+            }
             Err(e) => {
                 if i > 0 {
                     log::warn!("{}fallback {dest} failed: {e:#}", trail::current());
@@ -380,20 +391,23 @@ pub struct FileUpload {
 pub const FOLDER_UPLOAD_LIMIT: usize = 1000;
 
 /// Files to upload from `paths`, with folders replaced by the files in them (all levels;
-/// links are not followed). Sorted per folder, so a batch cut at `limit` is predictable.
+/// links inside them are not followed, but a link given in `paths` itself is, like a folder
+/// given by its link or junction). Sorted per folder, so a batch cut at `limit` is predictable.
 /// Returns the files and how many there were in all (counting stops at 100 000).
 pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::path::PathBuf>, usize) {
     const COUNT_CAP: usize = 100_000;
     let mut out = Vec::new();
     let mut total = 0usize;
     // Depth first, in name order: a stack popped from the end gets reversed listings.
-    let mut stack: Vec<std::path::PathBuf> = paths.iter().rev().cloned().collect();
-    while let Some(p) = stack.pop() {
+    // With whether the path was given (rather than found in a folder).
+    let mut stack: Vec<(std::path::PathBuf, bool)> = paths.iter().rev().map(|p| (p.clone(), true)).collect();
+    while let Some((p, given)) = stack.pop() {
         if total >= COUNT_CAP {
             log::debug!("stopped counting the files at {COUNT_CAP}");
             break;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+        let meta = if given { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) };
+        let Ok(meta) = meta else {
             log::debug!("{} is missing or unreadable", p.display());
             // Kept, so the upload reports it as missing.
             total += 1;
@@ -407,11 +421,11 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
                 Ok(rd) => {
                     let mut children: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
                     children.sort();
-                    stack.extend(children.into_iter().rev());
+                    stack.extend(children.into_iter().rev().map(|c| (c, false)));
                 }
                 Err(e) => log::log!(trail::level(log::Level::Warn), "folder {} left out: {e}", p.display()),
             }
-        } else if meta.is_file() || meta.file_type().is_symlink() && paths.contains(&p) {
+        } else if meta.is_file() {
             total += 1;
             if out.len() < limit {
                 out.push(p);
@@ -419,6 +433,51 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
         }
     }
     (out, total)
+}
+
+/// The folder a new file of a watch folder with "Move to Screenshots Folder" goes to: the
+/// screenshots folder, with the subfolder the captures get. `None` when the file stays
+/// where it is: its watch folder doesn't move files, or the file would land in a watched
+/// folder (it would come back as a new file and be uploaded again).
+pub fn watch_move_target(config: &Config, file: &Path) -> Option<PathBuf> {
+    let parent = file.parent()?;
+    let watched = |dir: &Path, w: &captare_core::config::WatchFolder| dir == w.path || (w.recursive && dir.starts_with(&w.path));
+    // The innermost watch folder that sees the file.
+    let folder = config.watch_folders.iter().filter(|w| watched(parent, w)).max_by_key(|w| w.path.components().count())?;
+    if !folder.move_to_screenshots_dir {
+        return None;
+    }
+    let base = config.task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&config.output.screenshots_dir);
+    let sub = naming::expand(&config.task.subfolder_template, &NameContext::default());
+    let dir = if sub.trim().is_empty() { base.clone() } else { fsutil::safe_join(base, &sub).ok()? };
+    if config.watch_folders.iter().any(|w| watched(&dir, w)) {
+        log::warn!("{} is not moved: the screenshots folder {} is a watch folder too", file.display(), dir.display());
+        return None;
+    }
+    Some(dir)
+}
+
+/// Move `file` into `dir` under its own name, or a free one like "name (1).png" when that
+/// is taken. Across drives, where it can't be renamed, it is copied and then deleted.
+/// Returns where it is now.
+pub fn move_into(file: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+    let name = file.file_name().ok_or_else(|| anyhow::anyhow!("{} has no file name", file.display()))?;
+    fsutil::ensure_dir(dir, 0o755)?;
+    // Taking the name first: two files with one name never overwrite each other.
+    let (dest, placeholder) = fsutil::create_unique(&dir.join(name))?;
+    drop(placeholder);
+    if let Err(e) = std::fs::rename(file, &dest) {
+        log::debug!("{} could not be renamed to {} ({e}): copying it", file.display(), dest.display());
+        if let Err(e) = std::fs::copy(file, &dest) {
+            let _ = std::fs::remove_file(&dest);
+            return Err(anyhow::anyhow!("moving {} to {}: {e}", file.display(), dir.display()));
+        }
+        if let Err(e) = std::fs::remove_file(file) {
+            log::warn!("{} was copied to {}, but it could not be removed: {e}", file.display(), dest.display());
+        }
+    }
+    log::info!("{}{} moved to {}", trail::current(), file.display(), dest.display());
+    Ok(dest)
 }
 
 /// Classify a file for upload: images go to the image host, small text files to the
@@ -553,6 +612,30 @@ mod tests {
     }
 
     #[test]
+    fn folders_are_expanded_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("shots");
+        for f in ["b.png", "a.png", "sub/c.png"] {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        let missing = dir.path().join("gone.png");
+        let (files, total) = expand_folders(&[d.clone(), missing.clone()], 2);
+        assert_eq!((files, total), (vec![d.join("a.png"), d.join("b.png")], 4));
+        let (files, _) = expand_folders(&[d.clone(), missing.clone()], 10);
+        assert_eq!(files, [d.join("a.png"), d.join("b.png"), d.join("sub/c.png"), missing]);
+        // A folder given by its link is expanded; links inside folders are not followed.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&d, &link).unwrap();
+            std::os::unix::fs::symlink(&d, d.join("sub/loop")).unwrap();
+            let (files, _) = expand_folders(std::slice::from_ref(&link), 10);
+            assert_eq!(files, [link.join("a.png"), link.join("b.png"), link.join("sub/c.png")]);
+        }
+    }
+
+    #[test]
     fn fallbacks_are_tried_in_order() {
         let chain: Vec<(String, toml::Table)> = ["a", "b", "c"].iter().map(|d| (d.to_string(), toml::Table::new())).collect();
         let mut calls = Vec::new();
@@ -591,6 +674,85 @@ mod tests {
         let png = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
         assert_eq!(ups.upload_for(&task, DataKind::Image, &png).unwrap().url.as_deref(), Some("https://i.example/1"));
         assert_eq!(rx.try_iter().map(|r| r.path).collect::<Vec<_>>(), ["/a", "/b"]);
+    }
+
+    /// Uploads to the hosts "a" and "b" of the mock server (b is a's fallback), with
+    /// `retries`; `reply` answers each request by its number (from 0) and path.
+    fn upload_to_mock(retries: u32, reply: impl Fn(usize, &str) -> captare_upload::mock::Reply + Send + 'static) -> (anyhow::Result<UploadResult>, Vec<String>) {
+        use captare_upload::mock::serve;
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let (base, rx) = serve(4, move |r| reply(n.fetch_add(1, std::sync::atomic::Ordering::SeqCst), &r.path));
+        let host = |n: &str| captare_upload::sxcu::parse(&format!(r#"{{"Version":"15.0.0","Name":"{n}","DestinationType":"ImageUploader","RequestURL":"{base}/{n}","Body":"Binary"}}"#)).unwrap();
+        let registry = Registry::new(vec![host("a"), host("b")]);
+        let mut config = Config::default();
+        config.upload.retries = retries;
+        let mut task = TaskSettings { image_destination: "custom:a".into(), ..TaskSettings::default() };
+        task.fallbacks.image = vec!["custom:b".into()];
+        let (secrets, cancel) = (Secrets::default(), AtomicBool::new(false));
+        let ups = Uploads { registry: &registry, config: &config, secrets: &secrets, settings: &config.upload, progress: &|_, _| {}, cancel: &cancel };
+        let png = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
+        let r = ups.upload_for(&task, DataKind::Image, &png);
+        (r, rx.try_iter().map(|r| r.path).collect())
+    }
+
+    #[test]
+    fn an_unusable_2xx_answer_is_neither_retried_nor_sent_on() {
+        use captare_upload::mock::Reply;
+        let (r, paths) = upload_to_mock(2, |_, _| Reply::ok("stored, but here is no link"));
+        let e = r.unwrap_err();
+        assert!(captare_upload::is_unusable_answer(&e), "{e:#}");
+        assert!(format!("{e:#}").contains("stored, but here is no link"), "the answer is shown: {e:#}");
+        assert_eq!(paths, ["/a"], "one copy only");
+    }
+
+    #[test]
+    fn only_server_errors_are_retried() {
+        use captare_upload::mock::Reply;
+        let status = |s: u16| Reply { status: s, headers: vec![], body: String::new() };
+        // 503, then success: tried again.
+        let (r, paths) = upload_to_mock(1, move |i, _| if i == 0 { status(503) } else { Reply::ok("https://i.example/1") });
+        assert_eq!(r.unwrap().url.as_deref(), Some("https://i.example/1"));
+        assert_eq!(paths, ["/a", "/a"]);
+        // 403: not tried again, but nothing was stored, so the fallback is.
+        let (r, paths) = upload_to_mock(2, move |_, p| if p == "/a" { status(403) } else { Reply::ok("https://i.example/2") });
+        assert_eq!(r.unwrap().url.as_deref(), Some("https://i.example/2"));
+        assert_eq!(paths, ["/a", "/b"]);
+    }
+
+    #[test]
+    fn watch_folders_move_files_to_the_screenshots_folder() {
+        use captare_core::config::WatchFolder;
+        let dir = tempfile::tempdir().unwrap();
+        let (watched, shots) = (dir.path().join("in"), dir.path().join("shots"));
+        let mut config = Config::default();
+        config.output.screenshots_dir = shots.clone();
+        config.task.subfolder_template = String::new();
+        let folder = |path: &Path, recursive: bool, mv: bool| WatchFolder { path: path.to_path_buf(), filter: String::new(), recursive, move_to_screenshots_dir: mv };
+        config.watch_folders = vec![folder(&watched, true, true), folder(&watched.join("keep"), false, false)];
+        assert_eq!(watch_move_target(&config, &watched.join("a.png")), Some(shots.clone()));
+        assert_eq!(watch_move_target(&config, &watched.join("deep/a.png")), Some(shots.clone()), "recursive");
+        assert_eq!(watch_move_target(&config, &watched.join("keep/a.png")), None, "the innermost folder decides");
+        assert_eq!(watch_move_target(&config, &dir.path().join("a.png")), None, "not watched");
+        // The screenshots folder watched too: the file would come back.
+        config.watch_folders.push(folder(dir.path(), true, false));
+        assert_eq!(watch_move_target(&config, &watched.join("a.png")), None);
+        config.watch_folders.pop();
+        config.task.subfolder_template = "sub".into();
+        assert_eq!(watch_move_target(&config, &watched.join("a.png")), Some(shots.join("sub")));
+
+        // Moved under a free name; the source is gone.
+        std::fs::create_dir_all(&watched).unwrap();
+        let src = watched.join("a.png");
+        std::fs::write(&src, b"one").unwrap();
+        let first = move_into(&src, &shots).unwrap();
+        assert_eq!((first.clone(), std::fs::read(&first).unwrap()), (shots.join("a.png"), b"one".to_vec()));
+        assert!(!src.exists());
+        std::fs::write(&src, b"two").unwrap();
+        let second = move_into(&src, &shots).unwrap();
+        assert_eq!((second.clone(), std::fs::read(&second).unwrap()), (shots.join("a (1).png"), b"two".to_vec()));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one", "the first one is kept");
+        assert!(move_into(&watched.join("missing.png"), &shots).is_err());
+        assert!(!shots.join("missing.png").exists(), "no empty file is left behind");
     }
 
     #[test]

@@ -53,6 +53,9 @@ impl Render for Ruler {
         let vertical = self.vertical;
         let vs = window.viewport_size();
         let len = if vertical { f32::from(vs.height) } else { f32::from(vs.width) };
+        // Ticks, labels and the readout count physical (screen) pixels, not logical ones.
+        let scale = window.scale_factor().max(0.01);
+        let len_px = len * scale;
         let bg = with_alpha(t.surface, self.opacity);
         let tick = t.text;
         let accent = t.accent;
@@ -93,7 +96,8 @@ impl Render for Ruler {
                     |_, _, _| {},
                     move |b, _, w, _| {
                         let mut i = 0u32;
-                        while (i as f32) < len {
+                        while (i as f32) < len_px {
+                            let at = i as f32 / scale;
                             let l = if i.is_multiple_of(100) {
                                 22.0
                             } else if i.is_multiple_of(50) {
@@ -105,9 +109,9 @@ impl Render for Ruler {
                             };
                             let c = with_alpha(tick, if i.is_multiple_of(10) { 0.85 } else { 0.45 });
                             let q = if vertical {
-                                Bounds::new(point(b.origin.x, b.origin.y + px(i as f32)), size(px(l), px(1.0)))
+                                Bounds::new(point(b.origin.x, b.origin.y + px(at)), size(px(l), px(1.0)))
                             } else {
-                                Bounds::new(point(b.origin.x + px(i as f32), b.origin.y), size(px(1.0), px(l)))
+                                Bounds::new(point(b.origin.x + px(at), b.origin.y), size(px(1.0), px(l)))
                             };
                             w.paint_quad(fill(q, c));
                             i += 5;
@@ -127,14 +131,15 @@ impl Render for Ruler {
                 .left_0()
                 .size_full(),
             );
-        // Labels every 100 px.
+        // Labels every 100 physical px.
         let mut i = 100u32;
-        while (i as f32) < len - 20.0 {
+        while (i as f32) / scale < len - 20.0 {
+            let at = i as f32 / scale;
             let label = div().absolute().text_xs().text_color(t.text_muted).child(i.to_string());
-            root = root.child(if vertical { label.top(px(i as f32 + 2.0)).left(px(24.0)) } else { label.left(px(i as f32 + 3.0)).top(px(20.0)) });
+            root = root.child(if vertical { label.top(px(at + 2.0)).left(px(24.0)) } else { label.left(px(at + 3.0)).top(px(20.0)) });
             i += 100;
         }
-        let readout = cursor.map(|p| format!("{:.0} px", p.max(0.0))).unwrap_or_else(|| format!("{len:.0} px"));
+        let readout = cursor.map(|p| format!("{:.0} px", (p * scale).max(0.0))).unwrap_or_else(|| format!("{len_px:.0} px"));
         let controls = div()
             .absolute()
             .flex()

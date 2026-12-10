@@ -447,7 +447,10 @@ fn spawn(p: &Plan, out: &Path) -> Result<Child> {
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log);
     no_window(&mut c);
     log::debug!("running {}", crate::util::command_text(&c));
-    c.spawn().context("starting ffmpeg")
+    let child = c.spawn().context("starting ffmpeg")?;
+    #[cfg(windows)]
+    super::end_with_us(&child);
+    Ok(child)
 }
 
 fn last_line(log: &Path) -> String {

@@ -157,9 +157,19 @@ pub fn list(cfg: &Config, target: Option<&Target>) -> Vec<(String, Seen)> {
 pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::archiving_remote::Env, target: Option<&Target>, now: chrono::DateTime<chrono::Local>, all: bool) -> Result<Summary> {
     let t = std::time::Instant::now();
     let encrypted = !matches!(lock, Lock::None);
-    let work = crate::archiving::scratch_dir().join("backup");
+    // In the folder only the holder of the lock uses (closing the Archive window or
+    // starting the app removes everything else in the scratch folder), and gone again
+    // however the run ends.
+    let work = crate::archiving::work_dir().join("backup");
     let _ = std::fs::remove_dir_all(&work);
     captare_core::fsutil::ensure_private_dir(&work)?;
+    struct Remove(std::path::PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _remove = Remove(work.clone());
     let mut m = load();
     let key = target_key(cfg, target, encrypted);
     if m.target != key {
