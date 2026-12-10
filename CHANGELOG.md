@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.15 - 2026-12-09
 
 ### Added
 - Back up to any destination that takes files: S3, FTP/SFTP, WebDAV, cloud drives, SMB,
