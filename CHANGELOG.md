@@ -6,6 +6,8 @@ About page and, when there is an update, in the update window.
 ## Unreleased
 
 ### Fixed
+- Capture screen: the round magnifier ends cleanly on its circle, framed in a white and a
+  thin black ring as in ShareX (square pixels stuck out past a coloured outline)
 - Capture screen: a bent arrow, a dashed line or a blur now looks the same while it is drawn,
   moved or reshaped as when it is dropped (it showed as a plain straight outline), and a
   moved shape stays under the shapes on top of it. The same goes for the editor
