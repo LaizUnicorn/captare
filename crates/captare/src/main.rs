@@ -12,6 +12,7 @@ mod app;
 mod archiving;
 mod archiving_remote;
 mod backup;
+mod backup_mirror;
 mod changelog;
 mod cli;
 mod command;

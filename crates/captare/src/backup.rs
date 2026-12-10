@@ -1,5 +1,11 @@
 //! Backups, as set in Settings → Backup (off until turned on).
 //!
+//! Two ways to keep them: archives (below), or a mirror of each file as rsync and rclone
+//! keep one ([`crate::backup_mirror`]). They go to a folder or to any destination that takes
+//! files. Where Captare can list and delete (S3, FTP, WebDAV…) it checks what arrived and
+//! removes old backups; elsewhere it only uploads and keeps the link. Public hosts take
+//! only encrypted backups.
+//!
 //! Each run packs what is chosen (screenshots, recordings, archives, the history and the
 //! settings) into one archive, made and checked like the archives of old captures (same
 //! format, compression and encryption), and keeps it in a folder or on a destination. Every
@@ -16,7 +22,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use captare_core::config::{ArchiveFormat, Config, Secrets};
+use captare_core::config::{ArchiveFormat, BackupMode, Config, Secrets};
 use captare_core::history::History;
 use captare_tools::archive::{self, Group, Lock, Member, Options};
 use captare_upload::browse;
@@ -52,6 +58,11 @@ pub struct Summary {
     pub bytes_out: u64,
     /// Older backups deleted.
     pub removed: usize,
+    /// The backup's link, on a destination that gives one and can't be browsed.
+    pub link: Option<String>,
+    /// A mirror run: `files` were new or changed; this many were already there.
+    pub mirror: bool,
+    pub unchanged: usize,
     /// When it was made (Unix seconds).
     pub at: i64,
 }
@@ -69,12 +80,104 @@ pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
 /// Note a backup made in the settings: when, and how many runs since the last full one.
 pub fn record(c: &mut Config, s: &Summary) {
     c.backup.last_run = s.at;
+    if s.mirror {
+        return;
+    }
     if s.full {
         c.backup.last_full = s.at;
         c.backup.since_full = 0;
     } else {
         c.backup.since_full += 1;
     }
+}
+
+/// What a destination can do with backups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Lists, uploads into folders and deletes: what arrived is checked, old backups go.
+    Browse,
+    /// Only uploads: each backup's link is kept; old ones stay.
+    UploadOnly,
+}
+
+/// A destination for backups: its id, name, what it can do, whether anyone with a link can
+/// download from it, and whether it is set up.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub id: String,
+    pub name: String,
+    pub reach: Reach,
+    pub public: bool,
+    pub configured: bool,
+}
+
+/// The service of an extra account (`ftp@Work` → `ftp`).
+fn base(id: &str) -> &str {
+    id.split_once('@').map_or(id, |(b, _)| b)
+}
+
+/// Destinations whose files only their owner reaches: storage, servers, cloud drives
+/// (by their category), and a few more by name. Others, custom uploaders included (Captare
+/// can't tell where they send files), count as public.
+fn is_private(u: &dyn captare_upload::Uploader) -> bool {
+    use captare_upload::Category::*;
+    let id = u.id();
+    if browse::supports_browse(&id) {
+        return true;
+    }
+    let b = base(&id);
+    if ["transfersh", "mediafire", "sendspace", "pomf"].contains(&b) {
+        return false;
+    }
+    ["smb", "email", "box"].contains(&b) || matches!(u.category(), Storage | SelfHosted)
+}
+
+/// Destinations that take only pictures or videos, or push to devices: no place for backups.
+const MEDIA_ONLY: &[&str] = &["youtube", "streamable", "immich", "imgfish", "pushbullet"];
+
+/// Every destination that takes files, those that can browse first.
+pub fn targets(registry: &captare_upload::Registry, config: &Config, secrets: &Secrets) -> Vec<Target> {
+    let mut out: Vec<Target> = registry
+        .all()
+        .into_iter()
+        .filter(|u| u.kinds().contains(&captare_upload::DataKind::File) && !u.is_url_sharing() && !MEDIA_ONLY.contains(&base(&u.id())))
+        .map(|u| {
+            let id = u.id();
+            Target {
+                reach: if browse::supports_browse(&id) { Reach::Browse } else { Reach::UploadOnly },
+                public: !is_private(u.as_ref()),
+                configured: u.is_configured(&config.uploader_options(&id), secrets),
+                name: u.name(),
+                id,
+            }
+        })
+        .collect();
+    out.sort_by_key(|t| (t.reach != Reach::Browse, t.public, t.name.to_lowercase()));
+    out
+}
+
+/// The backup destination in the settings, if any.
+pub fn target(cfg: &Config, env: &crate::archiving_remote::Env) -> Option<Target> {
+    let id = cfg.backup.destination.as_deref()?;
+    let found = targets(&env.registry, cfg, &env.secrets).into_iter().find(|t| t.id == id);
+    // A destination that is gone (a removed custom uploader) is reported when used.
+    Some(found.unwrap_or_else(|| Target { id: id.to_string(), name: id.to_string(), reach: Reach::UploadOnly, public: true, configured: false }))
+}
+
+/// Refuse what the settings can't do: a public host without encryption, a destination
+/// that isn't set up.
+pub fn check(cfg: &Config, env: &crate::archiving_remote::Env) -> Result<Option<Target>> {
+    let Some(t) = target(cfg, env) else { return Ok(None) };
+    if env.registry.get(&t.id).is_none() {
+        bail!("{}", trf!("The backup destination {name} no longer exists; choose another in Settings → Backup", name = t.id));
+    }
+    if !t.configured {
+        bail!("{}", trf!("Set up {name} in Destinations before backing up to it", name = t.name));
+    }
+    if t.public && !cfg.backup.encrypt {
+        bail!("{}", trf!("Anyone with a link can download from {name}: turn on Encrypt Backups to back up there", name = t.name));
+    }
+    Ok(Some(t))
 }
 
 /// Whether the next backup is a full one.
@@ -130,7 +233,7 @@ fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> boo
 
 /// The files of a backup: changed since `since` (all when `None`) for captures and
 /// thumbnails, and the history (copied into `work`) and settings whole.
-fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<History>, work: &Path) -> Result<Vec<Member>> {
+pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<History>, work: &Path) -> Result<Vec<Member>> {
     let b = &cfg.backup;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -242,9 +345,18 @@ pub fn list(cfg: &Config, env: &crate::archiving_remote::Env) -> Result<(String,
 
 /// Make a backup now. Blocking.
 pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::archiving_remote::Env, now: chrono::DateTime<chrono::Local>) -> Result<Summary> {
+    run_blocking_with(cfg, lock, history, env, now, false)
+}
+
+/// The same; `resend_all` sends every file of a mirror backup again.
+pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::archiving_remote::Env, now: chrono::DateTime<chrono::Local>, resend_all: bool) -> Result<Summary> {
     let t = std::time::Instant::now();
     // Not while archiving or another backup runs in another Captare (the app or `captare backup`).
     let _lock = crate::archiving::lock_file().ok_or_else(|| anyhow!("{}", tr("Archiving or a backup is running in another Captare")))?;
+    let target = check(cfg, env)?;
+    if cfg.backup.mode == BackupMode::Mirror {
+        return crate::backup_mirror::run(cfg, lock, history, env, target.as_ref(), now, resend_all);
+    }
     let b = &cfg.backup;
     let full = next_is_full(b);
     let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
@@ -259,8 +371,39 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &cr
     let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
     let mut s = Summary { full, at: now.timestamp(), files: members.len(), bytes_in: members.iter().map(|m| m.size).sum(), ..Default::default() };
     log::info!("backing up {} files ({} bytes), {}, to {}", s.files, s.bytes_in, if full { "full" } else { "changes since the last full backup" }, b.destination.as_deref().unwrap_or(&b.folder.display().to_string()));
-    match &b.destination {
-        None => {
+    match (&b.destination, target.as_ref().map(|t| t.reach)) {
+        (Some(id), Some(Reach::UploadOnly)) => {
+            let out = work.join("out");
+            captare_core::fsutil::ensure_private_dir(&out)?;
+            let made = archive::make(&Group { dir: out, stem: stem.clone(), members, folder: None }, &opts, &CANCEL)?;
+            let name = made.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let data = UploadData::File { path: made.path.clone(), name: name.clone(), mime: "application/octet-stream".into() };
+            let r = env.with(id, None, &CANCEL, |reg, ctx| captare_upload::upload(reg, id, ctx, &data)).context("uploading the backup")?;
+            browse::queue_updated_secrets(r.updated_secrets.clone());
+            // The link is how to find it again: kept in the history.
+            let mut e = captare_core::history::HistoryEntry::new(captare_core::history::EntryKind::File, name.clone());
+            e.url = r.url.clone();
+            e.deletion_url = r.deletion_url.clone();
+            e.host = Some(r.host.clone());
+            e.size = Some(made.size);
+            e.remote_name = r.remote_name.clone();
+            e.tags = Some("backup".into());
+            match history.lock() {
+                Ok(h) => {
+                    if let Err(e) = h.add(&e) {
+                        log::log!(level(log::Level::Warn), "the backup {name} is on {id} but not in the history: {e:#}");
+                    }
+                }
+                Err(_) => log::log!(level(log::Level::Warn), "the backup {name} is on {id} but the history is unavailable"),
+            }
+            let _ = std::fs::remove_file(&made.path);
+            log::debug!("{name} uploaded to {id}, which keeps every backup ({} ms)", ms(t));
+            s.name = name;
+            s.bytes_out = made.size;
+            s.place = env.name(id);
+            s.link = r.url;
+        }
+        (None, _) => {
             captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
             let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
             s.name = made.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -277,7 +420,7 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &cr
                 }
             }
         }
-        Some(id) => {
+        (Some(id), _) => {
             let out = work.join("out");
             captare_core::fsutil::ensure_private_dir(&out)?;
             let made = archive::make(&Group { dir: out, stem: stem.clone(), members, folder: None }, &opts, &CANCEL)?;
@@ -350,7 +493,11 @@ pub fn run(manual: bool, cx: &mut App) {
                     AppState::update_config(cx, |c| record(c, &s));
                     if manual {
                         use crate::ui::widgets::human_size;
-                        let body = trf!("{name} in {place}: {files} files, {before} → {after}", name = s.name, place = s.place, files = s.files, before = human_size(s.bytes_in), after = human_size(s.bytes_out));
+                        let body = if s.mirror {
+                            trf!("{files} new or changed files copied to {place}, {unchanged} already there", files = s.files, place = s.place, unchanged = s.unchanged)
+                        } else {
+                            trf!("{name} in {place}: {files} files, {before} → {after}", name = s.name, place = s.place, files = s.files, before = human_size(s.bytes_in), after = human_size(s.bytes_out))
+                        };
                         crate::pipeline::notify_text(tr("Backup Made"), body, cx);
                     }
                 }
@@ -386,7 +533,7 @@ pub fn start(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn n(s: &str) -> String {
@@ -419,8 +566,12 @@ mod tests {
 
     /// Full, then changes only, to a folder and to a shared-folder destination; the old
     /// ones go as set.
+    /// Backups take one lock per computer: tests that make them take turns.
+    pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
     #[test]
     fn backs_up_to_a_folder_and_a_destination() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let t = tempfile::tempdir().unwrap();
         let shots = t.path().join("shots");
         std::fs::create_dir_all(&shots).unwrap();

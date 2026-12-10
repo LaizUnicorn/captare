@@ -421,6 +421,72 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
     Ok(Archived { path: final_path, size, key_kind: recipients.map(|(k, _)| k) })
 }
 
+/// Copy `src` to `dst` as it is, or encrypted on its own with age when locked (password:
+/// scrypt; keys: to the public keys). The copy is checked: decrypted again and compared when
+/// a password locks it; with keys (only their owner can decrypt) its header is read back.
+/// Returns its size. `dst` is written beside itself first, so it appears only when complete.
+pub fn copy_file(src: &Path, dst: &Path, lock: &Lock) -> Result<u64> {
+    let tmp = with_suffix(dst, ".partial");
+    let cleanup = Cleanup(vec![tmp.clone()]);
+    let want = blake3::Hasher::new().update_reader(File::open(src)?)?.finalize();
+    match lock {
+        Lock::None => {
+            fs::copy(src, &tmp)?;
+            if blake3::Hasher::new().update_reader(File::open(&tmp)?)?.finalize() != want {
+                bail!("the copy of {} doesn't match it", src.display());
+            }
+        }
+        Lock::Password(p) => {
+            encrypt_to(src, &tmp, age::Encryptor::with_user_passphrase(p.clone()))?;
+            let mut r = decrypt_reader(&tmp, &Unlock { password: Some(p.clone()), key_file: None })?;
+            if blake3::Hasher::new().update_reader(&mut r)?.finalize() != want {
+                bail!("the encrypted copy of {} doesn't decrypt to it", src.display());
+            }
+        }
+        Lock::Keys { keys, preferred } => {
+            let (_, r) = keys::recipients(keys, *preferred)?;
+            encrypt_to(src, &tmp, age::Encryptor::with_recipients(r.iter().map(|b| b.as_ref() as &dyn age::Recipient)).map_err(|e| anyhow!("{e}"))?)?;
+            age::Decryptor::new_buffered(BufReader::new(File::open(&tmp)?)).map_err(|e| anyhow!("the encrypted copy is unreadable: {e}"))?;
+            if fs::metadata(&tmp)?.len() < fs::metadata(src)?.len() {
+                bail!("the encrypted copy of {} is shorter than it", src.display());
+            }
+        }
+    }
+    fs::rename(&tmp, dst)?;
+    drop(cleanup);
+    Ok(fs::metadata(dst)?.len())
+}
+
+/// Whether `path` is one file encrypted on its own (`photo.png.age`), not an archive.
+pub fn is_single_file(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    name.strip_suffix(".age").is_some_and(|inner| ArchiveFormat::from_file_name(inner).is_none())
+}
+
+/// Decrypt a file encrypted on its own into `dest_dir`, under its name without `.age`
+/// (never overwriting). Returns the new file.
+pub fn decrypt_file(path: &Path, unlock: &Unlock, dest_dir: &Path) -> Result<PathBuf> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let plain = captare_core::fsutil::sanitize_file_name(name.strip_suffix(".age").or_else(|| name.strip_suffix(".AGE")).unwrap_or(&name));
+    let mut r = decrypt_reader(path, unlock)?;
+    let (out, file) = captare_core::fsutil::create_unique(&dest_dir.join(plain))?;
+    let mut cleanup = Cleanup(vec![out.clone()]);
+    let mut w = BufWriter::new(file);
+    io::copy(&mut r, &mut w)?;
+    w.flush()?;
+    cleanup.0.clear();
+    log::debug!("decrypted {} to {}", path.display(), out.display());
+    Ok(out)
+}
+
+fn encrypt_to(src: &Path, dst: &Path, e: age::Encryptor) -> Result<()> {
+    let out = captare_core::fsutil::create_private_file(dst)?;
+    let mut w = e.wrap_output(BufWriter::new(out))?;
+    io::copy(&mut BufReader::new(File::open(src)?), &mut w)?;
+    w.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    Ok(())
+}
+
 /// What was removed after archiving.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Removed {

@@ -121,10 +121,18 @@ file has been read back from the archive and matches. It's off until you turn it
 ### Backup
 
 Captare can back up your screenshots, recordings, archives, history and settings, each one
-your choice, every hour, six hours, day, week or month. Each backup is one archive, made
-and checked like the archives above (and encrypted the same way if you like), kept in a
-folder of your choice or on one of your destinations. A full backup every few runs, and in
-between only what changed. You choose how many to keep. It's off until you turn it on.
+your choice, every hour, six hours, day, week or month, to a folder of your choice or to any
+of your destinations: S3, FTP/SFTP, WebDAV, a cloud drive, SMB, a custom uploader… It's off
+until you turn it on.
+
+- **As Archives:** each backup is one archive, made and checked like the archives above. A
+  full backup every few runs, and in between only what changed. You choose how many to keep.
+- **As a Copy of Each File:** like rsync or rclone, each backup sends only new and changed
+  files, and files you delete stay in the backup.
+- **Encrypted If You Like**, the same way as archives; with a copy of each file, every file
+  on its own, so it opens alone with age. Public file hosts take only encrypted backups.
+- Where Captare can list and delete (S3, FTP, WebDAV, cloud drives…) it checks what arrived
+  and removes old backups; elsewhere it keeps each backup's link in History.
 
 ### Tools
 

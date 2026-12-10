@@ -179,9 +179,18 @@
 "Nothing is old enough to archive" = "Nothing is old enough to archive"
 
 # crates/captare/src/backup.rs
-"Archiving or a backup is running in another Captare" = "Archiving or a backup is running in another Captare"
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "The backup destination {name} no longer exists; choose another in Settings → Backup"
 
 # crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "Set up {name} in Destinations before backing up to it"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "Anyone with a link can download from {name}: turn on Encrypt Backups to back up there"
+
+# crates/captare/src/backup.rs
+"Archiving or a backup is running in another Captare" = "Archiving or a backup is running in another Captare"
+
+# crates/captare/src/backup.rs, crates/captare/src/backup_mirror.rs
 "Nothing to back up: choose what to back up in Settings → Backup" = "Nothing to back up: choose what to back up in Settings → Backup"
 
 # crates/captare/src/backup.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -192,6 +201,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "Archiving is running; back up when it is done"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "{files} new or changed files copied to {place}, {unchanged} already there"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{name} in {place}: {files} files, {before} → {after}"
@@ -3095,6 +3107,15 @@
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "A Folder"
 
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} isn't set up yet: set it up in Destinations before backing up there"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} can't list or delete files: every backup stays there, and its link is kept in History"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "Anyone with a link can download from {name}, so backups there are always encrypted"
+
 # crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Never" = "Never"
 
@@ -3109,6 +3130,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Last Backup" = "Last Backup"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "How to Back Up"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "One archive per backup: a full one every few backups, and only the changes in between"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "Copy Each File"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "Back up the screenshots folder"
@@ -3129,7 +3162,13 @@
 "Back Up To" = "Back Up To"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "A folder (another drive, a USB stick, a network share) or one of your destinations"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "A folder (another drive, a USB stick, a network share) or any of your destinations"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "Set Up"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "Set Up…"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Backup Folder"
@@ -3153,6 +3192,9 @@
 "Encrypt Backups" = "Encrypt Backups"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "Lock backups like archives, with the key or password set under Archive above"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3163,6 +3205,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "Backing Up…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "Not Set Up"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "Old Backups Removed"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "Every Backup Kept"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "Public, Always Encrypted"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "ShareX" = "ShareX"
