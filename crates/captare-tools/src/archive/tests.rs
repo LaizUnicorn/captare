@@ -412,3 +412,40 @@ fn only_locks_count_as_locked() {
     fs::write(&a.path, b"damaged").unwrap();
     assert_eq!(locked_out(&list(&a.path, &Unlock::default(), dir.path()).unwrap_err()), None);
 }
+
+#[test]
+fn single_files_copy_and_encrypt_on_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("shot.png");
+    fs::write(&src, vec![3u8; 50_000]).unwrap();
+    // Plain.
+    let plain = dir.path().join("copy.png");
+    assert_eq!(copy_file(&src, &plain, &Lock::None).unwrap(), 50_000);
+    assert_eq!(fs::read(&plain).unwrap(), fs::read(&src).unwrap());
+    assert!(!is_single_file(&plain));
+    // A password, replacing an older copy.
+    let pw = || SecretString::from("right".to_string());
+    let enc = dir.path().join("shot.png.age");
+    fs::write(&enc, b"older").unwrap();
+    copy_file(&src, &enc, &Lock::Password(pw())).unwrap();
+    assert!(is_single_file(&enc) && !is_single_file(Path::new("2026-11.7z.age")) && !is_single_file(Path::new("2026-11.tar.zst.age")));
+    assert_eq!(locked(&enc).unwrap(), Locked::Password);
+    let out = dir.path().join("out");
+    fs::create_dir_all(&out).unwrap();
+    let wrong = Unlock { password: Some(SecretString::from("wrong".to_string())), key_file: None };
+    assert!(decrypt_file(&enc, &wrong, &out).is_err());
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing left after a wrong password");
+    let got = decrypt_file(&enc, &Unlock { password: Some(pw()), key_file: None }, &out).unwrap();
+    assert_eq!(got.file_name().unwrap(), "shot.png");
+    assert_eq!(fs::read(&got).unwrap(), vec![3u8; 50_000]);
+    // Post-quantum keys.
+    let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
+    let key_file = dir.path().join("key.txt");
+    fs::write(&key_file, pair.identity_file_text()).unwrap();
+    let k = dir.path().join("k.png.age");
+    copy_file(&src, &k, &Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum }).unwrap();
+    assert!(fs::read(&k).unwrap().windows(14).any(|w| w == b"mlkem768x25519"));
+    let got = decrypt_file(&k, &Unlock { password: None, key_file: Some(key_file) }, &out).unwrap();
+    assert_eq!(fs::read(&got).unwrap(), vec![3u8; 50_000]);
+    assert!(!dir.path().join("k.png.age.partial").exists());
+}

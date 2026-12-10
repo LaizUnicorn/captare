@@ -230,6 +230,7 @@ fn other_commands_parse() {
         &["backup", "--dry-run", "--json"],
         &["backup", "--full"],
         &["backup", "list"],
+        &["backup", "destinations", "--json"],
         &["open", "actions-toolbar"],
         &["qr", "encode", "hello", "-o", "q.png"],
         &["qr", "encode", "-", "-o", "-", "--size", "4"],

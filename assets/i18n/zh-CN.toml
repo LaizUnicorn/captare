@@ -127,6 +127,15 @@
 "Nothing has changed since the last full backup" = "自上次完整备份以来没有变化"
 
 # crates/captare/src/backup.rs
+"The backup destination {name} no longer exists; choose another in Settings → Backup" = "备份目标 {name} 已不存在；请在“设置 → 备份”中选择其他目标"
+
+# crates/captare/src/backup.rs
+"Set up {name} in Destinations before backing up to it" = "备份到 {name} 之前，请先在“目标”中设置它"
+
+# crates/captare/src/backup.rs
+"Anyone with a link can download from {name}: turn on Encrypt Backups to back up there" = "任何拥有链接的人都能从 {name} 下载：要备份到那里，请开启“加密备份”"
+
+# crates/captare/src/backup.rs
 "Archiving or a backup is running in another Captare" = "另一个 Captare 正在进行归档或备份"
 
 # crates/captare/src/backup.rs
@@ -3002,6 +3011,18 @@
 "Last Backup" = "上次备份"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"How to Back Up" = "备份方式"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup" = "每个文件一份副本，如同 rsync 和 rclone 所保留的那样：每次备份只发送新增和更改的文件，此处删除的文件仍保留在备份中"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"One archive per backup: a full one every few backups, and only the changes in between" = "每次备份一个归档：每隔几次备份做一次完整备份，其间只包含更改"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Copy Each File" = "逐个复制文件"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Back up the screenshots folder" = "备份截图文件夹"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3020,7 +3041,15 @@
 "Back Up To" = "备份到"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"A folder (another drive, a USB stick, a network share) or one of your destinations" = "文件夹（另一个磁盘、U 盘、网络共享）或您的某个目标"
+"A folder (another drive, a USB stick, a network share) or any of your destinations" = "一个文件夹（另一个驱动器、U 盘、网络共享）或任一目标"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up" = "设置"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Set Up…" = "设置…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "备份文件夹"
@@ -3044,6 +3073,9 @@
 "Encrypt Backups" = "加密备份"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
+"Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age" = "像归档一样锁定备份，使用上方归档中设置的密钥或密码。每个文件单独加密（name.age），可单独用 age 打开"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
 "Lock backups like archives, with the key or password set under Archive above" = "像归档一样锁定备份，使用上方归档中设置的密钥或密码"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -3054,6 +3086,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backing Up…" = "正在备份…"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Not Set Up" = "未设置"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Old Backups Removed" = "删除旧备份"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Every Backup Kept" = "保留所有备份"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Public, Always Encrypted" = "公开，始终加密"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Large Files" = "上传大文件前询问"
@@ -3255,6 +3299,9 @@
 
 # crates/captare/src/backup.rs
 "Archiving is running; back up when it is done" = "正在归档；请在完成后再备份"
+
+# crates/captare/src/backup.rs
+"{files} new or changed files copied to {place}, {unchanged} already there" = "已将 {files} 个新增或更改的文件复制到 {place}，{unchanged} 个已存在"
 
 # crates/captare/src/backup.rs
 "{name} in {place}: {files} files, {before} → {after}" = "{place} 中的 {name}：{files} 个文件，{before} → {after}"
@@ -4143,6 +4190,15 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "文件夹"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} isn't set up yet: set it up in Destinations before backing up there" = "{name} 尚未设置：备份到那里之前，请先在“目标”中设置它"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{name} can't list or delete files: every backup stays there, and its link is kept in History" = "{name} 无法列出或删除文件：每个备份都会保留在那里，其链接保存在“历史记录”中"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Anyone with a link can download from {name}, so backups there are always encrypted" = "任何拥有链接的人都能从 {name} 下载，因此那里的备份始终加密"
 
 # crates/captare/src/ui/tools/body.rs
 "Shortening…" = "正在缩短…"

@@ -234,15 +234,21 @@ Examples:
 const BACKUP_HELP: &str = "Back up now, as set in Settings → Backup, or list the backups.
 
 A backup holds what Settings → Backup chooses (screenshots, recordings, archives, the history \
-and the settings) and goes to the backup folder or the destination chosen there. Every few \
-runs it is a full backup; in between only the changes since the last full one go in. This \
-works even while scheduled backups are off.
+and the settings) and goes to the backup folder or the destination chosen there: any \
+destination that takes files (public hosts only when backups are encrypted). As archives, \
+every few runs it is a full backup and in between only the changes since the last full one \
+go in. As a copy of each file (like rsync or rclone), each run sends only new and changed \
+files into `Captare Mirror`, and files deleted here stay in the backup. This works even \
+while scheduled backups are off.
 
 Examples:
   captare backup --dry-run    # what would go in
   captare backup              # back up now
   captare backup --full       # a full backup now
-  captare backup list";
+  captare backup list
+  captare backup destinations              # where backups can go
+  captare config set backup.destination s3 # back up to S3 (unset: the backup folder)
+  captare config set backup.mode mirror    # a copy of each file instead of archives";
 
 const CAPTURE_HELP: &str = "Take a screenshot.
 
@@ -658,7 +664,8 @@ pub enum ArchiveCmd {
     /// Take files out of an archive (all of them unless some are named)
     Extract {
         /// The archive: its name or path as `captare archive list` shows it, or any archive
-        /// file Captare made
+        /// file Captare made (a backup too). A file encrypted on its own (`photo.png.age`, as
+        /// a backup that copies each file keeps them) is decrypted.
         archive: String,
         /// Files to take out, as `captare archive list --files` names them (default: all)
         #[arg(value_name = "FILE")]
@@ -684,15 +691,20 @@ pub struct BackupArgs {
     /// Only list what would go into the backup
     #[arg(long)]
     pub dry_run: bool,
-    /// Make a full backup, even when only changes are due
+    /// Make a full backup, even when only changes are due (copying each file: send every
+    /// file again)
     #[arg(long)]
     pub full: bool,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum BackupCmd {
-    /// List the backups in the backup folder or on the destination, oldest first
+    /// List the backups in the backup folder or on the destination, oldest first (copying
+    /// each file: the files sent)
     List,
+    /// List the destinations backups can go to, as Settings → Backup offers them (set one
+    /// with `captare config set backup.destination ID`)
+    Destinations,
 }
 #[derive(Args, Debug)]
 pub struct HashArgs {

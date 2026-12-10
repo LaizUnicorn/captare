@@ -138,6 +138,19 @@ fn check_meaning(new: &Config, key: &str, registry: &captare_upload::Registry) -
     let path = segments(key)?;
     let tree = to_value(new)?;
     let given = lookup(&tree, &path);
+    // Public hosts take only encrypted backups, however the two settings are changed.
+    if matches!(path[..], ["backup", "destination" | "encrypt"])
+        && let Some(id) = new.backup.destination.as_deref()
+    {
+        let secrets = captare_core::config::Secrets::load();
+        match crate::backup::targets(registry, new, &secrets).into_iter().find(|t| t.id == id) {
+            None => bail!("invalid value for `{key}`: {id:?} isn't a destination that takes files (see `captare backup destinations`)"),
+            Some(t) if t.public && !new.backup.encrypt => {
+                bail!("anyone with a link can download from {}: turn on `backup.encrypt` before backing up there", t.name)
+            }
+            Some(_) => {}
+        }
+    }
     let kind = match path[..] {
         [.., "fps" | "gif_fps"] => {
             return match given.and_then(|v| v.as_integer()) {

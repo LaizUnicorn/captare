@@ -63,12 +63,17 @@ captare archive list "*.mp4"
 captare archive extract 2026-11.7z -o restored  # all files, or name some after the archive
 captare archive extract 2026-11.7z.age shot.png --key my.key
 captare archive extract 2026-11.7z --password-stdin < password.txt
+captare archive extract "Captare Mirror/Screenshots/shot.png.age"   # one file a backup encrypted
 # Encrypted archives open with the password or key file saved in Settings → Archive unless
 # given here; archives kept on a destination are downloaded first.
 
 # Back up now, as set in Settings → Backup (even while scheduled backups are off).
 captare backup --dry-run                        # what would go in; --full for a full backup
-captare backup ; captare backup list
+captare backup ; captare backup list           # with each file's link where there is one
+captare backup destinations                     # where backups can go; then:
+captare config set backup.destination s3 ; captare config set backup.mode mirror
+# As set there: archives, or a copy of each file (only new and changed files are sent; --full
+# sends them all again), to a folder or any destination.
 
 captare record start [--gif] [--fullscreen|--window] ; captare record stop   # via the app
 captare open settings ; captare status ; captare quit   # quit waits until it has exited

@@ -1,6 +1,6 @@
 //! Settings → Backup: what to back up, where to, and how often (off until turned on).
 
-use captare_core::config::BackupInterval;
+use captare_core::config::{BackupInterval, BackupMode};
 
 use super::setting_rows::{Rows, block, card, row, segmented};
 use crate::ui::main_window::*;
@@ -21,10 +21,36 @@ impl MainWindow {
         let ent = cx.entity();
         let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
         let on = crate::ui::motion::fold("set-backup", b.enabled, window, cx);
-        let place = match &b.destination {
-            Some(id) => AppState::get(cx).registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.clone()),
+        let target = {
+            let st = AppState::get(cx);
+            let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
+            crate::backup::target(&env.config, &env)
+        };
+        let place = match &target {
+            Some(t) => t.name.clone(),
             None => tr("A Folder").to_string(),
         };
+        let mirror = b.mode == BackupMode::Mirror;
+        let upload_only = target.as_ref().is_some_and(|t| t.reach == crate::backup::Reach::UploadOnly);
+        let public = target.as_ref().is_some_and(|t| t.public);
+        // What to know about the destination: set it up, it only uploads, it is public.
+        let notes: Vec<(String, bool)> = target
+            .iter()
+            .flat_map(|t| {
+                let mut v = Vec::new();
+                if !t.configured {
+                    v.push((trf!("{name} isn't set up yet: set it up in Destinations before backing up there", name = t.name), true));
+                }
+                if t.reach == crate::backup::Reach::UploadOnly {
+                    v.push((trf!("{name} can't list or delete files: every backup stays there, and its link is kept in History", name = t.name), false));
+                }
+                if t.public {
+                    v.push((trf!("Anyone with a link can download from {name}, so backups there are always encrypted", name = t.name), false));
+                }
+                v
+            })
+            .collect();
+        let setup = target.as_ref().filter(|t| !t.configured).map(|t| t.id.clone());
         let folder = b.destination.is_none().then(|| {
             self.bound_text(
                 "backup-folder",
@@ -68,6 +94,28 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(tr("Last Backup"), None, muted(last.clone(), t), t))
+                .child(row(
+                    tr("How to Back Up"),
+                    Some(if mirror {
+                        tr("A copy of each file, as rsync and rclone keep one: each backup sends only new and changed files, and files deleted here stay in the backup")
+                    } else {
+                        tr("One archive per backup: a full one every few backups, and only the changes in between")
+                    }),
+                    segmented(
+                        "backup-mode",
+                        &[(BackupMode::Archives, tr("Archives")), (BackupMode::Mirror, tr("Copy Each File"))],
+                        &b.mode,
+                        {
+                            let r = refresh.clone();
+                            move |v, cx| {
+                                AppState::update_config(cx, |c| c.backup.mode = v);
+                                r(cx);
+                            }
+                        },
+                        t,
+                    ),
+                    t,
+                ))
                 .child(row(tr("Screenshots"), Some(tr("Back up the screenshots folder")), self.toggle("backup-shots", b.include_screenshots, |c| c.backup.include_screenshots = !c.backup.include_screenshots, t), t))
                 .child(row(tr("Recordings"), Some(tr("Back up the recordings folder")), self.toggle("backup-recs", b.include_recordings, |c| c.backup.include_recordings = !c.backup.include_recordings, t), t))
                 .child(row(tr("Archives"), Some(tr("Back up the archives in those folders, encrypted ones included")), self.toggle("backup-archives", b.include_archives, |c| c.backup.include_archives = !c.backup.include_archives, t), t))
@@ -78,9 +126,27 @@ impl MainWindow {
                     self.toggle("backup-settings", b.include_settings, |c| c.backup.include_settings = !c.backup.include_settings, t),
                     t,
                 ))
-                .child(row(tr("Back Up To"), Some(tr("A folder (another drive, a USB stick, a network share) or one of your destinations")), self.choice_picker(ChoiceMenu::BackupPlace, place, t, cx), t))
+                .child(row(tr("Back Up To"), Some(tr("A folder (another drive, a USB stick, a network share) or any of your destinations")), self.choice_picker(ChoiceMenu::BackupPlace, place, t, cx), t))
+                .children(notes.into_iter().map(|(text, warn)| {
+                    div().pl_3().pb_1().text_xs().text_color(if warn { t.warning } else { t.text_muted }).child(soft_wrap(&text))
+                }))
+                .children(setup.map(|id| {
+                    let ent = cx.entity();
+                    block(
+                        tr("Set Up"),
+                        div().flex().pt_1().child(button("backup-setup", tr("Set Up…"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+                            let id = id.clone();
+                            ent.update(cx, |mw, cx| {
+                                mw.page = Page::Destinations;
+                                mw.dest_kind = captare_upload::DataKind::File;
+                                mw.configuring = Some(id);
+                                cx.notify();
+                            })
+                        })),
+                    )
+                }))
                 .children(folder.map(|f| row(tr("Backup Folder"), None, div().w(px(300.0)).max_w_full().child(f), t)))
-                .child(row(
+                .when(!mirror && !upload_only, |g| g.child(row(
                     tr("Backups to Keep"),
                     Some(tr("Older ones are deleted, never a full backup that newer ones need")),
                     stepper("backup-keep", b.keep.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
@@ -88,8 +154,8 @@ impl MainWindow {
                         cx.notify();
                     }),
                     t,
-                ))
-                .child(row(
+                )))
+                .when(!mirror, |g| g.child(row(
                     tr("Full Backup Every"),
                     Some(tr("Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full")),
                     stepper("backup-full", trn!("{n} backup", "{n} backups", b.full_every), 96.0, false, t, cx, |_, d, _, cx| {
@@ -97,11 +163,16 @@ impl MainWindow {
                         cx.notify();
                     }),
                     t,
-                ))
+                )))
                 .child(row(
                     tr("Encrypt Backups"),
-                    Some(tr("Lock backups like archives, with the key or password set under Archive above")),
-                    self.toggle("backup-encrypt", b.encrypt, |c| c.backup.encrypt = !c.backup.encrypt, t),
+                    Some(if mirror {
+                        tr("Lock backups like archives, with the key or password set under Archive above. Each file is encrypted on its own (name.age) and opens alone with age")
+                    } else {
+                        tr("Lock backups like archives, with the key or password set under Archive above")
+                    }),
+                    // Public hosts take only encrypted backups.
+                    self.toggle("backup-encrypt", b.encrypt || public, move |c| c.backup.encrypt = public || !c.backup.encrypt, t),
                     t,
                 ))
                 .child(block(
@@ -126,27 +197,51 @@ impl MainWindow {
             })
     }
 
-    /// Where backups go: a folder, or a destination that can list, upload into a folder and delete.
+    /// Where backups go: a folder, or any destination that takes files: first those that can
+    /// list and delete (old backups are removed there), then those that only upload, and
+    /// public hosts last (choosing one turns encryption on).
     pub(in crate::ui::main_window) fn backup_place_menu(&self, cx: &App) -> Vec<MenuItem> {
         let now = AppState::config(cx).backup.destination.clone();
         let st = AppState::get(cx);
-        let dests = crate::archiving_remote::usable(&st.registry, &st.config, &st.secrets);
-        std::iter::once(
+        let all = crate::backup::targets(&st.registry, &st.config, &st.secrets);
+        let choose = |id: String, public: bool| {
+            move |_: &mut Window, cx: &mut App| {
+                let id = id.clone();
+                AppState::update_config(cx, |c| {
+                    c.backup.destination = Some(id);
+                    // Public hosts take only encrypted backups.
+                    c.backup.encrypt |= public;
+                });
+                cx.refresh_windows();
+            }
+        };
+        let item = |t: crate::backup::Target| {
+            let on = now.as_deref() == Some(t.id.as_str());
+            let mut m = MenuItem::action(t.name.clone(), choose(t.id.clone(), t.public)).checked(on);
+            if !t.configured {
+                m = m.detail_tone(tr("Not Set Up"), crate::ui::menu::Tone::Muted);
+            }
+            m
+        };
+        let mut items = vec![
             MenuItem::action(tr("A Folder"), |_, cx| {
                 AppState::update_config(cx, |c| c.backup.destination = None);
                 cx.refresh_windows();
             })
             .checked(now.is_none()),
-        )
-        .chain(dests.into_iter().map(|(id, name)| {
-            let on = now.as_deref() == Some(id.as_str());
-            MenuItem::action(name, move |_, cx| {
-                let id = id.clone();
-                AppState::update_config(cx, |c| c.backup.destination = Some(id));
-                cx.refresh_windows();
-            })
-            .checked(on)
-        }))
-        .collect()
+        ];
+        let (browse, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|t| t.reach == crate::backup::Reach::Browse);
+        let (private, public): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| !t.public);
+        for (head, group) in [
+            (tr("Old Backups Removed"), browse),
+            (tr("Every Backup Kept"), private),
+            (tr("Public, Always Encrypted"), public),
+        ] {
+            if !group.is_empty() {
+                items.push(MenuItem::header(head));
+                items.extend(group.into_iter().map(item));
+            }
+        }
+        items
     }
 }
