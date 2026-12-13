@@ -173,8 +173,8 @@ mod imp {
     }
 }
 
-/// Captare's own sounds, made here rather than shipped as files: a camera shutter's
-/// double click and a soft two-note "done" chime, as distinct as ShareX's pair.
+/// Captare's own sounds, made here rather than shipped as files: a triple-click shutter
+/// and a soft two-note "done" chime, as distinct as ShareX's pair.
 /// 16-bit mono PCM WAV at 44.1 kHz.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod own {
@@ -193,33 +193,60 @@ mod own {
         WAV.get_or_init(|| wav(&done_samples()))
     }
 
-    /// Two clicks 65 ms apart (the blades opening and closing): bright noise with a short
-    /// low knock under it, each dying away within a few milliseconds.
+    /// The shutter: a dry triple click.
+    /// Band-passed noise only: a pitched tone under the clicks sounded wrong.
     pub(super) fn shutter_samples() -> Vec<f32> {
-        let n = (RATE as f32 * 0.16) as usize;
-        let mut out = vec![0.0f32; n];
+        let mut out = vec![0.0f32; (RATE as f32 * 0.15) as usize];
         let mut seed = 0x2545_f491_u32;
-        for (at, level, pitch) in [(0.0f32, 1.0f32, 190.0f32), (0.065, 0.75, 150.0)] {
+        // (start s, level, length s, decay s, bands: (centre Hz, Q, gain))
+        type Click = (f32, f32, f32, f32, &'static [(f32, f32, f32)]);
+        let clicks: [Click; 3] = [
+            (0.0, 0.7, 0.03, 0.004, &[(2200.0, 1.6, 1.0)]),
+            (0.03, 1.0, 0.04, 0.005, &[(2000.0, 1.5, 1.0), (4500.0, 1.2, 0.4)]),
+            (0.09, 0.55, 0.03, 0.004, &[(2600.0, 1.6, 1.0)]),
+        ];
+        for (at, level, length, decay, bands) in clicks {
+            let n = (RATE as f32 * length) as usize;
+            let noise: Vec<f32> = (0..n)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+                })
+                .collect();
+            let mut click = vec![0.0f32; n];
+            for &(f0, q, gain) in bands {
+                for (c, v) in click.iter_mut().zip(band_pass(&noise, f0, q)) {
+                    *c += gain * v;
+                }
+            }
             let start = (at * RATE as f32) as usize;
-            let (mut prev_in, mut prev_out) = (0.0f32, 0.0f32);
-            for i in 0..(RATE as f32 * 0.05) as usize {
+            for (i, c) in click.into_iter().enumerate() {
                 let t = i as f32 / RATE as f32;
-                seed ^= seed << 13;
-                seed ^= seed >> 17;
-                seed ^= seed << 5;
-                let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-                // One-pole high-pass: the click's brightness without hiss below it.
-                let hp = 0.85 * (prev_out + noise - prev_in);
-                (prev_in, prev_out) = (noise, hp);
-                let click = hp * (-t / 0.004).exp();
-                let knock = (TAU * pitch * t).sin() * (-t / 0.009).exp() * 0.8;
                 if let Some(o) = out.get_mut(start + i) {
-                    *o += level * (click + knock);
+                    *o += level * c * (t / 0.0004).min(1.0) * (-t / decay).exp();
                 }
             }
         }
         normalize(&mut out, 0.7);
         out
+    }
+
+    /// A biquad band-pass filter (constant 0 dB peak gain).
+    fn band_pass(x: &[f32], f0: f32, q: f32) -> Vec<f32> {
+        let w = TAU * f0 / RATE as f32;
+        let alpha = w.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let (b0, b2, a1, a2) = (alpha / a0, -alpha / a0, -2.0 * w.cos() / a0, (1.0 - alpha) / a0);
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        x.iter()
+            .map(|&v| {
+                let y = b0 * v + b2 * x2 - a1 * y1 - a2 * y2;
+                (x2, x1, y2, y1) = (x1, v, y1, y);
+                y
+            })
+            .collect()
     }
 
     /// C6 then G6, overlapping, each with a soft start and a ringing fade.
@@ -278,7 +305,7 @@ mod own {
 
         #[test]
         fn the_two_sounds_are_short_distinct_wav_files() {
-            for (wav, secs) in [(shutter(), 0.16), (done(), 0.45)] {
+            for (wav, secs) in [(shutter(), 0.15), (done(), 0.45)] {
                 assert_eq!(&wav[..4], b"RIFF");
                 assert_eq!(&wav[8..16], b"WAVEfmt ");
                 assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize, wav.len() - 8);

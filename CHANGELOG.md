@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## 0.1.16 - 2026-12-10
+## 0.1.16 - 2026-12-13
 
 ### Added
 - KDE Plasma: Captare's shortcuts are Plasma's own global shortcuts (System Settings →
@@ -29,9 +29,9 @@ About page and, when there is an update, in the update window.
   shows a sharp icon in file managers
 - FFmpeg: the first download no longer fails when a virus scanner holds the new program for
   a moment
-- Sounds: Captare has its own shutter click and "done" chime, as ShareX does. On Windows a
-  capture played the same system chime twice, because Windows' default sounds give both
-  events one file
+- Sounds: Captare has its own shutter click and "done" chime, as ShareX has its own. On
+  Windows a capture played the same system chime twice, because Windows' default sounds
+  give both events one file
 - Capture screen: the round magnifier ends cleanly on its circle, framed in a white and a
   thin black ring as in ShareX (square pixels stuck out past a coloured outline)
 - Capture screen: a bent arrow, a dashed line or a blur now looks the same while it is drawn,

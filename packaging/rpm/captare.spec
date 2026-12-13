@@ -74,8 +74,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
-* Thu Dec 10 2026 Captare contributors - 0.1.16-1
-- Fixes from a sweep of every feature and the whole codebase
+* Sun Dec 13 2026 Captare contributors - 0.1.16-1
+- Fixes from a sweep of every feature; seamless region drawing; Plasma global shortcuts; sharp Linux icons; own sounds
 
 * Wed Dec 09 2026 Captare contributors - 0.1.15-1
 - Back up to any destination; backups that copy each file like rsync
