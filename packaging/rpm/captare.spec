@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.16
+Version:        0.1.17
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -74,6 +74,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sun Dec 13 2026 Captare contributors - 0.1.17-1
+- No flicker on the edge of the round magnifier
+
 * Sun Dec 13 2026 Captare contributors - 0.1.16-1
 - Fixes from a sweep of every feature; seamless region drawing; Plasma global shortcuts; sharp Linux icons; own sounds
 

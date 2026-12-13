@@ -3,6 +3,13 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.17 - 2026-12-13
+
+### Fixed
+- Capture screen: the round magnifier no longer flickers white in its outer rings while
+  it moves, mostly on scaled displays; it now has black behind its pixels, as the square
+  one has, and the cells cut along its edge overlap so no gap opens between them
+
 ## 0.1.16 - 2026-12-13
 
 ### Added

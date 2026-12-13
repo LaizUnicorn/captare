@@ -68,6 +68,10 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
     if circle {
         // ShareX's round magnifier: a white ring around the pixels...
         window.paint_quad(fill(frame.dilate(px(1.0)), gpui::rgb(0xffffff)).corner_radii(px(radius + 1.0)));
+        // ...with black under the pixels themselves, as the square one has: on a scaled
+        // display cells land on fractions of a pixel and can leave hairlines between them,
+        // and white showing through those flickered in the outer rings as it moved.
+        window.paint_quad(fill(frame, gpui::rgb(0x000000)).corner_radii(px(radius)));
     } else {
         window.paint_quad(fill(frame.dilate(px(2.0)), gpui::rgb(0x000000)).corner_radii(px(6.0)));
     }
@@ -86,7 +90,7 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
                 if near >= radius {
                     continue;
                 }
-                let poly = clip_to_disc(&[(x, y), (x + cell, y), (x + cell, y + cell), (x, y + cell)], (cxm, cym), radius);
+                let poly = edge_cell(x, y, cell, (cxm, cym), radius);
                 if poly.len() >= 3 {
                     let mut pb = PathBuilder::fill();
                     pb.move_to(point(px(poly[0].0), px(poly[0].1)));
@@ -130,6 +134,16 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
     } else {
         window.paint_quad(crate::ui::widgets::outline(frame, accent, gpui::BorderStyle::Solid).corner_radii(px(4.0)));
     }
+}
+
+/// The cell at `(x, y)` cut along the circle, grown into its neighbours first. Each cut
+/// cell is a smoothed shape, so two that only touched left a hairline between them, and
+/// the white ring behind shimmered through it as the magnifier moved; overlapping by a
+/// fraction of a pixel closes it while the outer edge still ends on the circle.
+fn edge_cell(x: f32, y: f32, cell: f32, c: (f32, f32), r: f32) -> Vec<(f32, f32)> {
+    let e = (cell * 0.25).min(1.0);
+    let (x0, y0, x1, y1) = (x - e, y - e, x + cell + e, y + cell + e);
+    clip_to_disc(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], c, r)
 }
 
 /// The part of the convex polygon `poly` inside the circle at `c` with radius `r` (the
@@ -232,6 +246,27 @@ mod tests {
         assert!(area(&cut) > 1.0 && area(&cut) < 100.0);
         // Nothing of it outside the circle.
         assert!(cut.iter().all(|p| p.0.hypot(p.1) <= 50.01));
+    }
+
+    #[test]
+    fn cut_cells_overlap_so_nothing_shows_between_them() {
+        // Inside a convex polygon (either winding), with a margin.
+        let inside = |p: &[(f32, f32)], q: (f32, f32), m: f32| {
+            let s: Vec<f32> = (0..p.len())
+                .map(|i| {
+                    let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                    ((b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0)) / (b.0 - a.0).hypot(b.1 - a.1)
+                })
+                .collect();
+            s.iter().all(|&d| d >= m) || s.iter().all(|&d| d <= -m)
+        };
+        // Two side-by-side cells across the edge of a circle of radius 60 (zoom 10).
+        let (c, r, cell) = ((60.0, 60.0), 60.0, 10.0);
+        let (a, b) = (edge_cell(50.0, 0.0, cell, c, r), edge_cell(60.0, 0.0, cell, c, r));
+        // A point on their shared side, well inside the circle, is covered by both.
+        assert!(inside(&a, (60.0, 6.0), 0.2) && inside(&b, (60.0, 6.0), 0.2));
+        // And neither pokes outside the circle.
+        assert!(a.iter().chain(&b).all(|p| (p.0 - c.0).hypot(p.1 - c.1) <= r + 0.01));
     }
 
     #[test]
