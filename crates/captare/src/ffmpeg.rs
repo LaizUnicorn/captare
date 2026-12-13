@@ -6,10 +6,12 @@
 //! it fetches the same build into Captare's data folder and goes on. The builds and their
 //! SHA-256 are built in: any other file is refused.
 //!
-//! The update check ([`crate::updater`]) also looks for a newer FFmpeg release from the same
-//! projects and installs it without asking. Such
-//! a release can't be built in: its SHA-256 is the one GitHub gives for the file, and it must
-//! run and encode a short video before it replaces the old copy.
+//! FFmpeg is updated only with Captare's releases: each release names the builds it trusts
+//! in `ffmpeg.json`, and both that file and every build's SHA-256 are in its SHA256SUMS.txt,
+//! signed with the release keys (see [`crate::updater`]). The update check installs a newer
+//! build named so by the latest release, without asking; it must still run and encode a short
+//! video before it replaces the old copy. When the list can't be fetched or verified, the
+//! installed FFmpeg stays. packaging/ffmpeg.json is that list (CI publishes it).
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -26,7 +28,7 @@ use gpui::{App, AppContext as _};
 
 use crate::i18n::tr;
 use crate::state::AppState;
-use crate::updater::GhRelease;
+use crate::updater::Release;
 
 /// A build to download.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +41,8 @@ struct Build {
     sha256: Cow<'static, str>,
 }
 
-/// The build in the packages (packaging/windows/fetch-ffmpeg.ps1 names the same).
+/// The build in the packages (packaging/windows/fetch-ffmpeg.ps1 and packaging/ffmpeg.json
+/// name the same).
 #[cfg(windows)]
 const BUILD: Option<Build> = Some(Build {
     version: Cow::Borrowed(programs::BUNDLED_FFMPEG),
@@ -48,7 +51,8 @@ const BUILD: Option<Build> = Some(Build {
     sha256: Cow::Borrowed("b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
 });
 /// FFmpeg-Builds keeps the last build of each month for two years: to update, take a newer one of
-/// those, with the SHA-256 its release page shows (scripts/fetch-ffmpeg.sh names the same).
+/// those, with the SHA-256 its release page shows (scripts/fetch-ffmpeg.sh and
+/// packaging/ffmpeg.json name the same).
 /// Needs glibc 2.28, less than Captare.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const BUILD: Option<Build> = Some(Build {
@@ -67,18 +71,14 @@ const BUILD: Option<Build> = Some(Build {
 #[cfg(not(any(windows, all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
 const BUILD: Option<Build> = None;
 
-/// Where newer builds are published: GyanD/codexffmpeg and FFmpeg-Builds/FFmpeg-Builds (which
-/// was BtbN's), by GitHub's number for the repository. It stays the same when a project moves,
-/// and nobody gets it by registering a name that became free. FFmpeg-Builds publishes every
-/// day, so its newest few releases do; Gyan's list also has builds of the development version
-/// in between.
-#[cfg(windows)]
-const RELEASES_API: &str = "https://api.github.com/repositories/306803927/releases?per_page=30";
-#[cfg(not(windows))]
-const RELEASES_API: &str = "https://api.github.com/repositories/292087234/releases?per_page=3";
-/// What the tags of usable releases start with. FFmpeg-Builds' release "latest" is left out:
-/// its files are replaced every day.
-const TAG_PREFIX: &str = if cfg!(windows) { "" } else { "autobuild-" };
+/// This system's name in ffmpeg.json (the systems [`BUILD`] has a build for).
+const SYSTEM: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_arch = "aarch64") {
+    "linux-aarch64"
+} else {
+    "linux-x86_64"
+};
 
 const PROGRAM: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
 
@@ -121,47 +121,52 @@ fn tell(p: Progress) {
     }
 }
 
-/// The release version in a build's file name (`9.1`, or `n9.1` in FFmpeg-Builds'), for this system's
-/// files only. Builds of the development version have none.
-fn version_in(file: &str) -> Option<&str> {
-    let v = if cfg!(windows) {
-        file.strip_prefix("ffmpeg-")?.strip_suffix("-essentials_build.zip")?
-    } else {
-        // ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
-        let arch = if cfg!(target_arch = "aarch64") { "-linuxarm64-gpl-" } else { "-linux64-gpl-" };
-        let (build, rest) = file.strip_prefix("ffmpeg-")?.split_once(arch)?;
-        if !rest.strip_suffix(".tar.xz")?.starts_with(|c: char| c.is_ascii_digit()) {
-            return None;
-        }
-        build.split('-').next().filter(|v| v.starts_with('n'))?
-    };
-    let number = v.strip_prefix('n').unwrap_or(v);
-    (number.contains('.') && number.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).then_some(v)
+#[derive(serde::Deserialize)]
+struct Pins {
+    builds: Vec<Pin>,
 }
 
-/// The newest FFmpeg release among `releases` (newest first) with a file for this system.
-fn newest(releases: &[GhRelease]) -> Option<Build> {
-    let mut best: Option<Build> = None;
-    let usable = releases.iter().filter(|r| r.tag_name.starts_with(TAG_PREFIX));
-    for (r, a) in usable.flat_map(|r| r.assets.iter().map(move |a| (r, a))) {
-        let Some(version) = version_in(&a.name) else { continue };
-        let Some(sha256) = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
-        let Some(url) = a.browser_download_url.strip_suffix(&format!("/{}", a.name)).filter(|u| u.starts_with("https://github.com/") && u.ends_with(&format!("/releases/download/{}", r.tag_name))) else { continue };
-        if best.as_ref().is_none_or(|b| is_newer(version, &b.version)) {
-            best = Some(Build { version: version.to_string().into(), url: url.to_string().into(), file: a.name.clone().into(), sha256: sha256.to_string().into() });
-        }
+#[derive(serde::Deserialize)]
+struct Pin {
+    system: String,
+    version: String,
+    url: String,
+    file: String,
+    sha256: String,
+}
+
+/// The build for this system that a release trusts. `sums` is its verified SHA256SUMS.txt,
+/// `list` its ffmpeg.json: the list must be the one in `sums`, and the build's SHA-256 must
+/// be there too (as `ffmpeg/FILE`). `None` when the list has no build for this system.
+fn pinned(sums: &str, list: &[u8]) -> Result<Option<Build>> {
+    use sha2::{Digest, Sha256};
+    let Some(want) = crate::updater::checksum_for(sums, "ffmpeg.json") else { bail!("the release's SHA256SUMS.txt doesn't list ffmpeg.json") };
+    let got: String = Sha256::digest(list).iter().map(|b| format!("{b:02x}")).collect();
+    if got != want {
+        bail!("ffmpeg.json doesn't match its checksum");
     }
-    best
+    let pins: Pins = serde_json::from_slice(list).context("reading ffmpeg.json")?;
+    let Some(p) = pins.builds.into_iter().find(|p| p.system == SYSTEM) else { return Ok(None) };
+    let sha256 = p.sha256.to_ascii_lowercase();
+    if crate::updater::checksum_for(sums, &format!("ffmpeg/{}", p.file)).as_deref() != Some(sha256.as_str()) {
+        bail!("{} is not in the release's SHA256SUMS.txt", p.file);
+    }
+    // Only a plain file name, and only from a secure address.
+    if p.file.contains(['/', '\\']) || p.file.starts_with('.') || !p.url.starts_with("https://") || p.version.is_empty() {
+        bail!("ffmpeg.json names {:?} oddly", p.file);
+    }
+    Ok(Some(Build { version: p.version.into(), url: p.url.trim_end_matches('/').to_string().into(), file: p.file.into(), sha256: sha256.into() }))
 }
 
 /// With every check for a new Captare: install a newer FFmpeg release.
-pub fn check_for_update(manual: bool, cx: &mut App) {
+/// `rel`: the latest Captare release, whose signed list names the build to have.
+pub fn check_for_update(manual: bool, rel: Release, cx: &mut App) {
     if BUILD.is_none() {
         return;
     }
     let settings = AppState::config(cx).upload.clone();
     cx.spawn(async move |cx| {
-        let done = cx.background_spawn(async move { update(manual, &settings) }).await;
+        let done = cx.background_spawn(async move { update(manual, &rel, &settings) }).await;
         cx.update(|cx| match done {
             Ok(Some(v)) => crate::pipeline::notify_text(trf!("FFmpeg was updated to {version}", version = v.trim_start_matches('n')), "", cx),
             Ok(None) => {}
@@ -221,17 +226,21 @@ fn remove_download(exe: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Install a newer FFmpeg release; its version, or `None` when there is nothing to do.
-fn update(manual: bool, settings: &UploadSettings) -> Result<Option<String>> {
+/// Install the newer FFmpeg build release `rel` names; its version, or `None` when there is
+/// nothing to do.
+fn update(manual: bool, rel: &Release, settings: &UploadSettings) -> Result<Option<String>> {
     let _one = one_at_a_time();
     let Some(have) = programs::own_ffmpeg_version() else {
         log::debug!("no check for a newer FFmpeg: Captare has no copy of its own yet");
         return Ok(None);
     };
-    let releases: Vec<GhRelease> = crate::updater::github(settings, RELEASES_API).context("looking for a newer FFmpeg")?;
-    let newest = newest(&releases);
-    log::debug!("FFmpeg {have} is installed; newest of {} releases: {}", releases.len(), newest.as_ref().map_or("none for this system", |b| &b.file));
-    let Some(build) = newest.filter(|b| is_newer(&b.version, &have)) else {
+    let Some((sums, list)) = crate::updater::ffmpeg_pins(rel, settings).context("looking for a newer FFmpeg")? else {
+        log::info!("update check: Captare {} names no FFmpeg build; FFmpeg {have} stays", rel.version);
+        return Ok(None);
+    };
+    let named = pinned(&sums, &list).with_context(|| format!("Captare {}'s FFmpeg list", rel.version))?;
+    log::debug!("FFmpeg {have} is installed; Captare {} names {}", rel.version, named.as_ref().map_or("none for this system", |b| &b.file));
+    let Some(build) = named.filter(|b| is_newer(&b.version, &have)) else {
         log::info!("update check: FFmpeg {have} is up to date");
         return Ok(None);
     };
@@ -438,44 +447,51 @@ mod tests {
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 3);
     }
 
-    fn release(tag: &str, files: &[&str]) -> GhRelease {
-        let base = "https://github.com/some/project/releases/download/";
-        let assets: Vec<_> = files.iter().map(|f| serde_json::json!({"name": f, "browser_download_url": format!("{base}{tag}/{f}"), "digest": format!("sha256:{}", "a".repeat(64))})).collect();
-        serde_json::from_value(serde_json::json!({"tag_name": tag, "html_url": "", "assets": assets})).unwrap()
+    fn sums_with(lines: &[(&str, &str)]) -> String {
+        lines.iter().map(|(h, n)| format!("{h}  {n}\n")).collect()
+    }
+
+    fn sha(b: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
     }
 
     #[test]
-    fn the_newest_release_is_found_among_other_builds() {
-        let (a, b) = if cfg!(windows) {
-            (
-                release("2027-01-03-git-979c397ce7", &["ffmpeg-2027-01-03-git-979c397ce7-essentials_build.zip"]),
-                release("9.1.1", &["ffmpeg-9.1.1-essentials_build.7z", "ffmpeg-9.1.1-essentials_build.zip", "ffmpeg-9.1.1-full_build.zip"]),
-            )
-        } else {
-            let arch = if cfg!(target_arch = "aarch64") { "linuxarm64" } else { "linux64" };
-            let names = [
-                format!("ffmpeg-N-129609-g8538c65284-{arch}-gpl.tar.xz"),
-                format!("ffmpeg-n8.1.4-4-g49be4137df-{arch}-gpl-8.1.tar.xz"),
-                format!("ffmpeg-n9.1.1-2-g79619c55e3-{arch}-gpl-shared-9.1.tar.xz"),
-                format!("ffmpeg-n9.1.1-2-g79619c55e3-{arch}-gpl-9.1.tar.xz"),
-                "ffmpeg-n9.9-win64-gpl-9.9.zip".to_string(),
-            ];
-            (release("latest", &[&format!("ffmpeg-n9.9-latest-{arch}-gpl-9.9.tar.xz")]), release("autobuild-2027-01-03-12-40", &names.each_ref().map(|n| n.as_str())))
-        };
-        let found = newest(&[a.clone(), b.clone()]).unwrap();
-        assert_eq!(found.version.trim_start_matches('n'), "9.1.1");
-        assert_eq!(version_in(&found.file), Some(&*found.version));
-        assert!(is_newer(&found.version, "n9.1-7-gb19b76de55"));
-        assert_eq!(newest(&[a]), None);
-        // Without a checksum, or from somewhere else: not taken.
-        let mut bad = b.clone();
-        bad.assets.iter_mut().for_each(|a| a.digest = None);
-        assert_eq!(newest(&[bad]), None);
-        let mut bad = b;
-        bad.assets.iter_mut().for_each(|a| a.browser_download_url = format!("https://example.com/{}", a.name));
-        assert_eq!(newest(&[bad]), None);
-        // The built-in build is named like the ones looked for.
-        assert_eq!(version_in(&BUILD.unwrap().file).map(str::to_string), Some(BUILD.unwrap().version.into_owned()));
+    fn only_a_build_in_the_signed_list_is_taken() {
+        let file = "ffmpeg-9.2-build.zip";
+        let good = "a".repeat(64);
+        let list = serde_json::json!({"builds": [
+            {"system": "elsewhere", "version": "1.0", "url": "https://example.com/x", "file": "other.zip", "sha256": "b".repeat(64)},
+            {"system": SYSTEM, "version": "9.2", "url": "https://github.com/some/project/releases/download/9.2/", "file": file, "sha256": good.to_uppercase()},
+        ]})
+        .to_string();
+        let list = list.as_bytes();
+        // Matches: the list and the build are both in SHA256SUMS.txt.
+        let sums = sums_with(&[(&sha(list), "ffmpeg.json"), (&good, &format!("ffmpeg/{file}")), (&"c".repeat(64), "Captare-9.9-setup.exe")]);
+        let b = pinned(&sums, list).unwrap().unwrap();
+        assert_eq!((&*b.version, &*b.file, &*b.sha256, &*b.url), ("9.2", file, good.as_str(), "https://github.com/some/project/releases/download/9.2"));
+        // The build's SHA-256 differs from the signed one.
+        let other = sums_with(&[(&sha(list), "ffmpeg.json"), (&"d".repeat(64), &format!("ffmpeg/{file}"))]);
+        assert!(pinned(&other, list).is_err());
+        // The build is missing from the signed list.
+        assert!(pinned(&sums_with(&[(&sha(list), "ffmpeg.json")]), list).is_err());
+        // The list itself is missing from it, or was changed.
+        assert!(pinned(&sums_with(&[(&good, &format!("ffmpeg/{file}"))]), list).is_err());
+        let mut changed = list.to_vec();
+        changed[0] = b' ';
+        assert!(pinned(&sums, &changed).is_err());
+        // No build for this system: nothing to do.
+        let none = br#"{"builds": []}"#;
+        assert!(pinned(&sums_with(&[(&sha(none), "ffmpeg.json")]), none).unwrap().is_none());
+    }
+
+    /// The list CI publishes with every release names the build that is built in.
+    #[test]
+    fn the_published_list_names_the_built_in_build() {
+        let list = include_bytes!("../../../packaging/ffmpeg.json");
+        let b = BUILD.unwrap();
+        let sums = sums_with(&[(&sha(list), "ffmpeg.json"), (&b.sha256, &format!("ffmpeg/{}", b.file))]);
+        assert_eq!(pinned(&sums, list).unwrap(), Some(b));
     }
 
     #[test]
@@ -560,19 +576,6 @@ mod tests {
     #[ignore = "run by a_new_version_replaces_the_old_one_even_while_it_runs"]
     fn sleeps() {
         std::thread::sleep(Duration::from_secs(20));
-    }
-
-    /// Asks GitHub; CI runs it with `--ignored`.
-    #[test]
-    #[ignore = "needs the network"]
-    fn finds_the_published_releases() {
-        let releases: Vec<GhRelease> = match crate::updater::github(&Default::default(), RELEASES_API) {
-            // CI's machines share addresses, and GitHub limits requests per address.
-            Err(e) if matches!(e.downcast_ref(), Some(ureq::Error::StatusCode(403 | 429))) => return eprintln!("not checked: {e:#}"),
-            r => r.unwrap(),
-        };
-        let b = newest(&releases).expect("a release for this system");
-        assert!(!is_newer(&BUILD.unwrap().version, &b.version), "{b:?}");
     }
 
     /// The real download (about 100 MB): CI runs it with `--ignored`.

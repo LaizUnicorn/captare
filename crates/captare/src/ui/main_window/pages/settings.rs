@@ -3,6 +3,39 @@
 use super::setting_rows::{self, Query, Rows, block, card, row, segmented};
 use crate::ui::main_window::*;
 use crate::ui::motion::fold;
+use captare_core::config::RenderMode;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// When a slow lookup was made, and its answer.
+type LookupCache<T> = Mutex<Option<(Instant, T)>>;
+
+/// A slow lookup (a `PATH` walk, a folder scan) reused for a few seconds instead of being
+/// repeated on every frame, like About's tool check. Installing something shows up within
+/// seconds, while the page is open.
+fn cached<T: Clone>(cache: &LookupCache<T>, look_up: impl FnOnce() -> T) -> T {
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    match &*c {
+        Some((at, v)) if at.elapsed() < Duration::from_secs(10) => v.clone(),
+        _ => {
+            let v = look_up();
+            *c = Some((Instant::now(), v.clone()));
+            v
+        }
+    }
+}
+
+/// Whether Tesseract is installed (see [`cached`]).
+fn tesseract_installed() -> bool {
+    static CACHE: LookupCache<bool> = Mutex::new(None);
+    cached(&CACHE, captare_tools::ocr::is_available)
+}
+
+/// The installed icon themes (see [`cached`]).
+fn installed_icon_themes() -> Vec<(String, String)> {
+    static CACHE: LookupCache<Vec<(String, String)>> = Mutex::new(None);
+    cached(&CACHE, crate::icon_theme::installed)
+}
 
 /// The video encoders offered here (each system has its own).
 fn encoders() -> Vec<(VideoEncoder, &'static str)> {
@@ -181,7 +214,37 @@ impl MainWindow {
                         t,
                     ),
                     t,
-                )),
+                ))
+                .when(crate::render::SUPPORTED, |d| d.child(row(
+                    tr("Rendering"),
+                    Some(tr("Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare.")),
+                    segmented(
+                        "render",
+                        &[(RenderMode::Automatic, tr("Automatic")), (RenderMode::Cpu, tr("CPU Only"))],
+                        &general.render,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.render = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                )))
+                .when(crate::render::overridden(), |d| {
+                    d.child(div().pb_2().text_xs().text_color(t.text_muted).child(trf!("The {variable} environment variable chooses the rendering while it is set.", variable = crate::render::OVERRIDE_ENV)))
+                })
+                .when(crate::render::restart_needed(general.render), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .pb_2()
+                            .child(div().text_xs().text_color(t.warning).child(tr("Restart Captare to use the new rendering setting.")))
+                            .when(crate::render::can_restart(), |d| d.child(button("render-restart", tr("Restart Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::render::restart(cx)))),
+                    )
+                }),
         );
         cards.push(
             card(Some(tr("Updates")), t)
@@ -347,6 +410,12 @@ impl MainWindow {
                         },
                         t,
                     ),
+                    t,
+                ))
+                .child(row(
+                    tr("Magnifier Grid"),
+                    Some(tr("Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier")),
+                    self.toggle("maggrid", region.magnifier_grid, |c| c.region.magnifier_grid = !c.region.magnifier_grid, t),
                     t,
                 ))
                 .child(row(
@@ -728,6 +797,12 @@ impl MainWindow {
                         t,
                     ),
                     t,
+                ))
+                .child(row(
+                    trf!("Type '{word}' to Clear History", word = tr("delete")),
+                    Some(tr("Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no")),
+                    self.toggle("type-to-clear", history.type_to_clear, |c| c.history.type_to_clear = !c.history.type_to_clear, t),
+                    t,
                 )),
         );
         cards.push(self.archive_settings(t, window, cx));
@@ -737,7 +812,7 @@ impl MainWindow {
                 .when(!windows_ocr_languages().is_empty(), |d| d.children(ocr_engine_rows(&ocr, t)))
                 .when(captare_tools::ocr::resolve(ocr.engine) == captare_core::config::OcrEngine::Tesseract, |d| d.child(row(
                     tr("OCR Languages"),
-                    Some(if !captare_tools::ocr::is_available() {
+                    Some(if !tesseract_installed() {
                         tr("Tesseract is not installed")
                     } else if langs_ok {
                         tr("Tesseract language codes joined with +, e.g. eng+deu")
@@ -1185,7 +1260,7 @@ impl MainWindow {
         let current = AppState::config(_cx).general.icon_theme.clone();
         let sys = crate::icon_theme::system_theme_cached().map(|s| trf!("System ({theme})", theme = s)).unwrap_or_else(|| tr("System").into());
         let mut opts: Vec<(String, String)> = vec![(crate::icon_theme::BUILTIN.into(), "Captare".into()), (crate::icon_theme::SYSTEM.into(), sys)];
-        opts.extend(crate::icon_theme::installed());
+        opts.extend(installed_icon_themes());
         // One strip, like the other switches (Theme just above).
         let mut d = div().flex().flex_wrap().justify_end().max_w_full().p(px(2.0)).gap(px(2.0)).rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border);
         for (id, label) in opts {
@@ -1655,4 +1730,28 @@ fn tray_click(g: &mut captare_core::config::General, n: u8) -> &mut HotkeyAction
 
 fn workflow_names(cx: &App) -> Vec<String> {
     AppState::config(cx).workflows.iter().filter(|w| w.enabled).map(|w| w.name.clone()).collect()
+}
+
+#[cfg(test)]
+mod lookup_cache_tests {
+    use super::cached;
+    use std::cell::Cell;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn slow_lookups_are_reused_for_a_while() {
+        let cache = Mutex::new(None);
+        let calls = Cell::new(0);
+        let look = || {
+            calls.set(calls.get() + 1);
+            calls.get()
+        };
+        assert_eq!(cached(&cache, look), 1);
+        assert_eq!(cached(&cache, look), 1, "a second frame reuses the answer");
+        // Ten seconds on, it is looked up again.
+        let Some(old) = Instant::now().checked_sub(Duration::from_secs(11)) else { return };
+        cache.lock().unwrap().as_mut().unwrap().0 = old;
+        assert_eq!(cached(&cache, look), 2);
+    }
 }

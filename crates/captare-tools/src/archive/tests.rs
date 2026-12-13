@@ -167,7 +167,7 @@ fn post_quantum_keys_lock_every_format() {
     let other_file = dir.path().join("other.txt");
     fs::write(&other_file, other.identity_file_text()).unwrap();
     for f in ArchiveFormat::ALL {
-        let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum };
+        let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: None };
         let (a, l, _dir) = roundtrip(f, lock, Unlock { password: None, key_file: Some(key_file.clone()) });
         assert_eq!(l, Locked::Key);
         assert_eq!(a.key_kind, Some(KeyKind::PostQuantum));
@@ -187,7 +187,7 @@ fn classic_keys_work_when_chosen() {
     let pair = keys::KeyPair::generate(KeyKind::Classic);
     let key_file = dir.path().join("key.txt");
     fs::write(&key_file, pair.identity_file_text()).unwrap();
-    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::Classic };
+    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::Classic, key_file: None };
     let (a, l, _dir) = roundtrip(ArchiveFormat::TarZst, lock, Unlock { password: None, key_file: Some(key_file) });
     assert_eq!((l, a.key_kind), (Locked::Key, Some(KeyKind::Classic)));
 }
@@ -250,7 +250,7 @@ fn leftovers_of_an_interrupted_run_go() {
     // The name is used, not "2020-01 (2)", and the partial file is gone.
     let g = plan(&root, 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
     let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
-    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum };
+    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: None };
     let a = make(&g, &Options { format: ArchiveFormat::SevenZ, level: ArchiveLevel::Fast, lock }, &AtomicBool::new(false)).unwrap();
     assert_eq!(a.path, dir.path().join("2020-01.7z.age"));
     assert!(!part.exists());
@@ -356,7 +356,7 @@ fn two_jobs_can_open_a_locked_archive_at_once() {
     let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
     let key_file = dir.path().join("key.txt");
     fs::write(&key_file, pair.identity_file_text()).unwrap();
-    let lock = || Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum };
+    let lock = || Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: None };
     let opts = || Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: lock() };
     let a = make(&g, &opts(), &AtomicBool::new(false)).unwrap();
     let unlock = Unlock { password: None, key_file: Some(key_file) };
@@ -404,7 +404,7 @@ fn only_locks_count_as_locked() {
     tree(dir.path());
     let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
     let keys = vec![keys::KeyPair::generate(KeyKind::PostQuantum).public.clone()];
-    let a = make(&g, &Options { format: ArchiveFormat::TarZst, level: ArchiveLevel::Fast, lock: Lock::Keys { keys, preferred: KeyKind::PostQuantum } }, &AtomicBool::new(false)).unwrap();
+    let a = make(&g, &Options { format: ArchiveFormat::TarZst, level: ArchiveLevel::Fast, lock: Lock::Keys { keys, preferred: KeyKind::PostQuantum, key_file: None } }, &AtomicBool::new(false)).unwrap();
     for f in ["missing.txt", "loose.png"] {
         let e = list(&a.path, &Unlock { password: None, key_file: Some(dir.path().join(f)) }, dir.path()).unwrap_err();
         assert_eq!(locked_out(&e), Some(Locked::Key), "{e:#}");
@@ -443,9 +443,76 @@ fn single_files_copy_and_encrypt_on_their_own() {
     let key_file = dir.path().join("key.txt");
     fs::write(&key_file, pair.identity_file_text()).unwrap();
     let k = dir.path().join("k.png.age");
-    copy_file(&src, &k, &Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum }).unwrap();
+    copy_file(&src, &k, &Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: None }).unwrap();
     assert!(fs::read(&k).unwrap().windows(14).any(|w| w == b"mlkem768x25519"));
     let got = decrypt_file(&k, &Unlock { password: None, key_file: Some(key_file) }, &out).unwrap();
     assert_eq!(fs::read(&got).unwrap(), vec![3u8; 50_000]);
     assert!(!dir.path().join("k.png.age.partial").exists());
+}
+
+#[test]
+fn a_private_key_file_checks_what_was_locked_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let pair = keys::KeyPair::generate(KeyKind::PostQuantum);
+    let key_file = dir.path().join("key.txt");
+    fs::write(&key_file, pair.identity_file_text()).unwrap();
+    let other_file = dir.path().join("other.txt");
+    fs::write(&other_file, keys::KeyPair::generate(KeyKind::PostQuantum).identity_file_text()).unwrap();
+    let lock = |kf: &Path| Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: Some(kf.to_path_buf()) };
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    // The right key: decrypted and compared; another key or none still makes the archive.
+    for (kf, checked) in [(&key_file, true), (&other_file, false), (&dir.path().join("missing.txt"), false)] {
+        let a = make(&g, &Options { format: ArchiveFormat::SevenZ, level: ArchiveLevel::Fast, lock: lock(kf) }, &AtomicBool::new(false)).unwrap();
+        let src = dir.path().join("loose.png");
+        assert_eq!(decrypts_to(&a.path, &a.path, &lock(kf)).is_err(), checked, "an archive never decrypts to itself");
+        let copy = dir.path().join("loose.png.age");
+        copy_file(&src, &copy, &lock(kf)).unwrap();
+        assert_eq!(decrypts_to(&copy, &src, &lock(kf)).unwrap(), checked);
+        // Other bytes than the original are caught.
+        assert_eq!(decrypts_to(&copy, &dir.path().join("fresh.png"), &lock(kf)).is_err(), checked);
+        fs::remove_file(&a.path).unwrap();
+    }
+}
+
+#[test]
+fn only_known_files_are_planned() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let known = |p: &Path| p.file_name().is_some_and(|n| n == "a.png" || n == "e.png");
+    let groups = plan_known(&[dir.path().to_path_buf()], 90, &known);
+    let mut got: Vec<_> = groups.iter().map(|g| (g.stem.clone(), g.folder.is_some(), g.members.iter().map(|m| m.name.clone()).collect::<Vec<_>>())).collect();
+    got.sort();
+    // b.png isn't known: 2020-01 isn't packed whole, a.png goes alone in its month inside it.
+    // Week 6 holds only known files: packed whole as before.
+    let a_month = {
+        let d: chrono::DateTime<Local> = (SystemTime::now() - 400 * DAY).into();
+        format!("{}-{:02}", d.year(), d.month())
+    };
+    let mut want = vec![(a_month.clone(), false, vec!["a.png".to_string()]), ("Week 6".to_string(), true, vec!["e.png".to_string()])];
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(groups.iter().find(|g| g.stem == a_month).unwrap().dir, dir.path().join("2020-01"));
+    // Nothing known: nothing planned.
+    assert!(plan_known(&[dir.path().to_path_buf()], 90, &|_| false).is_empty());
+}
+
+#[test]
+fn several_files_come_out_in_one_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    for format in [ArchiveFormat::TarZst, ArchiveFormat::SevenZ, ArchiveFormat::Zip] {
+        let a = make(&g, &Options { format, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+        let (da, db) = (dir.path().join(format!("x-{format:?}/a")), dir.path().join(format!("x-{format:?}/b")));
+        fs::create_dir_all(&da).unwrap();
+        fs::create_dir_all(&db).unwrap();
+        let dirs = HashMap::from([("a.png".to_string(), da.clone()), ("b.png".to_string(), db.clone()), ("none.png".to_string(), da.clone())]);
+        let got = extract_each(&a.path, &dirs, &Unlock::default(), dir.path()).unwrap();
+        assert_eq!(got.len(), 2, "{format:?}");
+        assert_eq!(fs::read(&got["a.png"]).unwrap(), b"first old shot");
+        assert_eq!(got["b.png"], db.join("b.png"));
+        assert!(extract(&a.path, "none.png", &Unlock::default(), dir.path(), &da).is_err());
+        fs::remove_file(&a.path).unwrap();
+    }
 }

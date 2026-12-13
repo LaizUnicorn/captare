@@ -316,6 +316,12 @@ fn remove_stale() {
     let _ = std::fs::remove_file(token_path());
 }
 
+/// An instance holds the lock but has not written its token yet: it is starting up. One
+/// that is quitting keeps its token until it has gone, so the two can be told apart.
+pub fn starting() -> bool {
+    running_pid().is_some() && !token_path().exists()
+}
+
 /// Deliver a command to the running instance. With `wait`, block until it has finished
 /// and return its [`Reply`].
 pub fn send(cmd: &Command, wait: bool) -> anyhow::Result<Delivery> {

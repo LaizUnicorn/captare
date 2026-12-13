@@ -132,7 +132,10 @@ impl Render for FullscreenPreview {
         };
         let sf = window.scale_factor();
         let body = shown.map(|(i, e)| self.main.update(cx, |mw, cx| mw.lightbox(i, e, sf, &t, cx).into_any_element()));
+        // The main window's pictures: the same ones, within its bounds.
+        let images = self.main.read(cx).images.clone();
         div()
+            .image_cache(images)
             .id("fs-preview")
             .track_focus(&self.focus)
             .size_full()

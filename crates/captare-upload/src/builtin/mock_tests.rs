@@ -159,6 +159,8 @@ fn zero_x_zero() {
     let r = run("0x0", &env, &png()).unwrap();
     assert_eq!(r.url.as_deref(), Some("https://0x0.st/Ab.png"));
     assert!(r.response.starts_with("X-Token: TOK"));
+    // The answer isn't kept: the token rides along in the deletion link's fragment.
+    assert_eq!(r.deletion_url.as_deref(), Some("https://0x0.st/Ab.png#token=TOK"));
     let req = rx.recv().unwrap();
     let p = parts(&req);
     assert_eq!(text_part(&p, "expires"), "24");
@@ -867,7 +869,37 @@ fn stop_cancels_a_running_http_upload() {
     let started = std::time::Instant::now();
     let r = t.join().unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    assert!(r.unwrap_err().to_string().contains("cancelled"));
+    let e = r.unwrap_err();
+    assert!(e.to_string().contains("cancelled"));
+    // Not an error to show, retry or work around with a fallback.
+    assert!(crate::is_cancelled(&e) && !crate::is_retryable(&e) && crate::stops_fallbacks(&e), "{e:#}");
+}
+
+/// Whatever error an upload stopped by "Stop all uploads" ends in, it is a cancel.
+#[test]
+fn errors_after_stop_are_cancels() {
+    let (base, _rx) = serve(1, |_| Reply { status: 500, headers: vec![], body: "busy".into() });
+    let env = env_with(&base, &[], &[]);
+    // The flag goes up while the request is out: the server's 500 must not become a popup.
+    let stop = |_: u64, _: u64| env.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    let ctx = crate::UploadContext { progress: &stop, ..env.ctx() };
+    let e = crate::upload(&Registry::new(vec![]), "catbox", &ctx, &png()).unwrap_err();
+    assert!(crate::is_cancelled(&e), "{e:#}");
+    // Before anything is sent.
+    let e = run("catbox", &env, &png()).unwrap_err();
+    assert!(crate::is_cancelled(&e), "{e:#}");
+}
+
+/// A 2xx answer without a link: the file may be stored, so no second copy anywhere.
+#[test]
+fn an_unreadable_answer_after_an_upload_is_final() {
+    let (base, _rx) = serve(2, |_| Reply::ok("<html>Welcome</html>"));
+    let env = env_with(&base, &[], &[]);
+    let e = run("catbox", &env, &png()).unwrap_err();
+    assert!(crate::is_unusable_answer(&e) && !crate::is_retryable(&e), "{e:#}");
+    assert!(format!("{e:#}").contains("Welcome"), "{e:#}");
+    let e = run("uguu", &env, &png()).unwrap_err();
+    assert!(crate::is_unusable_answer(&e) && !crate::is_retryable(&e), "{e:#}");
 }
 
 fn fail(status: u16) -> Reply {

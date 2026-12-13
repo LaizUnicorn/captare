@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.17"
+version = "0.1.18"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -66,8 +66,9 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# Vendored gpui Linux backend with one fix: normal windows start with an opaque renderer
-# instead of rebuilding every pipeline right after opening (halves window-open time).
-# See third_party/README.md.
+# Vendored gpui backends with Captare's fixes (Linux window fixes, the CPU Only renderer
+# on Windows and in the wgpu renderer). See third_party/README.md.
 [patch.crates-io]
 gpui_ce_linux = { path = "third_party/gpui_ce_linux" }
+gpui_ce_wgpu = { path = "third_party/gpui_ce_wgpu" }
+gpui_ce_windows = { path = "third_party/gpui_ce_windows" }

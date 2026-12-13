@@ -14,8 +14,13 @@ use crate::command::Command;
 
 /// Key names that look like credentials: never shown, never set from here.
 fn secret_like(key: &str) -> bool {
-    let k = key.to_ascii_lowercase();
-    ["token", "password", "passwd", "secret", "api_key", "apikey", "passphrase", "private_key", "credential", "authorization", "cookie"].iter().any(|s| k.contains(s))
+    // By whole words (`max_tokens` is a number, not a token), or at the end of a word run
+    // together (`accesstoken`, `x-api-key`).
+    let k = format!("_{}_", key.to_ascii_lowercase().replace(['-', '.', ' '], "_"));
+    let words: Vec<&str> = k.split('_').filter(|w| !w.is_empty()).collect();
+    ["token", "password", "passwd", "secret", "api_key", "apikey", "passphrase", "private_key", "credential", "credentials", "authorization", "cookie", "cookies"]
+        .iter()
+        .any(|s| if s.contains('_') { k.contains(&format!("_{s}_")) } else { words.iter().any(|w| w.ends_with(s)) })
 }
 
 /// Replace values under secret-looking keys (should a user have put one in the file).
@@ -63,6 +68,24 @@ fn lookup_mut<'a>(v: &'a mut toml::Value, path: &[&str]) -> Option<&'a mut toml:
 /// A value typed on the command line: TOML if it parses, else plain text.
 fn parse_value(s: &str) -> toml::Value {
     toml::from_str::<toml::Table>(&format!("v = {s}")).ok().and_then(|mut t| t.remove("v")).unwrap_or_else(|| toml::Value::String(s.to_string()))
+}
+
+/// Folder and file settings, by their last name part.
+const PATH_SETTINGS: [&str; 5] = ["output_dir", "screenshots_dir", "path", "key_file", "folder"];
+
+/// A folder or file typed for `key` as the app needs it: `~` expanded and a relative path
+/// made full from the current folder (the app runs elsewhere, so it would mean another
+/// place). Other settings, and an empty value, stay as typed.
+fn path_value(key: &str, raw: &str) -> String {
+    if !key.rsplit('.').next().is_some_and(|last| PATH_SETTINGS.contains(&last)) {
+        return raw.to_string();
+    }
+    let toml::Value::String(text) = parse_value(raw) else { return raw.to_string() };
+    if text.trim().is_empty() {
+        return raw.to_string();
+    }
+    let p = fsutil::expand_home(&text);
+    std::path::absolute(&p).unwrap_or(p).display().to_string()
 }
 
 /// Settings present in `input` that do not survive loading (unknown or misspelled).
@@ -203,7 +226,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
     match cmd {
         ConfigCmd::Path => {
             if out.json {
-                out.json(&serde_json::json!({ "config": paths::config_file(), "exists": paths::config_file().exists() }));
+                out.json(&serde_json::json!({ "config": super::path_text(&paths::config_file()), "exists": paths::config_file().exists() }));
             } else {
                 out.line(paths::config_file().display());
             }
@@ -226,6 +249,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
         }
         ConfigCmd::Set { key, value } => {
             let config = load_config()?;
+            let value = &path_value(key, value);
             let new = set_value(&config, key, value)?;
             check_meaning(&new, key, &captare_upload::Registry::load(&new))?;
             new.save().context("saving the settings")?;
@@ -250,7 +274,7 @@ pub fn run(cmd: &ConfigCmd, out: Out) -> anyhow::Result<()> {
                 eprintln!("captare: warning: unknown setting `{w}` is ignored");
             }
             if out.json {
-                out.json(&serde_json::json!({ "file": path, "valid": true, "unknown": warnings }));
+                out.json(&serde_json::json!({ "file": super::path_text(&path), "valid": true, "unknown": warnings }));
             } else {
                 out.info(format!("{} is valid", path.display()));
             }
@@ -290,10 +314,44 @@ fn editor_command(editor: &str) -> Option<(String, Vec<String>)> {
     (!all.is_empty()).then(|| (all.remove(0), all))
 }
 
+/// The program to start for `program`. Windows starts only `.exe` files found by a bare
+/// name, so `code` (code.cmd) would not be found: look along PATH with PATHEXT, as a shell
+/// does. Elsewhere, and for a name with a folder or an extension, as given.
+fn resolve_program(program: &str, path: Option<std::ffi::OsString>, pathext: Option<String>) -> std::path::PathBuf {
+    let p = std::path::Path::new(program);
+    if !cfg!(windows) || p.extension().is_some() || p.components().count() != 1 {
+        return p.to_path_buf();
+    }
+    let exts = pathext.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
+    let dirs = path.map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
+    dirs.iter()
+        .flat_map(|d| exts.split(';').filter(|e| !e.is_empty()).map(move |e| d.join(format!("{program}{}", e.to_ascii_lowercase()))))
+        .find(|c| c.is_file())
+        .unwrap_or_else(|| p.to_path_buf())
+}
+
+/// An editor that hands the file to a window and ends at once (Windows 11's Notepad, `code`
+/// without `-w`): wait until the file is saved. `None` after an hour without a change.
+fn wait_for_save(file: &std::path::Path, before: &str) -> anyhow::Result<Option<String>> {
+    eprintln!("captare: the editor runs on its own; save the file and Captare goes on (it waits up to an hour)");
+    let tick = std::time::Duration::from_millis(500);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60 * 60);
+    while std::time::Instant::now() < until {
+        std::thread::sleep(tick);
+        let text = std::fs::read_to_string(file).unwrap_or_else(|_| before.to_string());
+        if text != before {
+            // Saving may take more than one write.
+            std::thread::sleep(tick * 2);
+            return Ok(Some(std::fs::read_to_string(file)?));
+        }
+    }
+    Ok(None)
+}
+
 fn edit(out: Out) -> anyhow::Result<()> {
     let terminal = std::io::stdin().is_terminal();
-    // On Windows the editor has a window, and the released Captare never has the terminal's
-    // input (see the `console` module).
+    // On Windows the editor has a window of its own, so no terminal is needed; captare.exe
+    // started directly has none, only through captare.com (see the `console` module).
     if !terminal && !cfg!(windows) {
         return Err(usage("`config edit` needs a terminal; use `config set` in scripts"));
     }
@@ -319,14 +377,21 @@ fn edit(out: Out) -> anyhow::Result<()> {
     // No shell: the editor setting is split into a program and its arguments.
     let (program, args) = editor_command(&editor).ok_or_else(|| anyhow!("$EDITOR is empty"))?;
     let program = program.as_str();
+    let resolved = resolve_program(program, std::env::var_os("PATH"), std::env::var("PATHEXT").ok());
     let mut refused = String::new();
     loop {
-        let status = std::process::Command::new(program).args(&args).arg(&tmp).status().with_context(|| format!("starting the editor `{program}`"))?;
+        let before = std::fs::read_to_string(&tmp)?;
+        let started = std::time::Instant::now();
+        let status = std::process::Command::new(&resolved).args(&args).arg(&tmp).status().with_context(|| format!("starting the editor `{program}`"))?;
         log::debug!("the editor {program} ended with {status}");
         if !status.success() {
             bail!("the editor exited with {status}; nothing was changed");
         }
-        let text = std::fs::read_to_string(&tmp)?;
+        let mut text = std::fs::read_to_string(&tmp)?;
+        // Nobody closes an editor that fast: it only opened a window.
+        if cfg!(windows) && text == before && started.elapsed() < std::time::Duration::from_secs(2) {
+            text = wait_for_save(&tmp, &before)?.unwrap_or(text);
+        }
         if text == original {
             out.info("No changes");
             return Ok(());
@@ -441,6 +506,18 @@ mod tests {
         assert_eq!(c(&s), Some((s.clone(), vec![])));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn editors_are_found_like_a_shell_finds_them() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("code.cmd"), b"@echo off").unwrap();
+        let path = Some(dir.path().as_os_str().to_owned());
+        assert_eq!(resolve_program("code", path.clone(), Some(".EXE;.CMD".into())), dir.path().join("code.cmd"));
+        assert_eq!(resolve_program("code", path.clone(), None), dir.path().join("code.cmd"));
+        assert_eq!(resolve_program("nothere", path.clone(), None), std::path::PathBuf::from("nothere"));
+        assert_eq!(resolve_program("code.exe", path, None), std::path::PathBuf::from("code.exe"));
+    }
+
     #[test]
     fn secrets_are_redacted() {
         let mut v: toml::Value = toml::from_str("[uploaders.x]\nurl = \"https://a\"\naccess_token = \"SECRET\"\n").unwrap();
@@ -448,6 +525,8 @@ mod tests {
         let s = toml::to_string(&v).unwrap();
         assert!(!s.contains("SECRET") && s.contains("https://a"), "{s}");
         assert!(secret_like("client_secret") && secret_like("API_KEY") && !secret_like("hotkeys_enabled"));
+        assert!(secret_like("accessToken") && secret_like("X-Api-Key") && secret_like("refresh_token") && secret_like("Cookie"));
+        assert!(!secret_like("max_tokens") && !secret_like("tokenizer") && !secret_like("secretary_mode"));
     }
 
     #[test]
@@ -456,6 +535,19 @@ mod tests {
         assert!(check_text("[general]\nplay_sounds = 3\n").is_err());
         assert!(check_text("not toml [").is_err());
         assert!(check_text("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn folders_are_set_as_full_paths() {
+        let home = captare_core::paths::home();
+        assert_eq!(path_value("output.screenshots_dir", "~/Shots"), home.join("Shots").display().to_string());
+        assert_eq!(path_value("backup.folder", "\"~/B\""), home.join("B").display().to_string());
+        assert_eq!(path_value("recording.output_dir", "rec"), std::env::current_dir().unwrap().join("rec").display().to_string());
+        let abs = home.join("Watched").display().to_string();
+        assert_eq!(path_value("watch_folders.0.path", &abs), abs);
+        // Other settings and empty values stay as typed.
+        assert_eq!(path_value("general.language", "~/x"), "~/x");
+        assert_eq!(path_value("archive.key_file", "\"\""), "\"\"");
     }
 
     #[test]

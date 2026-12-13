@@ -207,9 +207,24 @@ impl Fonts {
     }
 
     fn has_char(&mut self, id: ID, ch: char) -> bool {
-        self.face(id, false, false)
-            .and_then(|f| f.font().map(|font| font.charmap().map(ch) != 0))
-            .unwrap_or(false)
+        let maps = |data: &[u8], index: u32| {
+            FontRef::from_index(data, index as usize).is_some_and(|font| font.charmap().map(ch) != 0)
+        };
+        if let Some(data) = self.loaded.get(&id) {
+            return self.db.face(id).is_some_and(|info| maps(data, info.index));
+        }
+        // Probing a face that isn't drawn with (fallback and emoji coverage): read it in place
+        // (fontdb maps the file for the call) instead of copying it into `loaded` for good.
+        // Only faces `face` hands out for drawing are kept.
+        match self.db.with_face_data(id, maps) {
+            Some(found) => found,
+            None => {
+                if self.unreadable.insert(id) {
+                    log::warn!("the font {} can't be read", self.family_name(id));
+                }
+                false
+            }
+        }
     }
 
     /// Find a fallback face covering `ch`.
@@ -648,6 +663,25 @@ mod tests {
         // Wrapping makes more lines.
         let l = layout("one two three four five six", 16.0, "sans-serif", false, false, Some(60.0));
         assert!(l.lines > 2);
+    }
+
+    #[test]
+    fn probing_coverage_keeps_no_face() {
+        let mut f = fonts().lock().unwrap();
+        // A fallback face no text has drawn with yet.
+        let ids = FALLBACK_FAMILIES
+            .iter()
+            .filter_map(|name| f.db.query(&Query { families: &[Family::Name(name)], ..Default::default() }))
+            .collect::<Vec<_>>();
+        let Some(id) = ids.into_iter().find(|id| !f.loaded.contains_key(id)) else {
+            return eprintln!("no fallback font left to probe; skipping");
+        };
+        let probed = ['a', '\u{5d0}', '\u{4e2d}', '\u{1f600}'].map(|c| f.has_char(id, c));
+        assert!(!f.loaded.contains_key(&id), "probing must not keep the face");
+        // Same answers once the face is loaded for drawing.
+        assert!(f.face(id, false, false).is_some());
+        assert_eq!(probed, ['a', '\u{5d0}', '\u{4e2d}', '\u{1f600}'].map(|c| f.has_char(id, c)));
+        f.loaded.remove(&id);
     }
 
     /// Glyphs of one line in the order they stand on it, or `None` without a font for it.

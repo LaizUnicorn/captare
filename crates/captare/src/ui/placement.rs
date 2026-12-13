@@ -120,6 +120,15 @@ fn restored(saved: Option<Placement>, default: Bounds<Pixels>, remember: Remembe
         }
         onto_screen(b, screens)
     } else {
+        // The compositor picks the output, so fit the screen the window would open on
+        // (where its own place is, else the largest): a size left on a bigger monitor
+        // that is gone would otherwise put its title bar buttons out of reach.
+        let area = |s: &Bounds<Pixels>| f32::from(s.size.width) * f32::from(s.size.height);
+        let screen = screens.iter().find(|s| s.contains(&default.center())).or_else(|| screens.iter().max_by(|a, c| area(a).total_cmp(&area(c))));
+        let size = match screen {
+            Some(s) => gpui::size(size.width.min(s.size.width), size.height.min(s.size.height)),
+            None => size,
+        };
         Bounds::centered_at(default.center(), size)
     };
     Some(match (remember, p.state) {
@@ -221,6 +230,9 @@ mod tests {
         assert_eq!(restored(spread, default, Remember::All, &screens, true), Some(WindowBounds::Windowed(b(1500.0, 100.0, 1000.0, 800.0))));
         // Hanging off the bottom: pulled up.
         assert_eq!(restored(p(100.0, 500.0, State::Normal), default, Remember::All, &screens, true), Some(WindowBounds::Windowed(b(100.0, 0.0, 960.0, 1040.0))));
+        // Without positions (Wayland) a size left on a bigger monitor still fits this one.
+        let big = Some(Placement { x: 0.0, y: 0.0, w: 2400.0, h: 1500.0, state: State::Normal });
+        assert_eq!(restored(big, default, Remember::All, &screens[..1], false), Some(WindowBounds::Windowed(Bounds::centered_at(default.center(), size(px(1920.0), px(1040.0))))));
         assert_eq!(restored(Some(Placement { x: 0.0, y: 0.0, w: f32::NAN, h: 10.0, state: State::Normal }), default, Remember::All, &screens, true), None);
     }
 }

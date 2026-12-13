@@ -86,10 +86,17 @@ fn open(monitors: Vec<Monitor>, cx: &mut App) {
         opts.app_id = Some(format!("{}.MonitorTest", captare_core::APP_ID));
         let model2 = model.clone();
         let res = cx.open_window(opts, move |window, cx| {
+            // Focus in every window, so the keys work on whichever monitor Windows or the
+            // compositor activates, not only the first one.
             let focus = cx.focus_handle();
-            if i == 0 {
-                focus.focus(window, cx);
-            }
+            focus.focus(window, cx);
+            // Closing any one window (Alt+F4, the window manager) ends the whole test:
+            // closing the first would otherwise leave patterns without their controls.
+            let model3 = model2.clone();
+            window.on_window_should_close(cx, move |_, cx| {
+                close_all(&model3, cx);
+                false
+            });
             cx.new(|cx| {
                 cx.observe(&model2, |_, _, cx| cx.notify()).detach();
                 MonitorTest { model: model2, image: None, pending: None, focus, primary: i == 0, last_move: Instant::now(), hint_timer: false }

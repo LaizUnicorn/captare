@@ -176,7 +176,7 @@ pub fn run(a: &BackupArgs, out: Out) -> anyhow::Result<()> {
     if mirror {
         out.info(format!("Copying new and changed files to {place}…"));
     } else {
-        out.info(format!("Backing up ({}) to {place}…", kind(crate::backup::next_is_full(&cfg.backup))));
+        out.info(format!("Backing up ({}) to {place}…", kind(crate::backup::needs_full(&cfg))));
     }
     let r = crate::backup::run_blocking_with(&cfg, lock, &history, &env, chrono::Local::now(), a.full);
     save_updated_secrets();

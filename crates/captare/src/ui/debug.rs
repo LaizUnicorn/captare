@@ -143,6 +143,7 @@ impl LogWindow {
                 cancel: tr("Cancel").into(),
                 danger: false,
                 checkbox: None,
+                type_to_confirm: None,
             };
             if crate::ui::confirm::ask(spec, cx).await.confirmed {
                 cx.update(|cx| crate::pipeline::upload_text(text, None, cx));
@@ -408,6 +409,7 @@ pub fn tell_about_crash(report: PathBuf, cx: &mut App) {
             cancel: tr("Close").into(),
             danger: false,
             checkbox: None,
+            type_to_confirm: None,
         };
         if crate::ui::confirm::ask(spec, cx).await.confirmed {
             cx.update(|cx| AppState::get(cx).commands.send(Command::OpenPath { path: report }));

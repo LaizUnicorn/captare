@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Context, anyhow, bail};
-use captare_core::config::{ImportMetadata, Secrets};
+use captare_core::config::{ImportMetadata, Secrets, UploadSettings};
 use captare_core::history::History;
 use captare_core::{Config, TaskSettings, fsutil};
-use captare_upload::{DataKind, Registry, UploadResult};
+use captare_upload::{DataKind, Registry, UploadData, UploadResult};
 use serde::Serialize;
 
 use super::run::{load_config, table, task_for, tell_running};
@@ -101,6 +101,9 @@ pub struct UploadOptions {
     pub destination: Option<String>,
     pub text: bool,
     pub shorten: bool,
+    /// `--name` named standard input: it keeps that name ("Random File Names" is for
+    /// names nobody chose).
+    pub stdin_named: bool,
 }
 
 /// Upload files (already prepared for metadata) and record them in history. Errors of
@@ -108,14 +111,24 @@ pub struct UploadOptions {
 pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &UploadOptions, progress: &(dyn Fn(u64, u64) + Sync), out: Out) -> Vec<Uploaded> {
     let cancel = AtomicBool::new(false);
     let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress, cancel: &cancel };
+    let typed = UploadSettings { random_file_name: false, ..env.config.upload.clone() };
+    let named_ups = Uploads { settings: &typed, ..ups };
     let mut results = Vec::new();
     log::info!("{} file(s) to upload{}", files.len(), opts.destination.as_ref().map(|d| format!(" to {d}")).unwrap_or_default());
     for (input, f, removed) in files {
         let mut res = Uploaded { input: input.clone(), metadata_removed: *removed, ..Uploaded::default() };
         let r = (|| -> anyhow::Result<()> {
+            let named = input == "-" && opts.stdin_named;
+            let ups = if named { &named_ups } else { &ups };
             let (kind, mut entry, data) = if opts.text {
                 let text = read_text(&f.path)?;
-                let (entry, data) = headless::text_upload(text);
+                let (entry, mut data) = headless::text_upload(text);
+                // The text goes up under the name --name gave it, not a time stamp.
+                if named
+                    && let (UploadData::Text { name, .. }, Some(n)) = (&mut data, f.original.file_name())
+                {
+                    *name = n.to_string_lossy().into_owned();
+                }
                 (DataKind::Text, entry, data)
             } else {
                 let plan = headless::plan_file(&f.path, &f.original)?;
@@ -136,6 +149,8 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             } else {
                 ups.upload_for(&env.task, kind, &data)
             };
+            // A percentage left by a failed try is cleared before anything else is printed.
+            progress(0, 0);
             // Refreshed sign-ins are kept whether or not the upload worked. Not being able to
             // save them doesn't undo an upload.
             if let Err(e) = persist_secrets(sent.as_ref().ok()) {
@@ -150,7 +165,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 && r.short_url.is_none()
                 && let Some(u) = r.url.clone()
             {
-                match shorten_with_fallbacks(env, &ups, &u) {
+                match shorten_with_fallbacks(env, ups, &u) {
                     Ok(s) => r.short_url = Some(s),
                     Err(e) => {
                         log::info!("shortening failed, the full link is used: {e:#}");
@@ -330,17 +345,18 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     let tty = std::io::stderr().is_terminal() && !out.quiet;
     let last = AtomicU64::new(u64::MAX);
     let progress = |done: u64, total: u64| {
-        if tty && total > 0 {
-            let pct = done.saturating_mul(100) / total;
-            if last.swap(pct, Ordering::Relaxed) != pct {
-                eprint!("\r{pct:>3}%");
-                if pct >= 100 {
-                    eprint!("\r    \r");
-                }
+        if !tty {
+            return;
+        }
+        match progress_step(last.load(Ordering::Relaxed), done, total) {
+            (_, None) => {}
+            (shown, Some(s)) => {
+                last.store(shown, Ordering::Relaxed);
+                eprint!("{s}");
             }
         }
     };
-    let opts = UploadOptions { destination: a.destination.clone(), text: a.text, shorten: a.shorten };
+    let opts = UploadOptions { destination: a.destination.clone(), text: a.text, shorten: a.shorten, stdin_named: a.name.is_some() };
     let mut results = upload_files(&env, &named, &opts, &progress, out);
     drop(stdin_dir);
     for f in failed {
@@ -369,6 +385,25 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     if errors.is_empty() { copied } else { Err(anyhow!(errors.join("\n"))) }
 }
 
+/// What the percentage line shows next, after `last` (`u64::MAX`: nothing shown): the
+/// percentage to remember and what to print, if anything. `(0, 0)` (a retry, the end of a
+/// file's upload, a failure) clears a percentage still on the line, so the next message
+/// doesn't run on after it.
+fn progress_step(last: u64, done: u64, total: u64) -> (u64, Option<String>) {
+    const CLEAR: &str = "\r    \r";
+    if total == 0 {
+        return if last == u64::MAX { (last, None) } else { (u64::MAX, Some(CLEAR.into())) };
+    }
+    let pct = (done.saturating_mul(100) / total).min(100);
+    if pct == last {
+        (last, None)
+    } else if pct == 100 {
+        (u64::MAX, Some(CLEAR.into()))
+    } else {
+        (pct, Some(format!("\r{pct:>3}%")))
+    }
+}
+
 /// A file `import::resolve` couldn't clean is named "path: error": the input as it was given
 /// (`-` for standard input, not its temporary file) and the error alone.
 fn split_failed(failed: &str, given: &[(PathBuf, String)]) -> (String, String) {
@@ -390,22 +425,39 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
     let cancel = AtomicBool::new(false);
     let noop = |_: u64, _: u64| {};
     let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress: &noop, cancel: &cancel };
-    let mut results = Vec::new();
-    for u in &a.urls {
-        // An explicit --destination is used alone.
-        let r = if a.destination.is_some() { ups.shorten(&dest, u) } else { shorten_with_fallbacks(&env, &ups, u) };
-        results.push(r.with_context(|| format!("shortening {u} with {dest}"))?);
-    }
-    let copied = if a.clipboard { super::clipboard::copy(captare_capture::clipboard::Payload::Text(results.join("\n"))) } else { Ok(()) };
+    // Each link is shortened on its own: one that fails doesn't lose the others' results.
+    let results: Vec<anyhow::Result<String>> = a
+        .urls
+        .iter()
+        .map(|u| {
+            // An explicit --destination is used alone.
+            let r = if a.destination.is_some() { ups.shorten(&dest, u) } else { shorten_with_fallbacks(&env, &ups, u) };
+            r.with_context(|| format!("shortening {u} with {dest}"))
+        })
+        .collect();
+    let short: Vec<&str> = results.iter().filter_map(|r| r.as_deref().ok()).collect();
+    let copied = if a.clipboard && !short.is_empty() { super::clipboard::copy(captare_capture::clipboard::Payload::Text(short.join("\n"))) } else { Ok(()) };
     if out.json {
-        let v: Vec<serde_json::Value> = a.urls.iter().zip(&results).map(|(u, s)| serde_json::json!({ "url": u, "short_url": s, "destination": dest })).collect();
-        out.json(&v);
+        out.json(&shorten_json(&a.urls, &results, &dest));
     } else {
-        for s in &results {
+        for s in &short {
             out.line(s);
         }
     }
-    copied
+    let errors: Vec<String> = results.iter().filter_map(|r| r.as_ref().err().map(|e| format!("{e:#}"))).collect();
+    if errors.is_empty() { copied } else { Err(anyhow!(errors.join("\n"))) }
+}
+
+/// `--json` for shortening: one object per link given, in order, with its short link or
+/// its error.
+fn shorten_json(urls: &[String], results: &[anyhow::Result<String>], dest: &str) -> Vec<serde_json::Value> {
+    urls.iter()
+        .zip(results)
+        .map(|(u, r)| match r {
+            Ok(s) => serde_json::json!({ "url": u, "short_url": s, "destination": dest }),
+            Err(e) => serde_json::json!({ "url": u, "destination": dest, "error": format!("{e:#}") }),
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -637,5 +689,60 @@ mod tests {
         assert_eq!(paths[0], paths[1]);
         assert_ne!(paths[0], "/x.bin");
         assert!(res[0].url.as_deref().is_some_and(|u| u.ends_with(&paths[0])));
+    }
+
+    /// Standard input named with --name keeps that name, although "Random File Names" is on.
+    #[test]
+    fn a_typed_name_is_not_replaced() {
+        use captare_upload::mock::{Reply, serve};
+        let (base, rx) = serve(2, |_| Reply { status: 201, headers: vec![], body: String::new() });
+        let mut config = Config::default();
+        config.upload.timeout_secs = 10;
+        assert!(config.upload.random_file_name, "the default");
+        let options = toml::Table::from_iter([("url", base.as_str()), ("username", "bob"), ("path", "")].map(|(k, v)| (k.to_string(), v.into())));
+        config.uploaders.insert("webdav".into(), options);
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw-test");
+        let task = TaskSettings { file_destination: "webdav".into(), text_destination: "webdav".into(), ..TaskSettings::default() };
+        let env = Env { config, task, secrets, registry: Registry::new(vec![]), history: std::sync::Mutex::new(History::open_in_memory().unwrap()) };
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("report.bin");
+        std::fs::write(&named, [1u8, 2, 3]).unwrap();
+        let files = vec![("-".to_string(), Prepared { path: named.clone(), original: named }, false)];
+        let opts = UploadOptions { stdin_named: true, ..UploadOptions::default() };
+        let res = upload_files(&env, &files, &opts, &|_, _| {}, Out { json: true, quiet: true });
+        assert_eq!(res[0].error, None);
+        // Text from standard input too, instead of a time stamp.
+        let note = dir.path().join("notes.txt");
+        std::fs::write(&note, "hello").unwrap();
+        let files = vec![("-".to_string(), Prepared { path: note.clone(), original: note }, false)];
+        let opts = UploadOptions { stdin_named: true, text: true, ..UploadOptions::default() };
+        let res = upload_files(&env, &files, &opts, &|_, _| {}, Out { json: true, quiet: true });
+        assert_eq!(res[0].error, None);
+        let paths: Vec<String> = rx.try_iter().map(|r| r.path).collect();
+        assert_eq!(paths, ["/report.bin", "/notes.txt"]);
+    }
+
+    /// The percentage on the command line is cleared when an upload fails or tries again.
+    #[test]
+    fn progress_line_is_cleared() {
+        let clear = Some("\r    \r".to_string());
+        assert_eq!(progress_step(u64::MAX, 0, 0), (u64::MAX, None));
+        assert_eq!(progress_step(u64::MAX, 42, 100), (42, Some("\r 42%".into())));
+        assert_eq!(progress_step(42, 42, 100), (42, None));
+        // A failed try, or the end of a file: the 42% goes.
+        assert_eq!(progress_step(42, 0, 0), (u64::MAX, clear.clone()));
+        assert_eq!(progress_step(99, 100, 100), (u64::MAX, clear));
+        assert_eq!(progress_step(u64::MAX, 0, 100), (0, Some("\r  0%".into())));
+    }
+
+    /// Shortening several links reports each: one failure doesn't lose the others.
+    #[test]
+    fn shortening_reports_each_link() {
+        let urls = vec!["https://a.example/1".to_string(), "https://b.example/2".to_string()];
+        let results = vec![Err(anyhow!("server on fire")), Ok("https://s.example/b".to_string())];
+        let v = shorten_json(&urls, &results, "is_gd");
+        assert_eq!(v[0], serde_json::json!({ "url": "https://a.example/1", "destination": "is_gd", "error": "server on fire" }));
+        assert_eq!(v[1], serde_json::json!({ "url": "https://b.example/2", "destination": "is_gd", "short_url": "https://s.example/b" }));
     }
 }

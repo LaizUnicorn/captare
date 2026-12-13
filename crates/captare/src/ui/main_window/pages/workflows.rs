@@ -996,7 +996,17 @@ impl MainWindow {
         ));
 
         // Groups that follow the global settings until switched on.
-        let c = AppState::config(cx).clone();
+        // What each group starts from when switched on: the global settings, read here rather
+        // than cloning the whole Config for every card on every render.
+        let (img_seed, cap_seed, up_seed, gen_seed) = {
+            let c = AppState::config(cx);
+            (
+                ImageOverride::from(&c.output),
+                CaptureOverride::from(&c.capture),
+                UploadOverride::from(&c.upload),
+                GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds },
+            )
+        };
         let group = |id: String, title: &'static str, on: bool, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
             div()
                 .flex()
@@ -1008,7 +1018,6 @@ impl MainWindow {
                 .child(sw(id, on, f))
         };
         let img = task.image.clone();
-        let img_seed = ImageOverride::from(&c.output);
         d = d.child(group(format!("wf-{i}-img"), tr("Image File"), img.is_some(), Box::new(move |ts| ts.image = if ts.image.is_some() { None } else { Some(img_seed.clone()) })));
         if let Some(im) = img {
             let fmt = segmented(
@@ -1045,7 +1054,6 @@ impl MainWindow {
         }
 
         let cap = task.capture.clone();
-        let cap_seed = CaptureOverride::from(&c.capture);
         d = d.child(group(format!("wf-{i}-cap"), tr("Capture"), cap.is_some(), Box::new(move |ts| ts.capture = if ts.capture.is_some() { None } else { Some(cap_seed.clone()) })));
         if let Some(k) = cap {
             type F = fn(&mut CaptureOverride) -> &mut bool;
@@ -1069,7 +1077,6 @@ impl MainWindow {
         }
 
         let up = task.upload.clone();
-        let up_seed = UploadOverride::from(&c.upload);
         d = d.child(group(format!("wf-{i}-up"), tr("Upload"), up.is_some(), Box::new(move |ts| ts.upload = if ts.upload.is_some() { None } else { Some(up_seed.clone()) })));
         if let Some(u) = up {
             type F = fn(&mut UploadOverride) -> &mut bool;
@@ -1092,7 +1099,6 @@ impl MainWindow {
         }
 
         let gs = task.general.clone();
-        let gen_seed = GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds };
         d = d.child(group(format!("wf-{i}-gen"), tr("Notifications and Sounds"), gs.is_some(), Box::new(move |ts| ts.general = if ts.general.is_some() { None } else { Some(gen_seed.clone()) })));
         if let Some(g) = gs {
             d = d

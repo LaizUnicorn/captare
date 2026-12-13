@@ -40,8 +40,9 @@ pub struct EffectsView {
     add_category: Option<&'static str>,
     selected: Option<usize>,
     save_pending: bool,
-    /// The preset was deleted on the Image Effects page while this window works on an image:
-    /// changes stay here instead of bringing it back.
+    /// Changes stay here and never reach the saved preset: it was deleted on the Image
+    /// Effects page while this window works on an image, or the window was opened from the
+    /// editor, where the preset is only a starting point for a scratch copy.
     deleted: bool,
     /// The last error (opening a preview image, saving), shown over the preview.
     error: Option<String>,
@@ -99,6 +100,25 @@ fn fmt_number(v: f64, int: bool) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// What the text typed in a number field with limits `min`..`max` sets: the value, and
+/// whether the field's text is replaced by it. `editing`: the field still has the focus, so
+/// text that isn't a value in range yet (a first digit, a lone "-") is left to finish.
+fn typed_number(text: &str, (min, max): (f64, f64), int: bool, editing: bool) -> Option<(f64, bool)> {
+    match text.trim().parse::<f64>().ok().filter(|x| x.is_finite()) {
+        Some(x) => {
+            let x = if int { x.round() } else { x };
+            let clamped = x.clamp(min, max);
+            if clamped == x {
+                Some((x, false))
+            } else {
+                (!editing).then_some((clamped, true))
+            }
+        }
+        // Not a number: once done typing, the field shows the value it has.
+        None => (!editing).then_some((f64::NAN, true)),
+    }
 }
 
 /// "keep_aspect" → "Keep Aspect", translated. Choice values are `&'static` and few, so
@@ -265,17 +285,24 @@ impl EffectsView {
     /// Browse…, another effect taking this row after a reorder) and returns what the
     /// user typed when it differs from `cur`.
     fn synced_field(&mut self, id: String, cur: &str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> (Option<String>, gpui::AnyElement) {
+        let (typed, el, _) = self.synced_field_focus(id, cur, placeholder, window, cx);
+        (typed, el)
+    }
+
+    /// [`Self::synced_field`], also telling whether the field has the keyboard focus.
+    fn synced_field_focus(&mut self, id: String, cur: &str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> (Option<String>, gpui::AnyElement, bool) {
         let (state, el) = text_field(ElementId::Name(id.clone().into()), cur.to_string(), placeholder, window, cx);
         let typed = state.read(cx).as_str().to_string();
+        let focused = gpui::Focusable::focus_handle(state.read(cx), cx).is_focused(window);
         if self.synced.get(&id).map(String::as_str) != Some(cur) {
             self.synced.insert(id, cur.to_string());
             if typed != cur {
                 let cur = cur.to_string();
                 state.update(cx, |s, cx| s.emplace(&cur, cx));
             }
-            return (None, el.into_any_element());
+            return (None, el.into_any_element(), focused);
         }
-        ((typed != cur).then_some(typed), el.into_any_element())
+        ((typed != cur).then_some(typed), el.into_any_element(), focused)
     }
 
     /// Apply a value typed into field `id` (after this frame), remembering its
@@ -291,17 +318,26 @@ impl EffectsView {
     fn number(&mut self, i: usize, key: &'static str, cur: f64, (min, max, step): (f64, f64, f64), int: bool, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = format!("fxn-{i}-{key}");
         let shown = fmt_number(cur, int);
-        let (typed, field) = self.synced_field(id.clone(), &shown, "", window, cx);
-        if let Some(x) = typed.and_then(|s| s.trim().parse::<f64>().ok()).filter(|x| x.is_finite()) {
-            let x = if int { x.round() } else { x };
-            let clamped = x.clamp(min, max);
-            if (clamped - cur).abs() > 1e-9 {
-                let value = if int { json!(clamped as i64) } else { json!(clamped) };
-                // In range: keep the typed text; clamped: show the limit.
-                let shown = if clamped == x { fmt_number(clamped, int) } else { String::new() };
-                self.apply_typed(id, shown, i, key, value, cx);
-            }
+        let (typed, field, focused) = self.synced_field_focus(id.clone(), &shown, "", window, cx);
+        // A value in range applies as it is typed; one out of range (a first digit on the
+        // way to a bigger number) waits for Enter or for the field to lose the focus, and
+        // then becomes the nearest limit.
+        if let Some(typed) = &typed
+            && let Some(to) = typed_number(typed, (min, max), int, focused)
+        {
+            self.number_typed(id.clone(), i, key, cur, to, int, cx);
         }
+        let on_enter = typed.and_then(|t| typed_number(&t, (min, max), int, false));
+        let enter_id = id.clone();
+        let field = div()
+            .on_key_down(cx.listener(move |e, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "enter"
+                    && let Some(to) = on_enter
+                {
+                    e.number_typed(enter_id.clone(), i, key, cur, to, int, cx);
+                }
+            }))
+            .child(field);
         let step_btn = |name: &'static str, dir: f64, cx: &mut Context<Self>| {
             bare_icon_button(name, ElementId::Name(format!("fx-{i}-{key}-{name}").into()), t).size(px(24.0)).on_click(cx.listener(move |e, ev: &gpui::ClickEvent, _, cx| {
                 let d = if ev.modifiers().shift { dir * 10.0 } else { dir };
@@ -324,6 +360,23 @@ impl EffectsView {
             .child(div().w(px(72.0)).child(field))
             .child(step_btn("plus", 1.0, cx))
             .into_any_element()
+    }
+
+    /// Set number field `id` (showing `cur`) to `to` from [`typed_number`].
+    #[allow(clippy::too_many_arguments)]
+    fn number_typed(&mut self, id: String, i: usize, key: &'static str, cur: f64, (value, reset): (f64, bool), int: bool, cx: &mut Context<Self>) {
+        // (NaN: the text wasn't a number; only the shown text goes back.)
+        let changed = value.is_finite() && (value - cur).abs() > 1e-9;
+        if changed {
+            let v = if int { json!(value as i64) } else { json!(value) };
+            // Typed in range: the field keeps the text; else it shows the value.
+            let shown = if reset { String::new() } else { fmt_number(value, int) };
+            self.apply_typed(id, shown, i, key, v, cx);
+        } else if reset {
+            // Nothing to change, but the field shows the value again.
+            self.synced.insert(id, String::new());
+            cx.notify();
+        }
     }
 
     /// A control for one parameter of effect `i`.
@@ -661,7 +714,14 @@ impl EffectsView {
                                 .flex_col()
                                 .gap_2()
                                 .child(div().id("fx-title").min_w_0().truncate().tooltip(text_tooltip(self.preset.name.clone())).child(heading(self.preset.name.clone(), &t)))
-                                .child(muted(tr("Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically."), &t))
+                                .child(muted(
+                                    if self.deleted {
+                                        tr("Click an effect to edit its settings. Effects run from top to bottom; changes apply to this image only.")
+                                    } else {
+                                        tr("Click an effect to edit its settings. Effects run from top to bottom; changes are saved automatically.")
+                                    },
+                                    &t,
+                                ))
                                 .child(list)
                                 .when(!self.adding, |d| {
                                     d.child(icon_text_button("add-fx", "plus", tr("Add Effect"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| {
@@ -944,6 +1004,9 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
     let bounds = crate::ui::window::centered_bounds(1180.0, 760.0, (80.0, 80.0), cx);
     let opts = crate::ui::window::app_window_options(crate::ui::window::title(&trf!("Image Effects: {name}", name = preset.name)), bounds, (760.0, 480.0));
     let want_last_capture = image.is_none();
+    // From the editor: a scratch copy, so trying effects on an image doesn't change the
+    // user's saved preset.
+    let scratch = on_apply.is_some();
     match crate::ui::window::open(cx, opts, move |_, cx| {
         cx.new(|cx| {
             let mut v = EffectsView {
@@ -960,7 +1023,7 @@ fn open_window_with(image: Option<(RgbaImage, String)>, apply_to_image: bool, pr
                 add_category: None,
                 selected: None,
                 save_pending: false,
-                deleted: false,
+                deleted: scratch,
                 error: None,
                 synced: Default::default(),
                 on_apply,
@@ -1218,6 +1281,19 @@ mod tests {
         assert_eq!(fmt_number(0.25, false), "0.25");
         assert_eq!(fmt_number(135.0, false), "135");
         assert_eq!(fmt_number(-0.0001, false), "0");
+    }
+
+    #[test]
+    fn number_fields_wait_for_out_of_range_text() {
+        let r = (10.0, 500.0);
+        // "2" on the way to "25": nothing yet while typing, the limit once done.
+        assert_eq!(typed_number("2", r, true, true), None);
+        assert_eq!(typed_number("2", r, true, false), Some((10.0, true)));
+        assert_eq!(typed_number("25", r, true, true), Some((25.0, false)));
+        assert_eq!(typed_number("900", r, true, false), Some((500.0, true)));
+        assert_eq!(typed_number(" 12.6 ", r, true, true), Some((13.0, false)));
+        assert_eq!(typed_number("-", r, false, true), None);
+        assert!(typed_number("-", r, false, false).is_some_and(|(v, reset)| v.is_nan() && reset));
     }
 
     #[test]

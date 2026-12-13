@@ -1,14 +1,18 @@
-//! The history page: thumbnail grid, cards and the full-size preview (lightbox).
+//! The history page: the entries in the chosen view (icons of four sizes, list, details,
+//! tiles, content), their cards and rows, and the full-size preview (lightbox).
 
 use super::*;
+use captare_core::config::HomeView;
 
-/// Smallest history card width; cards grow to fill the row.
+/// Smallest history card width in the Large Icons view; cards grow to fill the row.
 const CARD_MIN_W: f32 = 188.0;
 const CARD_GAP: f32 = 16.0;
 /// Horizontal padding of the page (`p_6` on both sides) plus room for the scrollbar.
 const HISTORY_PAGE_PAD: f32 = 48.0 + 12.0;
 /// Height of a card's name line below the thumbnail (`gap_1` + `text_sm` line).
 const CARD_LABEL_H: f32 = 4.0 + 20.0;
+/// The same in the Small Icons view (`gap_1` + a 16 px `text_xs` line).
+const SMALL_LABEL_H: f32 = 4.0 + 16.0;
 
 /// A file that is only on a destination, being loaded for the preview.
 pub(super) enum Linked {
@@ -46,26 +50,212 @@ fn is_web_page(path: &std::path::Path) -> std::io::Result<bool> {
     Ok(start.starts_with("<!doctype html") || start.starts_with("<html") || start.starts_with("<head"))
 }
 
-/// Columns and card width that fill `avail` logical pixels.
-fn grid_columns(avail: f32) -> (usize, f32) {
-    let avail = avail.max(CARD_MIN_W);
-    let cols = (((avail + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).floor() as usize).max(1);
-    (cols, (avail - CARD_GAP * (cols - 1) as f32) / cols as f32)
+/// Columns and item width that fill `avail` logical pixels with items at least `min_w`
+/// wide, `gap` apart.
+fn grid_columns(avail: f32, min_w: f32, gap: f32) -> (usize, f32) {
+    let avail = avail.max(min_w);
+    let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(1);
+    (cols, (avail - gap * (cols - 1) as f32) / cols as f32)
+}
+
+/// How a Home view lays its entries out in rows of the virtualized list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Layout {
+    cols: usize,
+    /// Width of one entry.
+    item_w: f32,
+    /// Space between the entries of a row, and below each row.
+    gap_x: f32,
+    gap_y: f32,
+    /// Height of a row, `gap_y` included.
+    row_h: f32,
+    /// Height of an entry's thumbnail.
+    thumb_h: f32,
+}
+
+impl Layout {
+    /// Height of an entry (the row without the space below it).
+    fn item_h(&self) -> f32 {
+        self.row_h - self.gap_y
+    }
+}
+
+/// Smallest card width and gap of the icon views, as File Explorer's steps.
+fn icon_size(view: HomeView) -> Option<(f32, f32)> {
+    Some(match view {
+        HomeView::ExtraLargeIcons => (300.0, CARD_GAP),
+        HomeView::LargeIcons => (CARD_MIN_W, CARD_GAP),
+        HomeView::MediumIcons => (130.0, 12.0),
+        HomeView::SmallIcons => (84.0, 8.0),
+        _ => return None,
+    })
+}
+
+/// The layout of `view` across `avail` logical pixels.
+fn layout(view: HomeView, avail: f32) -> Layout {
+    if let Some((min_w, gap)) = icon_size(view) {
+        // Thumbnails keep a 3:2 shape; the name line sits below.
+        let (cols, item_w) = grid_columns(avail, min_w, gap);
+        let thumb_h = (item_w * 0.66).round();
+        let label = if view == HomeView::SmallIcons { SMALL_LABEL_H } else { CARD_LABEL_H };
+        return Layout { cols, item_w, gap_x: gap, gap_y: gap, row_h: thumb_h + label + gap, thumb_h };
+    }
+    match view {
+        // Small icon and name, in as many columns as fit.
+        HomeView::List => {
+            let (cols, item_w) = grid_columns(avail, 240.0, 16.0);
+            Layout { cols, item_w, gap_x: 16.0, gap_y: 0.0, row_h: 28.0, thumb_h: 20.0 }
+        }
+        // One entry per row, in columns.
+        HomeView::Details => Layout { cols: 1, item_w: avail.max(0.0), gap_x: 0.0, gap_y: 0.0, row_h: 32.0, thumb_h: 24.0 },
+        // A medium thumbnail with the name, type and size beside it.
+        HomeView::Tiles => {
+            let (cols, item_w) = grid_columns(avail, 280.0, 12.0);
+            Layout { cols, item_w, gap_x: 12.0, gap_y: 12.0, row_h: 72.0 + 16.0 + 12.0, thumb_h: 72.0 }
+        }
+        // One entry per row: the thumbnail, then everything known about it.
+        _ => Layout { cols: 1, item_w: avail.max(0.0), gap_x: 0.0, gap_y: 4.0, row_h: 80.0 + 16.0 + 4.0, thumb_h: 80.0 },
+    }
+}
+
+/// The optional columns of the Details view that fit in `avail` pixels (Name always does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DetailsColumns {
+    date: bool,
+    kind: bool,
+    size: bool,
+    dims: bool,
+    location: bool,
+}
+
+const DATE_W: f32 = 124.0;
+const TYPE_W: f32 = 64.0;
+const SIZE_W: f32 = 72.0;
+const DIMS_W: f32 = 100.0;
+const LOCATION_W: f32 = 160.0;
+
+fn details_columns(avail: f32) -> DetailsColumns {
+    DetailsColumns { date: avail >= 420.0, kind: avail >= 520.0, size: avail >= 600.0, dims: avail >= 720.0, location: avail >= 880.0 }
+}
+
+/// The label of each view in the View menu.
+fn view_label(v: HomeView) -> &'static str {
+    match v {
+        HomeView::ExtraLargeIcons => tr("Extra Large Icons"),
+        HomeView::LargeIcons => tr("Large Icons"),
+        HomeView::MediumIcons => tr("Medium Icons"),
+        HomeView::SmallIcons => tr("Small Icons"),
+        HomeView::List => tr("List"),
+        HomeView::Details => tr("Details"),
+        HomeView::Tiles => tr("Tiles"),
+        HomeView::Content => tr("Content"),
+    }
+}
+
+fn view_icon(v: HomeView) -> &'static str {
+    match v {
+        HomeView::ExtraLargeIcons => "view-extra-large",
+        HomeView::LargeIcons => "view-large",
+        HomeView::MediumIcons => "view-medium",
+        HomeView::SmallIcons => "view-small",
+        HomeView::List => "view-list",
+        HomeView::Details => "view-details",
+        HomeView::Tiles => "view-tiles",
+        HomeView::Content => "view-content",
+    }
+}
+
+/// Ctrl+Shift+1 to 8 pick a view, as in File Explorer. `key` may be the digit or, on some
+/// systems, the character Shift makes of it on a US keyboard.
+fn view_for_key(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<HomeView> {
+    if !ctrl || !shift || alt {
+        return None;
+    }
+    let n = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|d| *d == key).or_else(|| ["!", "@", "#", "$", "%", "^", "&", "*"].iter().position(|d| *d == key))?;
+    HomeView::ALL.get(n).copied()
+}
+
+/// The view a key press picks on the Home page, if it is one of the view shortcuts.
+pub(super) fn home_view_key(k: &gpui::Keystroke) -> Option<HomeView> {
+    let m = &k.modifiers;
+    view_for_key(m.control || m.platform, m.shift, m.alt, k.key.as_str())
+}
+
+/// Show Home in `view` (and remember it).
+pub(super) fn set_home_view(view: HomeView, cx: &mut App) {
+    if AppState::config(cx).history.home_view != view {
+        AppState::update_config(cx, |c| c.history.home_view = view);
+    }
+    cx.refresh_windows();
+}
+
+/// The date of an entry as the Details and Content views show it.
+fn entry_date(e: &HistoryEntry) -> String {
+    e.created.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn entry_dims(e: &HistoryEntry) -> Option<String> {
+    e.width.zip(e.height).map(|(w, h)| format!("{w} × {h}"))
+}
+
+/// The file type ("PNG"), else the kind of entry.
+fn entry_type(e: &HistoryEntry) -> String {
+    let ext = match e.kind {
+        EntryKind::Image | EntryKind::Video | EntryKind::File => std::path::Path::new(&e.file_name).extension().and_then(|x| x.to_str()).filter(|x| !x.is_empty() && x.len() <= 8),
+        EntryKind::Text | EntryKind::Url => None,
+    };
+    ext.map(str::to_uppercase).unwrap_or_else(|| crate::ui::history_window::kind_label(e.kind).to_string())
+}
+
+/// Where it is: the destination it went to, else the folder of its file.
+fn entry_location(e: &HistoryEntry) -> String {
+    e.host.clone().filter(|h| !h.is_empty()).or_else(|| e.file_path.as_ref().and_then(|p| p.parent()).map(|p| p.display().to_string())).unwrap_or_default()
+}
+
+/// A click on an entry, in every view: Ctrl or Shift marks it, else it opens the preview.
+fn click_entry(mw: &mut MainWindow, id: i64, i: usize, ev: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<MainWindow>) {
+    let m = ev.modifiers();
+    if m.control || m.platform || m.shift {
+        mw.mark(id, m.shift, window, cx);
+    } else {
+        mw.marked.clear();
+        mw.open_preview(i, window, cx);
+    }
+}
+
+/// The picture a card shows: the saved thumbnail, else the image itself when thumbnails
+/// aren't kept and it is small enough to decode for a card (as the History window does).
+fn card_picture(id: i64, kind: EntryKind, file: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    let t = crate::pipeline::thumbnail_path(id);
+    if t.exists() {
+        return Some(t);
+    }
+    file.filter(|p| kind == EntryKind::Image && crate::ui::history_window::small_file(p))
+}
+
+/// The favorite star on a dark disc, so it stays visible on any thumbnail.
+fn star_disc(inset: f32, size: f32, icon_size: f32, t: &Theme) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(inset))
+        .left(px(inset))
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(with_alpha(gpui::rgb(0x000000), 0.55))
+        .child(icon("star", t.warning, icon_size))
 }
 
 impl MainWindow {
     /// Minimal history card: thumbnail (click to preview) and file name. Every action is
     /// in the right-click menu (also reachable from the "⋯" button shown on hover).
-    pub(super) fn history_card(&self, e: &HistoryEntry, i: usize, thumb_h: f32, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `small`: the Small Icons view (smaller icon, star, button and name).
+    pub(super) fn history_card(&self, e: &HistoryEntry, i: usize, thumb_h: f32, small: bool, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let id = e.id;
         let thumb = self.thumbs.get(&id).cloned();
-        let kind_icon = match e.kind {
-            EntryKind::Image => "image",
-            EntryKind::Video => "video",
-            EntryKind::Text => "text",
-            EntryKind::Url => "link",
-            EntryKind::File => "file",
-        };
+        let kind_icon = crate::ui::history_window::kind_icon(e.kind);
         let menu_open = self.menu.open == Some(MenuKey::History(id));
         let marked = self.marked.contains(&id);
         let group: SharedString = format!("hcard-{id}").into();
@@ -102,73 +292,281 @@ impl MainWindow {
                     // Highlight while the pointer is anywhere on the card, the "⋯" button included.
                     .group_hover(group.clone(), move |s| s.border_color(accent))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| {
-                        let m = ev.modifiers();
-                        if m.control || m.platform || m.shift {
-                            mw.mark(id, m.shift, window, cx);
-                        } else {
-                            mw.marked.clear();
-                            mw.open_preview(i, window, cx);
-                        }
-                    }))
+                    .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| click_entry(mw, id, i, ev, window, cx)))
                     .child(match thumb {
                         Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
-                        None => icon(kind_icon, t.text_muted, 32.0).into_any_element(),
+                        None => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
                     })
-                    .when(e.favorite, |d| {
-                        // On a dark disc so it stays visible on any thumbnail.
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(5.0))
-                                .left(px(5.0))
-                                .size(px(22.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(with_alpha(gpui::rgb(0x000000), 0.55))
-                                .child(icon("star", t.warning, 14.0)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id(ElementId::Name(format!("hist-more-{id}").into()))
-                            .absolute()
-                            .top(px(4.0))
-                            .right(px(4.0))
-                            .size(px(26.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(t.radius))
-                            .bg(with_alpha(t.bg, 0.92))
-                            .border_1()
-                            .border_color(t.border)
-                            .opacity(if menu_open { 1.0 } else { 0.0 })
-                            .group_hover(group, |s| s.opacity(1.0))
-                            .cursor_pointer()
-                            .tooltip(tooltip_text(tr("More Actions")))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    mw.open_history_menu(id, ev.position, window, cx);
-                                }),
-                            )
-                            .child(icon("more", t.text, 16.0)),
-                    ),
+                    .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
+                    .child(if small {
+                        self.more_button(id, 20.0, 13.0, &group, menu_open, t, cx).absolute().top(px(2.0)).right(px(2.0))
+                    } else {
+                        self.more_button(id, 26.0, 16.0, &group, menu_open, t, cx).absolute().top(px(4.0)).right(px(4.0))
+                    }),
             )
             .child(
                 div()
                     .id(ElementId::Name(format!("hist-name-{id}").into()))
                     .px_1()
-                    .text_sm()
+                    .when(small, |d| d.text_xs().line_height(px(16.0)))
+                    .when(!small, |d| d.text_sm())
                     .truncate()
                     .text_color(if menu_open || marked { t.accent } else { t.text })
                     .tooltip(text_tooltip(e.file_name.clone()))
                     .child(e.file_name.clone()),
             )
+    }
+
+    /// The "⋯" button that opens an entry's menu: shown while the pointer is on the entry
+    /// (its `group`) or the menu is open.
+    #[allow(clippy::too_many_arguments)]
+    fn more_button(&self, id: i64, size: f32, icon_size: f32, group: &SharedString, menu_open: bool, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(ElementId::Name(format!("hist-more-{id}").into()))
+            .flex_none()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .bg(with_alpha(t.bg, 0.92))
+            .border_1()
+            .border_color(t.border)
+            .opacity(if menu_open { 1.0 } else { 0.0 })
+            .group_hover(group.clone(), |s| s.opacity(1.0))
+            .cursor_pointer()
+            .tooltip(tooltip_text(tr("More Actions")))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    mw.open_history_menu(id, ev.position, window, cx);
+                }),
+            )
+            .child(icon("more", t.text, icon_size))
+    }
+
+    /// The thumbnail of an entry in a `w` x `h` box, else the icon of its kind.
+    fn thumb_box(&self, e: &HistoryEntry, w: f32, h: f32, icon_size: f32, t: &Theme) -> gpui::Div {
+        let inner = match self.thumbs.get(&e.id).cloned() {
+            Some(p) => img(p).max_w_full().max_h_full().into_any_element(),
+            None => icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element(),
+        };
+        div().relative().flex_none().w(px(w)).h(px(h)).flex().items_center().justify_center().rounded(px(t.radius)).overflow_hidden().bg(t.bg_alt).child(inner)
+    }
+
+    /// An entry of the List, Details, Tiles or Content view: a click previews it (Ctrl or
+    /// Shift marks it), a right-click opens its menu. Highlighted while marked, while its
+    /// menu is open and under the pointer; `boxed` draws a border like the cards'.
+    /// Also gives its hover group, whether its menu is open and whether it is highlighted.
+    fn entry_row(&self, id: i64, i: usize, h: f32, boxed: bool, t: &Theme, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, SharedString, bool, bool) {
+        let menu_open = self.menu.open == Some(MenuKey::History(id));
+        let marked = self.marked.contains(&id);
+        let lit = menu_open || marked;
+        let group: SharedString = format!("hcard-{id}").into();
+        let (accent, hover) = (t.accent, t.surface_hover);
+        let row = div()
+            .id(ElementId::Name(format!("hist-{id}").into()))
+            .group(group.clone())
+            .relative()
+            .w_full()
+            .min_w_0()
+            .h(px(h))
+            .flex()
+            .items_center()
+            .rounded(px(t.radius + if boxed { 2.0 } else { 0.0 }))
+            .cursor_pointer()
+            .when(lit, |d| d.bg(t.selection_bg()))
+            .when(!lit, |d| d.hover(move |s| s.bg(hover)))
+            .when(boxed, |d| {
+                d.border_1().border_color(if lit { accent } else { with_alpha(t.border, 0.6) }).when(marked, |d| d.border_2()).group_hover(group.clone(), move |s| s.border_color(accent))
+            })
+            .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| click_entry(mw, id, i, ev, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    mw.open_history_menu(id, ev.position, window, cx);
+                }),
+            );
+        (row, group, menu_open, lit)
+    }
+
+    /// The name of an entry, with its star when it is a favorite.
+    fn entry_name(&self, e: &HistoryEntry, lit: bool, t: &Theme) -> gpui::Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().min_w_0().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
+            .when(e.favorite, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
+    }
+
+    /// One entry of `view` (icons, list, details, tiles or content).
+    #[allow(clippy::too_many_arguments)]
+    fn home_entry(&self, view: HomeView, e: &HistoryEntry, i: usize, lay: &Layout, cols: DetailsColumns, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let id = e.id;
+        let h = lay.item_h();
+        match view {
+            HomeView::ExtraLargeIcons | HomeView::LargeIcons | HomeView::MediumIcons | HomeView::SmallIcons => {
+                self.history_card(e, i, lay.thumb_h, view == HomeView::SmallIcons, t, cx).into_any_element()
+            }
+            HomeView::List => {
+                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                row.gap_2()
+                    .px_1()
+                    .text_sm()
+                    .tooltip(text_tooltip(e.file_name.clone()))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)))
+                    .child(self.entry_name(e, lit, t))
+                    .child(self.more_button(id, 22.0, 14.0, &group, menu_open, t, cx))
+                    .into_any_element()
+            }
+            HomeView::Details => {
+                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let cell = |w: f32, text: String| div().w(px(w)).flex_none().truncate().text_color(t.text_muted).child(text);
+                row.gap_3()
+                    .px_3()
+                    .text_sm()
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)))
+                    .child(self.entry_name(e, lit, t))
+                    .when(cols.date, |d| d.child(cell(DATE_W, entry_date(e))))
+                    .when(cols.kind, |d| d.child(cell(TYPE_W, entry_type(e))))
+                    .when(cols.size, |d| d.child(cell(SIZE_W, e.size.map(human_size).unwrap_or_default())))
+                    .when(cols.dims, |d| d.child(cell(DIMS_W, entry_dims(e).unwrap_or_default())))
+                    .when(cols.location, |d| d.child(cell(LOCATION_W, entry_location(e))))
+                    .child(self.more_button(id, 24.0, 14.0, &group, menu_open, t, cx))
+                    .into_any_element()
+            }
+            HomeView::Tiles => {
+                let (row, group, menu_open, lit) = self.entry_row(id, i, h, true, t, cx);
+                let thumb_w = (lay.thumb_h * 1.5).round();
+                let more = [e.size.map(human_size), entry_dims(e)].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+                row.gap_3()
+                    .p_2()
+                    .pr(px(32.0))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(div().text_sm().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
+                            .child(div().text_xs().truncate().text_color(t.text_muted).child(entry_type(e)))
+                            .child(div().text_xs().truncate().text_color(t.text_muted).child(more)),
+                    )
+                    .child(self.more_button(id, 24.0, 14.0, &group, menu_open, t, cx).absolute().top(px(4.0)).right(px(4.0)))
+                    .tooltip(text_tooltip(e.file_name.clone()))
+                    .into_any_element()
+            }
+            HomeView::Content => {
+                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let thumb_w = (lay.thumb_h * 1.5).round();
+                let line = |text: String| div().text_xs().truncate().text_color(t.text_muted).child(text);
+                let join = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+                let place = entry_location(e);
+                let link = e.best_url().map(str::to_string);
+                // Wide enough: the date, size and dimensions in a column of their own.
+                let side = lay.item_w >= 640.0;
+                // Narrow, the place makes room for the link (four lines fit beside the thumbnail).
+                let place = if side || link.is_none() { place } else { String::new() };
+                let info = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
+                    .child(line(if side { entry_type(e) } else { join(vec![Some(entry_type(e)), Some(entry_date(e))]) }))
+                    .when(!side, |d| d.child(line(join(vec![entry_dims(e), e.size.map(human_size)]))))
+                    .children(link.map(|u| div().text_xs().truncate().text_color(t.accent).child(u)))
+                    .when(!place.is_empty(), |d| d.child(line(place)));
+                row.gap_4()
+                    .px_3()
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
+                    .child(info)
+                    .when(side, |d| {
+                        d.child(
+                            div()
+                                .w(px(170.0))
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .gap_0p5()
+                                .child(line(entry_date(e)))
+                                .children(e.size.map(|s| line(human_size(s))))
+                                .children(entry_dims(e).map(line)),
+                        )
+                    })
+                    .child(self.more_button(id, 26.0, 16.0, &group, menu_open, t, cx))
+                    .tooltip(text_tooltip(e.file_name.clone()))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// The column titles of the Details view.
+    fn details_header(&self, lay: &Layout, cols: DetailsColumns, t: &Theme) -> gpui::Div {
+        let title = |w: Option<f32>, label: &str| {
+            let d = div().truncate().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_muted).child(label.to_uppercase());
+            match w {
+                Some(w) => d.w(px(w)).flex_none(),
+                None => d.flex_1().min_w_0(),
+            }
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .mr(px(12.0))
+            .h(px(30.0))
+            .border_b_1()
+            .border_color(t.border)
+            .child(div().w(px(lay.thumb_h)).flex_none())
+            .child(title(None, tr("Name")))
+            .when(cols.date, |d| d.child(title(Some(DATE_W), tr("Date"))))
+            .when(cols.kind, |d| d.child(title(Some(TYPE_W), tr("Type"))))
+            .when(cols.size, |d| d.child(title(Some(SIZE_W), tr("Size"))))
+            .when(cols.dims, |d| d.child(title(Some(DIMS_W), tr("Dimensions"))))
+            .when(cols.location, |d| d.child(title(Some(LOCATION_W), tr("Location"))))
+            .child(div().w(px(24.0)).flex_none())
+    }
+
+    /// The View menu of Home: File Explorer's views, the current one marked.
+    pub(super) fn home_view_menu(&self, cx: &App) -> Vec<MenuItem> {
+        let current = AppState::config(cx).history.home_view;
+        HomeView::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(n, v)| MenuItem::action(view_label(v), move |_, cx| set_home_view(v, cx)).icon(view_icon(v)).checked(v == current).shortcut(Some(format!("Ctrl+Shift+{}", n + 1))))
+            .collect()
+    }
+
+    /// The View button next to Clear History.
+    fn view_button(&self, view: HomeView, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let open = self.menu.open == Some(MenuKey::HomeView);
+        let (fg, muted) = if open { (t.accent_text, t.accent_text) } else { (t.text, t.text_muted) };
+        button("home-view", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .child(icon(view_icon(view), fg, 16.0))
+            .child(tr("View"))
+            .child(icon("chevron-down", muted, 14.0))
+            .tooltip(text_tooltip(view_label(view)))
+            .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                if mw.menu.open == Some(MenuKey::HomeView) {
+                    mw.menu.close();
+                } else {
+                    mw.menu.show(MenuKey::HomeView, Anchor::Point(ev.position()));
+                    mw.focus.focus(window, cx);
+                }
+                cx.notify();
+            }))
     }
 
     pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -199,24 +597,38 @@ impl MainWindow {
             (Some(EntryKind::Text), tr("Text")),
             (Some(EntryKind::Url), tr("URLs")),
         ];
-        // Fill the page width: as many columns as fit at the minimum card width, each
-        // stretched to share the leftover space; thumbnails keep a 3:2 shape. Only the
-        // visible rows are built (uniform list), so long histories stay fast.
-        let (cols, card_w) = grid_columns(f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
-        let thumb_h = (card_w * 0.66).round();
+        // Fill the page width: as many columns as fit at the view's minimum entry width,
+        // each stretched to share the leftover space. Only the visible rows are built
+        // (uniform list), so long histories stay fast.
+        let view = AppState::config(cx).history.home_view;
+        let lay = layout(view, f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        let cols = lay.cols;
+        let details = details_columns(lay.item_w);
+        // Another view (or width): keep the entry that was at the top in sight.
+        if let Some((was, old)) = self.home_shown
+            && (was != view || old.cols != lay.cols || old.row_h != lay.row_h)
+        {
+            let top = -f32::from(self.history_scroll.0.borrow().base_handle.offset().y);
+            if top > 0.0 && old.row_h > 0.0 {
+                let first = (top / old.row_h).floor() as usize * old.cols;
+                self.history_scroll.scroll_to_item(first / cols, gpui::ScrollStrategy::Top);
+            }
+        }
+        self.home_shown = Some((view, lay));
         let rows = self.history.len().div_ceil(cols);
         let grid = gpui::uniform_list(
             "history-grid",
             rows,
             cx.processor(move |mw: &mut MainWindow, range: std::ops::Range<usize>, _window, cx| {
                 let t = Theme::get(cx).clone();
+                mw.check_thumbs(range.start * cols..(range.end * cols).min(mw.history.len()), cx);
                 range
                     .map(|r| {
-                        let mut row = div().w_full().pr(px(12.0)).flex().gap(px(CARD_GAP)).pb(px(CARD_GAP)).h(px(thumb_h + CARD_LABEL_H + CARD_GAP));
+                        let mut row = div().w_full().pr(px(12.0)).flex().gap(px(lay.gap_x)).pb(px(lay.gap_y)).h(px(lay.row_h));
                         for c in 0..cols {
                             let i = r * cols + c;
                             row = row.child(match mw.history.get(i).cloned() {
-                                Some(e) => div().flex_1().min_w_0().child(mw.history_card(&e, i, thumb_h, &t, cx)),
+                                Some(e) => div().flex_1().min_w_0().child(mw.home_entry(view, &e, i, &lay, details, &t, cx)),
                                 None => div().flex_1().min_w_0(),
                             });
                         }
@@ -245,6 +657,9 @@ impl MainWindow {
             let n = self.history.len();
             muted(trn!("{n} entry", "{n} entries", n), t)
         });
+        let header = (view == HomeView::Details && !self.history.is_empty()).then(|| self.details_header(&lay, details, t));
+        let view_button = self.view_button(view, t, cx);
+        let type_to_clear = AppState::config(cx).history.type_to_clear;
         div()
             .size_full()
             .p_6()
@@ -253,8 +668,8 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(
-                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(|_, _, _, cx| {
+            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(view_button).child(
+                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| {
                     let hist = AppState::get(cx).history.clone();
                     cx.spawn(async move |mw, cx| {
                         let h2 = hist.clone();
@@ -280,6 +695,8 @@ impl MainWindow {
                                 cancel: tr("Cancel").into(),
                                 danger: true,
                                 checkbox: None,
+                                // Unless Settings asks for a plain yes or no: the word must be typed.
+                                type_to_confirm: type_to_clear.then(|| tr("delete").to_string()),
                             },
                             cx,
                         )
@@ -326,8 +743,32 @@ impl MainWindow {
             )))
             .children(self.notice_el(t, cx).map(|n| n.mr(px(12.0)).mb_0()))
             .children(empty)
+            .children(header)
             .child(grid)
             .child(crate::ui::scroll::bar("history-grid", &self.history_scroll.0.borrow().base_handle))
+    }
+
+    /// Look up the pictures of the entries in `range` (the rows on screen) that aren't yet,
+    /// off the UI thread: a long history isn't looked through at every search or change.
+    fn check_thumbs(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let todo: Vec<(i64, EntryKind, Option<std::path::PathBuf>)> =
+            self.history.get(range).unwrap_or_default().iter().filter(|e| self.thumbs_checked.insert(e.id)).map(|e| (e.id, e.kind, e.file_path.clone())).collect();
+        if todo.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let found: Vec<(i64, Option<std::path::PathBuf>)> = cx.background_spawn(async move { todo.into_iter().map(|(id, kind, file)| (id, card_picture(id, kind, file))).collect() }).await;
+            let _ = this.update(cx, |mw, cx| {
+                for (id, p) in found {
+                    match p {
+                        Some(p) => mw.thumbs.insert(id, p),
+                        None => mw.thumbs.remove(&id),
+                    };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn step_preview(&mut self, d: i64) {
@@ -401,14 +842,15 @@ impl MainWindow {
     /// Full-window preview of a history entry, with previous/next arrows (ShareX style).
     pub(super) fn lightbox(&mut self, i: usize, e: HistoryEntry, sf: f32, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let n = self.history.len();
-        let file = e.file_path.clone().filter(|p| p.exists());
+        let on_disk = self.on_disk.get(&e).clone();
+        let file = on_disk.file;
         let linked = match self.linked.get(&e.id) {
             Some(Linked::Ready(p)) => Some(p.clone()),
             _ => None,
         };
         // What is shown: the file, or what its link gave when it is only on a destination.
         let source = file.clone().or(linked);
-        let thumb = Some(crate::pipeline::thumbnail_path(e.id)).filter(|t| t.exists());
+        let thumb = on_disk.thumb;
         let player = self.player_for(source.as_deref().filter(|p| crate::ui::player::plays(p)), cx);
         let (picture, size, still, moves, playing, failed) = match &player {
             Some(p) => {
@@ -586,11 +1028,99 @@ mod tests {
 
     #[test]
     fn grid_fills_the_width() {
-        let (cols, w) = grid_columns(900.0);
+        let (cols, w) = grid_columns(900.0, CARD_MIN_W, CARD_GAP);
         assert_eq!(cols, 4);
         assert!(w >= CARD_MIN_W);
         assert!((w * 4.0 + CARD_GAP * 3.0 - 900.0).abs() < 0.01);
         // Narrower than one card: a single card of the minimum width.
-        assert_eq!(grid_columns(50.0), (1, CARD_MIN_W));
+        assert_eq!(grid_columns(50.0, CARD_MIN_W, CARD_GAP), (1, CARD_MIN_W));
+    }
+
+    #[test]
+    fn large_icons_look_as_the_grid_always_did() {
+        for avail in [300.0, 760.0, 900.0, 1500.0] {
+            let l = layout(HomeView::LargeIcons, avail);
+            let (cols, w) = grid_columns(avail, 188.0, 16.0);
+            let thumb_h = (w * 0.66).round();
+            assert_eq!(l, Layout { cols, item_w: w, gap_x: 16.0, gap_y: 16.0, row_h: thumb_h + 24.0 + 16.0, thumb_h });
+        }
+    }
+
+    #[test]
+    fn every_view_fills_the_width() {
+        let avail = 1200.0;
+        let cols = |v| layout(v, avail).cols;
+        // Smaller icons, more of them in a row.
+        assert!(cols(HomeView::ExtraLargeIcons) < cols(HomeView::LargeIcons));
+        assert!(cols(HomeView::LargeIcons) < cols(HomeView::MediumIcons));
+        assert!(cols(HomeView::MediumIcons) < cols(HomeView::SmallIcons));
+        assert_eq!((cols(HomeView::Details), cols(HomeView::Content)), (1, 1));
+        assert!(cols(HomeView::List) > 1 && cols(HomeView::Tiles) > 1);
+        for v in HomeView::ALL {
+            let l = layout(v, avail);
+            assert!((l.item_w * l.cols as f32 + l.gap_x * (l.cols - 1) as f32 - avail).abs() < 0.01, "{v:?} leaves a gap");
+            assert!(l.item_h() >= l.thumb_h && l.row_h > 0.0, "{v:?}: the thumbnail fits its row");
+            // A window narrower than one entry still shows one.
+            assert_eq!(layout(v, 40.0).cols, 1);
+        }
+    }
+
+    #[test]
+    fn details_drop_columns_when_narrow() {
+        let all = details_columns(1200.0);
+        assert!(all.date && all.kind && all.size && all.dims && all.location);
+        let none = details_columns(300.0);
+        assert!(!none.date && !none.kind && !none.size && !none.dims && !none.location);
+        // Location goes first, then dimensions, size, type and date.
+        let mid = details_columns(650.0);
+        assert!(mid.date && mid.kind && mid.size && !mid.dims && !mid.location);
+        // What is shown leaves the name at least 150 pixels.
+        for w in (420..1400).step_by(10) {
+            let c = details_columns(w as f32);
+            let fixed: f32 = [(c.date, DATE_W), (c.kind, TYPE_W), (c.size, SIZE_W), (c.dims, DIMS_W), (c.location, LOCATION_W)].iter().filter(|(on, _)| *on).map(|(_, w)| w + 12.0).sum();
+            // Padding, thumbnail and the "⋯" button, with their gaps.
+            assert!(w as f32 - fixed - (24.0 + 24.0 + 12.0 + 24.0 + 12.0) >= 150.0, "{w}: {c:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_digits_pick_the_views_in_menu_order() {
+        assert_eq!(view_for_key(true, true, false, "1"), Some(HomeView::ExtraLargeIcons));
+        assert_eq!(view_for_key(true, true, false, "2"), Some(HomeView::LargeIcons));
+        assert_eq!(view_for_key(true, true, false, "6"), Some(HomeView::Details));
+        assert_eq!(view_for_key(true, true, false, "8"), Some(HomeView::Content));
+        assert_eq!(view_for_key(true, true, false, "*"), Some(HomeView::Content));
+        assert_eq!(view_for_key(true, true, false, "9"), None);
+        assert_eq!(view_for_key(true, false, false, "1"), None);
+        assert_eq!(view_for_key(false, true, false, "1"), None);
+        assert_eq!(view_for_key(true, true, true, "1"), None);
+        for (n, v) in HomeView::ALL.into_iter().enumerate() {
+            assert_eq!(view_for_key(true, true, false, &(n + 1).to_string()), Some(v));
+            assert!(!view_label(v).is_empty());
+        }
+    }
+
+    #[test]
+    fn every_view_icon_exists() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/ui");
+        for v in HomeView::ALL {
+            assert!(dir.join(format!("{}.svg", view_icon(v))).is_file(), "no icon for {v:?}");
+        }
+    }
+
+    #[test]
+    fn entries_show_their_type_and_place() {
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        assert_eq!(entry_type(&e), "PNG");
+        e.host = Some("Imgur".into());
+        assert_eq!(entry_location(&e), "Imgur");
+        e.host = None;
+        e.file_path = Some(std::path::PathBuf::from("pictures").join("shot.png"));
+        assert_eq!(entry_location(&e), "pictures");
+        let u = HistoryEntry::new(EntryKind::Url, "example.com/a.b");
+        assert_eq!(entry_type(&u), crate::ui::history_window::kind_label(EntryKind::Url));
+        e.width = Some(640);
+        e.height = Some(480);
+        assert_eq!(entry_dims(&e).as_deref(), Some("640 × 480"));
     }
 }

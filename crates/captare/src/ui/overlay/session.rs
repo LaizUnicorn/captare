@@ -317,10 +317,18 @@ impl Session {
             }
             Some(Drag::Freehand) | None => {}
         }
-        if self.drag.is_none() && self.selection.is_none() && !self.annotating() && (self.settings.snap_to_windows || self.mode == OverlayMode::Window) {
-            self.hovered_window = self.window_at(p.0, p.1);
+        if self.drag.is_none() {
+            self.refresh_hover();
         }
         cx.notify();
+    }
+
+    /// Pick the window under the cursor again, when windows are being picked (no area
+    /// selected, not annotating).
+    pub(super) fn refresh_hover(&mut self) {
+        if self.selection.is_none() && !self.annotating() && (self.settings.snap_to_windows || self.mode == OverlayMode::Window) {
+            self.hovered_window = self.window_at(self.cursor.0, self.cursor.1);
+        }
     }
 
     /// The button went up at `p`: take that last position first (the release can come
@@ -363,6 +371,10 @@ impl Session {
             return self.annotate_up(d, cx);
         }
         let drag = self.drag.take();
+        // A click takes the window under the release point. The hover is only followed
+        // while no button is down, and the press can come before any move at all (the
+        // overlay opened under a still pointer), so what it holds may be another window.
+        self.refresh_hover();
         match (self.mode, drag) {
             (OverlayMode::Window, _) => return self.finish(QuickAction::Default, cx),
             (OverlayMode::Freehand, Some(Drag::Freehand)) => {
@@ -466,21 +478,17 @@ impl Session {
                     self.push_undo();
                     self.shapes[i].translate(dx, dy);
                     self.schedule_render(cx);
-                } else if let Some(s) = self.selection.as_mut() {
-                    if m.alt {
-                        // Alt+arrows resize.
-                        s.w = (s.w + dx).max(1.0);
-                        s.h = (s.h + dy).max(1.0);
-                    } else {
-                        s.x += dx;
-                        s.y += dy;
-                    }
+                } else if let Some(s) = self.selection {
+                    self.selection = Some(nudged(s, (dx, dy), m.alt, self.layout.bounds()));
                 } else {
                     // Move the cursor-point by one screen pixel (precise color picking and
-                    // magnifier), however the monitor is scaled.
+                    // magnifier), however the monitor is scaled. Kept on the screens: off
+                    // them there is no pixel to pick and nothing to capture.
                     let (sx, sy) = self.shot_for(self.cursor.0, self.cursor.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));
-                    self.cursor.0 += dx / sx.max(0.1) as f32;
-                    self.cursor.1 += dy / sy.max(0.1) as f32;
+                    let b = self.layout.bounds();
+                    self.cursor.0 = (self.cursor.0 + dx / sx.max(0.1) as f32).clamp(b.x as f32, (b.right() as f32 - 0.5).max(b.x as f32));
+                    self.cursor.1 = (self.cursor.1 + dy / sy.max(0.1) as f32).clamp(b.y as f32, (b.bottom() as f32 - 0.5).max(b.y as f32));
+                    self.refresh_hover();
                 }
             }
             key if self.annotate && !ctrl && !m.alt && ATool::by_key(key).is_some() => {
@@ -587,6 +595,22 @@ pub(super) fn resized(orig: RectF, handle: Handle, delta: (f32, f32)) -> RectF {
     out
 }
 
+/// `s` moved by `delta` with the arrow keys, or resized with Alt held, kept inside
+/// `bounds` (the screens), as a mouse drag keeps it: arrows held down could otherwise push
+/// the area off every monitor, and the capture would then be cut down or cancelled.
+pub(super) fn nudged(s: RectF, delta: (f32, f32), resize: bool, bounds: captare_core::Rect) -> RectF {
+    let (bl, bt, br, bb) = (bounds.x as f32, bounds.y as f32, bounds.right() as f32, bounds.bottom() as f32);
+    if resize {
+        let w = (s.w + delta.0).max(1.0).min((br - s.x).max(1.0));
+        let h = (s.h + delta.1).max(1.0).min((bb - s.y).max(1.0));
+        RectF { w, h, ..s }
+    } else {
+        let x = (s.x + delta.0).clamp(bl, (br - s.w).max(bl));
+        let y = (s.y + delta.1).clamp(bt, (bb - s.h).max(bt));
+        RectF { x, y, ..s }
+    }
+}
+
 /// Where a box of `size` at `pos` on monitor `old` goes on monitor `new`: as far from the
 /// edges in proportion (a box in a corner stays in that corner), and never past them.
 fn same_place(pos: (f32, f32), size: (f32, f32), old: captare_core::Rect, new: captare_core::Rect) -> (f32, f32) {
@@ -638,6 +662,21 @@ mod snap_tests {
         assert_eq!(resized(o, Handle::NW, (-5.0, -5.0)), r(95.0, 95.0, 55.0, 45.0));
         assert_eq!(resized(o, Handle::W, (70.0, 0.0)), r(150.0, 100.0, 20.0, 40.0));
         assert_eq!(resized(o, Handle::S, (0.0, -40.0)), r(100.0, 100.0, 50.0, 1.0));
+    }
+
+    #[test]
+    fn arrow_keys_keep_the_area_on_the_screens() {
+        use super::{RectF, nudged};
+        let b = captare_core::Rect::new(-1280, 0, 3200, 1080);
+        let r = |x: f32, y: f32, w: f32, h: f32| RectF { x, y, w, h };
+        let s = r(100.0, 100.0, 200.0, 100.0);
+        assert_eq!(nudged(s, (10.0, -1.0), false, b), r(110.0, 99.0, 200.0, 100.0));
+        // Against an edge it stops there, keeping its size.
+        assert_eq!(nudged(r(-1275.0, 2.0, 200.0, 100.0), (-10.0, -10.0), false, b), r(-1280.0, 0.0, 200.0, 100.0));
+        assert_eq!(nudged(r(1715.0, 975.0, 200.0, 100.0), (10.0, 10.0), false, b), r(1720.0, 980.0, 200.0, 100.0));
+        // Alt: grows up to the edge, never thinner than one unit.
+        assert_eq!(nudged(r(1715.0, 975.0, 200.0, 100.0), (10.0, 10.0), true, b), r(1715.0, 975.0, 205.0, 105.0));
+        assert_eq!(nudged(r(100.0, 100.0, 1.0, 5.0), (-10.0, -10.0), true, b), r(100.0, 100.0, 1.0, 1.0));
     }
 
     #[test]

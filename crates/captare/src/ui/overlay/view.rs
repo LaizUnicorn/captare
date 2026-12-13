@@ -103,6 +103,7 @@ impl Render for OverlayView {
         let mag_px = s.settings.magnifier_pixels.clamp(5, 41) | 1;
         let mag_zoom = s.magnifier_zoom;
         let mag_circle = s.settings.magnifier_shape == captare_core::config::MagnifierShape::Circle;
+        let mag_grid = s.settings.magnifier_grid;
         let mag_pixels: Vec<Option<[u8; 4]>> = if show_mag {
             let half = (mag_px / 2) as i32;
             // Sample at physical resolution around the cursor.
@@ -207,7 +208,12 @@ impl Render for OverlayView {
         let hov_local = hovered.filter(|_| selection.is_none()).map(|r| self.local_rect(r));
         let cur_local = self.local(cursor.0, cursor.1);
         let has_box = !matches!(mode, OverlayMode::ColorPicker | OverlayMode::Ruler) && (sel_local.is_some() || hov_local.is_some());
-        let animating = open_t < 1.0 || (s.closed_at.is_some() && close_t < 1.0) || (has_box && !s.closing);
+        let fading = open_t < 1.0 || (s.closed_at.is_some() && close_t < 1.0);
+        // Only the surface whose monitor the box reaches has dashes to crawl: the others
+        // draw once and wait for the next change.
+        let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
+        let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
+        let animating = fading || ants;
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
 
@@ -395,7 +401,7 @@ impl Render for OverlayView {
                                 window.paint_quad(fill(Bounds::new(point(bounds.origin.x + x, bounds.origin.y), size(px(1.0), bounds.size.height)), c));
                             }
                             if show_mag {
-                                paint_magnifier(window, bounds, cur_local, &mag_pixels, mag_px, mag_zoom, accent, mag_circle);
+                                paint_magnifier(window, bounds, cur_local, &mag_pixels, mag_px, mag_zoom, accent, mag_circle, mag_grid);
                             }
                         });
                     },
@@ -475,7 +481,10 @@ impl Render for OverlayView {
                     .border_color(theme.border)
                     .shadow_lg()
                     .cursor(CursorStyle::Arrow)
+                    // A right click on the bar is not one on the screen behind it (that
+                    // would drop the area or cancel), as on the annotation toolbar.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(act("edit", tr("Annotate (Ctrl+E)"), QuickAction::Edit))
                     .child(act("copy", tr("Copy (Ctrl+C)"), QuickAction::Copy))
                     .child(act("save", tr("Save (Ctrl+S)"), QuickAction::Save))
@@ -551,11 +560,14 @@ impl Render for OverlayView {
         if grabbing {
             root = root.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand));
         }
-        // Keep redrawing while something moves (~60 fps); idle overlays draw nothing.
+        // Keep redrawing while something moves: ~60 fps for the fades, fewer frames for the
+        // slow crawl of the dashes alone (same speed, pattern and direction); idle overlays
+        // draw nothing.
         if animating && !self.tick_pending {
             self.tick_pending = true;
+            let every = if fading { 16 } else { ANTS_FRAME_MS };
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(every)).await;
                 let _ = this.update(cx, |v, cx| {
                     v.tick_pending = false;
                     cx.notify();
@@ -564,5 +576,33 @@ impl Render for OverlayView {
             .detach();
         }
         root
+    }
+}
+
+/// Time between frames while only the marching ants move (28 px/s: under 1.5 px a frame).
+const ANTS_FRAME_MS: u64 = 50;
+
+/// Whether any of the boxes (local coordinates) gets marching ants on a surface of
+/// `area`: the same test the painting makes (just outside the box, 2 px inside the edge).
+fn ants_here(boxes: impl Iterator<Item = Bounds<Pixels>>, area: Bounds<Pixels>) -> bool {
+    let inner = area.dilate(px(-2.0));
+    boxes.map(|r| r.dilate(px(1.0)).intersect(&inner)).any(|a| a.size.width > px(0.0) && a.size.height > px(0.0))
+}
+
+#[cfg(test)]
+mod ants_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_monitor_the_box_reaches_animates() {
+        let area = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        assert!(ants_here([b(100.0, 100.0, 50.0, 50.0)].into_iter(), area));
+        // Crossing in from the monitor on the left.
+        assert!(ants_here([b(-300.0, 10.0, 400.0, 50.0)].into_iter(), area));
+        // Wholly on another monitor, or only touching this one's edge.
+        assert!(!ants_here([b(-500.0, 10.0, 400.0, 50.0)].into_iter(), area));
+        assert!(!ants_here([b(1920.0, 10.0, 400.0, 50.0)].into_iter(), area));
+        assert!(!ants_here(std::iter::empty(), area));
     }
 }

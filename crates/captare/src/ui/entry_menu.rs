@@ -102,7 +102,7 @@ fn is_text(e: &HistoryEntry, p: &Path) -> bool {
 /// The link leads to a file itself, not to a page about it: its last part has an
 /// extension that isn't a page's.
 fn is_file_link(url: &str) -> bool {
-    let Ok(u) = captare_upload::http::validate_url(url, true) else { return false };
+    let Ok(u) = captare_upload::http::check_url(url, true) else { return false };
     let Some(name) = u.path_segments().and_then(|mut s| s.next_back()) else { return false };
     let Some((stem, ext)) = name.rsplit_once('.') else { return false };
     !stem.is_empty()

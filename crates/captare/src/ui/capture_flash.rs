@@ -7,9 +7,9 @@
 //! One borderless, transparent, unfocused window per monitor touched, closed when the
 //! animation ends (~0.4 s); nothing is kept running. On Windows the window is click-through,
 //! never activated and left out of screenshots and recordings (a capture taken during the
-//! fade doesn't contain it). On Linux it is drawn only where layer-shell overlays exist
-//! (KDE Plasma, wlroots compositors, Hyprland, niri, COSMIC): elsewhere a window could take
-//! the keyboard focus, so there is no animation there.
+//! fade doesn't contain it). On Linux it is click-through too, and drawn only where
+//! layer-shell overlays exist (KDE Plasma, wlroots compositors, Hyprland, niri, COSMIC):
+//! elsewhere a window could take the keyboard focus, so there is no animation there.
 
 use std::time::{Duration, Instant};
 
@@ -98,6 +98,11 @@ pub fn show(areas: &[Rect], on: bool, cx: &mut App) {
         });
         match opened {
             Ok(h) => {
+                // Clicks and the wheel go through to the programs under it: it covers the
+                // whole monitor for over half a second, and on Linux it would otherwise
+                // take them (an empty input region takes no input at all).
+                #[cfg(target_os = "linux")]
+                let _ = h.update(cx, |_, window, _| window.set_input_region(Some(&[])));
                 // Outside the window update: the call moves the window (see raise_overlay).
                 #[cfg(windows)]
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {

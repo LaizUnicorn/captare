@@ -445,8 +445,6 @@
 "Recording… click to stop" = "Aufzeichnung… zum Beenden klicken"
 
 # crates/captare/src/tray.rs
-"Click to capture a region" = "Klicken, um einen Bereich aufzunehmen"
-
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare: Aufzeichnung läuft"
 
@@ -2014,8 +2012,6 @@
 "Destination Settings…" = "Zieleinstellungen…"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Custom Uploader Settings…" = "Einstellungen für eigene Uploader…"
-
 # crates/captare/src/ui/main_window/menus.rs
 "Color Picker…" = "Farbwähler…"
 
@@ -2203,7 +2199,7 @@
 "Edit Image" = "Bild bearbeiten"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Click again to confirm" = "Zum Bestätigen erneut klicken"
+"Click Again to Confirm" = "Zum Bestätigen erneut klicken"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Delete File and Remove from History" = "Datei löschen und aus Verlauf entfernen"

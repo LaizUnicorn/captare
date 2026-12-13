@@ -182,7 +182,7 @@ pub enum Cmd {
     },
     /// Quit the running app and wait until it has exited
     Quit {
-        /// Seconds to wait for it to exit.
+        /// Seconds to wait for it to exit (0: don't wait).
         #[arg(long, default_value_t = 5.0, value_name = "SECS", value_parser = parse_secs)]
         timeout: f32,
         /// Also remove what Captare added to Windows (the uninstallers use this).
@@ -1004,7 +1004,19 @@ pub fn command() -> clap::Command {
 
 pub fn parse_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> Cli {
     let m = command().get_matches_from(args);
-    Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit())
+    let mut cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
+    // Global flags typed after a single-word action land in its words.
+    if let Some(Cmd::Legacy(words)) = &cli.command
+        && let Ok(a) = legacy::LegacyArgs::from_words(words)
+    {
+        if a.help {
+            let _ = command().print_help();
+            std::process::exit(code::OK.into());
+        }
+        cli.quiet |= a.quiet;
+        cli.json |= a.json;
+    }
+    cli
 }
 
 /// What `main` should do with a parsed command line.
@@ -1103,6 +1115,13 @@ impl Out {
         let s = if std::io::stdout().is_terminal() { serde_json::to_string_pretty(v) } else { serde_json::to_string(v) };
         self.line(s.unwrap_or_else(|_| "null".into()));
     }
+}
+
+/// A path in JSON output, as text. One that isn't valid Unicode keeps a replacement
+/// character in place of the bad part: serde refuses such a path (an empty result), and
+/// `json!` would stop the program.
+pub fn path_text(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
 }
 
 /// Write to stdout; a closed pipe (`captare … | head`) ends the program quietly.

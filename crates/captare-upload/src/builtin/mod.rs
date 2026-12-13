@@ -15,9 +15,9 @@ mod mock_tests;
 
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 
-use crate::http::{snippet, Response};
+use crate::http::Response;
 use crate::{UploadResult, Uploader};
 
 pub fn all() -> Vec<Arc<dyn Uploader>> {
@@ -100,7 +100,7 @@ pub(crate) fn plain_url(host: &str, resp: Response) -> Result<UploadResult> {
     let resp = resp.error_for_status()?;
     let url = resp.body.trim().to_string();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        bail!("{host} returned an unexpected response: {}", snippet(&resp.body));
+        return Err(resp.unusable(format!("{host} returned an unexpected response")));
     }
     Ok(UploadResult::with_url(host, url, &resp.body))
 }

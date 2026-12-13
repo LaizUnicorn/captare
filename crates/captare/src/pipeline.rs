@@ -1254,6 +1254,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             match rx.await.ok().flatten() {
                 Some((n, d)) => {
                     log::debug!("{t}before the upload: name {n}, destination {d}");
+                    if n != name {
+                        let global = cx.update(|cx| AppState::config(cx).upload.clone());
+                        headless::keep_typed_name(&mut utask, &global);
+                    }
                     name = n;
                     headless::pick_destination(&mut utask, DataKind::Image, d);
                 }
@@ -1502,7 +1506,7 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
             break s;
         }
         if upload_generation() != generation {
-            anyhow::bail!("upload cancelled");
+            return Err(captare_upload::Cancelled("upload cancelled").into());
         }
         if waits.is_none() {
             log::debug!("{t}waiting: {} upload(s) run at the same time at most", settings.max_parallel.max(1));
@@ -1510,7 +1514,7 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
         }
         cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
     };
-    cx.update(|cx| {
+    let bar = cx.update(|cx| {
         let name = AppState::get(cx).registry.get(&dest).map(|u| u.name()).unwrap_or_else(|| dest.clone());
         crate::ui::progress::begin(&name, cx)
     });
@@ -1518,11 +1522,11 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
         .background_spawn(t.follow(async move {
-            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, &interactor))
+            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, &interactor, bar))
         }))
         .await;
     cx.update(|cx| {
-        crate::ui::progress::end(cx);
+        crate::ui::progress::end(bar, cx);
         // Uploaders may refresh OAuth tokens while uploading; persist them, also those of
         // a destination that then failed.
         let mut updated = captare_upload::browse::take_updated_secrets();
@@ -1535,6 +1539,7 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
     res
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_upload(
     registry: &Registry,
     dest: &str,
@@ -1543,9 +1548,10 @@ fn run_upload(
     settings: &UploadSettings,
     data: &UploadData,
     interactor: &crate::ui::uploader_prompt::Interactor,
+    bar: crate::ui::progress::UploadId,
 ) -> anyhow::Result<UploadResult> {
     let cancel = CancelFlag::register();
-    let progress = |done: u64, total: u64| crate::ui::progress::report(done, total);
+    let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
     headless::upload_with_retries(registry, dest, &ctx, data)
@@ -1879,6 +1885,7 @@ async fn confirm_batch(files: &[PathBuf], settings: &UploadSettings, cx: &mut As
             cancel: tr("Cancel").into(),
             danger: false,
             checkbox: None,
+            type_to_confirm: None,
         },
         cx,
     )
@@ -2070,6 +2077,10 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
             match rx.await.ok().flatten() {
                 Some((n, d)) => {
                     log::debug!("{t}before the upload: name {n}, destination {d}");
+                    if n != name {
+                        let global = cx.update(|cx| AppState::config(cx).upload.clone());
+                        headless::keep_typed_name(&mut utask, &global);
+                    }
                     name = n;
                     headless::pick_destination(&mut utask, dkind, d);
                 }

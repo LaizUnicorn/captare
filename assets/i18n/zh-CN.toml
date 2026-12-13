@@ -446,8 +446,6 @@
 "Recording… click to stop" = "正在录制… 点击停止"
 
 # crates/captare/src/tray.rs
-"Click to capture a region" = "点击以捕获区域"
-
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare：正在录制"
 
@@ -2015,8 +2013,6 @@
 "Destination Settings…" = "目标设置…"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Custom Uploader Settings…" = "自定义上传器设置…"
-
 # crates/captare/src/ui/main_window/menus.rs
 "Color Picker…" = "取色器…"
 
@@ -2204,7 +2200,7 @@
 "Edit Image" = "编辑图像"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Click again to confirm" = "再次点击以确认"
+"Click Again to Confirm" = "再次点击以确认"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Delete File and Remove from History" = "删除文件并从历史记录中移除"

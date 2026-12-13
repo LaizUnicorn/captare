@@ -86,7 +86,8 @@ pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
                 bail!("{}", tr("Archive encryption needs a public key; add or create one in Settings → Archive"));
             }
             let preferred = if a.encryption == ArchiveEncryption::Classic { KeyKind::Classic } else { KeyKind::PostQuantum };
-            Lock::Keys { keys: a.public_keys.clone(), preferred }
+            // With the private key file set, new archives are decrypted and checked in full.
+            Lock::Keys { keys: a.public_keys.clone(), preferred, key_file: a.key_file.clone() }
         }
     })
 }
@@ -133,7 +134,14 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
     };
     let roots = roots(cfg);
     archive::remove_leftovers(&roots);
-    let groups = archive::plan(&roots, cfg.archive.older_than_days);
+    let groups = match plan(&roots, cfg.archive.older_than_days, history) {
+        Ok(g) => g,
+        Err(e) => {
+            log::log!(level(log::Level::Error), "nothing is archived: the files in History can't be looked up: {e:#}");
+            s.errors.push(format!("{e:#}"));
+            return s;
+        }
+    };
     log::info!(
         "archiving captures older than {} days as {:?}, level {:?}, {}: {} archive(s) to make from {}; destinations: {}",
         cfg.archive.older_than_days,
@@ -142,7 +150,7 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
         match &lock {
             Lock::None => "not encrypted".to_string(),
             Lock::Password(_) => "with a password".to_string(),
-            Lock::Keys { keys, preferred } => format!("locked to {} key(s), {preferred:?} preferred", keys.len()),
+            Lock::Keys { keys, preferred, .. } => format!("locked to {} key(s), {preferred:?} preferred", keys.len()),
         },
         groups.len(),
         if roots.is_empty() { "no folder".to_string() } else { roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ") },
@@ -198,6 +206,21 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
         if s.classic_fallback { "; locked with classic keys, no post-quantum key is set" } else { "" }
     );
     s
+}
+
+/// How a path is compared with the paths History has: Windows paths ignore case and take
+/// either slash.
+fn path_key(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s.into_owned() }
+}
+
+/// The archives to make on this computer: only of files in History. Anything else in the
+/// capture folders (the Desktop, say) is never touched.
+pub fn plan(roots: &[PathBuf], older_than_days: u32, history: &Mutex<History>) -> Result<Vec<Group>> {
+    let known: HashSet<String> = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.file_paths()?.iter().map(|p| path_key(p)).collect();
+    log::debug!("{} files in History can be archived", known.len());
+    Ok(archive::plan_known(roots, older_than_days, &|p| known.contains(&path_key(p))))
 }
 
 /// Files already in archives by name, size and date (ms), with their archives.
@@ -381,9 +404,16 @@ pub fn run(manual: bool, cx: &mut App) {
     };
     let history = AppState::get(cx).history.clone();
     let env = crate::archiving_remote::Env { registry: AppState::get(cx).registry.clone(), config: cfg.clone(), secrets: AppState::get(cx).secrets.clone() };
+    // The run marks itself as running once it starts: then show its Cancel button.
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let s = cx.background_spawn(async move { run_blocking(&cfg, lock, &history, Some(&env), &|_| {}) }).await;
         cx.update(|cx| {
+            cx.refresh_windows();
             crate::ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
             report(&s, manual, cx);
             crate::ui::history_window::refresh(cx);
@@ -603,6 +633,27 @@ mod tests {
         std::fs::File::options().write(true).open(path).unwrap().set_modified(modified).unwrap();
     }
 
+    /// Put `path` in History, as if Captare had saved it.
+    fn remember(path: &Path, history: &Mutex<History>) {
+        let h = history.lock().unwrap();
+        if h.ids_for_file(path).unwrap().is_empty() {
+            let mut e = captare_core::history::HistoryEntry::new(EntryKind::Image, path.file_name().unwrap().to_string_lossy());
+            e.file_path = Some(path.to_path_buf());
+            h.add(&e).unwrap();
+        }
+    }
+
+    /// Every file under `dir` in History.
+    fn remember_all(dir: &Path, history: &Mutex<History>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                remember_all(&e.path(), history);
+            } else {
+                remember(&e.path(), history);
+            }
+        }
+    }
+
     fn opts() -> Options {
         Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: Lock::None }
     }
@@ -615,7 +666,8 @@ mod tests {
     fn run_with(root: &Path, opts: &Options, unlock: &Unlock, history: &Mutex<History>) -> Summary {
         let mut s = Summary::default();
         let known = archived_before(history, None).unwrap();
-        for g in archive::plan(&[root.to_path_buf()], 90) {
+        remember_all(root, history);
+        for g in plan(&[root.to_path_buf()], 90, history).unwrap() {
             let opener = Opener { unlock: unlock.clone(), scratch: root.join(".scratch") };
             archive_group(g, opts, &known, &opener, false, history, &mut s);
         }
@@ -626,6 +678,30 @@ mod tests {
         let mut v: Vec<_> = std::fs::read_dir(root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".zip")).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn only_files_in_history_are_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = Mutex::new(History::open_in_memory().unwrap());
+        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        let (shot, other, alone) = (dir.path().join("2020-01/shot.png"), dir.path().join("2020-01/notes.txt"), dir.path().join("Stuff/photo.jpg"));
+        for p in [&shot, &other, &alone] {
+            old_file(p, b"old", old);
+        }
+        remember(&shot, &history);
+        let groups = plan(&[dir.path().to_path_buf()], 90, &history).unwrap();
+        // The folder isn't packed whole: it holds a file that isn't Captare's.
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].folder.is_none() && groups[0].dir == dir.path().join("2020-01"));
+        let mut s = Summary::default();
+        let opener = Opener { unlock: Unlock::default(), scratch: dir.path().join(".scratch") };
+        for g in groups {
+            archive_group(g, &opts(), &ArchivedBefore::new(), &opener, false, &history, &mut s);
+        }
+        assert_eq!((s.archives, s.files), (1, 1));
+        assert!(!shot.exists() && other.exists() && alone.exists());
+        assert!(!dir.path().join("Stuff").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".zip")));
     }
 
     #[test]
@@ -705,7 +781,7 @@ mod tests {
         let pair = archive::keys::KeyPair::generate(KeyKind::PostQuantum);
         let a = dir.path().join("2020-01/a.png");
         for format in [ArchiveFormat::SevenZ, ArchiveFormat::TarZst] {
-            let opts = Options { format, level: ArchiveLevel::Fast, lock: Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum } };
+            let opts = Options { format, level: ArchiveLevel::Fast, lock: Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::PostQuantum, key_file: None } };
             old_file(&a, format.extension().as_bytes(), old);
             assert_eq!(run_with(dir.path(), &opts, &Unlock::default(), &history).archives, 1);
             old_file(&a, format.extension().as_bytes(), old);

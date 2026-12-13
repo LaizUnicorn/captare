@@ -1,8 +1,9 @@
 //! Small confirmation dialog: a heading, a message, an optional "don't ask again"
-//! checkbox and two buttons. Closing the window counts as "cancel".
+//! checkbox, an optional word to type and two buttons. Closing the window counts as
+//! "cancel".
 
 use futures::channel::oneshot;
-use gpui::{App, Context, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, FocusHandle, Focusable as _, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
 use crate::i18n::tr;
 use crate::theme::Theme;
@@ -25,6 +26,14 @@ pub struct Confirm {
     pub danger: bool,
     /// Label of an optional checkbox, e.g. "Always do this".
     pub checkbox: Option<String>,
+    /// A word that must be typed before the confirm button works (e.g. "delete").
+    pub type_to_confirm: Option<String>,
+}
+
+/// `typed` is the word to type: spaces around it and capitals don't matter.
+pub fn typed_matches(typed: &str, word: &str) -> bool {
+    let (typed, word) = (typed.trim(), word.trim());
+    !word.is_empty() && typed.to_lowercase() == word.to_lowercase()
 }
 
 /// The user's answer.
@@ -46,6 +55,11 @@ struct ConfirmView {
     checked: bool,
     done: Option<oneshot::Sender<Answer>>,
     focus: FocusHandle,
+    /// The field the word is typed into was focused (once, when the dialog opened), and
+    /// its changes redraw the dialog.
+    typing: Option<gpui::Subscription>,
+    /// What is typed matches the word (always true without one).
+    unlocked: bool,
 }
 
 impl ConfirmView {
@@ -66,8 +80,26 @@ impl Render for ConfirmView {
 }
 
 impl ConfirmView {
-    fn render_root(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
+        // The word to type: a field, and the confirm button only works once it matches.
+        let typed_field = self.spec.type_to_confirm.clone().map(|word| {
+            let (state, field) = text_field(gpui::ElementId::Name("confirm-typed".into()), String::new(), "", window, cx);
+            if self.typing.is_none() {
+                self.typing = Some(cx.observe(&state, |_, _, cx| cx.notify()));
+                state.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            self.unlocked = typed_matches(state.read(cx).as_str(), &word);
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap_1()
+                .pt_1()
+                .child(div().text_sm().child(soft_wrap(&trf!("Type {word} to confirm", word = word))))
+                .child(div().w(px(240.0)).max_w_full().child(field))
+        });
+        let unlocked = self.unlocked;
         let s = &self.spec;
         let mut body = div()
             .id("confirm-body")
@@ -131,6 +163,7 @@ impl ConfirmView {
                     })),
             );
         }
+        body = body.children(typed_field);
         let kind = if s.danger { ButtonKind::Danger } else { ButtonKind::Primary };
         window_root(&t)
             .track_focus(&self.focus)
@@ -139,7 +172,8 @@ impl ConfirmView {
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
                 _ if ev.is_held => {}
                 "escape" => v.finish(false, true, w),
-                "enter" => v.finish(true, false, w),
+                // Not before the word is typed.
+                "enter" if v.unlocked => v.finish(true, false, w),
                 _ => {}
             }))
             // Long texts (other languages) scroll; the buttons stay.
@@ -154,7 +188,15 @@ impl ConfirmView {
                     .border_t_1()
                     .border_color(t.border)
                     .child(button("confirm-cancel", SharedString::from(s.cancel.clone()), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(false, false, w))))
-                    .child(button("confirm-ok", SharedString::from(s.confirm.clone()), kind, &t).on_click(cx.listener(|v, _, w, _| v.finish(true, false, w)))),
+                    .child(
+                        button("confirm-ok", SharedString::from(s.confirm.clone()), kind, &t)
+                            .when(!unlocked, |b| b.opacity(0.5).cursor_default())
+                            .on_click(cx.listener(|v, _, w, _| {
+                                if v.unlocked {
+                                    v.finish(true, false, w);
+                                }
+                            })),
+                    ),
             )
     }
 }
@@ -182,12 +224,13 @@ pub fn raise(heading: &str, cx: &mut App) -> bool {
 /// Open the dialog. Resolves once the user answers or closes the window.
 pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     let (tx, rx) = oneshot::channel();
-    let h = 190.0 + if spec.details.is_empty() { 0.0 } else { 90.0 } + if spec.checkbox.is_some() { 34.0 } else { 0.0 };
+    let h = 190.0 + if spec.details.is_empty() { 0.0 } else { 90.0 } + if spec.checkbox.is_some() { 34.0 } else { 0.0 } + if spec.type_to_confirm.is_some() { 66.0 } else { 0.0 };
     let (w, h, min) = if spec.changes.is_empty() { (460.0, h, (360.0, 180.0)) } else { (560.0, h + 330.0, (420.0, 400.0)) };
     let opts = crate::ui::window::tool_window_options(&spec.title, w, h, min, cx);
     log::debug!("{}asking: {}", crate::trail::current(), spec.heading);
     let res = crate::ui::window::open_dialog(cx, opts, move |window, cx| {
-        let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle() });
+        let unlocked = spec.type_to_confirm.is_none();
+        let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle(), typing: None, unlocked });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
         let v2 = view.clone();
@@ -205,4 +248,21 @@ pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
         log::error!("cannot open confirmation window: {e:#}");
     }
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_typed_word_ignores_spaces_and_capitals() {
+        assert!(typed_matches("delete", "delete"));
+        assert!(typed_matches("  DeLeTe \t", "delete"));
+        assert!(!typed_matches("delet", "delete"));
+        assert!(!typed_matches("delete it", "delete"));
+        assert!(!typed_matches("", "delete"));
+        // An empty word never unlocks anything by accident.
+        assert!(!typed_matches("", " "));
+        assert!(typed_matches("LÖSCHEN", "löschen"));
+    }
 }

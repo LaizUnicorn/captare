@@ -128,7 +128,20 @@ impl MainWindow {
                 .items_center()
                 .gap_2()
                 .pt_2()
-                .child(icon_text_button("arch-now", "archive", tr("Archive Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::archiving::run(true, cx)))
+                .map(|d| {
+                    if crate::archiving::is_running() {
+                        // Stops at the next file; what is packed and checked by then stays.
+                        d.child(icon_text_button("arch-now", "archive", tr("Archiving…"), ButtonKind::Normal, t)).child(
+                            button("arch-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                                log::info!("archiving: cancel asked for");
+                                crate::archiving::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                                cx.refresh_windows();
+                            }),
+                        )
+                    } else {
+                        d.child(icon_text_button("arch-now", "archive", tr("Archive Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::archiving::run(true, cx)))
+                    }
+                })
                 .child(icon_text_button("arch-view", "folder", tr("Open Archive Viewer"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::archive_window::open(cx))),
         ))
     }

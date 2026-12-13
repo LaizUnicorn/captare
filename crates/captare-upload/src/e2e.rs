@@ -103,12 +103,13 @@ fn redirect_to_file_scheme_rejected() {
 #[test]
 fn redirect_policy() {
     use crate::http::check_redirect;
-    let https = url::Url::parse("https://a.example/").unwrap();
-    let http = url::Url::parse("http://a.example/").unwrap();
+    let https = url::Url::parse("https://a.localhost/").unwrap();
+    let http = url::Url::parse("http://a.localhost/").unwrap();
     // https → http downgrade is never allowed, even when insecure HTTP is enabled.
-    assert!(check_redirect(&https, "http://b.example/", true).is_err());
-    assert!(check_redirect(&https, "http://b.example/", false).is_err());
-    assert!(check_redirect(&https, "https://b.example/x", false).is_ok());
+    // (b.localhost: tests run as a test copy, which goes to this machine only.)
+    assert!(check_redirect(&https, "http://b.localhost/", true).is_err());
+    assert!(check_redirect(&https, "http://b.localhost/", false).is_err());
+    assert!(check_redirect(&https, "https://b.localhost/x", false).is_ok());
     assert!(check_redirect(&http, "/rel", true).is_ok());
     assert!(check_redirect(&https, "file:///etc/passwd", true).is_err());
 }

@@ -100,6 +100,14 @@ pub fn guard_test_host(host: &str) -> Result<()> {
 
 /// Validate and parse a URL for outgoing requests.
 pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
+    let url = check_url(raw, allow_insecure)?;
+    guard_test_host(url.host_str().unwrap_or_default())?;
+    Ok(url)
+}
+
+/// [`validate_url`] for a link that is only passed on (to shorten or share it), not
+/// connected to: a test copy may shorten any link, its shortener is what must be local.
+pub fn check_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     let url = Url::parse(raw.trim()).map_err(|e| anyhow!("invalid URL {}: {e}", redact_url(raw)))?;
     match url.scheme() {
         "https" => {}
@@ -113,7 +121,6 @@ pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     if url.host_str().is_none_or(str::is_empty) {
         bail!("URL has no host");
     }
-    guard_test_host(url.host_str().unwrap_or_default())?;
     if !url.username().is_empty() || url.password().is_some() {
         bail!("credentials embedded in URLs are not allowed; use the uploader's auth settings");
     }
@@ -414,6 +421,9 @@ pub struct Response {
     pub body: String,
     /// Final URL after redirects.
     pub url: String,
+    /// The request sent a body (it was not a GET or HEAD): a 2xx answer to it may mean
+    /// something is stored by now, see [`Response::unusable`].
+    pub sent_body: bool,
 }
 
 impl Response {
@@ -428,11 +438,22 @@ impl Response {
     pub fn json(&self) -> Result<serde_json::Value> {
         serde_json::from_str(&self.body).map_err(|e| {
             if self.is_success() {
-                anyhow::Error::new(e).context(format!("invalid JSON response: {}", snippet(&self.body)))
+                self.unusable(format!("invalid JSON response ({e})"))
             } else {
                 crate::HttpStatus { status: self.status, message: format!("server returned HTTP {}: {}", self.status, snippet(&self.body)) }.into()
             }
         })
+    }
+    /// The error `message` about a 2xx answer that can't be used, with the answer's start.
+    /// After a request that sent something (an upload) it is an [`crate::UnusableAnswer`]:
+    /// the file may be stored already, so another try or a fallback destination would store
+    /// a second copy. After a GET it stays a plain error.
+    pub fn unusable(&self, message: String) -> anyhow::Error {
+        if self.sent_body && self.is_success() {
+            crate::UnusableAnswer::new(message, &self.body).into()
+        } else {
+            anyhow!("{message}: {}", snippet(&self.body))
+        }
     }
     /// Error unless 2xx, with a short body snippet for diagnostics.
     pub fn error_for_status(self) -> Result<Response> {
@@ -518,6 +539,7 @@ impl Http {
     }
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
+        let sent_body = !matches!(req.body, Body::Empty) && !matches!(req.method, http::Method::GET | http::Method::HEAD);
         self.send_with(req, mon, false, |resp, url, call| {
             let mut resp = resp;
             let status = resp.status().as_u16();
@@ -532,7 +554,7 @@ impl Http {
                     anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
                 })?;
             log_answer(call, status, &headers, &bytes);
-            Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string() })
+            Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string(), sent_body })
         })
     }
 
@@ -576,7 +598,7 @@ impl Http {
         for _hop in 0..=MAX_REDIRECTS {
             if mon.cancel.load(Ordering::Relaxed) {
                 log::debug!("#{}: cancelled before sending", call.id);
-                bail!("upload cancelled");
+                return Err(crate::Cancelled("upload cancelled").into());
             }
             let resp = self.send_once(&req, &url, mon, download, &call)?;
             let status = resp.status().as_u16();
@@ -655,9 +677,9 @@ impl Http {
     fn send_once(&self, req: &Request, url: &Url, mon: &Monitor, download: bool, call: &Call) -> Result<http::Response<ureq::Body>> {
         let mut b = http::Request::builder().method(req.method.clone()).uri(url.as_str());
         for (k, v) in &req.headers {
-            let name = http::HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| anyhow!("invalid header name {k:?}"))?;
-            let value = http::HeaderValue::from_str(v.trim()).map_err(|_| anyhow!("invalid value for header {k:?}"))?;
-            b = b.header(name, value);
+            // Sending again can't fix a bad header: refused, so it is not tried again.
+            let name = http::HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| crate::Refused(format!("invalid header name {k:?}")))?;
+            b = b.header(name, header_value(k, v)?);
         }
         let (reader, len): (Option<Box<dyn Read + Send>>, u64) = match &req.body {
             Body::Empty => (None, 0),
@@ -694,11 +716,18 @@ impl Http {
                 result
             }
         };
+        // "Stop all uploads" while the answer was awaited: a request that sent nothing (a
+        // step before or after the upload, a status poll) stops here. An answer to one that
+        // sent something is kept: the file may be stored, and the answer has its link.
+        if result.is_ok() && len == 0 && mon.cancel.load(Ordering::Relaxed) {
+            log::debug!("#{}: answered after {} ms, but the upload was stopped meanwhile", call.id, call.start.elapsed().as_millis());
+            return Err(crate::Cancelled("upload cancelled").into());
+        }
         result.map_err(|e| {
             let ms = call.start.elapsed().as_millis();
             if mon.cancel.load(Ordering::Relaxed) {
                 log::debug!("#{}: cancelled after {ms} ms, {sent} of {len} bytes sent", call.id);
-                anyhow!("upload cancelled")
+                crate::Cancelled("upload cancelled").into()
             } else {
                 let via = self.proxy_for(url).map(|p| format!(", through the {p}")).unwrap_or_default();
                 log::debug!("#{}: {} failed after {ms} ms, {sent} of {len} bytes sent{via}: {}", call.id, url.host_str().unwrap_or_default(), describe_error(&e));
@@ -706,6 +735,36 @@ impl Http {
             }
         })
     }
+}
+
+/// `v` as a header value. Header values are ASCII (servers read other bytes each their own
+/// way), so a file name or text with other characters is encoded: a JSON value (Dropbox's
+/// API arguments, a custom uploader's metadata) gets them as `\uXXXX`, which is the same
+/// JSON, anything else percent-encoded, as names in headers usually are. Line breaks and
+/// other control characters can't be sent: refused, as another try can't fix them.
+fn header_value(name: &str, v: &str) -> Result<http::HeaderValue> {
+    let v = v.trim();
+    if v.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(crate::Refused(format!("the value of header {name:?} has a line break or another control character")).into());
+    }
+    let mut out = String::with_capacity(v.len());
+    let json = v.starts_with('{') || v.starts_with('[');
+    for c in v.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else if json {
+            let mut buf = [0u16; 2];
+            for u in c.encode_utf16(&mut buf) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        } else {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    http::HeaderValue::from_str(&out).map_err(|_| crate::Refused(format!("invalid value for header {name:?}")).into())
 }
 
 fn header_list(resp: &http::Response<ureq::Body>) -> Vec<(String, String)> {
@@ -741,7 +800,7 @@ pub fn copy_capped(
         let mut done = 0u64;
         loop {
             if cancel.load(Ordering::Relaxed) {
-                bail!("download cancelled");
+                return Err(crate::Cancelled("download cancelled").into());
             }
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
@@ -944,21 +1003,22 @@ mod tests {
 
     #[test]
     fn url_validation() {
-        assert!(validate_url("https://example.com/x", false).is_ok());
-        assert!(validate_url("http://example.com/x", false).is_err());
+        // The rules without the test-copy guard (tests run as one: see .cargo/config.toml).
+        assert!(check_url("https://example.com/x", false).is_ok());
+        assert!(check_url("http://example.com/x", false).is_err());
         // Local hosts need no opt-in; look-alikes do.
         for ok in ["http://127.0.0.1:11434/v1", "http://localhost:8080", "http://192.168.1.20/dav", "http://10.0.0.2", "http://[::1]:80", "http://[fd00::1]/"] {
-            assert!(validate_url(ok, false).is_ok(), "{ok}");
+            assert!(check_url(ok, false).is_ok(), "{ok}");
         }
         for bad in ["http://localhost.evil.example", "http://8.8.8.8", "http://193.168.1.1", "http://example.localhost.com"] {
-            assert!(validate_url(bad, false).is_err(), "{bad}");
+            assert!(check_url(bad, false).is_err(), "{bad}");
         }
-        assert!(validate_url("http://127.0.0.1:8080/x", true).is_ok());
-        assert!(validate_url("file:///etc/passwd", true).is_err());
-        assert!(validate_url("ftp://example.com", true).is_err());
-        assert!(validate_url("javascript:alert(1)", true).is_err());
-        assert!(validate_url("https://user:pw@example.com", false).is_err());
-        assert!(validate_url("not a url", false).is_err());
+        assert!(check_url("http://127.0.0.1:8080/x", true).is_ok());
+        assert!(check_url("file:///etc/passwd", true).is_err());
+        assert!(check_url("ftp://example.com", true).is_err());
+        assert!(check_url("javascript:alert(1)", true).is_err());
+        assert!(check_url("https://user:pw@example.com", false).is_err());
+        assert!(check_url("not a url", false).is_err());
     }
 
     #[test]
@@ -1010,19 +1070,41 @@ mod tests {
 
     #[test]
     fn json_error_mentions_status() {
-        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new() };
+        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         let e = format!("{err:#}");
         assert!(e.contains("HTTP 503") && e.contains("Service Unavailable"), "{e}");
         assert!(crate::is_retryable(&err));
         // A 4xx page that is not JSON is the server's final answer: not tried again.
-        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), url: String::new() };
+        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         assert_eq!(err.downcast_ref::<crate::HttpStatus>().map(|s| s.status), Some(403));
         assert!(!crate::is_retryable(&err));
-        // A 2xx answer that is not JSON stays a plain error.
-        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), url: String::new() };
-        assert!(r.json().unwrap_err().downcast_ref::<crate::HttpStatus>().is_none());
+        // A 2xx answer to a GET that is not JSON stays a plain error.
+        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), url: String::new(), sent_body: false };
+        let err = r.json().unwrap_err();
+        assert!(err.downcast_ref::<crate::HttpStatus>().is_none() && !crate::is_unusable_answer(&err));
+        assert!(format!("{err:#}").contains("<html>ok</html>"), "{err:#}");
+        // After an upload the file may be stored: not tried again, no fallback.
+        let r = Response { sent_body: true, ..r };
+        let err = r.json().unwrap_err();
+        assert!(crate::is_unusable_answer(&err) && crate::stops_fallbacks(&err) && !crate::is_retryable(&err), "{err:#}");
+        assert!(format!("{err:#}").contains("<html>ok</html>"), "{err:#}");
+    }
+
+    #[test]
+    fn header_values_are_ascii() {
+        let v = |s: &str| header_value("X", s).map(|h| h.to_str().unwrap().to_string());
+        assert_eq!(v(" plain.png ").unwrap(), "plain.png");
+        assert_eq!(v("été 🌞.png").unwrap(), "%C3%A9t%C3%A9 %F0%9F%8C%9E.png");
+        // JSON stays JSON: the same string, escaped.
+        let j = v(r#"{"path":"/é🌞"}"#).unwrap();
+        assert_eq!(j, r#"{"path":"/\u00e9\ud83c\udf1e"}"#);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&j).unwrap()["path"], "/é🌞");
+        // A line break would end the header: refused, not tried again.
+        let e = v("a\r\nX-Evil: 1").unwrap_err();
+        assert!(crate::is_refused(&e) && !crate::is_retryable(&e));
+        assert!(v("tab\there").is_ok());
     }
 
     #[test]

@@ -29,6 +29,8 @@ const MAX_DEPTH: usize = 64;
 /// Keeps the watches alive; dropping it stops watching.
 pub struct FolderWatcher {
     stop: Arc<AtomicBool>,
+    /// Wakes the watch thread, which sleeps until something happens.
+    wake: mpsc::Sender<Msg>,
     #[cfg(test)]
     watching: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -36,8 +38,20 @@ pub struct FolderWatcher {
 impl Drop for FolderWatcher {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        let _ = self.wake.send(Msg::Stop);
     }
 }
+
+/// What wakes the watch thread.
+enum Msg {
+    Event(notify::Result<notify::Event>),
+    /// A folder check finished: its index and the real path.
+    Checked(usize, std::io::Result<PathBuf>),
+    Stop,
+}
+
+/// How often a file that is still being written is looked at again.
+const PENDING_EVERY: Duration = Duration::from_millis(100);
 
 /// Case-insensitive wildcard match supporting `*` and `?`.
 pub fn wildcard(pattern: &str, name: &str) -> bool {
@@ -105,11 +119,17 @@ struct Folder {
 /// Files that are not new: there when watching started, or reported already. A file that
 /// went away is kept for [`SAVE_WINDOW`], with the time it went.
 #[derive(Default)]
-struct Known(HashMap<PathBuf, Option<Instant>>);
+struct Known(HashMap<PathBuf, Option<Instant>>, Option<Instant>);
 
 impl Known {
+    /// Drop the files gone longer than [`SAVE_WINDOW`]. Only looks through them when one
+    /// is due: a watched tree can hold many thousands of files.
     fn forget_gone(&mut self) {
+        if self.1.is_none_or(|due| due > Instant::now()) {
+            return;
+        }
         self.0.retain(|_, gone| gone.is_none_or(|t| t.elapsed() < SAVE_WINDOW));
+        self.1 = self.0.values().flatten().min().map(|t| *t + SAVE_WINDOW);
     }
 
     /// `root` is watched (again): forget its files that went while it wasn't.
@@ -121,6 +141,8 @@ impl Known {
     /// `p` (a file, or a folder with files in it) isn't there any more.
     fn gone(&mut self, p: &Path) {
         let now = Instant::now();
+        let due = now + SAVE_WINDOW;
+        self.1 = Some(self.1.map_or(due, |d| d.min(due)));
         if let Some(g) = self.0.get_mut(p) {
             g.get_or_insert(now);
         } else {
@@ -163,11 +185,21 @@ impl FolderWatcher {
     }
 
     fn start_checking(folders: Vec<WatchFolder>, every: Duration, on_new_file: impl Fn(PathBuf) + Send + 'static, on_missing: impl Fn(PathBuf) + Send + 'static) -> Result<FolderWatcher> {
-        let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
+        // One channel for file events, finished checks and the stop: the thread sleeps
+        // until one of them comes or the next check (or a settling file) is due.
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let wake = tx.clone();
+        let check_tx = tx.clone();
         // Never descend into symlinked directories: a link to ~/.ssh inside a watched tree
         // must not get its files uploaded.
         let cfg = notify::Config::default().with_follow_symlinks(false);
-        let mut watcher = notify::RecommendedWatcher::new(tx, cfg).context("cannot create file watcher")?;
+        let mut watcher = notify::RecommendedWatcher::new(
+            move |e| {
+                let _ = tx.send(Msg::Event(e));
+            },
+            cfg,
+        )
+        .context("cannot create file watcher")?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         #[cfg(test)]
@@ -177,12 +209,12 @@ impl FolderWatcher {
         log::debug!("{} watch folders are set up", folders.len());
         std::thread::Builder::new().name("captare-watch".into()).spawn(move || {
             let mut folders: Vec<Folder> = folders.into_iter().map(|cfg| Folder { cfg, root: None, checking: false, last_check: Instant::now(), failures: 0 }).collect();
-            let (check_tx, check_rx) = mpsc::channel::<(usize, std::io::Result<PathBuf>)>();
+            // Its own thread: a missing network drive can take long to answer.
             let check = |i: usize, f: &mut Folder| {
                 f.checking = true;
                 let (tx, path) = (check_tx.clone(), f.cfg.path.clone());
                 let spawned = std::thread::Builder::new().name("captare-watch-check".into()).spawn(move || {
-                    let _ = tx.send((i, path.canonicalize().and_then(|p| std::fs::read_dir(&p).map(|_| p))));
+                    let _ = tx.send(Msg::Checked(i, path.canonicalize().and_then(|p| std::fs::read_dir(&p).map(|_| p))));
                 });
                 if let Err(e) = spawned {
                     log::warn!("can't check the watch folder {}: {e}", f.cfg.path.display());
@@ -201,14 +233,33 @@ impl FolderWatcher {
                 Ok(ev) => events.push(ev),
                 Err(e) => log::warn!("watch error: {e}"),
             };
-            while !stop2.load(Ordering::Relaxed) {
+            let mut stopped = false;
+            // Sort what came in: events in order, finished checks to handle.
+            let sort = |m: Msg, events: &mut Vec<notify::Event>, checks: &mut std::collections::VecDeque<(usize, std::io::Result<PathBuf>)>, stopped: &mut bool| match m {
+                Msg::Event(e) => take(events, e),
+                Msg::Checked(i, found) => checks.push_back((i, found)),
+                Msg::Stop => *stopped = true,
+            };
+            while !stopped && !stop2.load(Ordering::Relaxed) {
                 let mut events = Vec::new();
-                match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(e) => take(&mut events, e),
+                let mut checks = std::collections::VecDeque::new();
+                let deadline = next_wake(folders.iter().filter(|f| !f.checking).map(|f| f.last_check + every), !pending.is_empty());
+                let first = match deadline {
+                    Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+                    None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                };
+                match first {
+                    Ok(m) => sort(m, &mut events, &mut checks, &mut stopped),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                while let Ok((i, found)) = check_rx.try_recv() {
+                for m in rx.try_iter() {
+                    sort(m, &mut events, &mut checks, &mut stopped);
+                }
+                if stopped {
+                    break;
+                }
+                while let Some((i, found)) = checks.pop_front() {
                     let f = &mut folders[i];
                     f.checking = false;
                     f.last_check = Instant::now();
@@ -230,8 +281,8 @@ impl FolderWatcher {
                             known.forget_missing(&root);
                             known.add_existing(&root, &f.cfg, &stop2, 0);
                             // Files made while that ran are new after all.
-                            for e in rx.try_iter() {
-                                take(&mut events, e);
+                            for m in rx.try_iter() {
+                                sort(m, &mut events, &mut checks, &mut stopped);
                             }
                             for ev in events.iter().filter(|e| matches!(e.kind, EventKind::Create(_))) {
                                 for p in ev.paths.iter().filter(|p| p.starts_with(&root)) {
@@ -369,15 +420,48 @@ impl FolderWatcher {
         })?;
         Ok(FolderWatcher {
             stop,
+            wake,
             #[cfg(test)]
             watching,
         })
     }
 }
 
+/// When the watch thread must look again without an event: the next folder check, or
+/// soon while a file is still being written. `None`: only an event wakes it.
+fn next_wake(checks: impl Iterator<Item = Instant>, pending: bool) -> Option<Instant> {
+    let soon = pending.then(|| Instant::now() + PENDING_EVERY);
+    checks.chain(soon).min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleeps_until_something_is_due() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(30);
+        assert_eq!(next_wake(std::iter::empty(), false), None);
+        assert_eq!(next_wake([later, now + Duration::from_secs(60)].into_iter(), false), Some(later));
+        assert!(next_wake([later].into_iter(), true).unwrap() <= Instant::now() + PENDING_EVERY);
+    }
+
+    #[test]
+    fn gone_files_are_only_looked_through_when_one_is_due() {
+        let mut k = Known::default();
+        k.0.insert(PathBuf::from("a"), None);
+        k.forget_gone();
+        assert!(k.1.is_none());
+        k.gone(Path::new("a"));
+        assert!(k.1.is_some_and(|d| d > Instant::now()));
+        k.forget_gone();
+        assert!(k.0.contains_key(Path::new("a")), "kept inside the save window");
+        k.1 = Some(Instant::now());
+        k.0.insert(PathBuf::from("a"), Some(Instant::now() - SAVE_WINDOW));
+        k.forget_gone();
+        assert!(k.0.is_empty() && k.1.is_none());
+    }
 
     #[test]
     fn wildcards() {

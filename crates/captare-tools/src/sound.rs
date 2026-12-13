@@ -57,16 +57,75 @@ mod imp {
         None
     }
 
-    /// Captare's own sound written once to a file a player can open.
+    /// Captare's own sound written once a run to a file a player can open.
     fn own_file(s: Sound) -> Option<PathBuf> {
-        let (name, wav) = match s {
-            Sound::Shutter => ("shutter", super::own::shutter()),
-            Sound::TaskCompleted => ("done", super::own::done()),
+        use std::sync::OnceLock;
+        static SHUTTER: OnceLock<Option<PathBuf>> = OnceLock::new();
+        static DONE: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let (cell, name, wav) = match s {
+            Sound::Shutter => (&SHUTTER, "shutter", super::own::shutter()),
+            Sound::TaskCompleted => (&DONE, "done", super::own::done()),
             _ => return None,
         };
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let p = dir.join(format!("captare-{name}-{}.wav", std::process::id()));
-        (p.is_file() || std::fs::write(&p, wav).is_ok()).then_some(p)
+        cell.get_or_init(|| {
+            let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            let p = write_new(&dir, name, wav)?;
+            sweep_stale(&dir, std::process::id(), &|pid| std::path::Path::new(&format!("/proc/{pid}")).exists());
+            Some(p)
+        })
+        .clone()
+    }
+
+    /// Write `wav` to a new file of ours in `dir`. Never opens an existing name: the
+    /// fallback dir is the shared temp folder, where someone else could have left a file
+    /// or a link under the name we want (create_new refuses both, links included).
+    fn write_new(dir: &std::path::Path, name: &str, wav: &[u8]) -> Option<PathBuf> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let pid = std::process::id();
+        (0..8).find_map(|n| {
+            let p = dir.join(if n == 0 { format!("captare-{name}-{pid}.wav") } else { format!("captare-{name}-{pid}-{n}.wav") });
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p).ok()?;
+            match f.write_all(wav) {
+                Ok(()) => Some(p),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&p);
+                    None
+                }
+            }
+        })
+    }
+
+    /// Remove the sound files earlier runs left behind (nothing removes them at exit):
+    /// only regular files of ours, named by a process that is gone. `alive` is false for
+    /// a process id that no longer runs; without /proc nothing is removed.
+    fn sweep_stale(dir: &std::path::Path, own_pid: u32, alive: &dyn Fn(u32) -> bool) {
+        use std::os::unix::fs::MetadataExt;
+        if !std::path::Path::new("/proc/self").exists() {
+            return;
+        }
+        // /proc/self is our own process directory, owned by our user.
+        let Ok(uid) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(pid) = name.to_str().and_then(stale_pid) else { continue };
+            if pid == own_pid || alive(pid) {
+                continue;
+            }
+            if e.metadata().is_ok_and(|m| m.file_type().is_file() && m.uid() == uid) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// The process id in one of our sound file names (`captare-shutter-123.wav`,
+    /// `captare-done-123-2.wav`), or None for any other name.
+    fn stale_pid(name: &str) -> Option<u32> {
+        let rest = name.strip_prefix("captare-")?.strip_suffix(".wav")?;
+        let rest = rest.strip_prefix("shutter-").or_else(|| rest.strip_prefix("done-"))?;
+        let pid = rest.split_once('-').map_or(rest, |(pid, n)| if n.parse::<u8>().is_ok() { pid } else { "" });
+        pid.parse().ok()
     }
 
     pub fn play(s: Sound) {
@@ -90,6 +149,39 @@ mod imp {
         };
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         super::spawn_and_reap(cmd);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn own_sound_files_written_once_and_swept() {
+            assert_eq!(super::stale_pid("captare-shutter-123.wav"), Some(123));
+            assert_eq!(super::stale_pid("captare-done-45-2.wav"), Some(45));
+            for other in ["captare-done-x.wav", "captare-other-1.wav", "captare-done-1-x.wav", "captare-done-1.txt", "notes.wav"] {
+                assert_eq!(super::stale_pid(other), None, "{other}");
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let first = super::write_new(dir.path(), "done", b"RIFF").unwrap();
+            // The name is taken now: a second file gets its own name, never the first one.
+            let second = super::write_new(dir.path(), "done", b"RIFF2").unwrap();
+            assert_ne!(first, second);
+            assert_eq!(std::fs::read(&first).unwrap(), b"RIFF");
+            // A link planted under our name is not followed.
+            let target = dir.path().join("target");
+            std::fs::write(&target, b"keep").unwrap();
+            let link = dir.path().join(format!("captare-shutter-{}.wav", std::process::id()));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let p = super::write_new(dir.path(), "shutter", b"RIFF").unwrap();
+            assert_ne!(p, link);
+            assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+
+            let gone = dir.path().join("captare-done-999999.wav");
+            let running = dir.path().join("captare-done-1.wav");
+            std::fs::write(&gone, b"x").unwrap();
+            std::fs::write(&running, b"x").unwrap();
+            super::sweep_stale(dir.path(), std::process::id(), &|pid| pid == 1);
+            assert!(!gone.exists() && running.exists() && first.exists() && target.exists());
+        }
     }
 }
 

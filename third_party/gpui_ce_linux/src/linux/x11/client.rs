@@ -115,6 +115,10 @@ enum RefreshState {
     Hidden {
         refresh_rate: Duration,
     },
+    /// Visible, but the timer is stopped until GPUI asks for a frame (see `FrameDemand`).
+    Parked {
+        refresh_rate: Duration,
+    },
     PeriodicRefresh {
         refresh_rate: Duration,
         event_loop_token: RegistrationToken,
@@ -1753,6 +1757,7 @@ impl X11Client {
             parent_window,
             supports_xinput_gestures,
             is_bgr,
+            state.loop_handle.clone(),
         )?;
         check_reply(
             || "Failed to set XdndAware property",
@@ -2012,6 +2017,17 @@ impl X11ClientState {
                 self.loop_handle.remove(event_loop_token);
                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
             }
+            (false, Some(RefreshState::Parked { refresh_rate })) => {
+                // Showing the window starts the timer again.
+                window_ref.frames.set_parked(false);
+                window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
+            }
+            (true, Some(RefreshState::Parked { refresh_rate })) => {
+                window_ref.refresh_state = Some(RefreshState::Parked { refresh_rate });
+                if window_ref.window.wants_frame() {
+                    self.resume_refresh_loop(x_window);
+                }
+            }
             (true, Some(RefreshState::Hidden { refresh_rate })) => {
                 let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
                 let Some(window_ref) = self.windows.get_mut(&x_window) else {
@@ -2071,6 +2087,24 @@ impl X11ClientState {
         }
     }
 
+    /// Restarts a parked refresh timer, because GPUI asked for a frame.
+    pub(crate) fn resume_refresh_loop(&mut self, x_window: xproto::Window) {
+        let Some(window_ref) = self.windows.get_mut(&x_window) else {
+            return;
+        };
+        let Some(RefreshState::Parked { refresh_rate }) = window_ref.refresh_state else {
+            return;
+        };
+        window_ref.frames.set_parked(false);
+        let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
+        if let Some(window_ref) = self.windows.get_mut(&x_window) {
+            window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
+                refresh_rate,
+                event_loop_token,
+            });
+        }
+    }
+
     #[must_use]
     fn start_refresh_loop(
         &self,
@@ -2090,6 +2124,9 @@ impl X11ClientState {
                         if let Some(window) = state.windows.get_mut(&x_window) {
                             let window = window.window.clone();
                             drop(state);
+                            // GPUI asks again (`schedule_frame`) during the frame if it has
+                            // more to draw.
+                            window.frames.begin_tick();
                             window.refresh(RequestFrameOptions {
                                 require_presentation: false,
                                 force_render: false,
@@ -2100,6 +2137,21 @@ impl X11ClientState {
                         xcb_connection
                     };
                     client.process_x11_events(&xcb_connection).log_err();
+
+                    // Stop while the window has nothing more to draw; `FrameDemand::request`
+                    // restarts the timer.
+                    {
+                        let mut state = client.0.borrow_mut();
+                        if let Some(window_ref) = state.windows.get_mut(&x_window)
+                            && !window_ref.window.wants_frame()
+                            && let Some(RefreshState::PeriodicRefresh { refresh_rate, .. }) =
+                                window_ref.refresh_state
+                        {
+                            window_ref.refresh_state = Some(RefreshState::Parked { refresh_rate });
+                            window_ref.frames.set_parked(true);
+                            return calloop::timer::TimeoutAction::Drop;
+                        }
+                    }
 
                     // Take into account that some frames have been skipped
                     let now = Instant::now();

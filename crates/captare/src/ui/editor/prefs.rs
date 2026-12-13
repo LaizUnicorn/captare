@@ -192,7 +192,8 @@ impl Prefs {
         }
         self.grid_size = self.grid_size.clamp(2, 512);
         self.cut_size = self.cut_size.clamp(1, 256);
-        self.step_start = self.step_start.min(10_000);
+        // Steps count from 1: a saved 0 showed its first two steps both as 1.
+        self.step_start = self.step_start.clamp(1, 10_000);
         self.recent_colors.truncate(RECENT);
     }
 
@@ -244,6 +245,9 @@ mod tests {
         partial.normalize();
         assert_eq!(partial.styles.len(), GROUPS);
         assert_eq!(partial.grid_size, 2);
+        let mut zero: Prefs = serde_json::from_str(r#"{"step_start":0}"#).unwrap();
+        zero.normalize();
+        assert_eq!(zero.step_start, 1, "steps count from 1");
         assert_eq!(Group::of_shape(&ShapeKind::Text { text: String::new(), background: true, outline: false }), Group::TextBackground);
         assert_eq!(Group::of_tool(Tool::Rectangle), Group::Shapes);
         let mut r = Prefs::default();

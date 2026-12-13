@@ -106,7 +106,7 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
     let mut hashed = Vec::with_capacity(members.len());
     match format {
         ArchiveFormat::SevenZ => {
-            use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
+            use sevenz_rust2::encoder_options::Lzma2Options;
             use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderConfiguration};
             let preset = match level {
                 ArchiveLevel::Fast => 1,
@@ -116,7 +116,7 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
             let mut w = ArchiveWriter::new(BufWriter::new(file)).map_err(|e| anyhow!("7z: {e}"))?;
             let mut methods: Vec<EncoderConfiguration> = Vec::new();
             if let Some(pw) = password {
-                methods.push(AesEncoderOptions::new(pw.into()).into());
+                methods.push(seven_zip_aes(pw).into());
                 // File names are locked too.
                 w.set_encrypt_header(true);
             } else {
@@ -236,6 +236,16 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
         }
     }
     Ok(hashed)
+}
+
+/// The key is stretched 2^19 rounds, as 7-Zip itself does; the library default of 2^8 makes
+/// guessing passwords cheap. Readers take the count from the archive, so old ones still open.
+pub(crate) const SEVEN_ZIP_KEY_ROUNDS_POWER: u8 = 19;
+
+fn seven_zip_aes(password: &str) -> sevenz_rust2::encoder_options::AesEncoderOptions {
+    let mut aes = sevenz_rust2::encoder_options::AesEncoderOptions::new(password.into());
+    aes.num_cycles_power = SEVEN_ZIP_KEY_ROUNDS_POWER;
+    aes
 }
 
 fn write_tar<W: Write>(w: W, members: &[Member], cancel: &AtomicBool, hashed: &mut Vec<Hashed>) -> Result<W> {

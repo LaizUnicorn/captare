@@ -446,8 +446,6 @@
 "Recording… click to stop" = "Opnemen… klik om te stoppen"
 
 # crates/captare/src/tray.rs
-"Click to capture a region" = "Klik om een gebied vast te leggen"
-
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare: opname"
 
@@ -2015,8 +2013,6 @@
 "Destination Settings…" = "Bestemmingsinstellingen…"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Custom Uploader Settings…" = "Instellingen aangepaste uploaders…"
-
 # crates/captare/src/ui/main_window/menus.rs
 "Color Picker…" = "Kleurkiezer…"
 
@@ -2204,7 +2200,7 @@
 "Edit Image" = "Afbeelding bewerken"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Click again to confirm" = "Klik nogmaals om te bevestigen"
+"Click Again to Confirm" = "Klik nogmaals om te bevestigen"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Delete File and Remove from History" = "Bestand verwijderen en uit geschiedenis halen"

@@ -7,19 +7,35 @@
 //! runs; [`detach`] lets go again before the app itself starts, which must neither write
 //! into the terminal nor end with it.
 //!
-//! The shell doesn't wait for a windowed program, so its prompt can come first. That is also
-//! why the console's input is left alone: the shell is reading it.
+//! Started straight from a shell, the shell doesn't wait for a windowed program, so its prompt
+//! can come first. That is also why the console's input is left alone then: the shell is
+//! reading it.
+//!
+//! `captare.com` (crates/captare-console, installed beside captare.exe and picked first by the
+//! shells) fixes that: it is a console program that the shell waits for, runs captare.exe with
+//! its own standard handles, waits and passes the exit code on. It sets [`LAUNCHER_ENV`], and
+//! then the inherited handles are kept as they are, the input included, so questions such as
+//! `captare history clear`'s can be answered. Joining the console still matters there: it is
+//! how Ctrl+C reaches Captare. When the app itself starts, [`detach`] signals the launcher's
+//! event so it returns instead of keeping the terminal busy until the app is quit.
 
 use std::os::windows::io::IntoRawHandle as _;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
 use windows::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, CONSOLE_MODE, FreeConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
 };
+use windows::Win32::System::Threading::SetEvent;
+
+/// Set by `captare.com` to the inherited handle of the event signalled when the app starts.
+/// The same name is in crates/captare-console.
+pub const LAUNCHER_ENV: &str = "CAPTARE_CONSOLE_LAUNCHER";
 
 static ATTACHED: AtomicBool = AtomicBool::new(false);
+/// The launcher's event, 0 when not started by `captare.com`.
+static LAUNCHER: AtomicUsize = AtomicUsize::new(0);
 
 /// The handle, if there is one that leads somewhere.
 fn current(which: STD_HANDLE) -> Option<HANDLE> {
@@ -38,9 +54,42 @@ fn set(which: STD_HANDLE, h: HANDLE) {
     let _ = unsafe { SetStdHandle(which, h) };
 }
 
+/// The handle value in [`LAUNCHER_ENV`]: digits only, not 0.
+fn parse_launcher(value: &str) -> Option<usize> {
+    value.bytes().all(|b| b.is_ascii_digit()).then(|| value.parse().ok()).flatten().filter(|&h| h != 0)
+}
+
+/// The launcher's event, if `captare.com` started this process. The variable goes, so that
+/// programs Captare starts (FFmpeg, a restarted Captare) don't take it for theirs.
+fn take_launcher() -> Option<HANDLE> {
+    let value = std::env::var(LAUNCHER_ENV).ok();
+    // SAFETY: called first thing in main, before any other thread exists.
+    unsafe { std::env::remove_var(LAUNCHER_ENV) };
+    let h = HANDLE(parse_launcher(&value?)? as *mut _);
+    // Not handed on to programs Captare starts. This also checks that the handle exists.
+    // SAFETY: only changes a flag; a bad handle gives an error.
+    unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }.ok()?;
+    Some(h)
+}
+
 /// Write to the console of the program that started this one, where standard output or
 /// standard error lead nowhere. Does nothing without such a console (Explorer, autostart).
 pub fn attach() {
+    if let Some(event) = take_launcher() {
+        LAUNCHER.store(event.0 as usize, Ordering::Relaxed);
+        // The launcher's console: the real handles are inherited already and stay (attaching
+        // may replace them); joining is for Ctrl+C and console modes.
+        // SAFETY: only reads the stored values.
+        let before = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|s| (s, unsafe { GetStdHandle(s) }.unwrap_or_default()));
+        // SAFETY: no arguments that could be invalid.
+        if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok() {
+            ATTACHED.store(true, Ordering::Relaxed);
+            for (which, h) in before {
+                set(which, h);
+            }
+        }
+        return;
+    }
     let before = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|s| (s, current(s)));
     let input = current(STD_INPUT_HANDLE);
     if before.iter().all(|(_, h)| h.is_some()) {
@@ -62,16 +111,49 @@ pub fn attach() {
     }
 }
 
-/// Let go of the console, if [`attach`] connected to one.
+/// Let go of the console, if [`attach`] connected to one, and tell `captare.com` that the
+/// app runs now, so it returns.
 pub fn detach() {
-    if !ATTACHED.swap(false, Ordering::Relaxed) {
-        return;
-    }
-    for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        if current(which).is_some_and(is_console) {
-            set(which, HANDLE::default());
+    let launcher = LAUNCHER.swap(0, Ordering::Relaxed);
+    let attached = ATTACHED.swap(false, Ordering::Relaxed);
+    if launcher != 0 {
+        // Inherited console handles: closed, so nothing holds on to the terminal once the
+        // launcher has returned. Redirected ones stay, as without the launcher.
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            if let Some(h) = current(which).filter(|h| is_console(*h)) {
+                set(which, HANDLE::default());
+                // SAFETY: inherited for this process and no longer reachable through GetStdHandle.
+                let _ = unsafe { CloseHandle(h) };
+            }
+        }
+    } else if attached {
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            if current(which).is_some_and(is_console) {
+                set(which, HANDLE::default());
+            }
         }
     }
-    // SAFETY: nothing uses the console's handles any more.
-    let _ = unsafe { FreeConsole() };
+    if attached {
+        // SAFETY: nothing uses the console's handles any more.
+        let _ = unsafe { FreeConsole() };
+    }
+    if launcher != 0 {
+        // Left open: should the variable ever have come from elsewhere, closing could hit
+        // one of Captare's own handles; signalling anything but an event just fails.
+        // SAFETY: only signals; a handle that is no event gives an error.
+        let _ = unsafe { SetEvent(HANDLE(launcher as *mut _)) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_value_is_a_handle_number() {
+        assert_eq!(parse_launcher("1234"), Some(1234));
+        for bad in ["", "0", "-5", "+5", " 12", "12 ", "0x10", "abc", "99999999999999999999999"] {
+            assert_eq!(parse_launcher(bad), None, "{bad:?}");
+        }
+    }
 }

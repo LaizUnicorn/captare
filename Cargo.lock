@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "captare"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1228,6 +1228,8 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_elements",
  "gpui_ce_platform",
+ "gpui_ce_wgpu",
+ "gpui_ce_windows",
  "hex",
  "image",
  "interprocess",
@@ -1254,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "captare-capture"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1284,8 +1286,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "captare-console"
+version = "0.1.18"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "captare-core"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "chrono",
  "directories",
@@ -1306,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "captare-image"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1325,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "captare-tools"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "age",
  "anyhow",
@@ -1362,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "captare-upload"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -3995,8 +4004,6 @@ dependencies = [
 [[package]]
 name = "gpui_ce_wgpu"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3168d4877f63a3e4a36dce067dd3c19d6df5604be3ac0d357da2aedc9e44db0"
 dependencies = [
  "anyhow",
  "etagere",
@@ -4029,8 +4036,6 @@ dependencies = [
 [[package]]
 name = "gpui_ce_windows"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bd1d66220d98bb604541c74c4922ca27576008d03e6266b241d91bc0e17e6f0"
 dependencies = [
  "accesskit",
  "accesskit_windows",

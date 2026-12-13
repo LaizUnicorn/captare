@@ -191,9 +191,13 @@ fn all_errors(mut errors: Vec<anyhow::Error>) -> anyhow::Result<()> {
     }
 }
 
+fn lossy_path<S: serde::Serializer>(p: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+    p.as_deref().map(super::path_text).serialize(s)
+}
+
 #[derive(Debug, Default, Serialize)]
 struct DirectResult {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "lossy_path")]
     file: Option<PathBuf>,
     width: u32,
     height: u32,

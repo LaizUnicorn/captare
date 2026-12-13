@@ -5,8 +5,8 @@ use super::*;
 impl HistoryWindow {
     pub(super) fn preview(&mut self, e: &HistoryEntry, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = e.id;
-        let file = e.file_path.clone().filter(|p| p.exists());
-        let thumb = crate::pipeline::thumbnail_path(id);
+        let on_disk = self.on_disk.get(e).clone();
+        let file = on_disk.file.clone();
         // Animated images play at once, a video when its picture is clicked.
         let playable = file.clone().filter(|f| crate::ui::player::plays(f));
         let video = playable.as_ref().is_some_and(|f| crate::headless::is_video(f));
@@ -26,9 +26,9 @@ impl HistoryWindow {
         };
         let image: gpui::AnyElement = if let Some(p) = picture {
             img(p).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element()
-        } else if thumb.exists() {
+        } else if let Some(thumb) = on_disk.thumb {
             img(thumb).max_w_full().max_h(px(200.0)).into_any_element()
-        } else if e.kind == EntryKind::Image && file.as_ref().is_some_and(small_file) {
+        } else if e.kind == EntryKind::Image && on_disk.small {
             img(file.clone().unwrap()).max_w_full().max_h(px(200.0)).into_any_element()
         } else if video && player.is_none() {
             // Only the play button over it.
@@ -233,7 +233,7 @@ impl HistoryWindow {
     /// The actions for a multi-selection: (icon, label, action), `None` between groups.
     fn bulk_items(&self) -> Vec<Option<(&'static str, &'static str, Bulk)>> {
         let entries = self.marked_entries();
-        let any_file = entries.iter().any(|e| e.file_path.as_ref().is_some_and(|p| p.exists()));
+        let any_file = self.marked_files() > 0;
         let any_url = entries.iter().any(|e| e.best_url().is_some());
         let all_fav = entries.iter().all(|e| e.favorite);
         let mut items = Vec::new();
@@ -311,6 +311,8 @@ impl HistoryWindow {
         }
         panel = panel.child(actions);
         if self.confirm_delete {
+            // Only the files that are there: entries without one (links, archived files) stay.
+            let n = self.marked_files();
             panel = panel.child(
                 div()
                     .p_2()
@@ -361,7 +363,7 @@ impl HistoryWindow {
             let all_fav = entries.iter().all(|e| e.favorite);
             let manage = vec![item(if all_fav { tr("Remove from Favorites") } else { tr("Add to Favorites") }, "star", Bulk::Favorite(!all_fav))];
             let mut delete = vec![item(tr("Remove from History"), "close", Bulk::Remove).shortcut(Some("Del"))];
-            if entries.iter().any(|e| e.file_path.as_ref().is_some_and(|p| p.exists())) {
+            if self.marked_files() > 0 {
                 delete.push(item(tr("Delete Files from Disk…"), "trash", Bulk::DeleteFiles).shortcut(Some("Shift+Del")).danger(true));
             }
             return Some(crate::ui::entry_menu::items(entries, manage, delete, cx));

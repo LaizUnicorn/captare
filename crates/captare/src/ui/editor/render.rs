@@ -95,7 +95,7 @@ impl Editor {
             .child(menu_button("options-menu", "settings", tr("Options"), Menu::Options, cx))
             .child(sep())
             .child(icon_button("copy", tr("Copy Image (Ctrl+Shift+C)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_copy(cx))))
-            .child(icon_button("pin", tr("Pin to Screen (Ctrl+Shift+P)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_pin(cx))))
+            .child(icon_button("pin", tr("Pin to Screen (Ctrl+Shift+P)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_pin(w, cx))))
             .child(icon_button("file", tr("Print (Ctrl+P)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_print(cx))))
             .child(icon_button("upload", tr("Upload (Ctrl+U)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_upload(w, cx))))
             .child(icon_button("save", tr("Save As… (Ctrl+Shift+S)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_save_as(w, cx))))
@@ -105,7 +105,7 @@ impl Editor {
                     .flex_none()
                     .child(div().flex_none().child(icon("check", theme.accent_text, 16.0)))
                     .child(div().flex_none().whitespace_nowrap().child(if pipeline { tr("Continue") } else { tr("Save") }))
-                    .tooltip(crate::ui::widgets::tooltip_text(if pipeline { tr("Continue the Task (Enter or Space)") } else { tr("Save (Ctrl+S)") }))
+                    .tooltip(crate::ui::widgets::tooltip_text(if pipeline { tr("Continue the Task (Enter or Space)") } else { tr("Save (Ctrl+S or Enter)") }))
                     .on_click(cx.listener(|e, _, w, cx| e.action_done(w, cx))),
             )
             .children(right_controls.map(|c| c.pr_0()))
@@ -338,9 +338,9 @@ impl Render for Editor {
                     return;
                 };
                 cx.spawn(async move |this, cx| {
-                    let img = cx.background_spawn(async move { captare_image::encode::open(&path) }).await;
+                    let img = cx.background_spawn(async move { super::edit::Insert::new(&captare_image::encode::open(&path)?) }).await;
                     let _ = this.update(cx, |e, cx| match img {
-                        Ok(img) => e.insert_image(&img, Some(at), false, cx),
+                        Ok(img) => e.insert_image(img, Some(at), false, cx),
                         Err(err) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
                     });
                 })
@@ -363,8 +363,13 @@ impl Render for Editor {
             .on_scroll_wheel(cx.listener(|e, ev: &ScrollWheelEvent, w, cx| {
                 let d = ev.delta.pixel_delta(px(20.0));
                 if ev.modifiers.control || ev.modifiers.platform {
-                    let f = if f32::from(d.y) > 0.0 { 1.1 } else { 0.9 };
-                    e.zoom_by(f, w);
+                    // Sideways or empty scrolls don't zoom; the point under the pointer
+                    // stays put.
+                    let dy = f32::from(d.y);
+                    if dy == 0.0 {
+                        return;
+                    }
+                    e.zoom_at(if dy > 0.0 { 1.1 } else { 0.9 }, ev.position, w);
                 } else if ev.modifiers.shift {
                     e.pan.0 += f32::from(d.y);
                 } else {

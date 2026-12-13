@@ -21,6 +21,20 @@ pub fn languages() -> Vec<(String, String)> {
     }
 }
 
+/// `img` as BGRA laid over white, fully opaque. The image is straight (not premultiplied)
+/// alpha, so handing it to Windows as premultiplied made see-through pixels read as
+/// bright garbage; over white, transparent areas read as page and text keeps its edges.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn opaque_bgra(img: RgbaImage) -> Vec<u8> {
+    let mut px = img.into_raw();
+    for p in px.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        let over_white = |c: u8| ((c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+        *p = [over_white(p[2]), over_white(p[1]), over_white(p[0]), 255];
+    }
+    px
+}
+
 /// Whether Windows OCR can run here (Windows with at least one OCR language).
 pub fn available() -> bool {
     !languages().is_empty()
@@ -92,18 +106,14 @@ mod imp {
             return Ok(String::new());
         }
         let (w, h) = img.dimensions();
-        let mut bgra = img.into_raw();
-        for px in bgra.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-        }
-        run(&engine, &bgra, w, h, single_line)
+        run(&engine, &super::opaque_bgra(img), w, h, single_line)
     }
 
     fn run(engine: &OcrEngine, bgra: &[u8], w: u32, h: u32, single_line: bool) -> Result<String> {
         let writer = DataWriter::new()?;
         writer.WriteBytes(bgra)?;
         let buffer = writer.DetachBuffer()?;
-        let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32, BitmapAlphaMode::Premultiplied)?;
+        let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32, BitmapAlphaMode::Ignore)?;
         let result = engine.RecognizeAsync(&bitmap)?.get()?;
         let mut lines = Vec::new();
         for line in result.Lines()? {
@@ -113,5 +123,15 @@ mod imp {
             }
         }
         Ok(lines.join(if single_line { " " } else { "\n" }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn transparent_pixels_become_white() {
+        let img = image::RgbaImage::from_raw(3, 1, vec![10, 20, 30, 255, 0, 0, 0, 0, 0, 0, 255, 128]).unwrap();
+        // Opaque: only the channel order changes. Clear: white. Half: halfway to white.
+        assert_eq!(super::opaque_bgra(img), vec![30, 20, 10, 255, 255, 255, 255, 255, 255, 127, 127, 255]);
     }
 }

@@ -80,6 +80,17 @@ impl TrayHandle {
         self._icon.set_menu(&menu);
     }
 
+    /// What a click on the icon does, for its tooltip (StatusNotifierItem only: the other
+    /// trays show just "Captare").
+    pub fn set_click_hint(&self, hint: String) {
+        #[cfg(target_os = "linux")]
+        if let LinuxTray::Sni(h) = &self.imp {
+            h.update(|t| t.click_hint = hint);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = hint;
+    }
+
     /// Switch between the colored and the monochrome icon (`Some(color)`).
     pub fn set_mono(&self, mono: Option<[u8; 3]>) {
         #[cfg(target_os = "linux")]
@@ -137,7 +148,7 @@ pub fn spawn(commands: Commands, menu: Vec<Entry>, mono: Option<[u8; 3]>) -> any
     #[cfg(target_os = "linux")]
     {
         use ksni::blocking::TrayMethods;
-        let tray = linux::SniTray { commands: commands.clone(), menu, recording: false, mono };
+        let tray = linux::SniTray { commands: commands.clone(), menu, recording: false, mono, click_hint: String::new() };
         // In a Flatpak sandbox owning the well-known name is not allowed.
         let sandboxed = std::path::Path::new("/.flatpak-info").exists();
         // Without a StatusNotifierWatcher (or host) this fails at once instead of
@@ -226,6 +237,8 @@ mod linux {
         pub recording: bool,
         /// Monochrome icon in this color (else the colored icon).
         pub mono: Option<[u8; 3]>,
+        /// The tooltip's line saying what a click does (the tray click action).
+        pub click_hint: String,
     }
 
 /// Keep the activation token the panel sent with a click (Plasma does, just before
@@ -298,7 +311,7 @@ fn remember_activation_token() {
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
                 title: "Captare".into(),
-                description: if self.recording { tr("Recording… click to stop").into() } else { tr("Click to capture a region").into() },
+                description: if self.recording { tr("Recording… click to stop").into() } else { self.click_hint.clone() },
                 ..Default::default()
             }
         }

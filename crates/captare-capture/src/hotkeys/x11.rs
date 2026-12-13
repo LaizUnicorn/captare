@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -28,11 +28,14 @@ enum Cmd {
 
 pub(crate) struct X11Hotkeys {
     tx: mpsc::Sender<Cmd>,
+    /// Wakes the hotkey thread for a command (it sleeps until a key or a command).
+    wake: Arc<crate::util::WakePipe>,
 }
 
 impl Drop for X11Hotkeys {
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Stop);
+        self.wake.wake();
     }
 }
 
@@ -42,19 +45,22 @@ impl X11Hotkeys {
         let root = conn.setup().roots[screen].root;
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let wake = Arc::new(crate::util::WakePipe::new().context("creating the hotkey thread's wake-up pipe")?);
+        let woken = wake.clone();
         std::thread::Builder::new().name("captare-x11-hotkeys".into()).spawn(move || {
             let mut grabs = HashMap::new();
             let r = grab_all(&conn, root, &bindings, &mut grabs);
             let _ = ready_tx.send(r);
-            event_loop(conn, root, grabs, cb, rx);
+            event_loop(conn, root, grabs, cb, rx, &woken);
         })?;
         ready_rx.recv().map_err(|_| anyhow!("hotkey thread died"))??;
-        Ok(X11Hotkeys { tx })
+        Ok(X11Hotkeys { tx, wake })
     }
 
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         self.tx.send(Cmd::Rebind(bindings, tx)).map_err(|_| anyhow!("hotkey thread gone"))?;
+        self.wake.wake();
         rx.recv().map_err(|_| anyhow!("hotkey thread gone"))?
     }
 }
@@ -143,22 +149,23 @@ fn ungrab_all(conn: &RustConnection, root: Window, grabs: &mut Grabs) {
     let _ = conn.flush();
 }
 
-fn event_loop(conn: RustConnection, root: Window, mut grabs: Grabs, cb: Callback, rx: mpsc::Receiver<Cmd>) {
+fn event_loop(conn: RustConnection, root: Window, mut grabs: Grabs, cb: Callback, rx: mpsc::Receiver<Cmd>, wake: &crate::util::WakePipe) {
     let fd = conn.stream().as_raw_fd();
     let mut last: Option<(String, Instant)> = None;
     loop {
-        match rx.try_recv() {
-            Ok(Cmd::Rebind(b, reply)) => {
-                ungrab_all(&conn, root, &mut grabs);
-                let _ = reply.send(grab_all(&conn, root, &b, &mut grabs));
+        loop {
+            match rx.try_recv() {
+                Ok(Cmd::Rebind(b, reply)) => {
+                    ungrab_all(&conn, root, &mut grabs);
+                    let _ = reply.send(grab_all(&conn, root, &b, &mut grabs));
+                }
+                Ok(Cmd::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
+                    ungrab_all(&conn, root, &mut grabs);
+                    return;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
             }
-            Ok(Cmd::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
-                ungrab_all(&conn, root, &mut grabs);
-                return;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
         }
-        crate::util::poll_readable(fd, 200);
         loop {
             let ev = match conn.poll_for_event() {
                 Ok(Some(e)) => e,
@@ -181,5 +188,8 @@ fn event_loop(conn: RustConnection, root: Window, mut grabs: Grabs, cb: Callback
                 }
             }
         }
+        // Asleep until a key comes or a command wakes it. Only now: replies read while
+        // grabbing may have queued events that the socket no longer shows.
+        wake.wait(fd);
     }
 }

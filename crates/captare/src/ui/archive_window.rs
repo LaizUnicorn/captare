@@ -6,7 +6,7 @@
 //! chooses; locked archives ask for their password or private key file.
 
 use crate::ui::clicks::Click;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use captare_core::history::{ArchivedFile, EntryKind, RemoteArchive};
@@ -90,6 +90,8 @@ struct ArchiveInfo {
 }
 
 pub struct ArchiveWindow {
+    /// The pictures this window shows from files: bounded, freed when it closes.
+    images: gpui::Entity<crate::ui::bounded_images::BoundedImageCache>,
     files: Vec<ArchivedFile>,
     archives: Vec<ArchiveInfo>,
     thumbs: HashMap<i64, PathBuf>,
@@ -147,6 +149,8 @@ pub fn available(cx: &App) -> bool {
 
 /// Archiving finished: reload the open window.
 pub fn refresh(cx: &mut App) {
+    // What was archived changed: asked for again when next needed.
+    *ARCHIVED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     cx.defer(|cx| {
         if let Some(h) = cx.try_global::<ArchiveHandle>().and_then(|g| g.0) {
             let _ = h.update(cx, |w, _, cx| w.reload(cx));
@@ -168,9 +172,74 @@ pub fn open_history_entry(history_id: i64, cx: &mut App) {
     }
 }
 
-/// Whether a History entry's file is in an archive.
+/// The History entries whose files are in archives, and when that was read. Kept so that
+/// menus and panels drawn on the UI thread never wait for the database, which a backup holds
+/// while it copies it.
+static ARCHIVED_IDS: std::sync::Mutex<Option<(std::time::Instant, HashSet<i64>)>> = std::sync::Mutex::new(None);
+/// Read again after this, in case `captare archive` ran meanwhile.
+const ARCHIVED_IDS_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+static ARCHIVED_IDS_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a History entry's file is in an archive. Answered from what was read last; until
+/// that is there, from the database only when it is free at once.
 pub fn is_archived(history_id: i64, cx: &App) -> bool {
-    AppState::get(cx).history.lock().ok().and_then(|h| h.archived_for(history_id).ok().flatten()).is_some()
+    if !crate::archiving::has_archives() {
+        return false;
+    }
+    let known = ARCHIVED_IDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(at, ids)| (at.elapsed() < ARCHIVED_IDS_FOR, ids.contains(&history_id)));
+    if known.is_none_or(|(fresh, _)| !fresh) {
+        load_archived_ids(cx);
+    }
+    match known {
+        Some((_, archived)) => archived,
+        None => AppState::get(cx).history.try_lock().ok().and_then(|h| h.archived_for(history_id).ok().flatten()).is_some(),
+    }
+}
+
+/// Read which History entries are archived, in the background.
+fn load_archived_ids(cx: &App) {
+    use std::sync::atomic::Ordering;
+    if ARCHIVED_IDS_LOADING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let history = AppState::get(cx).history.clone();
+    cx.background_spawn(async move {
+        let ids = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable")).and_then(|h| Ok(h.archived_files(None)?));
+        match ids {
+            Ok(files) => set_archived_ids(&files),
+            Err(e) => log::debug!("cannot tell which History entries are archived: {e:#}"),
+        }
+        ARCHIVED_IDS_LOADING.store(false, Ordering::SeqCst);
+    })
+    .detach();
+}
+
+fn set_archived_ids(files: &[ArchivedFile]) {
+    let ids = files.iter().filter_map(|f| f.history_id).collect();
+    *ARCHIVED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), ids));
+}
+
+/// One row per file in an archive: a file kept for several History entries has a record for
+/// each. Returns the rows, and for the History entries whose rows were left out the row
+/// shown in their place.
+fn one_per_file(files: Vec<ArchivedFile>) -> (Vec<ArchivedFile>, HashMap<i64, i64>) {
+    let mut seen: HashMap<(PathBuf, String), i64> = HashMap::new();
+    let mut instead = HashMap::new();
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        match seen.get(&(f.archive.clone(), f.member.clone())) {
+            Some(&kept) => {
+                if let Some(h) = f.history_id {
+                    instead.insert(h, kept);
+                }
+            }
+            None => {
+                seen.insert((f.archive.clone(), f.member.clone()), f.id);
+                out.push(f);
+            }
+        }
+    }
+    (out, instead)
 }
 
 pub fn open(cx: &mut App) {
@@ -195,6 +264,7 @@ pub fn open(cx: &mut App) {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut w = ArchiveWindow {
+                images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 files: vec![],
                 archives: vec![],
                 thumbs: HashMap::new(),
@@ -282,6 +352,9 @@ impl ArchiveWindow {
                     let all = h.archived_files(None)?;
                     let files = if search.is_empty() { all.clone() } else { h.archived_files(Some(&search))? };
                     drop(h);
+                    set_archived_ids(&all);
+                    let (all, _) = one_per_file(all);
+                    let (files, instead) = one_per_file(files);
                     let mut by: Vec<ArchiveInfo> = Vec::new();
                     let mut index: HashMap<PathBuf, usize> = HashMap::new();
                     for f in &all {
@@ -302,7 +375,7 @@ impl ArchiveWindow {
                             from_history.or_else(|| own.is_file().then_some(own)).map(|p| (f.id, p))
                         })
                         .collect();
-                    anyhow::Ok((files, by, thumbs))
+                    anyhow::Ok((files, by, thumbs, instead))
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
@@ -310,7 +383,7 @@ impl ArchiveWindow {
                     return;
                 }
                 match res {
-                    Ok((files, archives, thumbs)) => {
+                    Ok((files, archives, thumbs, instead)) => {
                         w.error = None;
                         w.files = files;
                         w.archives = archives;
@@ -319,7 +392,7 @@ impl ArchiveWindow {
                             w.filter = None;
                         }
                         if let Some(hid) = w.open_after_load.take()
-                            && let Some(id) = w.files.iter().find(|f| f.history_id == Some(hid)).map(|f| f.id)
+                            && let Some(id) = instead.get(&hid).copied().or_else(|| w.files.iter().find(|f| f.history_id == Some(hid)).map(|f| f.id))
                         {
                             w.selected = Some(id);
                             w.view_file(id, cx);
@@ -515,12 +588,14 @@ impl ArchiveWindow {
         if self.thumbs_running {
             return;
         }
+        // Archives on destinations aren't downloaded only for thumbnails: theirs come when a
+        // file is viewed.
         let batch: Vec<(ArchivedFile, Unlock)> = self
             .shown()
             .into_iter()
             .take(self.grid_limit)
-            .filter(|f| matches!(f.kind, EntryKind::Image | EntryKind::Video) && !self.thumbs.contains_key(&f.id) && !self.thumbs_tried.contains(&f.id))
-            .take(16)
+            .filter(|f| f.remote.is_none() && matches!(f.kind, EntryKind::Image | EntryKind::Video) && !self.thumbs.contains_key(&f.id) && !self.thumbs_tried.contains(&f.id))
+            .take(32)
             .cloned()
             .collect::<Vec<_>>()
             .into_iter()
@@ -534,20 +609,31 @@ impl ArchiveWindow {
         }
         self.thumbs_running = true;
         self.thumbs_tried.extend(batch.iter().map(|(f, _)| f.id));
-        let env = remote_env(cx);
         let unlocks = self.unlocks;
         cx.spawn(async move |this, cx| {
             let (made, locked) = cx
                 .background_spawn(async move {
                     let (mut made, mut locked) = (Vec::new(), Vec::new());
+                    // Each archive is read once for all of its files in the batch.
+                    let mut by_archive: BTreeMap<PathBuf, (Unlock, Vec<ArchivedFile>)> = BTreeMap::new();
                     for (f, u) in batch.into_iter().filter(|(f, _)| reachable(f)) {
-                        match extract_cached(&f, &env, &u) {
-                            Ok(file) => made.extend(make_thumb(&f, &file).map(|t| (f.id, t))),
+                        by_archive.entry(f.archive.clone()).or_insert_with(|| (u, Vec::new())).1.push(f);
+                    }
+                    for (archive_path, (u, files)) in by_archive {
+                        match extract_batch(&archive_path, &files, &u) {
+                            Ok(out) => {
+                                for f in &files {
+                                    match out.get(&f.id) {
+                                        Some(file) => made.extend(make_thumb(f, file).map(|t| (f.id, t))),
+                                        None => log::debug!("no thumbnail for the archived {}: it isn't in {}", f.file_name(), archive_path.display()),
+                                    }
+                                }
+                            }
                             // Locked archives without their password or key are skipped quietly.
                             Err(e) => {
-                                log::debug!("no thumbnail for the archived {}: {e:#}", f.file_name());
+                                log::debug!("no thumbnails from {}: {e:#}", archive_path.display());
                                 if archive::locked_out(&e).is_some() {
-                                    locked.push((f.id, f.archive));
+                                    locked.extend(files.into_iter().map(|f| (f.id, f.archive)));
                                 }
                             }
                         }
@@ -720,6 +806,34 @@ fn extract_cached(f: &ArchivedFile, env: &crate::archiving_remote::Env, unlock: 
     })
 }
 
+/// Files of one archive on this computer taken out as [`extract_cached`] does, in one pass
+/// over the archive. Returns the files by id.
+fn extract_batch(archive_path: &Path, files: &[ArchivedFile], unlock: &Unlock) -> anyhow::Result<HashMap<i64, PathBuf>> {
+    let scratch = crate::archiving::scratch_dir();
+    let mut out = HashMap::new();
+    let mut need: HashMap<String, PathBuf> = HashMap::new();
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    // Held until the files are out, as `once` holds one.
+    let locks: Vec<_> = files.iter().map(|f| archive::making(&scratch.join("open").join(f.id.to_string()))).collect();
+    let _held: Vec<_> = locks.iter().map(|l| l.lock().unwrap_or_else(|e| e.into_inner())).collect();
+    for f in files {
+        let d = scratch.join("open").join(f.id.to_string());
+        captare_core::fsutil::ensure_private_dir(&d)?;
+        if let Some(existing) = std::fs::read_dir(&d)?.flatten().map(|e| e.path()).find(|p| p.is_file()) {
+            out.insert(f.id, existing);
+        } else if !need.contains_key(&f.member) {
+            need.insert(f.member.clone(), d);
+            ids.insert(f.member.clone(), f.id);
+        }
+    }
+    for (member, path) in archive::extract_each(archive_path, &need, unlock, &scratch)? {
+        if let Some(&id) = ids.get(&member) {
+            out.insert(id, path);
+        }
+    }
+    Ok(out)
+}
+
 /// The file in folder `d`, put there by `take_out` if there is none. A second job for the same
 /// file waits until it is complete.
 fn once(d: &Path, take_out: impl FnOnce(&Path) -> anyhow::Result<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -851,6 +965,7 @@ impl Render for ArchiveWindow {
         let ent = cx.entity();
         let menu_el = menu_items.map(|items| menu::render(&items, &self.menu, 0.0, window, &ent, |w: &mut ArchiveWindow| &mut w.menu, &t)).unwrap_or_default();
         let root = div()
+            .image_cache(self.images.clone())
             .id("archive-window")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| w.on_key(ev, window, cx)))
@@ -1517,6 +1632,23 @@ mod tests {
             let p = once(&d, |_| anyhow::bail!("taken out twice")).unwrap();
             assert_eq!(std::fs::read(p).unwrap(), b"half no more");
         });
+    }
+
+    #[test]
+    fn a_file_kept_for_several_entries_is_listed_once() {
+        let f = |id, member: &str, history_id| ArchivedFile {
+            id,
+            archive: PathBuf::from("a.7z"),
+            member: member.into(),
+            kind: EntryKind::Image,
+            size: 1,
+            modified: chrono::Local::now(),
+            history_id,
+            remote: None,
+        };
+        let (rows, instead) = one_per_file(vec![f(1, "x.png", Some(10)), f(2, "x.png", Some(11)), f(3, "y.png", None), f(4, "x.png", None)]);
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(instead, HashMap::from([(11, 1)]));
     }
 
     #[test]
