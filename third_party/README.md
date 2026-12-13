@@ -36,6 +36,61 @@ copied from crates.io with these changes:
    held" while the first was still down, and a drag on another monitor ended early.
 8. `src/linux/x11/client.rs`: XInput2 positions (16.16 fixed point) are divided by 65536,
    not `u16::MAX` (positions were off by up to about 0.06 px, more on large screens).
+9. `src/linux/x11/client.rs` + `src/linux/x11/window.rs`: the per-window refresh timer runs
+   only while GPUI wants frames. Upstream it ticked at the monitor's refresh rate for as long
+   as a window was visible, idle or not. Now a tick in which GPUI asked for no further frame
+   (and no GPU recovery is pending) parks it (`RefreshState::Parked`), and
+   `PlatformWindow::schedule_frame`, which GPUI calls whenever a window is dirty, animating
+   or has next-frame callbacks, restarts it from an idle callback (`FrameDemand`), the way
+   the Wayland frame loop already works. Expose events still draw at once.
 
 Drop this copy (and the `[patch.crates-io]` entry in the workspace `Cargo.toml`) once
 upstream ships these fixes.
+
+## gpui_ce_windows 0.3.0
+
+The Windows platform backend of gpui-ce (Apache-2.0, see `gpui_ce_windows/LICENSE-APACHE`),
+copied from crates.io with these changes:
+
+1. `src/directx_devices.rs` (+ the re-export in `src/gpui_windows.rs`): new
+   `set_cpu_rendering(bool)` / `cpu_rendering()`. When CPU rendering is asked for, the
+   Direct3D 11 device is created on the WARP adapter (`IDXGIFactory4::EnumWarpAdapter`,
+   Direct3D's software rasterizer) instead of the first hardware adapter, and the log says
+   which adapter is used. If WARP can't be used, the usual adapter enumeration follows
+   (with a warning), so windows always open. The same device serves every window, the
+   glyph rasterizer and device-lost recovery, so they all follow the setting. Everything
+   else (shaders, pipelines, DirectComposition swap chains) is unchanged.
+2. `src/platform.rs`, `src/vsync.rs`, `src/window.rs`, `src/events.rs`,
+   `src/direct_manipulation.rs`: the `VSyncProvider` thread sleeps while no window wants a
+   frame. Upstream it woke on every vblank, even with no window open, and invalidated every
+   window each time. Now each window has a `FrameRequest`, set through GPUI's frame waker and
+   `schedule_frame` (called whenever a window is dirty, animating or has next-frame
+   callbacks) and when a window opens; the thread parks on an event (`FrameWake`) until one
+   is set and redraws only the windows that asked. It also wakes when Direct3D signals device
+   removal (`ID3D11Device4::RegisterDeviceRemovedEvent`), so a lost device is still recovered
+   at once; without that interface it never parks, as upstream. Paths that relied on the
+   every-vblank invalidation ask for a frame instead: a draw deferred by `DrawCoordinator`, a
+   forced render (one more frame, in case GPUI deferred it), a failed resize that needs new
+   devices, and touchpad gestures (Direct Manipulation advances only in frames, so frames
+   run while a gesture or its inertia lasts, and for 500 ms after a touchpad contact).
+
+## gpui_ce_wgpu 0.3.0
+
+The wgpu renderer of gpui-ce, used by the Linux backend (Apache-2.0, see
+`gpui_ce_wgpu/LICENSE-APACHE`), copied from crates.io with these changes:
+
+1. `src/wgpu_context.rs`: new `set_cpu_rendering(bool)` / `cpu_rendering()` and a
+   `SoftwareAdapterPolicy::Require` (software adapters only). With CPU rendering asked for,
+   a window's context is first created with `Require` across every backend (Vulkan:
+   lavapipe; GL: llvmpipe, loaded with Mesa's `LIBGL_ALWAYS_SOFTWARE=1` set only while the
+   GL instance is created, unless the user set it), then, when no software adapter can
+   draw the window, with the usual policy and a warning, so windows always open
+   (`adapter_policies`, `NativeBackend::instance_for_policy`).
+2. `src/wgpu_renderer/platform.rs`: `new_for_target` and device-lost recovery
+   (`recover_target`) use those policies. Recovery used `SoftwareAdapterPolicy::Reject`
+   upstream, so a machine whose graphics card was lost for good could not fall back to a
+   software adapter; it now allows one as a last resort (the adapter sort still tries every
+   hardware adapter first).
+
+Drop these two copies (and their `[patch.crates-io]` entries) once upstream offers a
+software-rendering switch and software fallback on recovery.

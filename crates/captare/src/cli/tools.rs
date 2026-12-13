@@ -9,7 +9,7 @@ use image::RgbaImage;
 use serde_json::json;
 
 use super::run::load_config;
-use super::{FilterArg, FormatArg, HashArgs, ImageCmd, MetadataCmd, OcrArgs, Out, QrCmd, is_dash, read_stdin, usage};
+use super::{FilterArg, FormatArg, HashArgs, ImageCmd, MetadataCmd, OcrArgs, Out, QrCmd, is_dash, path_text, read_stdin, usage};
 use crate::headless;
 
 /// Largest image file read (decoding has its own pixel limits).
@@ -64,7 +64,7 @@ fn save_image(img: &RgbaImage, output: &Path, format: Option<FormatArg>, quality
     write_to(output, &bytes)?;
     if !is_dash(output) {
         if out.json {
-            out.json(&json!({ "file": std::path::absolute(output)?, "width": img.width(), "height": img.height(), "format": f.extension() }));
+            out.json(&json!({ "file": path_text(&std::path::absolute(output)?), "width": img.width(), "height": img.height(), "format": f.extension() }));
         } else {
             out.info(format!("Wrote {} ({}×{})", output.display(), img.width(), img.height()));
         }
@@ -82,7 +82,7 @@ pub fn qr(cmd: &QrCmd, out: Out) -> anyhow::Result<()> {
             let bytes = captare_image::encode::encode(&img, &captare_image::encode::EncodeOptions { format: f, ..Default::default() })?;
             write_to(output, &bytes)?;
             if out.json && !is_dash(output) {
-                out.json(&json!({ "file": std::path::absolute(output)?, "width": img.width(), "height": img.height() }));
+                out.json(&json!({ "file": path_text(&std::path::absolute(output)?), "width": img.width(), "height": img.height() }));
             }
             Ok(())
         }
@@ -124,6 +124,11 @@ pub fn ocr(a: &OcrArgs, out: Out) -> anyhow::Result<()> {
     let img = match (&a.file, a.screen) {
         (Some(f), _) => read_image(f)?,
         (None, true) => captare_capture::stitch_all(&grab_screen()?),
+        // Options without a file: nothing is piped in, so waiting for standard input would
+        // only look stuck.
+        (None, false) if std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
+            return Err(usage("give an image file, `-` for standard input, or --screen (`captare ocr` alone selects a region in the app)"));
+        }
         (None, false) => read_image(Path::new("-"))?,
     };
     let langs = a.lang.clone().unwrap_or(config.ocr.languages.clone());
@@ -157,7 +162,7 @@ pub fn hash(a: &HashArgs, out: Out) -> anyhow::Result<()> {
         results.push((f, h, matches));
     }
     if out.json {
-        let v: Vec<serde_json::Value> = results.iter().map(|(f, h, m)| json!({ "file": f, "algorithm": alg.name(), "hash": h, "matches": m })).collect();
+        let v: Vec<serde_json::Value> = results.iter().map(|(f, h, m)| json!({ "file": path_text(f), "algorithm": alg.name(), "hash": h, "matches": m })).collect();
         out.json(&v);
     } else {
         for (f, h, m) in &results {
@@ -184,7 +189,7 @@ pub fn metadata(cmd: &MetadataCmd, out: Out) -> anyhow::Result<()> {
             }
             let r = metadata::inspect(&bytes);
             if out.json {
-                out.json(&json!({ "file": file, "gps": r.gps, "camera": r.camera, "date": r.date, "author": r.author, "other": r.other, "any": r.any() }));
+                out.json(&json!({ "file": path_text(file), "gps": r.gps, "camera": r.camera, "date": r.date, "author": r.author, "other": r.other, "any": r.any() }));
             } else if r.any() {
                 out.line(format!("{}: {}", file.display(), r.summary()));
             } else {
@@ -216,7 +221,7 @@ pub fn metadata(cmd: &MetadataCmd, out: Out) -> anyhow::Result<()> {
                 write_to(&target, &clean)?;
             }
             if out.json && !is_dash(&target) {
-                out.json(&json!({ "file": std::path::absolute(&target)?, "removed": had.any(), "summary": had.summary() }));
+                out.json(&json!({ "file": path_text(&std::path::absolute(&target)?), "removed": had.any(), "summary": had.summary() }));
             } else if !is_dash(&target) {
                 out.info(if had.any() { format!("Removed {} → {}", had.summary(), target.display()) } else { format!("No private metadata; wrote {}", target.display()) });
             }

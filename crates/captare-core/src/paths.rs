@@ -58,6 +58,11 @@ pub fn cache_dir() -> PathBuf {
 /// Private per-session scratch space: `$XDG_RUNTIME_DIR/captare` on Linux (mode 0700);
 /// a `run` folder inside the per-user cache dir elsewhere, never the shared `/tmp`.
 pub fn runtime_dir() -> PathBuf {
+    // A test copy first: the socket and lock live here, and sharing the installed copy's
+    // would hand its commands to that one.
+    if is_test_copy() {
+        return cache_dir().join("run");
+    }
     #[cfg(target_os = "linux")]
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
         return PathBuf::from(d).join("captare");

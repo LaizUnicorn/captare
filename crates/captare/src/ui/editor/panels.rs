@@ -315,7 +315,8 @@ impl Editor {
                     cx,
                     |e: &mut Editor, d, shift, cx| {
                         let step = if shift { 10 } else { 1 } * d;
-                        e.prefs.step_start = (e.prefs.step_start as i64 + step).clamp(0, 10_000) as u32;
+                        // Steps count from 1 (a 0 would show as 1, twice).
+                        e.prefs.step_start = (e.prefs.step_start as i64 + step).clamp(1, 10_000) as u32;
                         if e.doc.shapes.iter().any(|s| matches!(s.kind, ShapeKind::Step { .. })) {
                             e.push_undo_coalesced("step-start");
                             e.renumber();

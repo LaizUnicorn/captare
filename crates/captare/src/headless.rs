@@ -216,6 +216,19 @@ pub fn pick_destination(task: &mut TaskSettings, kind: DataKind, dest: String) {
     fallbacks.clear();
 }
 
+/// The user typed the file's name for this upload (the Before Upload window, `--name`):
+/// it keeps that name, whatever "Random File Names" says. Only this upload's copy of the
+/// workflow changes; `global` fills in the workflow's other upload settings when it has
+/// none of its own.
+pub fn keep_typed_name(task: &mut TaskSettings, global: &UploadSettings) {
+    let mut o = task.upload.clone().unwrap_or_else(|| captare_core::task::UploadOverride::from(global));
+    if o.random_file_name {
+        log::debug!("{}the typed file name is kept: no random name for this upload", trail::current());
+    }
+    o.random_file_name = false;
+    task.upload = Some(o);
+}
+
 /// `dest` with its options, then each fallback for `kind` that exists, is set up and
 /// is not already in the list.
 pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, task: &TaskSettings, kind: DataKind, dest: &str) -> Vec<(String, toml::Table)> {
@@ -300,15 +313,18 @@ pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext,
             Err(e) if captare_upload::is_refused(&e) => return Err(e),
             Err(e) if attempt < retries && !stopped() && captare_upload::is_retryable(&e) => {
                 attempt += 1;
+                // The failed try's progress goes first (on the command line, before the
+                // warning is printed after its percentage).
+                (ctx.progress)(0, 0);
                 log::warn!("{}upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}", trail::current());
                 // A short, growing pause; "Stop all uploads" still ends it at once.
                 for _ in 0..(20 * attempt) {
                     if stopped() {
-                        return Err(e);
+                        log::info!("{}uploads were stopped while waiting to try {dest} again", trail::current());
+                        return Err(captare_upload::Cancelled("upload cancelled").into());
                     }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                (ctx.progress)(0, 0);
             }
             Err(e) if attempt > 0 => return Err(e.context(trf!("failed {n} times", n = attempt + 1))),
             Err(e) => return Err(e),
@@ -600,6 +616,22 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name typed for one upload turns random names off for it alone, keeping the
+    /// workflow's other upload settings.
+    #[test]
+    fn a_typed_name_turns_random_names_off() {
+        let global = UploadSettings { random_file_name: true, clipboard_text_as_file: true, ..Default::default() };
+        let mut task = TaskSettings::default();
+        keep_typed_name(&mut task, &global);
+        let o = task.upload.clone().unwrap();
+        assert!(!o.random_file_name && o.clipboard_text_as_file);
+        // A workflow's own settings stay its own.
+        let mut task = TaskSettings { upload: Some(captare_core::task::UploadOverride { random_file_name: true, clipboard_text_as_file: false, shorten_clipboard_urls: true }), ..Default::default() };
+        keep_typed_name(&mut task, &global);
+        assert_eq!(task.upload, Some(captare_core::task::UploadOverride { random_file_name: false, clipboard_text_as_file: false, shorten_clipboard_urls: true }));
+        assert!(!Config::default().with_task(&task).upload.random_file_name);
+    }
 
     #[test]
     fn a_capture_too_long_for_its_format_becomes_a_png() {

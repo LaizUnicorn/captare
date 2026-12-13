@@ -29,24 +29,39 @@ enum Msg {
     Mono(Option<[u8; 3]>),
     Recording(bool),
     Redraw,
+    /// The handle was dropped: remove the icon.
+    Remove,
 }
 
 /// A running XEmbed icon; dropping it removes the icon.
 pub struct XEmbedTray {
     tx: mpsc::Sender<Msg>,
+    /// Wakes the icon's thread for a message (it sleeps until the X server or a message).
+    wake: std::sync::Arc<captare_capture::WakePipe>,
 }
 
 impl XEmbedTray {
+    fn send(&self, m: Msg) {
+        let _ = self.tx.send(m);
+        self.wake.wake();
+    }
+
     pub fn set_mono(&self, mono: Option<[u8; 3]>) {
-        let _ = self.tx.send(Msg::Mono(mono));
+        self.send(Msg::Mono(mono));
     }
 
     pub fn set_recording(&self, on: bool) {
-        let _ = self.tx.send(Msg::Recording(on));
+        self.send(Msg::Recording(on));
     }
 
     pub fn redraw(&self) {
-        let _ = self.tx.send(Msg::Redraw);
+        self.send(Msg::Redraw);
+    }
+}
+
+impl Drop for XEmbedTray {
+    fn drop(&mut self) {
+        self.send(Msg::Remove);
     }
 }
 
@@ -98,6 +113,8 @@ pub fn spawn(commands: Commands, mono: Option<[u8; 3]>, recording: bool) -> Resu
     }
     let (tx, rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
+    let wake = std::sync::Arc::new(captare_capture::WakePipe::new().context("creating the tray thread's wake-up pipe")?);
+    let woken = wake.clone();
     std::thread::Builder::new().name("captare-xembed".into()).spawn(move || {
         let mut icon = match Icon::new(conn, screen, atoms, manager, mono, recording) {
             Ok(i) => {
@@ -109,13 +126,13 @@ pub fn spawn(commands: Commands, mono: Option<[u8; 3]>, recording: bool) -> Resu
                 return;
             }
         };
-        if let Err(e) = icon.run(&commands, rx) {
+        if let Err(e) = icon.run(&commands, rx, &woken) {
             log::warn!("X11 tray icon stopped: {e:#}");
         }
     })?;
     ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| anyhow!("the X11 tray icon did not start"))??;
     log::info!("tray icon: XEmbed system tray");
-    Ok(XEmbedTray { tx })
+    Ok(XEmbedTray { tx, wake })
 }
 
 struct Icon {
@@ -177,7 +194,7 @@ impl Icon {
         Ok(())
     }
 
-    fn run(&mut self, commands: &Commands, rx: mpsc::Receiver<Msg>) -> Result<()> {
+    fn run(&mut self, commands: &Commands, rx: mpsc::Receiver<Msg>, wake: &captare_capture::WakePipe) -> Result<()> {
         let fd = self.conn.stream().as_raw_fd();
         loop {
             loop {
@@ -193,19 +210,19 @@ impl Icon {
                     Ok(Msg::Redraw) => self.draw()?,
                     Err(mpsc::TryRecvError::Empty) => break,
                     // The handle was dropped: remove the icon.
-                    Err(mpsc::TryRecvError::Disconnected) => {
+                    Ok(Msg::Remove) | Err(mpsc::TryRecvError::Disconnected) => {
                         let _ = self.conn.destroy_window(self.win);
                         let _ = self.conn.flush();
                         return Ok(());
                     }
                 }
             }
-            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-            // SAFETY: one valid pollfd on the stack.
-            unsafe { libc::poll(&mut pfd, 1, 200) };
             while let Some(ev) = self.conn.poll_for_event()? {
                 self.handle(ev, commands)?;
             }
+            // Asleep until the X server sends something or a message wakes it. Only after
+            // taking the events: replies read meanwhile may have queued some.
+            wake.wait(fd);
         }
     }
 

@@ -150,11 +150,17 @@ pub fn cutoff(days: u32) -> SystemTime {
 
 /// The archives to make for files older than `older_than_days` under `roots`.
 pub fn plan(roots: &[PathBuf], older_than_days: u32) -> Vec<Group> {
-    plan_before(roots, cutoff(older_than_days))
+    plan_before(roots, cutoff(older_than_days), &|_| true)
 }
 
-/// The archives to make for files last changed before `cutoff`.
-pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime) -> Vec<Group> {
+/// The same, for only the files `known` says are Captare's (those in its History). Other
+/// files are never packed, and a folder holding any is not packed whole.
+pub fn plan_known(roots: &[PathBuf], older_than_days: u32, known: &dyn Fn(&Path) -> bool) -> Vec<Group> {
+    plan_before(roots, cutoff(older_than_days), known)
+}
+
+/// The archives to make for files last changed before `cutoff`, of those `known`.
+pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime, known: &dyn Fn(&Path) -> bool) -> Vec<Group> {
     // A root inside another root (recordings inside screenshots) is walked once. The
     // canonical paths only decide that: files keep the paths History knows them by
     // (canonical Windows paths start with `\\?\`).
@@ -174,7 +180,7 @@ pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime) -> Vec<Group> {
     }
     for (_, root) in picked {
         log::debug!("looking for old files in {}", root.display());
-        visit(&root, true, cutoff, &mut out, 0);
+        visit(&root, true, cutoff, known, &mut out, 0);
     }
     let before: chrono::DateTime<Local> = cutoff.into();
     log::debug!(
@@ -191,7 +197,7 @@ pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime) -> Vec<Group> {
     out
 }
 
-fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, depth: usize) {
+fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, known: &dyn Fn(&Path) -> bool, out: &mut Vec<Group>, depth: usize) {
     if depth > MAX_DEPTH {
         log::debug!("{} is too deep inside other folders; not archiving it", dir.display());
         return;
@@ -205,6 +211,8 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
     };
     let mut subdirs = Vec::new();
     let mut files = Vec::new();
+    // Files that aren't Captare's: left alone, and the folder isn't packed whole.
+    let mut others = 0usize;
     for e in rd.flatten() {
         // Links are never followed: their targets aren't ours to pack or remove.
         let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
@@ -215,6 +223,9 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         }
         if meta.is_dir() {
             subdirs.push(e.path());
+        } else if meta.is_file() && is_candidate(&name) && !known(&e.path()) {
+            log::trace!("not archiving {}: it isn't in History", e.path().display());
+            others += 1;
         } else if meta.is_file() && is_candidate(&name) {
             let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             if modified < cutoff && is_private_key(&e.path(), meta.len()) {
@@ -228,7 +239,7 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     subdirs.sort();
-    if !is_root && subdirs.is_empty() && !files.is_empty() && files.iter().all(|f| f.modified < cutoff) {
+    if !is_root && subdirs.is_empty() && others == 0 && !files.is_empty() && files.iter().all(|f| f.modified < cutoff) {
         if let (Some(parent), Some(stem)) = (dir.parent(), dir.file_name()) {
             out.push(Group { dir: parent.to_path_buf(), stem: stem.to_string_lossy().into_owned(), members: files, folder: Some(dir.to_path_buf()) });
         }
@@ -250,7 +261,7 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
         }
     }
     for s in subdirs {
-        visit(&s, false, cutoff, out, depth + 1);
+        visit(&s, false, cutoff, known, out, depth + 1);
     }
 }
 
@@ -258,8 +269,10 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, out: &mut Vec<Group>, de
 pub enum Lock {
     None,
     Password(SecretString),
-    /// Public keys; `preferred` is used when keys of both kinds are set.
-    Keys { keys: Vec<String>, preferred: KeyKind },
+    /// Public keys; `preferred` is used when keys of both kinds are set. `key_file` is the
+    /// owner's private key file, when set: what was locked is then decrypted with it and
+    /// checked in full, not only its header.
+    Keys { keys: Vec<String>, preferred: KeyKind, key_file: Option<PathBuf> },
 }
 
 pub struct Options {
@@ -350,7 +363,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
     };
     // Check the keys before doing any work.
     let recipients = match &opts.lock {
-        Lock::Keys { keys, preferred } => Some(keys::recipients(keys, *preferred)?),
+        Lock::Keys { keys, preferred, .. } => Some(keys::recipients(keys, *preferred)?),
         _ => None,
     };
     let start = std::time::Instant::now();
@@ -401,13 +414,18 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
                 log::debug!("the encrypted archive opens with the password and every file matches ({} ms)", start.elapsed().as_millis());
             }
             // Only the key's owner can decrypt: check the age header and that the
-            // ciphertext covers the archive checked above.
+            // ciphertext covers the archive checked above; with the private key file at hand,
+            // also that it decrypts to exactly that archive.
             _ => {
                 age::Decryptor::new_buffered(BufReader::new(File::open(&tmp)?)).map_err(|e| anyhow!("the encrypted archive is unreadable: {e}"))?;
                 if fs::metadata(&tmp)?.len() < fs::metadata(&inner)?.len() {
                     bail!("the encrypted archive is shorter than the archive");
                 }
-                log::debug!("the encrypted archive is complete; only the key's owner can check what is in it ({} ms)", start.elapsed().as_millis());
+                if decrypts_to(&tmp, &inner, &opts.lock).context("the encrypted archive didn't read back correctly")? {
+                    log::debug!("the encrypted archive opens with the private key file and matches the archive ({} ms)", start.elapsed().as_millis());
+                } else {
+                    log::debug!("the encrypted archive is complete; only the key's owner can check what is in it ({} ms)", start.elapsed().as_millis());
+                }
             }
         }
     }
@@ -443,13 +461,14 @@ pub fn copy_file(src: &Path, dst: &Path, lock: &Lock) -> Result<u64> {
                 bail!("the encrypted copy of {} doesn't decrypt to it", src.display());
             }
         }
-        Lock::Keys { keys, preferred } => {
+        Lock::Keys { keys, preferred, .. } => {
             let (_, r) = keys::recipients(keys, *preferred)?;
             encrypt_to(src, &tmp, age::Encryptor::with_recipients(r.iter().map(|b| b.as_ref() as &dyn age::Recipient)).map_err(|e| anyhow!("{e}"))?)?;
             age::Decryptor::new_buffered(BufReader::new(File::open(&tmp)?)).map_err(|e| anyhow!("the encrypted copy is unreadable: {e}"))?;
             if fs::metadata(&tmp)?.len() < fs::metadata(src)?.len() {
                 bail!("the encrypted copy of {} is shorter than it", src.display());
             }
+            decrypts_to(&tmp, src, lock).with_context(|| format!("the encrypted copy of {} doesn't decrypt to it", src.display()))?;
         }
     }
     fs::rename(&tmp, dst)?;
@@ -477,6 +496,25 @@ pub fn decrypt_file(path: &Path, unlock: &Unlock, dest_dir: &Path) -> Result<Pat
     cleanup.0.clear();
     log::debug!("decrypted {} to {}", path.display(), out.display());
     Ok(out)
+}
+
+/// With a private key file in `lock`, whether `encrypted` decrypts to exactly `plain`:
+/// `Ok(false)` when there is no key file or it doesn't open `encrypted` (another key, a
+/// missing file: that is not the new file's fault), an error when it opens to other bytes.
+fn decrypts_to(encrypted: &Path, plain: &Path, lock: &Lock) -> Result<bool> {
+    let Lock::Keys { key_file: Some(key_file), .. } = lock else { return Ok(false) };
+    let mut r = match decrypt_reader(encrypted, &Unlock { password: None, key_file: Some(key_file.clone()) }) {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("the private key file doesn't open {}, so only its header is checked: {e:#}", encrypted.display());
+            return Ok(false);
+        }
+    };
+    let want = formats::hash_all(&mut BufReader::new(File::open(plain)?))?;
+    if formats::hash_all(&mut r)? != want {
+        bail!("it decrypts to something else");
+    }
+    Ok(true)
 }
 
 fn encrypt_to(src: &Path, dst: &Path, e: age::Encryptor) -> Result<()> {
@@ -675,23 +713,34 @@ pub fn list(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<Vec<(Stri
 /// Copy `member` out of an archive into `dest_dir` (under its own file name, never
 /// overwriting) and return the new file's path.
 pub fn extract(archive: &Path, member: &str, unlock: &Unlock, scratch: &Path, dest_dir: &Path) -> Result<PathBuf> {
-    let file_name = captare_core::fsutil::sanitize_file_name(member.rsplit('/').next().unwrap_or(member));
-    let mut done = None;
+    let dirs = HashMap::from([(member.to_string(), dest_dir.to_path_buf())]);
+    extract_each(archive, &dirs, unlock, scratch)?.remove(member).ok_or_else(|| anyhow!("{member} isn't in {}", archive.display()))
+}
+
+/// Copy several files out of an archive in one pass over it (a tar archive is read from the
+/// start for every pass): each member named in `dirs` into its folder there, under its own
+/// file name, never overwriting. Returns the new files by member; members not in the
+/// archive are left out.
+pub fn extract_each(archive: &Path, dirs: &HashMap<String, PathBuf>, unlock: &Unlock, scratch: &Path) -> Result<HashMap<String, PathBuf>> {
+    let mut done: HashMap<String, PathBuf> = HashMap::new();
+    if dirs.is_empty() {
+        return Ok(done);
+    }
     each_file(archive, unlock, scratch, &mut |name, data| {
-        if name != member {
-            return Ok(true);
-        }
-        let (path, file) = captare_core::fsutil::create_unique(&dest_dir.join(&file_name))?;
+        let Some(dir) = dirs.get(name).filter(|_| !done.contains_key(name)) else { return Ok(true) };
+        let file_name = captare_core::fsutil::sanitize_file_name(name.rsplit('/').next().unwrap_or(name));
+        let (path, file) = captare_core::fsutil::create_unique(&dir.join(&file_name))?;
         let mut cleanup = Cleanup(vec![path.clone()]);
         let mut w = BufWriter::new(file);
         io::copy(data, &mut w)?;
         w.flush()?;
         cleanup.0.clear();
-        log::debug!("took {member} out of {} to {}", archive.display(), path.display());
-        done = Some(path);
-        Ok(false)
+        log::debug!("took {name} out of {} to {}", archive.display(), path.display());
+        done.insert(name.to_string(), path);
+        // Stop once every file asked for is out.
+        Ok(done.len() < dirs.len())
     })?;
-    done.ok_or_else(|| anyhow!("{member} isn't in {}", archive.display()))
+    Ok(done)
 }
 
 /// Copy every file out of an archive into a new folder named after it inside

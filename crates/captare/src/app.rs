@@ -21,11 +21,17 @@ impl Global for TrayGlobal {}
 
 /// Bring the tray menu up to date (after settings, the recording or the history changed).
 pub fn sync_tray(cx: &App) {
-    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref())
-        && t.has_native_menu()
-    {
-        t.set_menu(crate::tray::native_menu(cx));
+    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref()) {
+        if t.has_native_menu() {
+            t.set_menu(crate::tray::native_menu(cx));
+        }
+        t.set_click_hint(tray_click_hint(cx));
     }
+}
+
+/// The tray icon's tooltip line for a click: the action chosen in Settings.
+fn tray_click_hint(cx: &App) -> String {
+    trf!("Click: {action}", action = crate::i18n::action_label(&AppState::config(cx).general.tray_click_action))
 }
 
 /// Run the app (tray, hotkeys, IPC). `background`: never open the main window on start.
@@ -45,6 +51,8 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         log::error!("IPC unavailable, `captare <action>` can't reach this instance: {e:#}");
     }
 
+    // Graphics card or CPU Only: the platform layer needs it before it is created.
+    crate::render::apply();
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
 
@@ -478,11 +486,30 @@ pub fn tray_missing() -> bool {
     TRAY_MISSING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether a tray icon is on screen now (a way back to a hidden window).
+pub fn tray_shown(cx: &App) -> bool {
+    cx.try_global::<TrayGlobal>().is_some_and(|g| g.0.is_some())
+}
+
+/// Set while [`watch_for_tray`] runs, so only one watcher looks at a time.
+static TRAY_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Keep probing for a tray host (StatusNotifierWatcher or X11 tray) for ~30 s after
 /// start; show the icon as soon as one appears. If none does, open the main window
 /// when nothing else would (`open_main`) and explain once how to get a tray.
 fn watch_for_tray(open_main: bool, cx: &mut App) {
+    if TRAY_WATCH.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Cleared however the watcher ends (done, turned off, or the app quitting).
+    struct Watching;
+    impl Drop for Watching {
+        fn drop(&mut self) {
+            TRAY_WATCH.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     cx.spawn(async move |cx| {
+        let _watching = Watching;
         for _ in 0..15 {
             cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
             let wanted = cx.update(|cx| AppState::config(cx).general.show_tray_icon && cx.global::<TrayGlobal>().0.is_none());
@@ -575,6 +602,7 @@ pub fn set_tray_visible(on: bool, cx: &mut App) {
             if ui::recording::is_recording(cx) {
                 t.set_recording(true);
             }
+            t.set_click_hint(tray_click_hint(cx));
             cx.global_mut::<TrayGlobal>().0 = Some(t);
             TRAY_MISSING.store(false, std::sync::atomic::Ordering::Relaxed);
             // The "No System Tray" hint (shown when none was found at start) is moot now.
@@ -583,6 +611,10 @@ pub fn set_tray_visible(on: bool, cx: &mut App) {
         Err(e) => {
             log::warn!("tray icon unavailable: {e:#}");
             TRAY_MISSING.store(true, std::sync::atomic::Ordering::Relaxed);
+            // Turned on in Settings before the panel is up (or after it went away): keep
+            // looking, as at start. Deferred, so at start the startup's own watcher (which
+            // may open the window) is the one that runs.
+            cx.defer(|cx| watch_for_tray(false, cx));
         }
     }
 }
@@ -962,6 +994,35 @@ fn restart_as_admin(cx: &mut App) {
     let _ = cx;
 }
 
+/// Start Captare again in place of this one (for settings that apply when it starts),
+/// asking first when an editor has changes that would be lost.
+pub(crate) fn ask_then_restart(cx: &mut App) {
+    ask_then(restart_now, cx);
+}
+
+fn restart_now(cx: &mut App) {
+    // The AppImage itself: its mount goes away when this process ends.
+    let exe = match captare_core::programs::appimage().map(Ok).unwrap_or_else(captare_core::programs::current_exe) {
+        Ok(exe) => exe,
+        Err(e) => return pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx),
+    };
+    log::info!("restarting");
+    // New `captare` processes wait for this one to exit instead of handing over.
+    crate::ipc::hold_commands(true);
+    let mut c = std::process::Command::new(&exe);
+    // The AppImage runtime sets these for this image; the new one sets its own.
+    for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        c.env_remove(v);
+    }
+    match c.spawn() {
+        Ok(_) => quit_app(cx),
+        Err(e) => {
+            crate::ipc::hold_commands(false);
+            pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx);
+        }
+    }
+}
+
 /// Quit, asking first when an editor has changes that would be lost.
 pub(crate) fn ask_then_quit(cx: &mut App) {
     ask_then(quit_app, cx);
@@ -988,6 +1049,7 @@ fn ask_then(quit: fn(&mut App), cx: &mut App) {
         cancel: tr("Cancel").into(),
         danger: true,
         checkbox: None,
+        type_to_confirm: None,
     };
     cx.spawn(async move |cx| {
         if ui::confirm::ask(spec, cx).await.confirmed {

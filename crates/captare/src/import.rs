@@ -185,6 +185,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                     cancel: tr("Keep").into(),
                     danger: false,
                     checkbox: Some(tr("Always do this for files from outside").into()),
+                    type_to_confirm: None,
                 },
                 cx,
             )

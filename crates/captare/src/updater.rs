@@ -83,9 +83,21 @@ fn save_state(s: &UpdateState) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = serde_json::to_vec_pretty(s).map_err(anyhow::Error::from).and_then(|b| Ok(std::fs::write(&path, b)?)) {
+    // Whole or not at all: a half-written file would forget the skipped version.
+    if let Err(e) = serde_json::to_vec_pretty(s).map_err(anyhow::Error::from).and_then(|b| Ok(captare_core::fsutil::atomic_write(&path, &b, 0o644)?)) {
         log::warn!("cannot save {}: {e:#}", path.display());
     }
+}
+
+/// Change the remembered state. One change at a time: the update check, FFmpeg's and the
+/// window each change their own field, and none may undo another's.
+fn update_state<R>(change: impl FnOnce(&mut UpdateState) -> R) -> R {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_state();
+    let r = change(&mut s);
+    save_state(&s);
+    r
 }
 
 fn now() -> u64 {
@@ -100,10 +112,10 @@ pub(crate) fn ffmpeg_failed_lately(version: &str) -> bool {
 }
 
 pub(crate) fn note_ffmpeg_failed(version: &str) {
-    let mut s = load_state();
-    s.ffmpeg_failed = version.to_string();
-    s.ffmpeg_failed_at = now();
-    save_state(&s);
+    update_state(|s| {
+        s.ffmpeg_failed = version.to_string();
+        s.ffmpeg_failed_at = now();
+    });
 }
 
 /// Whether this version hasn't opened its window yet (a new install or an update).
@@ -120,13 +132,13 @@ pub fn updated_from() -> Option<String> {
 
 /// Record that this version opened its window.
 pub fn mark_first_run_done() {
-    let mut s = load_state();
-    if s.last_run_version == current() {
+    if load_state().last_run_version == current() {
         return;
     }
-    log::info!("first run of Captare {} (last: {})", current(), if s.last_run_version.is_empty() { "none" } else { &s.last_run_version });
-    s.last_run_version = current().to_string();
-    save_state(&s);
+    update_state(|s| {
+        log::info!("first run of Captare {} (last: {})", current(), if s.last_run_version.is_empty() { "none" } else { &s.last_run_version });
+        s.last_run_version = current().to_string();
+    });
 }
 
 // ---------------------------------------------------------------------------------------
@@ -194,9 +206,14 @@ impl InstallKind {
     }
 }
 
+/// How this copy was installed. Found once per run: on Linux it asks the package managers,
+/// which takes a moment, and windows ask for it while they draw.
 pub fn install_kind() -> InstallKind {
-    let exe = programs::current_exe().ok();
-    detect_kind(exe.as_deref())
+    static KIND: std::sync::OnceLock<InstallKind> = std::sync::OnceLock::new();
+    *KIND.get_or_init(|| {
+        let exe = programs::current_exe().ok();
+        detect_kind(exe.as_deref())
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -265,9 +282,6 @@ pub(crate) struct GhAsset {
     pub(crate) browser_download_url: String,
     #[serde(default)]
     size: u64,
-    /// `sha256:…`, worked out by GitHub when the file was uploaded.
-    #[serde(default)]
-    pub(crate) digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -413,6 +427,30 @@ pub(crate) fn download(agent: &ureq::Agent, name: &str, url: &str, sha256: &str,
     Ok(())
 }
 
+/// The release's SHA256SUMS.txt, once both its signatures (Ed25519 and ML-DSA-65) are
+/// found to be the release keys'.
+fn signed_sums(rel: &Release, agent: &ureq::Agent) -> Result<String> {
+    let named = |n: &str| rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| anyhow!("the release has no {n}"));
+    let (sums_asset, sig_asset) = (named("SHA256SUMS.txt")?, named("SHA256SUMS.txt.sig").context("it isn't signed; nothing was installed")?);
+    let pq_asset = named("SHA256SUMS.txt.mldsa.sig").context("it has no post-quantum signature; nothing was installed")?;
+    let sums = agent.get(&sums_asset.browser_download_url).call().context("downloading SHA256SUMS.txt")?.body_mut().with_config().limit(64 * 1024).read_to_string()?;
+    let sig = agent.get(&sig_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.sig")?.body_mut().with_config().limit(1024).read_to_string()?;
+    let pq_sig = agent.get(&pq_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.mldsa.sig")?.body_mut().with_config().limit(16 * 1024).read_to_string()?;
+    verify_signature(sums.as_bytes(), &sig, &pq_sig)?;
+    Ok(sums)
+}
+
+/// The FFmpeg builds release `rel` trusts: its verified SHA256SUMS.txt and its small
+/// `ffmpeg.json` (checked against that list by [`crate::ffmpeg`]). `None` when the release
+/// names none (releases before FFmpeg was pinned this way).
+pub(crate) fn ffmpeg_pins(rel: &Release, settings: &captare_core::config::UploadSettings) -> Result<Option<(String, Vec<u8>)>> {
+    let Some(list) = rel.assets.iter().find(|a| a.name == "ffmpeg.json") else { return Ok(None) };
+    let agent = agent(settings, Duration::from_secs(60))?;
+    let sums = signed_sums(rel, &agent)?;
+    let json = agent.get(&list.browser_download_url).call().context("downloading ffmpeg.json")?.body_mut().with_config().limit(64 * 1024).read_to_vec()?;
+    Ok(Some((sums, json)))
+}
+
 /// Whether `sig_hex` is the release key's signature of `sums`.
 fn verify_signature(sums: &[u8], sig_hex: &str, mldsa_hex: &str) -> Result<()> {
     use ed25519_dalek::{Signature, VerifyingKey};
@@ -444,7 +482,7 @@ fn file_sha256(f: &mut std::fs::File) -> Result<String> {
 }
 
 /// The SHA-256 of `name` in a SHA256SUMS file (`<hash>  <name>` lines).
-fn checksum_for(sums: &str, name: &str) -> Option<String> {
+pub(crate) fn checksum_for(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|l| {
         let (hash, file) = l.trim().split_once(char::is_whitespace)?;
         let file = file.trim().trim_start_matches('*');
@@ -591,22 +629,41 @@ impl Drop for Busy {
     }
 }
 
+static OFFERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The update dialog is open (one at a time).
+struct Offering;
+impl Offering {
+    fn take() -> Option<Offering> {
+        (!OFFERING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Offering)
+    }
+}
+impl Drop for Offering {
+    fn drop(&mut self) {
+        OFFERING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 async fn check(manual: bool, cx: &mut AsyncApp) {
     let Some(_busy) = Busy::take() else { return log::debug!("update check left out: one is running already") };
     log::info!("{} update check (running {})", if manual { "manual" } else { "automatic" }, current());
     cx.update(|cx| cx.refresh_windows());
     let settings = cx.update(|cx| AppState::config(cx).upload.clone());
     let result = cx.background_spawn(async move { fetch_latest(&settings) }).await;
-    let mut state = load_state();
-    note_check(&mut state, result.is_ok());
+    let state = update_state(|s| {
+        note_check(s, result.is_ok());
+        if let Ok(rel) = &result {
+            s.available = if is_newer(&rel.version, current()) { rel.version.clone() } else { String::new() };
+        }
+        s.clone()
+    });
     if let Ok(rel) = &result {
-        state.available = if is_newer(&rel.version, current()) { rel.version.clone() } else { String::new() };
         let show = !state.available.is_empty() && (manual || state.skipped != rel.version);
         cx.update(|cx| set_available(show, cx));
     }
-    save_state(&state);
-    if result.is_ok() {
-        cx.update(|cx| crate::ffmpeg::check_for_update(manual, cx));
+    if let Ok(rel) = &result {
+        let rel = rel.clone();
+        cx.update(|cx| crate::ffmpeg::check_for_update(manual, rel, cx));
     }
     match result {
         Err(e) if manual => cx.update(|cx| crate::pipeline::error(tr("Cannot check for updates"), &e, cx)),
@@ -630,7 +687,14 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
 
 /// Ask whether to install `rel`, then do it.
 async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
-    let kind = install_kind();
+    let heading = trf!("Captare {version} Is Available", version = rel.version);
+    // The check's busy mark is gone while the dialog is open: a second check (Check Now,
+    // opening the window) brings this dialog to the front instead of opening another.
+    let Some(offering) = Offering::take() else {
+        cx.update(|cx| crate::ui::confirm::raise(&heading, cx));
+        return log::debug!("Captare {} is being offered already", rel.version);
+    };
+    let kind = cx.background_spawn(async { install_kind() }).await;
     let asset_ok = rel.assets.iter().any(|a| kind.matches_asset(&a.name));
     let installs = kind.installs_itself() && asset_ok;
     log::info!(
@@ -643,7 +707,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     let changes = cx.background_spawn(async move { changes(&version, &notes, &settings) }).await;
     let spec = crate::ui::confirm::Confirm {
         title: tr("Update").into(),
-        heading: trf!("Captare {version} Is Available", version = rel.version),
+        heading,
         message: if installs {
             trf!("You have {current}. Download and install the new version now? Captare restarts when it's done.", current = current())
         } else {
@@ -655,13 +719,13 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         cancel: tr("Later").into(),
         danger: false,
         checkbox: (!manual).then(|| tr("Skip This Version").into()),
+        type_to_confirm: None,
     };
     let answer = crate::ui::confirm::ask(spec, cx).await;
+    drop(offering);
     log::info!("update to {}: {}{}", rel.version, if answer.confirmed { "accepted" } else { "not now" }, if answer.checked { ", skip this version" } else { "" });
     if answer.checked {
-        let mut s = load_state();
-        s.skipped = rel.version.clone();
-        save_state(&s);
+        update_state(|s| s.skipped = rel.version.clone());
         cx.update(|cx| set_available(false, cx));
     }
     if !answer.confirmed {
@@ -726,14 +790,8 @@ async fn wait_for_recording(cx: &mut AsyncApp) {
 fn prepare(rel: &Release, kind: InstallKind, settings: &captare_core::config::UploadSettings) -> Result<(PathBuf, String)> {
     let asset = rel.assets.iter().find(|a| kind.matches_asset(&a.name)).ok_or_else(|| anyhow!("the release has no file for this kind of install"))?;
     log::debug!("{} ({} bytes) is the file for {kind:?}", asset.name, asset.size);
-    let named = |n: &str| rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(n)).ok_or_else(|| anyhow!("the release has no {n}"));
-    let (sums_asset, sig_asset) = (named("SHA256SUMS.txt")?, named("SHA256SUMS.txt.sig").context("it isn't signed; nothing was installed")?);
-    let pq_asset = named("SHA256SUMS.txt.mldsa.sig").context("it has no post-quantum signature; nothing was installed")?;
     let agent = agent(settings, Duration::from_secs(15 * 60))?;
-    let sums = agent.get(&sums_asset.browser_download_url).call().context("downloading SHA256SUMS.txt")?.body_mut().with_config().limit(64 * 1024).read_to_string()?;
-    let sig = agent.get(&sig_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.sig")?.body_mut().with_config().limit(1024).read_to_string()?;
-    let pq_sig = agent.get(&pq_asset.browser_download_url).call().context("downloading SHA256SUMS.txt.mldsa.sig")?.body_mut().with_config().limit(16 * 1024).read_to_string()?;
-    verify_signature(sums.as_bytes(), &sig, &pq_sig)?;
+    let sums = signed_sums(rel, &agent)?;
     check_version(&sums, &asset.name, &rel.version)?;
     let sha = checksum_for(&sums, &asset.name).ok_or_else(|| anyhow!("{} is not in SHA256SUMS.txt", asset.name))?;
     // Only a plain file name may come from the release.

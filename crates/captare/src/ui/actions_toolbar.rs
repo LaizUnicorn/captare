@@ -26,7 +26,8 @@ impl Global for ToolbarHandle {}
 struct Toolbar {
     /// As the window is now; the settings may have changed since.
     size: Size<Pixels>,
-    #[cfg(windows)]
+    /// Whether it stays on top now (Windows: its z-order; elsewhere: the kind of window it
+    /// was opened as).
     on_top: bool,
     /// Counts moves, so only the last one is saved.
     moves: u64,
@@ -47,6 +48,8 @@ fn close(cx: &mut App) {
     }
     cx.set_global(ToolbarHandle(None));
     crate::app::sync_tray(cx);
+    // The Show Toolbar switch in Settings reads whether it is open.
+    cx.refresh_windows();
 }
 
 /// Whether a thin line separates button `i` from the one before it: another kind of action.
@@ -138,8 +141,8 @@ pub fn open(cx: &mut App) {
             .detach();
             Toolbar {
                 size: s,
-                #[cfg(windows)]
-                on_top: true,
+                // Windows: `toast_window` below puts it on top; it is set right after.
+                on_top: cfg!(windows) || c.stay_on_top,
                 moves: 0,
             }
         })
@@ -152,7 +155,16 @@ pub fn open(cx: &mut App) {
                     captare_capture::frameless_window(hwnd);
                     // Never takes the focus, so "Active Window" means the user's window.
                     captare_capture::toast_window(hwnd);
-                    let _ = h.update(cx, |_, _, cx| cx.notify());
+                    // That made it topmost, possibly after the first render already
+                    // applied "Stay on Top" off: apply the setting again now.
+                    let _ = h.update(cx, |v, _, cx| {
+                        let on = AppState::config(cx).actions_toolbar.stay_on_top;
+                        if !on {
+                            captare_capture::set_topmost(hwnd, false);
+                        }
+                        v.on_top = on;
+                        cx.notify();
+                    });
                 })
                 .detach();
                 if !crate::debug_hooks::flash_visible_to_capture() {
@@ -162,6 +174,7 @@ pub fn open(cx: &mut App) {
             log::info!("actions toolbar opened with {} button(s)", c.actions.len());
             cx.set_global(ToolbarHandle(Some(h)));
             crate::app::sync_tray(cx);
+            cx.refresh_windows();
         }
         Err(e) => log::error!("cannot open the actions toolbar: {e:#}"),
     }
@@ -217,6 +230,19 @@ impl Toolbar {
             {
                 self.on_top = on_top;
                 cx.spawn(async move |_, _| captare_capture::set_topmost(hwnd, on_top)).detach();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let on_top = AppState::config(cx).actions_toolbar.stay_on_top;
+            if self.on_top != on_top {
+                // Here staying on top is the kind of window, fixed when it opens: open it
+                // again (at the same place) to follow the setting.
+                self.on_top = on_top;
+                cx.defer(|cx| {
+                    close(cx);
+                    open(cx);
+                });
             }
         }
     }

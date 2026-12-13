@@ -29,8 +29,10 @@ use x11rb::{
     xcb_ffi::XCBConnection,
 };
 
+use calloop::LoopHandle;
 use std::{
-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
+    cell::{Cell, RefCell},
+    ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
 };
 
 use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
@@ -317,6 +319,69 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
     xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
+    /// Whether GPUI wants frames; drives the client's refresh timer.
+    pub(crate) frames: Rc<FrameDemand>,
+}
+
+/// Lets the client's per-window refresh timer stop while the window has nothing to draw.
+///
+/// Upstream the timer ticked at the monitor's refresh rate for as long as the window was
+/// visible. Now it parks after a tick in which GPUI asked for no further frame, and
+/// `schedule_frame` (which GPUI calls whenever a window is dirty, animating or has next-frame
+/// callbacks) restarts it, like the Wayland backend's frame loop.
+pub(crate) struct FrameDemand {
+    /// GPUI asked for a frame since the last tick began.
+    requested: Cell<bool>,
+    /// The refresh timer is stopped because the window was idle. Not set while the window is
+    /// hidden or not mapped yet: showing it starts the timer anyway.
+    parked: Cell<bool>,
+    loop_handle: LoopHandle<'static, ()>,
+    client: X11ClientStatePtr,
+    x_window: xproto::Window,
+}
+
+impl FrameDemand {
+    fn new(
+        loop_handle: LoopHandle<'static, ()>,
+        client: X11ClientStatePtr,
+        x_window: xproto::Window,
+    ) -> Self {
+        Self {
+            requested: Cell::new(false),
+            parked: Cell::new(false),
+            loop_handle,
+            client,
+            x_window,
+        }
+    }
+
+    /// Asks for a frame, restarting a parked refresh timer from the event loop (an idle
+    /// callback, since the caller may hold the client's state).
+    pub(crate) fn request(&self) {
+        self.requested.set(true);
+        if self.parked.replace(false) {
+            let client = self.client.clone();
+            let x_window = self.x_window;
+            self.loop_handle.insert_idle(move |_| {
+                if let Some(client) = client.get_client() {
+                    client.0.borrow_mut().resume_refresh_loop(x_window);
+                }
+            });
+        }
+    }
+
+    /// Called as a tick begins: the tick serves the frame asked for so far.
+    pub(crate) fn begin_tick(&self) {
+        self.requested.set(false);
+    }
+
+    pub(crate) fn is_requested(&self) -> bool {
+        self.requested.get()
+    }
+
+    pub(crate) fn set_parked(&self, parked: bool) {
+        self.parked.set(parked);
+    }
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -951,8 +1016,11 @@ impl X11Window {
         parent_window: Option<X11WindowStatePtr>,
         supports_xinput_gestures: bool,
         is_bgr: bool,
+        loop_handle: LoopHandle<'static, ()>,
     ) -> anyhow::Result<Self> {
+        let frames = Rc::new(FrameDemand::new(loop_handle, client.clone(), x_window));
         let ptr = X11WindowStatePtr {
+            frames,
             state: Rc::new(RefCell::new(X11WindowState::new(
                 handle,
                 client,
@@ -1066,6 +1134,12 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    /// Whether the refresh timer must keep ticking: GPUI asked for another frame, or a GPU
+    /// recovery still needs a forced frame.
+    pub(crate) fn wants_frame(&self) -> bool {
+        self.frames.is_requested() || self.state.borrow().force_render_after_recovery
+    }
+
     /// Whether to focus this window now that it is mapped (asked once).
     pub(crate) fn take_focus_on_map(&self) -> bool {
         std::mem::take(&mut self.state.borrow_mut().focus_on_map)
@@ -1768,6 +1842,10 @@ impl PlatformWindow for X11Window {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.callbacks.borrow_mut().request_frame = Some(callback);
+    }
+
+    fn schedule_frame(&self) {
+        self.0.frames.request();
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>) {

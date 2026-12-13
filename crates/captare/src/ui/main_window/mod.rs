@@ -35,8 +35,16 @@ mod zoom;
 pub struct MainWindow {
     page: Page,
     history: Vec<HistoryEntry>,
-    /// Ids in `history` that have a thumbnail file (checked once per load, not per frame).
+    /// The picture each entry's card shows (its thumbnail, else a small enough image).
+    /// Looked up for the rows on screen only, once each (again after the history changes).
     thumbs: std::collections::HashMap<i64, std::path::PathBuf>,
+    /// Entries whose picture is looked up already (or being looked up).
+    thumbs_checked: std::collections::HashSet<i64>,
+    /// What is on disk for the previewed entry (not looked up on every frame).
+    on_disk: crate::ui::history_window::OnDisk,
+    /// The pictures this window (and its full-screen preview) shows from files: bounded,
+    /// freed when the window closes.
+    pub(super) images: gpui::Entity<crate::ui::bounded_images::BoundedImageCache>,
     history_kind: Option<EntryKind>,
     history_dirty: bool,
     /// The search the shown entries match (for the empty-state message).
@@ -49,6 +57,8 @@ pub struct MainWindow {
     history_error: Option<String>,
     /// Scroll state of the virtualized card grid.
     history_scroll: gpui::UniformListScrollHandle,
+    /// The Home view and layout drawn last (another one keeps the top entry in sight).
+    home_shown: Option<(captare_core::config::HomeView, history::Layout)>,
     /// Index into `history` shown in the full-size preview.
     preview: Option<usize>,
     /// Zoom and pan of the preview.
@@ -196,6 +206,9 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 page: page.unwrap_or(Page::History),
                 history: vec![],
                 thumbs: Default::default(),
+                thumbs_checked: Default::default(),
+                on_disk: Default::default(),
+                images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,
                 history_dirty: true,
                 history_search: String::new(),
@@ -203,6 +216,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 history_load: 0,
                 history_error: None,
                 history_scroll: gpui::UniformListScrollHandle::new(),
+                home_shown: None,
                 dest_kind: DataKind::Image,
                 configuring: None,
                 hk: Default::default(),
@@ -247,7 +261,9 @@ pub fn show(page: Option<Page>, cx: &mut App) {
             crate::ui::csd::on_close(window, cx, move |_, cx| {
                 let _ = this.update(cx, |mw, cx| mw.cancel_recording(cx));
                 flush_edits(cx);
-                if AppState::config(cx).general.close_to_tray {
+                // Only with a tray icon to bring it back: without one the hidden window
+                // would leave Captare running with no way to reach it.
+                if AppState::config(cx).general.close_to_tray && crate::app::tray_shown(cx) {
                     return true;
                 }
                 cx.defer(crate::app::ask_then_quit);
@@ -394,6 +410,8 @@ enum MenuKey {
     HotkeyTask(Option<usize>),
     /// A drop-down choice in Settings.
     Choice(ChoiceMenu),
+    /// Home: the View menu.
+    HomeView,
 }
 
 /// Settings drop-downs that pick one value from a list.
@@ -438,9 +456,19 @@ enum Nav {
     Sep,
 }
 
-/// The sidebar menu (ShareX's main window menu strip). Entries after the first
-/// separator are drawn lighter.
-fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
+/// The sidebar menu (ShareX's main window menu strip) as shown now. Entries after the
+/// first separator are drawn lighter. Rows that are hidden are left out here, not when
+/// drawing, so a row's place in this list is its place in the sidebar (the flyouts are
+/// placed beside their row by it).
+fn nav_items(cx: &App) -> Vec<(Nav, &'static str, &'static str)> {
+    let mut items = all_nav_items();
+    if !crate::ui::archive_window::available(cx) {
+        items.retain(|(n, ic, _)| !(matches!(n, Nav::Call(_)) && *ic == "archive"));
+    }
+    items
+}
+
+fn all_nav_items() -> Vec<(Nav, &'static str, &'static str)> {
     use HotkeyAction as A;
     vec![
         (Nav::Page(Page::History), "home", tr("Home")),
@@ -469,8 +497,8 @@ fn nav_items() -> Vec<(Nav, &'static str, &'static str)> {
     ]
 }
 
-fn nav_index(f: Flyout) -> usize {
-    nav_items().iter().position(|(n, _, _)| matches!(n, Nav::Flyout(x) if *x == f)).unwrap_or(0)
+fn nav_index(f: Flyout, cx: &App) -> usize {
+    nav_items(cx).iter().position(|(n, _, _)| matches!(n, Nav::Flyout(x) if *x == f)).unwrap_or(0)
 }
 
 /// ShareX's Debug menu, with the folder, the report and the way to report a problem.
@@ -594,8 +622,8 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn flyout_anchor(&self, f: Flyout, window: &Window) -> Anchor {
-        let i = nav_index(f);
+    fn flyout_anchor(&self, f: Flyout, window: &Window, cx: &App) -> Anchor {
+        let i = nav_index(f, cx);
         let top = match self.nav_scroll.bounds_for_item(i) {
             Some(b) => f32::from(b.origin.y) + f32::from(self.nav_scroll.offset().y),
             None => {
@@ -658,6 +686,8 @@ impl MainWindow {
 
 impl MainWindow {
     fn load_history(&mut self, cx: &mut Context<Self>, search: String) {
+        // The history changed (not only the search): pictures and files are looked up again.
+        let changed = self.history_dirty;
         self.history_dirty = false;
         self.history_load += 1;
         let load = self.history_load;
@@ -666,21 +696,7 @@ impl MainWindow {
         let q = HistoryQuery { search: Some(search.clone()), kind, limit: HOME_LIMIT, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
-                .background_spawn(async move {
-                    let entries = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?;
-                    // The saved thumbnail, or the image itself when thumbnails aren't kept.
-                    let thumbs: std::collections::HashMap<i64, std::path::PathBuf> = entries
-                        .iter()
-                        .filter_map(|e| {
-                            let t = crate::pipeline::thumbnail_path(e.id);
-                            if t.exists() {
-                                return Some((e.id, t));
-                            }
-                            e.file_path.clone().filter(|p| e.kind == EntryKind::Image && p.is_file()).map(|p| (e.id, p))
-                        })
-                        .collect();
-                    anyhow::Ok((entries, thumbs))
-                })
+                .background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?) })
                 .await;
             let _ = this.update(cx, |mw, cx| {
                 // A later search (or reload) already asked again: its answer counts.
@@ -689,7 +705,7 @@ impl MainWindow {
                 }
                 mw.history_loading = false;
                 mw.history_search = search;
-                let (entries, thumbs) = match res {
+                let entries = match res {
                     Ok(r) => {
                         mw.history_error = None;
                         r
@@ -704,7 +720,13 @@ impl MainWindow {
                 let shown = mw.preview.and_then(|i| mw.history.get(i)).map(|e| e.id);
                 mw.history = entries;
                 mw.marked.retain(|id| mw.history.iter().any(|e| e.id == *id));
-                mw.thumbs = thumbs;
+                if changed {
+                    // Shown as they were until looked up again: nothing flickers.
+                    let ids: std::collections::HashSet<i64> = mw.history.iter().map(|e| e.id).collect();
+                    mw.thumbs.retain(|id, _| ids.contains(id));
+                    mw.thumbs_checked.clear();
+                    mw.on_disk.forget();
+                }
                 if let Some(id) = shown {
                     match mw.history.iter().position(|e| e.id == id) {
                         Some(i) => mw.preview = Some(i),
@@ -856,7 +878,7 @@ impl Render for MainWindow {
         let lightbox = shown.filter(|_| !self.preview_is_fullscreen()).map(|(i, e)| self.lightbox(i, e, sf, &t, cx));
         let menu_items = match self.menu.open.clone() {
             Some(MenuKey::Flyout(f)) => {
-                self.menu.anchor = self.flyout_anchor(f, window);
+                self.menu.anchor = self.flyout_anchor(f, window, cx);
                 Some((self.flyout_items(f, cx), SIDEBAR_W))
             }
             Some(MenuKey::History(id)) => match self.history_menu(id, cx) {
@@ -870,6 +892,7 @@ impl Render for MainWindow {
             Some(MenuKey::FileManager) => Some((self.file_manager_menu(cx), 0.0)),
             Some(MenuKey::HotkeyTask(i)) => Some((self.hotkey_task_menu(i, cx), 0.0)),
             Some(MenuKey::Choice(which)) => Some((self.choice_menu(which, cx), 0.0)),
+            Some(MenuKey::HomeView) => Some((self.home_view_menu(cx), 0.0)),
             None => None,
         };
         let ent = cx.entity();
@@ -895,12 +918,25 @@ impl Render for MainWindow {
         };
         let sidebar = self.sidebar(&t, window, cx);
         let root = div()
+            .image_cache(self.images.clone())
             .id("main-root")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|mw, ev: &gpui::KeyDownEvent, window, cx| {
                 // Hotkey Settings is recording a hotkey: every key goes to it.
                 if mw.record_key(&ev.keystroke, cx) {
                     cx.stop_propagation();
+                    return;
+                }
+                // Home: Ctrl+Shift+1 to 8 pick the view, as in File Explorer.
+                if mw.page == Page::History
+                    && let Some(v) = history::home_view_key(&ev.keystroke)
+                {
+                    if !ev.is_held {
+                        mw.menu.close();
+                        history::set_home_view(v, cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if mw.focus.is_focused(window) && mw.history_key(ev, window, cx) {

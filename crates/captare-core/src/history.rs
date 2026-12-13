@@ -399,7 +399,9 @@ impl History {
         let mut sql = format!("SELECT {COLS} FROM history WHERE 1=1");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         let search = q.search.as_deref().map(Search::new).filter(|s| !s.is_empty());
-        if let Some(s) = search.as_ref().filter(|s| !s.is_plain()) {
+        // SQLite's LIKE ignores case for ASCII letters only: other text is searched as
+        // wildcards are, upper or lower case.
+        if let Some(s) = search.as_ref().filter(|s| !s.is_plain() || !q.search.as_deref().unwrap_or_default().is_ascii()) {
             self.add_search(s)?;
             sql.push_str(" AND (fits(file_name) OR fits(url) OR tags_fit(tags))");
         } else if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -515,6 +517,13 @@ impl History {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// The file of every entry that has one, as recorded.
+    pub fn file_paths(&self) -> Result<Vec<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT file_path FROM history WHERE file_path IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.map(|r| r.map(PathBuf::from)).collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Every upload that has a link or a known name on its destination.
     pub fn uploads(&self) -> Result<Vec<Uploaded>> {
         let mut stmt = self.conn.prepare("SELECT id, created, url, host, remote_name, size FROM history WHERE url IS NOT NULL OR remote_name IS NOT NULL")?;
@@ -569,22 +578,22 @@ impl History {
             .optional()?)
     }
 
-    /// Archived files, newest first; `search` matches the file name or the archive name.
+    /// Archived files, newest first; `search` matches the file name or the archive's name
+    /// (not the folders it is in, which every archive there would match).
     pub fn archived_files(&self, search: Option<&str>) -> Result<Vec<ArchivedFile>> {
         let mut sql = format!("SELECT {ARCHIVE_COLS} FROM archive_files");
-        let mut args: Vec<rusqlite::types::Value> = Vec::new();
-        let parsed = search.map(Search::new).filter(|s| !s.is_empty());
-        if let Some(s) = parsed.as_ref().filter(|s| !s.is_plain()) {
-            self.add_search(s)?;
-            sql.push_str(" WHERE fits(member) OR fits(archive)");
-        } else if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
-            let pat = format!("%{}%", s.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-            sql.push_str(" WHERE member LIKE ? ESCAPE '\\' OR archive LIKE ? ESCAPE '\\'");
-            args.extend([pat.clone().into(), pat.into()]);
+        if let Some(s) = search.map(Search::new).filter(|s| !s.is_empty()) {
+            use rusqlite::functions::{Context, FunctionFlags};
+            self.add_search(&s)?;
+            let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY;
+            self.conn.create_scalar_function("archive_fits", 1, flags, move |c: &mut Context<'_>| {
+                Ok(c.get::<Option<String>>(0)?.is_some_and(|v| s.name(v.rsplit(['/', '\\']).next().unwrap_or(&v))))
+            })?;
+            sql.push_str(" WHERE fits(member) OR archive_fits(archive)");
         }
         sql.push_str(" ORDER BY modified DESC, id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(args), row_to_archived)?;
+        let rows = stmt.query_map([], row_to_archived)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -751,6 +760,10 @@ mod tests {
         assert_eq!(h.archived_files(Some("x_y")).unwrap().len(), 0);
         assert_eq!(h.archived_files(Some("a_?.*")).unwrap().len(), 1);
         assert_eq!(h.archived_files(Some("/^nothing/")).unwrap().len(), 0);
+        // Not the folders the archive is in, which every archive there would match.
+        assert_eq!(h.archived_files(Some("shots")).unwrap().len(), 0);
+        assert_eq!(h.archived_files(Some("2026-01.7Z")).unwrap().len(), 1);
+        assert_eq!(h.file_paths().unwrap(), vec![PathBuf::from("/shots/2026-01/a_b.png")]);
         // The same file for a second entry counts once; an archive on a destination apart.
         let remote = RemoteArchive { dest: "s3".into(), path: "a/2026-02.7z".into(), size: Some(7) };
         h.add_archived(&[ArchivedFile { history_id: None, ..f.clone() }, ArchivedFile { archive: "s3: a/2026-02.7z".into(), remote: Some(remote.clone()), ..f.clone() }]).unwrap();
@@ -803,6 +816,12 @@ mod tests {
         // Wildcards from user input are literal.
         let r = h.query(&HistoryQuery { search: Some("%".into()), ..Default::default() }).unwrap();
         assert!(r.is_empty());
+        // Upper or lower case beyond ASCII too.
+        h.add(&HistoryEntry::new(EntryKind::Image, "Ärger Écran.png")).unwrap();
+        for q in ["ärger", "ÉCRAN", "Ärger"] {
+            assert_eq!(h.query(&HistoryQuery { search: Some(q.into()), ..Default::default() }).unwrap().len(), 1, "{q}");
+        }
+        h.delete(6).unwrap();
         // No limit: nothing goes.
         assert!(h.trim(0).unwrap().is_empty());
         assert_eq!(h.count().unwrap(), 5);

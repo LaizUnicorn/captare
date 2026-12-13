@@ -1,5 +1,6 @@
 pub mod archive_window;
 pub mod autostart;
+pub mod bounded_images;
 pub mod capture_flash;
 pub mod changelog;
 pub mod clicks;

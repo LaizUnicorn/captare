@@ -414,7 +414,8 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
     let layout = Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
     // Start at the real pointer, so the hovered window, magnifier and hints show on the
     // monitor the mouse is on before it first moves (ShareX does the same); the primary
-    // monitor's centre where the position isn't known.
+    // monitor's centre where the position isn't known yet (on Linux it is asked for below,
+    // off the UI thread: on KDE that runs a KWin script).
     let centre = || layout.primary().map(|m| (m.logical.x as f32 + m.logical.w as f32 / 2.0, m.logical.y as f32 + m.logical.h as f32 / 2.0)).unwrap_or_default();
     #[cfg(windows)]
     let cursor = captare_capture::cursor_logical().map(|(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).unwrap_or_else(centre);
@@ -440,7 +441,7 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
             drop_patch_at: None,
         })
         .collect();
-    // Only Windows tells where the mouse is before it moves.
+    // Only Windows tells where the mouse is at once.
     let toolbar_monitor = if cfg!(windows) { shots.iter().position(|s| s.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32)) } else { None };
     let annotate = settings.annotation_toolbar && matches!(mode, OverlayMode::Region | OverlayMode::Freehand);
     let style = Style { stroke: crgba(0xef4444, 255), shadow: true, ..Default::default() };
@@ -484,6 +485,33 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         layers,
         suspended: false,
     });
+    // The window under the starting point is highlighted (and taken by Enter) before the
+    // mouse first moves.
+    session.update(cx, |s, _| s.refresh_hover());
+    #[cfg(target_os = "linux")]
+    {
+        let start = cursor;
+        let weak = session.downgrade();
+        cx.spawn(async move |cx| {
+            let Some((x, y)) = cx.background_spawn(async { captare_capture::cursor_logical() }).await else { return };
+            let _ = weak.update(cx, |s, cx| {
+                // Once the pointer has moved or a button is down, the overlay's own
+                // events know better.
+                if s.cursor != start || s.closing || s.dragging() {
+                    return;
+                }
+                let p = (x as f32 + 0.5, y as f32 + 0.5);
+                if s.layout.monitor_at(x, y).is_none() {
+                    return;
+                }
+                s.cursor = p;
+                s.toolbar_monitor = s.shots.iter().position(|m| m.monitor.logical.contains(x, y));
+                s.refresh_hover();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     let handles = open_surfaces(&session, cx);
     if handles.is_empty() {

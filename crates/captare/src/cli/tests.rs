@@ -374,3 +374,18 @@ fn replies_map_to_exit_codes() {
     assert_eq!(exit_code(&Exit::NotRunning.into()), code::NOT_RUNNING);
     assert_eq!(exit_code(&usage("x")), code::USAGE);
 }
+
+#[test]
+fn global_flags_after_an_action_are_taken() {
+    let cli = parse_from(["captare", "region", "-q", "--json"]);
+    assert!(cli.quiet && cli.json);
+    assert_eq!(app(&["region", "-q"]).0, Some(Command::Run { action: HotkeyAction::Capture(CaptureKind::Region), workflow: None }));
+    assert!(!parse_from(["captare", "region"]).quiet);
+}
+
+#[test]
+fn tables_line_up_wide_characters() {
+    assert_eq!(run::columns("abc"), 3);
+    assert_eq!(run::columns("截图"), 4);
+    assert_eq!(run::columns("e\u{301}"), 1);
+}

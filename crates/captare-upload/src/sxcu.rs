@@ -1116,7 +1116,8 @@ pub(crate) mod tests {
 
     #[test]
     fn cancelled_question_is_not_a_failure() {
-        let u = parse(&IMGUR_LIKE.replace("{filename}", "{inputbox:Title|x}")).unwrap();
+        // Nothing listens there: the question comes before anything is sent.
+        let u = parse(&IMGUR_LIKE.replace("{filename}", "{inputbox:Title|x}").replace("https://api.example.com", "http://127.0.0.1:9")).unwrap();
         let env = crate::mock::Env::new();
         let ask = |_| None;
         let ctx = UploadContext { interact: Some(&ask), ..env.ctx() };

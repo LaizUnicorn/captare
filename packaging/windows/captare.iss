@@ -1,6 +1,7 @@
 ; Inno Setup script - build with: iscc packaging\windows\captare.iss
-; (after packaging\windows\fetch-ffmpeg.ps1 target\release, which adds ffmpeg.exe)
-#define AppVersion "0.1.17"
+; (after cargo build --release -p captare -p captare-console, and
+; packaging\windows\fetch-ffmpeg.ps1 target\release, which adds ffmpeg.exe)
+#define AppVersion "0.1.18"
 [Setup]
 AppId={{6E2C8C0B-6B9B-4E0C-9F3B-0C6A3D9F2A11}
 AppName=Captare
@@ -17,9 +18,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 SetupIconFile=..\..\assets\icons\captare.ico
 UninstallDisplayIcon={app}\captare.exe
+; The install folder goes on the user's PATH (below), so open terminals hear about it.
+ChangesEnvironment=yes
 
 [Files]
 Source: "..\..\target\release\captare.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The console launcher (crates/captare-console): `captare` in cmd and PowerShell picks
+; captare.com before captare.exe and so waits for it, with its output and exit code.
+Source: "..\..\target\release\captare-console.exe"; DestDir: "{app}"; DestName: "captare.com"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 ; Screen recording and the video tools.
 Source: "..\..\target\release\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -40,6 +46,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; back when it was switched off in Captare.
 Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload"; ValueType: string; ValueData: "Upload with Captare"; Flags: uninsdeletekey; Check: WantsUploadMenu
 Root: HKCU; Subkey: "Software\Classes\*\shell\CaptareUpload\command"; ValueType: string; ValueData: """{app}\captare.exe"" upload ""%1"""; Check: WantsUploadMenu
+; The install folder on the user's own PATH, so "captare" works in any new terminal (it
+; finds captare.com). Added once if missing; taken out again on uninstall (see [Code]).
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NotOnPath(ExpandConstant('{app}'))
 
 [Run]
 ; Starts Captare when the installer finishes: a ticked box on the last page, and in silent
@@ -76,6 +85,69 @@ begin
     SuppressibleMsgBox('Captare is already installed with the .msi package. Update it with the .msi, or uninstall it in Settings > Apps first. Your settings and captures are kept.', mbError, MB_OK, IDOK);
     Result := False;
   end;
+end;
+
+{ Whether `Dir` is one of the entries of the user's PATH (any case, with or without a
+  trailing backslash). }
+function OnPath(Dir: string; Path: string): Boolean;
+var
+  Rest, Entry: string;
+  P: Integer;
+begin
+  Result := False;
+  Rest := Path + ';';
+  Dir := RemoveBackslashUnlessRoot(Dir);
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    Entry := RemoveBackslashUnlessRoot(Trim(Copy(Rest, 1, P - 1)));
+    Delete(Rest, 1, P);
+    if CompareText(Entry, Dir) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function NotOnPath(Dir: string): Boolean;
+var
+  Path: string;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+    Path := '';
+  Result := not OnPath(Dir, Path);
+end;
+
+{ Uninstalling takes the install folder off the user's PATH again, leaving every other
+  entry as it was. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Path, Rest, Entry, Kept, Dir: string;
+  P: Integer;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', Path) then
+    Exit;
+  Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if not OnPath(Dir, Path) then
+    Exit;
+  Kept := '';
+  Rest := Path + ';';
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    Entry := Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+    if (Trim(Entry) <> '') and (CompareText(RemoveBackslashUnlessRoot(Trim(Entry)), Dir) <> 0) then
+    begin
+      if Kept <> '' then
+        Kept := Kept + ';';
+      Kept := Kept + Entry;
+    end;
+  end;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Kept);
 end;
 
 function ShouldLaunch: Boolean;

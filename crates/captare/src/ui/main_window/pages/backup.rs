@@ -23,8 +23,7 @@ impl MainWindow {
         let on = crate::ui::motion::fold("set-backup", b.enabled, window, cx);
         let target = {
             let st = AppState::get(cx);
-            let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
-            crate::backup::target(&env.config, &env)
+            crate::backup::target_in(&st.config, &st.registry, &st.secrets)
         };
         let place = match &target {
             Some(t) => t.name.clone(),
@@ -186,6 +185,13 @@ impl MainWindow {
                         .child(icon_text_button("backup-now", "archive", if running { tr("Backing Up…") } else { tr("Back Up Now") }, ButtonKind::Normal, t).when(!running, |d| {
                             d.on_click(|_, _, cx| crate::backup::run(true, cx))
                         }))
+                        .when(running, |d| {
+                            d.child(button("backup-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                                log::info!("backup: cancel asked for");
+                                crate::backup::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+                                cx.refresh_windows();
+                            }))
+                        })
                         .when(b.destination.is_none(), |d| {
                             let dir = b.folder.clone();
                             d.child(icon_text_button("backup-open", "folder", tr("Open Backup Folder"), ButtonKind::Normal, t).on_click(move |_, _, cx| {

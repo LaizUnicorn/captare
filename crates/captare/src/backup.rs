@@ -158,8 +158,13 @@ pub fn targets(registry: &captare_upload::Registry, config: &Config, secrets: &S
 
 /// The backup destination in the settings, if any.
 pub fn target(cfg: &Config, env: &crate::archiving_remote::Env) -> Option<Target> {
+    target_in(cfg, &env.registry, &env.secrets)
+}
+
+/// [`target`] from borrowed parts, for the Settings page (no copy of the settings per render).
+pub fn target_in(cfg: &Config, registry: &captare_upload::Registry, secrets: &Secrets) -> Option<Target> {
     let id = cfg.backup.destination.as_deref()?;
-    let found = targets(&env.registry, cfg, &env.secrets).into_iter().find(|t| t.id == id);
+    let found = targets(registry, cfg, secrets).into_iter().find(|t| t.id == id);
     // A destination that is gone (a removed custom uploader) is reported when used.
     Some(found.unwrap_or_else(|| Target { id: id.to_string(), name: id.to_string(), reach: Reach::UploadOnly, public: true, configured: false }))
 }
@@ -183,6 +188,54 @@ pub fn check(cfg: &Config, env: &crate::archiving_remote::Env) -> Result<Option<
 /// Whether the next backup is a full one.
 pub fn next_is_full(b: &captare_core::config::BackupSettings) -> bool {
     b.last_full == 0 || b.full_every <= 1 || b.since_full + 1 >= b.full_every
+}
+
+/// What a chain of backups is of: the place, what is chosen and where it is, and whether it
+/// is encrypted. Changes-only backups make sense only on top of a full backup of the same;
+/// after any of this changes, the next backup is a full one.
+pub fn chain_key(cfg: &Config) -> String {
+    let b = &cfg.backup;
+    let place = match &b.destination {
+        None => format!("folder:{}", b.folder.display()),
+        Some(id) => format!("{id}:{}", crate::archiving_remote::start_folder(id, &cfg.uploader_options(id))),
+    };
+    format!(
+        "{place}|screenshots={}:{}|recordings={}:{}|archives={}|history={}|settings={}|encrypted={}",
+        b.include_screenshots,
+        cfg.output.screenshots_dir.display(),
+        b.include_recordings,
+        cfg.recording.output_dir.display(),
+        b.include_archives,
+        b.include_history,
+        b.include_settings,
+        b.encrypt
+    )
+}
+
+/// Whether the next backup must be a full one: by the count, because the chain changed since
+/// the last full one (`last_chain`, empty when none is known), or because no full backup is at
+/// the place (`full_there`; `None` where that can't be seen).
+fn must_be_full(b: &captare_core::config::BackupSettings, last_chain: &str, chain: &str, full_there: Option<bool>) -> bool {
+    next_is_full(b) || last_chain != chain || full_there == Some(false)
+}
+
+/// A full backup's name.
+fn is_full_name(name: &str) -> bool {
+    name.starts_with(PREFIX) && is_archive_name(name) && name[PREFIX.len()..].contains(FULL)
+}
+
+/// Whether the backup folder holds a full backup; `None` when backups go to a destination.
+fn full_in_folder(cfg: &Config) -> Option<bool> {
+    if cfg.backup.destination.is_some() {
+        return None;
+    }
+    Some(std::fs::read_dir(&cfg.backup.folder).is_ok_and(|rd| rd.flatten().any(|e| is_full_name(&e.file_name().to_string_lossy()))))
+}
+
+/// Whether the next archive backup is a full one, as far as can be told without a
+/// destination: [`next_is_full`], or the place or what is chosen changed since the last full one.
+pub fn needs_full(cfg: &Config) -> bool {
+    must_be_full(&cfg.backup, &crate::backup_mirror::last_full_chain(), &chain_key(cfg), full_in_folder(cfg))
 }
 
 /// Whether a backup is due at `now` (Unix seconds).
@@ -296,7 +349,7 @@ pub fn to_remove(names: &[String], keep: usize) -> Vec<String> {
 /// the backup, size). Nothing is written but a copy of the history, removed again.
 pub fn plan(cfg: &Config, history: &Mutex<History>) -> Result<(bool, Vec<(String, u64)>)> {
     let b = &cfg.backup;
-    let full = next_is_full(b);
+    let full = needs_full(cfg);
     let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
     let work = crate::archiving::scratch_dir().join("backup-plan");
     let _ = std::fs::remove_dir_all(&work);
@@ -364,7 +417,20 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
         return crate::backup_mirror::run(cfg, lock, history, env, target.as_ref(), now, resend_all);
     }
     let b = &cfg.backup;
-    let full = next_is_full(b);
+    // Where a full backup can be seen, one must be there for changes to build on.
+    let full_there = match (&b.destination, target.as_ref().map(|t| t.reach)) {
+        (None, _) => full_in_folder(cfg),
+        (Some(id), Some(Reach::Browse)) => {
+            let folder = crate::archiving_remote::start_folder(id, &env.config.uploader_options(id));
+            env.with(id, None, &CANCEL, |reg, ctx| browse::list(reg, id, ctx, &folder)).ok().map(|l| l.iter().any(|e| !e.is_dir && is_full_name(&e.name)))
+        }
+        _ => None,
+    };
+    let chain = chain_key(cfg);
+    let full = must_be_full(b, &crate::backup_mirror::last_full_chain(), &chain, full_there);
+    if full && !next_is_full(b) {
+        log::info!("this backup is a full one: the place or what is backed up changed since the last full one, or that one isn't there");
+    }
     let since = (!full).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(b.last_full.max(0) as u64));
     // In the folder only the holder of the lock uses: closing the Archive window or
     // starting the app removes everything else in the scratch folder.
@@ -471,6 +537,10 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             }
         }
     }
+    if full && let Err(e) = crate::backup_mirror::set_last_full_chain(chain) {
+        // The next backup is then a full one again: more to send, nothing lost.
+        log::log!(level(log::Level::Warn), "cannot note what the full backup {} holds: {e:#}", s.name);
+    }
     log::info!("backup {} made in {}: {} files, {} → {} bytes, {} old backups removed ({} ms)", s.name, s.place, s.files, s.bytes_in, s.bytes_out, s.removed, ms(t));
     Ok(s)
 }
@@ -564,6 +634,30 @@ pub(crate) mod tests {
         // The newest full backup is never removed, even with "keep 1".
         assert_eq!(to_remove(&names, 1), vec![n("2026-01-01 1200 Full"), n("2026-01-02 1200 Changes"), n("2026-01-03 1200 Changes")]);
         assert!(to_remove(&names, 10).is_empty());
+    }
+
+    #[test]
+    fn a_new_place_or_choice_starts_a_full_backup() {
+        let mut cfg = Config::default();
+        (cfg.backup.last_full, cfg.backup.since_full, cfg.backup.full_every) = (1, 1, 7);
+        let chain = chain_key(&cfg);
+        assert!(!must_be_full(&cfg.backup, &chain, &chain, None) && !must_be_full(&cfg.backup, &chain, &chain, Some(true)));
+        // The full backup is gone from the place, or none is known.
+        assert!(must_be_full(&cfg.backup, &chain, &chain, Some(false)));
+        assert!(must_be_full(&cfg.backup, "", &chain, None));
+        let changed = |f: &dyn Fn(&mut Config)| {
+            let mut c = cfg.clone();
+            f(&mut c);
+            must_be_full(&c.backup, &chain, &chain_key(&c), None)
+        };
+        assert!(changed(&|c| c.backup.folder = c.backup.folder.join("elsewhere")));
+        assert!(changed(&|c| c.backup.destination = Some("shared_folder".into())));
+        assert!(changed(&|c| c.backup.include_recordings = !c.backup.include_recordings));
+        assert!(changed(&|c| c.output.screenshots_dir = c.output.screenshots_dir.join("other")));
+        assert!(changed(&|c| c.backup.encrypt = !c.backup.encrypt));
+        // How often, or how many to keep, doesn't.
+        assert!(!changed(&|c| c.backup.keep += 1));
+        assert!(is_full_name(&n("2026-01-01 1200 Full")) && !is_full_name(&n("2026-01-01 1200 Changes")) && !is_full_name("Full.7z"));
     }
 
     #[test]

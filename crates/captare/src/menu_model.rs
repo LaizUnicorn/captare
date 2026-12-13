@@ -461,7 +461,7 @@ pub fn destinations(cx: &App) -> Vec<Entry> {
         Item::new(tr("URL Sharing Service"), "share").sub(shares).detail(name, Tone::Accent).into(),
         Entry::Separator,
         page(tr("Destination Settings…"), Page::Destinations, "settings"),
-        page(tr("Custom Uploader Settings…"), Page::CustomUploaders, "file"),
+        page(tr("Custom Uploaders…"), Page::CustomUploaders, "file"),
     ]
 }
 
@@ -500,7 +500,7 @@ pub fn tray(cx: &App) -> Vec<Entry> {
         page(tr("Hotkey Settings…"), Page::Workflows, "keyboard"),
         run(if hotkeys { tr("Disable Hotkeys") } else { tr("Enable Hotkeys") }, A::ToggleHotkeys, cx),
         page(tr("Destination Settings…"), Page::Destinations, "cloud"),
-        page(tr("Custom Uploader Settings…"), Page::CustomUploaders, "file"),
+        page(tr("Custom Uploaders…"), Page::CustomUploaders, "file"),
         Entry::Separator,
         run(tr("Screenshots Folder…"), A::OpenScreenshotsFolder, cx),
         run(tr("History…"), A::OpenHistory, cx),

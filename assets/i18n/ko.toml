@@ -431,8 +431,6 @@
 "Recording… click to stop" = "녹화 중… 클릭하여 중지"
 
 # crates/captare/src/tray.rs
-"Click to capture a region" = "클릭하여 영역 캡처"
-
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare: 녹화 중"
 
@@ -2000,8 +1998,6 @@
 "Destination Settings…" = "대상 설정…"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Custom Uploader Settings…" = "사용자 지정 업로더 설정…"
-
 # crates/captare/src/ui/main_window/menus.rs
 "Color Picker…" = "색상 선택기…"
 
@@ -2189,7 +2185,7 @@
 "Edit Image" = "이미지 편집"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Click again to confirm" = "확인하려면 다시 클릭"
+"Click Again to Confirm" = "확인하려면 다시 클릭"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Delete File and Remove from History" = "파일 삭제 및 기록에서 제거"

@@ -709,7 +709,7 @@ pub(crate) fn bar_position(m: Option<&captare_core::Monitor>, r: Rect, (w, h): (
 /// Where the bar goes when the video would show it (Linux, where it can't be left out).
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-enum Spot {
+pub(crate) enum Spot {
     /// It is outside what is recorded.
     Keep,
     /// To this monitor, which isn't recorded.
@@ -721,7 +721,7 @@ enum Spot {
 /// Where a bar at `bar` goes so it stays out of a video of `recorded` (all logical): a
 /// monitor that isn't recorded, the primary one first.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: Rect) -> Spot {
+pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: Rect) -> Spot {
     if bar.intersect(&recorded).is_none() {
         return Spot::Keep;
     }

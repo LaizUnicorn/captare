@@ -235,12 +235,30 @@ pub fn heading(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(text.into())
 }
 
-/// Beside every search box: what can be typed there, or what is wrong with the pattern.
+/// What the search box beside the help `id` looks through, said in its tooltip. Every
+/// search box has an entry here (a test checks the ids used in the code).
+fn search_scope(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "history-search-help" | "hw-search-help" => tr("Searches file names, links and tags."),
+        "archive-search-help" => tr("Searches the names of archived files and of the archives that hold them."),
+        "debug-log-search-help" => tr("Searches each message's text, its level and the part of Captare that wrote it."),
+        "fx-add-search-help" => tr("Searches effect names, in your language and in English, and what each effect does."),
+        "settings-search-help" => tr("Searches setting names, their sections and the choices they offer."),
+        _ => return None,
+    })
+}
+
+/// Beside every search box: what it searches and what can be typed there, or what is
+/// wrong with the pattern.
 pub fn search_help(id: &'static str, typed: &str, theme: &Theme) -> Stateful<Div> {
     let problem = search_problem(typed);
     let color = if problem.is_some() { theme.danger } else { theme.text_muted };
     let text = problem.unwrap_or_else(|| {
+        let scope = search_scope(id);
+        debug_assert!(scope.is_some(), "no description for the search box {id}");
         [
+            scope.unwrap_or(""),
+            "",
             tr("Type any text, or use a pattern:"),
             "",
             tr("*.png - wildcards: * is any text, ? is one character"),
@@ -545,6 +563,32 @@ pub fn soft_wrap(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Every search box says what it searches: each `search_help` id in the sources has a
+    /// description.
+    #[test]
+    fn every_search_box_says_what_it_searches() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut ids = Vec::new();
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    for part in src.split("search_help(\"").skip(1) {
+                        ids.push(part.split('"').next().unwrap().to_string());
+                    }
+                }
+            }
+        }
+        assert!(ids.len() >= 6, "found only {ids:?}");
+        for id in ids {
+            assert!(super::search_scope(&id).is_some(), "the search box {id} doesn't say what it searches");
+        }
+    }
+
     #[test]
     fn soft_wrap_breaks_long_runs_only() {
         assert_eq!(super::soft_wrap("short words stay"), "short words stay");

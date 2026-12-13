@@ -302,6 +302,7 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// Install the log. `stderr` also gets every message it wants (from `stderr_level` up).
 /// Messages are marked as the command line tool's until [`is_app`].
 pub fn init(stderr: Box<dyn Log>, stderr_level: LevelFilter, settings: Logging) {
+    LazyLock::force(&STARTED);
     let level = settings.detail.level().max(stderr_level);
     let logger = LOGGER.get_or_init(|| Logger { stderr, state: Mutex::default() });
     logger.lock().settings = Some(settings);
@@ -553,27 +554,52 @@ fn clean_dir(dir: &Path, limit: std::time::Duration, max_total: u64) -> usize {
     removed
 }
 
-/// The end of the newest log file: at most `lines` lines.
-fn tail(lines: usize) -> String {
-    let newest = std::fs::read_dir(dir())
+/// The end of the log as it was at `cut`: at most `lines` lines from that day's files,
+/// written before it. Not simply the newest file: by the time a crash is collected the new
+/// run (and any command run since) has written its own lines, and a crash late at night
+/// is in the day before's file.
+fn tail_before(dir: &Path, cut: DateTime<Local>, lines: usize) -> String {
+    // Lines start with this; the same width, so they compare as text.
+    let cut = cut.format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let day = format!("captare-{}", &cut[..10]);
+    // The day's file and the ones it was rotated into (captare-DAY.N.log), oldest first.
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".log"))
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(&day) && n.ends_with(".log")
+        })
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .max_by_key(|f| f.0);
-    let Some((_, path)) = newest else { return String::new() };
-    let read = || -> std::io::Result<Vec<u8>> {
-        let mut f = File::open(&path)?;
+        .collect();
+    files.sort();
+    let read = |path: &Path| -> std::io::Result<Vec<u8>> {
+        let mut f = File::open(path)?;
         let len = f.metadata()?.len();
-        f.seek(SeekFrom::Start(len.saturating_sub(256 * 1024)))?;
+        f.seek(SeekFrom::Start(len.saturating_sub(MAX_FILE)))?;
         let mut v = Vec::new();
-        f.take(256 * 1024).read_to_end(&mut v)?;
+        f.take(MAX_FILE).read_to_end(&mut v)?;
         Ok(v)
     };
-    let text = String::from_utf8_lossy(&read().unwrap_or_default()).into_owned();
-    let all: Vec<&str> = text.lines().collect();
-    all[all.len().saturating_sub(lines)..].join("\n")
+    let mut kept: VecDeque<String> = VecDeque::new();
+    for (_, path) in files {
+        let text = String::from_utf8_lossy(&read(&path).unwrap_or_default()).into_owned();
+        // A line without a time (the rest of a long message) goes with the line before.
+        let mut keep = false;
+        for line in text.lines() {
+            if let Some(at) = line.get(..cut.len()).filter(|t| t.as_bytes().first().is_some_and(u8::is_ascii_digit) && t.as_bytes()[4] == b'-') {
+                keep = at < cut.as_str();
+            }
+            if keep {
+                if kept.len() == lines {
+                    kept.pop_front();
+                }
+                kept.push_back(line.to_string());
+            }
+        }
+    }
+    Vec::from(kept).join("\n")
 }
 
 // ---------------------------------------------------------------------------------------
@@ -596,6 +622,9 @@ pub struct Session {
 }
 
 static CRASHED: AtomicBool = AtomicBool::new(false);
+
+/// When this process started (first asked for by [`init`]): its own lines are no crash's.
+static STARTED: LazyLock<DateTime<Local>> = LazyLock::new(Local::now);
 
 impl Session {
     /// Look at what earlier runs left, then begin this one. Only for the one running app
@@ -625,7 +654,10 @@ impl Session {
             if text.contains(CRASH_MARK) {
                 let at: DateTime<Local> = e.metadata().and_then(|m| m.modified()).map(DateTime::from).unwrap_or_else(|_| Local::now());
                 let report = dir.join(format!("crash-{}.txt", at.format("%Y-%m-%d-%H%M%S")));
-                let full = format!("{}\n\nThe last messages:\n{}\n", text.trim_end(), tail(300));
+                // The crash's own message is logged just after the report is written; this
+                // run's lines begin when it started.
+                let cut = (at + chrono::Duration::seconds(5)).min(*STARTED);
+                let full = format!("{}\n\nThe last messages:\n{}\n", text.trim_end(), tail_before(dir, cut, 300));
                 if crate::fsutil::atomic_write(&report, full.as_bytes(), 0o600).is_ok() {
                     last = Some(LastRun::Crashed(report));
                 }
@@ -779,6 +811,22 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert_eq!(clean_dir(d.path(), std::time::Duration::from_millis(1), 1000), 3);
         assert!(d.path().join("notes.txt").exists() && d.path().join("other.log").exists());
+    }
+
+    #[test]
+    fn a_crash_report_ends_with_the_crashed_runs_lines() {
+        use chrono::TimeZone;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("captare-2026-03-04.log"),
+            "2026-03-04 23:59:00.000 INFO  [app] before\n    second line\n2026-03-04 23:59:58.000 ERROR [app] boom\n2026-03-04 23:59:59.500 INFO  [app] new run\n",
+        )
+        .unwrap();
+        // The next day's file (the new run, or a command since) is not the crash's.
+        std::fs::write(d.path().join("captare-2026-03-05.log"), "2026-03-05 00:00:01.000 INFO  [app] tomorrow\n").unwrap();
+        let cut = Local.with_ymd_and_hms(2026, 3, 4, 23, 59, 59).unwrap();
+        assert_eq!(tail_before(d.path(), cut, 300), "2026-03-04 23:59:00.000 INFO  [app] before\n    second line\n2026-03-04 23:59:58.000 ERROR [app] boom");
+        assert_eq!(tail_before(d.path(), cut, 1), "2026-03-04 23:59:58.000 ERROR [app] boom");
     }
 
     #[test]

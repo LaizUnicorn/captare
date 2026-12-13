@@ -55,7 +55,7 @@ impl MainWindow {
             let confirm = self.delete_confirm;
             let ent = cx.entity();
             delete.push(
-                MenuItem::action(if confirm { tr("Click again to confirm") } else { tr("Delete File and Remove from History") }, move |_, cx| {
+                MenuItem::action(if confirm { tr("Click Again to Confirm") } else { tr("Delete File and Remove from History") }, move |_, cx| {
                     if confirm {
                         delete_entries(files.clone(), cx);
                     } else {

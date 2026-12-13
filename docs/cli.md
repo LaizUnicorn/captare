@@ -85,5 +85,16 @@ captare completions bash|zsh|fish ; captare man --dir DIR   # man pages
 ```
 
 `config` only touches `config.toml`; secrets are never printed or set from the command line.
+
+**Windows:** `captare.exe` is a windowed program, so that starting it from Explorer or at
+sign-in opens no console window, and cmd and PowerShell don't wait for such a program. The
+installers therefore put `captare.com` beside it, a small console program that the shells
+pick first when you type `captare`: it runs `captare.exe` with the same arguments, waits,
+passes on its output and exit code, lets it read the terminal (so `captare history clear`
+can ask) and passes Ctrl+C on. When a command starts the app itself (`captare`, or an action
+while Captare isn't running) the prompt comes back as soon as the app runs. Typing
+`captare.exe`, or starting it from a script by that name, still works, but the shell doesn't
+wait for it. The install folder (`%LOCALAPPDATA%\Programs\Captare`) isn't added to `PATH`;
+add it to type just `captare`, or run `captare.com` by its full path.
 The packages and `scripts/install.sh` install the completions and the manual: `man captare`, plus a
 page for every command (`man captare-capture`, `man captare-history-list`, …).

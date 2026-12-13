@@ -29,7 +29,9 @@ pub struct ProbeInfo {
     pub has_audio: bool,
 }
 
-fn file_arg(p: &Path) -> Result<String> {
+/// `file:` + the absolute path, so a name like `concat:x` or `-y` is never read as a
+/// protocol or an option. Errors on a path that is not valid UTF-8 rather than mangling it.
+pub fn file_arg(p: &Path) -> Result<String> {
     let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir()?.join(p) };
     let s = abs.to_str().context("path is not valid UTF-8")?;
     Ok(format!("file:{s}"))
@@ -275,6 +277,10 @@ fn vaapi_device() -> Option<PathBuf> {
     (128..136).map(|i| PathBuf::from(format!("/dev/dri/renderD{i}"))).find(|p| p.exists())
 }
 
+/// An ffmpeg filter that trims an odd width or height down to even (no change otherwise),
+/// for encoders that need even sizes.
+pub const EVEN_SIZE: &str = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+
 /// Build the ffmpeg argv (excluding the program) for a conversion. Public for testing.
 pub fn build_convert_args(input: &str, output: &str, o: &ConvertOptions, hw: Option<&Path>) -> Vec<String> {
     let q = o.quality.min(51);
@@ -299,8 +305,13 @@ pub fn build_convert_args(input: &str, output: &str, o: &ConvertOptions, hw: Opt
     if let Some(f) = o.fps.filter(|f| *f > 0 && *f <= 240) {
         vf.push(format!("fps={f}"));
     }
-    if let Some(w) = o.width.filter(|w| *w >= 16 && *w <= 16384) {
-        vf.push(format!("scale={w}:-2:flags=lanczos"));
+    // The MP4 and WebM encoders store colour at half size (yuv420p / nv12), so they reject
+    // an odd width or height: keep both even. A region capture is often an odd size.
+    let even = matches!(o.preset, ConvertPreset::Mp4H264 | ConvertPreset::Mp4H265 | ConvertPreset::WebmVp9 | ConvertPreset::WebmAv1);
+    match o.width.filter(|w| *w >= 16 && *w <= 16384) {
+        Some(w) => vf.push(format!("scale={}:-2:flags=lanczos", if even { w & !1 } else { w })),
+        None if even => vf.push(EVEN_SIZE.into()),
+        None => {}
     }
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     match o.preset {
@@ -676,6 +687,24 @@ mod tests {
         let (a, b) = (probe_with_ffprobe(&ffprobe, &input).unwrap(), probe_with_ffmpeg(&ffmpeg().unwrap(), &input).unwrap());
         assert_eq!((a.width, a.height, &a.codec, a.has_audio, a.fps), (b.width, b.height, &b.codec, b.has_audio, b.fps));
         assert!((a.duration_secs - b.duration_secs).abs() < 0.02, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn even_sizes_for_yuv420_encoders() {
+        let vf = |o: &ConvertOptions| {
+            let a = build_convert_args("file:/i", "file:/o", o, None);
+            a.iter().position(|x| x == "-vf").map(|i| a[i + 1].clone())
+        };
+        for preset in [ConvertPreset::Mp4H264, ConvertPreset::Mp4H265, ConvertPreset::WebmVp9, ConvertPreset::WebmAv1] {
+            assert_eq!(vf(&ConvertOptions { preset, ..Default::default() }).as_deref(), Some(EVEN_SIZE));
+            assert_eq!(vf(&ConvertOptions { preset, width: Some(321), ..Default::default() }).as_deref(), Some("scale=320:-2:flags=lanczos"));
+        }
+        // With the graphics card the trim comes before the upload.
+        let a = build_convert_args("file:/i", "file:/o", &ConvertOptions::default(), Some(Path::new("/dev/dri/renderD128"))).join(" ");
+        assert!(a.contains(&format!("-vf {EVEN_SIZE},format=nv12,hwupload")), "{a}");
+        // Formats that take any size are left alone.
+        assert_eq!(vf(&ConvertOptions { preset: ConvertPreset::Webp, ..Default::default() }), None);
+        assert_eq!(vf(&ConvertOptions { preset: ConvertPreset::Webp, width: Some(321), ..Default::default() }).as_deref(), Some("scale=321:-2:flags=lanczos"));
     }
 
     #[test]

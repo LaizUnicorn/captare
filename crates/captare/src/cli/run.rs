@@ -161,6 +161,11 @@ fn quit(timeout: Duration, out: Out) -> anyhow::Result<()> {
         }
         Delivery::Delivered(_) | Delivery::Closing => {}
     }
+    // 0: ask it to quit and don't wait (it has had no time to end yet).
+    if timeout.is_zero() {
+        out.info("Captare was asked to quit");
+        return Ok(());
+    }
     if !ipc::wait_until_gone(timeout) {
         bail!("Captare{} is still running after {:.0} s (it may be saving a recording, or asking what to do with unsaved edits)", pid.map(|p| format!(" (pid {p})")).unwrap_or_default(), timeout.as_secs_f32());
     }
@@ -179,6 +184,9 @@ struct StatusOut {
     capture_backend_setting: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quitting: Option<bool>,
+    /// Starting up: it holds the instance lock but doesn't take commands yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    starting: Option<bool>,
 }
 
 fn status(out: Out) -> anyhow::Result<()> {
@@ -189,7 +197,10 @@ fn status(out: Out) -> anyhow::Result<()> {
     };
     let Some(st) = st else {
         let setting = Config::load_strict().ok().map(|c| format!("{:?}", c.capture.backend).to_lowercase());
-        let quitting = matches!(d, Delivery::Closing);
+        // A Captare that isn't taking commands is either starting up or quitting.
+        let busy = matches!(d, Delivery::Closing);
+        let starting = busy && ipc::starting();
+        let quitting = busy && !starting;
         if out.json {
             out.json(&StatusOut {
                 running: false,
@@ -197,14 +208,21 @@ fn status(out: Out) -> anyhow::Result<()> {
                 version: Some(env!("CARGO_PKG_VERSION").into()),
                 capture_backend_setting: setting,
                 quitting: quitting.then_some(true),
+                starting: starting.then_some(true),
             });
         } else {
-            out.line(if quitting { "quitting" } else { "not running" });
+            out.line(if starting {
+                "starting"
+            } else if quitting {
+                "quitting"
+            } else {
+                "not running"
+            });
         }
         return Err(Exit::NotRunning.into());
     };
     if out.json {
-        out.json(&StatusOut { running: true, instance: Some(st), version: None, capture_backend_setting: None, quitting: None });
+        out.json(&StatusOut { running: true, instance: Some(st), version: None, capture_backend_setting: None, quitting: None, starting: None });
         return Ok(());
     }
     out.line(format!("running (pid {})", st.pid));
@@ -311,15 +329,40 @@ fn color_pick(template: Option<&str>, out: Out) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Columns `s` takes in a terminal: Chinese, Japanese and Korean characters and emoji take
+/// two, combining marks and joiners none.
+pub(super) fn columns(s: &str) -> usize {
+    s.chars()
+        .map(|c| match c as u32 {
+            0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0xFE00..=0xFE0F => 0,
+            0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F64F
+            | 0x1F900..=0x1F9FF
+            | 0x20000..=0x3FFFD => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
 /// Print rows as left-aligned columns (the last column is not padded).
 pub fn table<const N: usize>(head: &[&str; N], rows: &[[String; N]], out: Out) {
     let mut w = [0usize; N];
     for (i, h) in head.iter().enumerate() {
-        w[i] = h.chars().count();
+        w[i] = columns(h);
     }
     for r in rows {
         for (i, c) in r.iter().enumerate() {
-            w[i] = w[i].max(c.chars().count());
+            w[i] = w[i].max(columns(c));
         }
     }
     let fmt = |cells: Vec<&str>| {
@@ -329,7 +372,7 @@ pub fn table<const N: usize>(head: &[&str; N], rows: &[[String; N]], out: Out) {
                 s.push_str(c);
             } else {
                 s.push_str(c);
-                s.push_str(&" ".repeat(w[i] - c.chars().count() + 2));
+                s.push_str(&" ".repeat(w[i] - columns(c) + 2));
             }
         }
         s.trim_end().to_string()

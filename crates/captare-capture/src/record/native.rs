@@ -311,12 +311,20 @@ pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
 
 type Seen = Mutex<Vec<(&'static str, bool)>>;
 
-/// Whether `hw` encodes `codec` here: a three-frame test encode, remembered. An error
-/// when ffmpeg itself could not run.
+/// Whether `hw` encodes `codec` here: a three-frame test encode, remembered (between
+/// starts too, while ffmpeg and the graphics driver stay the same). An error when ffmpeg
+/// itself could not run.
 fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
     static SEEN: Seen = Mutex::new(Vec::new());
-    remembered(&SEEN, hw.encoder(codec), || {
-        let mut c = Command::new(ffmpeg()?);
+    let name = hw.encoder(codec);
+    remembered(&SEEN, name, || {
+        let ffmpeg = ffmpeg()?;
+        let key = saved::identity(&ffmpeg);
+        if let Some(ok) = key.as_deref().and_then(|k| saved::get(k, name)) {
+            log::debug!("{name} was tested on an earlier start with this ffmpeg and graphics driver");
+            return Ok(ok);
+        }
+        let mut c = Command::new(&ffmpeg);
         c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=256x256:r=30", "-frames:v", "3"]);
         c.args(video_args(Some(hw), codec, 23, 30, false));
         c.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -324,8 +332,90 @@ fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
         let t = std::time::Instant::now();
         let out = c.output().context("starting ffmpeg")?;
         log::debug!("test of {}: {} ({} ms) {}", hw.encoder(codec), out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
-        Ok(out.status.success())
+        let ok = out.status.success();
+        if let Some(k) = key {
+            saved::put(&k, name, ok);
+        }
+        Ok(ok)
     })
+}
+
+/// Encoder test results kept in the cache folder, so that a start doesn't run the test
+/// encodes again. They hold while ffmpeg (path, size, date) and the graphics adapters
+/// and their driver versions are the same; anything else tests again.
+mod saved {
+    use std::path::{Path, PathBuf};
+
+    fn file() -> PathBuf {
+        captare_core::paths::cache_dir().join("video-encoders.txt")
+    }
+
+    /// What the results depend on, or `None` when it can't be told (then nothing is kept).
+    pub(super) fn identity(ffmpeg: &Path) -> Option<String> {
+        let m = std::fs::metadata(ffmpeg).ok()?;
+        let modified = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        Some(format!("{} {} {modified} {}", ffmpeg.display(), m.len(), gpu_identity()?))
+    }
+
+    /// Every graphics adapter with its driver version.
+    #[cfg(windows)]
+    fn gpu_identity() -> Option<String> {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
+        let mut parts = Vec::new();
+        // SAFETY: plain DXGI enumeration; every interface is released when dropped.
+        unsafe {
+            let factory = CreateDXGIFactory1::<IDXGIFactory1>().ok()?;
+            let mut i = 0;
+            while let Ok(a) = factory.EnumAdapters1(i) {
+                i += 1;
+                let d = a.GetDesc1().ok()?;
+                let driver = a.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0);
+                parts.push(format!("{:04x}:{:04x}:{:08x}:{}:{driver:x}", d.VendorId, d.DeviceId, d.SubSysId, d.Revision));
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(","))
+    }
+
+    /// Not told here: tested at every start, as before.
+    #[cfg(not(windows))]
+    fn gpu_identity() -> Option<String> {
+        None
+    }
+
+    pub(super) fn get(key: &str, name: &str) -> Option<bool> {
+        parse(&std::fs::read_to_string(file()).ok()?, key).into_iter().find(|(n, _)| n == name).map(|(_, ok)| ok)
+    }
+
+    pub(super) fn put(key: &str, name: &str, ok: bool) {
+        let mut all = std::fs::read_to_string(file()).map(|t| parse(&t, key)).unwrap_or_default();
+        all.retain(|(n, _)| n != name);
+        all.push((name.to_string(), ok));
+        let write = || -> anyhow::Result<()> {
+            captare_core::fsutil::ensure_private_dir(&captare_core::paths::cache_dir())?;
+            Ok(captare_core::fsutil::atomic_write(&file(), format(key, &all).as_bytes(), 0o600)?)
+        };
+        if let Err(e) = write() {
+            log::debug!("encoder test results not kept: {e:#}");
+        }
+    }
+
+    /// The results saved for `key`; none when they were saved for something else.
+    pub(super) fn parse(text: &str, key: &str) -> Vec<(String, bool)> {
+        let mut lines = text.lines();
+        if lines.next() != Some(key) {
+            return Vec::new();
+        }
+        lines.filter_map(|l| l.rsplit_once(' ')).map(|(n, ok)| (n.to_string(), ok == "1")).collect()
+    }
+
+    pub(super) fn format(key: &str, all: &[(String, bool)]) -> String {
+        let mut s = format!("{key}\n");
+        for (n, ok) in all {
+            s.push_str(&format!("{n} {}\n", if *ok { 1 } else { 0 }));
+        }
+        s
+    }
 }
 
 /// `probe`'s answer for `name`, asked once. An error is not remembered: ffmpeg may be
@@ -463,6 +553,16 @@ fn last_line(log: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_encoder_results_hold_only_for_the_same_ffmpeg_and_driver() {
+        let all = vec![("h264_nvenc".to_string(), true), ("h264_amf".to_string(), false)];
+        let text = saved::format("ffmpeg 1 2 10de:2204", &all);
+        assert_eq!(saved::parse(&text, "ffmpeg 1 2 10de:2204"), all);
+        // Another ffmpeg or a driver update: tested again.
+        assert!(saved::parse(&text, "ffmpeg 1 3 10de:2204").is_empty());
+        assert!(saved::parse("", "k").is_empty());
+    }
 
     #[test]
     fn a_missing_ffmpeg_is_not_remembered() {

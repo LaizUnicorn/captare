@@ -13,6 +13,11 @@ impl Editor {
         let zoom = self.effective_zoom(window.scale_factor());
         let raw = self.to_image(ev.position, zoom);
         if ev.button == MouseButton::Middle || (ev.button == MouseButton::Left && ev.modifiers.alt) {
+            // A middle click during another drag (a shape being drawn, moved…) drops that
+            // drag the way Esc does, so its live preview and undo step don't linger.
+            if self.drag.as_ref().is_some_and(|d| !matches!(d, Drag::Pan { .. })) {
+                self.cancel_drag();
+            }
             self.drag = Some(Drag::Pan { last: ev.position });
             return;
         }
@@ -274,11 +279,7 @@ impl Editor {
             }
             Some(Drag::CutOut { start, end }) => self.cut_out(start, end, cx),
             Some(Drag::Clone { start, end }) => {
-                let (bw, bh) = self.base_size();
-                let x0 = start.x.min(end.x).clamp(0.0, bw);
-                let y0 = start.y.min(end.y).clamp(0.0, bh);
-                let x1 = start.x.max(end.x).clamp(0.0, bw);
-                let y1 = start.y.max(end.y).clamp(0.0, bh);
+                let (x0, y0, x1, y1) = box_in(start, end, self.doc.region());
                 if x1 - x0 >= 3.0 && y1 - y0 >= 3.0 {
                     let source = captare_core::Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32);
                     let off = 24.0;
@@ -289,11 +290,8 @@ impl Editor {
                 }
             }
             Some(Drag::Crop { start, end }) => {
-                let (bw, bh) = self.base_size();
-                let x0 = start.x.min(end.x).clamp(0.0, bw);
-                let y0 = start.y.min(end.y).clamp(0.0, bh);
-                let x1 = start.x.max(end.x).clamp(0.0, bw);
-                let y1 = start.y.max(end.y).clamp(0.0, bh);
+                // Within what is shown: a crop never brings back what an earlier crop removed.
+                let (x0, y0, x1, y1) = box_in(start, end, self.doc.region());
                 if x1 - x0 >= 4.0 && y1 - y0 >= 4.0 {
                     self.push_undo();
                     self.doc.crop = Some(captare_core::Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32));
@@ -355,7 +353,7 @@ impl Editor {
             "s" if ctrl && m.shift => self.action_save_as(window, cx),
             "s" if ctrl => self.action_save(window, cx),
             "u" if ctrl => self.action_upload(window, cx),
-            "p" if ctrl && m.shift => self.action_pin(cx),
+            "p" if ctrl && m.shift => self.action_pin(window, cx),
             "p" if ctrl => self.action_print(cx),
             "n" if ctrl => self.open_dialog(Dialog::NewImage),
             "o" if ctrl => self.action_open(cx),
@@ -364,6 +362,8 @@ impl Editor {
             "end" => self.reorder(Order::Bottom, cx),
             "pageup" => self.reorder(Order::Up, cx),
             "pagedown" => self.reorder(Order::Down, cx),
+            // ShareX: Enter finishes the edit. On a file that saves over it, which the
+            // Save button's tooltip tells.
             "enter" => self.action_done(window, cx),
             "space" if pipeline => self.action_done(window, cx),
             "escape" => {
@@ -407,7 +407,7 @@ impl Editor {
 
     /// Esc during a drag: drop it, and put back what it had changed (the undo step taken
     /// for it goes too).
-    fn cancel_drag(&mut self) {
+    pub(super) fn cancel_drag(&mut self) {
         match self.drag.take() {
             Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
                 if let Some(before) = self.history.pop() {
@@ -447,6 +447,14 @@ impl Editor {
         let z = self.effective_zoom(window.scale_factor());
         self.fit = false;
         self.zoom = (z * f).clamp(0.02, 32.0);
+    }
+
+    /// Zoom by `f` keeping the image point under `at` (the pointer) where it is.
+    pub(super) fn zoom_at(&mut self, f: f32, at: gpui::Point<Pixels>, window: &Window) {
+        let before = self.effective_zoom(window.scale_factor());
+        self.zoom_by(f, window);
+        let centre = (f32::from(self.canvas.origin.x) + f32::from(self.canvas.size.width) / 2.0, f32::from(self.canvas.origin.y) + f32::from(self.canvas.size.height) / 2.0);
+        self.pan = pan_keeping((f32::from(at.x), f32::from(at.y)), centre, self.pan, self.zoom / before);
     }
 
     pub(super) fn zoom_fit(&mut self) {
@@ -584,6 +592,21 @@ impl Editor {
     }
 }
 
+/// The pan that keeps the image point under `at` in place when the zoom changes by `k`. The
+/// image is centred on `centre` (the canvas centre) moved by `pan`, and every point's
+/// distance from that centre scales by `k`.
+fn pan_keeping(at: (f32, f32), centre: (f32, f32), pan: (f32, f32), k: f32) -> (f32, f32) {
+    let (cx, cy) = (centre.0 + pan.0, centre.1 + pan.1);
+    (pan.0 + (at.0 - cx) * (1.0 - k), pan.1 + (at.1 - cy) * (1.0 - k))
+}
+
+/// The box dragged from `start` to `end`, kept inside `region` (the visible part of the
+/// base): (left, top, right, bottom).
+fn box_in(start: IPoint, end: IPoint, region: captare_core::Rect) -> (f32, f32, f32, f32) {
+    let (l, t, r, b) = (region.x as f32, region.y as f32, region.right() as f32, region.bottom() as f32);
+    (start.x.min(end.x).clamp(l, r), start.y.min(end.y).clamp(t, b), start.x.max(end.x).clamp(l, r), start.y.max(end.y).clamp(t, b))
+}
+
 /// A selection box from `start` to `end` (image px) so small on the screen at `zoom` that it
 /// was a click, not a drag.
 fn marquee_is_click(start: IPoint, end: IPoint, zoom: f32) -> bool {
@@ -593,6 +616,26 @@ fn marquee_is_click(start: IPoint, end: IPoint, zoom: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_zoom_keeps_the_point_under_the_pointer() {
+        let (centre, pan, z) = ((400.0, 300.0), (30.0, -20.0), 1.0);
+        let at = (600.0, 100.0);
+        // The image point under `at`, relative to the image centre on the screen.
+        let image_point = |pan: (f32, f32), z: f32| ((at.0 - centre.0 - pan.0) / z, (at.1 - centre.1 - pan.1) / z);
+        let before = image_point(pan, z);
+        let after = image_point(pan_keeping(at, centre, pan, 2.0), z * 2.0);
+        assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3, "{before:?} {after:?}");
+        assert_eq!(pan_keeping(at, centre, pan, 1.0), pan);
+    }
+
+    #[test]
+    fn crop_boxes_stay_in_the_visible_part() {
+        let p = |x, y| IPoint::new(x, y);
+        let region = captare_core::Rect::new(100, 50, 200, 100);
+        assert_eq!(box_in(p(0.0, 0.0), p(500.0, 500.0), region), (100.0, 50.0, 300.0, 150.0));
+        assert_eq!(box_in(p(250.0, 120.0), p(150.0, 60.0), region), (150.0, 60.0, 250.0, 120.0));
+    }
 
     #[test]
     fn a_click_is_no_selection_box() {

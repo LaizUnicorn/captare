@@ -28,6 +28,14 @@ pub struct LegacyArgs {
     /// Start a new instance even if one is running (it takes over the IPC socket).
     #[arg(long)]
     pub replace: bool,
+    /// The global flags, also after the action (`captare region -q`): clap gives everything
+    /// after an unknown word to this parser.
+    #[arg(long, short = 'q')]
+    pub quiet: bool,
+    #[arg(long)]
+    pub json: bool,
+    #[arg(long, short = 'h')]
+    pub help: bool,
 }
 
 impl LegacyArgs {

@@ -51,12 +51,22 @@ pub fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
 /// config directories that may hold secrets.
 pub fn ensure_private_dir(path: &Path) -> Result<()> {
     ensure_dir(path, 0o700)?;
-    let meta = fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
-    if meta.file_type().is_symlink() {
-        return Err(Error::UnsafePath(format!("{} is a symlink", path.display())));
-    }
+    let mut meta = fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+    // A link the user made (dotfiles kept elsewhere, e.g. with stow) is followed; the
+    // checks below then apply to the folder it points to.
+    let real = if meta.file_type().is_symlink() {
+        let real = own_link_target(path, &meta)?;
+        meta = fs::metadata(&real).map_err(|e| Error::io(&real, e))?;
+        if !meta.is_dir() {
+            return Err(Error::UnsafePath(format!("{} is not a folder", real.display())));
+        }
+        real
+    } else {
+        path.to_path_buf()
+    };
     #[cfg(unix)]
     {
+        let path = real.as_path();
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
         use std::os::unix::fs::MetadataExt;
@@ -67,13 +77,38 @@ pub fn ensure_private_dir(path: &Path) -> Result<()> {
             set_mode(path, 0o700)?;
         }
     }
+    #[cfg(not(unix))]
+    let _ = (real, meta);
     Ok(())
+}
+
+/// Where a symlink at `path` (its `meta`) leads, when this user made it. A link someone
+/// else planted (in a shared folder) is refused.
+fn own_link_target(path: &Path, meta: &fs::Metadata) -> Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: getuid has no preconditions.
+        if meta.uid() != unsafe { libc::getuid() } {
+            return Err(Error::UnsafePath(format!("{} is a symlink of another user", path.display())));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    fs::canonicalize(path).map_err(|e| Error::io(path, e))
 }
 
 /// Atomically write `data` to `path` via a temporary file in the same directory and a
 /// rename. `mode` is applied to the new file before any data is written, so secrets are
-/// never readable by other users even briefly.
+/// never readable by other users even briefly. A symlink the user made at `path` stays: the
+/// file it points to is replaced (a rename would put a plain file in the link's place).
 pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
+    let target = fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| m.file_type().is_symlink())
+        .and_then(|m| own_link_target(path, &m).ok())
+        .filter(|t| t.is_file());
+    let path = target.as_deref().unwrap_or(path);
     let dir = path.parent().ok_or_else(|| Error::UnsafePath(path.display().to_string()))?;
     let name = path
         .file_name()
@@ -356,6 +391,34 @@ mod tests {
         let b = write_unique(&p, b"2").unwrap();
         assert_eq!(a, p);
         assert_eq!(b, dir.path().join("a (1).png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_settings_are_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles");
+        fs::create_dir(&real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.path().join("captare");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ensure_private_dir(&link).unwrap();
+        // The link stays; the folder it points to is made private.
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o700);
+        // A file link stays a link and its target gets the data.
+        let file = real.join("config.real.toml");
+        fs::write(&file, b"old").unwrap();
+        let file_link = link.join("config.toml");
+        std::os::unix::fs::symlink(&file, &file_link).unwrap();
+        atomic_write(&file_link, b"new", 0o600).unwrap();
+        assert!(fs::symlink_metadata(&file_link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // A link to a file elsewhere that isn't a folder is refused.
+        let not_dir = dir.path().join("not-a-dir");
+        std::os::unix::fs::symlink(&file, &not_dir).unwrap();
+        assert!(ensure_private_dir(&not_dir).is_err());
     }
 
     #[cfg(unix)]

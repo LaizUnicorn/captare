@@ -58,12 +58,31 @@ impl MainWindow {
     pub(in crate::ui::main_window) fn page_about(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let changelog = changelog_card(t, window, cx);
         let st = AppState::get(cx);
-        let backend = st.capturer.try_lock().ok().and_then(|g| g.as_ref().map(|c| pretty_backend(c.backend_name()))).unwrap_or_else(|| tr("Not Started").into());
+        // Locked: the capturer is being started (or is busy): say so and look again shortly,
+        // since nothing else repaints this page when it is done.
+        let (backend, look_again) = match st.capturer.try_lock() {
+            Ok(g) => (g.as_ref().map(|c| pretty_backend(c.backend_name())).unwrap_or_else(|| tr("Not Started").into()), false),
+            Err(std::sync::TryLockError::Poisoned(_)) => (tr("Not Started").into(), false),
+            Err(std::sync::TryLockError::WouldBlock) => (tr("Starting…").into(), true),
+        };
         let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not Active").into());
         // The desktop environment is a Linux matter.
         let session = if cfg!(target_os = "linux") { format!("{:?} ({})", captare_capture::session_kind(), captare_capture::services::current().name()) } else { format!("{:?}", captare_capture::session_kind()) };
         let (ocr, ffmpeg) = external_tools();
+        // The adapter gpui draws this window with: the graphics card, or the processor
+        // (CPU Only, or a machine without a usable graphics card).
+        let renderer = crate::render::renderer_label(window);
         let screenshots = st.config.output.screenshots_dir.clone();
+        // One timer at a time, however often the page is drawn meanwhile.
+        static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if look_again && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                LOOKING.store(false, std::sync::atomic::Ordering::Relaxed);
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         let text = |s: String| div().text_sm().child(s);
         let link = |id: &'static str, label: &'static str, url: &'static str| {
             button(id, label, ButtonKind::Ghost, t).text_color(t.accent).tooltip(tooltip_text(url)).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: url.to_string() }))
@@ -138,6 +157,7 @@ impl MainWindow {
             .child(
                 card(Some(tr("Environment")), t)
                     .child(row(tr("Session"), None, text(session), t))
+                    .child(row(tr("Rendering"), None, text(renderer), t))
                     .child(row(tr("Capture Backend"), None, text(backend), t))
                     .child(row(tr("Global Shortcuts"), None, text(hk), t))
                     .child(row(tr("OCR (Tesseract)"), None, text(if ocr { tr("Available") } else { tr("Not Installed") }.into()), t))

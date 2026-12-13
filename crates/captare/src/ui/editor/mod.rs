@@ -308,7 +308,8 @@ pub struct Editor {
     /// Replaced textures, released from the GPU atlas on the next frame.
     stale: Vec<Arc<RenderImage>>,
     live: Option<live::Live>,
-    /// Logical px per image px.
+    /// Logical px per image px; 0 until first set: actual size (one image px per device
+    /// px), which depends on the window's scale.
     zoom: f32,
     /// Effective zoom of the last frame (for work done outside `render`).
     last_zoom: f32,
@@ -371,7 +372,7 @@ impl Editor {
             render_generation: 0,
             stale: Vec::new(),
             live: None,
-            zoom: 1.0,
+            zoom: 0.0,
             last_zoom: 0.0,
             fit: prefs.zoom_to_fit,
             pan: (0.0, 0.0),
@@ -502,8 +503,10 @@ impl Editor {
                 return 1.0 / window_scale;
             }
             (cw / vw).min(ch / vh).min(1.0 / window_scale)
-        } else {
+        } else if self.zoom > 0.0 {
             self.zoom
+        } else {
+            1.0 / window_scale
         }
     }
 

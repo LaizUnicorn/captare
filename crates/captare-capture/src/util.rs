@@ -162,6 +162,60 @@ pub(crate) fn poll_readable(fd: std::os::fd::RawFd, timeout_ms: i32) -> bool {
     unsafe { libc::poll(&mut p, 1, timeout_ms) > 0 }
 }
 
+/// Wakes a thread that sleeps in [`WakePipe::wait`] until its file descriptor (an X11
+/// connection) has something or another thread calls [`WakePipe::wake`]: no timeout to
+/// poll a channel with.
+#[cfg(unix)]
+pub struct WakePipe {
+    read: std::os::fd::OwnedFd,
+    write: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl WakePipe {
+    pub fn new() -> std::io::Result<WakePipe> {
+        use std::os::fd::FromRawFd;
+        let mut fds = [0; 2];
+        // SAFETY: `fds` has room for the two descriptors pipe() writes.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: both were just opened and are owned here only.
+        let (read, write) = unsafe { (std::os::fd::OwnedFd::from_raw_fd(fds[0]), std::os::fd::OwnedFd::from_raw_fd(fds[1])) };
+        for fd in fds {
+            // SAFETY: plain flag changes on descriptors owned above.
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+        Ok(WakePipe { read, write })
+    }
+
+    /// Wake the waiting thread (a full pipe is awake already).
+    pub fn wake(&self) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: one byte from a valid buffer to a descriptor owned by self.
+        unsafe { libc::write(self.write.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+    }
+
+    /// Sleep until `fd` is readable or [`Self::wake`] was called (since the last wait).
+    /// Returns whether a wake came.
+    pub fn wait(&self, fd: std::os::fd::RawFd) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut p = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: self.read.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        // SAFETY: two valid pollfd structs; no timeout.
+        unsafe { libc::poll(p.as_mut_ptr(), 2, -1) };
+        let woken = p[1].revents != 0;
+        if woken {
+            let mut buf = [0u8; 64];
+            // SAFETY: reads into a valid buffer until the (non-blocking) pipe is empty.
+            while unsafe { libc::read(self.read.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+        }
+        woken
+    }
+}
+
 /// Locate a program in `PATH` (no shell involved).
 /// Relative `PATH` entries (`""`, `.`) are ignored so a program in the current
 /// directory is never picked up, and only executable files count.
@@ -189,6 +243,24 @@ pub fn which(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wake_ends_the_wait_and_is_used_up() {
+        use std::os::fd::AsRawFd;
+        let w = std::sync::Arc::new(WakePipe::new().unwrap());
+        // A descriptor that never has anything: only the wake can end the wait.
+        let quiet = WakePipe::new().unwrap();
+        let w2 = w.clone();
+        let t = std::thread::spawn(move || w2.wake());
+        assert!(w.wait(quiet.read.as_raw_fd()));
+        t.join().unwrap();
+        // Something to read on the descriptor: no wake.
+        w.wake();
+        w.wait(quiet.read.as_raw_fd());
+        quiet.wake();
+        assert!(!w.wait(quiet.read.as_raw_fd()));
+    }
 
     #[test]
     fn ten_bit_pixels() {

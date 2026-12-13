@@ -340,6 +340,7 @@ impl MainWindow {
                 cancel: tr("Cancel").into(),
                 danger: true,
                 checkbox: None,
+                type_to_confirm: None,
             },
             cx,
         );

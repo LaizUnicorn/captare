@@ -79,14 +79,29 @@ fn key_code(k: &str) -> Option<Code> {
     Some(c)
 }
 
+/// Posted to the hotkey thread: a command is waiting (it sleeps in GetMessageW otherwise).
+#[cfg(windows)]
+const WAKE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+#[cfg(windows)]
+fn wake(thread: u32) -> Result<()> {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    // SAFETY: posts a plain message without pointers to a thread of this process.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(thread, WAKE, WPARAM(0), LPARAM(0)) }.map_err(|e| anyhow!("cannot wake the hotkey thread: {e}"))
+}
+
 #[cfg(windows)]
 enum Cmd {
     Rebind(Vec<Binding>, mpsc::Sender<Result<()>>),
 }
 
 pub(crate) struct NativeHotkeys {
+    /// Taken on drop, so the woken thread sees the channel closed and ends.
     #[cfg(windows)]
-    tx: mpsc::Sender<Cmd>,
+    tx: Option<mpsc::Sender<Cmd>>,
+    /// The hotkey thread, woken with [`WAKE`] when a command is waiting.
+    #[cfg(windows)]
+    thread: u32,
     #[cfg(target_os = "macos")]
     state: std::sync::Mutex<MacState>,
     #[cfg(target_os = "macos")]
@@ -149,7 +164,8 @@ fn register(manager: &GlobalHotKeyManager, registered: &mut Vec<HotKey>, ids: &m
 impl NativeHotkeys {
     #[cfg(windows)]
     pub fn start(bindings: Vec<Binding>, cb: Callback) -> Result<NativeHotkeys> {
-        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE};
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_NOREMOVE};
         let (tx, rx) = mpsc::channel::<Cmd>();
         let (ready_tx, ready_rx) = mpsc::channel();
         std::thread::Builder::new().name("captare-hotkeys".into()).spawn(move || {
@@ -160,18 +176,38 @@ impl NativeHotkeys {
                     return;
                 }
             };
+            // SAFETY: no preconditions. The peek makes sure the thread has its message
+            // queue before anyone posts to it.
+            let thread = unsafe {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                GetCurrentThreadId()
+            };
             let mut registered = Vec::new();
             let mut ids = HashMap::new();
-            let _ = ready_tx.send(register(&manager, &mut registered, &mut ids, &bindings));
+            let _ = ready_tx.send(register(&manager, &mut registered, &mut ids, &bindings).map(|()| thread));
             let events = GlobalHotKeyEvent::receiver();
             loop {
-                // SAFETY: standard non-blocking message pump on this thread.
-                unsafe {
+                // Sleeps until a message comes: a hotkey (WM_HOTKEY to the manager's
+                // window, which sends the event while it is dispatched) or WAKE.
+                // SAFETY: standard message loop on the thread that owns the window.
+                let got = unsafe {
                     let mut msg = MSG::default();
-                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let got = GetMessageW(&mut msg, None, 0, 0).0;
+                    if got > 0 && !(msg.hwnd.is_invalid() && msg.message == WAKE) {
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
+                    got
+                };
+                if got == 0 {
+                    // WM_QUIT: nobody posts it, but end as asked.
+                    let _ = manager.unregister_all(&registered);
+                    return;
+                }
+                if got < 0 {
+                    // Can't wait for messages: poll as before rather than spin.
+                    std::thread::sleep(std::time::Duration::from_millis(15));
                 }
                 while let Ok(ev) = events.try_recv() {
                     if ev.state() == HotKeyState::Pressed {
@@ -181,21 +217,22 @@ impl NativeHotkeys {
                         }
                     }
                 }
-                match rx.try_recv() {
-                    Ok(Cmd::Rebind(b, reply)) => {
-                        let _ = reply.send(register(&manager, &mut registered, &mut ids, &b));
+                loop {
+                    match rx.try_recv() {
+                        Ok(Cmd::Rebind(b, reply)) => {
+                            let _ = reply.send(register(&manager, &mut registered, &mut ids, &b));
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            let _ = manager.unregister_all(&registered);
+                            return;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
                     }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        let _ = manager.unregister_all(&registered);
-                        return;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {}
                 }
-                std::thread::sleep(std::time::Duration::from_millis(15));
             }
         })?;
-        ready_rx.recv().map_err(|_| anyhow!("hotkey thread died"))??;
-        Ok(NativeHotkeys { tx })
+        let thread = ready_rx.recv().map_err(|_| anyhow!("hotkey thread died"))??;
+        Ok(NativeHotkeys { tx: Some(tx), thread })
     }
 
     #[cfg(target_os = "macos")]
@@ -224,7 +261,8 @@ impl NativeHotkeys {
         #[cfg(windows)]
         {
             let (tx, rx) = mpsc::channel();
-            self.tx.send(Cmd::Rebind(bindings, tx)).map_err(|_| anyhow!("hotkey thread gone"))?;
+            self.tx.as_ref().ok_or_else(|| anyhow!("hotkey thread gone"))?.send(Cmd::Rebind(bindings, tx)).map_err(|_| anyhow!("hotkey thread gone"))?;
+            wake(self.thread)?;
             rx.recv().map_err(|_| anyhow!("hotkey thread gone"))?
         }
         #[cfg(target_os = "macos")]
@@ -237,3 +275,13 @@ impl NativeHotkeys {
     }
 }
 
+#[cfg(windows)]
+impl Drop for NativeHotkeys {
+    fn drop(&mut self) {
+        // Close the channel first: the woken thread then releases the hotkeys and ends.
+        self.tx = None;
+        if let Err(e) = wake(self.thread) {
+            log::debug!("{e}");
+        }
+    }
+}

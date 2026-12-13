@@ -1,0 +1,6 @@
+# Tests and `cargo run` builds of this checkout never touch an installed Captare: debug
+# builds read CAPTARE_TEST_HOME (see crates/captare-core/src/paths.rs) and keep their
+# settings, history and data under target/test-home instead. A value already set in the
+# environment wins. Release builds ignore the variable.
+[env]
+CAPTARE_TEST_HOME = { value = "target/test-home", relative = true }

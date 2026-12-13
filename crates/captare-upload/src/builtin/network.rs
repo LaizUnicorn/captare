@@ -248,7 +248,6 @@ impl Uploader for Email {
                 .singlepart(Attachment::new(data.name().to_string()).body(bytes, ct)),
         )?;
         let server = ctx.opt("server");
-        crate::http::guard_test_host(server.trim().split(':').next().unwrap_or_default())?;
         let security = ctx.opt_or("security", "STARTTLS");
         let mut t = if security.eq_ignore_ascii_case("TLS") {
             SmtpTransport::relay(server.trim())?
@@ -263,6 +262,8 @@ impl Uploader for Email {
         } else {
             SmtpTransport::starttls_relay(server.trim())?
         };
+        // After the checks above (they say more), before anything connects.
+        crate::http::guard_test_host(server.trim().split(':').next().unwrap_or_default())?;
         let port = ctx.opt("port");
         if let Ok(p) = port.trim().parse::<u16>() {
             t = t.port(p);

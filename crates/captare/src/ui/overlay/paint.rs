@@ -24,25 +24,91 @@ pub(super) fn paint_dim(window: &mut Window, bounds: Bounds<Pixels>, clear: &[Bo
     if none {
         return;
     }
-    if clear.is_empty() {
-        window.paint_quad(fill(bounds, dim));
-        return;
+    let edges = |b: &Bounds<Pixels>| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.origin.x + b.size.width), f32::from(b.origin.y + b.size.height));
+    let holes: Vec<_> = clear.iter().map(edges).collect();
+    for (l, t, r, b) in dim_bands(edges(&bounds), &holes) {
+        window.paint_quad(fill(Bounds::from_corners(point(px(l), px(t)), point(px(r), px(b))), dim));
     }
-    // Dim the four bands around the holes' union bounding box.
-    let hole = clear.iter().skip(1).fold(clear[0], |a, b| a.union(b));
-    let hole = hole.intersect(&bounds);
-    let (l, t) = (hole.origin.x, hole.origin.y);
-    let (r, b) = (hole.origin.x + hole.size.width, hole.origin.y + hole.size.height);
-    let (bl, bt) = (bounds.origin.x, bounds.origin.y);
-    let (br, bb) = (bounds.origin.x + bounds.size.width, bounds.origin.y + bounds.size.height);
-    if hole.size.width <= px(0.0) || hole.size.height <= px(0.0) {
-        window.paint_quad(fill(bounds, dim));
-        return;
+}
+
+/// The parts of `area` outside every hole, as rectangles that don't overlap (overlapping
+/// quads would dim twice). Each hole stays clear on its own: with several areas selected
+/// (Ctrl+drag) the screen between them stays dimmed, as it isn't captured. Edges are
+/// `(left, top, right, bottom)`.
+pub(super) fn dim_bands(area: (f32, f32, f32, f32), holes: &[(f32, f32, f32, f32)]) -> Vec<(f32, f32, f32, f32)> {
+    let (al, at, ar, ab) = area;
+    let holes: Vec<_> = holes.iter().map(|&(l, t, r, b)| (l.max(al), t.max(at), r.min(ar), b.min(ab))).filter(|&(l, t, r, b)| l < r && t < b).collect();
+    // Vertical strips between the holes' left and right edges; in each one the gaps
+    // between the holes it crosses are dimmed. Neighbouring strips with the same gaps are
+    // joined, so one hole gives the usual four bands.
+    let mut xs: Vec<f32> = holes.iter().flat_map(|h| [h.0, h.2]).chain([al, ar]).collect();
+    xs.sort_by(f32::total_cmp);
+    xs.dedup();
+    let mut out: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut prev: Option<(f32, Vec<(f32, f32)>)> = None;
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let mut spans: Vec<(f32, f32)> = holes.iter().filter(|h| h.0 <= x0 && h.2 >= x1).map(|h| (h.1, h.3)).collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut gaps = Vec::new();
+        let mut y = at;
+        for (t, b) in spans {
+            if t > y {
+                gaps.push((y, t));
+            }
+            y = y.max(b);
+        }
+        if y < ab {
+            gaps.push((y, ab));
+        }
+        match &mut prev {
+            Some((_, g)) if *g == gaps => {}
+            _ => {
+                if let Some((from, g)) = prev.take() {
+                    out.extend(g.into_iter().map(|(t, b)| (from, t, x0, b)));
+                }
+                prev = Some((x0, gaps));
+            }
+        }
     }
-    window.paint_quad(fill(Bounds::from_corners(point(bl, bt), point(br, t)), dim));
-    window.paint_quad(fill(Bounds::from_corners(point(bl, b), point(br, bb)), dim));
-    window.paint_quad(fill(Bounds::from_corners(point(bl, t), point(l, b)), dim));
-    window.paint_quad(fill(Bounds::from_corners(point(r, t), point(br, b)), dim));
+    if let Some((from, g)) = prev {
+        out.extend(g.into_iter().map(|(t, b)| (from, t, ar, b)));
+    }
+    out
+}
+
+#[cfg(test)]
+mod dim_tests {
+    use super::dim_bands;
+
+    fn area(v: &[(f32, f32, f32, f32)]) -> f32 {
+        v.iter().map(|(l, t, r, b)| (r - l) * (b - t)).sum()
+    }
+
+    #[test]
+    fn each_hole_stays_clear_and_only_the_rest_is_dimmed() {
+        let screen = (0.0, 0.0, 100.0, 100.0);
+        assert_eq!(dim_bands(screen, &[]), vec![screen]);
+        // One hole: four bands, as before.
+        let one = dim_bands(screen, &[(10.0, 10.0, 30.0, 40.0)]);
+        assert_eq!(one.len(), 4);
+        assert_eq!(area(&one), 10000.0 - 600.0);
+        // Two apart: the screen between them is dimmed too (it used to be left clear as
+        // part of their bounding box).
+        let two = dim_bands(screen, &[(10.0, 10.0, 20.0, 20.0), (60.0, 60.0, 80.0, 90.0)]);
+        assert_eq!(area(&two), 10000.0 - 100.0 - 600.0);
+        assert!(two.iter().any(|&(l, t, r, b)| l <= 40.0 && r >= 40.0 && t <= 40.0 && b >= 40.0), "the space between is dimmed");
+        // Overlapping holes and one partly off the screen: no part dimmed twice.
+        let lap = dim_bands(screen, &[(10.0, 10.0, 50.0, 50.0), (30.0, 30.0, 70.0, 70.0), (90.0, -10.0, 120.0, 10.0)]);
+        assert_eq!(area(&lap), 10000.0 - (1600.0 + 1600.0 - 400.0) - 100.0);
+        for (i, a) in lap.iter().enumerate() {
+            for b in &lap[i + 1..] {
+                assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1, "{a:?} overlaps {b:?}");
+            }
+        }
+        // A hole covering everything leaves nothing to dim.
+        assert!(dim_bands(screen, &[(-5.0, -5.0, 200.0, 200.0)]).is_empty());
+    }
 }
 
 pub(super) fn paint_handles(window: &mut Window, s: Bounds<Pixels>, accent: Rgba) {
@@ -56,7 +122,7 @@ pub(super) fn paint_handles(window: &mut Window, s: Bounds<Pixels>, accent: Rgba
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: Point<Pixels>, pixels: &[Option<[u8; 4]>], n: u32, zoom: u32, accent: Rgba, circle: bool) {
+pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: Point<Pixels>, pixels: &[Option<[u8; 4]>], n: u32, zoom: u32, accent: Rgba, circle: bool, grid: bool) {
     let cell = zoom as f32;
     let total = n as f32 * cell;
     let (ox, oy) = mag_origin(cur, total, bounds.size);
@@ -90,44 +156,42 @@ pub(super) fn paint_magnifier(window: &mut Window, bounds: Bounds<Pixels>, cur: 
                 if near >= radius {
                     continue;
                 }
-                let poly = edge_cell(x, y, cell, (cxm, cym), radius);
-                if poly.len() >= 3 {
-                    let mut pb = PathBuilder::fill();
-                    pb.move_to(point(px(poly[0].0), px(poly[0].1)));
-                    for &(a, b) in &poly[1..] {
-                        pb.line_to(point(px(a), px(b)));
-                    }
-                    pb.close();
-                    if let Ok(path) = pb.build() {
-                        window.paint_path(path, c);
-                    }
-                }
+                fill_poly(window, &edge_cell(x, y, cell, (cxm, cym), radius), c);
                 continue;
             }
         }
         window.paint_quad(fill(q, c));
     }
-    // Pixel grid.
-    if cell >= 6.0 {
-        let g = Rgba::new(0.0, 0.0, 0.0, 0.18);
+    // What ShareX draws over the pixels (its MagnifierPixelGrid): the centre row and column
+    // tinted with the accent, the grid lines (black at alpha 75), and the centre pixel
+    // outlined black with white inside. On the round magnifier each piece is cut to the
+    // circle and drawn as a shape like the cut cells, so the lines reach the edge instead
+    // of disappearing under the outer cells.
+    let band = |x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba, window: &mut Window| {
+        if circle {
+            fill_poly(window, &clip_to_disc(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (cxm, cym), radius), color);
+        } else {
+            window.paint_quad(fill(Bounds::from_corners(point(px(x0), px(y0)), point(px(x1), px(y1))), color));
+        }
+    };
+    let c = (n / 2) as f32 * cell;
+    let tint = with_alpha(accent, 75.0 / 255.0);
+    band(ox, oy + c, ox + c, oy + c + cell, tint, window);
+    band(ox + c + cell, oy + c, ox + total, oy + c + cell, tint, window);
+    band(ox + c, oy, ox + c + cell, oy + c, tint, window);
+    band(ox + c, oy + c + cell, ox + c + cell, oy + total, tint, window);
+    if grid && cell >= 6.0 {
+        let g = Rgba::new(0.0, 0.0, 0.0, 75.0 / 255.0);
         for i in 1..n {
+            // Like ShareX's, each line is the pixel just before the cell boundary.
             let o = i as f32 * cell;
-            if circle {
-                let d = (o - radius).abs();
-                if d >= radius {
-                    continue;
-                }
-                let half = (radius * radius - d * d).sqrt();
-                window.paint_quad(fill(Bounds::new(point(px(ox + o), px(cym - half)), size(px(1.0), px(half * 2.0))), g));
-                window.paint_quad(fill(Bounds::new(point(px(cxm - half), px(oy + o)), size(px(half * 2.0), px(1.0))), g));
-            } else {
-                window.paint_quad(fill(Bounds::new(point(px(ox + o), px(oy)), size(px(1.0), px(total))), g));
-                window.paint_quad(fill(Bounds::new(point(px(ox), px(oy + o)), size(px(total), px(1.0))), g));
-            }
+            band(ox + o - 1.0, oy, ox + o, oy + total, g, window);
+            band(ox, oy + o - 1.0, ox + total, oy + o, g, window);
         }
     }
-    let c = (n / 2) as f32 * cell;
-    window.paint_quad(crate::ui::widgets::outline(Bounds::new(point(px(ox + c), px(oy + c)), size(px(cell), px(cell))), gpui::rgb(0xffffff), gpui::BorderStyle::Solid));
+    let centre = Bounds::new(point(px(ox + c - 1.0), px(oy + c - 1.0)), size(px(cell + 1.0), px(cell + 1.0)));
+    window.paint_quad(crate::ui::widgets::outline(centre, gpui::rgb(0x000000), gpui::BorderStyle::Solid));
+    window.paint_quad(crate::ui::widgets::outline(centre.dilate(px(-1.0)), gpui::rgb(0xffffff), gpui::BorderStyle::Solid));
     if circle {
         // ...and a thin black one on their edge.
         window.paint_quad(crate::ui::widgets::outline(frame, gpui::rgb(0x000000), gpui::BorderStyle::Solid).corner_radii(px(radius)));
@@ -144,6 +208,22 @@ fn edge_cell(x: f32, y: f32, cell: f32, c: (f32, f32), r: f32) -> Vec<(f32, f32)
     let e = (cell * 0.25).min(1.0);
     let (x0, y0, x1, y1) = (x - e, y - e, x + cell + e, y + cell + e);
     clip_to_disc(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], c, r)
+}
+
+/// Fill a polygon (from `clip_to_disc`); nothing when it was cut away.
+fn fill_poly(window: &mut Window, poly: &[(f32, f32)], color: Rgba) {
+    if poly.len() < 3 {
+        return;
+    }
+    let mut pb = PathBuilder::fill();
+    pb.move_to(point(px(poly[0].0), px(poly[0].1)));
+    for &(a, b) in &poly[1..] {
+        pb.line_to(point(px(a), px(b)));
+    }
+    pb.close();
+    if let Ok(path) = pb.build() {
+        window.paint_path(path, color);
+    }
 }
 
 /// The part of the convex polygon `poly` inside the circle at `c` with radius `r` (the

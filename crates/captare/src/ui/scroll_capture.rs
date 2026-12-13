@@ -346,6 +346,36 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
         }
         None => (x, y),
     };
+    // Linux can't leave the bar out of the frames, and an area too tall for room above or
+    // below it gets the bar inside: then every frame shows it (stitched into the image,
+    // and frames never look the same, so the end of the page isn't noticed). It goes to a
+    // monitor the area isn't on instead, or isn't shown: the hotkey still stops the
+    // capture, and it ends by itself at the bottom of the page. (Window units are logical
+    // units on Linux.)
+    #[cfg(target_os = "linux")]
+    let (x, y, disp, display_id) = {
+        use crate::ui::recording::{Spot, bar_spot};
+        let (mut x, mut y, mut disp, mut display_id) = (x, y, disp, display_id);
+        if let Some(layout) = crate::ui::window::known_layout() {
+            let bar = Rect::new(x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32);
+            match bar_spot(&layout.monitors, region, bar) {
+                Spot::Keep => {}
+                Spot::Move(i) => {
+                    let m = &layout.monitors[i];
+                    let b = crate::ui::window::monitor_area(m);
+                    log::info!("the scrolling capture bar goes to {}, which the area isn't on", m.name);
+                    (x, y) = (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0);
+                    disp = Some(b);
+                    display_id = crate::ui::overlay::match_display(&cx.displays(), m);
+                }
+                Spot::Hide => {
+                    log::info!("no scrolling capture bar: it would be inside the area; the hotkey stops the capture");
+                    return None;
+                }
+            }
+        }
+        (x, y, disp, display_id)
+    };
     #[allow(unused_mut)]
     let mut kind = WindowKind::PopUp;
     #[cfg(target_os = "linux")]

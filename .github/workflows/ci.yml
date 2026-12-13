@@ -42,7 +42,7 @@ jobs:
           tesseract --version
       - run: cargo test --workspace --locked
       # The ffmpeg the app fetches when there is none: still there, and it runs.
-      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
+      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   arch:
@@ -160,7 +160,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - run: cargo build --release --locked -p captare
+      # captare-console is the console launcher, installed as captare.com.
+      - run: cargo build --release --locked -p captare -p captare-console
       - name: FFmpeg for the installers
         shell: pwsh
         run: packaging\windows\fetch-ffmpeg.ps1 target\release
@@ -193,7 +194,7 @@ jobs:
           $version[0]
           cargo test --workspace --locked --no-fail-fast
       # Captare's own download of a missing ffmpeg, for real.
-      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg finds_the_published_releases
+      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg
 
   # ---- Install each package on a clean system and start it ----
 
@@ -315,6 +316,18 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
+          # The console launcher: waits, passes output and exit codes on.
+          $com = Join-Path (Split-Path $exe) 'captare.com'
+          if (-not (Test-Path $com)) { throw "not installed: $com" }
+          # The install folder is on the user's PATH.
+          $userPath = (Get-ItemProperty -Path 'HKCU:\Environment' -Name Path -ErrorAction SilentlyContinue).Path
+          if (-not ((($userPath -split ';') | ForEach-Object { $_.TrimEnd('\') }) -contains (Split-Path $exe))) { throw "the install folder is not on the user PATH: $userPath" }
+          $v = & $com --version
+          if ($LASTEXITCODE -ne 0 -or -not ($v -match 'captare')) { throw "captare.com --version: exit $LASTEXITCODE, output '$v'" }
+          & $com --no-such-option 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "captare.com with a bad option: exit $LASTEXITCODE, not 2" }
+          & $com status 2>$null
+          if ($LASTEXITCODE -ne 3) { throw "captare.com status while not running: exit $LASTEXITCODE, not 3" }
           # Recording needs the ffmpeg that comes along: a short encode with it.
           $ff = Join-Path (Split-Path $exe) 'ffmpeg.exe'
           if (-not (Test-Path $ff)) { throw "not installed: $ff" }
@@ -341,6 +354,9 @@ jobs:
           Start-Process -FilePath (Join-Path (Split-Path $exe) 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
           if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
+          if (Test-Path $com) { throw "still installed after uninstall: $com" }
+          $userPath = (Get-ItemProperty -Path 'HKCU:\Environment' -Name Path -ErrorAction SilentlyContinue).Path
+          if ((($userPath -split ';') | ForEach-Object { $_.TrimEnd('\') }) -contains (Split-Path $exe)) { throw "the install folder is still on the user PATH: $userPath" }
           if (Get-ItemProperty -Path $run -Name Captare -ErrorAction SilentlyContinue) { throw "still starts at sign-in after uninstall" }
           if (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\CaptareUpload') { throw "context menu entry left after uninstall" }
           if (Test-Path 'HKCU:\Software\Classes\AppUserModelId\io.github.captare.Captare') { throw "notification name left after uninstall" }
@@ -368,6 +384,18 @@ jobs:
           $v = Get-Content version.txt
           Write-Output $v
           if (-not ($v -match 'captare')) { throw "no version output" }
+          # The console launcher: waits, passes output and exit codes on.
+          $com = Join-Path (Split-Path $exe) 'captare.com'
+          if (-not (Test-Path $com)) { throw "not installed: $com" }
+          # The install folder is on the user's PATH.
+          $userPath = (Get-ItemProperty -Path 'HKCU:\Environment' -Name Path -ErrorAction SilentlyContinue).Path
+          if (-not ((($userPath -split ';') | ForEach-Object { $_.TrimEnd('\') }) -contains (Split-Path $exe))) { throw "the install folder is not on the user PATH: $userPath" }
+          $v = & $com --version
+          if ($LASTEXITCODE -ne 0 -or -not ($v -match 'captare')) { throw "captare.com --version: exit $LASTEXITCODE, output '$v'" }
+          & $com --no-such-option 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "captare.com with a bad option: exit $LASTEXITCODE, not 2" }
+          & $com status 2>$null
+          if ($LASTEXITCODE -ne 3) { throw "captare.com status while not running: exit $LASTEXITCODE, not 3" }
           # Recording needs the ffmpeg that comes along: a short encode with it.
           $ff = Join-Path (Split-Path $exe) 'ffmpeg.exe'
           if (-not (Test-Path $ff)) { throw "not installed: $ff" }
@@ -389,6 +417,9 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
           if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
           if (Test-Path $ff) { throw "still installed after uninstall: $ff" }
+          if (Test-Path $com) { throw "still installed after uninstall: $com" }
+          $userPath = (Get-ItemProperty -Path 'HKCU:\Environment' -Name Path -ErrorAction SilentlyContinue).Path
+          if ((($userPath -split ';') | ForEach-Object { $_.TrimEnd('\') }) -contains (Split-Path $exe)) { throw "the install folder is still on the user PATH: $userPath" }
           if (Test-Path $lnk) { throw "Start menu shortcut left after uninstall" }
           if (Get-ItemProperty -Path $run -Name Captare -ErrorAction SilentlyContinue) { throw "still starts at sign-in after uninstall" }
           Write-Output 'installed, started and uninstalled cleanly'
@@ -416,17 +447,31 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           ls dist
           test -f "dist/Captare-$version-setup.exe" && test -f "dist/Captare-$version-x64.msi"
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && ls -la
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: src
           sparse-checkout: |
             CHANGELOG.md
+            packaging/ffmpeg.json
             packaging/update-signing.pub
             packaging/update-signing-mldsa.pub
             tools/release-sign
           sparse-checkout-cone-mode: false
+      # FFmpeg updates come only with releases: ffmpeg.json names the builds this release
+      # trusts, and the signed SHA256SUMS.txt lists it and each build (ffmpeg/FILE; those
+      # files are not in the release, so check downloads with sha256sum -c --ignore-missing).
+      - name: Checksums
+        run: |
+          set -eu
+          cp src/packaging/ffmpeg.json dist/ffmpeg.json
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          jq -r '.builds[] | "\(.sha256 | ascii_downcase)  ffmpeg/\(.file)"' ffmpeg.json > ffmpeg.sums
+          if grep -Evq '^[0-9a-f]{64}  ffmpeg/[A-Za-z0-9._+-]+$' ffmpeg.sums; then echo "::error::packaging/ffmpeg.json has a bad entry"; exit 1; fi
+          cat ffmpeg.sums >> SHA256SUMS.txt
+          rm ffmpeg.sums
+          cat SHA256SUMS.txt
+          ls -la
       # Captare's updater installs only releases whose SHA256SUMS.txt is signed with this
       # key (Ed25519; the app has the public half, packaging/update-signing.pub). Without
       # the secret nothing is published: an unsigned release would be refused anyway.

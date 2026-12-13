@@ -191,11 +191,19 @@ impl Uploader for ZeroXZero {
         captare_core::logs::hide_values(token.as_deref());
         let mut r = plain_url("0x0.st", resp)?;
         if let Some(t) = token {
-            // 0x0 has no deletion URL; keep the management token in the response.
             r.response = format!("X-Token: {t}\n{}", r.response);
+            r.deletion_url = r.url.as_deref().map(|u| zero_x_zero_deletion(u, &t));
         }
         Ok(r)
     }
+}
+
+/// 0x0 deletes a file (or changes its expiry) with a POST of the management token from
+/// the upload's answer to the file's own link; no link can do that. The answer isn't kept,
+/// so the token goes into the deletion link's fragment, `<link>#token=<token>`: it stays in
+/// the history with the upload, and is never sent anywhere when the link is opened.
+fn zero_x_zero_deletion(url: &str, token: &str) -> String {
+    format!("{}#token={}", url.split('#').next().unwrap_or(url), crate::http::pct(token))
 }
 
 // ------------------------------------------------------------------------------ Pomf family

@@ -17,13 +17,15 @@ pub(super) struct VideoPlayer {
     status: String,
     close: bool,
     focus: FocusHandle,
+    /// The still pictures shown from files: freed when the window closes.
+    images: Entity<crate::ui::bounded_images::BoundedImageCache>,
 }
 
 pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     let opts = window_options(tr("Video Player"), 1000.0, 680.0, (560.0, 400.0), cx);
     let res = crate::ui::window::open(cx, opts, |window, cx| {
         let view = cx.new(|cx| {
-            let mut v = VideoPlayer { player: None, status: String::new(), close: false, focus: cx.focus_handle() };
+            let mut v = VideoPlayer { player: None, status: String::new(), close: false, focus: cx.focus_handle(), images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx) };
             let Some(f) = file else {
                 v.pick(cx);
                 return v;
@@ -126,7 +128,7 @@ impl VideoPlayer {
             .size_full()
             .into_any_element(),
             None => match path.clone().filter(|_| p.is_some_and(|p| p.is_still())) {
-                Some(f) => gpui::img(f).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
+                Some(f) => div().image_cache(self.images.clone()).size_full().child(gpui::img(f).size_full().object_fit(gpui::ObjectFit::Contain)).into_any_element(),
                 None => div()
                     .size_full()
                     .flex()

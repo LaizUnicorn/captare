@@ -378,6 +378,11 @@ pub struct General {
     /// The buttons at the top of the tray menu, in order.
     #[serde(deserialize_with = "crate::task::lenient_list")]
     pub tray_buttons: Vec<HotkeyAction>,
+    /// How windows are drawn: on the graphics card (Automatic, the default) or only on
+    /// the processor. Read when Captare starts. A key of its own, so configs saved before
+    /// it existed load as Automatic.
+    #[serde(default)]
+    pub render: RenderMode,
 }
 
 impl General {
@@ -414,6 +419,44 @@ impl ActionsToolbar {
 impl Default for ActionsToolbar {
     fn default() -> Self {
         ActionsToolbar { actions: Self::default_actions(), open_at_start: false, lock_position: false, stay_on_top: true, position: None }
+    }
+}
+
+/// How Captare's windows are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderMode {
+    /// The graphics card when there is one (software only on machines without one).
+    #[default]
+    Automatic,
+    /// Only the processor (Direct3D WARP on Windows, lavapipe/llvmpipe on Linux).
+    Cpu,
+}
+
+impl RenderMode {
+    /// The `CAPTARE_RENDER` override: `cpu` or `automatic`/`auto`/`gpu` (any case).
+    pub fn from_override(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "cpu" | "software" => Some(Self::Cpu),
+            "automatic" | "auto" | "gpu" => Some(Self::Automatic),
+            _ => None,
+        }
+    }
+
+    /// Only the `[general] render` key of the config file (Automatic when it is missing or
+    /// unreadable), for use before the app starts.
+    pub fn peek() -> Self {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct OnlyGeneral {
+            render: RenderMode,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Only {
+            general: OnlyGeneral,
+        }
+        std::fs::read_to_string(crate::paths::config_file()).ok().and_then(|t| toml::from_str::<Only>(&t).ok()).unwrap_or_default().general.render
     }
 }
 
@@ -477,6 +520,7 @@ impl Default for General {
             import_metadata: ImportMetadata::Ask,
             tray_icon_style: TrayIconStyle::Color,
             tray_buttons: General::default_tray_buttons(),
+            render: RenderMode::Automatic,
         }
     }
 }
@@ -552,6 +596,8 @@ pub struct RegionSettings {
     pub magnifier_shape: MagnifierShape,
     pub magnifier_pixels: u32,
     pub magnifier_zoom: u32,
+    /// Thin lines between the magnified pixels (ShareX always draws them).
+    pub magnifier_grid: bool,
     pub show_crosshair: bool,
     pub show_info: bool,
     pub show_fps: bool,
@@ -579,6 +625,7 @@ impl Default for RegionSettings {
             magnifier_shape: MagnifierShape::Square,
             magnifier_pixels: 15,
             magnifier_zoom: 10,
+            magnifier_grid: true,
             show_crosshair: false,
             show_info: true,
             show_fps: false,
@@ -835,6 +882,10 @@ pub struct HistorySettings {
     /// Remembered view options of the History window.
     #[serde(default)]
     pub window: HistoryViewPrefs,
+    /// How the Home page lays out the history (icons of a size, list, details…).
+    pub home_view: HomeView,
+    /// Clear History asks for the word "delete" to be typed (else a plain yes or no).
+    pub type_to_clear: bool,
 }
 
 impl Default for HistorySettings {
@@ -845,7 +896,61 @@ impl Default for HistorySettings {
             keep_thumbnails: true,
             preview_mode: PreviewMode::Fullscreen,
             window: HistoryViewPrefs::default(),
+            home_view: HomeView::default(),
+            type_to_clear: true,
         }
+    }
+}
+
+/// The layouts of the Home page, in the order of File Explorer's View menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HomeView {
+    ExtraLargeIcons,
+    #[default]
+    LargeIcons,
+    MediumIcons,
+    SmallIcons,
+    List,
+    Details,
+    Tiles,
+    Content,
+}
+
+impl HomeView {
+    pub const ALL: [HomeView; 8] = [Self::ExtraLargeIcons, Self::LargeIcons, Self::MediumIcons, Self::SmallIcons, Self::List, Self::Details, Self::Tiles, Self::Content];
+
+    /// The stable name kept in the config file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExtraLargeIcons => "extra_large_icons",
+            Self::LargeIcons => "large_icons",
+            Self::MediumIcons => "medium_icons",
+            Self::SmallIcons => "small_icons",
+            Self::List => "list",
+            Self::Details => "details",
+            Self::Tiles => "tiles",
+            Self::Content => "content",
+        }
+    }
+
+    /// The view named `s`; `None` for a name this version doesn't know.
+    pub fn from_name(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+impl Serialize for HomeView {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+/// An unknown name (a newer version's view) falls back to the default instead of making
+/// the whole config unreadable.
+impl<'de> Deserialize<'de> for HomeView {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(Self::from_name(&s).unwrap_or_default())
     }
 }
 
@@ -1852,6 +1957,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_render_mode_defaults_to_the_graphics_card_and_round_trips() {
+        assert_eq!(General::default().render, RenderMode::Automatic);
+        // Saved before the key existed: Automatic, and nothing else changes.
+        let old = Config::parse("[general]\nplay_sounds = false\ntheme = \"dark\"\n").unwrap();
+        assert_eq!(old.general.render, RenderMode::Automatic);
+        assert!(!old.general.play_sounds);
+        assert_eq!(old.general.theme, Theme::Dark);
+        let cpu = Config::parse("[general]\nrender = \"cpu\"\n").unwrap();
+        assert_eq!(cpu.general.render, RenderMode::Cpu);
+        let mut c = Config::default();
+        c.general.render = RenderMode::Cpu;
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("render = \"cpu\""), "{text}");
+        assert_eq!(Config::parse(&text).unwrap().general.render, RenderMode::Cpu);
+        assert_eq!(RenderMode::from_override(" CPU "), Some(RenderMode::Cpu));
+        assert_eq!(RenderMode::from_override("gpu"), Some(RenderMode::Automatic));
+        assert_eq!(RenderMode::from_override("auto"), Some(RenderMode::Automatic));
+        assert_eq!(RenderMode::from_override("fast"), None);
+    }
+
+    #[test]
     fn the_last_region_keeps_its_place_when_the_unit_changes() {
         let mut c = CaptureSettings::default();
         assert_eq!(c.last_region_in(1.0), None);
@@ -2082,5 +2208,40 @@ mod tests {
         let c: Config = toml::from_str("[general]\nshow_tray_icon = false\n").unwrap();
         assert!(!c.general.show_tray_icon);
         assert_eq!(c.region, RegionSettings::default());
+    }
+
+    #[test]
+    fn home_view_round_trips_and_defaults() {
+        let c = Config::default();
+        assert_eq!(c.history.home_view, HomeView::LargeIcons);
+        assert!(c.history.type_to_clear, "Clear History asks for the typed word by default");
+        for v in HomeView::ALL {
+            let mut c = Config::default();
+            c.history.home_view = v;
+            c.history.type_to_clear = false;
+            let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!(back.history.home_view, v);
+            assert!(!back.history.type_to_clear);
+            assert_eq!(HomeView::from_name(v.as_str()), Some(v));
+        }
+        // Older configs have neither; an unknown view falls back to the default.
+        let c: Config = toml::from_str("[history]\nmax_entries = 5\n").unwrap();
+        assert_eq!((c.history.home_view, c.history.type_to_clear), (HomeView::LargeIcons, true));
+        let c: Config = toml::from_str("[history]\nhome_view = \"huge_icons\"\n").unwrap();
+        assert_eq!(c.history.home_view, HomeView::LargeIcons);
+    }
+
+    #[test]
+    fn the_crosshair_is_off_by_default() {
+        assert!(!Config::default().region.show_crosshair);
+        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
+        assert!(!c.region.show_crosshair, "a config that never set it keeps the crosshair off");
+    }
+
+    #[test]
+    fn the_magnifier_grid_is_on_by_default_as_in_sharex() {
+        assert!(Config::default().region.magnifier_grid);
+        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
+        assert!(c.region.magnifier_grid, "a config that never set it shows the grid");
     }
 }

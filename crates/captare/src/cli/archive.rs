@@ -12,7 +12,7 @@ use captare_tools::archive::{self, Locked, SecretString, Unlock};
 use serde_json::json;
 
 use super::run::table;
-use super::{ArchiveArgs, ArchiveCmd, Out, usage};
+use super::{ArchiveArgs, ArchiveCmd, Out, path_text, usage};
 use crate::ui::widgets::human_size;
 
 /// "1 file", "2 files".
@@ -46,11 +46,11 @@ pub fn run(a: &ArchiveArgs, out: Out) -> anyhow::Result<()> {
         cfg.archive.older_than_days = days;
     }
     if a.dry_run {
-        let groups = captare_tools::archive::plan(&crate::archiving::roots(&cfg), cfg.archive.older_than_days);
+        let groups = crate::archiving::plan(&crate::archiving::roots(&cfg), cfg.archive.older_than_days, &Mutex::new(open_history()?))?;
         if out.json {
             let v: Vec<_> = groups
                 .iter()
-                .map(|g| json!({ "folder": g.dir, "archive": g.stem, "files": g.members.iter().map(|m| &m.path).collect::<Vec<_>>(), "bytes": g.bytes() }))
+                .map(|g| json!({ "folder": path_text(&g.dir), "archive": g.stem, "files": g.members.iter().map(|m| path_text(&m.path)).collect::<Vec<_>>(), "bytes": g.bytes() }))
                 .collect();
             out.json(&v);
         } else if groups.is_empty() {
@@ -140,7 +140,7 @@ fn list(files: bool, search: Option<&str>, out: Out) -> anyhow::Result<()> {
         if out.json {
             let v: Vec<_> = found
                 .iter()
-                .map(|f| json!({ "file": f.member, "kind": f.kind.as_str(), "bytes": f.size, "modified": f.modified.to_rfc3339(), "archive": f.archive, "destination": f.remote.as_ref().map(|r| &r.dest), "history_id": f.history_id }))
+                .map(|f| json!({ "file": f.member, "kind": f.kind.as_str(), "bytes": f.size, "modified": f.modified.to_rfc3339(), "archive": path_text(&f.archive), "destination": f.remote.as_ref().map(|r| &r.dest), "history_id": f.history_id }))
                 .collect();
             out.json(&v);
         } else if found.is_empty() {
@@ -163,7 +163,7 @@ fn list(files: bool, search: Option<&str>, out: Out) -> anyhow::Result<()> {
             .map(|a| {
                 let here = a.remote.is_none();
                 let packed = if here { std::fs::metadata(&a.archive).ok().map(|m| m.len()) } else { a.remote.as_ref().and_then(|r| r.size) };
-                json!({ "archive": a.archive, "destination": a.remote.as_ref().map(|r| &r.dest), "files": a.files, "bytes": a.bytes, "packed": packed, "encrypted": encrypted(a), "missing": here && !a.archive.is_file() })
+                json!({ "archive": path_text(&a.archive), "destination": a.remote.as_ref().map(|r| &r.dest), "files": a.files, "bytes": a.bytes, "packed": packed, "encrypted": encrypted(a), "missing": here && !a.archive.is_file() })
             })
             .collect();
         out.json(&v);
@@ -324,7 +324,7 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
         }
         let made = archive::decrypt_file(&local, &unlock, &dest).map_err(|e| explain_locked(e, pw, k))?;
         if out.json {
-            out.json(&[&made]);
+            out.json(&[path_text(&made)]);
         } else {
             out.line(made.display());
         }
@@ -333,7 +333,7 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
     if wanted.is_empty() {
         let (folder, n) = archive::extract_all(&local, &unlock, &scratch, &dest).map_err(|e| explain_locked(e, pw, k))?;
         if out.json {
-            out.json(&json!({ "folder": folder, "files": n }));
+            out.json(&json!({ "folder": path_text(&folder), "files": n }));
         } else {
             out.info(format!("Took {n} file{} out of {}", if n == 1 { "" } else { "s" }, path.display()));
             out.line(folder.display());
@@ -354,7 +354,7 @@ fn extract(name: &str, wanted: &[String], output: Option<&Path>, password_stdin:
         made.push(archive::extract(&local, member, &unlock, &scratch, &dest).map_err(|e| explain_locked(e, pw, k))?);
     }
     if out.json {
-        out.json(&made);
+        out.json(&made.iter().map(|p| path_text(p)).collect::<Vec<_>>());
     } else {
         for p in &made {
             out.line(p.display());

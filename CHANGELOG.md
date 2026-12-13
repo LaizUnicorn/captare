@@ -3,6 +3,83 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.18 - 2026-12-13
+
+### Added
+- Home: eight view types, as in File Explorer: Extra Large, Large, Medium and Small Icons,
+  List, Details, Tiles and Content, from the new View button next to Clear History or with
+  Ctrl+Shift+1-8
+- Home: Clear History asks you to type "delete" first; Settings → History switches back to
+  a plain Yes/No question
+- Every search box says what it searches, and all of them take globs and /regular
+  expressions/
+- Settings → General → Rendering: Automatic (the graphics card, the default) or CPU Only.
+  CPU Only draws every window with the processor and looks and works the same; Captare
+  also falls back to the processor by itself when no graphics card can draw
+- Settings → Magnifier Grid: thin lines between the magnified pixels, on by default as in
+  ShareX; switched off, the pixels touch. The magnifier also marks the centre row and
+  column and outlines the centre pixel as ShareX does
+- Windows: `captare.com`, a console launcher installed beside `captare.exe`. In cmd and
+  PowerShell, `captare` now waits for commands, shows their output, passes their exit code
+  on and can ask questions (`history clear`). The installers put Captare's folder on your
+  own PATH, and take it off again on uninstall
+- Archive and Backup: Cancel buttons while they run
+- `captare status` says "starting" while Captare is starting up (it said "quitting")
+
+### Improved
+- FFmpeg is updated only with Captare's releases: the builds Captare may install are listed
+  in the release's signed checksums, and anything else is refused. A new install still
+  gets FFmpeg right away
+- Archiving only packs files that are in Captare's History, never other files in the same
+  folders
+- Lighter on the processor, memory and graphics card, whichever way it draws: windows only
+  redraw when something changes (the Windows and X11 frame loops sleep while idle),
+  pictures are freed when they are no longer shown, only the monitor with the selection
+  animates on the capture screen, notifications, the folder watcher and the Linux shortcut
+  and tray threads no longer wake on timers, Home and History check files only for the
+  rows on screen, and the hardware video encoder test runs only when FFmpeg or a graphics
+  driver changed
+
+### Fixed
+- Capture screen: a click without a drag picks the window under the pointer at that moment;
+  arrow keys keep the area on the screens; several areas each get their own clear hole;
+  right-clicks on the quick-action bar no longer reach the screen below; on Linux the
+  capture flash no longer swallows clicks and the magnifier starts at the pointer; the
+  scrolling capture bar stays out of the picture
+- Editor: a middle-click during a drag no longer leaves a ghost shape; Image Effects opened
+  from the editor no longer changes your first saved preset; after Save As, Save writes to
+  the new file; step numbers start at 1; number fields wait for you to finish typing; an
+  effect that finishes during a drag no longer lands on top of it; the editor opens at true
+  100% on scaled displays and Ctrl+wheel zooms around the pointer; a new crop can't bring
+  back what an earlier crop removed; saving, copying, uploading and pinning no longer
+  freeze the window; pictures with more than 8 bits per channel or a colour profile are
+  never overwritten (the edit is saved beside them)
+- Uploads: a file name you typed is no longer replaced by a random one; Stop All no longer
+  shows error popups; an unreadable answer after an upload is not sent again; parallel
+  uploads each keep their own progress; header values with non-English letters work;
+  0x0.st keeps its management token; `captare shorten` with several links shortens each
+  one
+- History, Archive and Backup: Delete Files only takes entries off History when their file
+  was deleted; incremental backups start a new full backup when the place, the files or
+  the encryption change; mirror backups send a file again when its copy was removed, and
+  upload the new copy before deleting the old one; the archive window lists each file once
+  and no longer downloads archives just for thumbnails or freezes during a backup;
+  searching History with accented letters ignores case; 7z archives use stronger key
+  stretching; key-encrypted archives are checked in full when a key file is set
+- Main window and tools: closing the window with no tray icon no longer hides Captare for
+  good; a tray that appears later is picked up; notifications on Linux follow the Screen
+  setting and keep clear of panels; the toolbar's Stay on Top applies at once; the Show
+  Toolbar switch follows the toolbar; menus and the tray tooltip use the right labels;
+  video conversion handles odd sizes; OCR on Windows reads transparent pictures correctly
+- Core: crash reports end with the crashed run's own log lines; an update is offered in one
+  window only; settings in a symlinked folder save again; `updates.json` is written safely;
+  package manager checks no longer run on the window's thread
+- Command line: `config edit` waits for Windows 11 Notepad; `ai.max_tokens` is no longer
+  hidden as a secret; `config set` makes folders full paths; editors on PATH are found;
+  `-q` and `--json` work after a legacy action and `-q` hides the hand-over line;
+  `quit --timeout 0` doesn't wait; `--json` keeps paths that aren't UTF-8; `ocr --lang`
+  without a file explains itself; tables line up with CJK text
+
 ## 0.1.17 - 2026-12-13
 
 ### Fixed

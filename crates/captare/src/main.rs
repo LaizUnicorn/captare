@@ -29,6 +29,7 @@ mod images;
 mod import;
 mod ipc;
 mod pipeline;
+mod render;
 mod shell_integration;
 mod state;
 mod theme;
@@ -56,12 +57,14 @@ fn main() -> ExitCode {
     let plan = cli::checked_plan(&cli);
     let scripted = matches!(plan, Ok(cli::Plan::Script));
     // The app logs Captare's own messages at info; scripted commands keep stderr for
-    // results and errors (RUST_LOG still overrides).
-    let filter = if !scripted {
+    // results and errors (RUST_LOG still overrides). `-q` leaves only errors on stderr, also
+    // for an action handed to the running app ("handed to the running Captare" is info). The
+    // log file and the Logs page keep their own level.
+    let filter = if cli.quiet {
+        "error"
+    } else if !scripted {
         // Everything else (gpui, wgpu, D-Bus internals) only when it matters.
         "warn,captare=info,captare_capture=info,captare_upload=info,captare_tools=info,captare_image=info,zbus=error,tracing=error"
-    } else if cli.quiet {
-        "error"
     } else {
         "error,captare=warn,captare_capture=warn,captare_upload=warn"
     };

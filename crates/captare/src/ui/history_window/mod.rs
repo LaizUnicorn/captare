@@ -137,6 +137,13 @@ pub struct HistoryWindow {
     /// Image shown for an entry in the grid (thumbnail, or a small original), resolved
     /// when the entries load rather than on every frame.
     grid_images: HashMap<i64, PathBuf>,
+    /// What is on disk for the previewed entry (not looked up on every frame).
+    on_disk: OnDisk,
+    /// The selection and how many of its entries have their file on disk (looked up when
+    /// the selection changes, not on every frame of the panel).
+    marked_files: std::cell::RefCell<Option<(Vec<i64>, usize)>>,
+    /// The pictures this window shows from files: bounded, freed when it closes.
+    images: gpui::Entity<crate::ui::bounded_images::BoundedImageCache>,
     has_more: bool,
     loading: bool,
     /// The last query failed (shown instead of the empty state).
@@ -268,6 +275,9 @@ fn open_view(stats: bool, cx: &mut App) {
             let mut hw = HistoryWindow {
                 entries: vec![],
                 grid_images: HashMap::new(),
+                on_disk: OnDisk::default(),
+                marked_files: Default::default(),
+                images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 has_more: false,
                 loading: false,
                 error: None,
@@ -407,6 +417,8 @@ impl HistoryWindow {
                 if offset == 0 {
                     hw.entries = entries;
                     hw.grid_images.clear();
+                    hw.on_disk.forget();
+                    hw.marked_files.take();
                 } else {
                     hw.entries.extend(entries);
                 }
@@ -568,6 +580,19 @@ impl HistoryWindow {
         self.entries.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect()
     }
 
+    /// How many selected entries have their file on disk.
+    fn marked_files(&self) -> usize {
+        let mut cached = self.marked_files.borrow_mut();
+        match &*cached {
+            Some((ids, n)) if *ids == self.marked => *n,
+            _ => {
+                let n = self.entries.iter().filter(|e| self.marked.contains(&e.id) && e.file_path.as_ref().is_some_and(|p| p.exists())).count();
+                *cached = Some((self.marked.clone(), n));
+                n
+            }
+        }
+    }
+
     fn run_bulk(&mut self, action: Bulk, cx: &mut Context<Self>) {
         self.menu.close();
         let entries = self.marked_entries();
@@ -618,13 +643,16 @@ impl HistoryWindow {
                     self.close_player(cx);
                     let mut gone = Vec::new();
                     let mut failed = Vec::new();
+                    // Only entries whose file is deleted now leave History: those without a
+                    // file here (links only, files packed into archives) keep their record.
                     for e in &entries {
-                        match e.file_path.as_ref().map(std::fs::remove_file) {
-                            Some(Err(err)) if err.kind() != std::io::ErrorKind::NotFound => failed.push(format!("{}: {err}", e.file_path.as_ref().unwrap().display())),
-                            _ => gone.push(e.id),
+                        match bulk_delete_outcome(e.file_path.as_ref().map(std::fs::remove_file)) {
+                            BulkDelete::Deleted => gone.push(e.id),
+                            BulkDelete::NoFile => {}
+                            BulkDelete::Failed(err) => failed.push(format!("{}: {err}", e.file_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default())),
                         }
                     }
-                    log::info!("history: deleted the files of {} entries, {} failed", gone.len(), failed.len());
+                    log::info!("history: deleted the files of {} of {} entries, {} failed", gone.len(), entries.len(), failed.len());
                     self.forget(gone, cx);
                     if !failed.is_empty() {
                         let e = anyhow::anyhow!("{}", failed.join("; "));
@@ -1119,6 +1147,7 @@ impl HistoryWindow {
         let menu = items.map(|items| menu::render(&items, &self.menu, 0.0, window, &ent, |hw: &mut Self| &mut hw.menu, &t)).unwrap_or_default();
         let dropdown = self.dropdown.map(|(d, at)| self.dropdown_el(d, at, &t, window, cx));
         div()
+            .image_cache(self.images.clone())
             .id("history-window")
             .track_focus(&self.focus)
             .relative()
@@ -1172,7 +1201,25 @@ pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
     }
 }
 
-fn kind_label(k: EntryKind) -> &'static str {
+/// What "Delete Files from Disk" did with one entry's file.
+#[derive(Debug)]
+enum BulkDelete {
+    Deleted,
+    /// No file, or it was gone already: the entry stays in History.
+    NoFile,
+    Failed(std::io::Error),
+}
+
+fn bulk_delete_outcome(r: Option<std::io::Result<()>>) -> BulkDelete {
+    match r {
+        Some(Ok(())) => BulkDelete::Deleted,
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => BulkDelete::NoFile,
+        Some(Err(e)) => BulkDelete::Failed(e),
+        None => BulkDelete::NoFile,
+    }
+}
+
+pub(crate) fn kind_label(k: EntryKind) -> &'static str {
     match k {
         EntryKind::Image => tr("Image"),
         EntryKind::Video => tr("Video"),
@@ -1189,8 +1236,40 @@ fn grid_image(e: &HistoryEntry) -> Option<PathBuf> {
     if thumb.exists() { Some(thumb) } else { e.file_path.clone().filter(|p| e.kind == EntryKind::Image && p.exists() && small_file(p)) }
 }
 
-fn small_file(p: &PathBuf) -> bool {
-    std::fs::metadata(p).map(|m| m.len() < 8 * 1024 * 1024).unwrap_or(false)
+pub(crate) fn small_file(p: &PathBuf) -> bool {
+    std::fs::metadata(p).map(|m| m.is_file() && m.len() < 8 * 1024 * 1024).unwrap_or(false)
+}
+
+/// What is on disk for the entry being previewed: looked up when another entry (or file)
+/// is shown and when the history reloads, not on every frame the preview is drawn.
+#[derive(Default)]
+pub(crate) struct OnDisk(Option<(i64, Option<PathBuf>, OnDiskFacts)>);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct OnDiskFacts {
+    /// The entry's file, when it is there.
+    pub file: Option<PathBuf>,
+    /// Its saved thumbnail, when there is one.
+    pub thumb: Option<PathBuf>,
+    /// The file is small enough to decode for a preview.
+    pub small: bool,
+}
+
+impl OnDisk {
+    pub(crate) fn get(&mut self, e: &HistoryEntry) -> &OnDiskFacts {
+        if !matches!(&self.0, Some((id, path, _)) if *id == e.id && *path == e.file_path) {
+            let file = e.file_path.clone().filter(|p| p.exists());
+            let small = file.as_ref().is_some_and(small_file);
+            let thumb = Some(crate::pipeline::thumbnail_path(e.id)).filter(|t| t.exists());
+            self.0 = Some((e.id, e.file_path.clone(), OnDiskFacts { file, thumb, small }));
+        }
+        &self.0.as_ref().expect("just set").2
+    }
+
+    /// Look again next time (the history changed).
+    pub(crate) fn forget(&mut self) {
+        self.0 = None;
+    }
 }
 
 impl HistoryWindow {
@@ -1288,6 +1367,37 @@ fn h_stats(hist: &std::sync::Mutex<captare_core::history::History>) -> Result<Hi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_previewed_file_is_looked_up_once_per_entry() {
+        let d = tempfile::tempdir().unwrap();
+        let shot = d.path().join("shot.png");
+        std::fs::write(&shot, b"png").unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        e.id = -42;
+        e.file_path = Some(shot.clone());
+        let mut on_disk = OnDisk::default();
+        assert_eq!(on_disk.get(&e), &OnDiskFacts { file: Some(shot.clone()), thumb: None, small: true });
+        // Drawn again: not looked up again.
+        std::fs::remove_file(&shot).unwrap();
+        assert!(on_disk.get(&e).file.is_some());
+        // Another file (a rename) or a reload looks again.
+        let mut renamed = e.clone();
+        renamed.file_path = Some(d.path().join("renamed.png"));
+        assert_eq!(on_disk.get(&renamed).file, None);
+        assert!(on_disk.get(&e).file.is_none());
+        on_disk.forget();
+        assert_eq!(on_disk.get(&e), &OnDiskFacts::default());
+    }
+
+    #[test]
+    fn bulk_delete_keeps_entries_without_a_file() {
+        use std::io::{Error, ErrorKind};
+        assert!(matches!(bulk_delete_outcome(Some(Ok(()))), BulkDelete::Deleted));
+        assert!(matches!(bulk_delete_outcome(None), BulkDelete::NoFile));
+        assert!(matches!(bulk_delete_outcome(Some(Err(Error::from(ErrorKind::NotFound)))), BulkDelete::NoFile));
+        assert!(matches!(bulk_delete_outcome(Some(Err(Error::from(ErrorKind::PermissionDenied)))), BulkDelete::Failed(_)));
+    }
 
     #[test]
     fn ranges_start_in_the_past() {

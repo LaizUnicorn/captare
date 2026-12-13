@@ -105,11 +105,11 @@ impl Editor {
                     let Some(p) = files.into_iter().next() else {
                         return Ok(None);
                     };
-                    anyhow::Ok(Some(captare_image::encode::open(&p)?))
+                    anyhow::Ok(Some(Insert::new(&captare_image::encode::open(&p)?)?))
                 })
                 .await;
             let _ = this.update(cx, |e, cx| match picked {
-                Ok(Some(img)) => e.insert_image(&img, Some(at), false, cx),
+                Ok(Some(img)) => e.insert_image(img, Some(at), false, cx),
                 Ok(None) => {}
                 Err(err) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
             });
@@ -289,11 +289,9 @@ impl Editor {
 
     /// Insert an image as a movable, resizable shape centred on `at` (top-left at `at`
     /// when `corner`).
-    pub(super) fn insert_image(&mut self, img: &RgbaImage, at: Option<IPoint>, corner: bool, cx: &mut Context<Self>) {
-        let Ok(png) = captare_image::encode::encode_png(img) else {
-            return;
-        };
-        let (w, h) = (img.width() as f32, img.height() as f32);
+    pub(super) fn insert_image(&mut self, img: Insert, at: Option<IPoint>, corner: bool, cx: &mut Context<Self>) {
+        let Insert { png, w, h } = img;
+        let (w, h) = (w as f32, h as f32);
         // Sized for, and by default centred on, the visible (cropped) part.
         let region = self.doc.region();
         let (bw, bh) = (region.w as f32, region.h as f32);
@@ -324,8 +322,11 @@ impl Editor {
             };
             let region = res.region;
             let shots = res.shots.clone();
-            let img = cx.background_spawn(async move { captare_capture::stitch(&shots, region) }).await;
-            let _ = this.update(cx, |e, cx| e.insert_image(&img, Some(at), false, cx));
+            let img = cx.background_spawn(async move { Insert::new(&captare_capture::stitch(&shots, region)) }).await;
+            let _ = this.update(cx, |e, cx| match img {
+                Ok(img) => e.insert_image(img, Some(at), false, cx),
+                Err(err) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
+            });
         })
         .detach();
     }
@@ -336,10 +337,10 @@ impl Editor {
             let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
             use captare_capture::clipboard::ClipboardContent as C;
             let image = match content {
-                Ok(C::Image { data, .. }) => Some(cx.background_spawn(async move { captare_image::encode::decode(&data) }).await),
+                Ok(C::Image { data, .. }) => Some(cx.background_spawn(async move { Insert::new(&captare_image::encode::decode(&data)?) }).await),
                 Ok(C::Files(f)) if !f.is_empty() => {
                     let p = f[0].clone();
-                    Some(cx.background_spawn(async move { captare_image::encode::open(&p) }).await)
+                    Some(cx.background_spawn(async move { Insert::new(&captare_image::encode::open(&p)?) }).await)
                 }
                 Ok(C::Text(t)) if !t.trim().is_empty() => {
                     let _ = this.update(cx, |e, cx| {
@@ -357,7 +358,7 @@ impl Editor {
                 _ => None,
             };
             let _ = this.update(cx, |e, cx| match image {
-                Some(Ok(img)) => e.insert_image(&img, None, false, cx),
+                Some(Ok(img)) => e.insert_image(img, None, false, cx),
                 Some(Err(err)) => crate::pipeline::error(tr("Cannot insert image"), &err, cx),
                 None => {}
             });
@@ -389,12 +390,59 @@ impl Editor {
         } else {
             ((start.y.min(end.y) - oy).max(0.0) as u32, (start.y.max(end.y) - oy).max(0.0) as u32)
         };
-        let flat = self.doc.render();
+        let doc = self.doc.clone();
         let (effect, size, bg) = (self.prefs.cut_effect, self.prefs.cut_size, self.prefs.cut_background);
-        let out = captare_image::ops::cut_out_with(&flat, columns, a, b, effect, size, bg);
-        if out.dimensions() != flat.dimensions() {
-            self.replace_base(out, cx);
+        self.run_base_op(
+            move || {
+                let flat = doc.render();
+                let out = captare_image::ops::cut_out_with(&flat, columns, a, b, effect, size, bg);
+                (out.dimensions() != flat.dimensions()).then_some(out)
+            },
+            |e, out, cx| e.replace_base(out, cx),
+            cx,
+        );
+    }
+
+    /// Run a whole-image operation in the background (big images stall the UI otherwise)
+    /// and hand its result, if any, to `apply` unless the image changed meanwhile.
+    fn run_base_op<T: Send + 'static>(&mut self, work: impl FnOnce() -> Option<T> + Send + 'static, apply: impl FnOnce(&mut Editor, T, &mut Context<Editor>) + 'static, cx: &mut Context<Self>) {
+        // One whole-image operation at a time: a second one started meanwhile would
+        // work from the same old image and replace the first one's result.
+        if self.op_busy {
+            return;
         }
+        self.op_busy = true;
+        let revision = self.revision;
+        cx.spawn(async move |this, cx| {
+            let out = cx.background_spawn(async move { work() }).await;
+            let _ = this.update(cx, |e, cx| {
+                if e.base_op_done(revision, cx)
+                    && let Some(out) = out
+                {
+                    apply(e, out, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A background whole-image operation started at `revision` finished: whether its
+    /// result may replace the image. Not when the image was edited (or undo used) since,
+    /// nor in the middle of a drag or text edit, which hold on to the shapes as they are:
+    /// that work is kept rather than replaced with a result made from the older image.
+    pub(super) fn base_op_done(&mut self, revision: u64, cx: &mut Context<Self>) -> bool {
+        self.op_busy = false;
+        if self.revision == revision && !self.editing_now() {
+            return true;
+        }
+        log::info!("image operation not applied: the image was edited while it ran");
+        crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+        false
+    }
+
+    /// A drag that changes the document, or a text edit, is under way.
+    fn editing_now(&self) -> bool {
+        self.text_edit.is_some() || self.drag.as_ref().is_some_and(drag_edits)
     }
 
     pub(super) fn replace_base(&mut self, img: RgbaImage, cx: &mut Context<Self>) {
@@ -412,21 +460,29 @@ impl Editor {
         if w == 0 || h == 0 || region.w <= 0 || region.h <= 0 || (w as i32 == region.w && h as i32 == region.h) {
             return;
         }
-        let cropped = captare_image::ops::crop(&self.doc.base, region);
+        let base = self.doc.base.clone();
         let filter = match self.prefs.image_filter {
             ImageFilter::Nearest => captare_image::ops::ResizeFilter::Nearest,
             ImageFilter::Bilinear => captare_image::ops::ResizeFilter::Bilinear,
             ImageFilter::Bicubic => captare_image::ops::ResizeFilter::Bicubic,
         };
-        let out = captare_image::ops::resize_image(&cropped, w, h, false, captare_image::ops::AspectAnchor::Width, filter);
-        self.push_undo();
-        // From the size it really got: very large ones are limited.
-        let k = (out.width() as f32 / region.w as f32, out.height() as f32 / region.h as f32);
-        // Shapes are relative to the full base; the new one starts at the crop.
-        self.doc.rebase(out, k, -region.x as f32 * k.0, -region.y as f32 * k.1);
-        self.sel.clear();
-        self.fit = true;
-        self.commit(cx);
+        self.run_base_op(
+            move || {
+                let cropped = captare_image::ops::crop(&base, region);
+                Some(captare_image::ops::resize_image(&cropped, w, h, false, captare_image::ops::AspectAnchor::Width, filter))
+            },
+            move |e, out, cx| {
+                e.push_undo();
+                // From the size it really got: very large ones are limited.
+                let k = (out.width() as f32 / region.w as f32, out.height() as f32 / region.h as f32);
+                // Shapes are relative to the full base; the new one starts at the crop.
+                e.doc.rebase(out, k, -region.x as f32 * k.0, -region.y as f32 * k.1);
+                e.sel.clear();
+                e.fit = true;
+                e.commit(cx);
+            },
+            cx,
+        );
     }
 
     /// Canvas size: add (or, negative, remove) margins around the image; annotations
@@ -436,37 +492,47 @@ impl Editor {
             return;
         }
         let region = self.doc.region();
-        let cropped = captare_image::ops::crop(&self.doc.base, region);
-        let out = captare_image::ops::resize_canvas_margins(&cropped, top, right, bottom, left, color);
-        if out.width() == 0 || out.height() == 0 {
-            return;
-        }
-        self.push_undo();
-        self.doc.rebase(out, (1.0, 1.0), left as f32 - region.x as f32, top as f32 - region.y as f32);
-        self.sel.clear();
-        self.fit = true;
-        self.commit(cx);
+        let base = self.doc.base.clone();
+        self.run_base_op(
+            move || {
+                let cropped = captare_image::ops::crop(&base, region);
+                let out = captare_image::ops::resize_canvas_margins(&cropped, top, right, bottom, left, color);
+                (out.width() > 0 && out.height() > 0).then_some(out)
+            },
+            move |e, out, cx| {
+                e.push_undo();
+                e.doc.rebase(out, (1.0, 1.0), left as f32 - region.x as f32, top as f32 - region.y as f32);
+                e.sel.clear();
+                e.fit = true;
+                e.commit(cx);
+            },
+            cx,
+        );
     }
 
     pub(super) fn apply_image_op(&mut self, op: ImageOp, cx: &mut Context<Self>) {
         use captare_core::effects::{ImageEffect as E, Rgba as R};
         self.finish_text(cx);
         if op == ImageOp::EffectsWindow {
-            let flat = self.doc.render();
+            let doc = self.doc.clone();
             let revision = self.revision;
-            let this = cx.entity().downgrade();
-            let apply: crate::ui::effects::ApplyFn = std::rc::Rc::new(move |img, cx: &mut App| {
-                let _ = this.update(cx, |e, cx| {
-                    // Drawn on (or undone) while the window was open: keep that work.
-                    if e.revision != revision {
-                        log::info!("image operation not applied: the image was edited while it ran");
-                        crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
-                        return;
-                    }
-                    e.replace_base(img, cx);
+            cx.spawn(async move |this, cx| {
+                // Flattened in the background (big images stall the UI otherwise).
+                let flat = cx.background_spawn(async move { doc.render() }).await;
+                let apply: crate::ui::effects::ApplyFn = std::rc::Rc::new(move |img, cx: &mut App| {
+                    let _ = this.update(cx, |e, cx| {
+                        // Drawn on (or undone) while the window was open: keep that work.
+                        if e.revision != revision || e.editing_now() {
+                            log::info!("image operation not applied: the image was edited while it ran");
+                            crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+                            return;
+                        }
+                        e.replace_base(img, cx);
+                    });
                 });
-            });
-            crate::ui::effects::open_on_image(flat, tr("image in the editor").to_string(), apply, cx);
+                cx.update(|cx| crate::ui::effects::open_on_image(flat, tr("image in the editor").to_string(), apply, cx));
+            })
+            .detach();
             return;
         }
         if op == ImageOp::ClearCrop {
@@ -512,10 +578,7 @@ impl Editor {
                     })
                     .await;
                 let _ = this.update(cx, |e, cx| {
-                    e.op_busy = false;
-                    if e.revision != revision {
-                        log::info!("image operation not applied: the image was edited while it ran");
-                        crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
+                    if !e.base_op_done(revision, cx) {
                         return;
                     }
                     e.push_undo();
@@ -578,19 +641,32 @@ impl Editor {
                 })
                 .await;
             let _ = this.update(cx, |e, cx| {
-                e.op_busy = false;
-                // Shapes drawn (or undo used) while it ran: keep that work rather than
-                // replace it with a result made from the older image.
-                if e.revision == revision {
+                if e.base_op_done(revision, cx) {
                     e.replace_base(out, cx);
-                } else {
-                    log::info!("image operation not applied: the image was edited while it ran");
-                    crate::pipeline::notify_text(tr("Image operation not applied"), tr("The image was edited while it ran. Run it again."), cx);
                 }
             });
         })
         .detach();
     }
+}
+
+/// A picture ready to insert as a shape: its PNG, made off the UI thread, and its size.
+pub(super) struct Insert {
+    png: Vec<u8>,
+    w: u32,
+    h: u32,
+}
+
+impl Insert {
+    pub(super) fn new(img: &RgbaImage) -> anyhow::Result<Insert> {
+        Ok(Insert { png: captare_image::encode::encode_png(img)?, w: img.width(), h: img.height() })
+    }
+}
+
+/// Whether a drag changes the document (and holds shape indices or an undo step taken for
+/// it). Panning and the selection box don't.
+fn drag_edits(d: &Drag) -> bool {
+    !matches!(d, Drag::Pan { .. } | Drag::Marquee { .. })
 }
 
 /// A whole-image operation that keeps the shapes editable.
@@ -646,6 +722,16 @@ fn undo_bytes(doc: &Document, history: &[Document]) -> usize {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    #[test]
+    fn only_panning_and_selecting_let_an_image_operation_land() {
+        let p = IPoint::new(1.0, 1.0);
+        assert!(!drag_edits(&Drag::Pan { last: point(px(0.0), px(0.0)) }));
+        assert!(!drag_edits(&Drag::Marquee { start: p, end: p, additive: false }));
+        assert!(drag_edits(&Drag::Move { last: p, moved: false }));
+        assert!(drag_edits(&Drag::Crop { start: p, end: p }));
+        assert!(drag_edits(&Drag::CutOut { start: p, end: p }));
+    }
 
     #[test]
     fn inner_shadow_follows_the_crop() {

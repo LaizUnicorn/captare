@@ -174,8 +174,9 @@ pub fn decode_text(mut bytes: Vec<u8>) -> Result<String> {
     }
 }
 
-/// The user cancelled (a custom uploader's question, a sign-in): not a failure to retry
-/// or to work around with a fallback destination. Find it with [`is_cancelled`].
+/// The user cancelled (a custom uploader's question, a sign-in, "Stop all uploads"): not a
+/// failure to retry, to work around with a fallback destination or to show as an error.
+/// Find it with [`is_cancelled`].
 #[derive(Debug)]
 pub struct Cancelled(pub &'static str);
 
@@ -189,7 +190,7 @@ impl std::error::Error for Cancelled {}
 
 /// The error of an upload that can't work as things are set up; nothing was sent.
 #[derive(Debug)]
-struct Refused(String);
+pub(crate) struct Refused(pub(crate) String);
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -394,7 +395,7 @@ impl UploadContext<'_> {
 
     pub(crate) fn check_cancel(&self) -> Result<()> {
         if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            bail!("upload cancelled");
+            return Err(Cancelled("upload cancelled").into());
         }
         Ok(())
     }
@@ -606,7 +607,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
         UploadData::Url(_) => log::debug!("{id}: starting with a link ({size})"),
         _ => log::debug!("{id}: starting with {} ({kind:?}, {}, {size})", data.name(), data.mime()),
     }
-    let r = upload_inner(registry, id, ctx, data);
+    let r = upload_inner(registry, id, ctx, data).map_err(|e| after_cancel(e, ctx.cancel));
     let ms = start.elapsed().as_millis();
     match &r {
         Ok(r) => {
@@ -729,7 +730,7 @@ fn check_links(r: &mut UploadResult, up: &dyn Uploader, kind: DataKind) -> Resul
 
 /// Share `url` with the custom URL sharing service `id`. Returns the server's answer.
 pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
-    http::validate_url(url, true).map_err(|e| anyhow!("cannot share: {e}"))?;
+    http::check_url(url, true).map_err(|e| anyhow!("cannot share: {e}"))?;
     let up = registry.get(id).filter(|u| u.is_url_sharing()).ok_or_else(|| anyhow!("unknown share service {id:?}"))?;
     // Same rule as uploads: saved credentials never go out over plain http.
     let strict;
@@ -758,9 +759,21 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
 
 /// Shorten `url` with the shortener `id`, returning the short URL.
 pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
-    http::validate_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
+    http::check_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
     r.short_url.or(r.url).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("shortener returned no URL"))
+}
+
+/// An upload stopped by its cancel flag ("Stop all uploads") ends in whatever error the
+/// interrupted step gives (a broken connection, an FTP or SMB write error, a half-read
+/// answer): report it as [`Cancelled`], so it is neither tried again nor shown as a failure.
+/// An unusable answer stays what it is: the file may be stored, and the user should know.
+fn after_cancel(e: anyhow::Error, cancel: &std::sync::atomic::AtomicBool) -> anyhow::Error {
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) && !is_cancelled(&e) && !is_unusable_answer(&e) {
+        log::debug!("error after the upload was stopped: {e:#}");
+        return Cancelled("upload cancelled").into();
+    }
+    e
 }
 
 /// Some servers echo the request (tokens, passwords, form fields) in their error bodies,

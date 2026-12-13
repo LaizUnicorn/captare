@@ -430,8 +430,6 @@
 "Recording… click to stop" = "Kaydediliyor… durdurmak için tıklayın"
 
 # crates/captare/src/tray.rs
-"Click to capture a region" = "Bir bölge yakalamak için tıklayın"
-
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare: kaydediliyor"
 
@@ -1999,8 +1997,6 @@
 "Destination Settings…" = "Hedef ayarları…"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Custom Uploader Settings…" = "Özel yükleyici ayarları…"
-
 # crates/captare/src/ui/main_window/menus.rs
 "Color Picker…" = "Renk seçici…"
 
@@ -2188,7 +2184,7 @@
 "Edit Image" = "Görüntüyü düzenle"
 
 # crates/captare/src/ui/main_window/menus.rs
-"Click again to confirm" = "Onaylamak için yeniden tıklayın"
+"Click Again to Confirm" = "Onaylamak için yeniden tıklayın"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Delete File and Remove from History" = "Dosyayı sil ve geçmişten kaldır"

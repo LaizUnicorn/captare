@@ -7,10 +7,11 @@
 //! system's notifications are used instead (see [`available`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use captare_core::config::{NotificationSettings, ToastClickAction, ToastPlacement, ToastScreen};
-use gpui::{App, Bounds, Context, Global, MouseButton, Pixels, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, prelude::*, px, size};
+use gpui::{App, Bounds, Context, Global, MouseButton, Pixels, RenderImage, Task, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, image_cache, img, point, prelude::*, px, retain_all, size};
 
 use crate::command::Command;
 use crate::i18n::tr;
@@ -90,6 +91,22 @@ const LINE_H: f32 = 17.0;
 const BUTTONS_H: f32 = 30.0;
 
 pub fn show(spec: Spec, cx: &mut App) {
+    // Linux learns where the pointer is from the desktop, which can take a moment (a KWin
+    // script on KDE): ask off the UI thread, then place the pop-up on that screen.
+    #[cfg(target_os = "linux")]
+    if AppState::config(cx).notifications.screen == ToastScreen::Pointer {
+        cx.spawn(async move |cx| {
+            let pointer = cx.background_spawn(async { captare_capture::cursor_logical() }).await;
+            cx.update(|cx| place(spec, pointer, cx));
+        })
+        .detach();
+        return;
+    }
+    place(spec, None, cx);
+}
+
+/// Open the pop-up; `pointer` (global logical) picks the screen on Linux.
+fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
     let s = AppState::config(cx).notifications.clone();
     let w = s.width.clamp(260, 720) as f32;
     // The picture keeps its shape inside at most 60 % of the width in height.
@@ -105,7 +122,7 @@ pub fn show(spec: Spec, cx: &mut App) {
         + image_h.map(|h| h + 8.0).unwrap_or(0.0)
         + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
-    let (area, display_id) = screen_area(s.screen, cx);
+    let (area, display) = screen_area(s.screen, pointer, cx);
     // Below (or above) the pop-ups still open in this corner of this screen (those on
     // another screen leave this one's corner free).
     let screen = (f32::from(area.origin.x).round() as i32, f32::from(area.origin.y).round() as i32);
@@ -127,18 +144,35 @@ pub fn show(spec: Spec, cx: &mut App) {
 
     #[allow(unused_mut)]
     let mut kind = WindowKind::PopUp;
+    // On Linux only a layer surface is told its output: X11 reads a display id as an X
+    // screen number.
+    #[cfg(not(target_os = "linux"))]
+    let display_id = display;
+    #[cfg(target_os = "linux")]
+    let mut display_id: Option<gpui::DisplayId> = None;
     #[cfg(target_os = "linux")]
     if captare_capture::has_layer_shell() {
         use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+        // Held to the chosen corner of its output rather than placed from the top-left:
+        // the compositor then keeps it inside that output's size and clear of its panels,
+        // whatever size Captare thinks the screen is. Centred: no side anchored.
+        let (vertical, v) = if top { (Anchor::TOP, y - ay) } else { (Anchor::BOTTOM, ay + ah - h - y) };
+        let (horizontal, hm) = match s.placement {
+            ToastPlacement::TopLeft | ToastPlacement::BottomLeft => (Anchor::LEFT, MARGIN),
+            ToastPlacement::TopRight | ToastPlacement::BottomRight => (Anchor::RIGHT, MARGIN),
+            ToastPlacement::TopCenter | ToastPlacement::BottomCenter => (Anchor::empty(), 0.0),
+        };
+        let (v, hm) = (px(v.max(0.0)), px(hm));
         kind = WindowKind::LayerShell(LayerShellOptions {
             namespace: "captare-notification".into(),
             layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::LEFT,
+            anchor: vertical | horizontal,
             exclusive_zone: None,
             exclusive_edge: None,
-            margin: Some((px((y - ay).max(0.0)), px(0.0), px(0.0), px((x - ax).max(0.0)))),
+            margin: Some(if top { (v, hm, px(0.0), hm) } else { (px(0.0), hm, v, hm) }),
             keyboard_interactivity: KeyboardInteractivity::None,
         });
+        display_id = display;
     }
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))),
@@ -162,7 +196,8 @@ pub fn show(spec: Spec, cx: &mut App) {
     let placement = s.placement;
     match cx.open_window(opts, move |window, cx| {
         let handle = window.window_handle();
-        cx.new(|cx| Toast::new(spec, image_h, lines, &s, handle, cx))
+        let picture_px = image_h.map(|h| ((inner * window.scale_factor()).ceil() as u32, (h * window.scale_factor()).ceil() as u32));
+        cx.new(|cx| Toast::new(spec, image_h, picture_px, lines, &s, handle, cx))
     }) {
         Ok(handle) => {
             #[cfg(windows)]
@@ -193,9 +228,11 @@ fn body_lines(body: &str, width: f32, error: bool) -> usize {
 }
 
 /// The work area (without the taskbar) of the chosen screen, logical, and its display.
-fn screen_area(screen: ToastScreen, cx: &App) -> (Bounds<Pixels>, Option<gpui::DisplayId>) {
+/// `pointer` is where the pointer is on Linux (Windows asks itself).
+fn screen_area(screen: ToastScreen, pointer: Option<(i32, i32)>, cx: &App) -> (Bounds<Pixels>, Option<gpui::DisplayId>) {
     #[cfg(windows)]
     {
+        let _ = pointer;
         let areas = captare_capture::work_areas();
         let chosen = match screen {
             ToastScreen::Pointer => areas.iter().find(|a| a.pointer),
@@ -207,9 +244,53 @@ fn screen_area(screen: ToastScreen, cx: &App) -> (Bounds<Pixels>, Option<gpui::D
             return (area, crate::ui::overlay::match_display(&cx.displays(), &a.monitor));
         }
     }
-    #[cfg(not(windows))]
-    let _ = screen;
+    #[cfg(target_os = "linux")]
+    if let Some(layout) = crate::ui::window::known_layout() {
+        let chosen = match screen {
+            ToastScreen::Pointer => pointer.and_then(|(x, y)| layout.monitor_at(x, y)),
+            ToastScreen::Primary => None,
+        };
+        if let Some(m) = chosen.or(layout.primary()) {
+            let r = if captare_capture::session_kind() == captare_capture::SessionKind::X11 { x11_work_area(m).unwrap_or(m.logical) } else { m.logical };
+            return (crate::ui::window::window_area(m, r), crate::ui::overlay::match_display(&cx.displays(), m));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = (screen, pointer);
     (crate::ui::window::primary_area(cx).unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)))), None)
+}
+
+/// The X11 desktop's work area (`_NET_WORKAREA`: the screen less its panels) on
+/// monitor `m`, logical. None where the window manager doesn't set it.
+#[cfg(target_os = "linux")]
+fn x11_work_area(m: &captare_core::Monitor) -> Option<captare_core::Rect> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let atom = conn.intern_atom(true, b"_NET_WORKAREA").ok()?.reply().ok()?.atom;
+    if atom == x11rb::NONE {
+        return None;
+    }
+    // The first desktop's area: every desktop has the same panels in practice.
+    let reply = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 4).ok()?.reply().ok()?;
+    let v: Vec<u32> = reply.value32()?.collect();
+    let &[x, y, w, h] = v.get(..4)? else { return None };
+    Some(work_area_on(m, [x, y, w, h]))
+}
+
+/// The part of monitor `m` inside an X11 work area (root-window pixels; X11 has one
+/// scale for every monitor), logical. The whole monitor where they barely meet, so a
+/// strange work area never squeezes the pop-up into a sliver.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn work_area_on(m: &captare_core::Monitor, area: [u32; 4]) -> captare_core::Rect {
+    let scale = if m.logical.w > 0 && m.physical_width > 0 { m.physical_width as f64 / m.logical.w as f64 } else { 1.0 };
+    let l = |v: u32| (v as f64 / scale).round() as i32;
+    let wa = captare_core::Rect::new(l(area[0]), l(area[1]), l(area[2]), l(area[3]));
+    match m.logical.intersect(&wa) {
+        Some(r) if r.area() * 2 >= m.logical.area() => r,
+        _ => m.logical,
+    }
 }
 
 pub struct Toast {
@@ -217,6 +298,11 @@ pub struct Toast {
     handle: gpui::AnyWindowHandle,
     spec: Spec,
     image_h: Option<f32>,
+    /// The picture decoded at the size it is shown (a full capture would sit in memory
+    /// whole for a few hundred pixels); `None` while it loads or when it couldn't be read
+    /// that way (then the file itself is shown).
+    picture: Option<Arc<RenderImage>>,
+    picture_failed: bool,
     /// Lines of text shown.
     lines: usize,
     /// Time left before it starts fading (and then fades).
@@ -225,33 +311,42 @@ pub struct Toast {
     auto_hide: bool,
     hovered: bool,
     opacity: f32,
+    /// When the countdown last ran.
+    last_tick: Instant,
+    /// Wakes the countdown: when the fade is due, then each fade step. None while the
+    /// pointer is over it or when it never hides: nothing runs while it just stays.
+    ticker: Option<Task<()>>,
     left_click: ToastClickAction,
     right_click: ToastClickAction,
     middle_click: ToastClickAction,
 }
 
 impl Toast {
-    fn new(spec: Spec, image_h: Option<f32>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
+    fn new(spec: Spec, image_h: Option<f32>, picture_px: Option<(u32, u32)>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
         let fade = Duration::from_secs_f32(s.fade.clamp(0.0, 10.0));
         // Errors stay longer: they have more to read.
         let stay = s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 };
-        cx.spawn(async move |this, cx| {
-            let mut last = Instant::now();
-            loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
-                let now = Instant::now();
-                let dt = now - last;
-                last = now;
-                let done = this.update(cx, |t, cx| t.tick(dt, cx));
-                match done {
-                    Ok(false) => {}
-                    _ => break,
-                }
-            }
-        })
-        .detach();
-        Toast {
+        // Animated GIFs keep playing from the file itself.
+        if let (Some(p), Some((w, h))) = (spec.image.clone().filter(|p| !is_gif(p)), picture_px) {
+            cx.spawn(async move |this, cx| {
+                let decoded = cx.background_spawn(async move { captare_image::encode::open(&p).map(|i| crate::images::into_render(captare_image::encode::thumbnail(&i, w, h))) }).await;
+                let _ = this.update(cx, |t, cx| {
+                    match decoded {
+                        Ok(r) => t.picture = Some(r),
+                        Err(e) => {
+                            log::debug!("notification picture shown from the file: {e:#}");
+                            t.picture_failed = true;
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        let mut toast = Toast {
             handle,
+            picture: None,
+            picture_failed: picture_px.is_none() || spec.image.as_deref().is_some_and(is_gif),
             spec,
             image_h,
             lines,
@@ -260,14 +355,54 @@ impl Toast {
             auto_hide: s.auto_hide,
             hovered: false,
             opacity: 1.0,
+            last_tick: Instant::now(),
+            ticker: None,
             left_click: s.left_click,
             right_click: s.right_click,
             middle_click: s.middle_click,
+        };
+        toast.schedule(cx);
+        toast
+    }
+
+    /// Start the countdown's timer: asleep until the fade is due, then a step every 40 ms
+    /// while it fades. Nothing runs while the pointer is over it or when it never hides.
+    fn schedule(&mut self, cx: &mut Context<Self>) {
+        self.ticker = None;
+        if !self.auto_hide || self.hovered {
+            return;
         }
+        let wait = self.left.saturating_sub(self.fade);
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+            }
+            loop {
+                match this.update(cx, |t, cx| t.tick(cx)) {
+                    Ok(false) => {}
+                    _ => break,
+                }
+                cx.background_executor().timer(FADE_STEP).await;
+            }
+        }));
+    }
+
+    /// The pointer came or went: count the time it was away, then hold (over it) or
+    /// carry on counting down.
+    fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.tick(cx) {
+            return;
+        }
+        self.hovered = hovered;
+        self.tick(cx);
+        self.schedule(cx);
     }
 
     /// Count down (not while the pointer is over it) and fade; `true` once closed.
-    fn tick(&mut self, dt: Duration, cx: &mut Context<Self>) -> bool {
+    fn tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = Instant::now();
+        let dt = now - self.last_tick;
+        self.last_tick = now;
         if !self.auto_hide {
             return false;
         }
@@ -304,6 +439,13 @@ impl Toast {
         run(action, &self.spec, cx);
         self.close(cx);
     }
+}
+
+/// Time between two fade steps.
+const FADE_STEP: Duration = Duration::from_millis(40);
+
+fn is_gif(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
 }
 
 fn is_image(p: &Path) -> bool {
@@ -368,7 +510,7 @@ impl Render for Toast {
             .cursor_pointer()
             .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &t))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.hovered = *hovered;
+                this.set_hovered(*hovered, cx);
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.act(this.left_click, cx)))
@@ -397,9 +539,14 @@ impl Render for Toast {
             root = root.child(div().flex_none().mt(px(4.0)).h(px(self.lines as f32 * LINE_H)).overflow_hidden().line_height(px(LINE_H)).line_clamp(self.lines).text_ellipsis().text_xs().text_color(t.text_muted).child(crate::ui::widgets::soft_wrap(&self.spec.body)));
         }
         if let (Some(p), Some(h)) = (self.spec.image.clone(), self.image_h) {
-            root = root.child(
-                div().flex_none().mt(px(8.0)).h(px(h)).w_full().flex().items_center().justify_center().rounded(px(6.0)).bg(t.bg_alt).overflow_hidden().child(img(p).max_w_full().max_h_full()),
-            );
+            // The file itself (a GIF, or what couldn't be decoded here) through a cache of
+            // this window's own, so it is freed when the pop-up closes.
+            let picture = match (&self.picture, self.picture_failed) {
+                (Some(r), _) => Some(img(gpui::ImageSource::Render(r.clone())).max_w_full().max_h_full().into_any_element()),
+                (None, true) => Some(image_cache(retain_all("toast-picture")).size_full().flex().items_center().justify_center().child(img(p).max_w_full().max_h_full()).into_any_element()),
+                (None, false) => None,
+            };
+            root = root.child(div().flex_none().mt(px(8.0)).h(px(h)).w_full().flex().items_center().justify_center().rounded(px(6.0)).bg(t.bg_alt).overflow_hidden().children(picture));
         }
         if !self.spec.buttons.is_empty() {
             let mut row = div().flex().flex_none().w_full().min_w_0().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
@@ -443,6 +590,27 @@ pub fn placement_label(p: ToastPlacement) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x11_work_area_keeps_clear_of_panels() {
+        let m = |x, w: i32, scale: f64| captare_core::Monitor {
+            name: String::new(),
+            description: String::new(),
+            logical: captare_core::Rect::new(x, 0, w, 1080),
+            physical_width: (w as f64 * scale) as u32,
+            physical_height: (1080.0 * scale) as u32,
+            scale,
+            refresh_mhz: 0,
+            primary: true,
+        };
+        // A 40 px panel at the bottom of two side-by-side screens.
+        assert_eq!(work_area_on(&m(0, 1920, 1.0), [0, 0, 3840, 1040]), captare_core::Rect::new(0, 0, 1920, 1040));
+        assert_eq!(work_area_on(&m(1920, 1920, 1.0), [0, 0, 3840, 1040]), captare_core::Rect::new(1920, 0, 1920, 1040));
+        // At twice the size, root pixels are halved into logical ones.
+        assert_eq!(work_area_on(&m(0, 1920, 2.0), [0, 60, 3840, 2100]), captare_core::Rect::new(0, 30, 1920, 1050));
+        // A work area that misses the screen leaves the whole screen.
+        assert_eq!(work_area_on(&m(1920, 1920, 1.0), [0, 0, 1920, 1080]), captare_core::Rect::new(1920, 0, 1920, 1080));
+    }
 
     #[test]
     fn a_new_notification_never_covers_another() {

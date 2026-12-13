@@ -41,11 +41,20 @@ mod macos;
 mod win;
 
 pub use desktop::{Desktop, OverlaySurface, SessionKind, WaylandGlobals, WindowSource};
+#[cfg(unix)]
+pub use util::WakePipe;
 #[cfg(windows)]
 pub use win::{
     WorkArea, activate_window, animations_enabled, cursor_logical, exclude_from_capture, force_foreground, foreground_window, frameless_window, fullscreen_in_front, is_elevated, light_taskbar, logical_unit, passive_frame, passive_overlay, pressed_special_key, print_file, raise_overlay, move_and_size, run_elevated, scroll_area, set_topmost, toast_window,
     user_busy, work_areas,
 };
+
+/// Pointer position in global logical coordinates, where the desktop tells it (KDE,
+/// Hyprland, X11); may block for a moment (a KWin script on KDE).
+#[cfg(target_os = "linux")]
+pub fn cursor_logical() -> Option<(i32, i32)> {
+    linux::cursor()
+}
 
 /// Captare's logical unit in pixels, where it can change while the pixels stay (Windows).
 #[cfg(not(windows))]

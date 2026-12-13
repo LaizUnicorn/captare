@@ -273,10 +273,10 @@ pub(super) fn ffmpeg() -> anyhow::Result<PathBuf> {
 }
 
 /// `file:` URL-style argument so names starting with `-` or containing `:` are never
-/// parsed as options or protocols.
+/// parsed as options or protocols. The shared one refuses a non-UTF-8 name instead of
+/// passing ffmpeg a mangled path (`display()` would swap bad bytes for U+FFFD).
 pub(super) fn file_arg(p: &Path) -> anyhow::Result<String> {
-    let abs = std::path::absolute(p)?;
-    Ok(format!("file:{}", abs.display()))
+    captare_tools::video::file_arg(p)
 }
 
 /// One frame at `t` seconds, scaled to `width`.

@@ -34,6 +34,11 @@ struct Manifest {
     /// The place and encryption the files were sent to.
     target: String,
     files: BTreeMap<String, Seen>,
+    /// For backups as archives: what the last full one was of ([`crate::backup::chain_key`]),
+    /// so that another place or choice of files starts with a full one. Kept here, not in the
+    /// settings, so the settings stay as they were saved.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    last_full_chain: String,
 }
 
 /// A file as it was when it was sent.
@@ -51,6 +56,10 @@ pub struct Seen {
     /// When it was sent (Unix seconds).
     #[serde(default)]
     pub sent: i64,
+    /// Its name on a destination that lists, as it arrived there (a destination may name a
+    /// second copy `name (1)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
 }
 
 fn manifest_path() -> PathBuf {
@@ -65,6 +74,18 @@ fn load() -> Manifest {
         }),
         Err(_) => Manifest::default(),
     }
+}
+
+/// What the last full archive backup was of; empty when none is known.
+pub(crate) fn last_full_chain() -> String {
+    load().last_full_chain
+}
+
+/// Note what a full archive backup was of. Only for the holder of the backup lock.
+pub(crate) fn set_last_full_chain(chain: String) -> Result<()> {
+    let mut m = load();
+    m.last_full_chain = chain;
+    save(&m)
 }
 
 fn save(m: &Manifest) -> Result<()> {
@@ -107,24 +128,47 @@ fn millis(t: SystemTime) -> i64 {
     t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// The files to send (with what they are now) and how many are unchanged. `all` sends
-/// every file again.
-fn changes(cfg: &Config, history: &Mutex<History>, work: &Path, sent: &BTreeMap<String, Seen>, all: bool) -> Result<(Vec<(Member, Seen)>, usize)> {
+/// The files to send and those unchanged since they were sent (with what they are now).
+/// `all` sends every file again.
+type Changes = (Vec<(Member, Seen)>, Vec<(Member, Seen)>);
+
+fn changes(cfg: &Config, history: &Mutex<History>, work: &Path, sent: &BTreeMap<String, Seen>, all: bool) -> Result<Changes> {
     let members = crate::backup::collect(cfg, None, history, work)?;
     let mut out = Vec::new();
-    let mut unchanged = 0;
+    let mut unchanged = Vec::new();
     for m in members {
         // A copy made for this run is new each time: compare what is in it.
         let hash = if m.path.starts_with(work) { Some(captare_tools::hash::hash_file(captare_tools::hash::Algorithm::Blake3, &m.path, &|_, _| {}, &CANCEL)?) } else { None };
-        let now = Seen { size: m.size, modified: millis(m.modified), hash, link: None, sent: 0 };
+        let now = Seen { size: m.size, modified: millis(m.modified), hash, link: None, sent: 0, remote: None };
         let same = sent.get(&m.name).is_some_and(|old| old.size == now.size && if now.hash.is_some() { old.hash == now.hash } else { old.modified == now.modified });
         if same && !all {
-            unchanged += 1;
+            unchanged.push((m, now));
         } else {
             out.push((m, now));
         }
     }
     Ok((out, unchanged))
+}
+
+/// Whether the copy of `name` that was sent to the backup folder is gone from it (deleted
+/// there by hand, or the folder emptied): it is sent again.
+fn gone_from_folder(cfg: &Config, name: &str, encrypted: bool) -> bool {
+    let root = cfg.backup.folder.join(FOLDER);
+    captare_core::fsutil::safe_join(&root, &stored_name(name, encrypted)).is_ok_and(|p| !p.is_file())
+}
+
+/// Move the unchanged files whose copy `is_gone` to the files to send; how many stay unchanged.
+fn resend_gone(todo: &mut Vec<(Member, Seen)>, same: Vec<(Member, Seen)>, mut is_gone: impl FnMut(&Member) -> bool) -> usize {
+    let mut unchanged = 0;
+    for (member, seen) in same {
+        if is_gone(&member) {
+            log::info!("mirror backup: the copy of {} is gone from the backup; it is sent again", member.name);
+            todo.push((member, seen));
+        } else {
+            unchanged += 1;
+        }
+    }
+    unchanged
 }
 
 /// What a mirror run would send now: names in the backup and sizes, and how many files are
@@ -139,7 +183,9 @@ pub fn plan(cfg: &Config, history: &Mutex<History>, target: Option<&Target>, all
     let sent = if m.target == key { &m.files } else { &empty };
     let r = changes(cfg, history, &work, sent, all);
     let _ = std::fs::remove_dir_all(&work);
-    let (todo, unchanged) = r?;
+    let (mut todo, same) = r?;
+    // Copies gone from a backup folder are sent again (a destination is only looked at by a run).
+    let unchanged = resend_gone(&mut todo, same, |m| target.is_none() && gone_from_folder(cfg, &m.name, cfg.backup.encrypt));
     Ok((todo.into_iter().map(|(m, _)| (m.name, m.size)).collect(), unchanged))
 }
 
@@ -176,14 +222,13 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
         if !m.target.is_empty() {
             log::info!("the mirror backup goes somewhere new ({key}); every file is sent");
         }
-        m = Manifest { target: key, files: BTreeMap::new() };
+        m = Manifest { target: key, files: BTreeMap::new(), last_full_chain: std::mem::take(&mut m.last_full_chain) };
     }
-    let (todo, unchanged) = changes(cfg, history, &work, &m.files, all)?;
-    if todo.is_empty() && unchanged == 0 {
+    let (mut todo, same) = changes(cfg, history, &work, &m.files, all)?;
+    if todo.is_empty() && same.is_empty() {
         bail!("{}", crate::i18n::tr("Nothing to back up: choose what to back up in Settings → Backup"));
     }
-    let mut s = Summary { mirror: true, at: now.timestamp(), unchanged, name: FOLDER.to_string(), ..Default::default() };
-    log::info!("mirror backup: {} new or changed files ({} bytes), {unchanged} unchanged, {}", todo.len(), todo.iter().map(|(m, _)| m.size).sum::<u64>(), if encrypted { "each encrypted" } else { "not encrypted" });
+    let mut s = Summary { mirror: true, at: now.timestamp(), name: FOLDER.to_string(), ..Default::default() };
     let mut errors: Vec<String> = Vec::new();
     let enc_dir = work.join("enc");
     captare_core::fsutil::ensure_private_dir(&enc_dir)?;
@@ -206,6 +251,34 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
     };
     // Google Drive knows folders by their id: the files go flat into the chosen one.
     let flat_names = target.is_some_and(|t| t.reach == Reach::UploadOnly || t.id.split('@').next() == Some("google_drive"));
+    // Where a file goes on a destination: the folder and its name there.
+    let place_of = |stored: &str| -> (String, String) {
+        if flat_names { (root.clone(), flat(&join(FOLDER, stored))) } else { (join(&root, &join(FOLDER, &browse::parent(stored))), stored.rsplit('/').next().unwrap_or(stored).to_string()) }
+    };
+    // Copies gone from the backup since they were sent are sent again: looked for in the
+    // folder, or in the listing of a destination that lists (a folder that can't be listed
+    // counts as still holding them).
+    s.unchanged = match &dest {
+        None => resend_gone(&mut todo, same, |m| gone_from_folder(cfg, &m.name, encrypted)),
+        Some((t, _)) if t.reach == Reach::Browse => resend_gone(&mut todo, same, |member| {
+            let (dir, name) = place_of(&stored_name(&member.name, encrypted));
+            if !listed.contains_key(&dir) {
+                match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir)) {
+                    Ok(found) => {
+                        listed.insert(dir.clone(), found);
+                    }
+                    Err(e) => {
+                        log::debug!("mirror backup: can't list {dir} on {} to see what is still there: {e:#}", t.id);
+                        return false;
+                    }
+                }
+            }
+            let there = m.files.get(&member.name).and_then(|s| s.remote.clone()).unwrap_or(name);
+            !listed[&dir].iter().any(|e| !e.is_dir && e.name == there)
+        }),
+        Some(_) => same.len(),
+    };
+    log::info!("mirror backup: {} new or changed files ({} bytes), {} unchanged, {}", todo.len(), todo.iter().map(|(m, _)| m.size).sum::<u64>(), s.unchanged, if encrypted { "each encrypted" } else { "not encrypted" });
     for (i, (member, mut seen)) in todo.into_iter().enumerate() {
         if CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
             errors.push("stopped".into());
@@ -230,33 +303,83 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                     member.path.clone()
                 };
                 let size = std::fs::metadata(&local)?.len();
-                let (dir, name) = if flat_names { (root.clone(), flat(&join(FOLDER, &stored))) } else { (join(&root, &join(FOLDER, &browse::parent(&stored))), stored.rsplit('/').next().unwrap_or(&stored).to_string()) };
-                // A destination keeps a second copy beside the first (`name (1)`): remove the
-                // old one first, so the backup holds the file as it is now.
-                if t.reach == Reach::Browse {
+                let (dir, name) = place_of(&stored);
+                // The older copy, found before uploading; removed only once the new one is there.
+                let old = if t.reach == Reach::Browse {
                     if !listed.contains_key(&dir) {
                         let found = env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir)).unwrap_or_default();
                         listed.insert(dir.clone(), found);
                     }
-                    if let Some(old) = listed[&dir].iter().find(|e| !e.is_dir && e.name == name) {
-                        env.with(&t.id, None, &CANCEL, |reg, ctx| browse::delete(reg, &t.id, ctx, &old.path)).with_context(|| format!("replacing the older copy of {name}"))?;
-                        log::debug!("mirror backup: replaced the older copy of {} on {}", member.name, t.id);
-                    }
-                }
+                    let was = m.files.get(&member.name).and_then(|s| s.remote.clone()).unwrap_or_else(|| name.clone());
+                    listed[&dir].iter().find(|e| !e.is_dir && e.name == was).cloned()
+                } else {
+                    None
+                };
                 let opts = match t.reach {
                     Reach::Browse => Some(browse::upload_options(&t.id, o, &dir).ok_or_else(|| anyhow!("{} can't take files into a chosen folder", t.name))?),
                     Reach::UploadOnly => None,
                 };
                 let data = UploadData::File { path: local.clone(), name: name.clone(), mime: "application/octet-stream".into() };
+                // The encrypted copy goes once it is sent (it may be sent twice, below); the
+                // work folder is removed however the run ends.
                 let up = env.with(&t.id, opts.as_ref(), &CANCEL, |reg, ctx| captare_upload::upload(reg, &t.id, ctx, &data));
-                if encrypted {
-                    let _ = std::fs::remove_file(&local);
-                }
-                let up = up?;
+                let up = up.inspect_err(|_| {
+                    if encrypted {
+                        let _ = std::fs::remove_file(&local);
+                    }
+                })?;
                 browse::queue_updated_secrets(up.updated_secrets.clone());
                 seen.link = up.url.clone();
                 if t.reach == Reach::Browse {
-                    to_check.entry(dir).or_default().push((up.remote_name.clone().unwrap_or(name), size, member.name.clone()));
+                    let mut arrived = up.remote_name.clone().unwrap_or_else(|| name.clone());
+                    if let Some(old) = old {
+                        // Some destinations replace a file of the same name, others keep both
+                        // (`name (1)`): the older copy goes only when the new one is beside it.
+                        match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir)) {
+                            Ok(after) => {
+                                let before = &listed[&dir];
+                                let fresh: Vec<&browse::RemoteEntry> = after.iter().filter(|e| !e.is_dir && !before.iter().any(|b| b.name == e.name)).collect();
+                                if up.remote_name.is_none() && fresh.len() == 1 {
+                                    arrived = fresh[0].name.clone();
+                                }
+                                let mut after = after;
+                                if arrived != old.name && let Some(new) = after.iter().find(|e| !e.is_dir && e.name == arrived).cloned() {
+                                    match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::delete(reg, &t.id, ctx, &old.path)) {
+                                        Ok(()) => {
+                                            log::debug!("mirror backup: replaced the older copy of {} on {}", member.name, t.id);
+                                            after.retain(|e| e.name != old.name);
+                                            // Its own name is free now: send it again under that, so the
+                                            // backup keeps the layout, and drop the copy beside it.
+                                            if arrived != name {
+                                                let again = env.with(&t.id, opts.as_ref(), &CANCEL, |reg, ctx| captare_upload::upload(reg, &t.id, ctx, &data));
+                                                let relisted = env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir));
+                                                match (again, relisted) {
+                                                    (Ok(up2), Ok(l)) if l.iter().any(|e| !e.is_dir && e.name == name && e.size.is_none_or(|n| n == size)) => {
+                                                        browse::queue_updated_secrets(up2.updated_secrets.clone());
+                                                        seen.link = up2.url.clone().or(seen.link.take());
+                                                        if let Err(e) = env.with(&t.id, None, &CANCEL, |reg, ctx| browse::delete(reg, &t.id, ctx, &new.path)) {
+                                                            log::log!(level(log::Level::Warn), "mirror backup: an extra copy {} of {} stays on {}: {e:#}", new.name, member.name, t.id);
+                                                        }
+                                                        after = l.into_iter().filter(|e| e.name != new.name).collect();
+                                                        arrived = name.clone();
+                                                    }
+                                                    _ => log::log!(level(log::Level::Warn), "mirror backup: {} is on {} as {}; it couldn't be put under its own name", member.name, t.id, arrived),
+                                                }
+                                            }
+                                        }
+                                        Err(e) => log::log!(level(log::Level::Warn), "mirror backup: the new copy of {} is on {}, the older one {} couldn't be removed: {e:#}", member.name, t.id, old.name),
+                                    }
+                                }
+                                listed.insert(dir.clone(), after);
+                            }
+                            Err(e) => log::log!(level(log::Level::Warn), "mirror backup: can't list {dir} on {} to remove the older copy of {}: {e:#}", t.id, member.name),
+                        }
+                    }
+                    seen.remote = Some(arrived.clone());
+                    to_check.entry(dir).or_default().push((arrived, size, member.name.clone()));
+                }
+                if encrypted {
+                    let _ = std::fs::remove_file(&local);
                 }
                 Ok(size)
             }
@@ -347,6 +470,11 @@ mod tests {
             // Nothing new: nothing sent.
             let s = run(false);
             assert_eq!((s.files, s.unchanged), (0, 2), "{dest:?}");
+            // A copy deleted from the backup is sent again.
+            std::fs::remove_file(root.join(format!("Screenshots/a.png{ext}"))).unwrap();
+            let s = run(false);
+            assert_eq!((s.files, s.unchanged), (1, 1), "{dest:?}");
+            assert!(root.join(format!("Screenshots/a.png{ext}")).is_file());
             // A changed file replaces its copy; a deleted one stays in the backup.
             std::fs::write(shots.join("a.png"), "first, changed").unwrap();
             std::fs::remove_file(shots.join("2026-07/b.png")).unwrap();
