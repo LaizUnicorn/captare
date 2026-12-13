@@ -89,12 +89,17 @@ impl Render for OverlayView {
             && on_this_monitor
             && (mode == OverlayMode::ColorPicker || selection.is_none() || s.drag.is_some());
         // Crosshair only while choosing or dragging out a region, never once one is picked.
+        // As in ShareX its lines run across every monitor, under the magnifier: each surface
+        // draws the part of them over its monitor.
         let show_cross = mode != OverlayMode::Transparent
             && !s.closing
             && s.settings.show_crosshair
-            && on_this_monitor
+            && s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).is_some()
             && mode != OverlayMode::Window
             && (selection.is_none() || matches!(s.drag, Some(Drag::New { .. })));
+        let m = self.monitor.logical;
+        let cross_h = show_cross && cursor.1 >= m.y as f32 && cursor.1 < (m.y + m.h) as f32;
+        let cross_v = show_cross && cursor.0 >= m.x as f32 && cursor.0 < (m.x + m.w) as f32;
         let mag_px = s.settings.magnifier_pixels.clamp(5, 41) | 1;
         let mag_zoom = s.magnifier_zoom;
         let mag_circle = s.settings.magnifier_shape == captare_core::config::MagnifierShape::Circle;
@@ -208,13 +213,22 @@ impl Render for OverlayView {
 
         let closing = s.closing;
         let shapes_empty = s.shapes.is_empty();
+        let region_cursor = if region_handles { s.region_cursor() } else { None };
         let cursor_style = match mode {
             _ if closing => CursorStyle::Arrow,
             OverlayMode::Window => CursorStyle::PointingHand,
-            _ if annotate && tool == ATool::Select => CursorStyle::Arrow,
-            _ if annotate && matches!(tool, ATool::Text | ATool::Balloon) => CursorStyle::IBeam,
-            _ => CursorStyle::Crosshair,
+            _ if s.toolbar_grab.is_some() => CursorStyle::ClosedHand,
+            _ => match region_cursor {
+                Some(c) => c,
+                None if annotate && tool == ATool::Select => CursorStyle::Arrow,
+                None if annotate && matches!(tool, ATool::Text | ATool::Balloon) => CursorStyle::IBeam,
+                None => CursorStyle::Crosshair,
+            },
         };
+        // During a drag the pointer leaves this surface for the other monitors while this
+        // surface still gets its moves (the press holds the pointer). gpui then finds no
+        // element under it and shows the arrow: set the drag's pointer for the whole window.
+        let drag_cursor = (s.dragging() && !closing).then_some(cursor_style);
 
         let mut root = div()
             .id(gpui::ElementId::Name(format!("overlay-{}", mon.name).into()))
@@ -256,9 +270,12 @@ impl Render for OverlayView {
                         let p = this.global(ev.position);
                         this.session.update(cx, |s, cx| {
                             // A release that never arrived (it happened outside every
-                            // surface): end the drag instead of carrying on with no
-                            // button held.
-                            if ev.pressed_button != Some(MouseButton::Left) && s.dragging() {
+                            // surface, or the press lost its hold on the pointer): end
+                            // the drag instead of carrying on with no button held. Only
+                            // when no button is held: Wayland reports just the latest
+                            // button, so a side or middle button pressed during the drag
+                            // would otherwise end it.
+                            if ev.pressed_button.is_none() && s.dragging() {
                                 s.on_up(p, cx);
                             }
                             s.on_move(p, ev.modifiers, cx)
@@ -270,14 +287,14 @@ impl Render for OverlayView {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                     let p = this.global(ev.position);
-                    this.session.update(cx, |s, cx| s.on_up(p, cx));
+                    this.session.update(cx, |s, cx| s.release(p, ev.modifiers, cx));
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                     let p = this.global(ev.position);
-                    this.session.update(cx, |s, cx| s.on_up(p, cx));
+                    this.session.update(cx, |s, cx| s.release(p, ev.modifiers, cx));
                 }),
             )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
@@ -287,6 +304,9 @@ impl Render for OverlayView {
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, _cx| {
+                        if let Some(c) = drag_cursor {
+                            window.set_window_cursor_style(c);
+                        }
                         if let Some(image) = image.clone() {
                             let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, image, 0, false);
                             if let Some((r, img)) = patch.clone() {
@@ -365,10 +385,14 @@ impl Render for OverlayView {
                                     window.paint_quad(fill(Bounds::centered_at(p, size(px(7.0), px(7.0))), accent).corner_radii(px(3.5)));
                                 }
                             }
-                            if show_cross && !show_mag {
-                                let c = with_alpha(accent, 0.55);
-                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, cur_local.y), size(bounds.size.width, px(1.0))), c));
-                                window.paint_quad(fill(Bounds::new(point(cur_local.x, bounds.origin.y), size(px(1.0), bounds.size.height)), c));
+                            let c = with_alpha(accent, 0.55);
+                            if cross_h {
+                                let y = px(f32::from(cur_local.y).floor());
+                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bounds.origin.y + y), size(bounds.size.width, px(1.0))), c));
+                            }
+                            if cross_v {
+                                let x = px(f32::from(cur_local.x).floor());
+                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x + x, bounds.origin.y), size(px(1.0), bounds.size.height)), c));
                             }
                             if show_mag {
                                 paint_magnifier(window, bounds, cur_local, &mag_pixels, mag_px, mag_zoom, accent, mag_circle);

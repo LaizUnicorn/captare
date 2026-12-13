@@ -111,7 +111,7 @@ jobs:
     # An old base, so the AppImage runs on every distribution with glibc 2.35 or newer.
     runs-on: ubuntu-22.04
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: scripts/build-release.sh --locked
@@ -238,7 +238,8 @@ jobs:
           captare man > /tmp/man.txt
           head -n 3 /tmp/man.txt
           for f in /usr/share/applications/io.github.captare.Captare.desktop \
-                   /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg; do
+                   /usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg \
+                   /usr/share/icons/hicolor/22x22/apps/io.github.captare.Captare.svg; do
             if [ ! -f "$f" ]; then echo "missing: $f"; exit 1; fi
           done
           # Container images skip installing man pages, so count them in the package.
@@ -270,6 +271,8 @@ jobs:
           ./Captare-x86_64.AppImage --appimage-extract 'usr/*' > /dev/null
           # The AppImage itself is compressed: look into the program.
           test -s squashfs-root/usr/bin/captare
+          # The PNG .DirIcon points at (file managers show it for the AppImage file).
+          test -s squashfs-root/usr/share/icons/hicolor/256x256/apps/io.github.captare.Captare.png
           if grep -a -q -e '/home/runner/' squashfs-root/usr/bin/captare; then echo 'build path in the program'; exit 1; fi
           squashfs-root/usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
           test -s /tmp/test.mp4

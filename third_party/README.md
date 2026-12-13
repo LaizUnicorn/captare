@@ -25,6 +25,17 @@ copied from crates.io with these changes:
    `modifiers` without a keymap; the first virtual or hot-plugged keyboard brings it.
 5. `src/linux/platform.rs`: the system's own font (`.SystemUIFont`) ends the list of fallback
    families. With none of the listed ones installed, the first window panicked.
+6. `src/linux/wayland/window.rs` (`regenerate_icons`): the window icon sent with
+   `xdg-toplevel-icon-v1` is premultiplied (wl_shm ARGB8888 is; straight colors drew a bright
+   rim around the icon's rounded corners in the task manager and Alt+Tab), clamped after
+   the CatmullRom resize, and sent at a default set of sizes when the compositor states no
+   preferred size (upstream then sent a name-only icon, so windows whose app id has no
+   desktop entry had no icon).
+7. `src/linux/wayland/client.rs`: the buttons held are tracked as a set. Upstream kept one
+   slot, so pressing and releasing a second button during a drag reported "no button
+   held" while the first was still down, and a drag on another monitor ended early.
+8. `src/linux/x11/client.rs`: XInput2 positions (16.16 fixed point) are divided by 65536,
+   not `u16::MAX` (positions were off by up to about 0.06 px, more on large screens).
 
 Drop this copy (and the `[patch.crates-io]` entry in the workspace `Cargo.toml`) once
 upstream ships these fixes.

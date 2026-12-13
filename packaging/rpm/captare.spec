@@ -65,6 +65,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_datadir}/applications/io.github.captare.Captare.desktop
 %{_datadir}/metainfo/io.github.captare.Captare.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
+%{_datadir}/icons/hicolor/*x*/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg
 %{_datadir}/kio/servicemenus/captare.desktop
 %{_datadir}/bash-completion/completions/captare
@@ -73,8 +74,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
-* Thu Dec 10 2026 Captare contributors - 0.1.16-1
-- Fixes from a sweep of every feature and the whole codebase
+* Sun Dec 13 2026 Captare contributors - 0.1.16-1
+- Fixes from a sweep of every feature; seamless region drawing; Plasma global shortcuts; sharp Linux icons; own sounds
 
 * Wed Dec 09 2026 Captare contributors - 0.1.15-1
 - Back up to any destination; backups that copy each file like rsync

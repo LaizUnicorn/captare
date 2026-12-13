@@ -322,7 +322,12 @@ fn put_in_place(new: &Path, dir: &Path, version: &str) -> Result<PathBuf> {
     let (from, exe) = (new.join(PROGRAM), dir.join(PROGRAM));
     let old = dir.join("ffmpeg.old");
     let _ = std::fs::remove_file(&old);
-    if let Err(e) = std::fs::rename(&from, &exe) {
+    // A program just unpacked can be held for a moment (a virus scan): wait for it.
+    if let Err(e) = rename_soon(&from, &exe) {
+        // With no copy there yet (the first download) there is nothing to move away.
+        if !exe.exists() {
+            return Err(e).with_context(|| format!("putting {} in place", exe.display()));
+        }
         log::debug!("{} can't be replaced directly ({e}); moving the old one away first", exe.display());
         // Windows doesn't replace a running program (a recording), but renames it.
         rename_soon(&exe, &old).with_context(|| format!("replacing {}", exe.display()))?;
@@ -526,6 +531,29 @@ mod tests {
         for (v, r) in done {
             assert_eq!(r.unwrap(), (v.to_string(), v.to_string()));
         }
+    }
+
+    #[test]
+    fn the_first_copy_is_put_in_place_even_while_it_is_held() {
+        let t = tempfile::tempdir().unwrap();
+        let (dir, new) = (t.path(), t.path().join("new"));
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join(PROGRAM), "9.1").unwrap();
+        // Held without sharing for a moment, as a virus scanner holds a file just unpacked.
+        #[cfg(windows)]
+        let holder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let f = std::fs::OpenOptions::new().read(true).share_mode(0).open(new.join(PROGRAM)).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                drop(f);
+            })
+        };
+        let exe = put_in_place(&new, dir, "9.1").unwrap();
+        #[cfg(windows)]
+        holder.join().unwrap();
+        assert_eq!(std::fs::read_to_string(exe).unwrap(), "9.1");
+        assert!(!dir.join("ffmpeg.old").exists());
     }
 
     #[test]

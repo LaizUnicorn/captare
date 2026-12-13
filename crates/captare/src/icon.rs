@@ -1,5 +1,6 @@
 //! Procedurally drawn application/tray icon (so the binary works before the icon theme
-//! files are installed). The same design ships as `assets/icons/captare.svg`.
+//! files are installed). The same design ships as `assets/icons/captare.svg`, with
+//! per-size drawings for 16-48 px (`assets/icons/captare-N.svg`).
 
 use image::{Rgba, RgbaImage};
 
@@ -18,8 +19,7 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
         let (w, dot) = if size <= 24 { (7.5, 8.5) } else if size <= 40 { (6.5, 8.0) } else { (6.0, 7.5) };
         (12.0, 0.0, 13.0 - w / 2.0, 13.0 + w, w, dot)
     } else {
-        // assets/icons/captare.svg.
-        (14.08, 2.56, 15.2, 15.2, 4.8, 7.0)
+        linux_geometry(size)
     };
     let r = s * r64 / 64.0;
     let inset = s * inset64 / 64.0;
@@ -49,10 +49,16 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
                 let hy = (fy - cy) * dy;
                 (hx >= 0.0 && hx <= len && hy >= 0.0 && hy <= w) || (hy >= 0.0 && hy <= len && hx >= 0.0 && hx <= w)
             };
-            let white = in_corner(m, m, 1.0, 1.0) || in_corner(s - m, m, -1.0, 1.0) || in_corner(m, s - m, 1.0, -1.0) || in_corner(s - m, s - m, -1.0, -1.0);
             let dot_d = ((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - s * dot64 / 64.0;
             let dot = (0.5 - dot_d).clamp(0.0, 1.0);
-            let wmix = if white { 1.0 } else { dot };
+            let wmix = if cfg!(windows) {
+                let white = in_corner(m, m, 1.0, 1.0) || in_corner(s - m, m, -1.0, 1.0) || in_corner(m, s - m, 1.0, -1.0) || in_corner(s - m, s - m, -1.0, -1.0);
+                if white { 1.0 } else { dot }
+            } else {
+                // Area coverage, so the corners have smooth edges at every size (the
+                // window icon is drawn at 256 px and scaled).
+                corners_coverage(x as f32, y as f32, s, m, len, w).max(dot)
+            };
             for c in &mut col {
                 *c = *c * (1.0 - wmix) + 255.0 * wmix;
             }
@@ -60,6 +66,43 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
         }
     }
     img
+}
+
+/// The Linux icon's geometry on the 64-unit grid for an icon of `size` pixels: (corner
+/// radius, inset, outer edge of the corner arms, arm length, stroke, dot radius). Up to 48
+/// px it is the per-size drawing installed for that size (`assets/icons/captare-N.svg`:
+/// whole-pixel edges, bolder lines), above it `assets/icons/captare.svg`.
+fn linux_geometry(size: u32) -> (f32, f32, f32, f32, f32, f32) {
+    // (design size, inset, corner radius, arm edge, arm length, stroke, dot radius) in
+    // pixels of the design size; keep in step with the SVGs.
+    let (d, inset, r, edge, len, w, dot) = match size {
+        0..=19 => (16.0, 0.0, 3.0, 3.0, 4.0, 2.0, 2.0),
+        20..=23 => (22.0, 1.0, 4.0, 5.0, 5.0, 2.0, 2.5),
+        24..=27 => (24.0, 1.0, 4.5, 5.0, 6.0, 2.0, 2.75),
+        28..=39 => (32.0, 1.0, 6.0, 7.0, 8.0, 3.0, 3.5),
+        40..=55 => (48.0, 2.0, 10.0, 11.0, 12.0, 4.0, 5.25),
+        _ => return (14.0, 2.5, 15.2, 15.2, 4.8, 7.0),
+    };
+    let k = 64.0 / d;
+    (r * k, inset * k, edge * k, len * k, w * k, dot * k)
+}
+
+/// How much of pixel (`x`, `y`) the four viewfinder corners cover: L shapes of arms `len`
+/// long and `w` thick whose outer edges sit `m` in from each side of an `s`-pixel square.
+fn corners_coverage(x: f32, y: f32, s: f32, m: f32, len: f32, w: f32) -> f32 {
+    // Overlap of [a, a + 1] with [lo, hi].
+    let span = |a: f32, lo: f32, hi: f32| ((a + 1.0).min(hi) - a.max(lo)).max(0.0);
+    let mut cov = 0.0;
+    for (cx, dx) in [(m, 1.0), (s - m, -1.0)] {
+        for (cy, dy) in [(m, 1.0), (s - m, -1.0)] {
+            // The pixel in the corner's own frame (arms along +x and +y from 0).
+            let hx = if dx > 0.0 { x - cx } else { cx - x - 1.0 };
+            let hy = if dy > 0.0 { y - cy } else { cy - y - 1.0 };
+            let (along_x, along_y) = (span(hx, 0.0, len) * span(hy, 0.0, w), span(hx, 0.0, w) * span(hy, 0.0, len));
+            cov += along_x + along_y - span(hx, 0.0, w) * span(hy, 0.0, w);
+        }
+    }
+    f32::min(cov, 1.0)
 }
 
 /// Whether the tray icon shows the "update available" badge.
@@ -122,11 +165,17 @@ pub fn draw_badge(img: &mut RgbaImage) {
     }
 }
 
+/// Tray pixmap sizes: the panel sizes (16, 22, 24 px) at the usual display scales (100,
+/// 125, 150, 175, 200 %), so the host finds one at its exact size instead of scaling the
+/// next larger one down (which blurs the thin lines).
+#[cfg(target_os = "linux")]
+pub const TRAY_PIXMAP_SIZES: [u32; 14] = [16, 20, 22, 24, 28, 30, 32, 33, 36, 39, 42, 44, 48, 64];
+
 /// Tray icon pixmaps at the common panel sizes (the host picks the closest), so the
 /// monochrome icon stays crisp without being scaled.
 #[cfg(target_os = "linux")]
 pub fn tray_pixmaps(recording: bool, mono: Option<[u8; 3]>) -> Vec<ksni::Icon> {
-    [16, 22, 24, 32, 44, 48, 64].into_iter().map(|s| tray_pixmap_sized(s, recording, mono)).collect()
+    TRAY_PIXMAP_SIZES.into_iter().map(|s| tray_pixmap_sized(s, recording, mono)).collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -202,6 +251,41 @@ pub fn draw_mono(size: u32, color: [u8; 3]) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
+    /// At the sizes the per-size SVGs are drawn for, the corners sit on whole pixels (no
+    /// half-covered, blurred edge) and the arms of neighbouring corners don't touch.
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_small_icons_are_on_whole_pixels() {
+        for size in [16u32, 22, 24, 32, 48] {
+            let (_, _, edge64, len64, w64, _) = super::linux_geometry(size);
+            let s = size as f32;
+            let (m, len, w) = (s * edge64 / 64.0, s * len64 / 64.0, s * w64 / 64.0);
+            for y in 0..size {
+                for x in 0..size {
+                    let c = super::corners_coverage(x as f32, y as f32, s, m, len, w);
+                    assert!(c < 1e-3 || c > 1.0 - 1e-3, "{size} px: pixel {x},{y} is {c} covered");
+                }
+            }
+            // The gap between the top two arms: empty.
+            let top = (m + w / 2.0) as u32;
+            assert!(super::corners_coverage((size / 2) as f32, top as f32, s, m, len, w) < 1e-3, "{size} px: the arms touch");
+            assert!(super::corners_coverage((size / 2 - 1) as f32, top as f32, s, m, len, w) < 1e-3, "{size} px: the arms touch");
+            // The colored icon there: white arms on the accent color.
+            let img = super::draw(size, false);
+            let p = img.get_pixel(m as u32, top);
+            assert!(p[0] > 250 && p[1] > 250 && p[2] > 250 && p[3] == 255, "{size} px: {p:?}");
+            if let Some(dir) = std::env::var_os("CAPTARE_ICON_PNG_DIR") {
+                img.save(std::path::Path::new(&dir).join(format!("linux-{size}.png"))).unwrap();
+            }
+        }
+        if let Some(dir) = std::env::var_os("CAPTARE_ICON_PNG_DIR") {
+            super::draw(256, false).save(std::path::Path::new(&dir).join("linux-256.png")).unwrap();
+            for size in [22u32, 33, 44] {
+                super::draw_mono(size, [35, 38, 41]).save(std::path::Path::new(&dir).join(format!("mono-{size}.png"))).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn badge_is_red_with_a_white_mark_in_the_top_right() {
         for size in [16, 22, 32, 64] {

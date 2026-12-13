@@ -39,7 +39,16 @@ rm -rf "$APPDIR/usr/share/kio"
 ID=io.github.captare.Captare
 cp "$APPDIR/usr/share/applications/$ID.desktop" "$APPDIR/$ID.desktop"
 cp "$ROOT/assets/icons/captare.svg" "$APPDIR/$ID.svg"
-ln -sf "$ID.svg" "$APPDIR/.DirIcon"
+# .DirIcon is what file managers show for the AppImage file itself: a 256 px PNG (the
+# AppImage specification's format). An SVG there is drawn at its own 64 px and scaled up.
+if command -v rsvg-convert >/dev/null; then
+  mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+  rsvg-convert -w 256 -h 256 "$ROOT/assets/icons/captare.svg" -o "$APPDIR/usr/share/icons/hicolor/256x256/apps/$ID.png"
+  ln -sf "usr/share/icons/hicolor/256x256/apps/$ID.png" "$APPDIR/.DirIcon"
+else
+  echo "warning: no rsvg-convert (librsvg): .DirIcon is the SVG" >&2
+  ln -sf "$ID.svg" "$APPDIR/.DirIcon"
+fi
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
 # Run the bundled captare; `captare` subcommands work as arguments

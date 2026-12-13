@@ -1777,7 +1777,25 @@ impl WaylandWindowStatePtr {
                 (size - height) as i64 / 2,
             );
 
+            // wl_shm's ARGB8888 is premultiplied: straight colors gave the antialiased
+            // edges a bright rim. Premultiplied before scaling, so the transparent black
+            // around the image doesn't darken them either.
+            for p in image.pixels_mut() {
+                let a = u16::from(p[3]);
+                for c in &mut p.0[..3] {
+                    *c = ((u16::from(*c) * a + 127) / 255) as u8;
+                }
+            }
+
             image
+        };
+
+        // A compositor without size preferences sends no sizes: the client chooses.
+        let default_sizes = BTreeSet::from([16, 22, 24, 32, 48, 64, 128, 256]);
+        let icon_sizes = if icon_sizes.is_empty() {
+            &default_sizes
+        } else {
+            icon_sizes
         };
 
         let icons: Vec<_> = icon_sizes
@@ -1812,13 +1830,20 @@ impl WaylandWindowStatePtr {
                     (),
                 );
 
-                let image = image::imageops::resize(
+                let mut image = image::imageops::resize(
                     &squared,
                     size as u32,
                     size as u32,
                     FilterType::CatmullRom,
-                )
-                .into_raw_bgra();
+                );
+                // CatmullRom overshoots: keep each color within its alpha.
+                for p in image.pixels_mut() {
+                    let a = p[3];
+                    for c in &mut p.0[..3] {
+                        *c = (*c).min(a);
+                    }
+                }
+                let image = image.into_raw_bgra();
 
                 fd.write_all(&image).unwrap();
 

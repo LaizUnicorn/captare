@@ -4517,6 +4517,9 @@
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Off (turn them on in Settings → General)" = "Off (turn them on in Settings → General)"
 
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"KDE Plasma Global Shortcuts" = "KDE Plasma Global Shortcuts"
+
 # crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/recording.rs
 "Paused" = "Paused"
 
@@ -4558,6 +4561,9 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "HOTKEY" = "HOTKEY"
+
+# crates/captare/src/ui/main_window/pages/workflows.rs
+"Global shortcuts: {backend}. Captare's shortcuts are also listed in System Settings → Keyboard → Shortcuts under Captare: a key changed in either place changes in both. Each workflow can also run as `captare workflow:<name>`." = "Global shortcuts: {backend}. Captare's shortcuts are also listed in System Settings → Keyboard → Shortcuts under Captare: a key changed in either place changes in both. Each workflow can also run as `captare workflow:<name>`."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`." = "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`."
