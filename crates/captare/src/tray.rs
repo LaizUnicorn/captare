@@ -496,7 +496,8 @@ mod other {
 }
 
 /// Color for the monochrome tray glyph when the desktop doesn't recolor it: Plasma's
-/// panel text color, white on GNOME's always-dark top bar and Budgie's panel, else
+/// panel text color (see [`kde_panel_color`]), white on GNOME's always-dark top bar and
+/// Budgie's panel, else
 /// light on dark themes and dark on light ones (from the desktop's look, probed in the
 /// background at start), by the taskbar on Windows; white when unknown (most panels and
 /// bars are dark).
@@ -507,7 +508,11 @@ pub fn mono_color() -> [u8; 3] {
     {
         use captare_capture::Desktop as D;
         match captare_capture::services::current() {
-            D::Kde => return kde_panel_color().unwrap_or(LIGHT),
+            D::Kde => {
+                if let Some(c) = kde_panel_color() {
+                    return c;
+                }
+            }
             D::Gnome | D::Budgie => return LIGHT,
             _ => {}
         }
@@ -522,39 +527,70 @@ pub fn mono_color() -> [u8; 3] {
     LIGHT
 }
 
-/// Plasma panels use the "Complementary" color set of `$XDG_CONFIG_HOME/kdeglobals`.
+/// The text color of Plasma's panels: the "Window" colors of the Plasma style (the
+/// `colors` file of `plasma/desktoptheme/<name>`, as Breeze Dark and Breeze Light have)
+/// or, for a style that follows the color scheme (the default Breeze), of the scheme in
+/// `kdeglobals`. Not the "Complementary" set: that is the dark one even in Breeze Light,
+/// whose panel is light, so the icon came out white on white. `None` when neither says
+/// (no color scheme written yet, or a sandbox that can't read them).
 #[cfg(target_os = "linux")]
 fn kde_panel_color() -> Option<[u8; 3]> {
     let config_home = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
-    let path = config_home.unwrap_or_else(|| captare_core::paths::home().join(".config")).join("kdeglobals");
-    let text = std::fs::read_to_string(path).ok()?;
-    kde_complementary_foreground(&text)
+    let config_home = config_home.unwrap_or_else(|| captare_core::paths::home().join(".config"));
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).ok();
+    let style = read(config_home.join("plasmarc")).and_then(|t| ini_value(&t, "[Theme]", "name")).unwrap_or_else(|| "default".into());
+    if !style.is_empty() && !style.contains('/') && !style.contains("..") {
+        let data_home = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+        let mut dirs = vec![data_home.unwrap_or_else(|| captare_core::paths::home().join(".local/share"))];
+        let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        dirs.extend(sys.split(':').filter(|d| d.starts_with('/')).map(std::path::PathBuf::from));
+        // The first copy of the style found is the one Plasma uses.
+        if let Some(dir) = dirs.iter().map(|d| d.join("plasma/desktoptheme").join(&style)).find(|d| d.is_dir())
+            && let Some(c) = read(dir.join("colors")).and_then(|t| window_foreground(&t))
+        {
+            return Some(c);
+        }
+    }
+    read(config_home.join("kdeglobals")).and_then(|t| window_foreground(&t))
 }
 
-fn kde_complementary_foreground(text: &str) -> Option<[u8; 3]> {
-    let mut section = "";
+/// `key`'s value in `section` of an INI-style KDE config file.
+#[cfg(any(target_os = "linux", test))]
+fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
+    let mut current = "";
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            section = line;
-        } else if section == "[Colors:Complementary]"
-            && let Some(v) = line.strip_prefix("ForegroundNormal=")
+            current = line;
+        } else if current == section
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
         {
-            let p: Vec<u8> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-            if p.len() >= 3 {
-                return Some([p[0], p[1], p[2]]);
-            }
+            return Some(v.trim().to_string());
         }
     }
     None
+}
+
+/// `ForegroundNormal` of the `[Colors:Window]` set.
+#[cfg(any(target_os = "linux", test))]
+fn window_foreground(text: &str) -> Option<[u8; 3]> {
+    let v = ini_value(text, "[Colors:Window]", "ForegroundNormal")?;
+    let p: Vec<u8> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    (p.len() >= 3).then(|| [p[0], p[1], p[2]])
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn plasma_panel_color() {
-        let kdeglobals = "[Colors:Window]\nForegroundNormal=1,2,3\n[Colors:Complementary]\nBackgroundNormal=0,0,0\nForegroundNormal=239,240,241\n";
-        assert_eq!(super::kde_complementary_foreground(kdeglobals), Some([239, 240, 241]));
-        assert_eq!(super::kde_complementary_foreground("[General]\n"), None);
+        // Breeze Light: a light panel with dark text, though its Complementary set is light.
+        let kdeglobals = "[Colors:Complementary]\nForegroundNormal=252,252,252\n[Colors:Window]\nBackgroundNormal=239,240,241\nForegroundNormal=35,38,41\n[General]\nColorScheme=BreezeLight\n";
+        assert_eq!(super::window_foreground(kdeglobals), Some([35, 38, 41]));
+        assert_eq!(super::window_foreground("[General]\n"), None);
+        assert_eq!(super::window_foreground("[Colors:Window]\nForegroundNormal=1,2\n"), None);
+        // plasmarc names the Plasma style.
+        assert_eq!(super::ini_value("[Theme]\nname=breeze-dark\n[Wallpapers]\nname=x\n", "[Theme]", "name").as_deref(), Some("breeze-dark"));
+        assert_eq!(super::ini_value("[Wallpapers]\nname=x\n", "[Theme]", "name"), None);
     }
 }

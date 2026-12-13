@@ -501,6 +501,7 @@ pub fn pretty_backend(id: &str) -> String {
     match id {
         "kwin" => "KWin".into(),
         "portal" => "XDG Desktop Portal".into(),
+        "kglobalaccel" => "KDE Plasma Global Shortcuts".into(),
         "x11" => "X11".into(),
         "wlr-screencopy" => "wlroots".into(),
         "ext-image-copy" => "ext-image-copy-capture".into(),

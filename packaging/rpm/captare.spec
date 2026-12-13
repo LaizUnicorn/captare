@@ -65,6 +65,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_datadir}/applications/io.github.captare.Captare.desktop
 %{_datadir}/metainfo/io.github.captare.Captare.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
+%{_datadir}/icons/hicolor/*x*/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg
 %{_datadir}/kio/servicemenus/captare.desktop
 %{_datadir}/bash-completion/completions/captare

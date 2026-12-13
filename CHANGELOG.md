@@ -5,7 +5,33 @@ About page and, when there is an update, in the update window.
 
 ## 0.1.16 - 2026-12-10
 
+### Added
+- KDE Plasma: Captare's shortcuts are Plasma's own global shortcuts (System Settings →
+  Keyboard → Shortcuts → Captare), on Wayland and X11. A key set in Captare shows there at
+  once, and a key changed there comes back to Captare, also when it was changed while
+  Captare was closed. Every enabled workflow is listed, with or without a key
+- Capture screen: resize arrows on the selection's edges and corners, a closed hand while
+  moving it, and the crosshair setting now also shows with the magnifier, across every
+  monitor
+
 ### Fixed
+- Capture screen: a selection takes in the pixel under both ends of the drag, as in ShareX
+  (it dropped one row and column, and a drag to the screen's corner stopped a pixel short);
+  a resize keeps the edge where it was grabbed instead of jumping to the pointer; the
+  pointer no longer turns into an arrow while dragging over another monitor; the release
+  point counts even when no move reached it; the magnifier stays on small monitors
+- Linux: a middle or side button pressed during a drag on Wayland no longer ends the drag;
+  pointer positions on X11 are exact (they were off by a fraction of a pixel)
+- Linux icon: sharp, pixel-aligned icons at 16-48 px for the panel, task manager and menus
+  (the scalable one blurred and its corners ran together); the monochrome tray icon is
+  dark on light Plasma panels (it was white on Breeze Light); window icons on Wayland have
+  no light rim, and the Pin, Toolbar and Ruler windows show Captare's icon; the AppImage
+  shows a sharp icon in file managers
+- FFmpeg: the first download no longer fails when a virus scanner holds the new program for
+  a moment
+- Sounds: Captare has its own shutter click and "done" chime, as ShareX does. On Windows a
+  capture played the same system chime twice, because Windows' default sounds give both
+  events one file
 - Capture screen: the round magnifier ends cleanly on its circle, framed in a white and a
   thin black ring as in ShareX (square pixels stuck out past a coloured outline)
 - Capture screen: a bent arrow, a dashed line or a blur now looks the same while it is drawn,

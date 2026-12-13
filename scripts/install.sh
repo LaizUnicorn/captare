@@ -27,6 +27,11 @@ install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/shar
 install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
 install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"
 install -Dm644 "$ROOT/assets/icons/captare-symbolic.svg" "$DEST$PREFIX/share/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg"
+# Small sizes drawn on whole pixels: the scalable icon's thin lines blur at panel and
+# menu sizes (the tray, the task manager, Kickoff).
+for s in 16 22 24 32 48; do
+  install -Dm644 "$ROOT/assets/icons/captare-$s.svg" "$DEST$PREFIX/share/icons/hicolor/${s}x$s/apps/io.github.captare.Captare.svg"
+done
 # Dolphin "Upload with Captare" (KDE requires service menus to be executable).
 install -Dm755 "$ROOT/data/servicemenus/captare.desktop" "$DEST$PREFIX/share/kio/servicemenus/captare.desktop"
 

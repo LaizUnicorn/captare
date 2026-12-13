@@ -216,8 +216,11 @@ impl MainWindow {
         let general = AppState::config(cx).general.clone();
         let off = general.hotkey_backend == captare_core::config::HotkeyBackend::None;
         let active = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name());
+        // KDE Plasma's kglobalaccel: the keys live in System Settings and follow both ways.
+        let synced = AppState::get(cx).hotkeys.as_ref().is_some_and(|h| h.synced_with_desktop());
         let backend = match active {
             _ if off => tr("Off (turn them on in Settings → General)").to_string(),
+            Some(_) if synced => tr("KDE Plasma Global Shortcuts").to_string(),
             Some(b) => pretty_backend(b),
             None if general.hotkeys_enabled => tr("Not Active").into(),
             None => tr("Paused").into(),
@@ -226,7 +229,7 @@ impl MainWindow {
         let pending = crate::app::hotkeys_pending(cx);
         // Through the portal the desktop owns the keys: it takes Captare's only as a
         // suggestion the first time, so say where it kept a different one.
-        let kept = if portal && !pending { captare_capture::hotkeys::kept_keys(&crate::app::hotkey_bindings(&workflows)) } else { Vec::new() };
+        let kept = if (portal || synced) && !pending { captare_capture::hotkeys::kept_keys(&crate::app::hotkey_bindings(&workflows)) } else { Vec::new() };
         let taken = if active.is_some() { captare_capture::hotkeys::unavailable_keys() } else { Vec::new() };
         let desktop_name = captare_capture::services::current().name();
         let n = workflows.len();
@@ -334,7 +337,12 @@ impl MainWindow {
             )
             .child(list);
 
-        let intro = if cfg!(target_os = "linux") {
+        let intro = if synced {
+            trf!(
+                "Global shortcuts: {backend}. Captare's shortcuts are also listed in System Settings → Keyboard → Shortcuts under Captare: a key changed in either place changes in both. Each workflow can also run as `captare workflow:<name>`.",
+                backend
+            )
+        } else if cfg!(target_os = "linux") {
             trf!(
                 "Global shortcuts: {backend}. On Wayland the desktop owns shortcuts: Captare registers these through the GlobalShortcuts portal, and you can change them in your desktop's shortcut settings. Each workflow can also run as `captare workflow:<name>`.",
                 backend
@@ -365,19 +373,19 @@ impl MainWindow {
             })
             .child(table)
             // Through the portal each registration may show a dialog: applied on request.
-            .when(portal, |d| {
+            .when(portal || synced, |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(button("apply-hk", tr("Apply Shortcuts"), if pending { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| {
+                        .when(portal, |d| d.child(button("apply-hk", tr("Apply Shortcuts"), if pending { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| {
                             crate::app::report_save(&AppState::config(cx).save(), cx);
                             crate::app::start_hotkeys(cx);
                             crate::pipeline::notify_text(tr("Shortcuts updated"), "", cx);
                             cx.refresh_windows();
-                        }))
+                        })))
                         .child(button("configure-hk", tr("Desktop Shortcut Settings…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
                             let Some(h) = AppState::get(cx).hotkeys.clone() else { return };
                             cx.spawn(async move |cx| {
@@ -391,7 +399,8 @@ impl MainWindow {
                 )
             })
             // Binding the keys in the desktop's own config is a Linux matter.
-            .when(cfg!(target_os = "linux"), |d| d.child(self.shortcut_helper(t, window, cx)))
+            // (not needed where Plasma keeps the keys in System Settings already).
+            .when(cfg!(target_os = "linux") && !synced, |d| d.child(self.shortcut_helper(t, window, cx)))
     }
 
     /// Add · Remove · Edit task… · Duplicate · ↑ · ↓ … Reset…

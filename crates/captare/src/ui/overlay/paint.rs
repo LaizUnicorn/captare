@@ -14,7 +14,10 @@ pub(super) fn mag_origin(cur: Point<Pixels>, mag: f32, view: gpui::Size<Pixels>)
     if y + mag + 34.0 > f32::from(view.height) - 4.0 {
         y = cy - 24.0 - mag - 34.0;
     }
-    (x.max(2.0), y.max(2.0))
+    // Kept on this monitor (as ShareX keeps it on the pointer's screen) when it is too
+    // small for the magnifier on either side of the pointer.
+    let (w, h) = (f32::from(view.width), f32::from(view.height));
+    (x.min(w - mag - 2.0).max(2.0), y.min(h - mag - 34.0 - 2.0).max(2.0))
 }
 
 pub(super) fn paint_dim(window: &mut Window, bounds: Bounds<Pixels>, clear: &[Bounds<Pixels>], dim: Rgba, none: bool) {

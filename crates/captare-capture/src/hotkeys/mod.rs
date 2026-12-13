@@ -1,6 +1,9 @@
 //! Global hotkeys.
 //!
-//! * Wayland: `org.freedesktop.portal.GlobalShortcuts` (KDE, GNOME 48+, Hyprland portal).
+//! * KDE Plasma (X11 and Wayland): Plasma's own shortcut service, `org.kde.kglobalaccel`
+//!   ([`kglobalaccel`]): the shortcuts show in System Settings → Shortcuts, and a key
+//!   changed on either side shows on the other. Falls back to the portal / X11 below.
+//! * Wayland: `org.freedesktop.portal.GlobalShortcuts` (GNOME 48+, Hyprland portal).
 //!   The compositor owns the final key assignment; our accelerators are only preferences.
 //!   wlroots compositors, niri and COSMIC have no such portal: [`snippets`] writes the
 //!   lines to bind `captare <action>` in their own config instead.
@@ -17,6 +20,8 @@ pub mod accel;
 pub mod snippets;
 pub use accel::Accelerator;
 
+#[cfg(target_os = "linux")]
+mod kglobalaccel;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
@@ -36,6 +41,19 @@ pub struct Binding {
 }
 
 pub(crate) type Callback = Arc<dyn Fn(String) + Send + Sync>;
+
+/// A shortcut key changed in the desktop's own settings (KDE System Settings), to be
+/// written to Captare's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyChange {
+    /// The binding id (workflow name).
+    pub id: String,
+    /// The new key in Captare's spelling (`"Ctrl+Shift+4"`); `None` = no key.
+    pub accelerator: Option<String>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) type ChangeCallback = Arc<dyn Fn(Vec<KeyChange>) + Send + Sync>;
 
 /// The keys the desktop actually assigned through the GlobalShortcuts portal, by binding
 /// id, as it describes them (`"Meta+Print"`; empty = no key). The portal only takes our
@@ -59,7 +77,7 @@ pub struct KeptKey {
     pub assigned: String,
 }
 
-/// The `bindings` whose key the desktop kept different (portal backend only). A
+/// The `bindings` whose key the desktop kept different (portal and KDE backends). A
 /// description that can't be parsed (a translated key name, say) is never reported.
 pub fn kept_keys(bindings: &[Binding]) -> Vec<KeptKey> {
     let assigned = ASSIGNED.lock().map(|a| a.clone()).unwrap_or_default();
@@ -103,6 +121,8 @@ pub fn take_activation_token() -> Option<String> {
 
 enum Imp {
     #[cfg(target_os = "linux")]
+    KGlobalAccel(kglobalaccel::KGlobalAccelHotkeys),
+    #[cfg(target_os = "linux")]
     Portal(portal::PortalHotkeys),
     #[cfg(target_os = "linux")]
     X11(x11::X11Hotkeys),
@@ -122,6 +142,21 @@ impl HotkeyManager {
         bindings: Vec<Binding>,
         on_trigger: impl Fn(String) + Send + Sync + 'static,
     ) -> Result<HotkeyManager> {
+        Self::start_with_changes(backend, bindings, on_trigger, |_| {})
+    }
+
+    /// [`start`](Self::start), plus `on_change` for keys changed in the desktop's own
+    /// shortcut settings (KDE Plasma), so Captare's settings can follow. Called from a
+    /// background thread, possibly before this returns (keys changed while Captare was
+    /// not running).
+    pub fn start_with_changes(
+        backend: HotkeyBackend,
+        bindings: Vec<Binding>,
+        on_trigger: impl Fn(String) + Send + Sync + 'static,
+        on_change: impl Fn(Vec<KeyChange>) + Send + Sync + 'static,
+    ) -> Result<HotkeyManager> {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+        let on_change: ChangeCallback = Arc::new(on_change);
         let enabled = Arc::new(AtomicBool::new(true));
         let flag = enabled.clone();
         let cb: Callback = Arc::new(move |id| {
@@ -141,9 +176,12 @@ impl HotkeyManager {
             #[cfg(target_os = "linux")]
             HotkeyBackend::X11 => Imp::X11(x11::X11Hotkeys::start(bindings, cb)?),
             #[cfg(target_os = "linux")]
-            HotkeyBackend::Auto => match crate::session_kind() {
-                crate::SessionKind::Wayland => Imp::Portal(start_portal(bindings, cb)?),
-                _ => Imp::X11(x11::X11Hotkeys::start(bindings, cb)?),
+            HotkeyBackend::Auto => match start_kglobalaccel(&bindings, &cb, on_change) {
+                Some(k) => Imp::KGlobalAccel(k),
+                None => match crate::session_kind() {
+                    crate::SessionKind::Wayland => Imp::Portal(start_portal(bindings, cb)?),
+                    _ => Imp::X11(x11::X11Hotkeys::start(bindings, cb)?),
+                },
             },
             #[cfg(any(windows, target_os = "macos"))]
             HotkeyBackend::Auto => Imp::Native(native::NativeHotkeys::start(bindings, cb)?),
@@ -159,6 +197,8 @@ impl HotkeyManager {
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
         log::debug!("registering the hotkeys again ({}): {} action(s)", self.backend_name(), bindings.len());
         match &self.imp {
+            #[cfg(target_os = "linux")]
+            Imp::KGlobalAccel(k) => k.rebind(bindings),
             #[cfg(target_os = "linux")]
             Imp::Portal(p) => p.rebind(bindings),
             #[cfg(target_os = "linux")]
@@ -186,6 +226,8 @@ impl HotkeyManager {
     pub fn backend_name(&self) -> &'static str {
         match &self.imp {
             #[cfg(target_os = "linux")]
+            Imp::KGlobalAccel(_) => "kglobalaccel",
+            #[cfg(target_os = "linux")]
             Imp::Portal(_) => "portal",
             #[cfg(target_os = "linux")]
             Imp::X11(_) => "x11",
@@ -197,13 +239,47 @@ impl HotkeyManager {
         }
     }
 
-    /// Ask the desktop to show its shortcut configuration UI (portal v2+). Returns an
-    /// error when unsupported.
+    /// Whether the desktop keeps the shortcuts and Captare follows changes made there
+    /// (KDE Plasma's kglobalaccel): keys are applied at once, and the desktop's settings
+    /// can change them too.
+    pub fn synced_with_desktop(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Imp::KGlobalAccel(_) = &self.imp {
+            return true;
+        }
+        false
+    }
+
+    /// Ask the desktop to show its shortcut configuration UI (portal v2+, KDE System
+    /// Settings). Returns an error when unsupported.
     pub fn configure(&self) -> Result<()> {
         match &self.imp {
             #[cfg(target_os = "linux")]
+            Imp::KGlobalAccel(k) => k.configure(),
+            #[cfg(target_os = "linux")]
             Imp::Portal(p) => p.configure(),
             _ => bail!("shortcut configuration UI not available for this backend"),
+        }
+    }
+}
+
+/// On KDE Plasma, register with Plasma's own shortcut service so the shortcuts live in
+/// System Settings and stay in step both ways. `None` elsewhere, in a Flatpak (no access
+/// to the service), or when it fails (the caller falls back to the portal / X11).
+#[cfg(target_os = "linux")]
+fn start_kglobalaccel(bindings: &[Binding], cb: &Callback, on_change: ChangeCallback) -> Option<kglobalaccel::KGlobalAccelHotkeys> {
+    if crate::services::current() != crate::Desktop::Kde || crate::portal::sandboxed() {
+        return None;
+    }
+    if !crate::services::name_available(kglobalaccel::SERVICE) {
+        log::info!("KDE Plasma without {}: using the portal / X11 shortcuts", kglobalaccel::SERVICE);
+        return None;
+    }
+    match kglobalaccel::KGlobalAccelHotkeys::start(bindings.to_vec(), cb.clone(), on_change) {
+        Ok(k) => Some(k),
+        Err(e) => {
+            log::warn!("KDE global shortcuts unavailable ({e:#}); using the portal / X11 shortcuts");
+            None
         }
     }
 }

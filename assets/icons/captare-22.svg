@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <!-- assets/icons/captare.svg redrawn for 22x22 px: whole-pixel edges and bolder lines,
+       so the mark stays sharp where panels and menus show it this small. -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3daee9"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="20" height="20" rx="4" fill="url(#g)"/>
+  <path fill="#fff" d="M5 5 10 5 10 7 7 7 7 10 5 10ZM5 17 10 17 10 15 7 15 7 12 5 12ZM17 5 12 5 12 7 15 7 15 10 17 10ZM17 17 12 17 12 15 15 15 15 12 17 12Z"/>
+  <circle cx="11" cy="11" r="2.5" fill="#fff"/>
+</svg>

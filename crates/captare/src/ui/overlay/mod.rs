@@ -293,7 +293,7 @@ enum Handle {
 enum Drag {
     New { anchor: (f32, f32) },
     Move { grab: (f32, f32), orig: RectF },
-    Resize { handle: Handle, orig: RectF },
+    Resize { handle: Handle, orig: RectF, grab: (f32, f32) },
     Freehand,
 }
 

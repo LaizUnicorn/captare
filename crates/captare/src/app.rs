@@ -333,9 +333,11 @@ pub fn set_hotkeys_enabled(on: bool, cx: &mut App) {
     }
 }
 
-/// The global shortcuts for the config: enabled workflows with a shortcut, one per
-/// workflow name (the first wins, as for `workflow:<name>`: a key that ran a later
-/// workflow of the same name would start the first one's action).
+/// The global shortcuts for the config: enabled workflows, one per workflow name (the
+/// first wins, as for `workflow:<name>`: a key that ran a later workflow of the same name
+/// would start the first one's action). Workflows without a key come with an empty
+/// accelerator: KDE Plasma lists them in System Settings so a key can be set there too;
+/// the other backends skip them.
 pub fn hotkey_bindings(workflows: &[captare_core::task::Workflow]) -> Vec<captare_capture::hotkeys::Binding> {
     let mut seen = std::collections::HashSet::new();
     workflows
@@ -343,11 +345,35 @@ pub fn hotkey_bindings(workflows: &[captare_core::task::Workflow]) -> Vec<captar
         .filter(|w| !w.name.trim().is_empty())
         .filter(|w| seen.insert(w.name.as_str()))
         .filter(|w| w.enabled)
-        .filter_map(|w| {
-            let s = w.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
-            Some(captare_capture::hotkeys::Binding { id: w.name.clone(), label: w.name.clone(), accelerator: s.to_string() })
+        .map(|w| {
+            let s = w.shortcut.as_deref().map(str::trim).unwrap_or_default();
+            captare_capture::hotkeys::Binding { id: w.name.clone(), label: w.name.clone(), accelerator: s.to_string() }
         })
         .collect()
+}
+
+/// Keys changed in the desktop's shortcut settings (KDE System Settings): write them to
+/// the workflows, so Hotkey Settings shows what the desktop uses.
+fn apply_desktop_key_changes(changes: Vec<captare_capture::hotkeys::KeyChange>, cx: &mut App) {
+    let mut changed = false;
+    AppState::update_config(cx, |c| {
+        for ch in &changes {
+            // The first workflow of that name owns the shortcut (see hotkey_bindings).
+            if let Some(w) = c.workflows.iter_mut().find(|w| w.name == ch.id)
+                && w.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty()) != ch.accelerator.as_deref()
+            {
+                w.shortcut = ch.accelerator.clone();
+                changed = true;
+            }
+        }
+    });
+    if !changed {
+        return;
+    }
+    report_save(&AppState::config(cx).save(), cx);
+    // The desktop already has these keys: nothing left to apply.
+    set_applied(hotkey_bindings(&AppState::config(cx).workflows));
+    cx.refresh_windows();
 }
 
 /// Register the workflows' shortcuts (or update them), per the config. Does nothing when
@@ -388,11 +414,26 @@ pub fn start_hotkeys(cx: &mut App) {
         return;
     }
     let generation = HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    // Keys changed in the desktop's settings (KDE) come from the backend's thread.
+    let (changes_tx, changes_rx) = smol::channel::unbounded::<Vec<captare_capture::hotkeys::KeyChange>>();
+    cx.spawn(async move |cx| {
+        while let Ok(changes) = changes_rx.recv().await {
+            cx.update(|cx| apply_desktop_key_changes(changes, cx));
+        }
+    })
+    .detach();
     // Registration may block on a portal dialog; do it off the UI thread.
     let task = cx.background_spawn(async move {
-        captare_capture::hotkeys::HotkeyManager::start(backend, bindings, move |id| {
-            commands.send(Command::Run { action: HotkeyAction::RunWorkflow(id), workflow: None });
-        })
+        captare_capture::hotkeys::HotkeyManager::start_with_changes(
+            backend,
+            bindings,
+            move |id| {
+                commands.send(Command::Run { action: HotkeyAction::RunWorkflow(id), workflow: None });
+            },
+            move |changes| {
+                let _ = changes_tx.send_blocking(changes);
+            },
+        )
     });
     cx.spawn(async move |cx| match task.await {
         Ok(m) => cx.update(|cx| {
@@ -1181,7 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn bindings_skip_disabled_unbound_and_duplicate_workflows() {
+    fn bindings_skip_disabled_and_duplicate_workflows() {
         let mut off = Workflow::new(HotkeyAction::Ocr, Some("Meta+T"));
         off.enabled = false;
         let mut dup = Workflow::new(HotkeyAction::Capture(CaptureKind::Region), Some("Ctrl+1"));
@@ -1191,11 +1232,14 @@ mod tests {
         let mut blank = Workflow::new(HotkeyAction::ScreenColorPicker, Some("Ctrl+2"));
         blank.name = " ".into();
         let unbound = Workflow::new(HotkeyAction::ScreenRecord, None);
+        let unbound_name = unbound.name.clone();
         // A later workflow named like a turned-off one: its key would run the first one.
         let mut shadowed = Workflow::new(HotkeyAction::ScreenRecordGif, Some("Ctrl+3"));
         shadowed.name = off.name.clone();
         let b = hotkey_bindings(&[off, first, dup, blank, unbound, shadowed]);
-        assert_eq!(b.len(), 1, "{b:?}");
+        assert_eq!(b.len(), 2, "{b:?}");
         assert_eq!((b[0].id.as_str(), b[0].accelerator.as_str()), ("Region", "Print"));
+        // Listed without a key (KDE shows it in System Settings; other backends skip it).
+        assert_eq!((b[1].id.as_str(), b[1].accelerator.as_str()), (unbound_name.as_str(), ""));
     }
 }

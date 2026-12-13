@@ -46,7 +46,10 @@ impl PortalHotkeys {
 
 async fn bind(portal: &GlobalShortcuts, bindings: &[Binding]) -> Result<Session<GlobalShortcuts>> {
     let session = portal.create_session(CreateSessionOptions::default()).await.context("GlobalShortcuts.CreateSession")?;
-    let parsed = parse_bindings(bindings);
+    // Workflows without a key are only listed for KDE's System Settings (kglobalaccel);
+    // through the portal they stay out, as before.
+    let with_key: Vec<Binding> = bindings.iter().filter(|b| !b.accelerator.trim().is_empty()).cloned().collect();
+    let parsed = parse_bindings(&with_key);
     let triggers: Vec<Option<String>> = parsed.iter().map(|(_, a)| a.as_ref().map(|a| a.to_portal())).collect();
     let shortcuts: Vec<NewShortcut> = parsed
         .iter()

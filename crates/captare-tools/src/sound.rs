@@ -1,9 +1,12 @@
-//! Fire-and-forget notification sounds using the platform's own sounds.
+//! Fire-and-forget notification sounds.
 //!
 //! * Linux: freedesktop sound theme files (Ocean on Plasma, then freedesktop) played
-//!   with `pw-play` / `paplay`, falling back to `canberra-gtk-play -i <event-id>`.
+//!   with `pw-play` / `paplay`; with no theme file, Captare's own shutter and "done"
+//!   sounds, then `canberra-gtk-play -i <event-id>`.
 //! * macOS: `/usr/bin/afplay` with sounds from `/System/Library/Sounds`.
-//! * Windows: `PlaySoundW` with system event aliases.
+//! * Windows: Captare's own shutter and "done" sounds (Windows' default scheme gives the
+//!   events Captare used the same chime, so a capture sounded like one sound twice), and
+//!   `PlaySoundW` with system event aliases for the others.
 //!
 //! Every failure is silent: a missing sound must never break a capture.
 
@@ -54,8 +57,20 @@ mod imp {
         None
     }
 
+    /// Captare's own sound written once to a file a player can open.
+    fn own_file(s: Sound) -> Option<PathBuf> {
+        let (name, wav) = match s {
+            Sound::Shutter => ("shutter", super::own::shutter()),
+            Sound::TaskCompleted => ("done", super::own::done()),
+            _ => return None,
+        };
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let p = dir.join(format!("captare-{name}-{}.wav", std::process::id()));
+        (p.is_file() || std::fs::write(&p, wav).is_ok()).then_some(p)
+    }
+
     pub fn play(s: Sound) {
-        let mut cmd = match (find_file(s), crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay"))) {
+        let mut cmd = match (find_file(s).or_else(|| own_file(s)), crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay"))) {
             (Some(file), Some(player)) => {
                 let mut c = Command::new(player);
                 c.arg(file);
@@ -108,7 +123,7 @@ mod imp {
 mod imp {
     use super::Sound;
     use windows::core::PCWSTR;
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_NODEFAULT, SND_SYNC};
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 
     /// One sound at a time, each to its end: an asynchronous PlaySound stops the sound
     /// already playing, which cut the shutter off with the "completed" sound a few
@@ -116,9 +131,28 @@ mod imp {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     pub fn play(s: Sound) {
+        let own: Option<&'static [u8]> = match s {
+            Sound::Shutter => Some(super::own::shutter()),
+            Sound::TaskCompleted => Some(super::own::done()),
+            _ => None,
+        };
+        if let Some(wav) = own {
+            let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
+                let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+                // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
+                // in place for the (synchronous) call.
+                let played = unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) };
+                if !played.as_bool() {
+                    log::debug!("the {s:?} sound wasn't played: there is no sound output");
+                }
+            });
+            if let Err(e) = started {
+                log::debug!("the {s:?} sound wasn't played: {e}");
+            }
+            return;
+        }
         let alias = match s {
-            Sound::Shutter => "SystemNotification",
-            Sound::TaskCompleted => "SystemAsterisk",
+            Sound::Shutter | Sound::TaskCompleted => unreachable!("Captare's own sounds"),
             Sound::Error => "SystemHand",
             Sound::RecordStart => "DeviceConnect",
             Sound::RecordStop => "DeviceDisconnect",
@@ -135,6 +169,143 @@ mod imp {
         });
         if let Err(e) = started {
             log::debug!("the {s:?} sound wasn't played: {e}");
+        }
+    }
+}
+
+/// Captare's own sounds, made here rather than shipped as files: a camera shutter's
+/// double click and a soft two-note "done" chime, as distinct as ShareX's pair.
+/// 16-bit mono PCM WAV at 44.1 kHz.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod own {
+    use std::f32::consts::TAU;
+    use std::sync::OnceLock;
+
+    const RATE: u32 = 44_100;
+
+    pub fn shutter() -> &'static [u8] {
+        static WAV: OnceLock<Vec<u8>> = OnceLock::new();
+        WAV.get_or_init(|| wav(&shutter_samples()))
+    }
+
+    pub fn done() -> &'static [u8] {
+        static WAV: OnceLock<Vec<u8>> = OnceLock::new();
+        WAV.get_or_init(|| wav(&done_samples()))
+    }
+
+    /// Two clicks 65 ms apart (the blades opening and closing): bright noise with a short
+    /// low knock under it, each dying away within a few milliseconds.
+    pub(super) fn shutter_samples() -> Vec<f32> {
+        let n = (RATE as f32 * 0.16) as usize;
+        let mut out = vec![0.0f32; n];
+        let mut seed = 0x2545_f491_u32;
+        for (at, level, pitch) in [(0.0f32, 1.0f32, 190.0f32), (0.065, 0.75, 150.0)] {
+            let start = (at * RATE as f32) as usize;
+            let (mut prev_in, mut prev_out) = (0.0f32, 0.0f32);
+            for i in 0..(RATE as f32 * 0.05) as usize {
+                let t = i as f32 / RATE as f32;
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                // One-pole high-pass: the click's brightness without hiss below it.
+                let hp = 0.85 * (prev_out + noise - prev_in);
+                (prev_in, prev_out) = (noise, hp);
+                let click = hp * (-t / 0.004).exp();
+                let knock = (TAU * pitch * t).sin() * (-t / 0.009).exp() * 0.8;
+                if let Some(o) = out.get_mut(start + i) {
+                    *o += level * (click + knock);
+                }
+            }
+        }
+        normalize(&mut out, 0.7);
+        out
+    }
+
+    /// C6 then G6, overlapping, each with a soft start and a ringing fade.
+    pub(super) fn done_samples() -> Vec<f32> {
+        let n = (RATE as f32 * 0.45) as usize;
+        let mut out = vec![0.0f32; n];
+        for (at, freq) in [(0.0f32, 1046.5f32), (0.09, 1568.0)] {
+            let start = (at * RATE as f32) as usize;
+            for (i, o) in out.iter_mut().enumerate().skip(start) {
+                let t = (i - start) as f32 / RATE as f32;
+                let env = (t / 0.005).min(1.0) * (-t / 0.09).exp();
+                *o += env * ((TAU * freq * t).sin() + 0.15 * (TAU * 2.0 * freq * t).sin());
+            }
+        }
+        normalize(&mut out, 0.4);
+        out
+    }
+
+    fn normalize(s: &mut [f32], peak: f32) {
+        let max = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        if max > 0.0 {
+            s.iter_mut().for_each(|v| *v *= peak / max);
+        }
+        // End on silence: no click when playback stops.
+        let fade = s.len().min(RATE as usize / 200);
+        let len = s.len();
+        for (k, v) in s[len - fade..].iter_mut().enumerate() {
+            *v *= 1.0 - (k + 1) as f32 / fade as f32;
+        }
+    }
+
+    pub(super) fn wav(samples: &[f32]) -> Vec<u8> {
+        let data = (samples.len() * 2) as u32;
+        let mut w = Vec::with_capacity(44 + data as usize);
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + data).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        w.extend_from_slice(&1u16.to_le_bytes()); // mono
+        w.extend_from_slice(&RATE.to_le_bytes());
+        w.extend_from_slice(&(RATE * 2).to_le_bytes());
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&data.to_le_bytes());
+        for v in samples {
+            w.extend_from_slice(&((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
+        }
+        w
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_two_sounds_are_short_distinct_wav_files() {
+            for (wav, secs) in [(shutter(), 0.16), (done(), 0.45)] {
+                assert_eq!(&wav[..4], b"RIFF");
+                assert_eq!(&wav[8..16], b"WAVEfmt ");
+                assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize, wav.len() - 8);
+                let data = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+                assert_eq!(data, wav.len() - 44);
+                assert_eq!(data / 2, (RATE as f32 * secs) as usize);
+            }
+            assert_ne!(shutter(), done());
+            // To listen to them: CAPTARE_SOUND_DIR=<folder> cargo test -p captare-tools sound
+            if let Some(dir) = std::env::var_os("CAPTARE_SOUND_DIR") {
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::write(dir.join("captare-shutter.wav"), shutter()).unwrap();
+                std::fs::write(dir.join("captare-done.wav"), done()).unwrap();
+            }
+        }
+
+        #[test]
+        fn they_neither_clip_nor_click_at_the_end() {
+            for s in [shutter_samples(), done_samples()] {
+                let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                assert!(peak > 0.3 && peak <= 0.71, "peak {peak}");
+                assert!(s.last().unwrap().abs() < 1e-3);
+            }
+            // The shutter is mostly over after its second click; the chime rings on.
+            let late = |s: &[f32]| s[s.len() * 3 / 4..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!(late(&shutter_samples()) < 0.01);
+            assert!(late(&done_samples()) > 0.01);
         }
     }
 }

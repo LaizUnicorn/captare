@@ -218,7 +218,7 @@ impl Session {
                     return self.finish(QuickAction::Default, cx);
                 }
                 if let Some(h) = self.handle_at(p) {
-                    self.drag = Some(Drag::Resize { handle: h, orig: self.selection.unwrap_or_default() });
+                    self.drag = Some(Drag::Resize { handle: h, orig: self.selection.unwrap_or_default(), grab: p });
                 } else if let Some(s) = self.selection.filter(|s| s.contains(p)) {
                     self.drag = Some(Drag::Move { grab: p, orig: s });
                 } else {
@@ -285,44 +285,32 @@ impl Session {
                     }
                     self.ruler = Some((anchor, end));
                 } else {
-                    let mut b = p;
-                    if modifiers.alt && !self.settings.snap_sizes.is_empty() {
+                    let r = if modifiers.alt && !self.settings.snap_sizes.is_empty() {
                         // Snap to the nearest preset size (physical pixels on the monitor
                         // under the anchor), keeping the drag direction.
                         // Floored: left of or above the primary monitor coordinates are negative.
                         let scale = self.layout.monitor_at(anchor.0.floor() as i32, anchor.1.floor() as i32).map(|m| m.scale_xy().0 as f32).unwrap_or(1.0).max(0.1);
-                        let (dx, dy) = (p.0 - anchor.0, p.1 - anchor.1);
-                        let (w, h) = snap_size((dx.abs(), dy.abs()), &self.settings.snap_sizes, scale);
-                        b = (anchor.0 + w * if dx < 0.0 { -1.0 } else { 1.0 }, anchor.1 + h * if dy < 0.0 { -1.0 } else { 1.0 });
+                        let dragged = drag_rect(anchor, p);
+                        preset_rect(anchor, p, snap_size((dragged.w, dragged.h), &self.settings.snap_sizes, scale))
                     } else if modifiers.shift {
-                        // Square selection.
-                        let d = (p.0 - anchor.0).abs().max((p.1 - anchor.1).abs());
-                        b = (anchor.0 + d * (p.0 - anchor.0).signum(), anchor.1 + d * (p.1 - anchor.1).signum());
-                    }
-                    let r = RectF::from_points(anchor, b);
+                        square_rect(anchor, p)
+                    } else {
+                        drag_rect(anchor, p)
+                    };
                     // A tiny jitter while clicking should still count as a click (window pick).
-                    self.selection = if r.w >= 3.0 || r.h >= 3.0 { Some(r) } else { None };
+                    let moved = (p.0 - anchor.0).abs() >= 3.0 || (p.1 - anchor.1).abs() >= 3.0;
+                    self.selection = moved.then_some(r);
                 }
             }
             Some(Drag::Move { grab, orig }) => {
+                // By whole units, so the area stays on the pixels it covered.
                 let b = self.layout.bounds();
-                let nx = (orig.x + p.0 - grab.0).clamp(b.x as f32, (b.right() as f32 - orig.w).max(b.x as f32));
-                let ny = (orig.y + p.1 - grab.1).clamp(b.y as f32, (b.bottom() as f32 - orig.h).max(b.y as f32));
+                let nx = (orig.x + (p.0 - grab.0).round()).clamp(b.x as f32, (b.right() as f32 - orig.w).max(b.x as f32));
+                let ny = (orig.y + (p.1 - grab.1).round()).clamp(b.y as f32, (b.bottom() as f32 - orig.h).max(b.y as f32));
                 self.selection = Some(RectF { x: nx, y: ny, ..orig });
             }
-            Some(Drag::Resize { handle, orig }) => {
-                let (mut l, mut t, mut r, mut bt) = (orig.x, orig.y, orig.x + orig.w, orig.y + orig.h);
-                match handle {
-                    Handle::N => t = p.1,
-                    Handle::S => bt = p.1,
-                    Handle::W => l = p.0,
-                    Handle::E => r = p.0,
-                    Handle::NW => (l, t) = p,
-                    Handle::NE => (r, t) = p,
-                    Handle::SW => (l, bt) = p,
-                    Handle::SE => (r, bt) = p,
-                }
-                self.selection = Some(RectF::from_points((l, t), (r, bt)));
+            Some(Drag::Resize { handle, orig, grab }) => {
+                self.selection = Some(resized(orig, handle, (p.0 - grab.0, p.1 - grab.1)));
             }
             Some(Drag::Freehand) if self.freehand.last().is_none_or(|q| (q.0 - p.0).abs() + (q.1 - p.1).abs() > 1.5) => {
                 self.freehand.push(p);
@@ -333,6 +321,36 @@ impl Session {
             self.hovered_window = self.window_at(p.0, p.1);
         }
         cx.notify();
+    }
+
+    /// The button went up at `p`: take that last position first (the release can come
+    /// without a move to where it happened), then end the drag.
+    pub(super) fn release(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        if self.dragging() && p != self.cursor {
+            self.on_move(p, modifiers, cx);
+        }
+        self.on_up(p, cx);
+    }
+
+    /// The pointer of the region tool: resize arrows over an edge or corner of the area
+    /// and while resizing, a closed hand while moving it (as ShareX), `None` for the
+    /// crosshair.
+    pub(super) fn region_cursor(&self) -> Option<CursorStyle> {
+        let resize = |h: Handle| match h {
+            Handle::N | Handle::S => CursorStyle::ResizeUpDown,
+            Handle::E | Handle::W => CursorStyle::ResizeLeftRight,
+            Handle::NW | Handle::SE => CursorStyle::ResizeUpLeftDownRight,
+            Handle::NE | Handle::SW => CursorStyle::ResizeUpRightDownLeft,
+        };
+        match self.drag {
+            Some(Drag::Resize { handle, .. }) => Some(resize(handle)),
+            Some(Drag::Move { .. }) => Some(CursorStyle::ClosedHand),
+            Some(_) => None,
+            None if self.adrag.is_none() && self.toolbar_grab.is_none() && matches!(self.mode, OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent) => {
+                self.handle_at(self.cursor).map(resize)
+            }
+            None => None,
+        }
     }
 
     pub(super) fn on_up(&mut self, p: (f32, f32), cx: &mut Context<Self>) {
@@ -522,6 +540,53 @@ pub(super) fn snap_size(dragged: (f32, f32), sizes: &[[u32; 2]], scale: f32) -> 
         .unwrap_or(dragged)
 }
 
+/// The area dragged from `anchor` to `p`, in whole units (screen pixels unless the monitors
+/// are scaled), holding the unit under each of the two points, as ShareX does: the pixel
+/// the magnifier marks is taken whichever way the drag goes, and a drag to the last row or
+/// column of the screen (where the pointer stops) takes that row or column too.
+pub(super) fn drag_rect(anchor: (f32, f32), p: (f32, f32)) -> RectF {
+    let (ax, ay, bx, by) = (anchor.0.floor(), anchor.1.floor(), p.0.floor(), p.1.floor());
+    RectF { x: ax.min(bx), y: ay.min(by), w: (bx - ax).abs() + 1.0, h: (by - ay).abs() + 1.0 }
+}
+
+/// [`drag_rect`] made square (Shift), on the side of the anchor the pointer is on.
+pub(super) fn square_rect(anchor: (f32, f32), p: (f32, f32)) -> RectF {
+    let (ax, ay, bx, by) = (anchor.0.floor(), anchor.1.floor(), p.0.floor(), p.1.floor());
+    let d = (bx - ax).abs().max((by - ay).abs());
+    let dir = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+    drag_rect((ax, ay), (ax + d * dir(bx - ax), ay + d * dir(by - ay)))
+}
+
+/// An area of `size` (a preset, Alt) from the anchor's unit towards the pointer.
+pub(super) fn preset_rect(anchor: (f32, f32), p: (f32, f32), size: (f32, f32)) -> RectF {
+    let (ax, ay) = (anchor.0.floor(), anchor.1.floor());
+    let x = if p.0.floor() < ax { ax + 1.0 - size.0 } else { ax };
+    let y = if p.1.floor() < ay { ay + 1.0 - size.1 } else { ay };
+    RectF { x, y, w: size.0, h: size.1 }
+}
+
+/// `orig` with the edges of `handle` moved by `delta` (whole units: the grab point's offset
+/// from the edge is kept, so the edge does not jump to the pointer). Dragged past the
+/// opposite edge it turns over; it never gets thinner than one unit.
+pub(super) fn resized(orig: RectF, handle: Handle, delta: (f32, f32)) -> RectF {
+    let (dx, dy) = (delta.0.round(), delta.1.round());
+    let (mut l, mut t, mut r, mut b) = (orig.x, orig.y, orig.x + orig.w, orig.y + orig.h);
+    match handle {
+        Handle::N => t += dy,
+        Handle::S => b += dy,
+        Handle::W => l += dx,
+        Handle::E => r += dx,
+        Handle::NW => (l, t) = (l + dx, t + dy),
+        Handle::NE => (r, t) = (r + dx, t + dy),
+        Handle::SW => (l, b) = (l + dx, b + dy),
+        Handle::SE => (r, b) = (r + dx, b + dy),
+    }
+    let mut out = RectF::from_points((l, t), (r, b));
+    out.w = out.w.max(1.0);
+    out.h = out.h.max(1.0);
+    out
+}
+
 /// Where a box of `size` at `pos` on monitor `old` goes on monitor `new`: as far from the
 /// edges in proportion (a box in a corner stays in that corner), and never past them.
 fn same_place(pos: (f32, f32), size: (f32, f32), old: captare_core::Rect, new: captare_core::Rect) -> (f32, f32) {
@@ -548,6 +613,31 @@ mod snap_tests {
         assert_eq!(super::same_place((1800.0, -30.0), size, a, b), (-720.0, 200.0));
         // Wider than the monitor: from its left edge.
         assert_eq!(super::same_place((600.0, 0.0), (1500.0, 80.0), a, b).0, -1280.0);
+    }
+
+    #[test]
+    fn a_drag_holds_the_pixels_under_both_ends() {
+        use super::{Handle, RectF, drag_rect, preset_rect, resized, square_rect};
+        let r = |x: f32, y: f32, w: f32, h: f32| RectF { x, y, w, h };
+        // Down-right and up-left from the same pixel take the same pixels.
+        assert_eq!(drag_rect((10.0, 10.0), (20.0, 15.0)), r(10.0, 10.0, 11.0, 6.0));
+        assert_eq!(drag_rect((20.7, 15.2), (10.4, 10.9)), r(10.0, 10.0, 11.0, 6.0));
+        // To the last pixel of a 1920×1080 screen (where the pointer stops): the whole width.
+        assert_eq!(drag_rect((0.0, 0.0), (1919.0, 1079.0)), r(0.0, 0.0, 1920.0, 1080.0));
+        // Left of the primary monitor (negative coordinates).
+        assert_eq!(drag_rect((-0.5, 5.0), (-10.2, 5.0)), r(-11.0, 5.0, 11.0, 1.0));
+        // Shift: a square on the pointer's side of the anchor.
+        assert_eq!(square_rect((10.0, 10.0), (4.0, 30.0)), r(-10.0, 10.0, 21.0, 21.0));
+        assert_eq!(square_rect((10.0, 10.0), (14.0, 12.0)), r(10.0, 10.0, 5.0, 5.0));
+        // Alt: a preset from the anchor's pixel, exactly its size either way.
+        assert_eq!(preset_rect((100.0, 100.0), (150.0, 160.0), (64.0, 48.0)), r(100.0, 100.0, 64.0, 48.0));
+        assert_eq!(preset_rect((100.0, 100.0), (50.0, 40.0), (64.0, 48.0)), r(37.0, 53.0, 64.0, 48.0));
+        // Resizing keeps the grab offset, moves by whole units and turns over past the far edge.
+        let o = r(100.0, 100.0, 50.0, 40.0);
+        assert_eq!(resized(o, Handle::E, (9.6, 3.0)), r(100.0, 100.0, 60.0, 40.0));
+        assert_eq!(resized(o, Handle::NW, (-5.0, -5.0)), r(95.0, 95.0, 55.0, 45.0));
+        assert_eq!(resized(o, Handle::W, (70.0, 0.0)), r(150.0, 100.0, 20.0, 40.0));
+        assert_eq!(resized(o, Handle::S, (0.0, -40.0)), r(100.0, 100.0, 50.0, 1.0));
     }
 
     #[test]
