@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "captare-codecs"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "anyhow",
  "cc",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "captare-media"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "anyhow",
  "captare-codecs",
