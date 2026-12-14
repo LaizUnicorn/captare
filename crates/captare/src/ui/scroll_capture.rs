@@ -477,7 +477,9 @@ impl Render for ResultView {
         let root = div()
             .id("scroll-result")
             .track_focus(&self.focus)
+            // A key still held from the capture (repeating) is no answer.
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, w, _| match ev.keystroke.key.as_str() {
+                _ if ev.is_held => {}
                 "escape" => v.finish(None, w),
                 "enter" => v.finish(Some(false), w),
                 _ => {}

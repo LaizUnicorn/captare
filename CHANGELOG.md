@@ -3,6 +3,31 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.19 - 2026-12-13
+
+### Fixed
+- Home: the view shortcuts Ctrl+Shift+1-8 did nothing. Shift with a number key now counts
+  on every keyboard layout, including AZERTY, where the digits themselves need Shift
+- Hotkey Settings: a hotkey with Shift and a number or symbol (Ctrl+Shift+4, Ctrl+Shift+=)
+  could not be recorded, and the key was ignored without a word. Such keys are recorded
+  now, and a key that can't be a hotkey says so
+- Escape in a text field left the window with no keyboard focus, so its shortcuts stopped
+  working until it was clicked. Escape in a search box now clears it (pressed again, it
+  leaves the box); in the editor's and the capture overlay's text it finishes the text;
+  in a dialog's field it closes the dialog
+- Image Editor and capture overlay: text typed after clicking with a text tool went
+  nowhere, because the click took the focus back from the new text field
+- History: ↓ in the search box moves into the results again
+- Numeric keypad + and − zoom on Linux too (preview, editor, pin, pixel editor, ruler)
+- Pixel Editor: # (grid) and [ ] (brush size) work on layouts that type them with AltGr
+- Linux (X11): a key held down from the capture overlay no longer answers the window that
+  opens next; the scroll capture result also ignores a held Enter or Esc on every system
+- Uploaded pictures have their dimensions in History, as captures do
+
+### Improved
+- New README pictures of this version, and README text brought up to date (75 image
+  effects, Home's view types, CPU Only, how FFmpeg is updated)
+
 ## 0.1.18 - 2026-12-13
 
 ### Added

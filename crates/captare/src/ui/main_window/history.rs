@@ -165,13 +165,13 @@ fn view_icon(v: HomeView) -> &'static str {
     }
 }
 
-/// Ctrl+Shift+1 to 8 pick a view, as in File Explorer. `key` may be the digit or, on some
-/// systems, the character Shift makes of it on a US keyboard.
+/// Ctrl+Shift+1 to 8 pick a view, as in File Explorer. The platform layers name number-row
+/// keys by their digit with Shift kept, on every layout (third_party/README.md).
 fn view_for_key(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<HomeView> {
     if !ctrl || !shift || alt {
         return None;
     }
-    let n = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|d| *d == key).or_else(|| ["!", "@", "#", "$", "%", "^", "&", "*"].iter().position(|d| *d == key))?;
+    let n = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|d| *d == key)?;
     HomeView::ALL.get(n).copied()
 }
 
@@ -570,7 +570,7 @@ impl MainWindow {
     }
 
     pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (search_state, search_el) = text_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
+        let (search_state, search_el) = crate::ui::widgets::search_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
         let search = search_state.read(cx).as_str().to_string();
         let typed = search.clone();
         thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
@@ -1089,7 +1089,8 @@ mod tests {
         assert_eq!(view_for_key(true, true, false, "2"), Some(HomeView::LargeIcons));
         assert_eq!(view_for_key(true, true, false, "6"), Some(HomeView::Details));
         assert_eq!(view_for_key(true, true, false, "8"), Some(HomeView::Content));
-        assert_eq!(view_for_key(true, true, false, "*"), Some(HomeView::Content));
+        // Ctrl+"*" (Shift cleared) is not what the layers report for Ctrl+Shift+8.
+        assert_eq!(view_for_key(true, false, false, "*"), None);
         assert_eq!(view_for_key(true, true, false, "9"), None);
         assert_eq!(view_for_key(true, false, false, "1"), None);
         assert_eq!(view_for_key(false, true, false, "1"), None);

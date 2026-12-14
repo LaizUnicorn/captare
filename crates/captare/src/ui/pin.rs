@@ -43,8 +43,8 @@ impl Pin {
             "c" if ctrl => self.copy(cx),
             "s" if ctrl => self.save(cx),
             "e" if ctrl => self.edit(window, cx),
-            "+" | "=" => self.set_zoom(self.zoom * 1.1, window),
-            "-" => self.set_zoom(self.zoom / 1.1, window),
+            k if crate::ui::keys::zoom_in(k) => self.set_zoom(self.zoom * 1.1, window),
+            k if crate::ui::keys::zoom_out(k) => self.set_zoom(self.zoom / 1.1, window),
             "0" => self.set_zoom(1.0, window),
             _ => return,
         }

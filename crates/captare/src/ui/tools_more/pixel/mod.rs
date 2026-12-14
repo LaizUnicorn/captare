@@ -579,6 +579,12 @@ impl PixelEditor {
             }
             return;
         }
+        // "#" and the brackets by what the key types: Shift+3 is "3" with Shift, and AltGr
+        // layouts type the brackets with Ctrl+Alt held.
+        let k = match ev.keystroke.key_char.as_deref() {
+            Some(c @ ("#" | "[" | "]")) => c,
+            _ => k,
+        };
         match k {
             "z" if ctrl && m.shift => self.do_redo(),
             "z" if ctrl => self.do_undo(),
@@ -631,8 +637,8 @@ impl PixelEditor {
             "x" => std::mem::swap(&mut self.primary, &mut self.secondary),
             "[" => self.brush = (self.brush - 1).max(1),
             "]" => self.brush = (self.brush + 1).min(16),
-            "+" | "=" => self.zoom_step(true),
-            "-" => self.zoom_step(false),
+            k if crate::ui::keys::zoom_in(k) => self.zoom_step(true),
+            k if crate::ui::keys::zoom_out(k) => self.zoom_step(false),
             "0" => self.fit_zoom(),
             "#" => self.grid = !self.grid,
             key if !ctrl => match Tool::by_key(key) {

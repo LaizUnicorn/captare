@@ -225,6 +225,9 @@ pub struct X11ClientState {
     // capslock logic was done analog to modifiers
     pub last_modifiers_changed_event: Modifiers,
     pub last_capslock_changed_event: Capslock,
+    /// Captare: keys held down (keycodes), so a key press X11 auto-repeats is reported as
+    /// held. The auto-repeat releases are already dropped where events are read.
+    pub(crate) keys_down: std::collections::HashSet<u8>,
 
     pub(crate) compose_state: Option<xkbc::compose::State>,
     pub(crate) pre_edit_text: Option<String>,
@@ -515,6 +518,7 @@ impl X11Connection {
                 capslock: Capslock::default(),
                 last_modifiers_changed_event: Modifiers::default(),
                 last_capslock_changed_event: Capslock::default(),
+                keys_down: Default::default(),
                 loop_handle: handle.clone(),
                 common,
                 last_click: Instant::now(),
@@ -1083,6 +1087,22 @@ impl X11Client {
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
                 state.keyboard_focused_window = Some(event.event);
+                // Captare: forget keys released while another program had the focus (their
+                // releases went there); keys still held stay held.
+                if !state.keys_down.is_empty() {
+                    let down = state
+                        .xcb_connection
+                        .query_keymap()
+                        .ok()
+                        .and_then(|cookie| cookie.reply().ok())
+                        .map(|reply| reply.keys);
+                    match down {
+                        Some(keys) => state
+                            .keys_down
+                            .retain(|code| keys[*code as usize / 8] & (1 << (code % 8)) != 0),
+                        None => state.keys_down.clear(),
+                    }
+                }
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
                 }
@@ -1170,6 +1190,7 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
+                let is_held = !state.keys_down.insert(event.detail);
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
                 let keystroke = {
@@ -1223,13 +1244,14 @@ impl X11Client {
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }));
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                state.keys_down.remove(&event.detail);
 
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;

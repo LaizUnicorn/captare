@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_MODE_ROTATION, DXGI_MODE_ROTAT
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_PAUSE, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SNAPSHOT,
+    GetAsyncKeyState, VkKeyScanW, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_PAUSE, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -572,6 +572,40 @@ fn window_shot(mut info: WindowInfo, show_cursor: bool) -> Result<WindowShot> {
     let image = grab(visible, show_cursor)?;
     info.logical = to_logical(&mons, physical);
     Ok(WindowShot { image, info: Some(info), scale })
+}
+
+/// The key that types `symbol` on the current keyboard layout, as an accelerator key name
+/// (`"equal"`, `"bracketleft"`, a digit or a letter), and whether Shift is needed for it.
+/// The shortcut recorder gets the typed symbol (`"+"`) for Shift with a symbol key.
+pub fn key_for_symbol(symbol: char) -> Option<(String, bool)> {
+    let mut units = [0u16; 2];
+    let [unit] = symbol.encode_utf16(&mut units) else { return None };
+    let scan = unsafe { VkKeyScanW(*unit) };
+    if scan == -1 {
+        return None;
+    }
+    let (vk, state) = ((scan as u16 & 0xff) as u8, (scan as u16 >> 8) as u8);
+    // Ctrl or Alt (AltGr) needed: no plain key types it.
+    if state & 0b110 != 0 {
+        return None;
+    }
+    let name = match vk {
+        b'0'..=b'9' => (vk as char).to_string(),
+        b'A'..=b'Z' => (vk as char).to_ascii_lowercase().to_string(),
+        0xBB => "equal".into(),
+        0xBD => "minus".into(),
+        0xBC => "comma".into(),
+        0xBE => "period".into(),
+        0xBF => "slash".into(),
+        0xDC => "backslash".into(),
+        0xBA => "semicolon".into(),
+        0xDE => "apostrophe".into(),
+        0xC0 => "grave".into(),
+        0xDB => "bracketleft".into(),
+        0xDD => "bracketright".into(),
+        _ => return None,
+    };
+    Some((name, state & 1 != 0))
 }
 
 /// A key gpui reports no events for on Windows (Print Screen, Pause, Scroll Lock) that is

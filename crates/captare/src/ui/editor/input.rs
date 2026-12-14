@@ -309,10 +309,10 @@ impl Editor {
         let m = &ev.keystroke.modifiers;
         let ctrl = m.control || m.platform;
         if self.text_edit.is_some() {
-            match k {
-                "escape" => self.finish_text(cx),
-                "enter" if ctrl => self.finish_text(cx),
-                _ => {}
+            if k == "escape" || (k == "enter" && ctrl) {
+                self.finish_text(cx);
+                // The text field is gone: the canvas takes the keys again.
+                self.focus.focus(window, cx);
             }
             return;
         }
@@ -392,8 +392,8 @@ impl Editor {
                 };
                 self.nudge(dx, dy, resize, cx);
             }
-            "+" | "=" => self.zoom_by(1.25, window),
-            "-" => self.zoom_by(0.8, window),
+            k if crate::ui::keys::zoom_in(k) => self.zoom_by(1.25, window),
+            k if crate::ui::keys::zoom_out(k) => self.zoom_by(0.8, window),
             "0" => self.zoom_fit(),
             "1" if ctrl => self.zoom_actual(window),
             key if !ctrl && !m.alt => match Tool::by_key(key) {
@@ -472,6 +472,9 @@ impl Editor {
         let state = cx.new(|cx| EditableTextState::new(StringStorage::from(initial), cx));
         let fh = state.read(cx).focus_handle(cx);
         fh.focus(window, cx);
+        // Started by a click: gpui would then give the focus to the clicked canvas, and the
+        // typing would go nowhere. Keep it in the new field.
+        window.prevent_default();
         self.text_edit = Some((index, at, state));
         cx.notify();
     }

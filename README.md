@@ -34,8 +34,8 @@ a full command line.
 - **Light.** About 30 MB of memory in the tray, no CPU use while idle, and the overlay
   draws at your monitor's full refresh rate.
 - **Private by Default.** No account and no telemetry: nothing leaves your computer
-  unless you upload something. On its own, Captare only checks for updates (which you can
-  turn off) and keeps its own copy of FFmpeg up to date. [More below](#privacy).
+  unless you upload something. On its own, Captare only checks for updates, which you can
+  turn off. [More below](#privacy).
 - **Compatible With ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
 
 ## Features
@@ -60,7 +60,7 @@ small floating bar to stop or discard. FFmpeg is included, so there is nothing t
 
 Rectangles, ellipses, lines, arrows, freehand, highlighter, text, speech balloons, step
 numbers, blur, pixelate, highlight, magnify, spotlight, smart eraser, stickers, cursor and
-crop; with shadows, fills, undo/redo and zoom. 32 image effects (borders, rounded corners,
+crop; with shadows, fills, undo/redo and zoom. 75 image effects (borders, rounded corners,
 shadows, backgrounds, torn edges, watermarks, color adjustments…) combine into reusable
 presets.
 
@@ -90,7 +90,9 @@ to try when an upload fails.
 <img src="docs/screenshots/history.png" width="760" alt="The History window on Linux, with the details of the selected item">
 
 Every capture and upload, with thumbnails, search, tags, statistics, and filters by type,
-host, date and favorites. Click one to look at it: pictures open large, and videos (with
+host, date and favorites. Home shows them in eight views, as File Explorer does (Extra
+Large, Large, Medium and Small Icons, List, Details, Tiles and Content), from its View
+button or with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>-<kbd>8</kbd>. Click one to look at it: pictures open large, and videos (with
 sound), GIFs and other animations play right there, on Home, in History and in the Archive.
 
 Right-click one or several items, on Home or in History, for everything you can do with
@@ -145,10 +147,13 @@ test patterns, mouse highlighter and more.
 ### And More
 
 - A complete [command line](docs/cli.md) for scripts and shortcuts, with shell completions
-  and a manual page for every command.
+  and a manual page for every command. On Windows, `captare` in cmd and PowerShell waits
+  for the command and shows its output.
 - File naming templates (`%y-%mo-%d_%h-%mi-%s` and friends) and folders by month, week or
   year.
 - A search box in the settings that finds any option by name.
+- Drawn by the graphics card, or with **CPU Only** in Settings by the processor, which looks
+  and works the same; Captare falls back to it by itself when no graphics card can draw.
 - Wildcards (`*.png`) and regular expressions (`/^shot_[0-9]+/`) in every search box.
 - A Debug menu for when something doesn't work: a live log of every step (connections,
   server answers, programs, errors), crash reports, display diagnostics and test uploads.
@@ -177,9 +182,10 @@ Download a package from the [Releases page](../../releases):
 | **Windows** | `Captare-*-x64.msi` | The same, as a Windows Installer package. |
 
 **FFmpeg** (recording, video previews and the video tools) needs no setup: every package
-carries Captare's own copy, and Captare uses that one, whatever else is installed. The
-update check keeps it up to date. Should the copy ever be missing, Captare downloads it
-again and checks it against a SHA-256 checksum.
+carries Captare's own copy, and Captare uses that one, whatever else is installed. It is
+updated only to the build a Captare release names in its signed checksums. Should the copy
+ever be missing, Captare downloads the build it was made with and checks it against the
+SHA-256 checksum built into it.
 
 **Optional Helpers**, used when installed: GStreamer with PipeWire (screen recording on
 Wayland), `tesseract` (text recognition on Linux; Windows has its own) and your desktop's
@@ -231,11 +237,11 @@ Captare doesn't collect anything, and has nothing to collect it with.
 - **No Account, Telemetry, Analytics or Crash Reporting.** The app makes one request on
   its own, the update check: once a day (at midnight by default) and when you open its
   window, at most every ten minutes, it asks GitHub for the latest release of Captare, sending nothing but Captare's
-  version in the User-Agent. The same check asks GitHub for a newer release of FFmpeg
-  for Captare's own copy and installs it without asking, after comparing it with the
-  SHA-256 checksum GitHub lists and trying it out. (Only if its own copy is missing, as in
-  a build without it, does Captare download FFmpeg when you first need it.) Turn the check off in Application
-  Settings → Updates. Updates of Captare itself are downloaded and installed only when you
+  version in the User-Agent. When a release names a newer FFmpeg build in its signed
+  checksums, the same check installs that build for Captare's own copy, after checking it
+  against them and trying it out. (Only if its own copy is missing, as in a build without
+  it, does Captare download FFmpeg when you first need it.) Turn the check off in
+  Application Settings → Updates. Updates of Captare itself are downloaded and installed only when you
   agree, and only when the release's checksums carry both of Captare's signatures (Ed25519
   and post-quantum ML-DSA) and the download matches them.
 - **Post-Quantum Encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
@@ -290,7 +296,8 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
 
 - **[Rust](https://www.rust-lang.org/)**, for speed and memory safety.
 - **[gpui](https://gpui-ce.github.io/)** (community edition): the GPU-accelerated UI
-  framework of the Zed editor, rendering through Vulkan.
+  framework of the Zed editor, rendering through Direct3D 11 on Windows and Vulkan on
+  Linux.
 - **[tiny-skia](https://github.com/linebender/tiny-skia)** for drawing annotations and
   effects, and the **[image](https://github.com/image-rs/image)** crate for decoding and
   encoding.
