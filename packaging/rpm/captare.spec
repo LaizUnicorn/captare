@@ -73,6 +73,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_bindir}/captare
 %license %{_datadir}/licenses/captare/NOTICE
 %license %{_datadir}/licenses/captare/codecs/
+%license %{_datadir}/licenses/captare/openjpeg/
 # Captare's media helper, in lib on every architecture.
 %{_prefix}/lib/captare/
 %{_datadir}/applications/io.github.captare.Captare.desktop

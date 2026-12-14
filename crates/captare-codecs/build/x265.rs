@@ -20,7 +20,7 @@ pub fn build(t: &Target) {
     // of source/ with an x265Version.txt beside it, the way a release archive has it, and the
     // version never depends on git.
     let tree = t.out.join("x265-src");
-    copy_tree(&src, &tree.join("source"));
+    copy_tree(&src, &tree.join("source"), &|path, bytes| if path.ends_with("cmake/CMakeASM_NASMInformation.cmake") { nasm_flags_cached(bytes) } else { bytes });
     std::fs::write(tree.join("x265Version.txt"), format!("#Attribute: \t     Values\nrepositorychangeset: {RELEASE}\nreleasetagdistance: 0\nreleasetag: {RELEASE}\n")).expect("writing x265Version.txt");
     println!("cargo:rerun-if-changed={}", src.display());
     let mut c = cmake::Config::new(tree.join("source"));
@@ -106,19 +106,32 @@ pub fn release_flags(t: &Target) -> &'static [&'static str] {
     if t.msvc() { &["/O2", "/Ob2", "/DNDEBUG"] } else { &["-O3", "-DNDEBUG"] }
 }
 
-/// Copy `from` into `to` (files and folders), leaving files that are already the same alone so
-/// CMake's build doesn't start over.
-fn copy_tree(from: &Path, to: &Path) {
+/// x265's NASM module hands its flags (output format, defines, `-I` for x86inc.asm) to the
+/// top-level CMakeLists with `set(NASM_FLAGS ... PARENT_SCOPE)`, and the Visual Studio build
+/// runs NASM with them from there. Under CMake 4.5 that value no longer reaches the top level,
+/// and NASM gets no flags at all. Keeping the same list in the cache as well works with every
+/// CMake: where the normal variable arrives (CMake 3.31) it hides the cache entry and holds the
+/// same list.
+fn nasm_flags_cached(bytes: Vec<u8>) -> Vec<u8> {
+    const LINE: &str = "set(NASM_FLAGS ${ARGS} ${ASM_FLAGS} PARENT_SCOPE)";
+    let text = String::from_utf8(bytes).expect("x265's CMakeASM_NASMInformation.cmake is not UTF-8");
+    assert_eq!(text.matches(LINE).count(), 1, "x265's CMakeASM_NASMInformation.cmake changed: look at the NASM_FLAGS line again");
+    text.replace(LINE, &format!("{LINE}\nset(NASM_FLAGS ${{ARGS}} ${{ASM_FLAGS}} CACHE INTERNAL \"x265 NASM flags\")")).into_bytes()
+}
+
+/// Copy `from` into `to` (files and folders), each file's bytes through `edit` (given its
+/// path), leaving files that are already the same alone so CMake's build doesn't start over.
+fn copy_tree(from: &Path, to: &Path, edit: &dyn Fn(&Path, Vec<u8>) -> Vec<u8>) {
     std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("creating {}: {e}", to.display()));
     for entry in std::fs::read_dir(from).unwrap_or_else(|e| panic!("reading {}: {e}", from.display())) {
         let entry = entry.expect("reading a folder entry");
         let (src, dst) = (entry.path(), to.join(entry.file_name()));
         if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&src, &dst);
+            copy_tree(&src, &dst, edit);
         } else {
-            let same = std::fs::read(&dst).ok().is_some_and(|d| std::fs::read(&src).ok().as_deref() == Some(&d[..]));
-            if !same {
-                std::fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copying {}: {e}", src.display()));
+            let bytes = edit(&src, std::fs::read(&src).unwrap_or_else(|e| panic!("reading {}: {e}", src.display())));
+            if std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
+                std::fs::write(&dst, &bytes).unwrap_or_else(|e| panic!("writing {}: {e}", dst.display()));
             }
         }
     }

@@ -259,9 +259,11 @@ fn sort3id(x: i64, y: i64, z: i64) -> u8 {
 }
 
 /// The qsort of `get_palette_frame` with `cmp_funcs[axis]`. FFmpeg calls the C library's
-/// `qsort` here, which is not stable, so colours with the same OkLab triple (same RGB with
-/// a different alpha, mostly) keep the order that library leaves them in; this follows the
-/// Windows C runtime's `qsort` (the reference ffmpeg.exe's), see [`crt_qsort`].
+/// `qsort` here, so colours with the same OkLab triple (same RGB with a different alpha,
+/// mostly) keep the order that library leaves them in, and FFmpeg's palette differs from one
+/// C library to the next. This follows the C library of the system, as FFmpeg there does:
+/// the Windows C runtime's `qsort` ([`crt_qsort`], not stable) on Windows, glibc's (a merge
+/// sort, stable: equal colours keep their order) elsewhere.
 fn sort_refs(r: &mut [ColorRef], axis: u8) {
     #[inline]
     fn key(c: &ColorRef, axis: u8) -> (i32, i32, i32) {
@@ -275,11 +277,15 @@ fn sort_refs(r: &mut [ColorRef], axis: u8) {
             _ => (a, b, l), // abL
         }
     }
-    crt_qsort(r, |x, y| match key(x, axis).cmp(&key(y, axis)) {
-        Ordering::Less => -1,
-        Ordering::Equal => 0,
-        Ordering::Greater => 1,
-    });
+    if cfg!(windows) {
+        crt_qsort(r, |x, y| match key(x, axis).cmp(&key(y, axis)) {
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
+        });
+    } else {
+        r.sort_by_key(|c| key(c, axis));
+    }
 }
 
 /// The Microsoft C runtime's `qsort` (msvcrt / UCRT: median of three, partition, selection

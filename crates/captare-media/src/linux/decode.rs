@@ -363,7 +363,7 @@ struct StreamDec {
     pipe: Option<Pipe>,
     src: Ptr,
     caps: String,
-    convert: &'static str,
+    convert: String,
     pushed: u64,
     pulled: u64,
     eos: bool,
@@ -400,7 +400,7 @@ fn packet_caps(t: &Track) -> Option<String> {
 }
 
 impl StreamDec {
-    fn new(g: &'static Gst, path: &Path, track: usize, convert: &'static str) -> Result<StreamDec> {
+    fn new(g: &'static Gst, path: &Path, track: usize, convert: String) -> Result<StreamDec> {
         let demux = Demuxer::open_known(path)?;
         let t = demux.tracks().get(track).ok_or_else(|| anyhow!("no track {track}"))?.clone();
         let caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
@@ -615,7 +615,7 @@ impl PacketReader {
         }
         let mut r = PacketReader { vdec: None, adec: None, video: None, audio: None, duration, first_picture: None };
         if video && let Some(t) = vt {
-            let mut d = StreamDec::new(g, path, t, "videoconvert ! video/x-raw,format=NV12")?;
+            let mut d = StreamDec::new(g, path, t, "videoconvert ! video/x-raw,format=NV12".into())?;
             // SAFETY: the caps belong to the sample being read.
             loop {
                 let Some((data, time, c)) = d.next(|c| unsafe { video_caps(g, c) })? else { break };
@@ -641,7 +641,9 @@ impl PacketReader {
         }
         if audio && let Some(t) = at {
             let TrackKind::Audio { sample_rate, channels } = tracks[t].kind else { unreachable!() };
-            r.adec = Some(StreamDec::new(g, path, t, "audioconvert ! audio/x-raw,format=F32LE,layout=interleaved")?);
+            // The track's own channel count, as FFmpeg decodes it: faad gives mono AAC as two
+            // equal channels, which read as mono doubled the sound's length.
+            r.adec = Some(StreamDec::new(g, path, t, format!("audioconvert ! audio/x-raw,format=F32LE,layout=interleaved{}", if channels > 0 { format!(",channels={channels}") } else { String::new() }))?);
             r.audio = Some(AudioInfo { sample_rate, channels, codec: tracks[t].codec.name().to_string() });
         }
         Ok(Some(r))
