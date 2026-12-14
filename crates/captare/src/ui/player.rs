@@ -51,7 +51,7 @@ pub fn plays(file: &Path) -> bool {
 
 /// Image formats gpui can't draw.
 fn only_helper(file: &Path) -> bool {
-    has_ext(file, &["avif", "heic", "heif", "jxl", "jp2"])
+    has_ext(file, &["avif", "heic", "heif", "jxl", "jp2", "j2k", "j2c"])
 }
 
 fn has_ext(file: &Path, ext: &[&str]) -> bool {

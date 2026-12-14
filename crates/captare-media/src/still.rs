@@ -1,13 +1,15 @@
 //! Still pictures that Captare's viewer can't draw itself (AVIF, HEIC/HEIF, JPEG XL,
-//! JPEG 2000), decoded to BGRA by the system's own codecs, in place of FFmpeg (which read them
-//! as a one-picture video and turned them upright).
+//! JPEG 2000), decoded to BGRA, in place of FFmpeg (which read them as a one-picture video and
+//! turned them upright).
 //!
+//! - JPEG 2000 (JP2 files and J2K codestreams), on every system: captare-media's own decoder,
+//!   [`crate::jpeg2000`], ported from OpenJPEG.
 //! - Windows: WIC, so whatever image extensions are installed (HEIF and AV1 Video Extensions
-//!   for HEIC and AVIF, the JPEG XL extension, built into newer Windows). Windows has no
-//!   JPEG 2000 decoder. The orientation WIC reports (`System.Photo.Orientation`) is applied.
-//! - Linux: libheif (HEIC, HEIF, AVIF), libjxl (JPEG XL) and libopenjp2 (JPEG 2000), loaded at
-//!   run time, each optional: a missing one only means that kind of picture can't be shown.
-//!   libheif and libjxl apply the file's own rotation and mirroring.
+//!   for HEIC and AVIF, the JPEG XL extension, built into newer Windows). The orientation WIC
+//!   reports (`System.Photo.Orientation`) is applied.
+//! - Linux: libheif (HEIC, HEIF, AVIF) and libjxl (JPEG XL), loaded at run time, each
+//!   optional: a missing one only means that kind of picture can't be shown. libheif and libjxl
+//!   apply the file's own rotation and mirroring.
 //!
 //! Every size is checked against the caller's limit before any picture memory is taken.
 
@@ -22,12 +24,9 @@ pub type Decoded = (u32, u32, Vec<u8>);
 pub fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
     #[cfg(windows)]
     {
-        // JPEG 2000: Windows has no decoder, captare-media has OpenJPEG built in.
-        #[cfg(feature = "worker")]
-        if let Some(format) = jp2_format(path)
-            && let Some(api) = jp2::built_in()
-        {
-            return jp2::decode(&api, path, max_pixels, format);
+        // JPEG 2000: Windows has no decoder; captare-media has its own.
+        if starts_jp2(path) {
+            return jp2::decode(path, max_pixels);
         }
         wic::decode(path, max_pixels)
     }
@@ -37,24 +36,19 @@ pub fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (path, max_pixels);
+        if starts_jp2(path) {
+            return jp2::decode(path, max_pixels);
+        }
         bail!("pictures like this can't be decoded on this system")
     }
 }
 
-/// OpenJPEG's codec format for a JP2 or J2K file, by its first bytes.
-#[cfg(all(windows, feature = "worker"))]
-fn jp2_format(path: &Path) -> Option<std::ffi::c_int> {
+/// Whether the file starts like a JP2 file or a J2K codestream.
+#[cfg(not(target_os = "linux"))]
+fn starts_jp2(path: &Path) -> bool {
     use std::io::Read;
     let mut head = [0u8; 12];
-    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-    if head.starts_with(b"\0\0\0\x0cjP  \r\n\x87\n") {
-        Some(jp2::CODEC_JP2)
-    } else if head.starts_with(&[0xff, 0x4f, 0xff, 0x51]) {
-        Some(jp2::CODEC_J2K)
-    } else {
-        None
-    }
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && jp2::is_jp2(&head)
 }
 
 /// The bytes a `w`x`h` BGRA picture takes, once it is known to be within the limit.
@@ -111,7 +105,8 @@ mod wic {
             "avif" => ("AVIF", "the AV1 Video Extension and the HEIF Image Extensions"),
             "heic" | "heif" => ("HEIF", "the HEIF Image Extensions and the HEVC Video Extensions"),
             "jxl" => ("JPEG XL", "the JPEG XL Image Extension"),
-            "jp2" => return anyhow!("Windows has no decoder for JPEG 2000 pictures"),
+            // A JPEG 2000 file never gets here (see `decode`): the name is wrong.
+            "jp2" | "j2k" | "j2c" => return anyhow!("this is not a JPEG 2000 picture"),
             _ => ("these", "a decoder"),
         };
         anyhow!("Windows can't read {kind} pictures: they need {need} from the Microsoft Store")
@@ -577,10 +572,8 @@ mod linux {
         let head = &head[..n];
         if head.starts_with(&[0xff, 0x0a]) || head.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n") {
             jxl(path, max_pixels)
-        } else if head.starts_with(b"\0\0\0\x0cjP  \r\n\x87\n") {
-            jp2(path, max_pixels, super::jp2::CODEC_JP2)
-        } else if head.starts_with(&[0xff, 0x4f, 0xff, 0x51]) {
-            jp2(path, max_pixels, super::jp2::CODEC_J2K)
+        } else if super::jp2::is_jp2(head) {
+            super::jp2::decode(path, max_pixels)
         } else if head.get(4..8) == Some(b"ftyp") {
             heif(path, max_pixels)
         } else {
@@ -814,286 +807,57 @@ mod linux {
         }
     }
 
-    // ---- libopenjp2: JPEG 2000 ----
-
-    fn jp2(path: &Path, max_pixels: u64, codec_format: c_int) -> Result<Decoded> {
-        let lib = load(&["libopenjp2.so.7"], "JPEG 2000 pictures need libopenjp2")?;
-        // SAFETY: the types are OpenJPEG 2.x's documented signatures; `lib` outlives `api`.
-        let api = unsafe {
-            super::jp2::Opj {
-                stream_default_create: sym(&lib, "opj_stream_default_create")?,
-                stream_set_read_function: sym(&lib, "opj_stream_set_read_function")?,
-                stream_set_skip_function: sym(&lib, "opj_stream_set_skip_function")?,
-                stream_set_seek_function: sym(&lib, "opj_stream_set_seek_function")?,
-                stream_set_user_data: sym(&lib, "opj_stream_set_user_data")?,
-                stream_set_user_data_length: sym(&lib, "opj_stream_set_user_data_length")?,
-                stream_destroy: sym(&lib, "opj_stream_destroy")?,
-                create_decompress: sym(&lib, "opj_create_decompress")?,
-                destroy_codec: sym(&lib, "opj_destroy_codec")?,
-                set_default_decoder_parameters: sym(&lib, "opj_set_default_decoder_parameters")?,
-                setup_decoder: sym(&lib, "opj_setup_decoder")?,
-                set_error_handler: sym(&lib, "opj_set_error_handler")?,
-                set_warning_handler: sym(&lib, "opj_set_warning_handler")?,
-                set_info_handler: sym(&lib, "opj_set_info_handler")?,
-                read_header: sym(&lib, "opj_read_header")?,
-                decode: sym(&lib, "opj_decode")?,
-                end_decompress: sym(&lib, "opj_end_decompress")?,
-                image_destroy: sym(&lib, "opj_image_destroy")?,
-            }
-        };
-        super::jp2::decode(&api, path, max_pixels, codec_format)
-    }
 }
 
-/// JPEG 2000 through OpenJPEG 2.x: the system's libopenjp2 on Linux, the copy built into
-/// captare-media (third_party/codecs/openjpeg) on Windows. The file is read into memory and
-/// handed over through OpenJPEG's stream callbacks (its own file stream opens paths with the
-/// ANSI code page on Windows).
-#[cfg(any(target_os = "linux", all(windows, feature = "worker")))]
+/// JPEG 2000 (JP2 files and J2K codestreams), decoded by captare-media's own decoder
+/// ([`crate::jpeg2000`], ported from OpenJPEG) on every system.
 mod jp2 {
-    use std::ffi::{CStr, c_char, c_int, c_void};
     use std::path::Path;
-    use std::ptr::null_mut;
 
-    use anyhow::{Result, anyhow, bail};
+    use anyhow::{Context, Result, bail};
 
     use super::{Decoded, buffer, checked};
+    use crate::jpeg2000::{ColorSpace, Component, Image};
 
-    type P = *mut c_void;
-    pub(super) const CODEC_J2K: c_int = 0;
-    pub(super) const CODEC_JP2: c_int = 2;
-    const CLRSPC_UNSPECIFIED: c_int = 0;
-    const CLRSPC_SRGB: c_int = 1;
-    const CLRSPC_GRAY: c_int = 2;
-    const CLRSPC_SYCC: c_int = 3;
     /// The largest file read (the whole file is held in memory).
     const MAX_FILE: u64 = 1 << 30;
 
-    type Handler = unsafe extern "C" fn(*const c_char, P);
-    type ReadFn = unsafe extern "C" fn(P, usize, P) -> usize;
-    type SkipFn = unsafe extern "C" fn(i64, P) -> i64;
-    type SeekFn = unsafe extern "C" fn(i64, P) -> c_int;
-    type FreeFn = unsafe extern "C" fn(P);
-
-    /// The OpenJPEG functions used, with openjpeg.h's signatures (structures as pointers).
-    pub(super) struct Opj {
-        pub stream_default_create: unsafe extern "C" fn(c_int) -> P,
-        pub stream_set_read_function: unsafe extern "C" fn(P, ReadFn),
-        pub stream_set_skip_function: unsafe extern "C" fn(P, SkipFn),
-        pub stream_set_seek_function: unsafe extern "C" fn(P, SeekFn),
-        pub stream_set_user_data: unsafe extern "C" fn(P, P, Option<FreeFn>),
-        pub stream_set_user_data_length: unsafe extern "C" fn(P, u64),
-        pub stream_destroy: unsafe extern "C" fn(P),
-        pub create_decompress: unsafe extern "C" fn(c_int) -> P,
-        pub destroy_codec: unsafe extern "C" fn(P),
-        pub set_default_decoder_parameters: unsafe extern "C" fn(P),
-        pub setup_decoder: unsafe extern "C" fn(P, P) -> c_int,
-        pub set_error_handler: unsafe extern "C" fn(P, Handler, P) -> c_int,
-        pub set_warning_handler: unsafe extern "C" fn(P, Handler, P) -> c_int,
-        pub set_info_handler: unsafe extern "C" fn(P, Handler, P) -> c_int,
-        pub read_header: unsafe extern "C" fn(P, P, *mut P) -> c_int,
-        pub decode: unsafe extern "C" fn(P, P, P) -> c_int,
-        pub end_decompress: unsafe extern "C" fn(P, P) -> c_int,
-        pub image_destroy: unsafe extern "C" fn(P),
+    /// Whether `head` (the file's first bytes) starts a JP2 file or a J2K codestream.
+    pub(super) fn is_jp2(head: &[u8]) -> bool {
+        head.starts_with(b"\0\0\0\x0cjP  \r\n\x87\n") || head.starts_with(&[0xff, 0x4f, 0xff, 0x51])
     }
 
-    /// The copy built into captare-media, when third_party/codecs/openjpeg was there.
-    #[cfg(windows)]
-    pub(super) fn built_in() -> Option<Opj> {
-        captare_codecs::openjpeg::api().map(|a| Opj {
-            stream_default_create: a.stream_default_create,
-            stream_set_read_function: a.stream_set_read_function,
-            stream_set_skip_function: a.stream_set_skip_function,
-            stream_set_seek_function: a.stream_set_seek_function,
-            stream_set_user_data: a.stream_set_user_data,
-            stream_set_user_data_length: a.stream_set_user_data_length,
-            stream_destroy: a.stream_destroy,
-            create_decompress: a.create_decompress,
-            destroy_codec: a.destroy_codec,
-            set_default_decoder_parameters: a.set_default_decoder_parameters,
-            setup_decoder: a.setup_decoder,
-            set_error_handler: a.set_error_handler,
-            set_warning_handler: a.set_warning_handler,
-            set_info_handler: a.set_info_handler,
-            read_header: a.read_header,
-            decode: a.decode,
-            end_decompress: a.end_decompress,
-            image_destroy: a.image_destroy,
-        })
-    }
-
-    /// The file being read, for the stream callbacks.
-    struct Mem {
-        data: Vec<u8>,
-        pos: usize,
-    }
-
-    unsafe extern "C" fn mem_read(buf: P, n: usize, user: P) -> usize {
-        // SAFETY: `user` is the Mem handed to opj_stream_set_user_data; `buf` holds `n` bytes.
-        let m = unsafe { &mut *user.cast::<Mem>() };
-        let left = m.data.len() - m.pos;
-        if left == 0 {
-            return usize::MAX;
-        }
-        let k = n.min(left);
-        unsafe { std::ptr::copy_nonoverlapping(m.data.as_ptr().add(m.pos), buf.cast::<u8>(), k) };
-        m.pos += k;
-        k
-    }
-
-    unsafe extern "C" fn mem_skip(n: i64, user: P) -> i64 {
-        // SAFETY: as in mem_read.
-        let m = unsafe { &mut *user.cast::<Mem>() };
-        let to = (m.pos as i64).saturating_add(n).clamp(0, m.data.len() as i64);
-        let moved = to - m.pos as i64;
-        m.pos = to as usize;
-        if moved == 0 && n != 0 { -1 } else { moved }
-    }
-
-    unsafe extern "C" fn mem_seek(to: i64, user: P) -> c_int {
-        // SAFETY: as in mem_read.
-        let m = unsafe { &mut *user.cast::<Mem>() };
-        if to < 0 || to as u64 > m.data.len() as u64 {
-            return 0;
-        }
-        m.pos = to as usize;
-        1
-    }
-
-    /// Runs its closure when dropped: frees what OpenJPEG handed out, on every way out.
-    struct Free<F: FnMut()>(F);
-    impl<F: FnMut()> Drop for Free<F> {
-        fn drop(&mut self) {
-            (self.0)()
-        }
-    }
-
-    /// opj_image_comp_t (OpenJPEG 2.x).
-    #[repr(C)]
-    struct OpjComp {
-        dx: u32,
-        dy: u32,
-        w: u32,
-        h: u32,
-        x0: u32,
-        y0: u32,
-        prec: u32,
-        bpp: u32,
-        sgnd: u32,
-        resno_decoded: u32,
-        factor: u32,
-        data: *mut i32,
-        alpha: u16,
-    }
-
-    /// opj_image_t (OpenJPEG 2.x).
-    #[repr(C)]
-    struct OpjImage {
-        x0: u32,
-        y0: u32,
-        x1: u32,
-        y1: u32,
-        numcomps: u32,
-        color_space: c_int,
-        comps: *mut OpjComp,
-        icc_profile_buf: *mut u8,
-        icc_profile_len: u32,
-    }
-
-    unsafe extern "C" fn opj_quiet(_msg: *const c_char, _data: P) {}
-
-    unsafe extern "C" fn opj_error(msg: *const c_char, data: P) {
-        if !msg.is_null() && !data.is_null() {
-            // SAFETY: `data` is the String handed to opj_set_error_handler below.
-            let last = unsafe { &mut *data.cast::<String>() };
-            *last = unsafe { CStr::from_ptr(msg) }.to_string_lossy().trim().to_string();
-        }
-    }
-
-    pub(super) fn decode(api: &Opj, path: &Path, max_pixels: u64, codec_format: c_int) -> Result<Decoded> {
-        if std::fs::metadata(path)?.len() > MAX_FILE {
+    pub(super) fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
+        if std::fs::metadata(path).with_context(|| format!("{} can't be opened", path.display()))?.len() > MAX_FILE {
             bail!("the file is too large");
         }
-        let mut mem = Box::new(Mem { data: std::fs::read(path)?, pos: 0 });
-        let len = mem.data.len() as u64;
-        // SAFETY: OpenJPEG 2.x's C API as documented; codec, stream and image are destroyed on
-        // every way out (the stream before `mem`, which it reads), and the components are read
-        // only within the sizes OpenJPEG gives.
-        unsafe {
-            let stream = (api.stream_default_create)(1);
-            if stream.is_null() {
-                bail!("libopenjp2 did not start");
-            }
-            let _stream = Free(|| (api.stream_destroy)(stream));
-            (api.stream_set_read_function)(stream, mem_read);
-            (api.stream_set_skip_function)(stream, mem_skip);
-            (api.stream_set_seek_function)(stream, mem_seek);
-            (api.stream_set_user_data)(stream, (&mut *mem as *mut Mem).cast(), None);
-            (api.stream_set_user_data_length)(stream, len);
-            let codec = (api.create_decompress)(codec_format);
-            if codec.is_null() {
-                bail!("libopenjp2 did not start");
-            }
-            let _codec = Free(|| (api.destroy_codec)(codec));
-            let mut last = Box::new(String::new());
-            let last_ptr: P = (&mut *last as *mut String).cast();
-            (api.set_error_handler)(codec, opj_error, last_ptr);
-            (api.set_warning_handler)(codec, opj_quiet, null_mut());
-            (api.set_info_handler)(codec, opj_quiet, null_mut());
-            // opj_dparameters_t is about 8.3 KB (two 4096-byte file names).
-            let mut params = vec![0u64; 4096];
-            (api.set_default_decoder_parameters)(params.as_mut_ptr().cast());
-            if (api.setup_decoder)(codec, params.as_mut_ptr().cast()) == 0 {
-                bail!("libopenjp2 did not start");
-            }
-            let fail = |what: &str, last: &String| if last.is_empty() { anyhow!("{what}") } else { anyhow!("{what}: {last}") };
-            let mut image: P = null_mut();
-            let header = (api.read_header)(stream, codec, &mut image);
-            let _image = Free(|| {
-                if !image.is_null() {
-                    (api.image_destroy)(image)
-                }
-            });
-            if header == 0 || image.is_null() {
-                return Err(fail("the picture can't be read", &last));
-            }
-            {
-                let img = &*image.cast::<OpjImage>();
-                let (w, h) = (img.x1.saturating_sub(img.x0), img.y1.saturating_sub(img.y0));
-                checked(w, h, max_pixels)?;
-            }
-            if (api.decode)(codec, stream, image) == 0 || (api.end_decompress)(codec, stream) == 0 {
-                return Err(fail("the picture is damaged", &last));
-            }
-            to_bgra(&*image.cast::<OpjImage>(), max_pixels)
-        }
+        let data = std::fs::read(path).with_context(|| format!("{} can't be opened", path.display()))?;
+        let img = crate::jpeg2000::decode(&data, max_pixels)?;
+        drop(data);
+        to_bgra(&img, max_pixels)
     }
 
     /// A component's value at full-size `(x, y)`, as 0-255.
-    ///
-    /// SAFETY: `c.data` holds `c.w * c.h` values (checked by the caller).
-    unsafe fn sample(c: &OpjComp, x: u32, y: u32, dx0: u32, dy0: u32) -> i32 {
+    fn sample(c: &Component, x: u32, y: u32, dx0: u32, dy0: u32) -> i32 {
         let cx = ((x as u64 * dx0 as u64) / c.dx.max(1) as u64).min(c.w as u64 - 1) as usize;
         let cy = ((y as u64 * dy0 as u64) / c.dy.max(1) as u64).min(c.h as u64 - 1) as usize;
-        // SAFETY: within w*h, see above.
-        let mut v = unsafe { *c.data.add(cy * c.w as usize + cx) } as i64;
-        if c.sgnd != 0 {
-            v += 1 << (c.prec.clamp(1, 31) - 1);
-        }
+        let mut v = c.data[cy * c.w as usize + cx] as i64;
         let prec = c.prec.clamp(1, 31);
+        if c.sgnd {
+            v += 1 << (prec - 1);
+        }
         let v = if prec > 8 { (v + (1 << (prec - 9))) >> (prec - 8) } else { (v * 255) / ((1 << prec) - 1) };
         v.clamp(0, 255) as i32
     }
 
-    unsafe fn to_bgra(img: &OpjImage, max_pixels: u64) -> Result<Decoded> {
-        let n = img.numcomps as usize;
-        if n == 0 || img.comps.is_null() {
+    fn to_bgra(img: &Image, max_pixels: u64) -> Result<Decoded> {
+        let comps = &img.comps[..];
+        let n = comps.len();
+        if n == 0 {
             bail!("the picture has no colour");
         }
-        // SAFETY: OpenJPEG's image holds `numcomps` components.
-        let comps = unsafe { std::slice::from_raw_parts(img.comps, n) };
         for c in comps {
-            if c.data.is_null() || c.w == 0 || c.h == 0 {
+            if c.w == 0 || c.h == 0 || c.data.len() < c.w as usize * c.h as usize {
                 bail!("the picture was not decoded");
             }
         }
@@ -1101,9 +865,9 @@ mod jp2 {
         let (w, h) = (first.w, first.h);
         let len = checked(w, h, max_pixels)?;
         let ycc = n >= 3
-            && (img.color_space == CLRSPC_SYCC
-                || (img.color_space == CLRSPC_UNSPECIFIED && (comps[1].dx > first.dx || comps[1].dy > first.dy)));
-        if !(matches!(img.color_space, CLRSPC_UNSPECIFIED | CLRSPC_SRGB | CLRSPC_GRAY | CLRSPC_SYCC) || img.color_space < 0) {
+            && (img.color_space == ColorSpace::Sycc
+                || (img.color_space == ColorSpace::Unspecified && (comps[1].dx > first.dx || comps[1].dy > first.dy)));
+        if matches!(img.color_space, ColorSpace::Eycc | ColorSpace::Cmyk) {
             bail!("JPEG 2000 pictures in this colour space can't be shown");
         }
         let gray = n < 3;
@@ -1112,20 +876,17 @@ mod jp2 {
         let (dx0, dy0) = (first.dx.max(1), first.dy.max(1));
         for y in 0..h {
             for x in 0..w {
-                // SAFETY: every component's data is non-null and w*h long (OpenJPEG's own).
-                let (r, g, b) = unsafe {
-                    if gray {
-                        let v = sample(first, x, y, dx0, dy0);
-                        (v, v, v)
-                    } else if ycc {
-                        let (yy, cb, cr) = (sample(first, x, y, dx0, dy0) as f32, sample(&comps[1], x, y, dx0, dy0) as f32 - 128.0, sample(&comps[2], x, y, dx0, dy0) as f32 - 128.0);
-                        let c = |v: f32| v.round().clamp(0.0, 255.0) as i32;
-                        (c(yy + 1.402 * cr), c(yy - 0.344136 * cb - 0.714136 * cr), c(yy + 1.772 * cb))
-                    } else {
-                        (sample(first, x, y, dx0, dy0), sample(&comps[1], x, y, dx0, dy0), sample(&comps[2], x, y, dx0, dy0))
-                    }
+                let (r, g, b) = if gray {
+                    let v = sample(first, x, y, dx0, dy0);
+                    (v, v, v)
+                } else if ycc {
+                    let (yy, cb, cr) = (sample(first, x, y, dx0, dy0) as f32, sample(&comps[1], x, y, dx0, dy0) as f32 - 128.0, sample(&comps[2], x, y, dx0, dy0) as f32 - 128.0);
+                    let c = |v: f32| v.round().clamp(0.0, 255.0) as i32;
+                    (c(yy + 1.402 * cr), c(yy - 0.344136 * cb - 0.714136 * cr), c(yy + 1.772 * cb))
+                } else {
+                    (sample(first, x, y, dx0, dy0), sample(&comps[1], x, y, dx0, dy0), sample(&comps[2], x, y, dx0, dy0))
                 };
-                let a = alpha.map_or(255, |c| unsafe { sample(c, x, y, dx0, dy0) });
+                let a = alpha.map_or(255, |c| sample(c, x, y, dx0, dy0));
                 let o = (y as usize * w as usize + x as usize) * 4;
                 px[o..o + 4].copy_from_slice(&[b as u8, g as u8, r as u8, a as u8]);
             }
@@ -1209,6 +970,8 @@ mod tests {
         Some(px)
     }
 
+    /// JPEG 2000 YCbCr is read the same on both systems (Captare's port of OpenJPEG).
+    const JP2_RANGE: &str = "FFmpeg writes limited-range YCbCr into JPEG 2000 and reads all of it as limited; the standard's sYCC, as openjpeg reads it, is full range";
     struct Sample {
         name: &'static str,
         /// What the decode is compared with: FFmpeg's decode, or the source when FFmpeg
@@ -1245,7 +1008,7 @@ mod tests {
         Sample { name: "even-yuv444.avif", against: "ffmpeg", max: 20, mean: 0.5, windows_gap: None, linux_gap: None },
         Sample { name: "rgb-lossless.jp2", against: "ffmpeg", max: 0, mean: 0.0, windows_gap: None, linux_gap: None },
         Sample { name: "rgba-lossless.jp2", against: "ffmpeg", max: 0, mean: 0.0, windows_gap: None, linux_gap: None },
-        Sample { name: "yuv420.jp2", against: "ffmpeg", max: 140, mean: 1.5, windows_gap: None, linux_gap: Some("FFmpeg writes limited-range YCbCr into JPEG 2000 and reads all of it as limited; the standard's sYCC, as openjpeg reads it, is full range") },
+        Sample { name: "yuv420.jp2", against: "ffmpeg", max: 140, mean: 1.5, windows_gap: Some(JP2_RANGE), linux_gap: Some(JP2_RANGE) },
         // WIC's encoder writes BT.709 and leaves the matrix unspecified. FFmpeg crops its
         // odd-sized HEIF to an even size, so that one is compared with the source instead.
         Sample { name: "wic.heic", against: "source", max: 140, mean: 3.0, windows_gap: Some("the source is BT.709 in a file with an unspecified matrix, read as BT.601 as FFmpeg does; and WIC shifts odd-sized 4:2:0 pictures by a pixel"), linux_gap: Some("the source is BT.709 in a file with an unspecified matrix; libheif, like FFmpeg, reads it as BT.601") },

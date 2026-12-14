@@ -12,6 +12,10 @@ About page and, when there is an update, in the update window.
   Captare's data folder is deleted when Captare starts. On Linux the helper records and
   decodes with GStreamer, which the packages install or recommend
 
+### Improved
+- JPEG 2000 pictures (.jp2, .j2k, .j2c) open with Captare's own decoder, a Rust port of
+  OpenJPEG, on Windows and Linux alike; raw .j2k and .j2c codestreams open too
+
 ## 0.1.19 - 2026-12-14
 
 ### Fixed

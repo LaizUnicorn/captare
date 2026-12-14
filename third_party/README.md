@@ -115,3 +115,12 @@ The wgpu renderer of gpui-ce, used by the Linux backend (Apache-2.0, see
 
 Drop these two copies (and their `[patch.crates-io]` entries) once upstream offers a
 software-rendering switch and software fallback on recovery.
+
+# OpenJPEG (ported, not vendored)
+
+`crates/captare-media/src/jpeg2000` is a Rust port of the decoding part of
+[OpenJPEG](https://github.com/uclouvain/openjpeg) 2.5.3 (tag `v2.5.3`, commit 210a8a5),
+BSD-2-Clause: codestream and JP2 boxes, tier-2 packets, tier-1 (EBCOT/MQ), dequantisation,
+the inverse 5/3 and 9/7 wavelets and the colour transforms. No OpenJPEG C code is built or
+shipped; its licence text is kept beside the port (`LICENSE`) and installed with every
+package. HTJ2K (Part 15) and Part 2 extensions are refused with an error.

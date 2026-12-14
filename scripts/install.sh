@@ -25,6 +25,7 @@ install -Dm644 "$ROOT/NOTICE" "$DEST$PREFIX/share/licenses/captare/NOTICE"
 for f in x264/COPYING x265/COPYING libvpx/LICENSE svt-av1/LICENSE.md opus/COPYING libwebp/COPYING lame/COPYING; do
   install -Dm644 "$ROOT/third_party/codecs/$f" "$DEST$PREFIX/share/licenses/captare/codecs/$f"
 done
+install -Dm644 "$ROOT/crates/captare-media/src/jpeg2000/LICENSE" "$DEST$PREFIX/share/licenses/captare/openjpeg/LICENSE"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/share/applications/io.github.captare.Captare.desktop"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
 install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"

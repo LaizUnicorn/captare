@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod lame;
-mod openjpeg;
 mod opus;
 mod svtav1;
 mod vpx;
@@ -89,7 +88,6 @@ fn main() {
     vpx::build(&t);
     opus::build(&t);
     webp::build(&t);
-    openjpeg::build(&t);
 }
 
 /// NASM from $NASM, the PATH, or its usual place on Windows.

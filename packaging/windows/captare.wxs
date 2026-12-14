@@ -85,6 +85,7 @@
       <File Id="LicOpus" Name="opus-COPYING.txt" Source="third_party\codecs\opus\COPYING" />
       <File Id="LicWebp" Name="libwebp-COPYING.txt" Source="third_party\codecs\libwebp\COPYING" />
       <File Id="LicLame" Name="lame-COPYING.txt" Source="third_party\codecs\lame\COPYING" />
+      <File Id="LicOpenjpeg" Name="openjpeg-LICENSE.txt" Source="crates\captare-media\src\jpeg2000\LICENSE" />
       <RemoveFolder Id="RemoveLicensesFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="CodecLicenses" Type="integer" Value="1" KeyPath="yes" />
     </Component>

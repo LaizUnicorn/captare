@@ -111,6 +111,7 @@ assets = [
   ["../../third_party/codecs/opus/COPYING", "usr/share/doc/captare/codecs/opus/COPYING", "644"],
   ["../../third_party/codecs/libwebp/COPYING", "usr/share/doc/captare/codecs/libwebp/COPYING", "644"],
   ["../../third_party/codecs/lame/COPYING", "usr/share/doc/captare/codecs/lame/COPYING", "644"],
+  ["../../crates/captare-media/src/jpeg2000/LICENSE", "usr/share/doc/captare/openjpeg/LICENSE", "644"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
   ["../../data/io.github.captare.Captare.metainfo.xml", "usr/share/metainfo/", "644"],
   ["../../assets/icons/captare.svg", "usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg", "644"],
