@@ -6,12 +6,24 @@ use std::path::Path;
 
 use crate::{c_build, Target};
 
+/// The x265 release in third_party/codecs/x265 (its git tag): bump it with the submodule.
+const RELEASE: &str = "4.2";
+
 pub fn build(t: &Target) {
     let src = t.source("x265").join("source");
     if !src.join("CMakeLists.txt").is_file() {
         panic!("{} is missing: run `git submodule update --init --depth 1`", src.display());
     }
-    let mut c = cmake::Config::new(&src);
+    // x265's cmake/Version.cmake asks git for the release (`git describe --tags`) whenever a
+    // .git sits beside source/, as in a submodule. A shallow clone has no tags, the version
+    // comes out empty, and the Windows resource file then stops CMake. So CMake builds a copy
+    // of source/ with an x265Version.txt beside it, the way a release archive has it, and the
+    // version never depends on git.
+    let tree = t.out.join("x265-src");
+    copy_tree(&src, &tree.join("source"));
+    std::fs::write(tree.join("x265Version.txt"), format!("#Attribute: \t     Values\nrepositorychangeset: {RELEASE}\nreleasetagdistance: 0\nreleasetag: {RELEASE}\n")).expect("writing x265Version.txt");
+    println!("cargo:rerun-if-changed={}", src.display());
+    let mut c = cmake::Config::new(tree.join("source"));
     // Always optimised: an unoptimised encoder is unusably slow, even in debug builds.
     c.profile("Release")
         .out_dir(t.out.join("x265"))
@@ -32,6 +44,8 @@ pub fn build(t: &Target) {
         .define("WARNINGS_AS_ERRORS", "OFF")
         .define("CHECKED_BUILD", "OFF")
         .define("EXPORT_C_API", "ON")
+        // Read the version from x265Version.txt even where git isn't installed.
+        .define("GIT_ARCHETYPE", "1")
         .build_target("x265-static");
     if t.x86_64() {
         match &t.nasm {
@@ -90,4 +104,22 @@ pub fn build(t: &Target) {
 /// CMake's own Release flags, for the CMake builds.
 pub fn release_flags(t: &Target) -> &'static [&'static str] {
     if t.msvc() { &["/O2", "/Ob2", "/DNDEBUG"] } else { &["-O3", "-DNDEBUG"] }
+}
+
+/// Copy `from` into `to` (files and folders), leaving files that are already the same alone so
+/// CMake's build doesn't start over.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("creating {}: {e}", to.display()));
+    for entry in std::fs::read_dir(from).unwrap_or_else(|e| panic!("reading {}: {e}", from.display())) {
+        let entry = entry.expect("reading a folder entry");
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type().expect("file type").is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            let same = std::fs::read(&dst).ok().is_some_and(|d| std::fs::read(&src).ok().as_deref() == Some(&d[..]));
+            if !same {
+                std::fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copying {}: {e}", src.display()));
+            }
+        }
+    }
 }
