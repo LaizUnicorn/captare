@@ -74,7 +74,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
-* Sun Dec 13 2026 Captare contributors - 0.1.19-1
+* Mon Dec 14 2026 Captare contributors - 0.1.19-1
 - Shortcut fixes: Ctrl+Shift+1-8, hotkey recording, Escape in text fields, editor text
 
 * Sun Dec 13 2026 Captare contributors - 0.1.18-1

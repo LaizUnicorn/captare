@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## 0.1.19 - 2026-12-13
+## 0.1.19 - 2026-12-14
 
 ### Fixed
 - Home: the view shortcuts Ctrl+Shift+1-8 did nothing. Shift with a number key now counts
