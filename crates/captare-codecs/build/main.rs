@@ -94,11 +94,11 @@ fn main() {
 fn find_nasm() -> Option<PathBuf> {
     let works = |p: &Path| Command::new(p).arg("-v").output().map(|o| o.status.success()).unwrap_or(false);
     if let Some(p) = std::env::var_os("NASM").map(PathBuf::from) {
-        return works(&p).then_some(p);
+        return works(&p).then(|| absolute(p));
     }
     let name = PathBuf::from(if cfg!(windows) { "nasm.exe" } else { "nasm" });
     if works(&name) {
-        return Some(name);
+        return Some(absolute(name));
     }
     if cfg!(windows) {
         for base in [std::env::var_os("ProgramFiles"), std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("bin").into_os_string())].into_iter().flatten() {
@@ -109,6 +109,18 @@ fn find_nasm() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// A full path for a NASM named as a bare program name: CMake (x265, SVT-AV1) takes a bare
+/// name for a file in its own build folder.
+fn absolute(p: PathBuf) -> PathBuf {
+    if p.components().count() > 1 || p.is_absolute() {
+        return std::path::absolute(&p).unwrap_or(p);
+    }
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(&p)).find(|c| c.is_file()))
+        .and_then(|c| std::path::absolute(c).ok())
+        .unwrap_or(p)
 }
 
 /// Assemble `files` with NASM into objects under `objdir`, in parallel; `flags` go before

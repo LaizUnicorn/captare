@@ -220,9 +220,16 @@ jobs:
           Invoke-WebRequest $url -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 5
           $got = (Get-FileHash $setup -Algorithm SHA256).Hash
           if ($got -ne $sha256) { throw "wrong checksum for ${url}: $got" }
+          # NSIS wants /D= last and unquoted; where it still picks its own folder, look there.
           $dir = Join-Path $env:RUNNER_TEMP 'nasm'
-          Start-Process -FilePath $setup -ArgumentList '/S', "/D=$dir" -Wait
-          $nasm = Join-Path $dir 'nasm.exe'
+          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
+          $nasm = @(
+            (Join-Path $dir 'nasm.exe'),
+            (Join-Path $env:ProgramFiles 'NASM\nasm.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'NASM\nasm.exe'),
+            (Join-Path $env:LOCALAPPDATA 'bin\NASM\nasm.exe')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nasm) { throw "the NASM installer put nasm.exe nowhere expected" }
           & $nasm -v
           if ($LASTEXITCODE -ne 0) { throw "NASM doesn't run" }
           "NASM=$nasm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
