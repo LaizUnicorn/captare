@@ -75,6 +75,8 @@ pub use crate::win::decode::Reader;
 
 #[cfg(target_os = "linux")]
 pub use crate::linux::decode::Reader;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use crate::linux::decode::aac_in_16_bits;
 
 /// Samples per channel in one audio packet, as FFmpeg's decoders give them.
 pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matroska: bool) -> u64 {

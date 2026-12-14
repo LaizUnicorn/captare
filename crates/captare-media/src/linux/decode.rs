@@ -373,7 +373,31 @@ struct StreamDec {
     decoder: Option<&'static str>,
     /// FFmpeg's start and end trimming of the sound.
     trim: Option<AudioTrim>,
+    /// The file, the last seek (None: from the start) and the decoders made so far, to
+    /// make the decoder again when it fails before giving anything.
+    path: std::path::PathBuf,
+    origin: Option<f64>,
+    tries: u32,
 }
+
+/// Whether AAC is decoded by faad: when GStreamer has no avdec_aac (gst-libav, FFmpeg's own
+/// decoder, float like FFmpeg's output). faad has 16-bit output only: within one step of
+/// FFmpeg's samples, but the AAC encoder then codes that rounding noise too (half as many
+/// bits again on a sine).
+fn faad_only(g: &Gst) -> bool {
+    !has_element(g, "avdec_aac") && has_element(g, "faad")
+}
+
+/// Whether AAC sound is decoded to 16-bit samples here (see `faad_only`).
+#[cfg(test)]
+pub(crate) fn aac_in_16_bits() -> bool {
+    gst().is_ok_and(faad_only)
+}
+
+/// Times a decoder that fails before its first output is made again. NVIDIA's decoders
+/// sometimes cannot get their buffers while several decode at once ("Failed to configure
+/// the buffer pool"); a new one then works.
+const DECODER_TRIES: u32 = 3;
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -406,9 +430,19 @@ impl StreamDec {
         let caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
         let pcm = matches!(t.codec, Codec::PcmS16le | Codec::PcmF32le).then_some(t.codec);
         // Decoders whose timing was checked against FFmpeg's are named; others are left to
-        // decodebin. faad swallows the first packet (one frame of delay).
+        // decodebin. faad swallows the first packet (one frame of delay); it is used only
+        // without FFmpeg's own decoder (avdec_aac, decodebin's first choice), as it gives
+        // 16-bit samples where FFmpeg's are float (see `faad_only`).
+        // At an odd width or height (only VP8, VP9 and AV1 have them) the hardware decoders
+        // decodebin prefers go wrong: NVIDIA's gives VP8 no pictures and the last row and
+        // column of VP9 and AV1 black. The software decoders here match FFmpeg's pictures.
+        let odd = matches!(t.kind, TrackKind::Video { width, height, .. } if width % 2 == 1 || height % 2 == 1);
+        let software = |names: &[&'static str]| names.iter().copied().find(|n| has_element(g, n));
         let (decoder, delay) = match t.codec {
-            Codec::Aac if has_element(g, "faad") => (Some("faad"), 1),
+            Codec::Aac if faad_only(g) => (Some("faad"), 1),
+            Codec::Vp8 if odd => (software(&["vp8dec"]), 0),
+            Codec::Vp9 if odd => (software(&["vp9dec"]), 0),
+            Codec::Av1 if odd => (software(&["av1dec", "dav1ddec"]), 0),
             _ => (None, 0),
         };
         let trim = match t.kind {
@@ -431,6 +465,9 @@ impl StreamDec {
             pending: Default::default(),
             decoder,
             trim,
+            path: path.to_path_buf(),
+            origin: None,
+            tries: 1,
         };
         d.restart()?;
         Ok(d)
@@ -527,6 +564,39 @@ impl StreamDec {
     /// `caps` on it.
     #[allow(clippy::type_complexity)]
     fn next<T>(&mut self, mut caps: impl FnMut(Ptr) -> T) -> Result<Option<(Vec<u8>, f64, Option<T>)>> {
+        loop {
+            match self.next_once(&mut caps) {
+                // Nothing came out of this decoder yet: a new one from the same place gives
+                // the same output.
+                Err(e) if self.pcm.is_none() && self.pulled == 0 && self.tries < DECODER_TRIES => {
+                    log::debug!("{}: the decoder failed ({e:#}); making it again", self.path.display());
+                    let (mut tries, origin) = (self.tries, self.origin);
+                    *self = loop {
+                        std::thread::sleep(std::time::Duration::from_millis(50 * tries as u64));
+                        tries += 1;
+                        let made = StreamDec::new(self.g, &self.path, self.track, self.convert.clone()).and_then(|mut d| {
+                            if let Some(s) = origin {
+                                d.seek(s)?;
+                            }
+                            Ok(d)
+                        });
+                        match made {
+                            Ok(mut d) => {
+                                d.tries = tries;
+                                break d;
+                            }
+                            Err(e) if tries >= DECODER_TRIES => return Err(e),
+                            Err(_) => {}
+                        }
+                    };
+                }
+                r => return r,
+            }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn next_once<T>(&mut self, mut caps: impl FnMut(Ptr) -> T) -> Result<Option<(Vec<u8>, f64, Option<T>)>> {
         if self.pcm.is_some() {
             loop {
                 if let Some((d, t)) = self.pending.pop_front() {
@@ -561,6 +631,8 @@ impl StreamDec {
 
     fn seek(&mut self, secs: f64) -> Result<()> {
         self.demux.seek(secs)?;
+        self.origin = Some(secs);
+        self.tries = 1;
         if let Some(t) = &mut self.trim {
             t.restart(secs <= 0.0);
         }

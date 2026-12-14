@@ -44,5 +44,7 @@ pub mod convert;
 pub mod play;
 #[cfg(feature = "worker")]
 pub mod record;
+#[cfg(all(test, feature = "worker"))]
+mod x264_banner;
 
 pub use types::*;

@@ -146,6 +146,32 @@ fn stream_lines(file: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `file`'s sound is AAC that this system decodes to 16-bit samples.
+fn aac_in_16_bits(file: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if crate::decode::aac_in_16_bits() {
+        return crate::demux::any::Demuxer::open(std::path::Path::new(file))
+            .ok()
+            .flatten()
+            .is_some_and(|d| d.tracks().iter().any(|t| matches!(t.codec, crate::types::Codec::Aac)));
+    }
+    let _ = file;
+    false
+}
+
+/// The video packets' data, read with Captare's own demuxer.
+fn video_packets(file: &str) -> Vec<Vec<u8>> {
+    let mut d = crate::demux::any::Demuxer::open(std::path::Path::new(file)).unwrap().unwrap();
+    let video = d.tracks().iter().position(|t| matches!(t.kind, crate::TrackKind::Video { .. })).expect("a video track");
+    let mut v = Vec::new();
+    while let Some((p, _)) = d.next().unwrap() {
+        if p.track == video {
+            v.push(p.data);
+        }
+    }
+    v
+}
+
 /// The video stream as an elementary stream (`-c copy -f h264|hevc|ivf`), so parameter sets
 /// held in the container (avcC / hvcC) are compared too.
 fn elementary(ff: &RefFfmpeg, file: &str, fmt: &str) -> Vec<u8> {
@@ -219,7 +245,12 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         Preset::Wav => "wav",
     };
     let (want, got) = (ff.path(&format!("ff{idx}.{ext}")), ff.path(&format!("ours{idx}.{ext}")));
-    let args = captare_args(input, &want, &c.o);
+    let mut args = captare_args(input, &want, &c.o);
+    if aac_in_16_bits(input) && c.o.preset.audio() {
+        // The system decodes AAC to 16-bit samples (faad): the reference is given the same
+        // samples (FFmpeg's decode, rounded to 16 bits), as that is what reaches the encoder.
+        args.splice(args.len() - 1..args.len() - 1, ["-af", "aformat=sample_fmts=s16"].map(String::from));
+    }
     let mut libaom = false;
     if c.o.preset == Preset::WebmAv1 && !ff.run_log(&["-v", "error", "-h", "encoder=libsvtav1"]).contains("libsvtav1") {
         // An FFmpeg without SVT-AV1 (like the essentials build): Captare then ran libaom
@@ -249,7 +280,12 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
     if has_video {
         match c.o.preset {
             Preset::Mp4H264 | Preset::WebmVp9 => {
-                let (pw, pg) = (packets(ff, &want, "0:v"), packets(ff, &got, "0:v"));
+                let h264 = c.o.preset == Preset::Mp4H264;
+                // x264's version text is the reference build's own (see x264_banner): for
+                // H.264 the packets' sizes and checksums are left to the byte comparison below,
+                // which takes out that revision alone.
+                let lines = |v: Vec<String>| if h264 { v.iter().map(|l| l.split(',').enumerate().filter(|(i, _)| !matches!(i, 3 | 4)).map(|(_, f)| f).collect::<Vec<_>>().join(",")).collect() } else { v };
+                let (pw, pg) = (lines(packets(ff, &want, "0:v")), lines(packets(ff, &got, "0:v")));
                 let same = pw.iter().zip(&pg).filter(|(a, b)| a == b).count();
                 notes.push(format!("video packets {}/{} identical (ffmpeg {})", same, pg.len(), pw.len()));
                 if pw != pg {
@@ -258,8 +294,16 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
                     }
                 }
                 assert_eq!(pw, pg, "{label}: video packets differ");
-                let fmt = if c.o.preset == Preset::Mp4H264 { "h264" } else { "ivf" };
+                if h264 {
+                    let (dw, dg) = (video_packets(&want), video_packets(&got));
+                    assert_eq!(dw.len(), dg.len(), "{label}: video packet count");
+                    for (i, (a, b)) in dw.iter().zip(&dg).enumerate() {
+                        assert!(crate::x264_banner::avcc(a) == crate::x264_banner::avcc(b), "{label}: video packet {i} differs ({} vs {} bytes)", b.len(), a.len());
+                    }
+                }
+                let fmt = if h264 { "h264" } else { "ivf" };
                 let (ew, eg) = (elementary(ff, &want, fmt), elementary(ff, &got, fmt));
+                let (ew, eg) = if h264 { (crate::x264_banner::annex_b(&ew), crate::x264_banner::annex_b(&eg)) } else { (ew, eg) };
                 assert!(ew == eg, "{label}: the {fmt} elementary streams differ");
                 notes.push(format!("{fmt} elementary stream identical"));
             }

@@ -66,6 +66,8 @@ jobs:
       # The tests find the helper in the target folder: build it first.
       - run: cargo build --locked -p captare-media --features worker --bin captare-media
       - run: cargo test --workspace --locked
+      # The encoder, converter, recorder and player comparisons need the worker feature.
+      - run: cargo test -p captare-media --features worker --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
 
@@ -287,6 +289,10 @@ jobs:
           cargo build --locked -p captare-media --features worker --bin captare-media
           if ($LASTEXITCODE -ne 0) { throw "captare-media doesn't build" }
           cargo test --workspace --locked --no-fail-fast
+          $workspace = $LASTEXITCODE
+          # The encoder, converter, recorder and player comparisons need the worker feature.
+          cargo test -p captare-media --features worker --locked --no-fail-fast
+          if ($workspace -ne 0 -or $LASTEXITCODE -ne 0) { throw "tests failed" }
 
   # ---- Install each package on a clean system and start it ----
 

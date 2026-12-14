@@ -234,7 +234,10 @@ mod tests {
             assert_eq!(a.len(), b.len(), "{name}: packet count");
             for (i, (x, y)) in a.iter().zip(&b).enumerate() {
                 assert_eq!((x.0, x.1, x.2), (y.0, y.1, y.2), "{name}: packet {i} timing");
-                assert!(x.3 == y.3, "{name}: packet {i} data differs ({} vs {} bytes)", x.3.len(), y.3.len());
+                // x264's version text is the reference build's own: compared without its
+                // revision (see x264_banner), everything else byte for byte.
+                let (dx, dy) = if kind == Kind::X264 { (crate::x264_banner::avcc(&x.3), crate::x264_banner::avcc(&y.3)) } else { (x.3.clone(), y.3.clone()) };
+                assert!(dx == dy, "{name}: packet {i} data differs ({} vs {} bytes)", x.3.len(), y.3.len());
             }
             eprintln!("{name}: {} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
         }
