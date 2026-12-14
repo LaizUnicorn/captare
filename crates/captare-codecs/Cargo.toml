@@ -1,0 +1,17 @@
+[package]
+name = "captare-codecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The video and sound encoders Captare links in (x264, x265, libvpx, SVT-AV1, Opus, LAME, libwebp), built from third_party/codecs"
+links = "captare_codecs"
+build = "build/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+cmake = "0.1"

@@ -10,7 +10,7 @@
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
@@ -23,8 +23,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare wurde auf {version} aktualisiert"
-"FFmpeg was updated to {version}" = "FFmpeg wurde auf {version} aktualisiert"
-"Cannot update FFmpeg" = "FFmpeg kann nicht aktualisiert werden"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Sein Fenster ist hinter Ihren anderen Fenstern geöffnet."
@@ -2352,7 +2350,7 @@
 "Not Installed" = "Nicht installiert"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "Videowerkzeuge (FFmpeg)"
+"Video Tools" = "Videowerkzeuge"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Dateien und Ordner"
@@ -7353,7 +7351,7 @@
 "Check for Updates Automatically" = "Automatisch nach Aktualisierungen suchen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Einmal täglich und beim Öffnen von Captare. Captare fragt, bevor es sich selbst aktualisiert; die eigene FFmpeg-Kopie wird ohne Nachfrage aktualisiert"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "Einmal täglich und beim Öffnen von Captare. Captare fragt, bevor es sich selbst aktualisiert"
 "Check At" = "Suchen um"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-Stunden-Format, z. B. 00:00 für Mitternacht; ist der Computer dann aus, sucht Captare beim nächsten Start"
 "Not a valid time; checking at 00:00 instead." = "Keine gültige Uhrzeit; es wird stattdessen um 00:00 gesucht."
@@ -7393,11 +7391,8 @@
 "Download" = "Herunterladen"
 "Download failed" = "Herunterladen fehlgeschlagen"
 "Downloaded" = "Heruntergeladen"
-"Downloading FFmpeg…" = "FFmpeg wird heruntergeladen…"
-"FFmpeg is ready" = "FFmpeg ist bereit"
 "File Name with Extension" = "Dateiname mit Endung"
 "Image Dimensions" = "Bildabmessungen"
-"Recording and the video tools need it. This happens only once." = "Die Aufzeichnung und die Videowerkzeuge brauchen es. Das geschieht nur einmal."
 "Resize Image" = "Bildgröße ändern"
 "Resize Images" = "Bildgrößen ändern"
 "Run Action" = "Aktion ausführen"

@@ -21,12 +21,12 @@ mod console;
 mod crash;
 mod debug_hooks;
 mod diagnostics;
-mod ffmpeg;
 mod headless;
 mod icon;
 mod icon_theme;
 mod images;
 mod import;
+mod media;
 mod ipc;
 mod pipeline;
 mod render;
@@ -73,7 +73,6 @@ fn main() -> ExitCode {
     captare_core::logs::init(Box::new(stderr), level, captare_core::logs::Logging::peek());
     crash::install_hook();
     harden_process();
-    ffmpeg::register();
 
     let result = match plan {
         Ok(cli::Plan::Script) => cli::run(&cli),

@@ -3,6 +3,15 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Removed
+- FFmpeg is no longer needed or downloaded: recording, GIF/WebP/APNG, conversions,
+  thumbnails and the player use Captare's own media helper. The packages carry the helper
+  in place of FFmpeg, and the copy of FFmpeg that earlier versions downloaded into
+  Captare's data folder is deleted when Captare starts. On Linux the helper records and
+  decodes with GStreamer, which the packages install or recommend
+
 ## 0.1.19 - 2026-12-14
 
 ### Fixed

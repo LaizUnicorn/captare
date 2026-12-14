@@ -11,7 +11,7 @@
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
@@ -219,21 +219,6 @@
 
 # crates/captare/src/backup.rs
 "Backup Made" = "Backup Made"
-
-# crates/captare/src/ffmpeg.rs
-"Downloading FFmpeg…" = "Downloading FFmpeg…"
-
-# crates/captare/src/ffmpeg.rs
-"Recording and the video tools need it. This happens only once." = "Recording and the video tools need it. This happens only once."
-
-# crates/captare/src/ffmpeg.rs
-"FFmpeg is ready" = "FFmpeg is ready"
-
-# crates/captare/src/ffmpeg.rs
-"FFmpeg was updated to {version}" = "FFmpeg was updated to {version}"
-
-# crates/captare/src/ffmpeg.rs
-"Cannot update FFmpeg" = "Cannot update FFmpeg"
 
 # crates/captare/src/headless.rs
 "failed {n} times" = "failed {n} times"
@@ -2913,7 +2898,7 @@
 "Not Installed" = "Not Installed"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "Video Tools (FFmpeg)"
+"Video Tools" = "Video Tools"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Files and Folders"
@@ -3855,7 +3840,7 @@
 "Check for Updates Automatically" = "Check for Updates Automatically"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "Once a day and when you open Captare. Captare asks before it updates itself"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Check At" = "Check At"

@@ -1,6 +1,5 @@
 //! Updates: once a day (when on in Settings) and on "Check Now", ask GitHub for the
-//! latest release; when it is newer, offer to download and install it. The same check keeps
-//! Captare's own FFmpeg up to date (see [`crate::ffmpeg`]).
+//! latest release; when it is newer, offer to download and install it.
 //!
 //! How it installs depends on how Captare was installed:
 //! * AppImage: the new AppImage replaces the running one, then Captare restarts.
@@ -60,9 +59,6 @@ struct UpdateState {
     last_run_version: String,
     /// The newer version the last check found (empty: none), for the tray badge.
     available: String,
-    /// The FFmpeg version that could not be installed last, and when.
-    ffmpeg_failed: String,
-    ffmpeg_failed_at: u64,
 }
 
 fn state_file() -> PathBuf {
@@ -89,8 +85,8 @@ fn save_state(s: &UpdateState) {
     }
 }
 
-/// Change the remembered state. One change at a time: the update check, FFmpeg's and the
-/// window each change their own field, and none may undo another's.
+/// Change the remembered state. One change at a time: the update check and the window each
+/// change their own field, and neither may undo the other's.
 fn update_state<R>(change: impl FnOnce(&mut UpdateState) -> R) -> R {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -102,20 +98,6 @@ fn update_state<R>(change: impl FnOnce(&mut UpdateState) -> R) -> R {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
-/// Whether installing this FFmpeg version failed in the last day: automatic checks, which
-/// also run whenever the window opens, don't download it again and again.
-pub(crate) fn ffmpeg_failed_lately(version: &str) -> bool {
-    let s = load_state();
-    s.ffmpeg_failed == version && now().saturating_sub(s.ffmpeg_failed_at) < 24 * 60 * 60
-}
-
-pub(crate) fn note_ffmpeg_failed(version: &str) {
-    update_state(|s| {
-        s.ffmpeg_failed = version.to_string();
-        s.ffmpeg_failed_at = now();
-    });
 }
 
 /// Whether this version hasn't opened its window yet (a new install or an update).
@@ -440,17 +422,6 @@ fn signed_sums(rel: &Release, agent: &ureq::Agent) -> Result<String> {
     Ok(sums)
 }
 
-/// The FFmpeg builds release `rel` trusts: its verified SHA256SUMS.txt and its small
-/// `ffmpeg.json` (checked against that list by [`crate::ffmpeg`]). `None` when the release
-/// names none (releases before FFmpeg was pinned this way).
-pub(crate) fn ffmpeg_pins(rel: &Release, settings: &captare_core::config::UploadSettings) -> Result<Option<(String, Vec<u8>)>> {
-    let Some(list) = rel.assets.iter().find(|a| a.name == "ffmpeg.json") else { return Ok(None) };
-    let agent = agent(settings, Duration::from_secs(60))?;
-    let sums = signed_sums(rel, &agent)?;
-    let json = agent.get(&list.browser_download_url).call().context("downloading ffmpeg.json")?.body_mut().with_config().limit(64 * 1024).read_to_vec()?;
-    Ok(Some((sums, json)))
-}
-
 /// Whether `sig_hex` is the release key's signature of `sums`.
 fn verify_signature(sums: &[u8], sig_hex: &str, mldsa_hex: &str) -> Result<()> {
     use ed25519_dalek::{Signature, VerifyingKey};
@@ -660,10 +631,6 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
     if let Ok(rel) = &result {
         let show = !state.available.is_empty() && (manual || state.skipped != rel.version);
         cx.update(|cx| set_available(show, cx));
-    }
-    if let Ok(rel) = &result {
-        let rel = rel.clone();
-        cx.update(|cx| crate::ffmpeg::check_for_update(manual, rel, cx));
     }
     match result {
         Err(e) if manual => cx.update(|cx| crate::pipeline::error(tr("Cannot check for updates"), &e, cx)),

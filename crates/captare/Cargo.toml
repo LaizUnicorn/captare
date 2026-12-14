@@ -16,6 +16,7 @@ captare-capture.workspace = true
 captare-image.workspace = true
 captare-upload.workspace = true
 captare-tools.workspace = true
+captare-media.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui_ce_elements = "0.3.0"
@@ -78,7 +79,7 @@ raw-window-handle = "0.6"
 core-foundation = "0.10"
 
 # Debian/Ubuntu: `cargo install cargo-deb`, then
-#   scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
+#   scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
 # (gen-shell-files.sh writes the completions and man page listed in the assets below).
 [package.metadata.deb]
 name = "captare"
@@ -86,17 +87,30 @@ maintainer = "Captare contributors"
 section = "graphics"
 priority = "optional"
 extended-description = "Captures regions, windows and monitors natively on Wayland and X11, records the screen, annotates screenshots and runs ShareX-style workflows (copy, save, upload, shorten, OCR, QR)."
-# Not "$auto": it also reads the shipped ffmpeg and then wants a libc6 below 2.36, which
-# keeps the package off Debian 12 and everything newer. These are captare's own libraries
-# (`dpkg-shlibdeps` on it); libc6 is the version of the Ubuntu 22.04 it is built on.
-depends = "libc6 (>= 2.35), libfontconfig1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libgcc-s1, xdg-desktop-portal, libvulkan1"
-recommends = "gstreamer1.0-pipewire, gstreamer1.0-plugins-base, tesseract-ocr, tesseract-ocr-eng"
+# Not "$auto": these are the libraries captare links (`dpkg-shlibdeps` on it) plus libstdc++
+# for captare-media's x265 and SVT-AV1, with the libc6 of the Ubuntu 22.04 they are built
+# on, so the package installs on Debian 12 and newer too.
+depends = "libc6 (>= 2.35), libfontconfig1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libgcc-s1, libstdc++6, xdg-desktop-portal, libvulkan1, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0"
+# captare-media loads GStreamer at run time (the two libraries above): recording
+# (pipewiresrc from PipeWire's plugin on Wayland, ximagesrc on X11, pulsesrc for sound), and
+# decoding for previews, thumbnails and conversions (H.264/HEVC/AAC from gstreamer1.0-libav).
+recommends = "gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pipewire, gstreamer1.0-libav, tesseract-ocr, tesseract-ocr-eng"
+suggests = "gstreamer1.0-plugins-bad, gstreamer1.0-vaapi"
 assets = [
   ["target/release/captare", "usr/bin/", "755"],
-  ["target/release/ffmpeg/ffmpeg", "usr/lib/captare/", "755"],
-  ["target/release/ffmpeg/FFmpeg-LICENSE.txt", "usr/lib/captare/", "644"],
-  ["target/release/ffmpeg/FFmpeg-README.txt", "usr/lib/captare/", "644"],
+  # Captare's media helper: Captare looks for it only here (or beside itself).
+  ["target/release/captare-media", "usr/lib/captare/", "755"],
   ["../../LICENSE", "usr/share/doc/captare/", "644"],
+  # What Captare contains from other projects, and the licences of the codecs captare-media
+  # links (built from third_party/codecs).
+  ["../../NOTICE", "usr/share/doc/captare/", "644"],
+  ["../../third_party/codecs/x264/COPYING", "usr/share/doc/captare/codecs/x264/COPYING", "644"],
+  ["../../third_party/codecs/x265/COPYING", "usr/share/doc/captare/codecs/x265/COPYING", "644"],
+  ["../../third_party/codecs/libvpx/LICENSE", "usr/share/doc/captare/codecs/libvpx/LICENSE", "644"],
+  ["../../third_party/codecs/svt-av1/LICENSE.md", "usr/share/doc/captare/codecs/svt-av1/LICENSE.md", "644"],
+  ["../../third_party/codecs/opus/COPYING", "usr/share/doc/captare/codecs/opus/COPYING", "644"],
+  ["../../third_party/codecs/libwebp/COPYING", "usr/share/doc/captare/codecs/libwebp/COPYING", "644"],
+  ["../../third_party/codecs/lame/COPYING", "usr/share/doc/captare/codecs/lame/COPYING", "644"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
   ["../../data/io.github.captare.Captare.metainfo.xml", "usr/share/metainfo/", "644"],
   ["../../assets/icons/captare.svg", "usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg", "644"],

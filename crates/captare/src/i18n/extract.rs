@@ -404,7 +404,7 @@ pub const HEADER: &str = "\
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n

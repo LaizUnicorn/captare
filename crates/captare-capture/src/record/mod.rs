@@ -1,18 +1,18 @@
 //! Screen recording.
 //!
-//! * Wayland: ScreenCast portal → PipeWire → `gst-launch-1.0` (VA-API / x264 H.264 +
-//!   AAC in MPEG-TS) piped into `ffmpeg` for muxing/transcoding. The portal restore token
-//!   is persisted so the permission dialog only appears once per source.
-//! * X11: `ffmpeg -f x11grab` (+ PulseAudio/PipeWire-pulse audio).
-//! * Windows: ffmpeg's Desktop Duplication grabber (`ddagrab`, falling back to `gdigrab`
-//!   for regions across monitors), hardware encoders found by a probe, sound through
-//!   WASAPI muxed in at the end. macOS: `ffmpeg -f avfoundation`.
+//! * Wayland: ScreenCast portal → PipeWire → `captare-media record --source pipewire`. The
+//!   portal restore token is persisted so the permission dialog only appears once per source.
+//! * X11: `captare-media record --source x11`. On Linux the helper also writes the sound
+//!   (pulse: the default output's monitor, the default input) raw beside the video.
+//! * Windows: `captare-media record` with Desktop Duplication (falling back to GDI for
+//!   regions across monitors), hardware encoders found by a probe, sound through WASAPI
+//!   muxed in at the end (`captare-media mux-sound`). macOS: not supported.
 //!
-//! Pausing (Windows, macOS) ends the current ffmpeg run and resuming starts a new one
+//! Pausing (Windows, Linux) ends the current helper run and resuming starts a new one
 //! into the next segment; the segments are joined without re-encoding when it stops.
 //!
-//! GIF, APNG and animated WebP are produced from a near-lossless intermediate with a
-//! two-pass palette conversion when the recording stops.
+//! GIF, APNG and animated WebP are made from a lossless intermediate (`captare-media
+//! animate`, the same two-pass palette conversion ffmpeg did) when the recording stops.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -31,6 +31,10 @@ mod linux;
 mod native;
 #[cfg(windows)]
 mod wasapi;
+#[cfg(target_os = "linux")]
+use linux::AudioMux;
+#[cfg(windows)]
+use wasapi::AudioMux;
 
 pub use finish::{Finished, Kept, list};
 use finish::{keep_beside, playable, replace_file, temp_id, wait_at_most, wait_writer};
@@ -98,7 +102,7 @@ pub(crate) fn is_animated_image(f: VideoFormat) -> bool {
     matches!(f, VideoFormat::Gif | VideoFormat::Apng | VideoFormat::Webp)
 }
 
-/// Starts ffmpeg again into the given file (to resume after a pause).
+/// Starts the recorder again into the given file (to resume after a pause).
 pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<Child> + Send>;
 
 /// A running recording.
@@ -107,7 +111,7 @@ pub struct Recorder {
     id: String,
     procs: Vec<Child>,
     started: Instant,
-    /// Paused since then (the ffmpeg run of the last segment has ended).
+    /// Paused since then (the recorder run of the last segment has ended).
     paused_at: Option<Instant>,
     /// Time spent paused before the current pause.
     paused_total: Duration,
@@ -116,7 +120,7 @@ pub struct Recorder {
     /// The video files of the runs so far, in order; the first is the file the
     /// recorder would have written without pauses.
     segments: Vec<PathBuf>,
-    /// Temporary files removed when the recording ends (ffmpeg's log).
+    /// Temporary files removed when the recording ends (the recorder's log).
     cleanup: Vec<PathBuf>,
     opts: RecordingOptions,
     /// Intermediate file for animated formats.
@@ -126,7 +130,7 @@ pub struct Recorder {
     /// A process of this recording failed or had to be killed: its file is checked before
     /// it counts as saved.
     failed: Option<String>,
-    /// The file with ffmpeg's messages, quoted in the log when it fails.
+    /// The file with the recorder's messages, quoted in the log when it fails.
     messages: Option<PathBuf>,
     /// Sound sources asked for that could not be started.
     missing_sound: Vec<SoundSource>,
@@ -135,18 +139,18 @@ pub struct Recorder {
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     /// How to request a graceful stop of `procs[0]`.
     stop_mode: StopMode,
-    /// Windows: sound recorded beside the video, muxed in when it stops.
-    #[cfg(windows)]
-    audio: Option<wasapi::AudioMux>,
+    /// Windows, Linux: sound recorded beside the video, muxed in when it stops.
+    #[cfg(any(windows, target_os = "linux"))]
+    audio: Option<AudioMux>,
 }
 
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code)]
 pub(crate) enum StopMode {
-    /// Send SIGINT (gst-launch with `-e` emits EOS; ffmpeg finalizes).
+    /// Send SIGINT.
     Interrupt,
-    /// Write `q` to ffmpeg's stdin.
-    FfmpegQ,
+    /// Write `q` to the recorder's stdin (captare-media finishes its file).
+    Quit,
 }
 
 /// What a recording needs from the desktop before it can start: on Wayland the screen
@@ -267,7 +271,7 @@ impl Recorder {
             missing_sound: Vec::new(),
             keepalive,
             stop_mode,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             audio: None,
         }
     }
@@ -313,7 +317,7 @@ impl Recorder {
         if self.respawn.is_none() {
             bail!("pausing is not supported here");
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = &self.audio {
             a.set_paused(true);
         }
@@ -332,7 +336,7 @@ impl Recorder {
         if let Some(text) = self.messages.as_ref().and_then(|p| std::fs::read(p).ok()).map(|b| crate::util::last_lines(&String::from_utf8_lossy(&b)))
             && !text.is_empty()
         {
-            log::warn!("ffmpeg's last messages: {text}");
+            log::warn!("the recorder's last messages: {text}");
         }
         let why = match ended {
             Some(st) if st.success() => return,
@@ -351,18 +355,18 @@ impl Recorder {
         let seg = crate::util::runtime_dir()?.join(format!("rec-{}-seg{}.{ext}", self.id, self.segments.len() + 1));
         let mut child = respawn(&seg)?;
         // The sound resumes with the video.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = &self.audio {
             a.set_paused(false);
         }
         std::thread::sleep(Duration::from_millis(300));
         if !matches!(child.try_wait(), Ok(None)) {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if let Some(a) = &self.audio {
                 a.set_paused(true);
             }
             let _ = std::fs::remove_file(&seg);
-            bail!("ffmpeg exited immediately");
+            bail!("the recorder exited immediately");
         }
         self.procs.push(child);
         self.segments.push(seg);
@@ -405,7 +409,7 @@ impl Recorder {
                 #[cfg(not(unix))]
                 let _ = first.kill();
             }
-            StopMode::FfmpegQ => {
+            StopMode::Quit => {
                 use std::io::Write;
                 if let Some(stdin) = first.stdin.as_mut() {
                     let _ = stdin.write_all(b"q");
@@ -448,16 +452,16 @@ impl Recorder {
                 let _ = std::fs::remove_file(p);
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let produced = self.intermediate.clone().or_else(|| self.audio.as_ref().map(|a| a.video.clone())).unwrap_or_else(|| self.opts.output.clone());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let produced = self.intermediate.clone().unwrap_or_else(|| self.opts.output.clone());
         let ok = std::fs::metadata(&produced).map(|m| m.len() > 0).unwrap_or(false);
         if !ok {
             if let Some(i) = &self.intermediate {
                 let _ = std::fs::remove_file(i);
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if let Some(a) = self.audio.take() {
                 a.discard();
             }
@@ -475,13 +479,25 @@ impl Recorder {
             if let Err(e) = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps) {
                 // What was converted so far.
                 let _ = std::fs::remove_file(&self.opts.output);
-                return Err(self.keep(&[tmp], format!("the recording could not be converted: {e:#}")));
+                // The intermediate only Captare reads: kept as a video anyone can play.
+                let video = tmp.with_extension("mp4");
+                let kept = match encode_lossless(&tmp, &video) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        video
+                    }
+                    Err(e) => {
+                        log::warn!("the recording stays in Captare's own format: {e:#}");
+                        tmp
+                    }
+                };
+                return Err(self.keep(&[kept], format!("the recording could not be converted: {e:#}")));
             }
             let _ = std::fs::remove_file(&tmp);
         }
         #[allow(unused_mut)]
         let mut separate_sound = Vec::new();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.take() {
             separate_sound = a.finish(&self.opts.output, self.opts.format)?;
         }
@@ -499,7 +515,7 @@ impl Recorder {
     fn keep(&mut self, videos: &[PathBuf], reason: String) -> anyhow::Error {
         #[allow(unused_mut)]
         let mut files = keep_beside(videos, &self.opts.output);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.take() {
             files.extend(a.keep_sound(&self.opts.output));
         }
@@ -523,7 +539,7 @@ impl Recorder {
         for p in self.segments.iter().skip(1) {
             let _ = std::fs::remove_file(p);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.take() {
             a.discard();
         }
@@ -547,17 +563,17 @@ impl Drop for Recorder {
     }
 }
 
-pub(crate) fn ffmpeg() -> Result<PathBuf> {
-    captare_core::programs::ffmpeg().map_err(|e| anyhow!(e))
+/// Captare's media helper, which records, encodes and muxes.
+pub(crate) fn media() -> Result<PathBuf> {
+    captare_core::programs::media().map_err(|e| anyhow!(e))
 }
 
-/// Check that recording can work before the user selects what to record (a missing ffmpeg
-/// is downloaded here, so this may take a while).
+/// Check that recording can work before the user selects what to record.
 pub fn check() -> Result<()> {
-    ffmpeg().map(|_| ())
+    media().map(|_| ())
 }
 
-/// A file path as an ffmpeg argument: always absolute, so a relative output directory
+/// A file path as a recorder argument: always absolute, so a relative output directory
 /// or a name starting with `-` (or containing `proto:`) is never read as an option or
 /// protocol.
 pub(crate) fn path_arg(p: &Path) -> std::ffi::OsString {
@@ -571,31 +587,16 @@ fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result
     if parts.is_empty() {
         bail!("no part was recorded");
     }
-    let list = dir.join(format!("rec-{id}-parts.txt"));
-    let mut text = String::new();
-    for p in parts {
-        let abs = path_arg(p).to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
-        text.push_str(&format!("file '{abs}'\n"));
-    }
-    std::fs::write(&list, text)?;
+    // As ffmpeg's concat demuxer with `-c copy` (+faststart for MP4) joined them.
     let ext = into.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!("rec-{id}-joined.{ext}"));
-    let mut c = Command::new(ffmpeg()?);
-    c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(path_arg(&list));
-    c.args(["-c", "copy"]);
-    if ext == "mp4" {
-        c.args(["-movflags", "+faststart"]);
-    }
-    c.arg(path_arg(&tmp)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    no_window(&mut c);
     log::debug!("joining {} parts of the recording", parts.len());
-    let out = run_logged(&mut c);
-    let _ = std::fs::remove_file(&list);
-    let out = out?;
-    if !out.status.success() || !std::fs::metadata(&tmp).is_ok_and(|m| m.len() > 0) {
+    let t = Instant::now();
+    if let Err(e) = captare_media::remux::join(parts, &tmp, &std::sync::atomic::AtomicBool::new(false)) {
         let _ = std::fs::remove_file(&tmp);
-        bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
+        return Err(e);
     }
+    log::debug!("joined in {} ms", t.elapsed().as_millis());
     let r = replace_file(&tmp, into);
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -603,12 +604,12 @@ fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result
     r
 }
 
-/// Run ffmpeg to its end, with the command line, time and result in the log.
+/// Run a helper to its end, with the command line, time and result in the log.
 fn run_logged(c: &mut Command) -> Result<std::process::Output> {
     log::debug!("running {}", crate::util::command_text(c));
     let t = Instant::now();
-    let out = c.output().context("running ffmpeg")?;
-    log::debug!("ffmpeg ended: {} ({} ms) {}", out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
+    let out = c.output().with_context(|| format!("running {}", c.get_program().to_string_lossy()))?;
+    log::debug!("{} ended: {} ({} ms) {}", c.get_program().to_string_lossy(), out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
     Ok(out)
 }
 
@@ -625,7 +626,7 @@ pub(crate) fn no_window(c: &mut Command) {
 }
 
 /// Linux: a recorder process started with `c` gets SIGTERM when Captare ends, even when
-/// Captare is killed, so it never goes on recording by itself (ffmpeg then finishes its
+/// Captare is killed, so it never goes on recording by itself (the recorder then finishes its
 /// file). The signal is tied to the thread that starts the process; Captare starts
 /// recorders on its background threads, which last as long as it does.
 #[cfg(target_os = "linux")]
@@ -689,13 +690,13 @@ pub(crate) fn end_with_us(child: &Child) {
     let Some(job) = recorder_job() else { return };
     // SAFETY: both handles are valid: the job lives as long as Captare, `child` is running.
     if let Err(e) = unsafe { windows::Win32::System::JobObjects::AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) } {
-        log::warn!("ffmpeg (PID {}) may go on if Captare is killed: {e}", child.id());
+        log::warn!("the recorder (PID {}) may go on if Captare is killed: {e}", child.id());
     }
 }
 
 /// Let recorder processes still finishing their files go on after Captare quits (quitting
 /// gave up waiting for them). Only Windows ends them with Captare in a way that can be
-/// lifted; on Linux ffmpeg gets SIGTERM and still finishes its file.
+/// lifted; on Linux the recorder gets SIGTERM and still finishes its file.
 pub fn let_finishing_recorders_go_on() {
     #[cfg(windows)]
     if let Some(job) = recorder_job() {
@@ -703,72 +704,44 @@ pub fn let_finishing_recorders_go_on() {
         let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         // SAFETY: the job is valid; the structure (no limits) has the size given.
         if let Err(e) = unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&info) as u32) } {
-            log::warn!("ffmpeg ends with Captare: {e}");
+            log::warn!("the recorder ends with Captare: {e}");
         }
     }
 }
 
-/// Two-pass palette GIF / APNG / animated WebP from an intermediate video.
-pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat, fps: u32) -> Result<()> {
-    let fps = fps.clamp(1, 50);
-    let mut cmd = Command::new(ffmpeg()?);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]).arg(path_arg(input));
-    match format {
-        VideoFormat::Gif => {
-            cmd.args([
-                "-vf",
-                &format!("fps={fps},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"),
-                "-loop",
-                "0",
-                "-f",
-                "gif",
-            ]);
-        }
-        VideoFormat::Apng => {
-            cmd.args(["-vf", &format!("fps={fps}"), "-plays", "0", "-f", "apng"]);
-        }
-        VideoFormat::Webp => {
-            cmd.args(["-vf", &format!("fps={fps}"), "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", "75", "-loop", "0", "-f", "webp"]);
-        }
-        _ => bail!("not an animated image format"),
-    }
-    cmd.arg(path_arg(output)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+/// The lossless intermediate as an H.264 MP4 (`captare-media encode`).
+fn encode_lossless(input: &Path, output: &Path) -> Result<()> {
+    let mut cmd = Command::new(media()?);
+    cmd.args(["encode", "--output"]).arg(path_arg(output)).arg("--").arg(path_arg(input));
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     no_window(&mut cmd);
     let out = run_logged(&mut cmd)?;
     if !out.status.success() {
-        bail!("ffmpeg conversion failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
+        let _ = std::fs::remove_file(output);
+        bail!("{}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("the encoding failed"));
     }
     Ok(())
 }
 
-/// ffmpeg output arguments for the final container when the input is H.264/AAC.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn ffmpeg_output_args(format: VideoFormat, quality: u32, has_audio: bool) -> Vec<String> {
-    let q = quality.min(51).to_string();
-    let mut a: Vec<String> = Vec::new();
-    match format {
-        VideoFormat::Mp4 => {
-            a.extend(["-c", "copy", "-movflags", "+faststart"].map(String::from));
-            if has_audio {
-                a.extend(["-bsf:a", "aac_adtstoasc"].map(String::from));
-            }
-            a.extend(["-f", "mp4"].map(String::from));
-        }
-        VideoFormat::Mkv => a.extend(["-c", "copy", "-f", "matroska"].map(String::from)),
-        VideoFormat::Webm => {
-            a.extend(
-                ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", &q, "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1"]
-                    .map(String::from),
-            );
-            if has_audio {
-                a.extend(["-c:a", "libopus", "-b:a", "128k"].map(String::from));
-            }
-            a.extend(["-f", "webm"].map(String::from));
-        }
-        // Animated formats: keep the intermediate as MPEG-TS.
-        _ => a.extend(["-c", "copy", "-f", "mpegts"].map(String::from)),
+/// GIF (two-pass palette) / APNG / animated WebP from the lossless intermediate, as
+/// ffmpeg made them (`captare-media animate`).
+pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat, fps: u32) -> Result<()> {
+    let fps = fps.clamp(1, 50);
+    let kind = match format {
+        VideoFormat::Gif => "gif",
+        VideoFormat::Apng => "apng",
+        VideoFormat::Webp => "webp",
+        _ => bail!("not an animated image format"),
+    };
+    let mut cmd = Command::new(media()?);
+    cmd.args(["animate", "--format", kind, "--fps", &fps.to_string(), "--output"]).arg(path_arg(output)).arg("--").arg(path_arg(input));
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    no_window(&mut cmd);
+    let out = run_logged(&mut cmd)?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("the conversion failed"));
     }
-    a
+    Ok(())
 }
 
 /// Round down to even (H.264 4:2:0 requires even dimensions).
@@ -783,15 +756,15 @@ mod tests {
 
     fn ended(output: &Path, format: VideoFormat, intermediate: Option<PathBuf>) -> Recorder {
         let opts = RecordingOptions { output: output.to_path_buf(), format, ..Default::default() };
-        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None, StopMode::FfmpegQ);
+        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None, StopMode::Quit);
         r.stopping = true;
         r
     }
 
-    /// A one-second clip, or `None` without ffmpeg.
+    /// A one-second clip, made by a reference ffmpeg (`CAPTARE_REF_FFMPEG`); `None` without one.
     fn clip(path: &Path) -> Option<()> {
-        let mut c = Command::new(ffmpeg().ok()?);
-        c.args(["-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-c:v", "mpeg4"]).arg(path_arg(path));
+        let mut c = Command::new(std::env::var_os("CAPTARE_REF_FFMPEG")?);
+        c.args(["-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"]).arg(path_arg(path));
         no_window(&mut c);
         c.status().ok()?.success().then_some(())
     }
@@ -799,10 +772,11 @@ mod tests {
     #[test]
     fn a_failed_conversion_keeps_the_recording() {
         let d = Dir::new();
-        let (tmp, out) = (d.file("run/rec.ts", b"not a video"), d.0.join("clip.gif"));
+        let (tmp, out) = (d.file("run/rec.cap", b"not a video"), d.0.join("clip.gif"));
         let e = ended(&out, VideoFormat::Gif, Some(tmp)).stop().unwrap_err();
         let kept = &e.downcast_ref::<Kept>().expect("kept").files;
-        assert_eq!(kept, &[d.0.join("clip.ts")]);
+        // Not even an MP4 can be made of it: kept as it is.
+        assert_eq!(kept, &[d.0.join("clip.cap")]);
         assert_eq!(std::fs::read(&kept[0]).unwrap(), b"not a video");
         assert!(!out.exists());
     }
@@ -824,7 +798,7 @@ mod tests {
         let d = Dir::new();
         let (one, two) = (d.0.join("clip.mp4"), d.0.join("seg2.mp4"));
         if clip(&one).and(clip(&two)).is_none() {
-            return; // no ffmpeg here
+            return; // no reference ffmpeg here
         }
         let before = std::fs::metadata(&one).unwrap().len();
         join_segments(&[one.clone(), two.clone()], &one, &d.0, "t").unwrap();
@@ -849,11 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn output_args() {
-        let a = ffmpeg_output_args(VideoFormat::Mp4, 23, true);
-        assert!(a.contains(&"aac_adtstoasc".to_string()));
-        let w = ffmpeg_output_args(VideoFormat::Webm, 30, false);
-        assert!(w.contains(&"libvpx-vp9".to_string()) && !w.contains(&"libopus".to_string()));
+    fn sizes_and_formats() {
         assert_eq!(even(1081), 1080);
         assert!(is_animated_image(VideoFormat::Gif));
     }

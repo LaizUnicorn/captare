@@ -3,8 +3,7 @@
 %undefine _auto_set_build_flags
 # The release binary is stripped: no separate debug-info package.
 %global debug_package %{nil}
-# Captare's own ffmpeg is a finished program: not looked into for what the package needs.
-%global __requires_exclude_from ^%{_prefix}/lib/captare/.*$
+# Captare's media helper provides nothing to other packages.
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
@@ -13,11 +12,18 @@ Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
 URL:            https://github.com/LaizUnicorn/captare
-Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+# The release's source tarball: it has the codec sources (git submodules in
+# third_party/codecs), which GitHub's own tag archives leave out.
+Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}-src.tar.gz
 
 BuildRequires:  cargo >= 1.95
 BuildRequires:  rust >= 1.95
 BuildRequires:  clang
+# The codecs captare-media links (third_party/codecs).
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  cmake
+BuildRequires:  nasm
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(xkbcommon-x11)
 BuildRequires:  pkgconfig(xcb)
@@ -25,13 +31,18 @@ BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(freetype2)
 BuildRequires:  desktop-file-utils
-BuildRequires:  curl
-BuildRequires:  tar
-BuildRequires:  xz
 Requires:       xdg-desktop-portal
 Requires:       vulkan-loader
+# captare-media loads GStreamer at run time: recording (pipewiresrc from PipeWire's plugin
+# on Wayland, ximagesrc on X11, pulsesrc for sound), and decoding for previews, thumbnails
+# and conversions.
+Requires:       gstreamer1
 Recommends:     gstreamer1-plugins-base
+Recommends:     gstreamer1-plugins-good
 Recommends:     pipewire-gstreamer
+Recommends:     gstreamer1-plugin-libav
+Recommends:     gstreamer1-plugin-openh264
+Suggests:       gstreamer1-plugins-bad-free
 Recommends:     tesseract
 Recommends:     tesseract-langpack-eng
 
@@ -46,8 +57,8 @@ upload to many hosts including ShareX custom uploaders, shorten URLs, OCR, QR co
 %build
 # A rustup toolchain lives in ~/.cargo/bin.
 export PATH="$HOME/.cargo/bin:$PATH"
+# captare and captare-media.
 scripts/build-release.sh --locked
-scripts/fetch-ffmpeg.sh
 
 %check
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -60,7 +71,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %files
 %license %{_datadir}/licenses/captare/LICENSE
 %{_bindir}/captare
-# Captare's own ffmpeg, in lib on every architecture.
+%license %{_datadir}/licenses/captare/NOTICE
+%license %{_datadir}/licenses/captare/codecs/
+# Captare's media helper, in lib on every architecture.
 %{_prefix}/lib/captare/
 %{_datadir}/applications/io.github.captare.Captare.desktop
 %{_datadir}/metainfo/io.github.captare.Captare.metainfo.xml

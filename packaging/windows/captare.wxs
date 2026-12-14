@@ -39,7 +39,9 @@
          ProgramFiles6432Folder in C:\Program Files, which needs administrator rights. -->
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="Captare" />
+        <Directory Id="INSTALLFOLDER" Name="Captare">
+          <Directory Id="LICENSESFOLDER" Name="licenses" />
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -65,12 +67,26 @@
       <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="Path" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <!-- Screen recording and the video tools (fetch-ffmpeg.ps1 puts it into BinDir). -->
-    <Component Id="FFmpeg" Directory="INSTALLFOLDER" Guid="F583682E-567F-4CB5-875F-08E66D779883">
-      <File Id="FFmpegExe" Source="$(var.BinDir)\ffmpeg.exe" />
-      <File Id="FFmpegLicense" Source="$(var.BinDir)\FFmpeg-LICENSE.txt" />
-      <File Id="FFmpegReadme" Source="$(var.BinDir)\FFmpeg-README.txt" />
-      <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="FFmpeg" Type="integer" Value="1" KeyPath="yes" />
+    <!-- Captare's media helper: screen recording, conversions and the video previews.
+         Captare looks for it only beside captare.exe. With it, what Captare contains from
+         other projects (NOTICE) and the licences of the codecs it links (built from
+         third_party\codecs). This replaces the FFmpeg component of older packages, whose
+         files the major upgrade removes. -->
+    <Component Id="Media" Directory="INSTALLFOLDER" Guid="9A4C2E71-3D58-4B6F-8E12-6F0B7C5D9A43">
+      <File Id="MediaExe" Source="$(var.BinDir)\captare-media.exe" />
+      <File Id="Notice" Name="NOTICE.txt" Source="NOTICE" />
+      <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="Media" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="CodecLicenses" Directory="LICENSESFOLDER" Guid="5E7D1B39-A6C4-4F28-9B03-2C8E4A6F1D57">
+      <File Id="LicX264" Name="x264-COPYING.txt" Source="third_party\codecs\x264\COPYING" />
+      <File Id="LicX265" Name="x265-COPYING.txt" Source="third_party\codecs\x265\COPYING" />
+      <File Id="LicVpx" Name="libvpx-LICENSE.txt" Source="third_party\codecs\libvpx\LICENSE" />
+      <File Id="LicSvtAv1" Name="svt-av1-LICENSE.txt" Source="third_party\codecs\svt-av1\LICENSE.md" />
+      <File Id="LicOpus" Name="opus-COPYING.txt" Source="third_party\codecs\opus\COPYING" />
+      <File Id="LicWebp" Name="libwebp-COPYING.txt" Source="third_party\codecs\libwebp\COPYING" />
+      <File Id="LicLame" Name="lame-COPYING.txt" Source="third_party\codecs\lame\COPYING" />
+      <RemoveFolder Id="RemoveLicensesFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Captare\Installer" Name="CodecLicenses" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <StandardDirectory Id="ProgramMenuFolder">
@@ -103,7 +119,8 @@
 
     <Feature Id="Main">
       <ComponentRef Id="App" />
-      <ComponentRef Id="FFmpeg" />
+      <ComponentRef Id="Media" />
+      <ComponentRef Id="CodecLicenses" />
       <ComponentRef Id="StartMenu" />
       <ComponentRef Id="ContextMenu" />
       <ComponentRef Id="UserPath" />

@@ -1,0 +1,6 @@
+Parts of this crate are Rust ports of FFmpeg source code (https://ffmpeg.org, n9.1).
+FFmpeg is free software licensed under the GNU Lesser General Public License 2.1 or later,
+with some parts under the GNU General Public License 2.0 or later. Copyright (c) the FFmpeg
+developers; the authors of each ported file are named in that file's header in FFmpeg.
+Each ported module names the FFmpeg files it follows. Captare as a whole is distributed
+under the GNU General Public License 3.0 or later.

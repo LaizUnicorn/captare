@@ -1,0 +1,398 @@
+//! Pictures and sound of a video for Captare's player and thumbnails, as Captare's ffmpeg
+//! commands gave them:
+//!
+//! * pictures: `-ss FROM -i IN -an -sn -vf fps=F,scale=W:H:flags=bicubic -f rawvideo
+//!   -pix_fmt bgra` (input seeking with accurate seek, then vf_fps, then swscale, then the
+//!   constant-rate output sync);
+//! * one picture: `-ss T -i IN -frames:v 1 -vf scale=W:-2:flags=bicubic` (thumbnails);
+//! * sound: `-ss FROM -i IN -vn -sn -ac 2 -ar 48000 -f s16le` (swresample, then the
+//!   float to s16 conversion of libswresample/audioconvert.c).
+//!
+//! Follows fftools/ffmpeg_demux.c (seeking, the input timestamp offset), fftools/
+//! ffmpeg_filter.c (the trim that accurate seek inserts, autorotate), libavfilter/vf_fps.c,
+//! libavfilter/vf_scale.c and libswresample/audioconvert.c.
+//!
+//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
+
+use crate::audio::resample::Resampler;
+use crate::decode::{Nv12Picture, Reader, VideoInfo};
+use crate::filter::fps::Fps;
+use crate::filter::scale::{ChromaLoc, ColorMatrix, Filter, ScaleOptions, Scaler, scaled_size};
+use crate::types::{PixelFormat, Rational, VideoFrame};
+
+/// The system decoder's own time unit, used when our demuxers don't read the file.
+const SYSTEM_TIME_BASE: Rational = if cfg!(windows) { Rational { num: 1, den: 10_000_000 } } else { Rational { num: 1, den: 1_000_000_000 } };
+
+/// A decoded picture as an NV12 frame of its visible size.
+fn visible(v: &VideoInfo, p: &Nv12Picture, pts: i64) -> Result<VideoFrame> {
+    let (w, h) = (v.width as usize & !1, v.height as usize & !1);
+    let (stride, ox, oy) = (v.stride as usize, v.offset_x as usize & !1, v.offset_y as usize & !1);
+    let uv_at = stride * v.coded_height as usize;
+    if w == 0 || h == 0 || p.data.len() < uv_at + stride * (oy / 2 + h / 2) {
+        bail!("a picture smaller than its stream says");
+    }
+    let mut y = Vec::with_capacity(w * h);
+    for r in 0..h {
+        let s = (oy + r) * stride + ox;
+        y.extend_from_slice(&p.data[s..s + w]);
+    }
+    let mut uv = Vec::with_capacity(w * h / 2);
+    for r in 0..h / 2 {
+        let s = uv_at + (oy / 2 + r) * stride + ox;
+        uv.extend_from_slice(&p.data[s..s + w]);
+    }
+    Ok(VideoFrame { format: PixelFormat::Nv12, width: w as u32, height: h as u32, planes: vec![y, uv], strides: vec![w, w], pts })
+}
+
+/// `plane` (`w` x `h` units of `unit` bytes, packed) turned clockwise by `degrees` (90, 180
+/// or 270), as vf_transpose (`clock` / `cclock`) and `hflip,vflip` move the samples.
+pub(crate) fn turn_plane(plane: &[u8], w: usize, h: usize, unit: usize, degrees: u32) -> Vec<u8> {
+    let mut out = vec![0u8; plane.len()];
+    let at = |x: usize, y: usize| (y * w + x) * unit;
+    match degrees {
+        90 => {
+            // Output h x w: out(x', y') = in(y', h - 1 - x').
+            for y2 in 0..w {
+                for x2 in 0..h {
+                    let (s, d) = (at(y2, h - 1 - x2), (y2 * h + x2) * unit);
+                    out[d..d + unit].copy_from_slice(&plane[s..s + unit]);
+                }
+            }
+        }
+        270 => {
+            // out(x', y') = in(w - 1 - y', x').
+            for y2 in 0..w {
+                for x2 in 0..h {
+                    let (s, d) = (at(w - 1 - y2, x2), (y2 * h + x2) * unit);
+                    out[d..d + unit].copy_from_slice(&plane[s..s + unit]);
+                }
+            }
+        }
+        _ => {
+            for y in 0..h {
+                for x in 0..w {
+                    let (s, d) = (at(w - 1 - x, h - 1 - y), at(x, y));
+                    out[d..d + unit].copy_from_slice(&plane[s..s + unit]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An NV12 frame turned as ffmpeg's autorotate turns it (`degrees` clockwise: 0, 90, 180
+/// or 270), before the fps and scale filters.
+fn autorotate(f: VideoFrame, degrees: u32) -> VideoFrame {
+    if degrees == 0 {
+        return f;
+    }
+    let (w, h) = (f.width as usize, f.height as usize);
+    let y = turn_plane(&f.planes[0], w, h, 1, degrees);
+    let uv = turn_plane(&f.planes[1], w / 2, h / 2, 2, degrees);
+    let (w2, h2) = if degrees == 180 { (w, h) } else { (h, w) };
+    VideoFrame { format: PixelFormat::Nv12, width: w2 as u32, height: h2 as u32, planes: vec![y, uv], strides: vec![w2, w2], pts: f.pts }
+}
+
+/// What swscale takes from the decoded frame: its matrix, range and chroma siting. These
+/// come from the bitstream and the container as FFmpeg's decoders set them
+/// ([`crate::colour`]); the system decoder's own word only when our demuxers can't read the
+/// file (H.264 and HEVC then default to left siting).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StreamColour(pub(crate) Option<crate::colour::Colour>);
+
+/// The video track's time base, which timestamps are rounded to (FFmpeg works in it), and
+/// its colour, read once with our demuxers.
+pub(crate) fn stream_facts(path: &Path) -> (Rational, StreamColour, u32) {
+    let (mut tb, mut turn) = (SYSTEM_TIME_BASE, 0);
+    let colour = StreamColour({
+        let mut read = || {
+            let mut d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
+            let i = d.tracks().iter().position(|t| t.is_video())?;
+            let track = d.tracks()[i].clone();
+            tb = track.time_base;
+            // The display matrix (phones store upright videos lying down).
+            let matrix = match &d {
+                crate::demux::any::Demuxer::Mp4(r) => r.display_matrix(i),
+                crate::demux::any::Demuxer::Mkv(r) => r.display_matrix(i),
+            };
+            turn = matrix.map(|m| crate::remux::autorotate_from(crate::remux::display_rotation_get(&m))).unwrap_or(0);
+            let container = crate::colour::container_colour(&d, i);
+            // The first keyframe of the track, within the first few hundred packets.
+            let mut key = None;
+            for _ in 0..512 {
+                match d.next() {
+                    Ok(Some((p, _))) if p.track == i && p.keyframe => {
+                        key = Some(p.data);
+                        break;
+                    }
+                    Ok(Some(_)) => {}
+                    _ => break,
+                }
+            }
+            Some(crate::colour::stream_colour_with(&track, key.as_deref(), &container, crate::colour::Av1Decoder::Libaom))
+        };
+        read()
+    });
+    (tb, colour, turn)
+}
+
+impl StreamColour {
+    pub(crate) fn scale_options(self, v: &VideoInfo) -> ScaleOptions {
+        match self.0 {
+            Some(c) => ScaleOptions {
+                src_chroma_loc: ChromaLoc::from_av(c.chroma_loc),
+                matrix: ColorMatrix::from_av(c.matrix),
+                src_full_range: c.full_range.unwrap_or(false),
+                ..ScaleOptions::default()
+            },
+            None => ScaleOptions {
+                src_chroma_loc: if matches!(v.codec.as_str(), "h264" | "hevc") { ChromaLoc::Left } else { ChromaLoc::Unspecified },
+                matrix: if v.bt709 { ColorMatrix::Bt709 } else { ColorMatrix::Bt601 },
+                src_full_range: v.full_range,
+                ..ScaleOptions::default()
+            },
+        }
+    }
+}
+
+pub(crate) fn to_pts(secs: f64, tb: Rational) -> i64 {
+    (secs * tb.den as f64 / tb.num as f64).round() as i64
+}
+
+/// Opens `path` for pictures and seeks as `-ss from` does: to the keyframe at or before
+/// `from`; the pictures before `from` are then dropped by the caller.
+fn open_video(path: &Path, from: f64) -> Result<(Reader, VideoInfo)> {
+    let mut r = Reader::open(path, true, false)?;
+    let v = r.video.clone().with_context(|| format!("{} has no pictures", path.display()))?;
+    if from > 0.0 {
+        r.seek(from)?;
+    }
+    Ok((r, v))
+}
+
+/// The pictures of `path` from second `from` on, `fps` a second, scaled to `size`, as BGRA,
+/// each handed to `out` (which returns false to stop). Gives the number of pictures.
+pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &AtomicBool, out: &mut dyn FnMut(&[u8]) -> bool) -> Result<u64> {
+    if !(fps > 0.0 && fps <= 1000.0) || size.0 == 0 || size.1 == 0 {
+        bail!("bad picture rate or size");
+    }
+    let (mut r, mut v) = open_video(path, from)?;
+    let (tb, colour, turn) = stream_facts(path);
+    let start = to_pts(from.max(0.0), tb);
+    // `fps=F` as Captare writes it ({fps:.4}): FFmpeg reads it as a rational.
+    let rate = Rational::new((fps * 10_000.0).round() as i64, 10_000);
+    let mut filter: Fps<VideoFrame> = Fps::new(tb, rate);
+    let mut scaler: Option<Scaler> = None;
+    let (mut n, mut last, mut step) = (0u64, None::<i64>, 0i64);
+    let mut emit = |frames: Vec<VideoFrame>, scaler: &mut Option<Scaler>, v: &VideoInfo| -> Result<bool> {
+        for f in frames {
+            // Rebuilt when the stream changes size on the way.
+            if scaler.as_ref().is_none_or(|s| s.src_size() != (f.width, f.height)) {
+                *scaler = Some(Scaler::with_options(f.width, f.height, PixelFormat::Nv12, size.0, size.1, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(v))?);
+            }
+            let Some(s) = scaler.as_ref() else { continue };
+            let pic = s.run(&f)?;
+            // Raw output has no timestamps, so ffmpeg syncs it at a constant rate from 0
+            // (`video_sync_process`, VSYNC_CFR): the gap before the first picture is filled
+            // with copies of it. After vf_fps nothing else is ever missing or late.
+            let copies = if n == 0 && f.pts > 0 { f.pts as u64 + 1 } else { 1 };
+            for _ in 0..copies {
+                n += 1;
+                if stop.load(Ordering::Relaxed) || !out(&pic.planes[0]) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    };
+    while let Some(p) = r.next_picture()? {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(n);
+        }
+        let pts = to_pts(p.time, tb) - start;
+        // Accurate seek: what comes before the asked time is decoded, then dropped.
+        if pts < 0 {
+            continue;
+        }
+        if let Some(l) = last {
+            step = pts - l;
+        }
+        last = Some(pts);
+        // The system decoder can change the format at any picture (the first, often:
+        // its coded size).
+        if let Some(now) = r.video.as_ref().filter(|now| **now != v) {
+            v = now.clone();
+        }
+        let f = autorotate(visible(&v, &p, pts)?, turn);
+        if !emit(filter.push_frame(f), &mut scaler, &v)? {
+            return Ok(n);
+        }
+    }
+    if let Some(l) = last {
+        // Where the stream ends: the last picture plus its duration.
+        let dur = if step > 0 { step } else { to_pts(1.0 / v.fps.map(|(a, b)| a as f64 / b.max(1) as f64).unwrap_or(25.0), tb).max(1) };
+        emit(filter.finish_frames(l + dur), &mut scaler, &v)?;
+    }
+    Ok(n)
+}
+
+/// One picture at second `at` (the first at or after it), `width` wide with an even height
+/// keeping the aspect ratio (`scale=W:-2`), as RGBA.
+pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, Vec<u8>)>> {
+    let (mut r, v) = open_video(path, at)?;
+    let (tb, colour, turn) = stream_facts(path);
+    let start = to_pts(at.max(0.0), tb);
+    while let Some(p) = r.next_picture()? {
+        let pts = to_pts(p.time, tb) - start;
+        if pts < 0 {
+            continue;
+        }
+        let v = r.video.clone().unwrap_or(v);
+        let f = autorotate(visible(&v, &p, pts)?, turn);
+        let (w, h) = scaled_size(f.width, f.height, width as i32, -2);
+        let s = Scaler::with_options(f.width, f.height, PixelFormat::Nv12, w, h, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(&v))?;
+        let mut px = s.run(&f)?.planes.swap_remove(0);
+        crate::filter::scale::bgra_to_rgba(&mut px);
+        return Ok(Some((w, h, px)));
+    }
+    Ok(None)
+}
+
+/// libswresample's float to s16: `av_clip_int16(lrintf(x * 32768))`.
+fn to_s16(x: f32) -> i16 {
+    let v = (x * 32768.0).round_ties_even();
+    v.clamp(-32768.0, 32767.0) as i16
+}
+
+/// The sound of `path` from second `from` on, as 48 kHz stereo s16le, written to `out`.
+/// Gives the number of samples per channel written.
+pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> Result<u64> {
+    let mut r = Reader::open(path, false, true)?;
+    let a = r.audio.clone().with_context(|| format!("{} has no sound", path.display()))?;
+    if from > 0.0 {
+        r.seek(from)?;
+    }
+    let ch = a.channels.max(1) as usize;
+    let mut rs = Resampler::with_channels(a.sample_rate, 48_000, ch, 2)?;
+    let mut written = 0u64;
+    let mut bytes = Vec::new();
+    let mut put = |s: Vec<f32>, out: &mut dyn Write| -> Result<()> {
+        bytes.clear();
+        for x in &s {
+            bytes.extend_from_slice(&to_s16(*x).to_le_bytes());
+        }
+        written += (s.len() / 2) as u64;
+        out.write_all(&bytes).context("writing the sound")
+    };
+    while let Some((mut s, time)) = r.next_sound()? {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(written);
+        }
+        // Accurate seek: the samples before the asked time are dropped, to the sample.
+        if time < from {
+            let drop = (((from - time) * a.sample_rate as f64).round() as usize).min(s.len() / ch);
+            s.drain(..drop * ch);
+        }
+        if s.is_empty() {
+            continue;
+        }
+        put(rs.process(&s), out)?;
+    }
+    put(rs.flush(), out)?;
+    out.flush().ok();
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_to_s16_like_swresample() {
+        assert_eq!(to_s16(0.0), 0);
+        assert_eq!(to_s16(1.0), 32767);
+        assert_eq!(to_s16(-1.0), -32768);
+        assert_eq!(to_s16(-2.0), -32768);
+        // lrintf rounds halves to even.
+        assert_eq!(to_s16(0.5 / 32768.0), 0);
+        assert_eq!(to_s16(1.5 / 32768.0), 2);
+    }
+
+    fn grab(path: &Path, from: f64, size: (u32, u32), fps: f64) -> Vec<u8> {
+        let mut all = Vec::new();
+        pictures(path, from, size, fps, &AtomicBool::new(false), &mut |b| {
+            all.extend_from_slice(b);
+            true
+        })
+        .unwrap();
+        all
+    }
+
+    /// Pictures and sound against what Captare's ffmpeg commands gave.
+    #[test]
+    fn matches_ffmpegs_player_output() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let clips = [
+            ("a.mp4", vec!["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=3", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=3", "-c:v", "libx264", "-bf", "3", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k"]),
+            ("b.mkv", vec!["-f", "lavfi", "-i", "testsrc2=size=322x182:rate=30000/1001:duration=3", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=3", "-c:v", "libx264", "-g", "15", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "libopus", "-b:a", "128k", "-ac", "2"]),
+            ("c.webm", vec!["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=24:duration=2", "-c:v", "libvpx-vp9", "-g", "10", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "35"]),
+        ];
+        for (name, args) in clips {
+            let f = ff.path(name);
+            let mut a = args.clone();
+            a.push(&f);
+            ff.run(&a);
+            let path = Path::new(&f);
+            for (from, size, fps) in [(0.0, (160, 120), 25.0), (1.13, (333, 187), 10.0), (0.5, (320, 180), 30.0), (2.2, (64, 48), 12.5)] {
+                let want = ff.run(&["-v", "error", "-ss", &format!("{from:.3}"), "-i", &format!("file:{f}"), "-an", "-sn", "-vf", &format!("fps={fps:.4},scale={}:{}:flags=bicubic", size.0, size.1), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+                let got = grab(path, from, size, fps);
+                let frame = (size.0 * size.1 * 4) as usize;
+                assert_eq!(got.len() / frame, want.len() / frame, "{name} from {from} at {fps} fps: picture count");
+                let diff = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+                assert_eq!(diff, 0, "{name} from {from} {size:?} {fps}: {diff} bytes differ");
+            }
+            let w = 100u32;
+            let png = ff.run(&["-v", "error", "-ss", "1.000", "-i", &format!("file:{f}"), "-frames:v", "1", "-vf", &format!("scale={w}:-2:flags=bicubic"), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+            let (gw, gh, px) = picture_at(path, 1.0, w).unwrap().unwrap();
+            assert_eq!(gw, w);
+            assert_eq!(px.len(), png.len(), "{name}: thumbnail size {gw}x{gh}");
+            assert!(px == png, "{name}: thumbnail pixels differ");
+            if name != "c.webm" {
+                for from in [0.0, 1.37] {
+                    // From the start: ffmpeg's `-ss 0` on Matroska with Opus skips the first
+                    // packet (its timestamp is below zero) and loses 20 ms, so the reference is
+                    // the plain decode. Seeking in Matroska, ffmpeg starts up to 1 ms off
+                    // (millisecond timestamps); ours starts at the exact sample.
+                    let mut cmd = vec!["-v", "error"];
+                    let ss = format!("{from:.3}");
+                    if from > 0.0 {
+                        cmd.extend(["-ss", &ss]);
+                    }
+                    let input = format!("file:{f}");
+                    cmd.extend(["-i", &input, "-vn", "-sn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"]);
+                    let want = ff.run(&cmd);
+                    let mut got = Vec::new();
+                    sound(path, from, &AtomicBool::new(false), &mut got).unwrap();
+                    let (g, w): (Vec<i16>, Vec<i16>) = (got.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect(), want.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect());
+                    let slack = if name.ends_with(".mkv") && from > 0.0 { 48 } else { 0 };
+                    // ffmpeg's start, in frames after ours (negative: before).
+                    let lead = (w.len() as i64 - g.len() as i64) / 2;
+                    assert!(lead.unsigned_abs() <= slack, "{name} from {from}: {} vs {} samples", g.len(), w.len());
+                    let (g, w) = if lead >= 0 { (&g[..], &w[lead as usize * 2..]) } else { (&g[(-lead) as usize * 2..], &w[..]) };
+                    // After a seek both decoders start without the packets before: let them settle.
+                    let settle = if from > 0.0 { 9600 } else { 0 };
+                    let worst = g.iter().zip(w).skip(settle).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
+                    eprintln!("{name} sound from {from}: {} vs {} samples (ffmpeg {lead} frames off), worst {worst}", g.len(), w.len());
+                    assert_eq!(g.len(), w.len(), "{name} from {from}: sample count");
+                    assert!(worst <= 1, "{name} from {from}: off by {worst}");
+                }
+            }
+        }
+    }
+}

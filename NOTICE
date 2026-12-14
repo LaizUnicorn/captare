@@ -1,0 +1,33 @@
+Captare
+Copyright the Captare contributors. Licensed under the GNU General Public License,
+version 3 or later (see LICENSE).
+
+This product contains code from other projects:
+
+FFmpeg (https://ffmpeg.org)
+  Parts of crates/captare-media are Rust ports of FFmpeg's C code: the MP4/QuickTime and
+  Matroska/WebM demuxers, the MP4, Matroska/WebM, Ogg and MP3 muxers, the AAC encoder,
+  the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
+  colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
+  GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file
+  says "Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE".
+  FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later;
+  the ported files are distributed as part of Captare under the GPL-3.0-or-later, as
+  that licence allows.
+
+The captare-media helper links these libraries, built from the sources in
+third_party/codecs (each with its licence text there):
+
+  x264      GNU GPL version 2 or later          third_party/codecs/x264/COPYING
+  x265      GNU GPL version 2 or later          third_party/codecs/x265/COPYING
+  libvpx    BSD 3-Clause                        third_party/codecs/libvpx/LICENSE
+  SVT-AV1   BSD 3-Clause Clear                  third_party/codecs/svt-av1/LICENSE.md
+  Opus      BSD 3-Clause                        third_party/codecs/opus/COPYING
+  libwebp   BSD 3-Clause                        third_party/codecs/libwebp/COPYING
+  LAME      GNU LGPL version 2 or later         third_party/codecs/lame/COPYING
+
+The libraries the helper loads from the system at run time (Media Foundation on
+Windows; GStreamer, PipeWire and PulseAudio on Linux) are not part of Captare.
+
+The vendored gpui-ce crates in third_party/gpui_ce_* are Apache-2.0; see
+third_party/README.md and their LICENSE-APACHE files.

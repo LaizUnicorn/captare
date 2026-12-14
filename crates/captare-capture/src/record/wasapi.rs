@@ -1,7 +1,7 @@
 //! Windows recording sound through WASAPI: the system sound (loopback of the default
-//! output device) and the default microphone. ffmpeg on Windows has no WASAPI input, so
-//! each source is written raw to a temporary file while the video records, and muxed
-//! with the video when the recording stops (two sources are mixed).
+//! output device) and the default microphone. Each source is written raw to a temporary
+//! file while the video records, and muxed with the video when the recording stops (two
+//! sources are mixed).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 
 use super::finish::{keep_beside, name_beside, replace_file, Kept};
-use super::{ffmpeg, path_arg, SoundSource};
+use super::{path_arg, SoundSource};
 
-/// The raw sample layout of a track, as ffmpeg's `-f`, `-ar` and `-ac`.
+/// The raw sample layout of a track (ffmpeg's `-f` names, rate, channels).
 #[derive(Debug, Clone)]
 struct RawFormat {
     sample_fmt: &'static str,
@@ -227,40 +227,32 @@ impl AudioMux {
     }
 }
 
+/// The video with the sound tracks (two are mixed): `captare-media mux-sound`, which does
+/// what ffmpeg did with `amix=normalize=0`, AAC 160k (Opus 128k for WebM), `-c:v copy`,
+/// `-shortest` and +faststart for MP4.
 fn mux(video: &Path, tracks: &[Track], output: &Path, format: VideoFormat) -> Result<()> {
-    let mut c = Command::new(ffmpeg()?);
-    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(path_arg(video));
+    let mut c = Command::new(super::media()?);
+    c.arg("mux-sound").arg("--video").arg(path_arg(video));
     for t in tracks {
-        c.args(["-f", t.format.sample_fmt, "-ar", &t.format.rate.to_string(), "-ac", &t.format.channels.to_string(), "-i"]).arg(path_arg(&t.path));
+        let mut spec = path_arg(&t.path);
+        spec.push(format!(":{}:{}:{}", t.format.sample_fmt, t.format.rate, t.format.channels));
+        c.arg("--track").arg(spec);
     }
-    if tracks.len() > 1 {
-        let inputs: String = (1..=tracks.len()).map(|i| format!("[{i}:a]")).collect();
-        c.args(["-filter_complex", &format!("{inputs}amix=inputs={}:duration=longest:normalize=0[a]", tracks.len()), "-map", "0:v", "-map", "[a]"]);
-    } else {
-        c.args(["-map", "0:v", "-map", "1:a"]);
+    c.args(["--sound", if format == VideoFormat::Webm { "opus" } else { "aac" }]);
+    if !matches!(format, VideoFormat::Webm | VideoFormat::Mkv) {
+        c.args(["--faststart", "1"]);
     }
-    c.args(["-c:v", "copy"]);
-    match format {
-        VideoFormat::Webm => c.args(["-c:a", "libopus", "-b:a", "128k", "-f", "webm"]),
-        VideoFormat::Mkv => c.args(["-c:a", "aac", "-b:a", "160k", "-f", "matroska"]),
-        _ => c.args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4"]),
-    };
-    // The sound may run a little past the last video frame.
-    c.arg("-shortest").arg(path_arg(output));
+    c.arg("--output").arg(path_arg(output));
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
+    super::no_window(&mut c);
     let out = super::run_logged(&mut c)?;
     if !out.status.success() {
-        bail!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
 }
 
-/// The ffmpeg sample format of a WASAPI mix format.
+/// The raw sample format of a WASAPI mix format.
 fn raw_format(f: *const WAVEFORMATEX) -> Result<RawFormat> {
     const WAVE_FORMAT_PCM: u16 = 1;
     const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
@@ -627,7 +619,7 @@ mod tests {
     #[test]
     fn sound_that_cannot_be_muxed_is_kept_with_the_video() {
         let d = Dir::new();
-        // Not a video, so ffmpeg (or its absence) fails the mux.
+        // Not a video, so the media helper (or its absence) fails the mux.
         let video = d.file("run/video.mp4", b"not a video");
         let output = d.0.join("clip.mp4");
         let raw = track(&d, "run/a.raw", Ok(()));

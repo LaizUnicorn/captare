@@ -2,14 +2,12 @@
 //! keeping what was recorded when a later step fails.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use super::{ffmpeg, no_window, path_arg};
-use crate::util::last_lines;
 
 /// The encoder is given up on after this long without reading or writing anything. (A
 /// large MP4 is rewritten once at the end, which takes minutes on a slow disk.)
@@ -132,20 +130,10 @@ fn bytes_moved(c: &Child) -> u64 {
 /// Whether `video` opens and holds a video frame. (An MP4 whose end was never written is
 /// large but plays nowhere.)
 pub(crate) fn playable(video: &Path) -> bool {
-    let Ok(ff) = ffmpeg() else { return false };
-    let mut c = Command::new(ff);
-    c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"]).arg(path_arg(video));
-    c.args(["-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "null", "-"]);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    no_window(&mut c);
-    match c.output() {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            log::debug!("{} can't be played ({}): {}", video.display(), out.status, last_lines(&String::from_utf8_lossy(&out.stderr)));
-            false
-        }
+    match captare_media::remux::playable(video) {
+        Ok(()) => true,
         Err(e) => {
-            log::debug!("checking {} failed: {e}", video.display());
+            log::debug!("{} can't be played: {e:#}", video.display());
             false
         }
     }
@@ -160,21 +148,11 @@ pub(crate) fn log_contents(video: &Path, secs: f64, fps: u32) {
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
-    let Some(ff) = captare_core::programs::own_ffmpeg() else { return };
-    let mut c = Command::new(ff);
-    c.args(["-hide_banner", "-nostdin", "-i"]).arg(path_arg(video));
-    // Without an output ffmpeg only prints what the file's header says.
-    if std::fs::metadata(video).is_ok_and(|m| m.len() <= COUNT_FRAMES_UP_TO) {
-        c.args(["-map", "0:v:0", "-c", "copy", "-f", "null", "-"]);
-    }
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    no_window(&mut c);
-    let Ok(out) = c.output() else { return };
-    let text = String::from_utf8_lossy(&out.stderr);
-    let input = text.split("Output #0").next().unwrap_or_default();
-    let facts: Vec<&str> = input.lines().map(str::trim).filter(|l| l.starts_with("Duration:") || l.starts_with("Stream #")).collect();
-    log::debug!("the recording's file: {}", facts.join("; "));
-    if let Some(n) = text.rsplit_once("frame=").and_then(|(_, r)| r.split_whitespace().next()) {
+    let count = std::fs::metadata(video).is_ok_and(|m| m.len() <= COUNT_FRAMES_UP_TO);
+    let Ok(c) = captare_media::remux::contents(video, count, &std::sync::atomic::AtomicBool::new(false)) else { return };
+    let duration = c.duration_secs.map(|d| format!("Duration: {d:.2} s")).unwrap_or_else(|| "Duration: N/A".into());
+    log::debug!("the recording's file: {duration}; {}", c.streams.join("; "));
+    if let Some(n) = c.video_frames {
         log::debug!("the recording has {n} frames; {secs:.1} s at {fps} fps are about {:.0}", secs * fps as f64);
     }
 }

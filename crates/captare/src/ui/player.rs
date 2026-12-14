@@ -37,18 +37,20 @@ enum Media {
     /// A picture that doesn't move: its view draws the file itself.
     Still,
     Animation,
-    Video { ffmpeg: PathBuf, info: ProbeInfo },
+    /// A picture only the media helper can read, decoded already; shown once, then dropped.
+    Decoded(Option<image::RgbaImage>),
+    Video { helper: PathBuf, info: ProbeInfo },
     Failed(String),
 }
 
 /// Whether `file` goes through a [`Player`]: a video, an image that may be animated, or one
-/// that only ffmpeg can read.
+/// that only the media helper can read.
 pub fn plays(file: &Path) -> bool {
-    crate::headless::is_video(file) || has_ext(file, &["gif", "webp", "png", "apng"]) || only_ffmpeg(file)
+    crate::headless::is_video(file) || has_ext(file, &["gif", "webp", "png", "apng"]) || only_helper(file)
 }
 
 /// Image formats gpui can't draw.
-fn only_ffmpeg(file: &Path) -> bool {
+fn only_helper(file: &Path) -> bool {
     has_ext(file, &["avif", "heic", "heif", "jxl", "jp2"])
 }
 
@@ -226,13 +228,19 @@ impl Player {
 
     /// Decode from second `t` on (an animation: from its start).
     pub fn seek(&mut self, t: f64, cx: &mut Context<Self>) {
+        if let Media::Decoded(pixels) = &mut self.media {
+            if let Some(pixels) = pixels.take() {
+                self.show(pixels, cx);
+            }
+            return;
+        }
         let t = t.clamp(0.0, (self.duration() - 0.05).max(0.0));
         // The old processes go first.
         self.pictures = None;
         self.sound = None;
         let pictures = match &self.media {
             Media::Animation => Ok(Pictures::animation(&self.path, captare_image::encode::limits())),
-            Media::Video { ffmpeg, info } => Pictures::video(ffmpeg, &self.path, t, decode_size(info.width, info.height, self.fps()), self.fps()),
+            Media::Video { helper, info } => Pictures::video(helper, &self.path, t, decode_size(info.width, info.height, self.fps()), self.fps()),
             _ => return,
         };
         match pictures {
@@ -275,12 +283,12 @@ impl Player {
 
     fn start_sound(&mut self) {
         (self.sound, self.hold) = (None, None);
-        let Media::Video { ffmpeg, info } = &self.media else { return };
+        let Media::Video { helper, info } = &self.media else { return };
         if !info.has_audio || !self.playing || MUTED.load(Ordering::Relaxed) {
             return;
         }
         self.sound_from = self.from + self.at.max(0.0);
-        match Sound::start(ffmpeg, &self.path, self.sound_from) {
+        match Sound::start(helper, &self.path, self.sound_from) {
             Ok(s) => {
                 self.sound = Some(s);
                 self.hold = KNOWS_HEARD.then(|| Instant::now() + SOUND_WAIT);
@@ -342,11 +350,11 @@ impl Player {
 
     /// There are no pictures from `from` on: show the one before.
     fn show_last_picture(&self, cx: &mut Context<Self>) {
-        let Media::Video { ffmpeg, info } = &self.media else { return };
-        let (ffmpeg, path, from, fps) = (ffmpeg.clone(), self.path.clone(), self.from, self.fps());
+        let Media::Video { helper, info } = &self.media else { return };
+        let (helper, path, from, fps) = (helper.clone(), self.path.clone(), self.from, self.fps());
         let size = decode_size(info.width, info.height, fps);
         cx.spawn(async move |this, cx| {
-            let last = cx.background_spawn(async move { last_picture(&ffmpeg, &path, from, size, fps) }).await;
+            let last = cx.background_spawn(async move { last_picture(&helper, &path, from, size, fps) }).await;
             let _ = this.update(cx, |p, cx| match last {
                 // Unless it was moved elsewhere meanwhile.
                 Ok(Some(pixels)) if p.from == from => p.show(pixels, cx),
@@ -477,20 +485,85 @@ impl Player {
 
 /// What `path` is, and the size of its pictures.
 fn read(path: &Path) -> anyhow::Result<(Media, Option<(u32, u32)>)> {
-    if !crate::headless::is_video(path) && !only_ffmpeg(path) {
+    if !crate::headless::is_video(path) && !only_helper(path) {
         return Ok(match animation_size(path, &captare_image::encode::limits())? {
             Some(size) => (Media::Animation, Some(size)),
             None => (Media::Still, None),
         });
     }
     // Both can take a while: never on the UI thread.
-    let ffmpeg = captare_tools::video::ffmpeg()?;
+    let helper = captare_core::programs::media().map_err(anyhow::Error::msg)?;
+    if only_helper(path) {
+        let pixels = decode_still(&helper, path)?;
+        let size = pixels.dimensions();
+        return Ok((Media::Decoded(Some(pixels)), Some(size)));
+    }
     let info = captare_tools::video::probe(path)?;
     if info.width == 0 || info.height == 0 {
         anyhow::bail!(tr("it has no pictures that can be read"));
     }
     let size = (info.width, info.height);
-    Ok((Media::Video { ffmpeg, info }, Some(size)))
+    Ok((Media::Video { helper, info }, Some(size)))
+}
+
+/// A stuck media helper is ended after this long.
+const STILL_WAIT: Duration = Duration::from_secs(60);
+
+/// `captare-media still`: a picture only the media helper can read (AVIF, HEIF, JPEG XL,
+/// JPEG 2000), as BGRA, within Captare's image limits.
+fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> {
+    use anyhow::Context as _;
+    use std::io::Read;
+    use std::process::Stdio;
+    let abs = std::path::absolute(path)?;
+    let mut cmd = captare_tools::proc::tool_command(helper);
+    cmd.args(["still", "--max-pixels", &captare_image::MAX_PIXELS.to_string(), "--"]).arg(&abs);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().context("Captare's media helper did not start")?;
+    let mut out = child.stdout.take().context("no output from the media helper")?;
+    let err = child.stderr.take().context("no messages from the media helper")?;
+    let messages = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = err.take(64 * 1024).read_to_string(&mut s);
+        s
+    });
+    let child = Arc::new(std::sync::Mutex::new(child));
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let watch = child.clone();
+    std::thread::spawn(move || {
+        if finished.recv_timeout(STILL_WAIT) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            log::warn!("the media helper took longer than {} s to decode a picture and was ended", STILL_WAIT.as_secs());
+            let _ = watch.lock().map(|mut c| c.kill());
+        }
+    });
+    let read = (|| -> anyhow::Result<image::RgbaImage> {
+        let mut head = [0u8; 8];
+        out.read_exact(&mut head)?;
+        let (w, h) = (u32::from_le_bytes([head[0], head[1], head[2], head[3]]), u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
+        let limits = captare_image::encode::limits();
+        let len = w as u64 * h as u64 * 4;
+        if w == 0 || h == 0 || limits.max_image_width.is_some_and(|m| w > m) || limits.max_image_height.is_some_and(|m| h > m) || limits.max_alloc.is_some_and(|m| len > m) {
+            anyhow::bail!("the picture is too large: {w}x{h}");
+        }
+        let len = usize::try_from(len)?;
+        let mut px = Vec::new();
+        px.try_reserve_exact(len).map_err(|_| anyhow::anyhow!("not enough memory for a {w}x{h} picture"))?;
+        px.resize(len, 0);
+        out.read_exact(&mut px)?;
+        image::RgbaImage::from_raw(w, h, px).context("the picture's size doesn't match its pixels")
+    })();
+    drop(out);
+    let _ = done.send(());
+    let status = child.lock().map_err(|_| anyhow::anyhow!("the media helper was lost"))?.wait()?;
+    let messages = messages.join().unwrap_or_default();
+    if !status.success() {
+        // Its own words say best what is wrong with the file.
+        match messages.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+            Some(last) => anyhow::bail!("{}", last.strip_prefix("captare-media: ").unwrap_or(last)),
+            None => anyhow::bail!("the media helper ended with {status}"),
+        }
+    }
+    read
 }
 
 /// The round play button drawn over a picture that can be played.

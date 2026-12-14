@@ -268,17 +268,6 @@ pub(super) fn build_gif(files: &[PathBuf], delay_ms: u32, scale: u32, looping: b
     Ok(out)
 }
 
-pub(super) fn ffmpeg() -> anyhow::Result<PathBuf> {
-    captare_tools::video::ffmpeg()
-}
-
-/// `file:` URL-style argument so names starting with `-` or containing `:` are never
-/// parsed as options or protocols. The shared one refuses a non-UTF-8 name instead of
-/// passing ffmpeg a mangled path (`display()` would swap bad bytes for U+FFFD).
-pub(super) fn file_arg(p: &Path) -> anyhow::Result<String> {
-    captare_tools::video::file_arg(p)
-}
-
 /// One frame at `t` seconds, scaled to `width`.
 pub(super) fn frame_at(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
     or_just_before(t, |t| read_frame(input, t, width))
@@ -290,18 +279,7 @@ fn or_just_before<T>(t: f64, read: impl Fn(f64) -> anyhow::Result<T>) -> anyhow:
 }
 
 fn read_frame(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
-    captare_tools::proc::require_file(input)?;
-    let mut c = captare_tools::proc::tool_command(ffmpeg()?);
-    c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss"]);
-    c.arg(format!("{:.3}", t.max(0.0)));
-    c.args(["-i", &file_arg(input)?, "-frames:v", "1", "-vf"]);
-    c.arg(format!("scale={}:-2:flags=bicubic", width.clamp(16, 3840)));
-    c.args(["-f", "image2pipe", "-vcodec", "png", "pipe:1"]);
-    let out = captare_tools::proc::run(c, None, Duration::from_secs(30), None, None)?;
-    if !out.status.success() || out.stdout.is_empty() {
-        anyhow::bail!("ffmpeg could not read a frame: {}", out.stderr_tail());
-    }
-    captare_image::encode::decode(&out.stdout)
+    captare_tools::video::picture_at(input, t, width.clamp(16, 3840), None)
 }
 
 /// Where a stream-copy trim of `input` goes: its own container, or Matroska (which takes
@@ -311,25 +289,15 @@ fn trimmed_name(input: &Path) -> PathBuf {
     input.with_file_name(format!("{}_trimmed.{ext}", input.file_stem().unwrap_or_default().to_string_lossy()))
 }
 
-/// Lossless (stream copy) trim. Cuts land on keyframes, as with any stream copy.
+/// Lossless (stream copy) trim, as ffmpeg's `-ss -to -c copy -avoid_negative_ts make_zero`
+/// did it. Cuts land on keyframes, as with any stream copy.
 pub(super) fn trim_copy(input: &Path, start: f64, end: f64, cancel: &AtomicBool) -> anyhow::Result<PathBuf> {
     captare_tools::proc::require_file(input)?;
     let target = trimmed_name(input);
     let (out, f) = fsutil::create_unique(&target)?;
     drop(f);
-    let mut c = captare_tools::proc::tool_command(ffmpeg()?);
-    c.args(["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss"]);
-    c.arg(format!("{start:.3}"));
-    c.arg("-to");
-    c.arg(format!("{end:.3}"));
-    c.args(["-i", &file_arg(input)?, "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-y", &file_arg(&out)?]);
-    let res = captare_tools::proc::run(c, None, Duration::from_secs(3600), Some(cancel), None);
-    match res {
-        Ok(o) if o.status.success() => Ok(out),
-        Ok(o) => {
-            let _ = std::fs::remove_file(&out);
-            anyhow::bail!("ffmpeg failed: {}", o.stderr_tail())
-        }
+    match captare_media::remux::trim(input, &out, start, end, cancel) {
+        Ok(()) => Ok(out),
         Err(e) => {
             let _ = std::fs::remove_file(&out);
             Err(e)
@@ -524,12 +492,11 @@ mod tests {
     }
 
     #[test]
-    fn trim_and_frames_with_ffmpeg() {
-        if captare_tools::proc::find_executable("ffmpeg").is_none() {
-            return;
-        }
+    fn trim_and_frames() {
+        // The clip is made by a reference ffmpeg; Captare has none.
+        let Some(ff) = std::env::var_os("CAPTARE_REF_FFMPEG").filter(|_| captare_core::programs::media().is_ok()) else { return };
         let src = tmp("-dash name.mp4");
-        let st = std::process::Command::new(captare_tools::proc::find_executable("ffmpeg").unwrap())
+        let st = std::process::Command::new(ff)
             .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=10", "-pix_fmt", "yuv420p"])
             .arg(&src)
             .status()

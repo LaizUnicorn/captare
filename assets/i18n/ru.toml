@@ -11,7 +11,7 @@
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
@@ -24,8 +24,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare обновлён до версии {version}"
-"FFmpeg was updated to {version}" = "FFmpeg обновлён до версии {version}"
-"Cannot update FFmpeg" = "Не удаётся обновить FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Его окно открыто позади других окон."
@@ -2353,7 +2351,7 @@
 "Not Installed" = "Не установлено"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "Видеоинструменты (FFmpeg)"
+"Video Tools" = "Видеоинструменты"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Файлы и папки"
@@ -7354,7 +7352,7 @@
 "Check for Updates Automatically" = "Проверять обновления автоматически"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Раз в день и при открытии Captare. Captare спрашивает, прежде чем обновиться; собственная копия FFmpeg обновляется без вопросов"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "Раз в день и при открытии Captare. Captare спрашивает, прежде чем обновиться"
 "Check At" = "Время проверки"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24-часовой формат, например 00:00 - полночь; если компьютер в это время выключен, Captare проверит при следующем запуске"
 "Not a valid time; checking at 00:00 instead." = "Неверное время; проверка будет в 00:00."
@@ -7394,11 +7392,8 @@
 "Download" = "Скачать"
 "Download failed" = "Не удалось скачать"
 "Downloaded" = "Скачано"
-"Downloading FFmpeg…" = "Скачивание FFmpeg…"
-"FFmpeg is ready" = "FFmpeg готов"
 "File Name with Extension" = "Имя файла с расширением"
 "Image Dimensions" = "Размеры изображения"
-"Recording and the video tools need it. This happens only once." = "Он нужен для записи и инструментов видео. Это происходит только один раз."
 "Resize Image" = "Изменить размер изображения"
 "Resize Images" = "Изменить размер изображений"
 "Run Action" = "Выполнить действие"

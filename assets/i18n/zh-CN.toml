@@ -11,7 +11,7 @@
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
@@ -24,8 +24,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare 已更新到 {version}"
-"FFmpeg was updated to {version}" = "FFmpeg 已更新到 {version}"
-"Cannot update FFmpeg" = "无法更新 FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "它的窗口已在你当前工作的窗口后面打开。"
@@ -2353,7 +2351,7 @@
 "Not Installed" = "未安装"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "视频工具（FFmpeg）"
+"Video Tools" = "视频工具"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "文件和文件夹"
@@ -7354,7 +7352,7 @@
 "Check for Updates Automatically" = "自动检查更新"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "每天一次，以及打开 Captare 时。Captare 更新自身前会先询问；其自带的 FFmpeg 会直接更新，不再询问"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "每天一次，以及打开 Captare 时。Captare 更新自身前会先询问"
 "Check At" = "检查时间"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 小时制，例如午夜为 00:00；如果届时电脑关机，Captare 会在下次运行时检查"
 "Not a valid time; checking at 00:00 instead." = "时间无效；将改为在 00:00 检查。"
@@ -7394,11 +7392,8 @@
 "Download" = "下载"
 "Download failed" = "下载失败"
 "Downloaded" = "已下载"
-"Downloading FFmpeg…" = "正在下载 FFmpeg…"
-"FFmpeg is ready" = "FFmpeg 已就绪"
 "File Name with Extension" = "带扩展名的文件名"
 "Image Dimensions" = "图像尺寸"
-"Recording and the video tools need it. This happens only once." = "录制和视频工具需要它。只需下载一次。"
 "Resize Image" = "调整图像大小"
 "Resize Images" = "调整图像大小"
 "Run Action" = "运行操作"

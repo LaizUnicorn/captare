@@ -1,51 +1,40 @@
-//! Finding the helper programs Captare runs (ffmpeg, tesseract, …).
+//! Finding the helper programs Captare runs (its media helper, tesseract, …).
 //!
 //! One search for every crate, so the recorder and the video tools never disagree about
-//! whether ffmpeg is there.
+//! whether a program is there.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
-type Fetch = fn() -> Result<PathBuf, String>;
-static FETCH_FFMPEG: OnceLock<Fetch> = OnceLock::new();
-
-/// What [`ffmpeg`] does when there is none to use: get one, or say why not.
-pub fn on_missing_ffmpeg(fetch: Fetch) {
-    let _ = FETCH_FFMPEG.set(fetch);
+/// Captare's media helper, `captare-media`, which records, converts and decodes video in
+/// place of ffmpeg. Only Captare's own copy is used, never one found on `PATH`: beside the
+/// program (where every package puts it), in a development build its target folder (tests
+/// run from `deps/`), or what `CAPTARE_MEDIA` names (tests).
+pub fn media() -> Result<PathBuf, String> {
+    let found = media_candidates().into_iter().find(|p| is_executable(p));
+    note(" (Captare's own)", "captare-media", found.as_deref());
+    found.ok_or_else(|| "Captare's media helper (captare-media) is missing. Reinstall Captare.".into())
 }
 
-/// ffmpeg for a recording, a preview or a video tool: Captare's own copy, which every package
-/// brings along. When it is missing (a copy of the program alone, a build from source) it is
-/// fetched first, if [`on_missing_ffmpeg`] is set. That may take minutes: never on the UI
-/// thread. Another one (the system's, `PATH`) is used only when Captare's can't be had.
-pub fn ffmpeg() -> Result<PathBuf, String> {
-    // Not tried again until the next start: every use would wait for it.
-    static FAILED: AtomicBool = AtomicBool::new(false);
-    if let Some(p) = own_ffmpeg() {
-        return Ok(p);
+fn media_candidates() -> Vec<PathBuf> {
+    let name = if cfg!(windows) { "captare-media.exe" } else { "captare-media" };
+    let mut v = Vec::new();
+    if let Some(p) = std::env::var_os("CAPTARE_MEDIA").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        v.push(p);
     }
-    let error = match FETCH_FFMPEG.get() {
-        Some(fetch) if !(FAILED.load(Ordering::Relaxed) && find("ffmpeg").is_some()) => match fetch() {
-            Ok(p) => {
-                log::debug!("ffmpeg: using the fetched {}", p.display());
-                return Ok(p);
+    if let Ok(exe) = current_exe() {
+        if let Some(d) = package_dir(&exe) {
+            v.push(d.join(name));
+        }
+        if let Some(d) = exe.parent() {
+            v.push(d.join(name));
+            if d.file_name().is_some_and(|n| n == "deps") {
+                v.extend(d.parent().map(|p| p.join(name)));
             }
-            Err(e) => {
-                log::warn!("ffmpeg couldn't be fetched: {e}");
-                FAILED.store(true, Ordering::Relaxed);
-                e
-            }
-        },
-        _ if cfg!(windows) => "FFmpeg is missing. Reinstall Captare with its installer, which includes it.".into(),
-        _ => "FFmpeg is missing. Install your system's ffmpeg package.".into(),
-    };
-    let other = find("ffmpeg");
-    if let Some(p) = &other {
-        log::warn!("ffmpeg: Captare's own copy isn't there; using {}", p.display());
+        }
     }
-    other.ok_or(error)
+    v
 }
 
 /// Log where a program was found, only when that changed: some are looked up all the time.
@@ -61,48 +50,6 @@ fn note(what: &'static str, name: &str, found: Option<&Path>) {
         None => log::debug!("{name}{what}: not found"),
     }
     last.insert(key, found.map(Path::to_path_buf));
-}
-
-/// Captare's own copy of ffmpeg. Never fetches one.
-pub fn own_ffmpeg() -> Option<PathBuf> {
-    let found = search("ffmpeg", own_dirs().into_iter());
-    note(" (Captare's own)", "ffmpeg", found.as_deref());
-    found
-}
-
-/// Where a downloaded ffmpeg goes: a folder of its own in Captare's data folder.
-pub fn downloads_dir() -> PathBuf {
-    crate::paths::data_dir().join("ffmpeg")
-}
-
-/// The FFmpeg version the packages bring along (scripts/fetch-ffmpeg.sh and
-/// packaging/windows/fetch-ffmpeg.ps1 get it).
-pub const BUNDLED_FFMPEG: &str = "9.1";
-
-/// The file in [`downloads_dir`] that says which version is there.
-pub const FFMPEG_VERSION_FILE: &str = "FFmpeg-VERSION.txt";
-
-fn downloaded_version() -> Option<String> {
-    version_note(&downloads_dir())
-}
-
-fn version_note(dir: &Path) -> Option<String> {
-    let v = std::fs::read_to_string(dir.join(FFMPEG_VERSION_FILE)).ok()?;
-    Some(v.trim().to_string()).filter(|v| !v.is_empty())
-}
-
-/// The downloaded ffmpeg, when it isn't used any more: the package has one that is as new.
-pub fn unused_download() -> Option<PathBuf> {
-    unused_in(&package_dir(&current_exe().ok()?)?, &downloads_dir())
-}
-
-fn unused_in(package: &Path, downloads: &Path) -> Option<PathBuf> {
-    let ffmpeg_in = |d: &Path| search("ffmpeg", std::iter::once(d.to_path_buf()));
-    let newer = version_note(downloads).is_some_and(|v| crate::version::is_newer(&v, BUNDLED_FFMPEG));
-    if newer || package == downloads || ffmpeg_in(package).is_none() {
-        return None;
-    }
-    ffmpeg_in(downloads)
 }
 
 /// This program's file, also after an update has replaced it: Linux then adds "(deleted)"
@@ -130,66 +77,22 @@ fn appimage_of(exe: &Path, image: PathBuf, mounted: &Path) -> Option<PathBuf> {
     (image.is_file() && (inside(mounted) || mounted.canonicalize().is_ok_and(|d| inside(&d)))).then_some(image)
 }
 
-/// The version of Captare's own copy ([`own_ffmpeg`]).
-pub fn own_ffmpeg_version() -> Option<String> {
-    let used = own_ffmpeg()?;
-    let dir = used.parent()?;
-    if dir == downloads_dir() {
-        // Without the file: a copy whose installation was cut short.
-        return Some(downloaded_version().unwrap_or_else(|| "0".into()));
-    }
-    own_dirs().iter().any(|d| d == dir).then(|| BUNDLED_FFMPEG.to_string())
-}
-
 /// Locate the program `name` (a bare name, without `.exe`), in this order:
 ///
-/// 1. Captare's own folders: where its packages put the programs they bring along, then
-///    [`downloads_dir`] (the other way round once that has a newer ffmpeg).
-/// 2. ffmpeg only: the system's program folders ([`system_ffmpeg_dirs`]).
-/// 3. `PATH`. Relative entries (`""`, `.`) are ignored, so a program in the current
+/// 1. Captare's own folder: where its packages put the programs they bring along.
+/// 2. `PATH`. Relative entries (`""`, `.`) are ignored, so a program in the current
 ///    directory is never picked up.
-/// 4. Windows: the `PATH` saved in the registry. A running app keeps the `PATH` it was
+/// 3. Windows: the `PATH` saved in the registry. A running app keeps the `PATH` it was
 ///    started with, which lacks whatever was installed since (or everything, when its
 ///    starter passed on a shortened one).
-/// 5. The usual install folders ([`install_dirs`]).
+/// 4. The usual install folders ([`install_dirs`]).
 pub fn find(name: &str) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\', '\0']) {
         return None;
     }
-    let system = if name == "ffmpeg" { system_ffmpeg_dirs() } else { vec![] };
-    let found = search(name, own_dirs().into_iter().chain(system).chain(dirs()));
+    let found = search(name, own_dirs().into_iter().chain(dirs()));
     note("", name, found.as_deref());
     found
-}
-
-/// Where ffmpeg is when it was installed for the whole system. Only folders that need an
-/// administrator to write to: no `C:\ffmpeg\bin`, since any local user may create folders
-/// in `C:\`, and a program planted there would run as whoever starts Captare.
-fn system_ffmpeg_dirs() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        let var = |v: &str| std::env::var_os(v).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let mut dirs = Vec::new();
-        // `ProgramW6432` is the 64-bit folder whatever started Captare.
-        for pf in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(var) {
-            dirs.extend([pf.join("ffmpeg").join("bin"), pf.join("ffmpeg"), pf.join("WinGet").join("Links")]);
-        }
-        // The program itself, not Chocolatey's stand-in for it.
-        dirs.extend(var("ProgramData").map(|d| d.join(r"chocolatey\lib\ffmpeg\tools\ffmpeg\bin")));
-        if let Some(root) = var("SystemRoot") {
-            dirs.extend([root.join("System32"), root]);
-        }
-        dirs
-    }
-    #[cfg(target_os = "macos")]
-    {
-        ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from).to_vec()
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        // The last one is NixOS's.
-        ["/usr/local/bin", "/usr/bin", "/bin", "/run/current-system/sw/bin"].map(PathBuf::from).to_vec()
-    }
 }
 
 fn search(name: &str, dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
@@ -214,14 +117,9 @@ fn package_dir(exe: &Path) -> Option<PathBuf> {
     (dir.file_name()? == "bin").then(|| dir.with_file_name("lib").join("captare"))
 }
 
-/// Where Captare's own programs are: [`package_dir`] and [`downloads_dir`].
+/// Where Captare's own programs are: [`package_dir`].
 fn own_dirs() -> Vec<PathBuf> {
-    let installed = std::env::current_exe().ok().and_then(|e| package_dir(&e));
-    let mut dirs: Vec<PathBuf> = installed.into_iter().chain([downloads_dir()]).collect();
-    if downloaded_version().is_some_and(|v| crate::version::is_newer(&v, BUNDLED_FFMPEG)) {
-        dirs.reverse();
-    }
-    dirs
+    std::env::current_exe().ok().and_then(|e| package_dir(&e)).into_iter().collect()
 }
 
 /// Install folders searched after `PATH`, for programs whose installers don't add
@@ -234,8 +132,6 @@ fn install_dirs() -> Vec<PathBuf> {
             if let Some(pf) = std::env::var_os(var) {
                 let pf = PathBuf::from(pf);
                 v.push(pf.join("Tesseract-OCR"));
-                // ShareX brings its own ffmpeg.
-                v.push(pf.join("ShareX"));
             }
         }
         v.push(PathBuf::from(r"C:\Program Files\Tesseract-OCR"));
@@ -282,17 +178,14 @@ fn saved_path() -> Vec<PathBuf> {
 /// Whether `p` is a file that can be run.
 pub fn is_executable(p: &Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else { return false };
-    if !m.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o111 != 0
+        m.is_file() && m.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        m.is_file()
     }
 }
 
@@ -345,20 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn ffmpeg_is_captares_own_then_the_systems() {
-        let (system, own) = (system_ffmpeg_dirs(), own_dirs());
-        assert!(system.iter().chain(&own).all(|d| d.is_absolute()), "{system:?} {own:?}");
-        let expected = if cfg!(windows) { PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join("ffmpeg").join("bin") } else { "/usr/local/bin".into() };
-        assert!(system.contains(&expected), "{system:?}");
-        assert!(own.contains(&downloads_dir()));
-        // Whatever is installed here: the full search finds Captare's own first.
-        if let Some(p) = own_ffmpeg() {
-            assert_eq!(find("ffmpeg"), Some(p));
-        }
-    }
-
-    #[test]
-    fn packages_bring_ffmpeg_to_a_folder_of_captares() {
+    fn packages_bring_their_programs_to_a_folder_of_captares() {
         if cfg!(windows) {
             assert_eq!(package_dir(Path::new(r"C:\Apps\Captare\captare.exe")), Some(r"C:\Apps\Captare".into()));
         } else {
@@ -366,6 +246,15 @@ mod tests {
             assert_eq!(package_dir(Path::new("/app/bin/captare")), Some("/app/lib/captare".into()));
             // Not installed: a build in its target folder.
             assert_eq!(package_dir(Path::new("/src/target/release/captare")), None);
+        }
+    }
+
+    #[test]
+    fn the_media_helper_is_captares_own() {
+        // Never one from `PATH`: only beside the program (or its target folder, for tests).
+        for p in media_candidates() {
+            assert!(p.is_absolute());
+            assert!(p.file_name().unwrap().to_string_lossy().starts_with("captare-media"), "{}", p.display());
         }
     }
 
@@ -387,34 +276,7 @@ mod tests {
         assert_eq!(appimage_of(&mounted.join("captare"), t.path().join("gone"), &mounted), None);
     }
 
-    #[test]
-    fn a_download_goes_once_the_package_is_as_new() {
-        let t = tempfile::tempdir().unwrap();
-        let (package, downloads) = (t.path().join("package"), t.path().join("downloads"));
-        let file = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-        let put = |d: &Path| {
-            std::fs::create_dir_all(d).unwrap();
-            std::fs::write(d.join(file), b"x").unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(d.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-        };
-        let note = |v: &str| std::fs::write(downloads.join(FFMPEG_VERSION_FILE), v).unwrap();
-        let found = || unused_in(&package, &downloads).map(|p| p.parent().unwrap().to_path_buf());
-        put(&downloads);
-        note(BUNDLED_FFMPEG);
-        assert_eq!(found(), None, "the package has none");
-        put(&package);
-        assert_eq!(found(), Some(downloads.clone()));
-        note("999.1");
-        assert_eq!(found(), None, "the download is newer");
-        std::fs::remove_dir_all(&downloads).unwrap();
-        assert_eq!(found(), None);
-    }
-
-    /// The recorder's failure on a PC that had ffmpeg: the app's `PATH` lacked its folder.
+    /// A helper program's failure on a PC that had it: the app's `PATH` lacked its folder.
     #[cfg(windows)]
     #[test]
     fn the_saved_path_is_read_and_expanded() {

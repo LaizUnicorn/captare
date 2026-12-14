@@ -1,6 +1,6 @@
 ; Inno Setup script - build with: iscc packaging\windows\captare.iss
-; (after cargo build --release -p captare -p captare-console, and
-; packaging\windows\fetch-ffmpeg.ps1 target\release, which adds ffmpeg.exe)
+; (after cargo build --release -p captare -p captare-console, then, on its own,
+; cargo build --release -p captare-media --features worker --bin captare-media)
 #define AppVersion "0.1.19"
 [Setup]
 AppId={{6E2C8C0B-6B9B-4E0C-9F3B-0C6A3D9F2A11}
@@ -27,10 +27,25 @@ Source: "..\..\target\release\captare.exe"; DestDir: "{app}"; Flags: ignoreversi
 ; captare.com before captare.exe and so waits for it, with its output and exit code.
 Source: "..\..\target\release\captare-console.exe"; DestDir: "{app}"; DestName: "captare.com"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
-; Screen recording and the video tools.
-Source: "..\..\target\release\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\target\release\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\target\release\FFmpeg-README.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Captare's media helper: screen recording, conversions and the video previews. Captare
+; looks for it only beside captare.exe.
+Source: "..\..\target\release\captare-media.exe"; DestDir: "{app}"; Flags: ignoreversion
+; What Captare contains from other projects, and the licences of the codecs captare-media
+; links (built from third_party\codecs).
+Source: "..\..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\x264\COPYING"; DestDir: "{app}\licenses"; DestName: "x264-COPYING.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\x265\COPYING"; DestDir: "{app}\licenses"; DestName: "x265-COPYING.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\libvpx\LICENSE"; DestDir: "{app}\licenses"; DestName: "libvpx-LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\svt-av1\LICENSE.md"; DestDir: "{app}\licenses"; DestName: "svt-av1-LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\opus\COPYING"; DestDir: "{app}\licenses"; DestName: "opus-COPYING.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\libwebp\COPYING"; DestDir: "{app}\licenses"; DestName: "libwebp-COPYING.txt"; Flags: ignoreversion
+Source: "..\..\third_party\codecs\lame\COPYING"; DestDir: "{app}\licenses"; DestName: "lame-COPYING.txt"; Flags: ignoreversion
+
+[InstallDelete]
+; The FFmpeg that versions before captare-media brought along.
+Type: files; Name: "{app}\ffmpeg.exe"
+Type: files; Name: "{app}\FFmpeg-LICENSE.txt"
+Type: files; Name: "{app}\FFmpeg-README.txt"
 
 [Icons]
 Name: "{group}\Captare"; Filename: "{app}\captare.exe"

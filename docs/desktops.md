@@ -43,8 +43,8 @@ manager in the list):
 
 | Desktop | Screenshot | Overlay | Window list | Recording |
 |---|---|---|---|---|
-| Xfce (xfwm4), Cinnamon (Muffin), MATE (Marco), Budgie ≤ 10.9, LXQt, LXDE / Openbox, i3, bspwm, Qtile (X11), GNOME on Xorg | X11 `GetImage` per RandR monitor, or per Xinerama screen when Xinerama knows more screens than RandR (+ XFixes cursor) | override-redirect window per monitor that takes the keyboard focus | EWMH: `_NET_CLIENT_LIST_STACKING`, else `_NET_CLIENT_LIST` ordered by the server stacking, else top-levels with `WM_STATE`; `_NET_ACTIVE_WINDOW`, `_NET_FRAME_EXTENTS` (else the X window border), `_GTK_FRAME_EXTENTS`, `WM_CLASS`, `_NET_WM_PID`, `_NET_WM_DESKTOP` | `ffmpeg -f x11grab`: a region, the active window, or the bounding box of every monitor (+ PulseAudio/PipeWire-pulse audio) |
-| KDE Plasma on X11 | KWin `ScreenShot2` → X11 | same | EWMH (KWin script coordinates are device pixels on X11) | `ffmpeg -f x11grab` |
+| Xfce (xfwm4), Cinnamon (Muffin), MATE (Marco), Budgie ≤ 10.9, LXQt, LXDE / Openbox, i3, bspwm, Qtile (X11), GNOME on Xorg | X11 `GetImage` per RandR monitor, or per Xinerama screen when Xinerama knows more screens than RandR (+ XFixes cursor) | override-redirect window per monitor that takes the keyboard focus | EWMH: `_NET_CLIENT_LIST_STACKING`, else `_NET_CLIENT_LIST` ordered by the server stacking, else top-levels with `WM_STATE`; `_NET_ACTIVE_WINDOW`, `_NET_FRAME_EXTENTS` (else the X window border), `_GTK_FRAME_EXTENTS`, `WM_CLASS`, `_NET_WM_PID`, `_NET_WM_DESKTOP` | `captare-media` with GStreamer's `ximagesrc`: a region, the active window, or the bounding box of every monitor (+ PulseAudio/PipeWire-pulse audio through `pulsesrc`) |
+| KDE Plasma on X11 | KWin `ScreenShot2` → X11 | same | EWMH (KWin script coordinates are device pixels on X11) | `captare-media` with `ximagesrc` |
 
 Window manager notes:
 
@@ -55,7 +55,7 @@ Window manager notes:
   `_NET_FRAME_EXTENTS` for its title bar and border; bspwm draws its border as the X
   window border and publishes nothing, so that border is used as the frame.
 - **Muffin (Cinnamon)** standalone in Xephyr composites through GL and every root
-  `GetImage` (Captare, `ffmpeg x11grab`) returns a blank screen there; not reproducible on
+  `GetImage` (Captare's screenshots, and `x11grab` / `ximagesrc` recording) returns a blank screen there; not reproducible on
   real hardware, where the frame is read back normally.
 
 **Checked in nested Xephyr sessions** (private D-Bus, `xdotool` input): no window manager,
@@ -140,8 +140,8 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   usual 3-5 s timeouts. A portal that doesn't answer in time is asked again next time
   instead of being remembered as missing.
 - **Recording** on every Wayland desktop goes through the ScreenCast portal and needs
-  `gst-plugin-pipewire`, an H.264 encoder (`gst-plugins-ugly` x264, `gst-plugin-va`, or
-  `gst-plugins-bad` openh264); FFmpeg comes with Captare. When the portal backend is missing, Captare's
+  `gst-plugin-pipewire` (with `gst-plugins-base`); the encoders come with Captare's media
+  helper, `captare-media`. When the portal backend is missing, Captare's
   error names the package for the detected desktop.
 - `ext-image-copy-capture`, the Hyprland/sway/niri/Wayfire IPC readers, foreign-toplevel
   lists (COSMIC's geometry and workspace filter included) and the GNOME fallback are covered by unit tests against recorded replies and by

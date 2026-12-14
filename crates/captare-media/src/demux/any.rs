@@ -1,0 +1,106 @@
+//! One reader for every container captare-media reads itself (MP4/MOV/3GP and Matroska/WebM),
+//! chosen by the file's first bytes, as FFmpeg's probing picks a demuxer.
+
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+
+use super::mkv::MkvReader;
+use super::mp4::Mp4Reader;
+use crate::types::{Packet, Track};
+
+#[allow(clippy::large_enum_variant)] // one per open file
+pub enum Demuxer {
+    Mp4(Mp4Reader<BufReader<File>>),
+    Mkv(MkvReader<BufReader<File>>),
+}
+
+/// What a file starts like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Mp4,
+    Matroska,
+    Other,
+}
+
+/// Look at the first bytes of `path`.
+pub fn sniff(path: &Path) -> Kind {
+    let mut h = [0u8; 12];
+    let Ok(mut f) = File::open(path) else { return Kind::Other };
+    let n = f.read(&mut h).unwrap_or(0);
+    if n >= 4 && h[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        return Kind::Matroska;
+    }
+    if n >= 8 && matches!(&h[4..8], b"ftyp" | b"moov" | b"mdat" | b"free" | b"skip" | b"wide" | b"pnot") {
+        return Kind::Mp4;
+    }
+    Kind::Other
+}
+
+impl Demuxer {
+    /// Open `path` when it is a container read here; `Ok(None)` for other files.
+    pub fn open(path: &Path) -> Result<Option<Demuxer>> {
+        Ok(match sniff(path) {
+            Kind::Mp4 => Some(Demuxer::Mp4(Mp4Reader::open(path).with_context(|| format!("reading {}", path.display()))?)),
+            Kind::Matroska => Some(Demuxer::Mkv(MkvReader::open(path).with_context(|| format!("reading {}", path.display()))?)),
+            Kind::Other => None,
+        })
+    }
+
+    /// Open `path`, failing for containers not read here.
+    pub fn open_known(path: &Path) -> Result<Demuxer> {
+        match Demuxer::open(path)? {
+            Some(d) => Ok(d),
+            None => bail!("{} is not an MP4, MOV, MKV or WebM file", path.display()),
+        }
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        match self {
+            Demuxer::Mp4(r) => r.tracks(),
+            Demuxer::Mkv(r) => r.tracks(),
+        }
+    }
+
+    /// Seconds, as FFmpeg reports the file's duration.
+    pub fn duration(&self) -> Option<f64> {
+        match self {
+            Demuxer::Mp4(r) => r.duration(),
+            Demuxer::Mkv(r) => r.duration_secs(),
+        }
+    }
+
+    /// The next packet and the samples to drop from its end (audio only, else 0).
+    #[allow(clippy::should_implement_trait)] // fallible: not an Iterator
+    pub fn next(&mut self) -> Result<Option<(Packet, u32)>> {
+        Ok(match self {
+            Demuxer::Mp4(r) => r.next_packet_ext()?.map(|(p, x)| (p, x.discard_padding.unwrap_or(0))),
+            Demuxer::Mkv(r) => r.read_packet_with()?.map(|(p, x)| (p, x.discard_padding.max(0) as u32)),
+        })
+    }
+
+    /// Whether this is Matroska / WebM (millisecond times).
+    pub fn is_matroska(&self) -> bool {
+        matches!(self, Demuxer::Mkv(_))
+    }
+
+    /// The samples a track's decoder output starts with that are not played, when the
+    /// container says (Matroska CodecDelay); `None` for MP4, where the edit list puts them
+    /// before time 0.
+    pub fn start_padding(&self, track: usize) -> Option<u64> {
+        match self {
+            Demuxer::Mp4(_) => None,
+            Demuxer::Mkv(r) => Some(r.track_info().get(track).map_or(0, |i| i.initial_padding.max(0) as u64)),
+        }
+    }
+
+    /// To the keyframes at or before `secs` (each track on its own).
+    pub fn seek(&mut self, secs: f64) -> Result<()> {
+        match self {
+            Demuxer::Mp4(r) => r.seek(secs),
+            Demuxer::Mkv(r) => r.seek(secs),
+        }
+    }
+}

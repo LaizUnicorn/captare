@@ -73,7 +73,7 @@ enum Again {
     /// The screen is grabbed for the region selection: the press is ignored. It used to
     /// cancel the recording, which only showed once a region had been chosen.
     Ignore,
-    /// Counting down, starting ffmpeg or downloading it: cancel.
+    /// Counting down or starting the recorder: cancel.
     Cancel,
 }
 
@@ -170,7 +170,7 @@ fn quit_waits(writing: bool, processing: bool, waited: Duration, saved: Duration
 /// then call `quit`. At once when there is none.
 pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
     static QUITTING: AtomicBool = AtomicBool::new(false);
-    // Counting down or starting ffmpeg (`stop` cancels that).
+    // Counting down or starting the recorder (`stop` cancels that).
     fn starting(cx: &App) -> bool {
         STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open
     }
@@ -199,7 +199,7 @@ pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
             }
             if !quit_waits(writing, PROCESSING.load(Ordering::SeqCst) > 0, begun.elapsed(), saved.elapsed()) {
                 if writing {
-                    // ffmpeg goes on by itself where it can; nothing is deleted.
+                    // The recorder goes on by itself where it can; nothing is deleted.
                     record::let_finishing_recorders_go_on();
                     let dir = captare_core::paths::runtime_dir();
                     log::warn!("quitting before the recording was finished; its files are in {} and the recordings folder", dir.display());
@@ -265,7 +265,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         if let Err(e) = cx.background_spawn(async { captare_capture::record::check() }).await {
             return fail(&e, reply, cx);
         }
-        // The hotkey again while ffmpeg was downloading.
+        // The hotkey again while the recorder was starting.
         if CANCEL.load(Ordering::SeqCst) {
             log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
@@ -362,7 +362,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         let started = cx
             .background_spawn(t.follow(async move {
                 let rec = Recorder::start_prepared(opts, prepared)?;
-                // Cancelled while ffmpeg was starting.
+                // Cancelled while the recorder was starting.
                 if CANCEL.load(Ordering::SeqCst) {
                     rec.abort();
                     return Ok(None);
@@ -436,7 +436,7 @@ fn watch(slot: Slot, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
-            // Never wait for the lock here: a pause holds it while ffmpeg finishes.
+            // Never wait for the lock here: a pause holds it while the recorder finishes.
             let running = match slot.try_lock() {
                 Ok(mut s) => s.as_mut().map(|r| r.is_running()),
                 Err(std::sync::TryLockError::WouldBlock) => Some(true),
@@ -518,7 +518,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
     t.spawn(cx, async move |cx| {
         // Its name is free for others once the file is there (or given up).
         let _output = output;
-        // Off the UI thread: a pause in progress holds the lock until ffmpeg finishes.
+        // Off the UI thread: a pause in progress holds the lock until the recorder finishes.
         let rec = cx.background_spawn(async move { slot.lock().ok().and_then(|mut s| s.take()) }).await;
         let Some(rec) = rec else {
             log::warn!("{t}the recording had already ended");
@@ -619,7 +619,7 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// Counting down to the start (or starting ffmpeg once it reaches zero).
+    /// Counting down to the start (or starting the recorder once it reaches zero).
     Countdown,
     Recording,
 }

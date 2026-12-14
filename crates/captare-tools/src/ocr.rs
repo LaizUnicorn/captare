@@ -112,12 +112,13 @@ mod tests {
 
     #[test]
     fn live_recognize() {
-        if !is_available() || !crate::proc::has("ffmpeg") {
-            eprintln!("tesseract/ffmpeg missing, skipping");
+        // The test picture is drawn by a reference ffmpeg (`CAPTARE_REF_FFMPEG`).
+        let Some(ff) = std::env::var_os("CAPTARE_REF_FFMPEG").filter(|_| is_available()) else {
+            eprintln!("tesseract or reference ffmpeg missing, skipping");
             return;
-        }
+        };
         assert!(languages().unwrap().iter().any(|l| l == "eng"));
-        let out = std::process::Command::new("ffmpeg")
+        let out = std::process::Command::new(ff)
             .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=white:s=700x120", "-vf",
                 "drawtext=text='Hello Captare 2026':fontsize=56:fontcolor=black:x=20:y=30",
                 "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"])

@@ -24,37 +24,63 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A 64x48 two-frame animated GIF: the verify jobs convert it to an H.264 MP4 with the
+  # installed captare-media, a short encode through the codecs it links.
+  TEST_GIF: R0lGODlhQAAwAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQAAwAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAAh+QQBCgABACwAAAAAQAAwAIEAAP8AAAAAAAAAAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAA7
+
+# captare-media, Captare's media helper, links video and sound codecs built from the git
+# submodules in third_party/codecs: every build checks them out (submodules: recursive)
+# and needs a C/C++ compiler, CMake and NASM.
 
 jobs:
   test:
     name: Tests (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng
+      # GStreamer: what captare-media plays, decodes and records with on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
-      # The video and text recognition tests do nothing without these programs.
-      - run: |
-          scripts/fetch-ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
-          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+      # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
+      # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
+      # by its SHA-256. Text recognition tests need tesseract.
+      - name: Reference FFmpeg for the comparison tests (test only)
+        run: |
+          set -eu
+          file=ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+          sha256=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
+          dir="$RUNNER_TEMP/ref-ffmpeg"
+          mkdir -p "$dir"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$dir/$file" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$file"
+          echo "$sha256  $dir/$file" | sha256sum -c -
+          tar -xJf "$dir/$file" -C "$dir" --no-same-owner --strip-components=2 "${file%.tar.xz}/bin/ffmpeg"
+          rm "$dir/$file"
+          "$dir/ffmpeg" -hide_banner -version > "$dir/version.txt"
+          head -n 1 "$dir/version.txt"
+          echo "CAPTARE_REF_FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"
           tesseract --version
+      # The tests find the helper in the target folder: build it first.
+      - run: cargo build --locked -p captare-media --features worker --bin captare-media
       - run: cargo test --workspace --locked
-      # The ffmpeg the app fetches when there is none: still there, and it runs.
-      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
 
   arch:
     name: Package (Arch)
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
+      - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang cmake nasm git libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - run: rustup default stable
+      # captare and captare-media.
       - run: scripts/build-release.sh --locked
-      - run: scripts/fetch-ffmpeg.sh
       - name: makepkg
         run: |
           useradd -m builder
@@ -71,11 +97,13 @@ jobs:
     # An old base, so the package installs on Ubuntu 22.04+ and Debian 12+ (glibc 2.35).
     runs-on: ubuntu-22.04
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # captare and captare-media.
       - run: scripts/build-release.sh --locked
-      - run: scripts/fetch-ffmpeg.sh
       - run: cargo install cargo-deb --version 3.8.0 --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -87,17 +115,26 @@ jobs:
     runs-on: ubuntu-latest
     container: fedora:latest
     steps:
-      - run: dnf install -y gcc clang rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
+      - run: dnf install -y gcc gcc-c++ clang cmake nasm git rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # The source tarball has the codec submodules in it (GitHub's own tag archives
+      # don't): the release publishes it, and the spec and the Arch PKGBUILD build from it.
       - name: rpmbuild
         run: |
           version=$(sed -n 's/^Version: *//p' packaging/rpm/captare.spec)
           mkdir -p ~/rpmbuild/SOURCES
-          tar --exclude=./target --exclude=./.git --transform "s,^\.,captare-$version," -czf ~/rpmbuild/SOURCES/captare-$version.tar.gz .
+          src="$RUNNER_TEMP/captare-$version-src.tar.gz"
+          tar --exclude=./target --exclude=.git --transform "s,^\.,captare-$version," -czf "$src" .
+          tar -tzf "$src" > "$RUNNER_TEMP/src-files.txt"
+          grep -q "^captare-$version/third_party/codecs/x264/x264.h$" "$RUNNER_TEMP/src-files.txt" || { echo "the codec submodules are missing from the source tarball"; exit 1; }
+          cp "$src" ~/rpmbuild/SOURCES/
+          cp "$src" .
           # The toolchain comes from rustup, not from Fedora's packages; tests ran above.
           rpmbuild -bb --nodeps --nocheck packaging/rpm/captare.spec
           cp ~/rpmbuild/RPMS/x86_64/captare-*.rpm .
@@ -105,17 +142,23 @@ jobs:
         with:
           name: package-rpm
           path: captare-*.rpm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-source
+          path: captare-*-src.tar.gz
 
   appimage:
     name: Package (AppImage)
     # An old base, so the AppImage runs on every distribution with glibc 2.35 or newer.
     runs-on: ubuntu-22.04
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # captare and captare-media.
       - run: scripts/build-release.sh --locked
-      - run: scripts/fetch-ffmpeg.sh
       - name: AppImage
         run: |
           mkdir -p target/tools/appimage
@@ -148,6 +191,8 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - run: scripts/build-flatpak.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -159,12 +204,32 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      # captare-console is the console launcher, installed as captare.com.
-      - run: cargo build --release --locked -p captare -p captare-console
-      - name: FFmpeg for the installers
+      # The codecs' assembly. CMake and the C/C++ compiler (MSVC) are part of the runner's
+      # image; NASM is a fixed release, checked by its SHA-256.
+      - name: NASM
         shell: pwsh
-        run: packaging\windows\fetch-ffmpeg.ps1 target\release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-installer-x64.exe'
+          $sha256 = '0DDB40310861EB29F4D649FEB9466779982A2D251C0DB2B9CF0D21CF591171F3'
+          $setup = Join-Path $env:RUNNER_TEMP 'nasm-installer.exe'
+          Invoke-WebRequest $url -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 5
+          $got = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($got -ne $sha256) { throw "wrong checksum for ${url}: $got" }
+          $dir = Join-Path $env:RUNNER_TEMP 'nasm'
+          Start-Process -FilePath $setup -ArgumentList '/S', "/D=$dir" -Wait
+          $nasm = Join-Path $dir 'nasm.exe'
+          & $nasm -v
+          if ($LASTEXITCODE -ne 0) { throw "NASM doesn't run" }
+          "NASM=$nasm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # captare-console is the console launcher, installed as captare.com. captare-media is
+      # built on its own: built together with captare, its codecs would end up in captare.exe.
+      - run: cargo build --release --locked -p captare -p captare-console
+      - run: cargo build --release --locked -p captare-media --features worker --bin captare-media
       - name: Installer (.exe)
         run: |
           # Part of the runner's image.
@@ -181,20 +246,40 @@ jobs:
           path: |
             target/Captare-*-setup.exe
             target/Captare-*-x64.msi
+      # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
+      # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
+      # by its SHA-256.
+      - name: Reference FFmpeg for the comparison tests (test only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
+          $sha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          $dir = Join-Path $env:RUNNER_TEMP 'ref-ffmpeg'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = Join-Path $dir 'ffmpeg.zip'
+          Invoke-WebRequest $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($got -ne $sha256) { throw "wrong checksum for ${url}: $got" }
+          Expand-Archive $zip (Join-Path $dir 'out')
+          $ff = Join-Path $dir 'ffmpeg.exe'
+          Move-Item (Join-Path $dir 'out\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe') $ff
+          Remove-Item $zip, (Join-Path $dir 'out') -Recurse -Force
+          # Read to its end: Select-Object -First would stop ffmpeg early, as a failure.
+          $version = & $ff -hide_banner -version
+          if ($LASTEXITCODE -ne 0) { throw "the reference ffmpeg doesn't run" }
+          $version[0]
+          "CAPTARE_REF_FFMPEG=$ff" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # After the installers, so a packaging problem shows up without waiting for the
-      # tests. Report every failing test, not just the first crate's.
+      # tests. Report every failing test, not just the first crate's. The tests find the
+      # helper in the target folder: build it first.
       - name: Tests
         shell: pwsh
         run: |
-          # The video tests do nothing without ffmpeg.
-          $env:PATH = "$PWD\target\release;$env:PATH"
-          # Read to its end: Select-Object -First would stop ffmpeg early, as a failure.
-          $version = ffmpeg -hide_banner -version
-          if ($LASTEXITCODE -ne 0) { throw "no ffmpeg for the tests" }
-          $version[0]
+          cargo build --locked -p captare-media --features worker --bin captare-media
+          if ($LASTEXITCODE -ne 0) { throw "captare-media doesn't build" }
           cargo test --workspace --locked --no-fail-fast
-      # Captare's own download of a missing ffmpeg, for real.
-      - run: cargo test -p captare --locked -- --ignored downloads_a_working_ffmpeg
 
   # ---- Install each package on a clean system and start it ----
 
@@ -248,11 +333,20 @@ jobs:
           echo "man pages in the package: $n"
           if [ "$n" -lt 50 ]; then echo 'man pages missing from the package'; exit 1; fi
           if grep -a -q -e '/home/runner/' -e '/github/home/' /usr/bin/captare; then echo 'build path in the binary'; exit 1; fi
-      # Recording needs the ffmpeg that comes along: a short encode with it.
-      - name: Its own ffmpeg works
+      # Recording and the video tools need the media helper that comes along: it runs, and
+      # a short encode through its codecs works. The licence texts of the codecs it links
+      # are in the package (counted there: container images skip installing docs).
+      - name: Its own media helper works
         run: |
-          /usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
-          test -s /tmp/test.mp4 && test -s /usr/lib/captare/FFmpeg-LICENSE.txt
+          /usr/lib/captare/captare-media version
+          echo "$TEST_GIF" | base64 -d > /tmp/test.gif
+          /usr/lib/captare/captare-media convert --preset mp4-h264 --quality 23 --output /tmp/test.mp4 -- /tmp/test.gif < /dev/null
+          test -s /tmp/test.mp4
+          if grep -a -q -e '/home/runner/' -e '/github/home/' /usr/lib/captare/captare-media; then echo 'build path in captare-media'; exit 1; fi
+          ${{ matrix.files }} > /tmp/files.txt
+          for f in captare/NOTICE codecs/x264/COPYING codecs/lame/COPYING; do
+            if ! grep -q "$f\$" /tmp/files.txt; then echo "missing from the package: $f"; exit 1; fi
+          done
 
   verify-appimage:
     name: Verify (AppImage)
@@ -275,8 +369,13 @@ jobs:
           # The PNG .DirIcon points at (file managers show it for the AppImage file).
           test -s squashfs-root/usr/share/icons/hicolor/256x256/apps/io.github.captare.Captare.png
           if grep -a -q -e '/home/runner/' squashfs-root/usr/bin/captare; then echo 'build path in the program'; exit 1; fi
-          squashfs-root/usr/lib/captare/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y /tmp/test.mp4
+          # Captare's media helper: it runs, and a short encode through its codecs works.
+          squashfs-root/usr/lib/captare/captare-media version
+          if grep -a -q -e '/home/runner/' squashfs-root/usr/lib/captare/captare-media; then echo 'build path in captare-media'; exit 1; fi
+          echo "$TEST_GIF" | base64 -d > /tmp/test.gif
+          squashfs-root/usr/lib/captare/captare-media convert --preset mp4-h264 --quality 23 --output /tmp/test.mp4 -- /tmp/test.gif < /dev/null
           test -s /tmp/test.mp4
+          test -s squashfs-root/usr/share/licenses/captare/NOTICE
 
   verify-flatpak:
     name: Verify (Flatpak)
@@ -294,7 +393,12 @@ jobs:
           flatpak run io.github.captare.Captare --version
           flatpak run io.github.captare.Captare man > /tmp/man.txt
           head -n 3 /tmp/man.txt
-          flatpak run --command=/app/lib/captare/ffmpeg io.github.captare.Captare -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -f null -
+          # Captare's media helper: it runs, and a short encode through its codecs works.
+          flatpak run --command=/app/lib/captare/captare-media io.github.captare.Captare version
+          mkdir -p "$RUNNER_TEMP/media"
+          echo "$TEST_GIF" | base64 -d > "$RUNNER_TEMP/media/test.gif"
+          flatpak run --filesystem="$RUNNER_TEMP/media" --command=/app/lib/captare/captare-media io.github.captare.Captare convert --preset mp4-h264 --quality 23 --output "$RUNNER_TEMP/media/test.mp4" -- "$RUNNER_TEMP/media/test.gif" < /dev/null
+          test -s "$RUNNER_TEMP/media/test.mp4"
 
   verify-windows:
     name: Verify (Windows installer)
@@ -328,11 +432,18 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "captare.com with a bad option: exit $LASTEXITCODE, not 2" }
           & $com status 2>$null
           if ($LASTEXITCODE -ne 3) { throw "captare.com status while not running: exit $LASTEXITCODE, not 3" }
-          # Recording needs the ffmpeg that comes along: a short encode with it.
-          $ff = Join-Path (Split-Path $exe) 'ffmpeg.exe'
-          if (-not (Test-Path $ff)) { throw "not installed: $ff" }
-          & $ff -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y test.mp4
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4)) { throw "the installed ffmpeg can't encode" }
+          # Recording and the video tools need the media helper that comes along: it runs,
+          # and a short encode through its codecs works. The codecs' licence texts are there.
+          $media = Join-Path (Split-Path $exe) 'captare-media.exe'
+          if (-not (Test-Path $media)) { throw "not installed: $media" }
+          $v = & $media version
+          if ($LASTEXITCODE -ne 0 -or -not ($v -match 'captare-media')) { throw "captare-media version: exit $LASTEXITCODE, output '$v'" }
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'test.gif'), [Convert]::FromBase64String($env:TEST_GIF))
+          '' | & $media convert --preset mp4-h264 --quality 23 --output test.mp4 -- test.gif
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4) -or (Get-Item test.mp4).Length -eq 0) { throw "the installed captare-media can't encode" }
+          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\lame-COPYING.txt') {
+            if (-not (Test-Path (Join-Path (Split-Path $exe) $f))) { throw "not installed: $f" }
+          }
           # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
           $info = (Get-Item $exe).VersionInfo
           Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
@@ -396,11 +507,18 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "captare.com with a bad option: exit $LASTEXITCODE, not 2" }
           & $com status 2>$null
           if ($LASTEXITCODE -ne 3) { throw "captare.com status while not running: exit $LASTEXITCODE, not 3" }
-          # Recording needs the ffmpeg that comes along: a short encode with it.
-          $ff = Join-Path (Split-Path $exe) 'ffmpeg.exe'
-          if (-not (Test-Path $ff)) { throw "not installed: $ff" }
-          & $ff -hide_banner -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 -c:v libx264 -y test.mp4
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4)) { throw "the installed ffmpeg can't encode" }
+          # Recording and the video tools need the media helper that comes along: it runs,
+          # and a short encode through its codecs works. The codecs' licence texts are there.
+          $media = Join-Path (Split-Path $exe) 'captare-media.exe'
+          if (-not (Test-Path $media)) { throw "not installed: $media" }
+          $v = & $media version
+          if ($LASTEXITCODE -ne 0 -or -not ($v -match 'captare-media')) { throw "captare-media version: exit $LASTEXITCODE, output '$v'" }
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'test.gif'), [Convert]::FromBase64String($env:TEST_GIF))
+          '' | & $media convert --preset mp4-h264 --quality 23 --output test.mp4 -- test.gif
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4) -or (Get-Item test.mp4).Length -eq 0) { throw "the installed captare-media can't encode" }
+          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\lame-COPYING.txt') {
+            if (-not (Test-Path (Join-Path (Split-Path $exe) $f))) { throw "not installed: $f" }
+          }
           # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
           $info = (Get-Item $exe).VersionInfo
           Write-Output "file details: $($info.ProductName) $($info.ProductVersion)"
@@ -416,7 +534,8 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
           if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
-          if (Test-Path $ff) { throw "still installed after uninstall: $ff" }
+          if (Test-Path $media) { throw "still installed after uninstall: $media" }
+          if (Test-Path (Join-Path (Split-Path $exe) 'licenses')) { throw "licence texts left after uninstall" }
           if (Test-Path $com) { throw "still installed after uninstall: $com" }
           $userPath = (Get-ItemProperty -Path 'HKCU:\Environment' -Name Path -ErrorAction SilentlyContinue).Path
           if ((($userPath -split ';') | ForEach-Object { $_.TrimEnd('\') }) -contains (Split-Path $exe)) { throw "the install folder is still on the user PATH: $userPath" }
@@ -447,29 +566,23 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           ls dist
           test -f "dist/Captare-$version-setup.exe" && test -f "dist/Captare-$version-x64.msi"
+          # The source with the codec submodules, which the Arch and Fedora packages build from.
+          test -f "dist/captare-$version-src.tar.gz"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: src
           sparse-checkout: |
             CHANGELOG.md
-            packaging/ffmpeg.json
             packaging/update-signing.pub
             packaging/update-signing-mldsa.pub
             tools/release-sign
           sparse-checkout-cone-mode: false
-      # FFmpeg updates come only with releases: ffmpeg.json names the builds this release
-      # trusts, and the signed SHA256SUMS.txt lists it and each build (ffmpeg/FILE; those
-      # files are not in the release, so check downloads with sha256sum -c --ignore-missing).
+      # The signed SHA256SUMS.txt lists every file of the release.
       - name: Checksums
         run: |
           set -eu
-          cp src/packaging/ffmpeg.json dist/ffmpeg.json
           cd dist
           sha256sum * > SHA256SUMS.txt
-          jq -r '.builds[] | "\(.sha256 | ascii_downcase)  ffmpeg/\(.file)"' ffmpeg.json > ffmpeg.sums
-          if grep -Evq '^[0-9a-f]{64}  ffmpeg/[A-Za-z0-9._+-]+$' ffmpeg.sums; then echo "::error::packaging/ffmpeg.json has a bad entry"; exit 1; fi
-          cat ffmpeg.sums >> SHA256SUMS.txt
-          rm ffmpeg.sums
           cat SHA256SUMS.txt
           ls -la
       # Captare's updater installs only releases whose SHA256SUMS.txt is signed with this

@@ -666,7 +666,7 @@ impl HistoryWindow {
     }
 
     /// Stop playing before a file is changed: on Windows it can't be deleted or renamed
-    /// while ffmpeg reads it.
+    /// while the media helper reads it.
     fn close_player(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.player.take() {
             p.update(cx, |p, _| p.close());
