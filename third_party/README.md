@@ -43,6 +43,19 @@ copied from crates.io with these changes:
    `PlatformWindow::schedule_frame`, which GPUI calls whenever a window is dirty, animating
    or has next-frame callbacks, restarts it from an idle callback (`FrameDemand`), the way
    the Wayland frame loop already works. Expose events still draw at once.
+10. `src/linux/platform.rs` (`keystroke_from_xkb`, `number_row_digit`): the number-row keys
+    (xkb keycodes 10-19) are named by their digit on every layout, and Shift stays a
+    modifier with them. Upstream named them by the character they typed and dropped Shift
+    (Ctrl+Shift+1 came as `ctrl-!`, the unshifted key on AZERTY as `&`), so shortcuts such
+    as Ctrl+Shift+1..8 and a hotkey like Ctrl+Shift+4 could never be recognised. What the
+    key types is still in `key_char`.
+11. `src/linux/x11/client.rs`: key presses that X11 auto-repeats are reported with
+    `is_held: true` (upstream always sent `false`). The keys held down are kept as a set
+    (`keys_down`); the repeat's synthetic releases are already dropped where events are
+    read, so a press of a key still in the set is a repeat. On `FocusIn` keys released while
+    another program had the focus are dropped from the set (`QueryKeymap`). Captare's
+    dialogs ignore a held Enter or Escape, so a key held from the capture overlay no longer
+    answers the window that opens next.
 
 Drop this copy (and the `[patch.crates-io]` entry in the workspace `Cargo.toml`) once
 upstream ships these fixes.
@@ -73,6 +86,14 @@ copied from crates.io with these changes:
    forced render (one more frame, in case GPUI deferred it), a failed resize that needs new
    devices, and touchpad gestures (Direct Manipulation advances only in frames, so frames
    run while a gesture or its inertia lasts, and for 500 ms after a touchpad contact).
+3. `src/keyboard.rs` (`get_keystroke_key`, `physical_key_name`): the number-row and letter
+   keys (`VK_0`..`VK_9`, `VK_A`..`VK_Z`) are named by the key on every layout, and Shift
+   stays a modifier with them. Upstream named a digit by the character Shift made of it and
+   dropped Shift (Ctrl+Shift+1 came as `ctrl-!`), named the unshifted AZERTY digit `&`, and
+   named letters by the layout's character (Ctrl+C on a Cyrillic layout was not `ctrl-c`).
+   What the key types is still in `key_char`. Bindings loaded through
+   `WindowsKeyboardMapper` (`KeyBinding::load`) still expect upstream's naming for digits
+   with Shift; Captare binds none.
 
 ## gpui_ce_wgpu 0.3.0
 

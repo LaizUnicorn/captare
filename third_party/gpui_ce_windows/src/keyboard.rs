@@ -150,12 +150,28 @@ pub(crate) fn get_keystroke_key(
     scan_code: u32,
     modifiers: &mut Modifiers,
 ) -> Option<String> {
+    // Captare: the number row and the letters are named by the key itself, on every layout,
+    // and Shift stays a modifier (Ctrl+Shift+1 is "ctrl-shift-1", not "ctrl-!"; on AZERTY
+    // the unshifted key is "1", not "&"; on Cyrillic layouts Ctrl+C is "ctrl-c"). What the
+    // key types is still in `key_char`.
+    if let Some(key) = physical_key_name(vkey.0) {
+        return Some(key);
+    }
     if modifiers.shift && need_to_convert_to_shifted_key(vkey) {
         get_shifted_key(vkey, scan_code).inspect(|_| {
             modifiers.shift = false;
         })
     } else {
         get_key_from_vkey(vkey)
+    }
+}
+
+/// The name of a number-row or letter key (`VK_0`..`VK_9` are 0x30..0x39, `VK_A`..`VK_Z`
+/// 0x41..0x5A, the same on every layout).
+fn physical_key_name(vkey: u16) -> Option<String> {
+    match vkey {
+        0x30..=0x39 | 0x41..=0x5A => Some(((vkey as u8) as char).to_ascii_lowercase().to_string()),
+        _ => None,
     }
 }
 

@@ -372,6 +372,29 @@ pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, wi
     (state, soft_edges(edges_key, el, t.surface))
 }
 
+/// A search box: [`text_field`] where Escape clears the text. With nothing typed, Escape goes
+/// on to the window, which takes the focus back from the field.
+pub fn search_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
+    let (state, el) = text_field(key, initial, placeholder, window, cx);
+    let s = state.clone();
+    let el = div().w_full().min_w_0().child(el).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+        if clear_on_escape(&s, ev, cx) {
+            cx.stop_propagation();
+        }
+    });
+    (state, el)
+}
+
+/// Escape in a search box with text in it: clear the text. `true` when it did.
+pub fn clear_on_escape(search: &gpui::Entity<EditableTextState>, ev: &gpui::KeyDownEvent, cx: &mut App) -> bool {
+    let m = &ev.keystroke.modifiers;
+    if ev.keystroke.key != "escape" || m.control || m.alt || m.shift || m.platform || search.read(cx).as_str().is_empty() {
+        return false;
+    }
+    search.update(cx, |s, cx| s.emplace("", cx));
+    true
+}
+
 /// A single-line input whose text fades out at a side where it goes on, rather than
 /// stopping dead at the border as if it were cut off.
 pub fn soft_edges<E: StatefulInteractiveElement + IntoElement + 'static>(key: impl Into<ElementId>, input: E, bg: Rgba) -> SoftEdges<E> {

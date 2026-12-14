@@ -75,11 +75,11 @@ impl Render for Ruler {
             .on_key_down(cx.listener(|r, ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
                 "escape" | "q" => w.remove_window(),
                 "r" | "v" | "h" => r.toggle_orientation(w, cx),
-                "-" => {
+                k if crate::ui::keys::zoom_out(k) => {
                     r.opacity = (r.opacity - 0.1).max(0.3);
                     cx.notify();
                 }
-                "+" | "=" => {
+                k if crate::ui::keys::zoom_in(k) => {
                     r.opacity = (r.opacity + 0.1).min(1.0);
                     cx.notify();
                 }

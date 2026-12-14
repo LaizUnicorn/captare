@@ -909,6 +909,9 @@ impl HistoryWindow {
             fh.focus(window, cx);
             return;
         }
+        if in_search && crate::ui::widgets::clear_on_escape(&self.search, ev, cx) {
+            return;
+        }
         if k == "escape" {
             let closed = self.close_menus();
             if self.editing_tags || self.renaming {
@@ -1159,6 +1162,15 @@ impl HistoryWindow {
             .theme_font(&t)
             .text_size(px(t.font_size))
             .on_key_down(cx.listener(|hw, ev: &KeyDownEvent, w, cx| hw.on_key(ev, w, cx)))
+            // ↓ in the search field moves into the results. The field takes ↓ as its own
+            // (a line down), before any key handler here sees it, so catch it first.
+            .capture_action(cx.listener(|hw, _: &gpui_ce_elements::editable_text::actions::NavDown, w, cx| {
+                if hw.search.read(cx).focus_handle(cx).is_focused(w) {
+                    cx.stop_propagation();
+                    let down = KeyDownEvent { keystroke: gpui::Keystroke::parse("down").expect("a key"), is_held: false, prefer_character_input: false };
+                    hw.on_key(&down, w, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|hw, _, _, cx| {

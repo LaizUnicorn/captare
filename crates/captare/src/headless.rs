@@ -523,6 +523,14 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
     let mut entry = HistoryEntry::new(entry_kind, name.clone());
     entry.file_path = Some(original.to_path_buf());
     entry.size = Some(meta.len());
+    // The size of an uploaded picture, as a capture has it (History's Dimensions); read from
+    // the file's header, not decoded.
+    if entry_kind == EntryKind::Image
+        && let Ok((w, h)) = image::image_dimensions(path)
+    {
+        entry.width = Some(w);
+        entry.height = Some(h);
+    }
     // Text files go to the text host only when they are small.
     let kind = if kind == DataKind::Text && meta.len() > 512 * 1024 { DataKind::File } else { kind };
     log::debug!("{}{} ({mime}, {} bytes) is uploaded as {kind:?}", trail::current(), original.display(), meta.len());
@@ -616,6 +624,20 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An uploaded picture's history entry has its size, as a capture's has.
+    #[test]
+    fn uploaded_pictures_have_their_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("pic.png");
+        image::RgbaImage::new(33, 21).save(&png).unwrap();
+        let up = plan_file(&png, &png).unwrap();
+        assert_eq!((up.entry.width, up.entry.height), (Some(33), Some(21)));
+        let txt = dir.path().join("a.txt");
+        std::fs::write(&txt, "hi").unwrap();
+        let up = plan_file(&txt, &txt).unwrap();
+        assert_eq!((up.entry.width, up.entry.height), (None, None));
+    }
 
     /// A name typed for one upload turns random names off for it alone, keeping the
     /// workflow's other upload settings.

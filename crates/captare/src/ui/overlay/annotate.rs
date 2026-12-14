@@ -409,6 +409,9 @@ impl Session {
         let state = cx.new(|cx| EditableTextState::new(StringStorage::from(initial), cx));
         let fh = state.read(cx).focus_handle(cx);
         fh.focus(window, cx);
+        // Started by a click: gpui would then give the focus to the clicked surface, and the
+        // typing would go nowhere. Keep it in the new field.
+        window.prevent_default();
         self.text_edit = Some(TextEdit { index, at, balloon, state });
         // Hide the shape being edited from the composite.
         self.schedule_render(cx);

@@ -927,6 +927,11 @@ impl Render for MainWindow {
                     cx.stop_propagation();
                     return;
                 }
+                // Escape in a text field leaves it: the window takes the focus back, so its
+                // shortcuts work again (a search box clears its text first, see search_field).
+                if ev.keystroke.key == "escape" && !mw.focus.is_focused(window) && mw.focus.contains_focused(window, cx) {
+                    mw.focus.focus(window, cx);
+                }
                 // Home: Ctrl+Shift+1 to 8 pick the view, as in File Explorer.
                 if mw.page == Page::History
                     && let Some(v) = history::home_view_key(&ev.keystroke)

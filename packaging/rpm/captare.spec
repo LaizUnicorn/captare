@@ -8,7 +8,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.18
+Version:        0.1.19
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -74,6 +74,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Mon Dec 14 2026 Captare contributors - 0.1.19-1
+- Shortcut fixes: Ctrl+Shift+1-8, hotkey recording, Escape in text fields, editor text
+
 * Sun Dec 13 2026 Captare contributors - 0.1.18-1
 - Home view types, CPU Only rendering, magnifier grid, captare.com, many fixes
 

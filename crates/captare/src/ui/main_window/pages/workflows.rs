@@ -666,15 +666,25 @@ impl MainWindow {
             // Alt or Win with it.
             key if types_text(key) && !(m.control || m.alt || m.platform) => {}
             key => {
+                // Shift with a symbol key comes as the symbol it types ("+" for Shift+=):
+                // record the key and Shift, as the hotkey is registered by key.
+                let (key, shift) = match symbol_key(key) {
+                    Some((base, shifted)) => (base, m.shift || shifted),
+                    None => (key.to_string(), m.shift),
+                };
                 let mut parts: Vec<&str> = Vec::new();
-                for (on, name) in [(m.control, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.platform, "Meta")] {
+                for (on, name) in [(m.control, "Ctrl"), (m.alt, "Alt"), (shift, "Shift"), (m.platform, "Meta")] {
                     if on {
                         parts.push(name);
                     }
                 }
-                parts.push(key);
-                if let Ok(acc) = captare_capture::hotkeys::Accelerator::parse(&parts.join("+")) {
-                    self.finish_recording(Some(Some(acc.to_config())), cx);
+                parts.push(&key);
+                match captare_capture::hotkeys::Accelerator::parse(&parts.join("+")) {
+                    Ok(acc) => self.finish_recording(Some(Some(acc.to_config())), cx),
+                    Err(e) => {
+                        log::info!("hotkey recorder: {} can't be a hotkey: {e:#}", parts.join("+"));
+                        page_notice(Page::Workflows, trf!("{keys} can't be used as a hotkey. Try another key.", keys = parts.join(" + ")), true, cx);
+                    }
                 }
             }
         }
@@ -1335,12 +1345,75 @@ fn unique_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> 
 }
 
 /// Whether a key is needed for typing: letters, digits, signs, Space, Enter and Tab.
+/// The key behind a typed symbol, as an accelerator key name, and whether Shift types it.
+/// `None` for keys gpui already names (letters, digits, "f5", "space", ...).
+fn symbol_key(key: &str) -> Option<(String, bool)> {
+    let mut chars = key.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+    if c.is_ascii_alphanumeric() {
+        return None;
+    }
+    #[cfg(windows)]
+    if let Some(found) = captare_capture::key_for_symbol(c) {
+        return Some(found);
+    }
+    // US positions, as the hotkey backends name keys.
+    let (base, shift) = match c {
+        '=' => ("equal", false),
+        '+' => ("equal", true),
+        '-' => ("minus", false),
+        '_' => ("minus", true),
+        ',' => ("comma", false),
+        '<' => ("comma", true),
+        '.' => ("period", false),
+        '>' => ("period", true),
+        '/' => ("slash", false),
+        '?' => ("slash", true),
+        '\\' => ("backslash", false),
+        '|' => ("backslash", true),
+        ';' => ("semicolon", false),
+        ':' => ("semicolon", true),
+        '\'' => ("apostrophe", false),
+        '"' => ("apostrophe", true),
+        '`' => ("grave", false),
+        '~' => ("grave", true),
+        '[' => ("bracketleft", false),
+        '{' => ("bracketleft", true),
+        ']' => ("bracketright", false),
+        '}' => ("bracketright", true),
+        '!' => ("1", true),
+        '@' => ("2", true),
+        '#' => ("3", true),
+        '$' => ("4", true),
+        '%' => ("5", true),
+        '^' => ("6", true),
+        '&' => ("7", true),
+        '*' => ("8", true),
+        '(' => ("9", true),
+        ')' => ("0", true),
+        _ => return None,
+    };
+    Some((base.to_string(), shift))
+}
+
 fn types_text(key: &str) -> bool {
     key.chars().count() == 1 || matches!(key, "space" | "enter" | "tab")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shifted_symbols_record_their_key_and_shift() {
+        let k = super::symbol_key;
+        assert_eq!(k("+"), Some(("equal".into(), true)));
+        assert_eq!(k("="), Some(("equal".into(), false)));
+        assert_eq!(k("?"), Some(("slash".into(), true)));
+        assert_eq!(k("["), Some(("bracketleft".into(), false)));
+        for named in ["a", "4", "f5", "space", "print"] {
+            assert_eq!(k(named), None, "{named}");
+        }
+    }
+
     #[test]
     fn keys_needed_for_typing_are_no_hotkeys_alone() {
         assert!(["a", "7", ",", "ç", "space", "enter", "tab"].into_iter().all(super::types_text));

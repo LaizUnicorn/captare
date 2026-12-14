@@ -1448,6 +1448,16 @@ pub(super) fn log_cursor_icon_warning(message: impl std::fmt::Display) {
     }
 }
 
+/// The digit of a number-row key (evdev KEY_1..KEY_0 are xkb keycodes 10..19).
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn number_row_digit(keycode: Keycode) -> Option<char> {
+    match keycode.raw() {
+        10..=18 => char::from_digit(keycode.raw() - 9, 10),
+        19 => Some('0'),
+        _ => None,
+    }
+}
+
 #[cfg(any(feature = "wayland", feature = "x11"))]
 fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
     let c = match (keycode.raw(), shift) {
@@ -1511,8 +1521,12 @@ pub(super) fn keystroke_from_xkb(
     let key_utf32 = state.key_get_utf32(keycode);
     let key_utf8 = state.key_get_utf8(keycode);
     let key_sym = state.key_get_one_sym(keycode);
+    // Captare: the number row is named by the key itself on every layout, and Shift stays a
+    // modifier (Ctrl+Shift+1 is "ctrl-shift-1", not "ctrl-!"; on AZERTY the unshifted key is
+    // "1", not "&"). What the key types is still in `key_char`.
+    let digit = number_row_digit(keycode);
 
-    let key = match key_sym {
+    let key = if let Some(d) = digit { d.to_string() } else { match key_sym {
         Keysym::Return => "enter".to_owned(),
         Keysym::Prior => "pageup".to_owned(),
         Keysym::Next => "pagedown".to_owned(),
@@ -1605,9 +1619,9 @@ pub(super) fn keystroke_from_xkb(
                 name
             }
         }
-    };
+    } };
 
-    if modifiers.shift {
+    if modifiers.shift && digit.is_none() {
         // we only include the shift for upper-case letters by convention,
         // so don't include for numbers and symbols, but do include for
         // tab/enter, etc.

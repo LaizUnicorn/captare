@@ -557,7 +557,24 @@ impl ArchiveWindow {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape" {
+            let in_search = self.search.read(cx).focus_handle(cx).is_focused(window);
+            if in_search && crate::ui::widgets::clear_on_escape(&self.search, ev, cx) {
+                return;
+            }
+            if self.asking.is_some() {
+                self.asking = None;
+            } else if self.menu.is_open() {
+                self.menu.close();
+            } else if self.viewing.is_some() {
+                self.viewing = None;
+            }
+            // The password box is gone, or the search box is left: keys are the window's again.
+            self.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         // Keys typed into the password box are not commands.
         if self.asking.is_some() && !matches!(ev.keystroke.key.as_str(), "escape") {
             return;

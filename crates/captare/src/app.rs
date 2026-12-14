@@ -34,6 +34,16 @@ fn tray_click_hint(cx: &App) -> String {
     trf!("Click: {action}", action = crate::i18n::action_label(&AppState::config(cx).general.tray_click_action))
 }
 
+/// Keys for text fields, without Escape: as a binding it blurred the field and stopped
+/// there, so the window never saw Escape (closing a dialog, finishing a text, clearing a
+/// search) and was left with no focus, and so no shortcuts, until clicked.
+fn text_field_bindings() -> Vec<gpui::KeyBinding> {
+    default_bindings()
+        .as_keybindings(Some(DEFAULT_INPUT_CONTEXT))
+        .filter(|b| !b.action().as_any().is::<gpui_ce_elements::editable_text::actions::Escape>())
+        .collect()
+}
+
 /// Run the app (tray, hotkeys, IPC). `background`: never open the main window on start.
 /// `replace`: another instance may still run (only for the log). The caller has claimed the
 /// instance (see [`crate::ipc::claim`]).
@@ -54,7 +64,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
     // Graphics card or CPU Only: the platform layer needs it before it is created.
     crate::render::apply();
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
-        cx.bind_keys(default_bindings().as_keybindings(Some(DEFAULT_INPUT_CONTEXT)));
+        cx.bind_keys(text_field_bindings());
 
         let config = Config::load();
         let t0 = std::time::Instant::now();

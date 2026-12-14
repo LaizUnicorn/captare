@@ -13,6 +13,7 @@ pub mod effects;
 pub mod emoji;
 pub mod entry_menu;
 pub mod history_window;
+pub mod keys;
 pub mod main_window;
 pub mod menu;
 pub mod motion;

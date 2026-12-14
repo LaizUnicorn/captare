@@ -865,7 +865,7 @@ impl MainWindow {
 
     /// The Settings page: the search box, then every card or only what matches.
     fn search_page(&self, cards: Vec<Rows>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (state, field) = text_field(ElementId::Name(format!("settings-search-{}", self.settings_search.0).into()), self.settings_search.1.clone(), tr("Search settings"), window, cx);
+        let (state, field) = crate::ui::widgets::search_field(ElementId::Name(format!("settings-search-{}", self.settings_search.0).into()), self.settings_search.1.clone(), tr("Search settings"), window, cx);
         let search = state.read(cx).as_str().to_string();
         let searching = !search.trim().is_empty();
         // The sections: all cards, or one group of them (a search looks through all of them).
