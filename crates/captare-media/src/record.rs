@@ -193,23 +193,30 @@ mod tests {
     #[test]
     fn records_like_ffmpeg() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
-        let (w, h, fps, n) = (174u32, 98u32, 30u32, 75u32);
-        let mut raw = Vec::new();
-        for i in 0..n {
-            raw.extend_from_slice(&picture(w, h, i));
-        }
-        let rawp = ff.file("in.bgra", &raw);
+        let (fps, n) = (30u32, 75u32);
         let cases: Vec<(&str, Kind, Format, Vec<&str>)> = vec![
             ("x264.mp4", Kind::X264, Format::Mp4 { faststart: true }, vec!["-c:v", "libx264", "-crf", "23", "-preset", "veryfast", "-g", "60", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]),
             ("x264.mkv", Kind::X264, Format::Matroska, vec!["-c:v", "libx264", "-crf", "23", "-preset", "veryfast", "-g", "60", "-pix_fmt", "yuv420p", "-f", "matroska"]),
             ("vp9.webm", Kind::Vp9, Format::WebM, vec!["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "30", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-pix_fmt", "yuv420p", "-f", "webm"]),
             ("x265.mp4", Kind::X265, Format::Mp4 { faststart: false }, vec!["-c:v", "libx265", "-crf", "23", "-preset", "veryfast", "-x265-params", "log-level=error", "-g", "60", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-f", "mp4"]),
         ];
-        for (name, kind, format, args) in cases {
+        // The second size is 16 macroblocks wide: x264 with all the processor has, AVX-512 too.
+        let runs = cases.iter().map(|c| (174u32, 98u32, c)).chain(cases.iter().filter(|c| c.1 == Kind::X264).map(|c| (256, 144, c)));
+        for (w, h, (name, kind, format, args)) in runs {
+            let (kind, format) = (*kind, *format);
+            let mut raw = Vec::new();
+            for i in 0..n {
+                raw.extend_from_slice(&picture(w, h, i));
+            }
+            let rawp = ff.file("in.bgra", &raw);
             let want = ff.path(&format!("ff-{name}"));
             let size = format!("{w}x{h}");
             let mut a = vec!["-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", &size, "-r", "30", "-i", &rawp];
             a.extend(args.iter().copied());
+            let asm = crate::x264_banner::asm(w).filter(|_| kind == Kind::X264).map(|a| format!("asm={a}"));
+            if let Some(asm) = &asm {
+                a.extend(["-x264-params", asm]);
+            }
             a.push(&want);
             ff.run(&a);
             let s = Settings {
@@ -239,7 +246,7 @@ mod tests {
                 let (dx, dy) = if kind == Kind::X264 { (crate::x264_banner::avcc(&x.3), crate::x264_banner::avcc(&y.3)) } else { (x.3.clone(), y.3.clone()) };
                 assert!(dx == dy, "{name}: packet {i} data differs ({} vs {} bytes)", x.3.len(), y.3.len());
             }
-            eprintln!("{name}: {} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
+            eprintln!("{w}x{h} {name}: {} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
         }
     }
 }

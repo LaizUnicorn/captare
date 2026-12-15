@@ -123,7 +123,19 @@ pub fn build(t: &Target) {
     bx.define("HIGH_BIT_DEPTH", "0").define("BIT_DEPTH", "8");
     let mut srcs_x: Vec<&str> = SRCS_X.to_vec();
     if asm_x86 {
-        srcs_x.extend(["common/x86/mc-c.c", "common/x86/predict-c.c"]);
+        srcs_x.push("common/x86/predict-c.c");
+        // Its mbtree_propagate_list for AVX-512 goes 8 macroblocks at a time without
+        // stopping at the end of a row: at widths that aren't a multiple of 8 macroblocks it
+        // takes in whatever memory follows, and the stream depends on that. x264 sets the
+        // AVX2 one just before it; leaving out the AVX-512 line keeps that.
+        const SET: &str = "pf->mbtree_propagate_list = mbtree_propagate_list_avx512;";
+        let mc = src.join("common/x86/mc-c.c");
+        let text = std::fs::read_to_string(&mc).unwrap();
+        assert_eq!(text.matches(SET).count(), 1, "x264's mc-c.c changed: see whether mbtree_propagate_list_avx512 still needs leaving out");
+        let patched = cfgdir.join("mc-c.c");
+        std::fs::write(&patched, text.replace(SET, "")).unwrap();
+        bx.include(src.join("common/x86")).file(patched);
+        println!("cargo:rerun-if-changed={}", mc.display());
     }
     if asm_arm {
         srcs_x.extend(["common/aarch64/asm-offsets.c", "common/aarch64/mc-c.c", "common/aarch64/predict-c.c"]);

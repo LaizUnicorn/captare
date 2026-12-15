@@ -6,6 +6,14 @@
 //! number, the options and every other NAL unit stay as they are, and anything shaped
 //! differently is left alone so that it still shows up as a difference.
 
+/// The `asm` level to compare x264 with a reference at `width`, for both sides; `None` is
+/// what the processor has. The reference's x264 isn't repeatable with AVX-512 at widths that
+/// aren't a multiple of 8 macroblocks: its mbtree_propagate_list takes in memory past the end
+/// of a row (Captare's build leaves that function out, see captare-codecs/build/x264.rs).
+pub(crate) fn asm(width: u32) -> Option<&'static str> {
+    (!width.div_ceil(16).is_multiple_of(8)).then_some("AVX2")
+}
+
 /// x264's user-data SEI UUID (`x264_sei_version_write`).
 const X264_UUID: [u8; 16] = [0xdc, 0x45, 0xe9, 0xbd, 0xe6, 0xd9, 0x48, 0xb7, 0x96, 0x2c, 0xd8, 0x20, 0xd9, 0x23, 0xee, 0xef];
 

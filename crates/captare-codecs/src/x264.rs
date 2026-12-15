@@ -287,6 +287,71 @@ mod tests {
         assert_eq!(pts, (0..10).collect::<Vec<_>>());
     }
 
+    /// FNV-1a of a clip 11 macroblocks wide, encoded with all the processor has.
+    fn clip_hash() -> u64 {
+        let (w, h) = (174usize, 98usize);
+        let mut e = Encoder::new(&Settings {
+            width: w as u32,
+            height: h as u32,
+            csp: Csp::I420,
+            fps: (30, 1),
+            time_base: (1, 30),
+            preset: "veryfast".into(),
+            tune: None,
+            options: vec![("crf".into(), "23".into())],
+        })
+        .unwrap();
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |f: Frame| f.data.iter().for_each(|b| hash = (hash ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+        let (cw, ch) = (w / 2, h / 2);
+        for t in 0..90usize {
+            // A texture moving left over a still one, and a block moving across.
+            let y: Vec<u8> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let x = if y < h / 2 { x + 2 * t } else { x };
+                    if y.abs_diff(h / 2) < 16 && (i % w).abs_diff(t * 2) < 16 { 220 } else { (40 + ((x * 7) ^ (y * 13)) % 97 + (x / 9 + y / 5) % 3 * 30) as u8 }
+                })
+                .collect();
+            let u: Vec<u8> = (0..cw * ch).map(|i| (100 + (i % cw + t) % 50) as u8).collect();
+            if let Some(f) = e.encode(&[&y, &u, &u], &[w, cw, cw], t as i64, false).unwrap() {
+                add(f);
+            }
+        }
+        while let Some(f) = e.flush().unwrap() {
+            add(f);
+        }
+        hash
+    }
+
+    /// The stream depends on the pictures and settings alone, not on what was in memory
+    /// before: x264's AVX-512 mbtree_propagate_list (left out, see build/x264.rs) read past the
+    /// end of a macroblock row. glibc fills fresh memory with MALLOC_PERTURB_; elsewhere, and
+    /// without AVX-512, this only checks that encoding is repeatable.
+    #[test]
+    fn output_does_not_depend_on_old_memory() {
+        const CHILD: &str = "CAPTARE_X264_HASH";
+        if std::env::var_os(CHILD).is_some() {
+            println!("hash={:016x}", clip_hash());
+            return;
+        }
+        let hashes: Vec<String> = ["0", "1", "85", "165", "255"]
+            .iter()
+            .map(|junk| {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "x264::tests::output_does_not_depend_on_old_memory", "--nocapture"])
+                    .env(CHILD, "1")
+                    .env("MALLOC_PERTURB_", junk)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                let at = text.find("hash=").unwrap_or_else(|| panic!("no hash: {text}"));
+                text[at + 5..at + 21].to_string()
+            })
+            .collect();
+        assert!(hashes.iter().all(|h| *h == hashes[0]), "{hashes:?}");
+    }
+
     #[test]
     fn bad_options_are_errors() {
         let s = Settings { width: 64, height: 48, csp: Csp::I420, fps: (30, 1), time_base: (1, 30), preset: "nope".into(), tune: None, options: vec![] };

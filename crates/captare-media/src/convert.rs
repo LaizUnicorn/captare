@@ -1146,6 +1146,8 @@ impl Video {
                         {
                             o.push(("transfer".into(), n));
                         }
+                        #[cfg(test)]
+                        o.extend(crate::x264_banner::asm(w).map(|a| ("asm".to_string(), a.to_string())));
                         o
                     },
                 })?;

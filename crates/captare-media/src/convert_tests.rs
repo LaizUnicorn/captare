@@ -237,7 +237,19 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         Preset::Wav => "wav",
     };
     let (want, got) = (ff.path(&format!("ff{idx}.{ext}")), ff.path(&format!("ours{idx}.{ext}")));
-    let args = captare_args(input, &want, &c.o);
+    let t0 = std::time::Instant::now();
+    ours(input, &got, &c.o).unwrap_or_else(|e| panic!("case {idx} {:?}: {e:#}", c.o));
+    let ms = t0.elapsed().as_millis();
+    let mut args = captare_args(input, &want, &c.o);
+    if c.o.preset == Preset::Mp4H264 && c.input != "tone.wav" {
+        // As our side under test was set up (see x264_banner::asm).
+        let d = crate::demux::any::Demuxer::open(Path::new(&got)).unwrap().unwrap();
+        let w = d.tracks().iter().find_map(|t| if let crate::TrackKind::Video { width, .. } = t.kind { Some(width) } else { None }).expect("a video track");
+        if let Some(asm) = crate::x264_banner::asm(w) {
+            let out = args.pop().unwrap();
+            args.extend(["-x264-params".into(), format!("asm={asm}"), out]);
+        }
+    }
     let mut libaom = false;
     if c.o.preset == Preset::WebmAv1 && !ff.run_log(&["-v", "error", "-h", "encoder=libsvtav1"]).contains("libsvtav1") {
         // An FFmpeg without SVT-AV1 (like the essentials build): Captare then ran libaom
@@ -252,9 +264,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
     } else {
         run_ff(ff, &args);
     }
-    let t0 = std::time::Instant::now();
-    ours(input, &got, &c.o).unwrap_or_else(|e| panic!("case {idx} {:?}: {e:#}", c.o));
-    let ms = t0.elapsed().as_millis();
     let label = format!("#{idx} {} {} q{} fps {:?} width {:?} start {:?} end {:?}", c.input, c.o.preset.name(), c.o.quality, c.o.fps, c.o.width, c.o.start, c.o.end);
     let mut notes = Vec::new();
     let (dw, dg) = (duration_line(ff, &want), duration_line(ff, &got));
@@ -456,6 +465,8 @@ fn matches_ffmpeg() {
         case("vui.mp4", Preset::Mp4H264, |o| o.width = Some(160)),
         case("tone22.wav", Preset::Opus, |_| {}),
         case("tone22.wav", Preset::Opus, |o| o.start = Some(0.4)),
+        // 16 macroblocks wide: x264 with all the processor has, AVX-512 too.
+        case("h264.mp4", Preset::Mp4H264, |o| o.width = Some(256)),
     ];
     for (i, c) in cases.iter().enumerate() {
         if only.as_deref().is_some_and(|o| o.split(',').all(|n| n.parse::<usize>().ok() != Some(i))) {

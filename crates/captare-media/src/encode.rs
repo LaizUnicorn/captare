@@ -85,6 +85,8 @@ impl Encoder {
                 if let Some(g) = s.gop {
                     options.push(("keyint".into(), g.to_string()));
                 }
+                #[cfg(test)]
+                options.extend(crate::x264_banner::asm(s.width).map(|a| ("asm".to_string(), a.to_string())));
                 let e = captare_codecs::x264::Encoder::new(&captare_codecs::x264::Settings {
                     width: s.width,
                     height: s.height,
