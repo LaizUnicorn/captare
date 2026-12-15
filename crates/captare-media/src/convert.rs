@@ -45,7 +45,7 @@ use anyhow::{Context, Result, bail};
 use crate::audio::aac::AacEncoder;
 use crate::colour::ColourTags;
 use crate::audio::resample::Resampler;
-use crate::decode::{Nv12Picture, Reader, UndecodableVideo, VideoInfo};
+use crate::decode::{Nv12Picture, Reader, UndecodableSound, UndecodableVideo, VideoInfo};
 use crate::filter::fps::Fps;
 use crate::filter::scale::{ChromaLoc, Filter, ScaleOptions, Scaler, scaled_size};
 use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvVideoProps, MkvWriter};
@@ -516,10 +516,11 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
             }
             // A sound-only file is fine for the formats with sound.
             log::debug!("{}: no pictures: {e:#}", path.display());
-            if Reader::open(path, false, true).is_ok_and(|r| r.audio.is_some()) {
-                return Ok(None);
-            }
-            return Err(e);
+            return match Reader::open(path, false, true) {
+                Ok(r) if r.audio.is_some() => Ok(None),
+                Err(s) if s.is::<UndecodableSound>() => Err(s),
+                _ => Err(e),
+            };
         }
     };
     let Some(v) = r.video.clone() else {
@@ -942,6 +943,8 @@ impl AudioPipe {
     fn open(path: &Path, plan: &Plan, t: &Timing) -> Result<Option<AudioPipe>> {
         let mut r = match Reader::open(path, false, true) {
             Ok(r) => r,
+            // Sound nothing here decodes is not left out without a word.
+            Err(e) if e.is::<UndecodableSound>() => return Err(e),
             Err(_) => return Ok(None),
         };
         let Some(a) = r.audio.clone() else { return Ok(None) };

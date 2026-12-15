@@ -41,6 +41,8 @@ struct Sample {
     ts: i64,
     keyframe: bool,
     discard: bool,
+    /// Which of the edit list's parts it is in, from 0.
+    part: u32,
     /// (composition offset, duration), when the track's time-to-sample data covers it.
     tts: Option<(i64, i64)>,
 }
@@ -106,6 +108,8 @@ struct Trak {
     start_time: Option<i64>,
     /// See [`Mp4Reader::edit_shift`]; set by `fix_index`.
     edit_shift: Option<i64>,
+    /// See [`Mp4Reader::edited`]; set by `fix_index`.
+    edited: Vec<Vec<(i64, i64)>>,
     bit_rate: u64,
     current: usize,
     /// `first_discard_sample` / `last_discard_sample` (0 = not set), in samples.
@@ -157,6 +161,8 @@ pub struct Mp4Reader<R: Read + Seek> {
     fragmented: bool,
     /// mvhd's creation time as FFmpeg's `creation_time` metadata, in seconds since 1970.
     creation_time: Option<u64>,
+    /// See [`Mp4Reader::last_packet`].
+    last: (u32, bool),
 }
 
 /// Opens `path` and reads its headers only (tracks and duration).
@@ -177,7 +183,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// Reads the headers of an MP4 / MOV stream.
     pub fn new(mut r: R) -> Result<Mp4Reader<R>> {
         let file_size = r.seek(SeekFrom::End(0))?;
-        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, major_brand: String::new(), encoding_tool: None, fragmented: false, creation_time: None };
+        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, major_brand: String::new(), encoding_tool: None, fragmented: false, creation_time: None, last: (0, false) };
         me.read_top_level()?;
         Ok(me)
     }
@@ -228,6 +234,13 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// that reads the file without the edit list.
     pub fn edit_shift(&self, track: usize) -> i64 {
         self.traks.get(track).map_or(0, |t| t.edit_shift.unwrap_or(t.time_offset))
+    }
+
+    /// The samples each edit of the track plays, as (the time stored, the time given here) in
+    /// its time base, when it has more than one real edit; else none. For a decoder that reads
+    /// the file without the edit list.
+    pub fn edited(&self, track: usize) -> &[Vec<(i64, i64)>] {
+        self.traks.get(track).map_or(&[], |t| if t.edited.len() > 1 { &t.edited } else { &[] })
     }
 
     /// The muxer settings that reproduce this track's sample entry when remuxing (what
@@ -481,7 +494,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
                                 }
                             }
                             let keyframe = sf & (0x0001_0000 | 0x0100_0000) == 0;
-                            t.index.push(Sample { pos: offset, size: ss, ts: dts, keyframe, discard: false, tts: Some((cts, sd as i64)) });
+                            t.index.push(Sample { pos: offset, size: ss, ts: dts, keyframe, discard: false, part: 0, tts: Some((cts, sd as i64)) });
                             t.frag_samples += 1;
                             t.has_stts = true;
                             offset = offset.wrapping_add(ss as u64);
@@ -541,6 +554,12 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// else by dts), None at the end.
     pub fn next_packet(&mut self) -> Result<Option<Packet>> {
         Ok(self.next_packet_ext()?.map(|(p, _)| p))
+    }
+
+    /// Of the packet last given: which of the edit list's parts it is in, from 0, and whether
+    /// it is only there for later ones to be decoded.
+    pub fn last_packet(&self) -> (u32, bool) {
+        self.last
     }
 
     /// [`next_packet`](Self::next_packet) with the flags and side data ffmpeg's demuxer gives
@@ -634,6 +653,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
         })?;
         // mov_read_packet: sdtp, indexed by the position in the (edit-list fixed) index
         let disposable = t.sdtp.get(t.current - 1).is_some_and(|&f| (f >> 2) & 3 == 2);
+        self.last = (s.part, s.discard);
         let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable };
         Ok(Some((Packet { track: ti, pts, dts, duration, keyframe: s.keyframe, data }, extra)))
     }
@@ -725,7 +745,7 @@ fn sanity_ok(t: &Trak) -> bool {
 
 fn make_track(t: &Trak) -> Track {
     let s = t.stsd.clone().unwrap_or_default();
-    let tag = String::from_utf8_lossy(&s.format).trim_end_matches('\0').to_string();
+    let mut tag = String::from_utf8_lossy(&s.format).trim_end_matches('\0').to_string();
     let (codec, kind) = match &t.handler {
         b"vide" => {
             let frame_rate = (t.nb_frames_for_fps > 0 && t.duration_for_fps > 0).then(|| {
@@ -737,6 +757,12 @@ fn make_track(t: &Trak) -> Track {
         b"soun" => (audio_codec(&s), TrackKind::Audio { sample_rate: s.sample_rate, channels: s.channels.min(u16::MAX as u32) as u16 }),
         _ => (Codec::Other, TrackKind::Other),
     };
+    // MPEG-4's entries name other codecs by a number (RFC 6381 writes it like this).
+    if codec == Codec::Other
+        && let (b"mp4a", Some(oti)) = (&s.format, s.oti)
+    {
+        tag = format!("mp4a.{oti:02X}");
+    }
     Track { codec, kind, time_base: Rational::new(1, t.time_scale.max(1)), extradata: s.extradata, duration: (t.duration > 0).then_some(t.duration), codec_tag: tag }
 }
 
@@ -1413,7 +1439,7 @@ fn build_index(t: &mut Trak, movie_ts: i64, file_size: u64) {
                 }
                 let k = current_sample as usize;
                 let tts = (k < tts_count).then(|| (offs.get(k).copied().unwrap_or(0), durs.get(k).copied().unwrap_or(0)));
-                index.push(Sample { pos: offset, size, ts: current_dts, keyframe, discard: false, tts });
+                index.push(Sample { pos: offset, size, ts: current_dts, keyframe, discard: false, part: 0, tts });
                 offset = offset.saturating_add(size as u64);
                 stream_size += size as u64;
                 current_dts = current_dts.saturating_add(durs.get(stts_index).copied().unwrap_or(0));
@@ -1456,7 +1482,7 @@ fn build_index(t: &mut Trak, movie_ts: i64, file_size: u64) {
                 if samples == 0 || size > 0x3FFF_FFFF || index.len() as u64 >= file_size.min(1 << 26) {
                     break;
                 }
-                index.push(Sample { pos: offset, size, ts: current_dts, keyframe: true, discard: false, tts: None });
+                index.push(Sample { pos: offset, size, ts: current_dts, keyframe: true, discard: false, part: 0, tts: None });
                 offset += size as u64;
                 current_dts += samples as i64;
                 chunk_samples -= samples.min(chunk_samples);
@@ -1523,6 +1549,7 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
     let mut min_corrected_pts: i64 = -1;
     // the stored and the corrected time of the first picture shown
     let mut first_shown: Option<(i64, i64)> = None;
+    let mut edited: Vec<Vec<(i64, i64)>> = Vec::new();
     let mut edit_list_dts_entry_end: i64 = 0;
     if t.dts_shift > 0 {
         edit_list_dts_entry_end -= t.dts_shift;
@@ -1546,6 +1573,7 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
             continue;
         }
         found_non_empty = true;
+        edited.push(Vec::new());
         if is_audio {
             first_non_zero_audio_edit = if first_non_zero_audio_edit < 0 { 1 } else { 0 };
         }
@@ -1604,6 +1632,9 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
                 if first_shown.is_none_or(|(_, f)| v < f) {
                     first_shown = Some((curr_cts, v));
                 }
+                if let Some(e) = edited.last_mut() {
+                    e.push((curr_cts, v));
+                }
                 min_corrected_pts = if min_corrected_pts < 0 { v } else { min_corrected_pts.min(v) };
                 if !start_encountered {
                     start_encountered = true;
@@ -1611,7 +1642,7 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
                     discarded.clear();
                 }
             }
-            new.push(Sample { ts: edit_list_dts_counter, discard, tts, ..cur });
+            new.push(Sample { ts: edit_list_dts_counter, discard, part: edited.len().saturating_sub(1) as u32, tts, ..cur });
             if start_encountered {
                 edit_list_dts_counter = edit_list_dts_counter.saturating_add(frame_duration);
             }
@@ -1631,7 +1662,13 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
         }
     }
     t.min_corrected_pts = min_corrected_pts;
-    t.edit_shift = first_shown.map(|(stored, v)| stored - (v - if is_audio { 0 } else { min_corrected_pts.max(0) }));
+    let moved = if is_audio { 0 } else { min_corrected_pts.max(0) };
+    t.edit_shift = first_shown.map(|(stored, v)| stored - (v - moved));
+    edited.retain(|e| !e.is_empty());
+    for (_, v) in edited.iter_mut().flatten() {
+        *v -= moved;
+    }
+    t.edited = edited;
     t.start_time = Some(empty_sum);
     t.duration = t.duration.min(edit_list_dts_entry_end.saturating_sub(start_dts));
     t.index = new;

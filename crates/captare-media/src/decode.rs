@@ -59,6 +59,29 @@ impl std::fmt::Display for UndecodableVideo {
 
 impl std::error::Error for UndecodableVideo {}
 
+/// A sound stream nothing here can decode. The converter stops at it, for the same reason.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndecodableSound {
+    /// FFmpeg's name for the codec, or the container's.
+    pub codec: String,
+}
+
+impl std::fmt::Display for UndecodableSound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "this computer can't decode its sound ({})", self.codec)
+    }
+}
+
+impl std::error::Error for UndecodableSound {}
+
+/// The codec of the first sound track of `path`, when it has one and one of our readers knows.
+pub(crate) fn sound_codec(path: &std::path::Path) -> Option<String> {
+    let Some(d) = crate::demux::any::Demuxer::open(path).ok().flatten() else { return crate::demux::es::sound_codec(path) };
+    let t = d.tracks().iter().find(|t| t.is_audio())?;
+    let (name, tag) = (crate::remux::codec_name(t), t.codec_tag.trim());
+    Some(if name == "unknown" && !tag.is_empty() { tag.to_string() } else { name.to_string() })
+}
+
 /// The codec of the first video track of `path`, when it has one and our demuxers read it.
 pub(crate) fn video_codec(path: &std::path::Path) -> Option<String> {
     let d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
@@ -129,9 +152,12 @@ pub fn codec_name(system: &str) -> String {
         "VP80" | "video/x-vp8" => "vp8",
         "VP90" | "video/x-vp9" => "vp9",
         "AV01" | "video/x-av1" => "av1",
-        "MP4V" | "video/mpeg" => "mpeg4",
+        "MP4V" | "MP4S" | "M4S2" | "XVID" | "DIVX" | "DX50" | "video/mpeg" | "video/x-divx" => "mpeg4",
         // MFVideoFormat_MPEG2.
         "e06d8026" => "mpeg2video",
+        "MPG1" | "MP1V" => "mpeg1video",
+        "H263" | "video/x-h263" => "h263",
+        "theo" | "video/x-theora" => "theora",
         "WMV3" => "wmv3",
         "WVC1" => "vc1",
         "MJPG" | "image/jpeg" => "mjpeg",
@@ -147,6 +173,13 @@ pub fn codec_name(system: &str) -> String {
         "00000162" => "wmapro",
         "00002000" | "audio/x-ac3" => "ac3",
         "audio/x-vorbis" => "vorbis",
+        // WAVE_FORMAT_MPEG, the others by GStreamer's names.
+        "00000050" => "mp2",
+        "audio/x-eac3" => "eac3",
+        "audio/x-dts" | "00002001" | "00000008" => "dts",
+        "audio/x-true-hd" => "truehd",
+        "audio/x-alac" | "00006c61" => "alac",
+        "audio/x-wma" => "wma",
         other => return other.to_ascii_lowercase(),
     }
     .to_string()
@@ -325,6 +358,158 @@ impl AudioTrim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filter::reftool::ffmpeg;
+
+    /// The visible luma of a picture.
+    fn luma(v: &VideoInfo, p: &Nv12Picture) -> Vec<u8> {
+        (0..v.height).flat_map(|r| &p.data[((r + v.offset_y) * v.stride + v.offset_x) as usize..][..v.width as usize]).copied().collect()
+    }
+
+    /// FFmpeg's pictures of a 160x96 file (their luma), one after the other, and their times,
+    /// which count from the first of all streams.
+    fn reference(ff: &crate::filter::reftool::RefFfmpeg, f: &str) -> (Vec<u8>, Vec<f64>) {
+        let yuv = ff.run(&["-v", "error", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]);
+        let crc = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a", "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000", "-f", "framecrc", "-"]);
+        let times: Vec<f64> = String::from_utf8_lossy(&crc).lines().filter_map(|l| l.strip_prefix("0,")).map(|l| l.split(',').nth(1).unwrap().trim().parse::<f64>().unwrap() / 1000.0).collect();
+        let pictures = yuv.chunks_exact(160 * 96 * 3 / 2).flat_map(|p| p[..160 * 96].iter().copied()).collect::<Vec<u8>>();
+        assert_eq!(pictures.len(), times.len() * 160 * 96, "{f}");
+        (pictures, times)
+    }
+
+    /// Which of `all` the picture is.
+    fn which(all: &[u8], size: usize, luma: &[u8]) -> usize {
+        let far = |f: &[u8]| f.iter().zip(luma).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>();
+        all.chunks_exact(size).enumerate().min_by_key(|(_, f)| far(f)).unwrap().0
+    }
+
+    /// In the containers the system reads, each picture has FFmpeg's time, also after seeks,
+    /// which land at or before the asked time.
+    #[test]
+    fn times_are_ffmpegs_in_the_systems_containers() {
+        let Some(ff) = ffmpeg() else { return };
+        for (name, codecs) in [
+            ("a.ts", ["-c:v", "libx264", "-c:a", "aac"]),
+            ("b.ts", ["-c:v", "mpeg2video", "-c:a", "mp2"]),
+            ("c.mpg", ["-c:v", "mpeg2video", "-c:a", "mp2"]),
+            ("d.mpg", ["-c:v", "mpeg1video", "-c:a", "mp2"]),
+            ("e.avi", ["-c:v", "mjpeg", "-c:a", "libmp3lame"]),
+            ("f.avi", ["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
+            #[cfg(target_os = "linux")] // Windows doesn't read FLV
+            ("g.flv", ["-c:v", "libx264", "-c:a", "aac"]),
+            #[cfg(windows)]
+            ("h.wmv", ["-c:v", "wmv2", "-c:a", "wmav2"]),
+        ] {
+            let f = ff.path(name);
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=8", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8"], &codecs[..], &["-g", "25", "-pix_fmt", "yuv420p", &f]].concat());
+            let (want, times) = reference(&ff, &f);
+            let size = 160 * 96;
+            let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+            for at in [None, Some(3.3), Some(0.5), Some(6.1), Some(7.5), Some(0.0)] {
+                if let Some(at) = at {
+                    r.seek(at).unwrap();
+                }
+                let (mut n, mut first) = (0, None::<f64>);
+                while let Some(p) = r.next_picture().unwrap() {
+                    let k = which(&want, size, &luma(r.video.as_ref().unwrap(), &p));
+                    first.get_or_insert(p.time);
+                    n += 1;
+                    // After a seek the first pictures may lack those they build on.
+                    if at.is_none_or(|at| p.time >= at) {
+                        // Windows may land among pictures it gives one too late.
+                        let off = if cfg!(windows) && at.is_some() && name.ends_with(".mpg") { 0.0421 } else { 0.0021 };
+                        assert!((p.time - times[k]).abs() < off, "{name} from {at:?}: picture {k} at {:.4}, FFmpeg's {:.4}", p.time, times[k]);
+                    }
+                }
+                let first = first.unwrap();
+                eprintln!("{name} from {at:?}: {n} pictures from {first:.3}");
+                // Windows loses the last pictures of MPEG-1 and 2.
+                assert!(n + 2 >= times.iter().filter(|t| **t >= first - 0.01).count(), "{name} from {at:?}: {n} pictures from {first}");
+                assert!(first <= at.unwrap_or(0.0).max(times[0]) + 0.0021, "{name} from {at:?}: landed at {first}");
+            }
+            let d = r.duration.unwrap();
+            assert!((d - 8.0).abs() < 0.15, "{name}: {d} s");
+        }
+    }
+
+    /// An MP4 whose video's edit list is `edits` (seconds it plays, seconds it starts at).
+    fn edited(path: &str, edits: &[(f64, f64)]) {
+        fn find(b: &[u8], from: usize, to: usize, kind: &[u8]) -> (usize, usize) {
+            let mut i = from;
+            while i < to {
+                let n = u32::from_be_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+                if &b[i + 4..i + 8] == kind {
+                    return (i, i + n);
+                }
+                i += n;
+            }
+            panic!("no {}", String::from_utf8_lossy(kind));
+        }
+        let mut b = std::fs::read(path).unwrap();
+        let moov = find(&b, 0, b.len(), b"moov");
+        assert_eq!(moov.1, b.len(), "moov is not at the end");
+        let trak = find(&b, moov.0 + 8, moov.1, b"trak");
+        let edts = find(&b, trak.0 + 8, trak.1, b"edts");
+        let mdia = find(&b, trak.0 + 8, trak.1, b"mdia");
+        let scale = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as f64;
+        let movie = scale(find(&b, moov.0 + 8, moov.1, b"mvhd").0 + 20);
+        let media = scale(find(&b, mdia.0 + 8, mdia.1, b"mdhd").0 + 20);
+        let mut e = Vec::new();
+        for (secs, from) in edits {
+            e.extend(((secs * movie).round() as u32).to_be_bytes());
+            e.extend(((from * media).round() as i32).to_be_bytes());
+            e.extend([0, 1, 0, 0]);
+        }
+        let mut list = ((e.len() + 24) as u32).to_be_bytes().to_vec();
+        list.extend(b"edts");
+        list.extend(((e.len() + 16) as u32).to_be_bytes());
+        list.extend(b"elst");
+        list.extend([0; 4]);
+        list.extend((edits.len() as u32).to_be_bytes());
+        list.extend(e);
+        let more = list.len() as i64 - (edts.1 - edts.0) as i64;
+        b.splice(edts.0..edts.1, list);
+        for at in [moov.0, trak.0] {
+            let n = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as i64 + more;
+            b[at..at + 4].copy_from_slice(&(n as u32).to_be_bytes());
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    /// Every part of an edit list is played, in order, as FFmpeg plays it.
+    #[test]
+    fn edit_lists_of_several_parts_play_like_ffmpeg() {
+        let Some(ff) = ffmpeg() else { return };
+        for (name, bf, edits) in [
+            ("a.mp4", "0", &[(1.0, 2.0), (0.52, 4.0)][..]),
+            ("b.mp4", "2", &[(1.0, 2.08), (0.52, 4.08), (0.8, 5.0)]),
+            ("c.mp4", "2", &[(1.0, 3.0), (1.2, 0.5), (0.4, 3.2)]),
+        ] {
+            let f = ff.path(name);
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=6", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=3", "-c:v", "libx264", "-bf", bf, "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", &f]);
+            edited(&f, edits);
+            let (want, times) = reference(&ff, &f);
+            let mut r = Reader::open(std::path::Path::new(&f), true, true).unwrap();
+            let size = 160 * 96;
+            for at in [0.0, 1.3, 0.2] {
+                if at > 0.0 {
+                    r.seek(at).unwrap();
+                }
+                let (mut got, mut n) = (Vec::new(), 0);
+                while let Some(p) = r.next_picture().unwrap() {
+                    let l = luma(r.video.as_ref().unwrap(), &p);
+                    if p.time < at {
+                        continue;
+                    }
+                    got.push(p.time);
+                    let k = times.iter().position(|t| (t - p.time).abs() < 0.002).unwrap_or_else(|| panic!("{name} from {at}: a picture at {:.4}, FFmpeg's at {times:?}", p.time));
+                    assert!(want[k * size..][..size] == l, "{name} from {at}: the picture at {:.3} is another (like {})", p.time, which(&want, size, &l));
+                    n += 1;
+                }
+                eprintln!("{name} from {at}: {n} pictures");
+                assert_eq!(n, times.iter().filter(|t| **t >= at - 1e-4).count(), "{name} from {at}: at {got:?}, FFmpeg's {times:?}");
+            }
+        }
+    }
 
     #[test]
     fn trims_like_ffmpeg() {

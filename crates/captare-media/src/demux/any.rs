@@ -81,6 +81,15 @@ impl Demuxer {
         })
     }
 
+    /// Of the packet last given: which part of the track it is in, from 0 (an edit list may have
+    /// several: decoders begin anew with each), and whether FFmpeg decodes it without showing it.
+    pub fn last_packet(&self) -> (u32, bool) {
+        match self {
+            Demuxer::Mp4(r) => r.last_packet(),
+            Demuxer::Mkv(_) => (0, false),
+        }
+    }
+
     /// Whether this is Matroska / WebM (millisecond times).
     pub fn is_matroska(&self) -> bool {
         matches!(self, Demuxer::Mkv(_))

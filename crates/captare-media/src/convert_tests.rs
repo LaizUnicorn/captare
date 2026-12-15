@@ -699,6 +699,45 @@ fn undecodable_video_is_an_error() {
     }
 }
 
+/// Sound nothing here decodes stops every conversion that would lose it, names the format and
+/// leaves no file; a format without sound is made all the same.
+#[test]
+fn undecodable_sound_is_an_error() {
+    let Some(ff) = ffmpeg() else { return };
+    let clip = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1:sample_rate=48000", "-ac", "2", "-strict", "-2", "-pix_fmt", "yuv420p"];
+    for (name, codec, args) in [
+        ("a.mkv", "dts", &["-c:v", "libx264", "-c:a", "dca"][..]),
+        ("a.mp4", "dts", &["-c:v", "libx264", "-c:a", "dca"]),
+        ("a.ts", "dts", &["-c:v", "libx264", "-c:a", "dca"]),
+        ("a.avi", "dts", &["-c:v", "mpeg4", "-c:a", "dca"]),
+        ("b.mkv", "truehd", &["-c:v", "libx264", "-c:a", "truehd"]),
+        ("c.mkv", "flac", &["-c:v", "libx264", "-c:a", "flac"]),
+        ("b.ts", "mp2", &["-c:v", "libx264", "-c:a", "mp2"]),
+        ("b.mpg", "mp2", &["-c:v", "mpeg2video", "-c:a", "mp2"]),
+        ("b.avi", "mp3", &["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
+        ("d.mka", "dts", &["-vn", "-c:a", "dca"]),
+    ] {
+        let f = ff.path(name);
+        ff.run(&[&clip[..], args, &[&f]].concat());
+        crate::decode::lacking::without("dts,truehd,flac,mp2,mp3", || {
+            for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::WebmAv1, Preset::Mp3, Preset::Wav, Preset::Opus] {
+                let out = ff.path("out");
+                let e = ours(&f, &out, &Options::new(preset)).expect_err(&format!("{name} to {preset:?}"));
+                let text = format!("{e:#}");
+                assert!(text.contains(name) && text.contains(&format!("can't decode its sound ({codec})")), "{name} to {preset:?}: {text}");
+                assert!(!Path::new(&out).exists(), "{name} to {preset:?}: a file was left");
+            }
+            let e = crate::play::sound(Path::new(&f), 0.0, &AtomicBool::new(false), &mut Vec::new()).unwrap_err();
+            assert!(format!("{e:#}").contains(&format!("can't decode its sound ({codec})")), "{name}: {e:#}");
+            if name != "d.mka" {
+                let gif = ff.path("a.gif");
+                ours(&f, &gif, &Options::new(Preset::Gif)).unwrap_or_else(|e| panic!("{name} to GIF: {e:#}"));
+                assert!(crate::play::picture_at(Path::new(&f), 0.0, 64).unwrap().is_some(), "{name}: no thumbnail");
+            }
+        });
+    }
+}
+
 /// Formats Windows' decoders take and then fail on say so as well; nothing is written.
 #[cfg(windows)]
 #[test]

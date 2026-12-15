@@ -55,7 +55,7 @@ jobs:
           sha256=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
           dir="$RUNNER_TEMP/ref-ffmpeg"
           mkdir -p "$dir"
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$dir/$file" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$file"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$file" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$file"
           echo "$sha256  $dir/$file" | sha256sum -c -
           tar -xJf "$dir/$file" -C "$dir" --no-same-owner --strip-components=2 "${file%.tar.xz}/bin/ffmpeg"
           rm "$dir/$file"
@@ -72,7 +72,7 @@ jobs:
           dir="$RUNNER_TEMP/fate-aac"
           mkdir -p "$dir"
           while read -r sha256 file; do
-            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$dir/$file" "https://fate-suite.ffmpeg.org/aac/$file"
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$file" "https://fate-suite.ffmpeg.org/aac/$file"
             echo "$sha256  $dir/$file" | sha256sum -c -
           done <<'EOF'
           f5b3271f340162096a153a87e8b67c7e1b69f5c3198a6c6e525daa86ca548bb9 al_sbr_ps_04_new.mp4
@@ -195,8 +195,8 @@ jobs:
         run: |
           mkdir -p target/tools/appimage
           cd target/tools/appimage
-          curl -fsSL --retry 3 -o appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-          curl -fsSL --retry 3 -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          curl -fsSL --retry 5 --retry-all-errors -o appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL --retry 5 --retry-all-errors -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
           sha256sum -c - <<'SUMS'
           ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
           2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64

@@ -1770,7 +1770,7 @@ pub(crate) fn autorotate_from(rotation: f64) -> u32 {
 
 /// FFmpeg's codec name (`avcodec_get_name`) for a track, also for codecs captare-media does
 /// not know by their container id (matroska.c `ff_mkv_codec_tags`, isom.c tables).
-fn codec_name(t: &Track) -> &'static str {
+pub(crate) fn codec_name(t: &Track) -> &'static str {
     if t.codec != Codec::Other {
         return t.codec.name();
     }
@@ -1816,8 +1816,10 @@ fn codec_name(t: &Track) -> &'static str {
         "jpeg" | "mjpa" | "AVDJ" | "dmb1" => "mjpeg",
         "s263" | "h263" | "H263" => "h263",
         "apch" | "apcn" | "apcs" | "apco" | "ap4h" | "ap4x" => "prores",
-        "ac-3" => "ac3",
-        "ec-3" => "eac3",
+        "ac-3" | "mp4a.A5" => "ac3",
+        "ec-3" | "mp4a.A6" => "eac3",
+        "mp4a.A9" | "mp4a.AC" | "dtsc" | "dtsh" | "dtsl" | "dtse" | "dtsx" => "dts",
+        "mlpa" => "truehd",
         "alac" => "alac",
         "samr" => "amr_nb",
         "sawb" => "amr_wb",

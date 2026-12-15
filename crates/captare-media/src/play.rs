@@ -146,18 +146,27 @@ impl StreamColour {
     pub(crate) fn scale_options(self, v: &VideoInfo) -> ScaleOptions {
         match self.0 {
             Some(c) => ScaleOptions {
-                src_chroma_loc: ChromaLoc::from_av(c.chroma_loc),
+                src_chroma_loc: if c.chroma_loc == 0 { siting(&v.codec) } else { ChromaLoc::from_av(c.chroma_loc) },
                 matrix: ColorMatrix::from_av(c.matrix),
-                src_full_range: c.full_range.unwrap_or(false),
+                src_full_range: c.full_range.unwrap_or(v.codec == "mjpeg"),
                 ..ScaleOptions::default()
             },
             None => ScaleOptions {
-                src_chroma_loc: if matches!(v.codec.as_str(), "h264" | "hevc") { ChromaLoc::Left } else { ChromaLoc::Unspecified },
+                src_chroma_loc: if matches!(v.codec.as_str(), "h264" | "hevc") { ChromaLoc::Left } else { siting(&v.codec) },
                 matrix: if v.bt709 { ColorMatrix::Bt709 } else { ColorMatrix::Bt601 },
-                src_full_range: v.full_range,
+                src_full_range: v.full_range || v.codec == "mjpeg",
                 ..ScaleOptions::default()
             },
         }
+    }
+}
+
+/// Where the older formats' decoders in FFmpeg say the chroma samples are; their streams don't.
+fn siting(codec: &str) -> ChromaLoc {
+    match codec {
+        "mpeg4" | "mpeg2video" | "vc1" | "wmv3" => ChromaLoc::Left,
+        "mpeg1video" | "mjpeg" | "h263" | "theora" => ChromaLoc::Center,
+        _ => ChromaLoc::Unspecified,
     }
 }
 
