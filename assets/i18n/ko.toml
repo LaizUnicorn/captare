@@ -1843,7 +1843,13 @@
 "Clear the entire history?" = "전체 기록을 지울까요?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "기록 목록에서 항목 {n}개를 모두 섬네일 및 링크와 함께 제거합니다. 디스크의 파일과 업로드된 파일은 삭제되지 않습니다. 이 작업은 되돌릴 수 없습니다." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "기록 목록에서 항목 {n}개를 모두 섬네일 및 링크와 함께 제거합니다." }
+
+"Files on disk and uploaded files are not deleted." = "디스크의 파일과 업로드된 파일은 삭제되지 않습니다."
+
+"This cannot be undone." = "이 작업은 되돌릴 수 없습니다."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "기록을 지울 수 없음"
@@ -7457,3 +7463,11 @@
 "Debug Log…" = "디버그 로그…"
 "Save Report…" = "보고서 저장…"
 "Display Diagnostics…" = "디스플레이 진단…"
+
+"delete" = "삭제"
+
+"Type {word} to confirm" = "확인하려면 {word}을(를) 입력하세요"
+
+"Type {word} to Clear History" = "기록을 지우기 전에 {word} 입력"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "홈의 기록 지우기에서 먼저 이 단어를 입력하도록 해 실수로 기록이 지워지지 않게 합니다. 끄면: 예 또는 아니요만 묻습니다"

@@ -1858,7 +1858,13 @@
 "Clear the entire history?" = "Limpar todo o histórico?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Isso remove {n} entrada da lista do histórico, junto com sua miniatura e links. Os arquivos no disco e os arquivos enviados não são excluídos. Isso não pode ser desfeito.", other = "Isso remove todas as {n} entradas da lista do histórico, junto com suas miniaturas e links. Os arquivos no disco e os arquivos enviados não são excluídos. Isso não pode ser desfeito." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Isso remove {n} entrada da lista do histórico, junto com sua miniatura e links.", other = "Isso remove todas as {n} entradas da lista do histórico, junto com suas miniaturas e links." }
+
+"Files on disk and uploaded files are not deleted." = "Os arquivos no disco e os arquivos enviados não são excluídos."
+
+"This cannot be undone." = "Isso não pode ser desfeito."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Não é possível limpar o histórico"
@@ -7472,3 +7478,11 @@
 "Debug Log…" = "Log de depuração…"
 "Save Report…" = "Salvar relatório…"
 "Display Diagnostics…" = "Diagnóstico de telas…"
+
+"delete" = "excluir"
+
+"Type {word} to confirm" = "Digite {word} para confirmar"
+
+"Type {word} to Clear History" = "Digitar {word} para limpar o histórico"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Limpar histórico no Início pede que a palavra seja digitada primeiro, para que um descuido não o esvazie. Desativado: um simples sim ou não"

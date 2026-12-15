@@ -193,6 +193,7 @@ fn delete(name: String, cx: &mut App) {
             crate::ui::confirm::Confirm {
                 title: tr("Delete Preset").into(),
                 heading: trf!("Delete the preset \"{name}\"?", name),
+                warning: Vec::new(),
                 message: tr("Tasks that use it switch to the first remaining preset.").into(),
                 details: Vec::new(),
                 changes: Vec::new(),

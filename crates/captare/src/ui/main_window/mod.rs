@@ -230,7 +230,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 archive_key_draft: String::new(),
                 archive_key_error: None,
                 settings_search: (0, String::new()),
-                settings_section: None,
+                settings_section: crate::debug_hooks::value(crate::debug_hooks::SETTINGS_SECTION),
                 #[cfg(debug_assertions)]
                 test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
                     Some((n, i)) => (n.to_string(), i.parse().ok()),
@@ -739,6 +739,13 @@ impl MainWindow {
                     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                     if !mw.history.is_empty() && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         mw.history_scroll.scroll_to_item(row, gpui::ScrollStrategy::Top);
+                    }
+                }
+                #[cfg(debug_assertions)]
+                if crate::debug_hooks::flag(crate::debug_hooks::CLEAR_HISTORY) {
+                    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !mw.history.is_empty() && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        history::clear_history(AppState::config(cx).history.type_to_clear, cx);
                     }
                 }
                 #[cfg(debug_assertions)]

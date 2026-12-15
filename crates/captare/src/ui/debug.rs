@@ -136,6 +136,7 @@ impl LogWindow {
             let spec = crate::ui::confirm::Confirm {
                 title: tr("Debug Log").into(),
                 heading: tr("Upload the Log?").into(),
+                warning: Vec::new(),
                 message: trf!("The messages shown go to {destination}, where anyone with the link may be able to read them. Passwords, keys and tokens are hidden, but file and window names are in there.", destination = dest),
                 details: Vec::new(),
                 changes: Vec::new(),
@@ -402,6 +403,7 @@ pub fn tell_about_crash(report: PathBuf, cx: &mut App) {
         let spec = crate::ui::confirm::Confirm {
             title: tr("Crash Report").into(),
             heading: tr("Captare Closed Unexpectedly").into(),
+            warning: Vec::new(),
             message: tr("The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into(),
             details,
             changes: Vec::new(),

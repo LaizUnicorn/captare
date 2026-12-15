@@ -1878,6 +1878,7 @@ async fn confirm_batch(files: &[PathBuf], settings: &UploadSettings, cx: &mut As
         crate::ui::confirm::Confirm {
             title: tr("Upload").into(),
             heading,
+            warning: Vec::new(),
             message,
             details,
             changes: Vec::new(),

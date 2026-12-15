@@ -1858,7 +1858,13 @@
 "Clear the entire history?" = "Очистить всю историю?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Будет удалена {n} запись из списка истории вместе с миниатюрой и ссылками. Файлы на диске и загруженные файлы не удаляются. Это действие нельзя отменить.", few = "Будут удалены все {n} записи из списка истории вместе с миниатюрами и ссылками. Файлы на диске и загруженные файлы не удаляются. Это действие нельзя отменить.", many = "Будут удалены все {n} записей из списка истории вместе с миниатюрами и ссылками. Файлы на диске и загруженные файлы не удаляются. Это действие нельзя отменить." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Будет удалена {n} запись из списка истории вместе с миниатюрой и ссылками.", few = "Будут удалены все {n} записи из списка истории вместе с миниатюрами и ссылками.", many = "Будут удалены все {n} записей из списка истории вместе с миниатюрами и ссылками." }
+
+"Files on disk and uploaded files are not deleted." = "Файлы на диске и загруженные файлы не удаляются."
+
+"This cannot be undone." = "Это действие нельзя отменить."
+
+"“{word}”" = "«{word}»"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Не удаётся очистить историю"
@@ -7472,3 +7478,11 @@
 "Debug Log…" = "Журнал отладки…"
 "Save Report…" = "Сохранить отчёт…"
 "Display Diagnostics…" = "Диагностика экранов…"
+
+"delete" = "удалить"
+
+"Type {word} to confirm" = "Введите {word} для подтверждения"
+
+"Type {word} to Clear History" = "Вводить {word} для очистки истории"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Очистка истории на главной сначала просит ввести слово, чтобы историю нельзя было очистить случайно. Если выключено, достаточно ответить «да» или «нет»"

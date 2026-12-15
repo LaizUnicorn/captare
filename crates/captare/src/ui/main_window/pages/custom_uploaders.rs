@@ -333,6 +333,7 @@ impl MainWindow {
             crate::ui::confirm::Confirm {
                 title: tr("Delete Custom Uploader").into(),
                 heading: trf!("Delete \"{name}\"?", name),
+                warning: Vec::new(),
                 message: tr("The .sxcu file is removed from the uploaders folder.").into(),
                 details: vec![row.path.display().to_string()],
                 changes: Vec::new(),

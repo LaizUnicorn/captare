@@ -210,11 +210,11 @@ impl NativeHotkeys {
                     std::thread::sleep(std::time::Duration::from_millis(15));
                 }
                 while let Ok(ev) = events.try_recv() {
-                    if ev.state() == HotKeyState::Pressed {
-                        if let Some(id) = ids.get(&ev.id()).cloned() {
-                            let cb = cb.clone();
-                            std::thread::spawn(move || cb(id));
-                        }
+                    if ev.state() == HotKeyState::Pressed
+                        && let Some(id) = ids.get(&ev.id()).cloned()
+                    {
+                        let cb = cb.clone();
+                        std::thread::spawn(move || cb(id));
                     }
                 }
                 loop {
