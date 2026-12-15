@@ -58,6 +58,13 @@ pub fn from_core(c: captare_core::effects::Rgba) -> Rgba {
 }
 
 impl Theme {
+    /// The danger colour for text: moved a little toward the text colour, so red words
+    /// read as well as the rest on light and dark backgrounds (about 5.5:1 with the
+    /// default themes, where plain danger is 3.7:1).
+    pub fn danger_text(&self) -> Rgba {
+        mix(self.danger, self.text, 0.3)
+    }
+
     /// Breeze Dark-like defaults.
     pub fn dark_default() -> Theme {
         let accent = hex(0x3daee9);

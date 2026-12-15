@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "¿Borrar todo el historial?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Esto quita {n} entrada de la lista del historial, junto con su miniatura y sus enlaces. Los archivos en disco y los archivos subidos no se eliminan. Esta acción no se puede deshacer.", other = "Esto quita las {n} entradas de la lista del historial, junto con sus miniaturas y enlaces. Los archivos en disco y los archivos subidos no se eliminan. Esta acción no se puede deshacer." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Esto quita {n} entrada de la lista del historial, junto con su miniatura y sus enlaces.", other = "Esto quita las {n} entradas de la lista del historial, junto con sus miniaturas y enlaces." }
+
+"Files on disk and uploaded files are not deleted." = "Los archivos en disco y los archivos subidos no se eliminan."
+
+"This cannot be undone." = "Esta acción no se puede deshacer."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "No se puede borrar el historial"

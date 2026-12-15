@@ -1845,7 +1845,13 @@
 "Clear the entire history?" = "전체 기록을 지울까요?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "기록 목록에서 항목 {n}개를 모두 섬네일 및 링크와 함께 제거합니다. 디스크의 파일과 업로드된 파일은 삭제되지 않습니다. 이 작업은 되돌릴 수 없습니다." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "기록 목록에서 항목 {n}개를 모두 섬네일 및 링크와 함께 제거합니다." }
+
+"Files on disk and uploaded files are not deleted." = "디스크의 파일과 업로드된 파일은 삭제되지 않습니다."
+
+"This cannot be undone." = "이 작업은 되돌릴 수 없습니다."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "기록을 지울 수 없음"

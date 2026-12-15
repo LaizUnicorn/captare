@@ -1844,7 +1844,13 @@
 "Clear the entire history?" = "Wyczyścić całą historię?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Spowoduje to usunięcie {n} wpisu z listy historii wraz z jego miniaturą i łączami. Pliki na dysku i przesłane pliki nie zostaną usunięte. Tej operacji nie można cofnąć.", few = "Spowoduje to usunięcie wszystkich {n} wpisów z listy historii wraz z ich miniaturami i łączami. Pliki na dysku i przesłane pliki nie zostaną usunięte. Tej operacji nie można cofnąć.", many = "Spowoduje to usunięcie wszystkich {n} wpisów z listy historii wraz z ich miniaturami i łączami. Pliki na dysku i przesłane pliki nie zostaną usunięte. Tej operacji nie można cofnąć." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Spowoduje to usunięcie {n} wpisu z listy historii wraz z jego miniaturą i łączami.", few = "Spowoduje to usunięcie wszystkich {n} wpisów z listy historii wraz z ich miniaturami i łączami.", many = "Spowoduje to usunięcie wszystkich {n} wpisów z listy historii wraz z ich miniaturami i łączami." }
+
+"Files on disk and uploaded files are not deleted." = "Pliki na dysku i przesłane pliki nie zostaną usunięte."
+
+"This cannot be undone." = "Tej operacji nie można cofnąć."
+
+"“{word}”" = "„{word}”"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Nie można wyczyścić historii"

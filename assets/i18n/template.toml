@@ -1107,6 +1107,10 @@
 "Installed" = "Installed"
 
 # crates/captare/src/ui/confirm.rs
+# Note: the word to type to confirm, in your language's quotation marks.
+"“{word}”" = "“{word}”"
+
+# crates/captare/src/ui/confirm.rs
 "Type {word} to confirm" = "Type {word} to confirm"
 
 # crates/captare/src/ui/confirm.rs
@@ -2721,6 +2725,30 @@
 "Content" = "Content"
 
 # crates/captare/src/ui/main_window/history.rs
+"Clear History" = "Clear History"
+
+# crates/captare/src/ui/main_window/history.rs
+"Clear the entire history?" = "Clear the entire history?"
+
+# crates/captare/src/ui/main_window/history.rs
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "This removes {n} entry from the history list, along with its thumbnail and links.", other = "This removes all {n} entries from the history list, along with their thumbnails and links." }
+
+# crates/captare/src/ui/main_window/history.rs
+"This cannot be undone." = "This cannot be undone."
+
+# crates/captare/src/ui/main_window/history.rs
+"Files on disk and uploaded files are not deleted." = "Files on disk and uploaded files are not deleted."
+
+# crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"delete" = "delete"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot clear the history" = "Cannot clear the history"
+
+# crates/captare/src/ui/main_window/history.rs
+"Cannot clear the history: {error}" = "Cannot clear the history: {error}"
+
+# crates/captare/src/ui/main_window/history.rs
 "More Actions" = "More Actions"
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/tools_extra/ops.rs
@@ -2740,24 +2768,6 @@
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Home"
-
-# crates/captare/src/ui/main_window/history.rs
-"Clear History" = "Clear History"
-
-# crates/captare/src/ui/main_window/history.rs
-"Clear the entire history?" = "Clear the entire history?"
-
-# crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone.", other = "This removes all {n} entries from the history list, along with their thumbnails and links. Files on disk and uploaded files are not deleted. This cannot be undone." }
-
-# crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/settings.rs
-"delete" = "delete"
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Cannot clear the history"
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history: {error}" = "Cannot clear the history: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
 "Load from Link" = "Load from Link"

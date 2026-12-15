@@ -1,20 +1,24 @@
-//! Small confirmation dialog: a heading, a message, an optional "don't ask again"
-//! checkbox, an optional word to type and two buttons. Closing the window counts as
-//! "cancel".
+//! Small confirmation dialog: a heading, a warning in red, a message, an optional "don't
+//! ask again" checkbox, an optional word to type and two buttons. Closing the window
+//! counts as "cancel". It opens where the last one with its title was left, at the size it
+//! was left; the first time it takes the height its text needs.
 
 use futures::channel::oneshot;
-use gpui::{App, Context, FocusHandle, Focusable as _, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, FocusHandle, Focusable as _, HighlightStyle, KeyDownEvent, Pixels, ScrollHandle, SharedString, StyledText, Window, div, prelude::*, px};
 
 use crate::i18n::tr;
-use crate::theme::Theme;
+use crate::theme::{Theme, with_alpha};
 use crate::ui::changelog::changelog_link;
-use crate::ui::scroll::scrolls;
+use crate::ui::scroll::{bar, scrolls};
 use crate::ui::widgets::*;
 
 pub struct Confirm {
     /// Window title (" - Captare" is appended).
     pub title: String,
     pub heading: String,
+    /// What can't be taken back, each line a sentence: shown first, in red, so it is seen
+    /// at once.
+    pub warning: Vec<String>,
     pub message: String,
     /// Extra lines shown in a muted box under the message (e.g. file names).
     pub details: Vec<String>,
@@ -34,6 +38,15 @@ pub struct Confirm {
 pub fn typed_matches(typed: &str, word: &str) -> bool {
     let (typed, word) = (typed.trim(), word.trim());
     !word.is_empty() && typed.to_lowercase() == word.to_lowercase()
+}
+
+/// "Type “delete” to confirm" and where the quoted word is in it, to show it in red.
+fn type_prompt(word: &str) -> (String, std::ops::Range<usize>) {
+    // TRANSLATORS: the word to type to confirm, in your language's quotation marks.
+    let quoted = trf!("“{word}”", word = word);
+    let template = tr("Type {word} to confirm");
+    let (before, after) = template.split_once("{word}").unwrap_or((template, ""));
+    (format!("{before}{quoted}{after}"), before.len()..before.len() + quoted.len())
 }
 
 /// The user's answer.
@@ -60,6 +73,8 @@ struct ConfirmView {
     typing: Option<gpui::Subscription>,
     /// What is typed matches the word (always true without one).
     unlocked: bool,
+    /// The scrolling body: its one child is everything above the buttons.
+    body: ScrollHandle,
 }
 
 impl ConfirmView {
@@ -69,6 +84,36 @@ impl ConfirmView {
             let _ = tx.send(Answer { confirmed, dismissed, checked: self.checked && !dismissed });
         }
         window.remove_window();
+    }
+
+    /// Make the window as tall as its text, measured once it is drawn (the first time it
+    /// opens: after that it keeps the size it was left at). Never past the screen's bottom.
+    fn fit(&self, window: &mut Window, cx: &App) {
+        let Some(content) = self.body.bounds_for_item(0) else { return };
+        let extra = content.size.height - self.body.bounds().size.height;
+        if extra.abs() < px(1.0) {
+            return;
+        }
+        let now = window.viewport_size();
+        let room = window.display(cx).map(|d| d.bounds().bottom() - window.bounds().top());
+        let want = fitted_height(now.height, extra, MIN.1, room);
+        if want != now.height {
+            log::debug!("\"{}\" fits its text: {} px tall", self.spec.heading, f32::from(want));
+            window.resize(gpui::size(now.width, want));
+        }
+    }
+}
+
+/// The smallest the dialog gets (without a changelog).
+const MIN: (f32, f32) = (360.0, 180.0);
+
+/// `now` grown (or shrunk) by `extra`, but no shorter than `min` and, when the screen's
+/// room below the window's top is known, no taller than that.
+fn fitted_height(now: Pixels, extra: Pixels, min: f32, room: Option<Pixels>) -> Pixels {
+    let want = (now + extra).ceil().max(px(min));
+    match room {
+        Some(r) if r > px(min) => want.min(r),
+        _ => want,
     }
 }
 
@@ -82,6 +127,7 @@ impl Render for ConfirmView {
 impl ConfirmView {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
+        let red = t.danger_text();
         // The word to type: a field, and the confirm button only works once it matches.
         let typed_field = self.spec.type_to_confirm.clone().map(|word| {
             let (state, field) = text_field(gpui::ElementId::Name("confirm-typed".into()), String::new(), "", window, cx);
@@ -90,27 +136,48 @@ impl ConfirmView {
                 state.read(cx).focus_handle(cx).focus(window, cx);
             }
             self.unlocked = typed_matches(state.read(cx).as_str(), &word);
+            let (prompt, at) = type_prompt(&word);
+            let word_style = HighlightStyle { color: Some(hsla(red)), font_weight: Some(gpui::FontWeight::SEMIBOLD), ..Default::default() };
             div()
                 .flex()
                 .flex_none()
                 .flex_col()
-                .gap_1()
-                .pt_1()
-                .child(div().text_sm().child(soft_wrap(&trf!("Type {word} to confirm", word = word))))
-                .child(div().w(px(240.0)).max_w_full().child(field))
+                .gap_1p5()
+                .pt_2()
+                .child(div().text_sm().child(StyledText::new(prompt).with_highlights([(at, word_style)])))
+                .child(div().w(px(260.0)).max_w_full().child(field))
         });
         let unlocked = self.unlocked;
         let s = &self.spec;
         let mut body = div()
-            .id("confirm-body")
-            .flex_1()
-            .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .p_5()
-            .child(div().flex_none().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(&s.heading)))
-            .child(div().flex_none().text_color(t.text_muted).child(soft_wrap(&s.message)));
+            .child(div().flex_none().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(soft_wrap(&s.heading)));
+        if !s.warning.is_empty() {
+            // The look of the app's error notices, with the text itself in red.
+            let mut box_ = div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded(px(t.radius))
+                .border_1()
+                .border_color(with_alpha(t.danger, 0.5))
+                .bg(with_alpha(t.danger, 0.1))
+                .text_color(red)
+                .font_weight(gpui::FontWeight::MEDIUM);
+            for line in &s.warning {
+                box_ = box_.child(div().child(soft_wrap(line)));
+            }
+            body = body.child(box_);
+        }
+        if !s.message.is_empty() {
+            body = body.child(div().flex_none().text_color(t.text_muted).child(soft_wrap(&s.message)));
+        }
         if !s.details.is_empty() {
             let mut list = div().id("confirm-details").flex().flex_col().gap_0p5().p_2().rounded_md().bg(t.bg_alt).text_sm().flex_none().max_h(px(110.0));
             for d in &s.details {
@@ -165,6 +232,13 @@ impl ConfirmView {
         }
         body = body.children(typed_field);
         let kind = if s.danger { ButtonKind::Danger } else { ButtonKind::Primary };
+        // Long texts (other languages, a small window) scroll; the buttons stay. With a
+        // changelog only that scrolls (the wheel would move both at once).
+        let body = if s.changes.is_empty() {
+            div().id("confirm-body").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.body).child(body.flex_none()).child(bar("confirm-body", &self.body)).into_any_element()
+        } else {
+            body.flex_1().min_h_0().overflow_hidden().into_any_element()
+        };
         window_root(&t)
             .track_focus(&self.focus)
             // A key still held from before the question (the Enter or Delete that led to it)
@@ -176,12 +250,11 @@ impl ConfirmView {
                 "enter" if v.unlocked => v.finish(true, false, w),
                 _ => {}
             }))
-            // Long texts (other languages) scroll; the buttons stay.
-            // With a changelog only that scrolls (the wheel would move both at once).
-            .child(if s.changes.is_empty() { scrolls("confirm-body", body).into_any_element() } else { body.overflow_hidden().into_any_element() })
+            .child(body)
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .justify_end()
                     .gap_2()
                     .p_3()
@@ -221,18 +294,49 @@ pub fn raise(heading: &str, cx: &mut App) -> bool {
     })
 }
 
+/// A first guess at the height the dialog's text needs at `width`, so the window opens
+/// close to it; [`ConfirmView::fit`] then measures the real text.
+fn estimated_height(spec: &Confirm, width: f32) -> f32 {
+    // Average glyph widths of the UI font at 14 px (text_sm: 12 px) and line heights.
+    let lines = |text: &str, glyph: f32| -> f32 {
+        let per_line = ((width - 40.0) / glyph).max(10.0);
+        text.lines().map(|l| (l.chars().count() as f32 / per_line).ceil().max(1.0)).sum()
+    };
+    let mut h = 20.0 + 28.0 + 20.0; // padding, heading, padding
+    if !spec.warning.is_empty() {
+        h += 12.0 + 18.0 + spec.warning.iter().map(|w| lines(w, 7.4) * 21.0).sum::<f32>() + 4.0 * (spec.warning.len() - 1) as f32;
+    }
+    if !spec.message.is_empty() {
+        h += 12.0 + lines(&spec.message, 7.0) * 21.0;
+    }
+    if !spec.details.is_empty() {
+        h += 12.0 + (16.0 + 18.0 * spec.details.len() as f32).min(110.0);
+    }
+    if spec.checkbox.is_some() {
+        h += 12.0 + 24.0;
+    }
+    if spec.type_to_confirm.is_some() {
+        h += 12.0 + 8.0 + 18.0 + 6.0 + 32.0;
+    }
+    h + 57.0 // the buttons' bar
+}
+
 /// Open the dialog. Resolves once the user answers or closes the window.
 pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     let (tx, rx) = oneshot::channel();
-    let h = 190.0 + if spec.details.is_empty() { 0.0 } else { 90.0 } + if spec.checkbox.is_some() { 34.0 } else { 0.0 } + if spec.type_to_confirm.is_some() { 66.0 } else { 0.0 };
-    let (w, h, min) = if spec.changes.is_empty() { (460.0, h, (360.0, 180.0)) } else { (560.0, h + 330.0, (420.0, 400.0)) };
+    let (w, h, min) = if spec.changes.is_empty() { (460.0, estimated_height(&spec, 460.0), MIN) } else { (560.0, estimated_height(&spec, 560.0) + 330.0, (420.0, 400.0)) };
     let opts = crate::ui::window::tool_window_options(&spec.title, w, h, min, cx);
     log::debug!("{}asking: {}", crate::trail::current(), spec.heading);
-    let res = crate::ui::window::open_dialog(cx, opts, move |window, cx| {
+    let res = crate::ui::window::open_remembered_dialog(cx, opts, move |window, cx, restored| {
         let unlocked = spec.type_to_confirm.is_none();
-        let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle(), typing: None, unlocked });
+        let fits = !restored && spec.changes.is_empty();
+        let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle(), typing: None, unlocked, body: ScrollHandle::new() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
+        if fits {
+            let v = view.clone();
+            window.on_next_frame(move |window, cx| v.read(cx).fit(window, cx));
+        }
         let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |_, cx| {
             v2.update(cx, |v, _| {
@@ -264,5 +368,24 @@ mod tests {
         // An empty word never unlocks anything by accident.
         assert!(!typed_matches("", " "));
         assert!(typed_matches("LÖSCHEN", "löschen"));
+    }
+
+    #[test]
+    fn the_word_to_type_is_quoted() {
+        let (prompt, at) = type_prompt("delete");
+        assert_eq!(prompt, "Type “delete” to confirm");
+        assert_eq!(&prompt[at], "“delete”");
+    }
+
+    #[test]
+    fn the_dialog_grows_to_its_text_but_stays_on_the_screen() {
+        // Too short by 64 px: grown; with room for only 300 px: 300.
+        assert_eq!(fitted_height(px(250.0), px(63.4), MIN.1, Some(px(900.0))), px(314.0));
+        assert_eq!(fitted_height(px(250.0), px(63.4), MIN.1, Some(px(300.0))), px(300.0));
+        // Taller than it needs: shrunk, never below the minimum.
+        assert_eq!(fitted_height(px(400.0), px(-100.0), MIN.1, None), px(300.0));
+        assert_eq!(fitted_height(px(250.0), px(-200.0), MIN.1, None), px(MIN.1));
+        // A screen with less room than the minimum doesn't make it smaller than that.
+        assert_eq!(fitted_height(px(250.0), px(40.0), MIN.1, Some(px(100.0))), px(290.0));
     }
 }

@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "Очистити всю історію?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Буде вилучено {n} запис зі списку історії разом із мініатюрою та посиланнями. Файли на диску й вивантажені файли не видаляються. Цю дію неможливо скасувати.", few = "Буде вилучено всі {n} записи зі списку історії разом із мініатюрами та посиланнями. Файли на диску й вивантажені файли не видаляються. Цю дію неможливо скасувати.", many = "Буде вилучено всі {n} записів зі списку історії разом із мініатюрами та посиланнями. Файли на диску й вивантажені файли не видаляються. Цю дію неможливо скасувати." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Буде вилучено {n} запис зі списку історії разом із мініатюрою та посиланнями.", few = "Буде вилучено всі {n} записи зі списку історії разом із мініатюрами та посиланнями.", many = "Буде вилучено всі {n} записів зі списку історії разом із мініатюрами та посиланнями." }
+
+"Files on disk and uploaded files are not deleted." = "Файли на диску й вивантажені файли не видаляються."
+
+"This cannot be undone." = "Цю дію неможливо скасувати."
+
+"“{word}”" = "«{word}»"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Не вдається очистити історію"

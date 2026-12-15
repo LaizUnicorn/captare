@@ -1859,7 +1859,13 @@
 "Clear the entire history?" = "Gesamten Verlauf leeren?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Dadurch wird {n} Eintrag mitsamt Vorschaubild und Links aus dem Verlauf entfernt. Dateien auf der Festplatte und hochgeladene Dateien werden nicht gelöscht. Dies kann nicht rückgängig gemacht werden.", other = "Dadurch werden alle {n} Einträge mitsamt Vorschaubildern und Links aus dem Verlauf entfernt. Dateien auf der Festplatte und hochgeladene Dateien werden nicht gelöscht. Dies kann nicht rückgängig gemacht werden." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Dadurch wird {n} Eintrag mitsamt Vorschaubild und Links aus dem Verlauf entfernt.", other = "Dadurch werden alle {n} Einträge mitsamt Vorschaubildern und Links aus dem Verlauf entfernt." }
+
+"Files on disk and uploaded files are not deleted." = "Dateien auf der Festplatte und hochgeladene Dateien werden nicht gelöscht."
+
+"This cannot be undone." = "Dies kann nicht rückgängig gemacht werden."
+
+"“{word}”" = "„{word}“"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Verlauf kann nicht geleert werden"

@@ -1052,6 +1052,7 @@ fn ask_then(quit: fn(&mut App), cx: &mut App) {
     let spec = ui::confirm::Confirm {
         title: tr("Quit Captare").into(),
         heading: heading.into(),
+        warning: Vec::new(),
         message: tr("Quitting closes every editor, and there are edits that have not been saved, copied or uploaded.").into(),
         details: Vec::new(),
         changes: Vec::new(),

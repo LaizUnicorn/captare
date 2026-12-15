@@ -952,10 +952,8 @@ fn make_passive(hwnd: HWND, hide_from_capture: bool) {
         if let Err(e) = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) {
             log::warn!("an overlay window may stay invisible: {e}");
         }
-        if hide_from_capture {
-            if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
-                log::warn!("cannot hide an overlay window from capture: {e}");
-            }
+        if hide_from_capture && let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+            log::warn!("cannot hide an overlay window from capture: {e}");
         }
     }
 }

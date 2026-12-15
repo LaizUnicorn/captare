@@ -1844,7 +1844,13 @@
 "Clear the entire history?" = "Tüm geçmiş temizlensin mi?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "Bu işlem, geçmiş listesindeki {n} kaydın tümünü küçük resimleri ve bağlantılarıyla birlikte kaldırır. Diskteki dosyalar ve yüklenen dosyalar silinmez. Bu işlem geri alınamaz." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "Bu işlem, geçmiş listesindeki {n} kaydın tümünü küçük resimleri ve bağlantılarıyla birlikte kaldırır." }
+
+"Files on disk and uploaded files are not deleted." = "Diskteki dosyalar ve yüklenen dosyalar silinmez."
+
+"This cannot be undone." = "Bu işlem geri alınamaz."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Geçmiş temizlenemiyor"

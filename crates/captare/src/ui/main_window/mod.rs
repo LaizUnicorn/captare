@@ -742,6 +742,13 @@ impl MainWindow {
                     }
                 }
                 #[cfg(debug_assertions)]
+                if crate::debug_hooks::flag(crate::debug_hooks::CLEAR_HISTORY) {
+                    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !mw.history.is_empty() && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        history::clear_history(AppState::config(cx).history.type_to_clear, cx);
+                    }
+                }
+                #[cfg(debug_assertions)]
                 if let Some((name, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
                     let _ = name;
                     let pick = mw.history.iter().find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.first()).map(|e| e.id);

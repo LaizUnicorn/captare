@@ -33,6 +33,7 @@ struct KwinWindow {
     minimized: bool,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const JS_PRELUDE: &str = r#"
 function report(o) { callDBus("@SERVICE@", "@PATH@", "io.github.captare.Tools", "Report", JSON.stringify(o)); }
 function allWindows() { return workspace.windowList ? workspace.windowList() : workspace.clientList(); }

@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "履歴をすべて消去しますか？"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "履歴の一覧から {n} 件の項目を、サムネイルやリンクとともにすべて削除します。ディスク上のファイルとアップロード済みのファイルは削除されません。この操作は元に戻せません。" }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "履歴の一覧から {n} 件の項目を、サムネイルやリンクとともにすべて削除します。" }
+
+"Files on disk and uploaded files are not deleted." = "ディスク上のファイルとアップロード済みのファイルは削除されません。"
+
+"This cannot be undone." = "この操作は元に戻せません。"
+
+"“{word}”" = "「{word}」"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "履歴を消去できません"

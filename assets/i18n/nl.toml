@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "De volledige geschiedenis wissen?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Hiermee wordt {n} item uit de geschiedenislijst verwijderd, samen met de miniatuur en links. Bestanden op schijf en geüploade bestanden worden niet verwijderd. Dit kan niet ongedaan worden gemaakt.", other = "Hiermee worden alle {n} items uit de geschiedenislijst verwijderd, samen met hun miniaturen en links. Bestanden op schijf en geüploade bestanden worden niet verwijderd. Dit kan niet ongedaan worden gemaakt." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Hiermee wordt {n} item uit de geschiedenislijst verwijderd, samen met de miniatuur en links.", other = "Hiermee worden alle {n} items uit de geschiedenislijst verwijderd, samen met hun miniaturen en links." }
+
+"Files on disk and uploaded files are not deleted." = "Bestanden op schijf en geüploade bestanden worden niet verwijderd."
+
+"This cannot be undone." = "Dit kan niet ongedaan worden gemaakt."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Kan de geschiedenis niet wissen"
