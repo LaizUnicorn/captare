@@ -14,6 +14,19 @@ pub(crate) fn asm(width: u32) -> Option<&'static str> {
     (!width.div_ceil(16).is_multiple_of(8)).then_some("AVX2")
 }
 
+/// Say in the test output whether `what`, compared with all the processor has, covered
+/// AVX-512. Written past the test harness, which hides what passing tests print.
+pub(crate) fn note_avx512(what: &str) {
+    use std::io::Write;
+    // What x264 asks for (common/cpu.c).
+    #[cfg(target_arch = "x86_64")]
+    let has = is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") && is_x86_feature_detected!("avx512cd") && is_x86_feature_detected!("avx512dq") && is_x86_feature_detected!("avx512vl");
+    #[cfg(not(target_arch = "x86_64"))]
+    let has = false;
+    let says = if has { "identical to FFmpeg's with AVX-512" } else { "AVX-512 NOT COVERED: this processor has none; identical to FFmpeg's without it" };
+    let _ = writeln!(std::io::stderr(), "x264 {what}: {says}");
+}
+
 /// x264's user-data SEI UUID (`x264_sei_version_write`).
 const X264_UUID: [u8; 16] = [0xdc, 0x45, 0xe9, 0xbd, 0xe6, 0xd9, 0x48, 0xb7, 0x96, 0x2c, 0xd8, 0x20, 0xd9, 0x23, 0xee, 0xef];
 

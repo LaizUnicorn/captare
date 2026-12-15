@@ -116,6 +116,18 @@ The wgpu renderer of gpui-ce, used by the Linux backend (Apache-2.0, see
 Drop these two copies (and their `[patch.crates-io]` entries) once upstream offers a
 software-rendering switch and software fallback on recovery.
 
+# x264 (git submodule, built with one change)
+
+`codecs/x264` is upstream's source (commit 0480cb0), unchanged. The build
+(`crates/captare-codecs/build/x264.rs`) compiles a copy of `common/x86/mc-c.c` without the
+line that sets `mbtree_propagate_list` to its AVX-512 version, so the AVX2 version is used;
+everything else keeps AVX-512. The AVX-512 one handles 8 macroblocks at a time and doesn't
+stop at the end of a row: at widths that aren't a multiple of 8 macroblocks (128 pixels) it
+takes in whatever memory follows, and the encoded stream depended on that.
+
+When updating x264, see whether upstream fixed it. The build stops if that line is no longer
+there exactly once.
+
 # OpenJPEG (ported, not vendored)
 
 `crates/captare-media/src/jpeg2000` is a Rust port of the decoding part of

@@ -247,6 +247,9 @@ mod tests {
                 assert!(dx == dy, "{name}: packet {i} data differs ({} vs {} bytes)", x.3.len(), y.3.len());
             }
             eprintln!("{w}x{h} {name}: {} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
+            if w == 256 {
+                crate::x264_banner::note_avx512(&format!("recording 256 pixels wide, {name}"));
+            }
         }
     }
 }

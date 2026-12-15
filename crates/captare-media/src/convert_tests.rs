@@ -473,6 +473,9 @@ fn matches_ffmpeg() {
             continue;
         }
         compare(&ff, c, &path(c.input), i);
+        if c.o.preset == Preset::Mp4H264 && c.o.width == Some(256) {
+            crate::x264_banner::note_avx512("conversion 256 pixels wide");
+        }
     }
 }
 
