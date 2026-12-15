@@ -438,6 +438,15 @@ impl Drop for HwEncoder {
                 let _ = s.Shutdown();
             }
         }
+        // NVIDIA's asynchronous encoders can still have a work item queued after Shutdown; it
+        // enters a lock the encoder's destructor frees (access violation in nvEncMFTH264x.dll /
+        // nvEncMFThevcx.dll), and nothing says when it has run. So the object is never
+        // destroyed: one reference stays until the process ends. Shutdown above has freed the
+        // encoding session. Bounded by use: the helper makes one encoder per recording or
+        // test encode, then exits.
+        if self.events.is_some() {
+            std::mem::forget(self.mft.clone());
+        }
     }
 }
 
@@ -452,6 +461,29 @@ pub fn vendors(hevc: bool) -> Vec<Vendor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An asynchronous encoder outlives its `HwEncoder` (see `Drop`): destroying it while its
+    /// last work item is queued crashed the process.
+    #[test]
+    fn asynchronous_encoders_are_not_destroyed() {
+        for hevc in [false, true] {
+            for v in vendors(hevc) {
+                let Ok(e) = HwEncoder::new(&HwSettings { vendor: v, hevc, width: 256, height: 256, fps: 30, quality: 23, gop: 60 }) else { continue };
+                if e.events.is_none() {
+                    continue;
+                }
+                let mine = e.mft.clone();
+                drop(e);
+                // SAFETY: one reference taken and given back on a live object.
+                let left = unsafe {
+                    let unknown = mine.cast::<windows::core::IUnknown>().unwrap();
+                    (unknown.vtable().AddRef)(unknown.as_raw());
+                    (unknown.vtable().Release)(unknown.as_raw())
+                };
+                assert!(left >= 3, "{v:?} hevc={hevc}: only the test's own two references are left ({left})");
+            }
+        }
+    }
 
     /// A short encode on this computer's hardware encoders, when there are any.
     #[test]
