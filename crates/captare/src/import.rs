@@ -178,6 +178,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                 Confirm {
                     title: tr("Image Metadata").into(),
                     heading,
+                    warning: Vec::new(),
                     message,
                     details,
                     changes: Vec::new(),

@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "Cancellare l'intera cronologia?"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { one = "Rimuove {n} voce dall'elenco della cronologia, insieme alla relativa miniatura e ai link. I file su disco e quelli caricati non vengono eliminati. L'operazione non può essere annullata.", other = "Rimuove tutte le {n} voci dall'elenco della cronologia, insieme alle relative miniature e ai link. I file su disco e quelli caricati non vengono eliminati. L'operazione non può essere annullata." }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { one = "Rimuove {n} voce dall'elenco della cronologia, insieme alla relativa miniatura e ai link.", other = "Rimuove tutte le {n} voci dall'elenco della cronologia, insieme alle relative miniature e ai link." }
+
+"Files on disk and uploaded files are not deleted." = "I file su disco e quelli caricati non vengono eliminati."
+
+"This cannot be undone." = "L'operazione non può essere annullata."
+
+"“{word}”" = "\"{word}\""
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Impossibile cancellare la cronologia"
@@ -7477,3 +7483,11 @@
 "Debug Log…" = "Registro di debug…"
 "Save Report…" = "Salva rapporto…"
 "Display Diagnostics…" = "Diagnostica schermi…"
+
+"delete" = "elimina"
+
+"Type {word} to confirm" = "Digita {word} per confermare"
+
+"Type {word} to Clear History" = "Digitare {word} per cancellare la cronologia"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Cancella cronologia in Home chiede prima di digitare la parola, così una svista non può svuotarla. Disattivato: un semplice sì o no"

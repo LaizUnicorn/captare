@@ -18,12 +18,9 @@ fn secure_open(opts: &mut OpenOptions, mode: u32) -> &mut OpenOptions {
     opts
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| Error::io(path, e))?;
-    #[cfg(not(unix))]
-    let _ = (path, mode);
-    Ok(())
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| Error::io(path, e))
 }
 
 use crate::{Error, Result};

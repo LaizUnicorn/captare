@@ -172,10 +172,15 @@ fn due(last_check: u64, now: chrono::DateTime<chrono::Local>, minutes: u32) -> b
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallKind {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     AppImage,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Arch,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Deb,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Rpm,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Flatpak,
     #[cfg_attr(not(windows), allow(dead_code))]
     WindowsSetup,
@@ -708,6 +713,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
     let spec = crate::ui::confirm::Confirm {
         title: tr("Update").into(),
         heading,
+        warning: Vec::new(),
         message: if installs {
             trf!("You have {current}. Download and install the new version now? Captare restarts when it's done.", current = current())
         } else {

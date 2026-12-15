@@ -248,6 +248,73 @@ fn star_disc(inset: f32, size: f32, icon_size: f32, t: &Theme) -> gpui::Div {
         .child(icon("star", t.warning, icon_size))
 }
 
+/// The word typed to clear the history, in the interface's language: the dialog shows it,
+/// checks it and Settings names it, all from here.
+pub(crate) fn clear_history_word() -> &'static str {
+    // TRANSLATORS: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
+    tr("delete")
+}
+
+/// Ask whether to clear the whole history (the word to type unless Settings asks for a plain
+/// yes or no), then clear it: entries and thumbnails only, files stay.
+pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
+    let hist = AppState::get(cx).history.clone();
+    cx.spawn(async move |mw, cx| {
+        let h2 = hist.clone();
+        let n = cx
+            .background_spawn(async move { h2.lock().ok().and_then(|h| h.count().inspect_err(|e| log::error!("cannot count the history: {e:#}")).ok()).unwrap_or(0) })
+            .await;
+        if n == 0 {
+            log::info!("clear history: nothing to clear");
+            return;
+        }
+        let answer = crate::ui::confirm::ask(
+            crate::ui::confirm::Confirm {
+                title: tr("Clear History").into(),
+                heading: tr("Clear the entire history?").into(),
+                warning: vec![
+                    trn!("This removes {n} entry from the history list, along with its thumbnail and links.", "This removes all {n} entries from the history list, along with their thumbnails and links.", n),
+                    tr("This cannot be undone.").into(),
+                ],
+                message: tr("Files on disk and uploaded files are not deleted.").into(),
+                details: Vec::new(),
+                changes: Vec::new(),
+                confirm: tr("Clear History").into(),
+                cancel: tr("Cancel").into(),
+                danger: true,
+                checkbox: None,
+                // Unless Settings asks for a plain yes or no: the word must be typed.
+                type_to_confirm: type_to_clear.then(|| clear_history_word().to_string()),
+            },
+            cx,
+        )
+        .await;
+        if !answer.confirmed {
+            return;
+        }
+        // Entries and thumbnails only: files on disk stay.
+        let r = cx
+            .background_spawn(async move {
+                hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.clear()?;
+                crate::pipeline::remove_all_thumbnails();
+                anyhow::Ok(())
+            })
+            .await;
+        let _ = mw.update(cx, |mw, cx| {
+            if let Err(e) = r {
+                crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
+                mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
+            } else {
+                log::info!("history cleared ({n} entries)");
+            }
+            mw.close_preview();
+            mw.history.clear();
+            refresh_history(cx);
+        });
+    })
+    .detach();
+}
+
 impl MainWindow {
     /// Minimal history card: thumbnail (click to preview) and file name. Every action is
     /// in the right-click menu (also reachable from the "⋯" button shown on hover).
@@ -669,63 +736,7 @@ impl MainWindow {
             .flex_col()
             .gap_3()
             .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(view_button).child(
-                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| {
-                    let hist = AppState::get(cx).history.clone();
-                    cx.spawn(async move |mw, cx| {
-                        let h2 = hist.clone();
-                        let n = cx
-                            .background_spawn(async move { h2.lock().ok().and_then(|h| h.count().inspect_err(|e| log::error!("cannot count the history: {e:#}")).ok()).unwrap_or(0) })
-                            .await;
-                        if n == 0 {
-                            log::info!("clear history: nothing to clear");
-                            return;
-                        }
-                        let answer = crate::ui::confirm::ask(
-                            crate::ui::confirm::Confirm {
-                                title: tr("Clear History").into(),
-                                heading: tr("Clear the entire history?").into(),
-                                message: trn!(
-                                    "This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone.",
-                                    "This removes all {n} entries from the history list, along with their thumbnails and links. Files on disk and uploaded files are not deleted. This cannot be undone.",
-                                    n
-                                ),
-                                details: Vec::new(),
-                                changes: Vec::new(),
-                                confirm: tr("Clear History").into(),
-                                cancel: tr("Cancel").into(),
-                                danger: true,
-                                checkbox: None,
-                                // Unless Settings asks for a plain yes or no: the word must be typed.
-                                type_to_confirm: type_to_clear.then(|| tr("delete").to_string()),
-                            },
-                            cx,
-                        )
-                        .await;
-                        if !answer.confirmed {
-                            return;
-                        }
-                        // Entries and thumbnails only: files on disk stay.
-                        let r = cx
-                            .background_spawn(async move {
-                                hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.clear()?;
-                                crate::pipeline::remove_all_thumbnails();
-                                anyhow::Ok(())
-                            })
-                            .await;
-                        let _ = mw.update(cx, |mw, cx| {
-                            if let Err(e) = r {
-                                crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
-                                mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
-                            } else {
-                                log::info!("history cleared ({n} entries)");
-                            }
-                            mw.close_preview();
-                            mw.history.clear();
-                            refresh_history(cx);
-                        });
-                    })
-                    .detach();
-                })),
+                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| clear_history(type_to_clear, cx))),
             ))
             .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(
                 "hkind",

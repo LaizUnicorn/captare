@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "履歴をすべて消去しますか？"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "履歴の一覧から {n} 件の項目を、サムネイルやリンクとともにすべて削除します。ディスク上のファイルとアップロード済みのファイルは削除されません。この操作は元に戻せません。" }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "履歴の一覧から {n} 件の項目を、サムネイルやリンクとともにすべて削除します。" }
+
+"Files on disk and uploaded files are not deleted." = "ディスク上のファイルとアップロード済みのファイルは削除されません。"
+
+"This cannot be undone." = "この操作は元に戻せません。"
+
+"“{word}”" = "「{word}」"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "履歴を消去できません"
@@ -7477,3 +7483,11 @@
 "Debug Log…" = "デバッグログ…"
 "Save Report…" = "レポートを保存…"
 "Display Diagnostics…" = "ディスプレイ診断…"
+
+"delete" = "削除"
+
+"Type {word} to confirm" = "確認するには{word}と入力してください"
+
+"Type {word} to Clear History" = "履歴を消去する前に{word}と入力する"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "ホームの「履歴を消去」で、先にこの単語の入力を求めます。うっかり消去するのを防ぎます。オフ: はい・いいえだけで確認します"

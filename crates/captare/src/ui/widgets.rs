@@ -171,6 +171,11 @@ pub fn switch(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div
 
 /// A labelled settings row: label + description on the left, control on the right.
 pub fn row(title: impl Into<SharedString>, desc: Option<&str>, control: impl IntoElement, theme: &Theme) -> Div {
+    row_with(title.into(), desc, control, theme)
+}
+
+/// [`row`] with any element as its label (e.g. text with a word in red).
+pub fn row_with(title: impl IntoElement, desc: Option<&str>, control: impl IntoElement, theme: &Theme) -> Div {
     // Wraps on narrow windows: the control drops under its label instead of being clipped.
     div()
         .flex()
@@ -186,7 +191,7 @@ pub fn row(title: impl Into<SharedString>, desc: Option<&str>, control: impl Int
                 .flex_col()
                 .min_w(px(180.0))
                 .flex_1()
-                .child(div().text_sm().text_color(theme.text).child(title.into()))
+                .child(div().text_sm().text_color(theme.text).child(title))
                 .children(desc.map(|d| div().text_xs().text_color(theme.text_muted).child(d.to_string()))),
         )
         .child(div().flex().justify_end().min_w_0().max_w_full().child(control))

@@ -1860,7 +1860,13 @@
 "Clear the entire history?" = "清除全部历史记录？"
 
 # crates/captare/src/ui/main_window/history.rs
-"This removes {n} entry from the history list, along with its thumbnail and links. Files on disk and uploaded files are not deleted. This cannot be undone." = { other = "这会从历史记录列表中移除全部 {n} 个条目，以及它们的缩略图和链接。磁盘上的文件和已上传的文件不会被删除。此操作无法撤销。" }
+"This removes {n} entry from the history list, along with its thumbnail and links." = { other = "这会从历史记录列表中移除全部 {n} 个条目，以及它们的缩略图和链接。" }
+
+"Files on disk and uploaded files are not deleted." = "磁盘上的文件和已上传的文件不会被删除。"
+
+"This cannot be undone." = "此操作无法撤销。"
+
+"“{word}”" = "“{word}”"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "无法清除历史记录"
@@ -7477,3 +7483,11 @@
 "Debug Log…" = "调试日志…"
 "Save Report…" = "保存报告…"
 "Display Diagnostics…" = "显示器诊断…"
+
+"delete" = "删除"
+
+"Type {word} to confirm" = "输入{word}以确认"
+
+"Type {word} to Clear History" = "清除历史记录前输入{word}"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "主页上的“清除历史记录”会先要求输入这个词，以免误操作清空历史记录。关闭时：只需选择是或否"

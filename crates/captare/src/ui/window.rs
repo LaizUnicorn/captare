@@ -105,7 +105,7 @@ pub fn open<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, true, Some(Remember::All), build)
+    open_with(cx, opts, true, Some(Remember::All), |w, cx, _| build(w, cx))
 }
 
 /// [`open`] for a question: it opens where the last one like it was left, at the size its
@@ -115,7 +115,18 @@ pub fn open_dialog<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, true, Some(Remember::Place), build)
+    open_with(cx, opts, true, Some(Remember::Place), |w, cx, _| build(w, cx))
+}
+
+/// [`open`] for a question that comes back where the last one like it was left and at the
+/// size it was left. `build` learns whether it was (`false` the first time: the window may
+/// then fit itself to its text).
+pub fn open_remembered_dialog<V: 'static + gpui::Render>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App, bool) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    open_with(cx, opts, true, Some(Remember::All), build)
 }
 
 /// [`open`] for a window that merges the window buttons into its own top bar
@@ -125,7 +136,7 @@ pub fn open_bare<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, false, Some(Remember::All), build)
+    open_with(cx, opts, false, Some(Remember::All), |w, cx, _| build(w, cx))
 }
 
 /// [`open_bare`] for a window that places itself (the editor has its own setting for it).
@@ -134,7 +145,7 @@ pub fn open_bare_unremembered<V: 'static + gpui::Render>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, false, None, build)
+    open_with(cx, opts, false, None, |w, cx, _| build(w, cx))
 }
 
 fn open_with<V: 'static + gpui::Render>(
@@ -142,7 +153,7 @@ fn open_with<V: 'static + gpui::Render>(
     mut opts: WindowOptions,
     title_bar: bool,
     remember: Option<Remember>,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+    build: impl FnOnce(&mut gpui::Window, &mut App, bool) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
     let title = opts.titlebar.as_ref().and_then(|t| t.title.clone()).unwrap_or_default();
     // Room for the title bar Captare draws where the compositor draws none.
@@ -151,9 +162,7 @@ fn open_with<V: 'static + gpui::Render>(
         b.size.height += px(crate::ui::csd::BAR_H);
     }
     // Where it was left (saved with the title bar already in its size).
-    if let Some(r) = remember {
-        crate::ui::placement::apply(&title, r, &mut opts, cx);
-    }
+    let restored = remember.is_some_and(|r| crate::ui::placement::apply(&title, r, &mut opts, cx));
     log::debug!("{}window \"{title}\" opens", crate::trail::current());
     cx.open_window(opts, move |window, cx| {
         let key = title.to_string();
@@ -161,7 +170,7 @@ fn open_with<V: 'static + gpui::Render>(
         // Any window may be the only open one when the system switches to dark or light.
         crate::theme::Theme::follow_system(window.appearance(), cx);
         window.observe_window_appearance(|window, cx| crate::theme::Theme::follow_system(window.appearance(), cx)).detach();
-        let view = build(window, cx);
+        let view = build(window, cx, restored);
         if remember.is_some() {
             view.update(cx, |_, cx| cx.observe_window_bounds(window, move |_, window, cx| crate::ui::placement::note(&key, window, cx)).detach());
         }
