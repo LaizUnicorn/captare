@@ -99,6 +99,7 @@ api! {
     gst_discoverer_discover_uri: fn(Ptr, *const c_char, *mut Ptr) -> Ptr;
     gst_discoverer_info_get_duration: fn(Ptr) -> u64;
     gst_discoverer_info_get_video_streams: fn(Ptr) -> Ptr;
+    gst_discoverer_info_get_missing_elements_installer_details: fn(Ptr) -> *const *const c_char;
     gst_discoverer_info_get_audio_streams: fn(Ptr) -> Ptr;
     gst_discoverer_stream_info_get_caps: fn(Ptr) -> Ptr;
     gst_discoverer_stream_info_list_free: fn(Ptr) -> ();

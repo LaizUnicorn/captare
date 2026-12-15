@@ -186,7 +186,8 @@ Download a package from the [Releases page](../../releases):
 player) need no setup and no FFmpeg: they use Captare's own media helper, `captare-media`,
 which every package installs beside Captare. It is built from source with the x264, x265,
 libvpx, SVT-AV1, Opus, LAME and libwebp codecs. On Linux it records and decodes through
-GStreamer, which the packages install or recommend; on Windows through Media Foundation.
+GStreamer, which the packages install or recommend; on Windows through Media Foundation. VP9
+needs neither's decoder: Captare brings its own.
 
 **Optional Helpers**, used when installed: GStreamer's PipeWire plugin (screen recording on
 Wayland) and `gst-libav` / `gstreamer1.0-libav` (H.264, HEVC and AAC in previews and

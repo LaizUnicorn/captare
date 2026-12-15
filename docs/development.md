@@ -83,7 +83,7 @@ work on:
 | Feature | Programs |
 |---|---|
 | Screen recording on Linux | GStreamer with `gst-plugins-base` and `gst-plugins-good` (`ximagesrc` on X11, `pulsesrc` for sound), plus its PipeWire plugin on Wayland (`gst-plugin-pipewire` / `gstreamer1.0-pipewire` / `pipewire-gstreamer`) |
-| Video previews, thumbnails and conversions from other programs' files on Linux | GStreamer's decoders: `gst-libav` / `gstreamer1.0-libav` / `gstreamer1-plugin-libav` for H.264, HEVC and AAC, `gst-plugins-bad` for more |
+| Video previews, thumbnails and conversions from other programs' files on Linux | GStreamer's decoders: `gst-libav` / `gstreamer1.0-libav` / `gstreamer1-plugin-libav` for H.264, HEVC and AAC, `gst-plugins-bad` for more; VP9 needs none (libvpx is linked in) |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 

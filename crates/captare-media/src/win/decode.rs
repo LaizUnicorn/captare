@@ -10,13 +10,15 @@ use windows::core::{GUID, HSTRING};
 
 use super::mft::startup;
 use crate::types::{Codec, TrackKind};
-pub use crate::decode::{AudioInfo, Nv12Picture, VideoInfo};
+pub use crate::decode::{AudioInfo, Nv12Picture, UndecodableVideo, VideoInfo};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 
 pub struct Reader {
+    /// For messages.
+    name: String,
     reader: Option<IMFSourceReader>,
     pub video: Option<VideoInfo>,
     pub audio: Option<AudioInfo>,
@@ -24,8 +26,8 @@ pub struct Reader {
     pub duration: Option<f64>,
     video_done: bool,
     audio_done: bool,
-    /// Seconds to take off every picture time: an MP4 edit list's start, which FFmpeg applies
-    /// and Media Foundation applies on some Windows versions only (see `measure`).
+    /// Seconds to take off every time Windows gives: an MP4's edit list, which Windows is not
+    /// shown (see [`super::stream`]).
     video_shift: f64,
     audio_shift: f64,
     /// Seconds of sound before 0 (the encoder's priming) when read from the start.
@@ -37,8 +39,15 @@ pub struct Reader {
     /// Sound samples (per channel) still allowed out.
     audio_left: Option<u64>,
     audio_len: Option<f64>,
+    /// Whether Windows has decoded a picture yet.
+    pictured: bool,
+    /// What Windows calls the file's video, decoded or not.
+    video_codec: Option<String>,
     /// Sound from our own demuxer and decoders (MP4/MKV/WebM), trimmed as FFmpeg trims it.
     packet_sound: Option<PacketSound>,
+    /// Pictures from our own demuxer and libvpx, where Windows has no VP9 decoder.
+    #[cfg(feature = "worker")]
+    vp9: Option<crate::vp9::Vp9Pictures>,
 }
 
 // SAFETY: used from one thread at a time; MF objects are free-threaded (MTA).
@@ -82,28 +91,77 @@ impl Reader {
             None
         };
         let mf_audio = audio && packet_sound.is_none();
-        let mut r = if !video && !mf_audio {
-            // Only packet sound: no Media Foundation reader needed for pictures.
-            match Self::open_mf(path, false, false) {
-                Ok(r) => r,
-                Err(_) => Reader { reader: None, video: None, audio: None, duration: None, video_done: true, audio_done: true, video_shift: 0.0, audio_shift: 0.0, audio_lead: 0.0, audio_skip: 0, video_end: None, audio_left: None, audio_len: None, packet_sound: None },
-            }
-        } else {
-            match Self::open_mf(path, video, mf_audio) {
-                Ok(r) => r,
-                Err(e) if packet_sound.is_none() => return Err(e),
-                Err(_) => Reader { reader: None, video: None, audio: None, duration: None, video_done: true, audio_done: true, video_shift: 0.0, audio_shift: 0.0, audio_lead: 0.0, audio_skip: 0, video_end: None, audio_left: None, audio_len: None, packet_sound: None },
-            }
+        // Only packet sound: no Media Foundation reader needed, but for the length.
+        let (mut r, failed) = match Self::open_mf(path, video, mf_audio) {
+            Ok(r) => (r, None),
+            Err(e) => (Reader::empty(None), Some(e)),
         };
+        r.name = path.display().to_string();
+        #[cfg(feature = "worker")]
+        if video && r.video.is_none() {
+            match crate::vp9::Vp9Pictures::open(path) {
+                Ok(Some(p)) => {
+                    log::debug!("{}: Windows has no VP9 decoder here; libvpx decodes it", path.display());
+                    r.video = Some(p.info.clone());
+                    r.duration = r.duration.or(p.duration());
+                    r.vp9 = Some(p);
+                }
+                Ok(None) => {}
+                Err(e) => log::warn!("{}: {e:#}", path.display()),
+            }
+        }
         if let Some(p) = packet_sound {
             r.audio = Some(p.info.clone());
             r.duration = r.duration.or(p.duration);
             r.packet_sound = Some(p);
         }
+        if video && r.video.is_none()
+            && let Some(codec) = crate::decode::video_codec(path).or(r.video_codec.take())
+        {
+            let e = UndecodableVideo { codec };
+            if r.audio.is_none() {
+                return Err(anyhow::Error::new(e).context(path.display().to_string()));
+            }
+            log::warn!("{}: {e}; only its sound can be used", path.display());
+        }
         if r.video.is_none() && r.audio.is_none() {
-            bail!("{} has nothing Windows can decode", path.display());
+            return Err(failed.unwrap_or_else(|| anyhow!("{} has nothing Windows can decode", path.display())));
         }
         Ok(r)
+    }
+
+    /// Nothing selected, nothing read.
+    fn empty(reader: Option<IMFSourceReader>) -> Reader {
+        Reader {
+            name: String::new(),
+            reader,
+            video: None,
+            audio: None,
+            duration: None,
+            video_done: true,
+            audio_done: true,
+            video_shift: 0.0,
+            audio_shift: 0.0,
+            audio_lead: 0.0,
+            audio_skip: 0,
+            video_end: None,
+            audio_left: None,
+            audio_len: None,
+            pictured: false,
+            video_codec: None,
+            packet_sound: None,
+            #[cfg(feature = "worker")]
+            vp9: None,
+        }
+    }
+
+    /// Whether Media Foundation decodes the pictures and the sound (not our own decoders).
+    fn mf_streams(&self) -> (bool, bool) {
+        #[cfg(feature = "worker")]
+        let ours = self.vp9.is_some();
+        #[cfg(not(feature = "worker"))]
+        let ours = false;
+        (self.video.is_some() && !ours, self.audio.is_some() && self.packet_sound.is_none())
     }
 
     fn open_mf(path: &std::path::Path, video: bool, audio: bool) -> Result<Reader> {
@@ -128,15 +186,18 @@ impl Reader {
             if processing {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs).with_context(|| format!("Windows cannot open {}", path.display()))?;
+            let edits = mp4_edits(abs).unwrap_or_default();
+            let reader = if edits.boxes.is_empty() {
+                MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs)
+            } else {
+                MFCreateSourceReaderFromByteStream(&super::stream::without_edit_lists(abs, edits.boxes)?, &attrs)
+            }
+            .with_context(|| format!("Windows cannot open {}", path.display()))?;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-            let mut r = Reader { reader: Some(reader), video: None, audio: None, duration: None, video_done: !video, audio_done: !audio, video_shift: 0.0, audio_shift: 0.0, audio_lead: 0.0, audio_skip: 0, video_end: None, audio_left: None, audio_len: None, packet_sound: None };
-            // Before the decoders are set up, while the reader still gives the file's packets.
-            let edits = mp4_edits(abs).map(|e| {
-                let v = if video { r.measure(abs, VIDEO, e.video) } else { Measured { shift: e.video, lead: e.video } };
-                let a = if audio { r.measure(abs, AUDIO, e.audio) } else { Measured { shift: e.audio, lead: e.audio } };
-                (e, v, a)
-            });
+            let mut r = Reader { video_done: !video, audio_done: !audio, ..Reader::empty(Some(reader)) };
+            if video {
+                r.video_codec = r.mf()?.GetNativeMediaType(VIDEO, 0).and_then(|t| t.GetGUID(&MF_MT_SUBTYPE)).ok().map(|g| crate::decode::codec_name(&fourcc_name(&g)));
+            }
             if video && r.mf()?.SetStreamSelection(VIDEO, true).is_ok() {
                 r.video = r.setup_video().map_err(|e| log::debug!("no pictures from {}: {e:#}", path.display())).ok();
                 if r.video.is_none() {
@@ -157,56 +218,17 @@ impl Reader {
                     r.duration = Some(d as f64 / 1e7);
                 }
             }
-            if let Some((e, v, a)) = edits {
-                r.video_shift = v.shift;
-                r.audio_shift = a.shift;
-                r.audio_lead = a.lead;
-                r.video_end = e.video_len;
-                r.audio_len = e.audio_len;
-                if let Some(a) = &r.audio {
-                    r.audio_skip = (r.audio_lead * a.sample_rate as f64).round() as u64;
-                    r.audio_left = e.audio_len.map(|l| (l * a.sample_rate as f64).round() as u64);
-                }
-            }
-            if (video || audio) && r.video.is_none() && r.audio.is_none() {
-                bail!("{} has nothing Windows can decode", path.display());
+            r.video_shift = video_shift(abs, edits.video);
+            r.audio_shift = edits.audio.start - edits.audio.delay;
+            r.audio_lead = edits.audio.start;
+            r.video_end = edits.video.len.map(|l| edits.video.start + l - r.video_shift);
+            r.audio_len = edits.audio.len;
+            if let Some(a) = &r.audio {
+                r.audio_skip = (r.audio_lead * a.sample_rate as f64).round() as u64;
+                r.audio_left = r.audio_len.map(|l| (l * a.sample_rate as f64).round() as u64);
             }
             Ok(r)
         }
-    }
-
-    /// How far Windows' times on `stream` are ahead of FFmpeg's, for a track whose edit list
-    /// starts at `listed`. Some Windows versions apply MP4 edit lists and some don't (with the
-    /// same DLL version), so it is found out from the packets: see [`Reader::try_measure`].
-    /// `listed` when they don't tell.
-    fn measure(&mut self, path: &std::path::Path, stream: u32, listed: f64) -> Measured {
-        if listed > 0.0 {
-            match self.try_measure(path, stream, listed) {
-                Ok(Some(m)) => {
-                    log::debug!("{}: the edit list starts at {listed:.4} s; Windows' times are {:.4} s ahead", path.display(), m.shift);
-                    return m;
-                }
-                Ok(None) => log::debug!("{}: the packets don't tell whether Windows applies the edit list", path.display()),
-                Err(e) => log::debug!("{}: Windows' times could not be checked: {e:#}", path.display()),
-            }
-        }
-        Measured { shift: listed, lead: listed }
-    }
-
-    /// Compare Windows' packets with our demuxer's (which have FFmpeg's times), were the edit
-    /// list applied or not: at each of Windows' times we must have the same packet. `None` when
-    /// that rules out neither (or both): all packets alike, as in silence.
-    fn try_measure(&mut self, path: &std::path::Path, stream: u32, listed: f64) -> Result<Option<Measured>> {
-        let Some(mut ours) = Packets::open(path, stream == VIDEO)? else { return Ok(None) };
-        // SAFETY: valid reader; only this stream is read, then the reader is put back.
-        unsafe { self.mf()?.SetStreamSelection(stream, true)? };
-        let found = ours.compare(listed, || self.read(stream));
-        // SAFETY: as above. (A reader with no stream selected refuses to seek.)
-        unsafe {
-            self.mf()?.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(0i64))?;
-            self.mf()?.SetStreamSelection(stream, false)?;
-        }
-        found
     }
 
     unsafe fn setup_video(&mut self) -> Result<VideoInfo> {
@@ -214,6 +236,7 @@ impl Reader {
         unsafe {
             let native = self.mf()?.GetNativeMediaType(VIDEO, 0)?;
             let codec = crate::decode::codec_name(&fourcc_name(&native.GetGUID(&MF_MT_SUBTYPE)?));
+            crate::decode::check_system_has(&codec)?;
             let t = MFCreateMediaType()?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
@@ -285,14 +308,18 @@ impl Reader {
     pub fn seek(&mut self, secs: f64) -> Result<()> {
         if let Some(p) = &mut self.packet_sound {
             p.seek(secs)?;
-            // Windows' reader has nothing else to read (it may have no stream selected,
-            // and then refuses to seek).
-            if self.reader.is_none() || self.video.is_none() {
-                return Ok(());
-            }
         }
-        let shift = if self.video.is_some() { self.video_shift } else { self.audio_shift };
-        let media = if secs <= 0.0 { 0.0 } else { secs + shift };
+        #[cfg(feature = "worker")]
+        if let Some(p) = &mut self.vp9 {
+            p.seek(secs)?;
+        }
+        // Without a stream selected, Windows' reader refuses to seek.
+        let (video, audio) = self.mf_streams();
+        if !video && !audio {
+            return Ok(());
+        }
+        let shift = if video { self.video_shift } else { self.audio_shift };
+        let media = if secs <= 0.0 { 0.0 } else { (secs + shift).max(0.0) };
         if secs <= 0.0 {
             self.audio_skip = self.audio.as_ref().map_or(0, |a| (self.audio_lead * a.sample_rate as f64).round() as u64);
         } else {
@@ -311,8 +338,8 @@ impl Reader {
             }
             return Err(e).context("seeking");
         }
-        self.video_done = self.video.is_none();
-        self.audio_done = self.audio.is_none() || self.packet_sound.is_some();
+        self.video_done = !video;
+        self.audio_done = !audio;
         Ok(())
     }
 
@@ -349,11 +376,29 @@ impl Reader {
 
     /// The next picture, `None` at the end.
     pub fn next_picture(&mut self) -> Result<Option<Nv12Picture>> {
+        #[cfg(feature = "worker")]
+        if let Some(p) = &mut self.vp9 {
+            let pic = p.next()?;
+            if self.video.as_ref() != Some(&p.info) {
+                self.video = Some(p.info.clone());
+            }
+            return Ok(pic);
+        }
         if self.video_done {
             return Ok(None);
         }
-        match self.read(VIDEO)? {
+        let read = match self.read(VIDEO) {
+            // Windows takes some formats it can't decode (H.264 with 10 bits or 4:4:4), and
+            // only fails at the first picture.
+            Err(e) if !self.pictured => {
+                let codec = self.video.as_ref().map(|v| v.codec.clone()).unwrap_or_default();
+                return Err(e.context(UndecodableVideo { codec }).context(self.name.clone()));
+            }
+            r => r?,
+        };
+        match read {
             Some((data, time)) => {
+                self.pictured = true;
                 let v = self.video.as_ref().ok_or_else(|| anyhow!("no picture stream"))?;
                 let need = v.stride as usize * v.coded_height as usize * 3 / 2;
                 if data.len() < need {
@@ -542,123 +587,47 @@ impl PacketSound {
     }
 }
 
-/// Where an MP4/MOV's edit lists start each kind of track, in seconds of media time.
-/// Windows' times on one track against FFmpeg's.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Measured {
-    /// Seconds to take off Windows' times.
-    shift: f64,
-    /// Seconds of the track before 0, read from the start.
-    lead: f64,
+/// What a track's edit list plays, in seconds.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Edit {
+    /// Where the edit starts, in media time.
+    start: f64,
+    /// The empty edits before it: how late the track starts.
+    delay: f64,
+    /// How long it plays, when it is the last and the file says.
+    len: Option<f64>,
 }
 
-impl Measured {
-    /// Windows' first packet is at `first`, and its times are `shift` ahead.
-    fn new(first: f64, shift: f64) -> Measured {
-        Measured { shift, lead: (shift - first).max(0.0) }
-    }
-}
-
-/// The packets of a file's first video or sound track from our demuxer, with FFmpeg's times.
-struct Packets {
-    demuxer: crate::demux::any::Demuxer,
-    track: usize,
-    time_base: f64,
-    /// Bytes of a NAL length (H.264 and HEVC: Windows gives start codes in their place).
-    nal_length: Option<usize>,
-    /// Read so far: time and contents, and the last decoding time.
-    read: Vec<(f64, Vec<u8>)>,
-    dts: f64,
-}
-
-impl Packets {
-    fn open(path: &std::path::Path, video: bool) -> Result<Option<Packets>> {
-        let Some(demuxer) = crate::demux::any::Demuxer::open(path)? else { return Ok(None) };
-        let Some(track) = demuxer.tracks().iter().position(|t| if video { matches!(t.kind, TrackKind::Video { .. }) } else { matches!(t.kind, TrackKind::Audio { .. }) }) else { return Ok(None) };
-        let t = &demuxer.tracks()[track];
-        let time_base = t.time_base.num as f64 / t.time_base.den as f64;
-        // From avcC / hvcC.
-        let nal_length = match t.codec {
-            Codec::H264 => t.extradata.get(4).map(|b| (b & 3) as usize + 1),
-            Codec::Hevc => t.extradata.get(21).map(|b| (b & 3) as usize + 1),
-            _ => None,
-        };
-        Ok(Some(Packets { demuxer, track, time_base, nal_length, read: Vec::new(), dts: f64::MIN }))
-    }
-
-    /// Which of the two times `windows` gives its packets (contents and time, `None` at the
-    /// end): FFmpeg's, or `listed` ahead of them.
-    fn compare(&mut self, listed: f64, mut windows: impl FnMut() -> Result<Option<(Vec<u8>, f64)>>) -> Result<Option<Measured>> {
-        let shifts = [0.0, listed];
-        let (mut same, mut different) = ([false; 2], [false; 2]);
-        let mut first = None;
-        // The sound packets before a late edit aren't in our demuxer's output: read past them.
-        for _ in 0..5000 {
-            let Some((data, at)) = windows()? else { break };
-            let first = *first.get_or_insert(at);
-            for (i, shift) in shifts.iter().enumerate() {
-                match self.same_at(&data, at - shift)? {
-                    Some(true) => same[i] = true,
-                    Some(false) => different[i] = true,
-                    None => {}
-                }
-            }
-            match (different, same) {
-                ([true, true], _) => return Ok(None),
-                ([false, true], [true, _]) => return Ok(Some(Measured::new(first, shifts[0]))),
-                ([true, false], [_, true]) => return Ok(Some(Measured::new(first, shifts[1]))),
-                _ => {}
-            }
-        }
-        Ok(None)
-    }
-
-    /// Whether our packet at `time` is Windows' `data` (not when we have none at that time);
-    /// `None` before our first packet and after our last.
-    fn same_at(&mut self, data: &[u8], time: f64) -> Result<Option<bool>> {
-        // A packet is never shown before it is decoded: none at `time` comes after this.
-        while self.dts <= time + 1e-3 {
-            let Some((p, _)) = self.demuxer.next()? else {
-                self.dts = f64::MAX;
-                break;
-            };
-            if p.track == self.track {
-                self.dts = p.dts as f64 * self.time_base;
-                self.read.push((p.pts as f64 * self.time_base, p.data));
-            }
-        }
-        // Windows rounds to 100 ns, the file to its time base.
-        let Some((_, ours)) = self.read.iter().find(|(t, _)| (t - time).abs() < 1e-3) else {
-            let within = self.read.iter().any(|(t, _)| *t < time) && self.read.iter().any(|(t, _)| *t > time);
-            return Ok(within.then_some(false));
-        };
-        let Some(n) = self.nal_length else { return Ok(Some(ours == data)) };
-        let theirs = crate::types::annexb_nals(data);
-        let ours: Vec<&[u8]> = crate::types::length_nals(ours, n).into_iter().map(|n| &n[..n.iter().rposition(|b| *b != 0).map_or(0, |e| e + 1)]).collect();
-        // Windows may put the parameter sets in front of the packet's own NAL units.
-        Ok(Some(!ours.is_empty() && theirs.ends_with(&ours)))
-    }
-}
-
+/// Where an MP4/MOV's edit lists start each kind of track.
 #[derive(Debug, Default, PartialEq)]
 struct Edits {
-    video: f64,
-    audio: f64,
-    /// How long the edit plays, in seconds, when the file says.
-    video_len: Option<f64>,
-    audio_len: Option<f64>,
+    video: Edit,
+    audio: Edit,
+    /// Where the names of the file's `edts` boxes stand; none when no list moves anything.
+    boxes: Vec<u64>,
+}
+
+/// Seconds to take off the picture times the file stores: FFmpeg starts with the first picture
+/// at or after the edit's start (after its delay), which an edit between two pictures is not at.
+fn video_shift(path: &std::path::Path, edit: Edit) -> f64 {
+    if let Ok(Some(crate::demux::any::Demuxer::Mp4(d))) = crate::demux::any::Demuxer::open(path)
+        && let Some(i) = d.tracks().iter().position(|t| t.is_video())
+    {
+        let tb = d.tracks()[i].time_base;
+        return d.edit_shift(i) as f64 * tb.num as f64 / tb.den as f64;
+    }
+    edit.start - edit.delay
 }
 
 /// The first non-empty edit of the first video and first sound track of an MP4/MOV file,
-/// as FFmpeg's mov demuxer applies it (an empty first edit, a delay, is ignored here as
-/// Media Foundation already starts such tracks late).
+/// as FFmpeg's mov demuxer applies it.
 fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     // Find moov at the top level.
     let mut pos = 0u64;
-    let moov = loop {
+    let (moov_at, moov) = loop {
         if pos + 8 > len {
             return None;
         }
@@ -683,7 +652,7 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
             }
             let mut b = vec![0u8; (size - head) as usize];
             f.read_exact(&mut b).ok()?;
-            break b;
+            break (pos + head, b);
         }
         pos += size;
     };
@@ -708,55 +677,67 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
         }
         out
     }
-    let child = |b: &'_ [u8], k: &[u8]| -> Option<Vec<u8>> { boxes(b).into_iter().find(|(kind, _)| *kind == k).map(|(_, d)| d.to_vec()) };
+    fn child<'a>(b: &'a [u8], k: &[u8]) -> Option<&'a [u8]> {
+        boxes(b).into_iter().find(|(kind, _)| *kind == k).map(|(_, d)| d)
+    }
     let movie_scale = child(&moov, b"mvhd").and_then(|m| {
         let at = if m.first() == Some(&1) { 20 } else { 12 };
         Some(u32::from_be_bytes(m.get(at..at + 4)?.try_into().ok()?))
     });
     let mut e = Edits::default();
+    let (mut lists, mut moves) = (Vec::new(), false);
     let (mut got_v, mut got_a) = (false, false);
     for (kind, trak) in boxes(&moov) {
         if kind != b"trak" {
             continue;
         }
+        lists.extend(boxes(trak).iter().filter(|(kind, _)| *kind == b"edts").map(|(kind, _)| moov_at + (kind.as_ptr() as usize - moov.as_ptr() as usize) as u64));
         let Some(mdia) = child(trak, b"mdia") else { continue };
-        let Some(hdlr) = child(&mdia, b"hdlr") else { continue };
-        let Some(mdhd) = child(&mdia, b"mdhd") else { continue };
+        let Some(hdlr) = child(mdia, b"hdlr") else { continue };
+        let Some(mdhd) = child(mdia, b"mdhd") else { continue };
         let handler = hdlr.get(8..12)?;
         let timescale = if mdhd.first() == Some(&1) { u32::from_be_bytes(mdhd.get(20..24)?.try_into().ok()?) } else { u32::from_be_bytes(mdhd.get(12..16)?.try_into().ok()?) };
         if timescale == 0 {
             continue;
         }
-        let start = child(trak, b"edts").and_then(|edts| child(&edts, b"elst")).and_then(|elst| {
+        let mut edit = Edit::default();
+        if let Some(elst) = child(trak, b"edts").and_then(|edts| child(edts, b"elst")) {
             let v1 = elst.first() == Some(&1);
-            let n = u32::from_be_bytes(elst.get(4..8)?.try_into().ok()?) as usize;
-            let w = if v1 { 20 } else { 12 };
-            (0..n).find_map(|i| {
-                let o = 8 + i * w;
+            let n = elst.get(4..8).map_or(0, |n| u32::from_be_bytes(n.try_into().unwrap()) as usize);
+            // Durations are in the movie's time scale.
+            let secs = |d: u64| movie_scale.filter(|m| *m > 0).map(|m| d as f64 / m as f64);
+            for (i, entry) in elst.get(8..).unwrap_or_default().chunks_exact(if v1 { 20 } else { 12 }).take(n).enumerate() {
                 let (d, t) = if v1 {
-                    (u64::from_be_bytes(elst.get(o..o + 8)?.try_into().ok()?), i64::from_be_bytes(elst.get(o + 8..o + 16)?.try_into().ok()?))
+                    (u64::from_be_bytes(entry[..8].try_into().unwrap()), i64::from_be_bytes(entry[8..16].try_into().unwrap()))
                 } else {
-                    (u32::from_be_bytes(elst.get(o..o + 4)?.try_into().ok()?) as u64, i32::from_be_bytes(elst.get(o + 4..o + 8)?.try_into().ok()?) as i64)
+                    (u32::from_be_bytes(entry[..4].try_into().unwrap()) as u64, i32::from_be_bytes(entry[4..8].try_into().unwrap()) as i64)
                 };
-                // Only a single real edit says where the track ends.
-                (t >= 0).then_some((t, (n == 1 || (n == 2 && i == 1)).then_some(d)))
-            })
-        });
-        let secs = start.map_or(0, |s| s.0) as f64 / timescale as f64;
-        let len = start.and_then(|s| s.1).filter(|d| *d > 0).zip(movie_scale.filter(|m| *m > 0)).map(|(d, m)| d as f64 / m as f64);
+                if t < 0 {
+                    edit.delay += secs(d).unwrap_or(0.0);
+                    continue;
+                }
+                edit.start = t as f64 / timescale as f64;
+                // Only the last edit says where the track ends.
+                edit.len = if i + 1 == n && d > 0 { secs(d) } else { None };
+                moves |= i + 1 < n;
+                break;
+            }
+            moves |= edit.start > 0.0 || edit.delay > 0.0;
+        }
         match handler {
             b"vide" if !got_v => {
-                e.video = secs;
-                e.video_len = len;
+                e.video = edit;
                 got_v = true;
             }
             b"soun" if !got_a => {
-                e.audio = secs;
-                e.audio_len = len;
+                e.audio = edit;
                 got_a = true;
             }
             _ => {}
         }
+    }
+    if moves {
+        e.boxes = lists;
     }
     (got_v || got_a).then_some(e)
 }
@@ -765,21 +746,34 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sound_before_the_start_is_dropped_either_way() {
-        let p = 1024.0 / 48000.0;
-        // Windows without and with the edit list applied, and starting right at it.
-        assert_eq!(Measured::new(0.0, p), Measured { shift: p, lead: p });
-        assert_eq!(Measured::new(-p, 0.0), Measured { shift: 0.0, lead: p });
-        assert_eq!(Measured::new(0.0, 0.0), Measured { shift: 0.0, lead: 0.0 });
+    /// The packets of a file's first video or sound track from our demuxer: FFmpeg's times,
+    /// and the contents (NAL units for H.264 and HEVC, which Windows gives with start codes).
+    fn demuxed(path: &std::path::Path, video: bool) -> Vec<(f64, Vec<Vec<u8>>)> {
+        let mut d = crate::demux::any::Demuxer::open_known(path).unwrap();
+        let track = d.tracks().iter().position(|t| if video { t.is_video() } else { t.is_audio() }).unwrap();
+        let t = d.tracks()[track].clone();
+        // From avcC / hvcC.
+        let nal = match t.codec {
+            Codec::H264 => Some((t.extradata[4] & 3) as usize + 1),
+            Codec::Hevc => Some((t.extradata[21] & 3) as usize + 1),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        while let Some((p, _)) = d.next().unwrap() {
+            if p.track == track {
+                let parts = match nal {
+                    // The start codes hide trailing zeros.
+                    Some(n) => crate::types::length_nals(&p.data, n).into_iter().map(|n| n[..n.iter().rposition(|b| *b != 0).map_or(0, |e| e + 1)].to_vec()).collect(),
+                    None => vec![p.data],
+                };
+                out.push((p.pts as f64 * t.time_base.num as f64 / t.time_base.den as f64, parts));
+            }
+        }
+        out
     }
 
-    /// A packet as Windows gives it.
-    fn with_start_codes(data: &[u8], nal_length: Option<usize>) -> Vec<u8> {
-        match nal_length {
-            Some(n) => crate::types::length_nals(data, n).into_iter().flat_map(|n| [&[0, 0, 0, 1], n].concat()).collect(),
-            None => data.to_vec(),
-        }
+    fn fixed(t: impl Iterator<Item = f64>) -> String {
+        t.take(12).map(|t| format!("{t:.4}")).collect::<Vec<_>>().join(" ")
     }
 
     /// Without an edit list nothing is taken off: an MP4 without B-frames, one whose edit
@@ -795,10 +789,9 @@ mod tests {
         ] {
             let f = dir.path().join(name);
             run(&ff, &[&["-f", "lavfi", "-i", "testsrc2=size=160x120:rate=30:duration=2", "-pix_fmt", "yuv420p", "-c:v", "libx264"], &args[..], &[f.to_str().unwrap()]].concat());
-            assert_eq!(mp4_edits(&f).map_or(0.0, |e| e.video), 0.0, "{name}");
-            let mut ours = Packets::open(&f, true).unwrap().unwrap();
-            while ours.same_at(&[], ours.dts.max(0.0)).is_ok() && ours.dts < f64::MAX {}
-            let want = ours.read.iter().map(|(t, _)| *t).fold(f64::MAX, f64::min);
+            let e = mp4_edits(&f).unwrap();
+            assert!(e.video.start == 0.0 && e.video.delay == 0.0 && e.boxes.is_empty(), "{name}: {e:?}");
+            let want = demuxed(&f, true).iter().map(|(t, _)| *t).fold(f64::MAX, f64::min);
             assert!(start.is_nan() || want == start, "{name}: {want}");
             let mut r = Reader::open(&f, true, false).unwrap();
             let (mut n, mut first) = (0, None);
@@ -811,58 +804,66 @@ mod tests {
         }
     }
 
-    /// The packets tell whether Windows applies the edit list (nothing is assumed), the same
-    /// way for every file; in silence, where all packets are alike, they don't.
+    /// Every Windows gives the same times, FFmpeg's once the edit list is taken off: for each
+    /// packet FFmpeg has, Windows has the same one at that time, on every track. And the
+    /// pictures come out at those times.
     #[test]
-    fn edit_list_shift_is_measured() {
+    fn edit_lists_are_applied_here() {
         let Some(ff) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
         let src = ["-f", "lavfi", "-i", "testsrc2=size=160x120:rate=30:duration=3", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", "-pix_fmt", "yuv420p"];
-        let full = dir.path().join("full.mp4");
+        let full = path("full.mp4");
         run(&ff, &[&src[..], &["-c:v", "libx264", "-g", "60", "-c:a", "aac", full.to_str().unwrap()]].concat());
-        // A copy from inside a GOP: the edit starts long after the first packet.
-        let cut = dir.path().join("cut.mp4");
-        run(&ff, &["-ss", "1.3", "-i", full.to_str().unwrap(), "-c", "copy", cut.to_str().unwrap()]);
-        let hevc = dir.path().join("hevc.mp4");
-        run(&ff, &[&src[..], &["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac", hevc.to_str().unwrap()]].concat());
-        let mut applied = Vec::new();
-        for f in [&full, &cut, &hevc] {
-            let e = mp4_edits(f).unwrap();
-            for (stream, listed) in [(VIDEO, e.video), (AUDIO, e.audio)] {
-                assert!(listed > 0.0, "{}: no edit list on stream {stream:#x}", f.display());
-                // A fresh reader with nothing set up, as `open_with` measures.
-                let mut r = Reader::open_mf(f, false, false).unwrap();
-                let m = r.try_measure(f, stream, listed).unwrap().unwrap_or_else(|| panic!("{}: not found out, stream {stream:#x}", f.display()));
-                eprintln!("{}: stream {stream:#x} listed {listed:.4}: {m:?}", f.file_name().unwrap().to_string_lossy());
-                applied.push(m.shift == 0.0);
-            }
+        // Copies from inside a GOP: the edit starts long after the first packet.
+        for (name, at) in [("cut.mp4", "1.3"), ("cut.mov", "0.51")] {
+            run(&ff, &["-ss", at, "-i", full.to_str().unwrap(), "-c", "copy", path(name).to_str().unwrap()]);
         }
-        // Both kinds of Windows, from our own packets: times without the edit list applied
-        // (`listed` ahead, from the first packet stored), with it applied, and with it applied
-        // by starting at 0. Seen on this computer is only one of them.
-        for f in [&full, &cut, &hevc] {
-            let e = mp4_edits(f).unwrap();
-            for (video, listed) in [(true, e.video), (false, e.audio)] {
-                let feed = |shift: f64, from: f64| {
-                    let mut p = Packets::open(f, video).unwrap().unwrap();
-                    while p.same_at(&[], p.dts.max(0.0)).is_ok() && p.dts < f64::MAX {}
-                    let mut v = p.read.into_iter().filter(|(t, _)| *t >= from).map(|(t, d)| (with_start_codes(&d, p.nal_length), t + shift)).collect::<Vec<_>>().into_iter();
-                    Packets::open(f, video).unwrap().unwrap().compare(listed, || Ok(v.next())).unwrap().unwrap()
-                };
-                let name = format!("{} video {video}", f.display());
-                assert_eq!(feed(listed, f64::MIN).shift, listed, "{name}: not applied");
-                assert_eq!(feed(0.0, f64::MIN).shift, 0.0, "{name}: applied");
-                let m = feed(0.0, 0.0);
-                assert_eq!((m.shift, m.lead), (0.0, 0.0), "{name}: applied, from 0");
+        run(&ff, &["-ss", "1.3", "-i", full.to_str().unwrap(), "-c", "copy", "-movflags", "frag_keyframe+delay_moov", path("fragments.mp4").to_str().unwrap()]);
+        run(&ff, &[&src[..], &["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac", path("hevc.mp4").to_str().unwrap()]].concat());
+        // The pictures start late: an empty edit before the real one.
+        run(&ff, &["-i", full.to_str().unwrap(), "-itsoffset", "0.7", "-i", full.to_str().unwrap(), "-map", "0:a", "-map", "1:v", "-c", "copy", path("late.mp4").to_str().unwrap()]);
+        for name in ["full.mp4", "cut.mp4", "cut.mov", "fragments.mp4", "hevc.mp4", "late.mp4"] {
+            let f = path(name);
+            let e = mp4_edits(&f).unwrap();
+            assert!(!e.boxes.is_empty(), "{name}: {e:?}");
+            assert_eq!(name == "late.mp4", e.video.delay > 0.6, "{name}: {e:?}");
+            for (stream, edit) in [(VIDEO, e.video), (AUDIO, e.audio)] {
+                let ours = demuxed(&f, stream == VIDEO);
+                // A reader with nothing set up gives the file's packets.
+                let mut r = Reader::open_mf(&f, false, false).unwrap();
+                // SAFETY: valid reader.
+                unsafe { r.mf().unwrap().SetStreamSelection(stream, true).unwrap() };
+                let mut windows = Vec::new();
+                while let Some((data, at)) = r.read(stream).unwrap() {
+                    windows.push((at - if stream == VIDEO { r.video_shift } else { edit.start - edit.delay }, data));
+                }
+                let times = format!("{name}, stream {stream:#x}, {edit:?}\n  Windows {} packets: {}\n  FFmpeg {} packets: {}", windows.len(), fixed(windows.iter().map(|w| w.0)), ours.len(), fixed(ours.iter().map(|o| o.0)));
+                eprintln!("{times}");
+                for (t, parts) in &ours {
+                    // Windows rounds to 100 ns, the file to its time base. It may put the
+                    // parameter sets in front of the packet's own NAL units.
+                    let same = |data: &[u8]| if parts.len() == 1 && parts[0] == data { true } else { crate::types::annexb_nals(data).iter().map(|n| n.to_vec()).collect::<Vec<_>>().ends_with(parts) };
+                    let there = windows.iter().find(|(at, _)| (at - t).abs() < 1e-3);
+                    assert!(there.is_some_and(|(_, d)| same(d)), "no such packet at {t:.4}: {times}");
+                }
             }
+            if name == "hevc.mp4" && !crate::decode::lacking::hevc(&f) {
+                continue;
+            }
+            let mut want: Vec<f64> = demuxed(&f, true).iter().map(|(t, _)| *t).filter(|t| *t >= -1e-6).collect();
+            want.sort_by(f64::total_cmp);
+            let mut r = Reader::open(&f, true, true).unwrap();
+            let mut got = Vec::new();
+            while let Some(p) = r.next_picture().unwrap() {
+                if p.time >= -1e-3 {
+                    got.push(p.time);
+                }
+            }
+            let times = format!("{name}: {} pictures at {}, FFmpeg {} at {}", got.len(), fixed(got.iter().copied()), want.len(), fixed(want.iter().copied()));
+            eprintln!("{times}");
+            assert!(got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-3), "{times}");
         }
-        assert!(applied.iter().all(|a| *a == applied[0]), "{applied:?}");
-        let silent = dir.path().join("silent.mp4");
-        run(&ff, &["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:a", "aac", silent.to_str().unwrap()]);
-        let listed = mp4_edits(&silent).unwrap().audio;
-        let mut r = Reader::open_mf(&silent, false, false).unwrap();
-        eprintln!("silent.mp4: {:?}", r.try_measure(&silent, AUDIO, listed).unwrap());
-        assert!([0.0, listed].contains(&r.measure(&silent, AUDIO, listed).shift));
     }
 
     #[test]
@@ -910,14 +911,7 @@ mod tests {
             a.push("-shortest".into());
             a.push(out.to_string_lossy().into_owned());
             run(&ff, &a);
-            let (r, pics, samples, first, last) = match std::panic::catch_unwind(|| count(&out)) {
-                Ok(v) => v,
-                Err(_) if fourcc == "VP90" => {
-                    eprintln!("{name}: Windows has no VP9 decoder here (needs the Store extension); libvpx covers it");
-                    continue;
-                }
-                Err(e) => std::panic::resume_unwind(e),
-            };
+            let (r, pics, samples, first, last) = count(&out);
             let v = r.video.clone().unwrap();
             let au = r.audio.clone().unwrap();
             eprintln!("{name}: {v:?} {au:?} {pics} pictures {first:.3}-{last:.3}s, {samples} samples, duration {:?}", r.duration);

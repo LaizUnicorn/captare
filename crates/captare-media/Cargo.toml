@@ -12,7 +12,7 @@ default = []
 # Captare itself uses only the pure-Rust part (default-features = false).
 worker = ["platform", "dep:captare-codecs", "dep:image"]
 # Screen capture, Media Foundation (Windows), GStreamer (Linux).
-platform = ["dep:windows", "dep:libloading", "dep:zstd"]
+platform = ["dep:windows", "dep:windows-core", "dep:libloading", "dep:zstd"]
 
 [[bin]]
 name = "captare-media"
@@ -33,6 +33,8 @@ image = { workspace = true, optional = true }
 libloading = { version = "0.8", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+# What `#[windows::core::implement]` names in its code; part of `windows`.
+windows-core = { version = "0.61", optional = true }
 windows = { version = "0.61", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",

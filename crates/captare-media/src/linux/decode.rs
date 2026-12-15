@@ -10,7 +10,7 @@ use super::gst::*;
 use crate::decode::{AudioTrim, packet_samples};
 use crate::demux::any::Demuxer;
 use crate::types::{Codec, Rational, Track, TrackKind};
-pub use crate::decode::{AudioInfo, Nv12Picture, VideoInfo};
+pub use crate::decode::{AudioInfo, Nv12Picture, UndecodableVideo, VideoInfo};
 
 /// How long one picture or block of sound may take to arrive before the decoder counts as
 /// stuck.
@@ -83,8 +83,16 @@ impl Pipe {
         }
         // SAFETY: valid appsink; the sample is unreffed after its buffer is copied.
         unsafe {
-            let sample = (g.gst_app_sink_try_pull_sample)(self.sink, timeout);
-            if sample.is_null() {
+            let mut waited = 0;
+            let sample = loop {
+                // A pipeline that failed (no decoder, above all) sends nothing more and the
+                // appsink doesn't wake up for it: its error is looked for while waiting.
+                let step = (timeout - waited).min(SECOND / 10);
+                let sample = (g.gst_app_sink_try_pull_sample)(self.sink, step);
+                if !sample.is_null() {
+                    break sample;
+                }
+                waited += step;
                 if let Some(e) = bus_error(g, self.pipeline, 0) {
                     bail!("decoding: {e}");
                 }
@@ -92,11 +100,13 @@ impl Pipe {
                     self.done = true;
                     return Ok(Some(None));
                 }
-                if timeout < PULL_TIMEOUT {
-                    return Ok(None);
+                if waited >= timeout {
+                    if timeout < PULL_TIMEOUT {
+                        return Ok(None);
+                    }
+                    bail!("the decoder stopped answering");
                 }
-                bail!("the decoder stopped answering");
-            }
+            };
             let buf = (g.gst_sample_get_buffer)(sample);
             let c = caps((g.gst_sample_get_caps)(sample));
             let mut map = MapInfo::default();
@@ -183,6 +193,26 @@ unsafe fn video_caps(g: &Gst, caps: Ptr) -> Option<(u32, u32, Option<(u32, u32)>
     }
 }
 
+/// The codec of a video stream the discoverer found no decoder for.
+///
+/// # Safety
+/// `info` is a GstDiscovererInfo.
+unsafe fn missing_video(g: &Gst, info: Ptr) -> Option<String> {
+    // SAFETY: a NULL-terminated array of strings owned by `info`, or NULL.
+    unsafe {
+        let mut list = (g.gst_discoverer_info_get_missing_elements_installer_details)(info);
+        while !list.is_null() && !(*list).is_null() {
+            // gstreamer|1.0|program|description|decoder-video/x-vp9, profile=...
+            let detail = text(*list).unwrap_or_default();
+            if let Some(caps) = detail.split("|decoder-").nth(1).filter(|c| c.starts_with("video/")) {
+                return Some(codec_name(caps.split([',', '(']).next().unwrap_or(caps).trim()));
+            }
+            list = list.add(1);
+        }
+    }
+    None
+}
+
 impl FileReader {
     pub fn open(path: &Path, video: bool, audio: bool) -> Result<FileReader> {
         let g = gst()?;
@@ -203,6 +233,8 @@ impl FileReader {
         };
         // What the file holds.
         let (mut has_v, mut has_a, mut duration, mut vcodec, mut acodec) = (false, false, None, String::new(), String::new());
+        // Video for which a decoder is missing: its codec.
+        let mut missing = None;
         // SAFETY: discoverer objects are released after use; GList is { data, next, prev }.
         unsafe {
             let mut err = std::ptr::null_mut();
@@ -238,16 +270,17 @@ impl FileReader {
                         (g.gst_discoverer_stream_info_list_free)(list);
                     }
                 }
+                missing = missing_video(g, info);
                 (g.g_object_unref)(info);
             }
             (g.g_object_unref)(disc);
-            if !has_v && !has_a {
+            if !has_v && !has_a && !(video && missing.is_some()) {
                 bail!("{} has nothing GStreamer can decode{}", path.display(), derr.map(|e| format!(" ({e})")).unwrap_or_default());
             }
         }
         let mut r = FileReader { g, vpipe: None, apipe: None, video: None, audio: None, duration, first_picture: None, first_sound: None };
         if video && has_v {
-            match r.open_video(&uri, vcodec) {
+            match r.open_video(&uri, vcodec.clone()) {
                 Ok(()) => {}
                 Err(e) => log::debug!("no pictures from {}: {e:#}", path.display()),
             }
@@ -268,6 +301,15 @@ impl FileReader {
                 a.channel_mask = mask;
             }
         }
+        if video && r.video.is_none()
+            && let Some(codec) = has_v.then_some(vcodec).or(missing)
+        {
+            let e = UndecodableVideo { codec };
+            if r.audio.is_none() {
+                return Err(anyhow::Error::new(e).context(path.display().to_string()));
+            }
+            log::warn!("{}: {e}; only its sound can be used", path.display());
+        }
         if r.video.is_none() && r.audio.is_none() {
             bail!("{} has nothing GStreamer can decode (a decoder may be missing)", path.display());
         }
@@ -276,6 +318,7 @@ impl FileReader {
 
     fn open_video(&mut self, uri: &str, codec: String) -> Result<()> {
         let g = self.g;
+        crate::decode::check_system_has(&codec)?;
         let mut p = Pipe::new(g, uri, "video/x-raw", "videoconvert ! video/x-raw,format=NV12")?;
         // SAFETY: the caps belong to the sample being read.
         let first = p.pull(g, |c| unsafe { video_caps(g, c) })?;
@@ -425,6 +468,9 @@ impl StreamDec {
     fn new(g: &'static Gst, path: &Path, track: usize, convert: String) -> Result<StreamDec> {
         let demux = Demuxer::open_known(path)?;
         let t = demux.tracks().get(track).ok_or_else(|| anyhow!("no track {track}"))?.clone();
+        if t.is_video() {
+            crate::decode::check_system_has(t.codec.name())?;
+        }
         let caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
         let pcm = matches!(t.codec, Codec::PcmS16le | Codec::PcmF32le).then_some(t.codec);
         let aac = match t.codec {
@@ -685,6 +731,9 @@ const OFFSET: f64 = 1000.0;
 /// MP4/MOV/MKV/WebM files: our demuxers, GStreamer's decoders.
 struct PacketReader {
     vdec: Option<StreamDec>,
+    /// Pictures by libvpx, where GStreamer has no VP9 decoder.
+    #[cfg(feature = "worker")]
+    vp9: Option<crate::vp9::Vp9Pictures>,
     adec: Option<StreamDec>,
     video: Option<VideoInfo>,
     audio: Option<AudioInfo>,
@@ -704,31 +753,28 @@ impl PacketReader {
         if (video && vt.is_some_and(|t| packet_caps(&tracks[t]).is_none())) || (audio && at.is_some_and(|t| packet_caps(&tracks[t]).is_none())) {
             return Ok(None);
         }
-        let mut r = PacketReader { vdec: None, adec: None, video: None, audio: None, duration, first_picture: None };
+        let mut r = PacketReader {
+            vdec: None,
+            #[cfg(feature = "worker")]
+            vp9: None,
+            adec: None,
+            video: None,
+            audio: None,
+            duration,
+            first_picture: None,
+        };
         if video && let Some(t) = vt {
-            let mut d = StreamDec::new(g, path, t, "videoconvert ! video/x-raw,format=NV12".into())?;
-            // SAFETY: the caps belong to the sample being read.
-            loop {
-                let Some((data, time, c)) = d.next(|c| unsafe { video_caps(g, c) })? else { break };
-                let Some(Some((w, h, fps, bt709, full))) = c else { bail!("no picture format") };
-                let fps = fps.or(match tracks[t].kind {
-                    TrackKind::Video { frame_rate: Some(f), .. } => Some((f.num as u32, f.den as u32)),
-                    _ => None,
-                });
-                let (stride, rows) = ((w + 3) & !3, (h + 1) & !1);
-                if data.len() < stride as usize * rows as usize * 3 / 2 {
-                    bail!("a picture of {} bytes for {w}x{h}", data.len());
+            match r.open_video(g, path, t, &tracks[t]) {
+                Ok(()) => {}
+                #[cfg(feature = "worker")]
+                Err(e) if tracks[t].codec == Codec::Vp9 => {
+                    log::debug!("{}: GStreamer cannot decode its VP9 ({e:#}); libvpx does", path.display());
+                    let p = crate::vp9::Vp9Pictures::open(path)?.ok_or(e)?;
+                    r.video = Some(p.info.clone());
+                    r.vp9 = Some(p);
                 }
-                if r.video.is_none() {
-                    r.video = Some(VideoInfo { width: w, height: h, coded_width: w, coded_height: rows, stride, offset_x: 0, offset_y: 0, fps, bt709, full_range: full, codec: tracks[t].codec.name().to_string() });
-                }
-                // Pictures before the start (an edit list cutting into a GOP) are not shown.
-                if time >= -1e-6 {
-                    r.first_picture = Some(Nv12Picture { data, time: time.max(0.0) });
-                    break;
-                }
+                Err(e) => return Err(e),
             }
-            r.vdec = Some(d);
         }
         if audio && let Some(t) = at {
             // The rate and channel count FFmpeg's decoder gives (the track's own, but for SBR
@@ -740,9 +786,48 @@ impl PacketReader {
         Ok(Some(r))
     }
 
+    /// The pictures of track `t` by GStreamer, read up to the first one shown.
+    fn open_video(&mut self, g: &'static Gst, path: &Path, t: usize, track: &Track) -> Result<()> {
+        let mut d = StreamDec::new(g, path, t, "videoconvert ! video/x-raw,format=NV12".into())?;
+        // SAFETY: the caps belong to the sample being read.
+        loop {
+            let Some((data, time, c)) = d.next(|c| unsafe { video_caps(g, c) })? else { break };
+            let Some(Some((w, h, fps, bt709, full))) = c else { bail!("no picture format") };
+            let fps = fps.or(match track.kind {
+                TrackKind::Video { frame_rate: Some(f), .. } => Some((f.num as u32, f.den as u32)),
+                _ => None,
+            });
+            let (stride, rows) = ((w + 3) & !3, (h + 1) & !1);
+            if data.len() < stride as usize * rows as usize * 3 / 2 {
+                bail!("a picture of {} bytes for {w}x{h}", data.len());
+            }
+            if self.video.is_none() {
+                self.video = Some(VideoInfo { width: w, height: h, coded_width: w, coded_height: rows, stride, offset_x: 0, offset_y: 0, fps, bt709, full_range: full, codec: track.codec.name().to_string() });
+            }
+            // Pictures before the start (an edit list cutting into a GOP) are not shown.
+            if time >= -1e-6 {
+                self.first_picture = Some(Nv12Picture { data, time: time.max(0.0) });
+                break;
+            }
+        }
+        if self.video.is_none() {
+            bail!("no picture came out");
+        }
+        self.vdec = Some(d);
+        Ok(())
+    }
+
     fn next_picture(&mut self) -> Result<Option<Nv12Picture>> {
         if let Some(p) = self.first_picture.take() {
             return Ok(Some(p));
+        }
+        #[cfg(feature = "worker")]
+        if let Some(p) = &mut self.vp9 {
+            let pic = p.next()?;
+            if self.video.as_ref() != Some(&p.info) {
+                self.video = Some(p.info.clone());
+            }
+            return Ok(pic);
         }
         let Some(d) = &mut self.vdec else { return Ok(None) };
         let need = self.video.as_ref().map_or(0, |v| v.stride as usize * v.coded_height as usize * 3 / 2);
@@ -773,6 +858,10 @@ impl PacketReader {
 
     fn seek(&mut self, secs: f64) -> Result<()> {
         self.first_picture = None;
+        #[cfg(feature = "worker")]
+        if let Some(p) = &mut self.vp9 {
+            p.seek(secs)?;
+        }
         if let Some(d) = &mut self.vdec {
             d.seek(secs)?;
         }
@@ -809,12 +898,25 @@ impl Reader {
         }
         match PacketReader::open(g, path, video, audio) {
             Ok(Some(r)) if r.video.is_some() || r.audio.is_some() => {
+                if video && r.video.is_none() && let Some(codec) = crate::decode::video_codec(path) {
+                    log::warn!("{}: {}; only its sound can be used", path.display(), UndecodableVideo { codec });
+                }
                 return Ok(Reader { video: r.video.clone(), audio: r.audio.clone(), duration: r.duration, inner: Inner::Packets(r) });
             }
             Ok(_) => {}
             Err(e) => log::debug!("{}: decoding from packets failed ({e:#}); letting GStreamer read the file", path.display()),
         }
-        let r = FileReader::open(path, video, audio)?;
+        let r = match FileReader::open(path, video, audio) {
+            Ok(r) => r,
+            // Our demuxers know the video GStreamer says nothing of.
+            Err(e) if video && !e.is::<UndecodableVideo>() => {
+                return Err(match crate::decode::video_codec(path) {
+                    Some(codec) => e.context(UndecodableVideo { codec }).context(path.display().to_string()),
+                    None => e,
+                });
+            }
+            Err(e) => return Err(e),
+        };
         Ok(Reader { video: r.video.clone(), audio: r.audio.clone(), duration: r.duration, inner: Inner::File(r) })
     }
 
@@ -827,7 +929,13 @@ impl Reader {
 
     pub fn next_picture(&mut self) -> Result<Option<Nv12Picture>> {
         match &mut self.inner {
-            Inner::Packets(r) => r.next_picture(),
+            Inner::Packets(r) => {
+                let pic = r.next_picture()?;
+                if r.video != self.video {
+                    self.video = r.video.clone();
+                }
+                Ok(pic)
+            }
             Inner::File(r) => r.next_picture(),
         }
     }
@@ -910,5 +1018,50 @@ mod tests {
         let bad = dir.path().join("bad.mp4");
         std::fs::write(&bad, b"not a video").unwrap();
         assert!(Reader::open(&bad, true, true).is_err());
+    }
+
+    /// With GStreamer's decoders really gone (their rank set to none, in a process of its own):
+    /// VP9 still decodes, other video is an error that says so, and neither keeps anyone
+    /// waiting for a decoder that will never answer.
+    #[test]
+    fn missing_decoders_are_noticed_at_once() {
+        const CLIPS: &str = "CAPTARE_TEST_CLIPS";
+        if let Some(dir) = std::env::var_os(CLIPS) {
+            let dir = Path::new(&dir);
+            for name in ["a.webm", "a.mp4", "b.webm", "a.ts"] {
+                let t = std::time::Instant::now();
+                let r = Reader::open(&dir.join(name), true, false).and_then(|mut r| {
+                    let mut n = 0;
+                    while r.next_picture()?.is_some() {
+                        n += 1;
+                    }
+                    Ok(n)
+                });
+                eprintln!("{name}: {r:?} in {:?}", t.elapsed());
+                match r {
+                    Ok(n) => assert!(name == "a.webm" && n == 25, "{name}: {n} pictures"),
+                    Err(e) => assert!(name != "a.webm" && e.is::<UndecodableVideo>(), "{name}: {e:#}"),
+                }
+                assert!(t.elapsed().as_secs() < 10, "{name}: {:?}", t.elapsed());
+            }
+            return;
+        }
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        if gst().is_err() {
+            return;
+        }
+        for (name, codec) in [("a.webm", "libvpx-vp9"), ("a.mp4", "libx264"), ("b.webm", "libvpx"), ("a.ts", "libx264")] {
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-pix_fmt", "yuv420p", "-c:v", codec, &ff.path(name)]);
+        }
+        let gone = ["vp8dec", "vp9dec", "openh264dec", "avdec_h264", "avdec_vp8", "avdec_vp9", "nvh264dec", "nvh264sldec", "nvvp8dec", "nvvp8sldec", "nvvp9dec", "nvvp9sldec", "vah264dec", "vavp8dec", "vavp9dec", "vaapidecodebin", "vaapih264dec", "vaapivp8dec", "vaapivp9dec", "v4l2slh264dec", "v4l2slvp8dec", "v4l2slvp9dec"];
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["linux::decode::tests::missing_decoders_are_noticed_at_once", "--exact", "--nocapture"])
+            .env(CLIPS, ff.dir.path())
+            .env("GST_PLUGIN_FEATURE_RANK", gone.map(|e| format!("{e}:NONE")).join(","))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        eprintln!("{text}");
+        assert!(out.status.success(), "{text}\n{}", String::from_utf8_lossy(&out.stdout));
     }
 }

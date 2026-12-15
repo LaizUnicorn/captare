@@ -472,6 +472,11 @@ fn matches_ffmpeg() {
         if only.as_deref().is_some_and(|o| o.split(',').all(|n| n.parse::<usize>().ok() != Some(i))) {
             continue;
         }
+        if c.input == "vui.mp4" && !crate::decode::lacking::hevc(Path::new(&path(c.input))) {
+            let e = ours(&path(c.input), &ff.path("none"), &c.o).unwrap_err();
+            assert!(e.is::<UndecodableVideo>(), "case {i}: {e:#}");
+            continue;
+        }
         compare(&ff, c, &path(c.input), i);
         if c.o.preset == Preset::Mp4H264 && c.o.width == Some(256) {
             crate::x264_banner::note_avx512("conversion 256 pixels wide");
@@ -639,4 +644,70 @@ fn vfr_sync_like_ffmpeg() {
     assert_eq!(nearest_rate(44100, &[48000, 24000, 16000, 12000, 8000]), 48000);
     assert_eq!(nearest_rate(32000, &[48000, 24000, 16000, 12000, 8000]), 24000);
     assert_eq!(micros(1.2345), 1_234_000);
+}
+
+/// VP9 input where the system has no decoder for it (Windows without the Store's extension):
+/// what FFmpeg makes of it, all the same.
+#[test]
+fn vp9_converts_without_the_systems_decoder() {
+    let Some(ff) = ffmpeg() else { return };
+    let inputs = inputs(&ff);
+    let cases = [
+        case("vp9.webm", Preset::Mp4H264, |_| {}),
+        case("vp9.webm", Preset::WebmVp9, |o| (o.start, o.end, o.width) = (Some(0.7), Some(2.1), Some(200))),
+        case("tags.webm", Preset::Mp4H264, |_| {}),
+        case("vp9.webm", Preset::Gif, |o| o.fps = Some(10)),
+    ];
+    for (i, c) in cases.iter().enumerate() {
+        let input = &inputs.iter().find(|(n, _)| *n == c.input).unwrap().1;
+        crate::decode::lacking::without("vp9", || compare(&ff, c, input, 900 + i));
+    }
+}
+
+/// A video nothing here decodes is a clear error in every format with pictures, never a file
+/// with the sound alone; its sound can still be taken out.
+#[test]
+fn undecodable_video_is_an_error() {
+    let Some(ff) = ffmpeg() else { return };
+    let clip = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p"];
+    for (name, codec, args) in [
+        ("a.mp4", "h264", &["-c:v", "libx264", "-c:a", "aac"][..]),
+        ("a.mkv", "hevc", &["-c:v", "libx265", "-x265-params", "log-level=error", "-c:a", "libopus"]),
+        ("b.webm", "vp8", &["-c:v", "libvpx", "-c:a", "libopus"]),
+        ("a.avi", "h264", &["-c:v", "libx264", "-bf", "0", "-c:a", "pcm_s16le"]),
+        ("silent.mp4", "h264", &["-an", "-c:v", "libx264"]),
+    ] {
+        let f = ff.path(name);
+        ff.run(&[&clip[..], args, &[&f]].concat());
+        crate::decode::lacking::without("h264,hevc,vp8", || {
+            for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::WebmAv1, Preset::Gif, Preset::Webp, Preset::Apng] {
+                let out = ff.path("out");
+                let e = ours(&f, &out, &Options::new(preset)).expect_err(&format!("{name} to {preset:?}"));
+                let text = format!("{e:#}");
+                assert!(e.is::<UndecodableVideo>() && text.contains(name) && text.contains(&format!("can't decode its video ({codec})")), "{name} to {preset:?}: {text}");
+                assert!(!Path::new(&out).exists(), "{name} to {preset:?}: a file was left");
+            }
+            for e in [crate::play::picture_at(Path::new(&f), 0.0, 64).unwrap_err(), crate::play::pictures(Path::new(&f), 0.0, (64, 48), 10.0, &AtomicBool::new(false), &mut |_| true).unwrap_err()] {
+                assert!(format!("{e:#}").contains("can't decode its video"), "{name}: {e:#}");
+            }
+            if name != "silent.mp4" {
+                let wav = ff.path("sound.wav");
+                ours(&f, &wav, &Options::new(Preset::Wav)).unwrap_or_else(|e| panic!("{name} to WAV: {e:#}"));
+                assert!(std::fs::metadata(&wav).unwrap().len() > 40_000, "{name}: no sound");
+            }
+        });
+    }
+}
+
+/// Formats Windows' decoders take and then fail on say so as well; nothing is written.
+#[cfg(windows)]
+#[test]
+fn video_that_fails_at_the_first_picture_is_a_clear_error() {
+    let Some(ff) = ffmpeg() else { return };
+    let f = ff.path("ten.mp4");
+    ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p10le", "-c:a", "aac", &f]);
+    let out = ff.path("out.mp4");
+    let e = ours(&f, &out, &Options::new(Preset::Mp4H264)).unwrap_err();
+    assert!(format!("{e:#}").contains("ten.mp4: this computer can't decode its video (h264)"), "{e:#}");
+    assert!(!Path::new(&out).exists());
 }

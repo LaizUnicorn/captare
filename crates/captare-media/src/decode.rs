@@ -43,16 +43,95 @@ pub struct Nv12Picture {
     pub time: f64,
 }
 
+/// A video stream nothing here can decode. Never to be taken for a file without pictures: the
+/// converter would leave them out without a word.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndecodableVideo {
+    /// FFmpeg's name for the codec, or the container's.
+    pub codec: String,
+}
+
+impl std::fmt::Display for UndecodableVideo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "this computer can't decode its video ({})", self.codec)
+    }
+}
+
+impl std::error::Error for UndecodableVideo {}
+
+/// The codec of the first video track of `path`, when it has one and our demuxers read it.
+pub(crate) fn video_codec(path: &std::path::Path) -> Option<String> {
+    let d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
+    let t = d.tracks().iter().find(|t| t.is_video())?;
+    let tag = t.codec_tag.trim();
+    Some(if t.codec == crate::types::Codec::Other && !tag.is_empty() { tag.to_string() } else { t.codec.name().to_string() })
+}
+
+/// Tests: codecs the system's decoders are to refuse, as on a computer that lacks them (FFmpeg's
+/// names, separated by commas). `CAPTARE_TEST_NO_DECODER` sets them for a whole test run.
+#[cfg(test)]
+pub(crate) mod lacking {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CODECS: RefCell<String> = RefCell::new(std::env::var("CAPTARE_TEST_NO_DECODER").unwrap_or_default());
+    }
+
+    pub fn lacks(codec: &str) -> bool {
+        CODECS.with_borrow(|c| c.split(',').any(|c| c == codec))
+    }
+
+    /// Whether this computer decodes the HEVC file `path` (Windows needs the Store's extension
+    /// for it). Where it doesn't, the caller tests that Captare says so, and not the pictures.
+    pub fn hevc(path: &std::path::Path) -> bool {
+        match super::Reader::open(path, true, false).and_then(|mut r| r.next_picture()) {
+            Ok(p) => p.is_some(),
+            Err(e) if e.downcast_ref::<super::UndecodableVideo>().is_some_and(|u| u.codec == "hevc") => {
+                use std::io::Write;
+                // Past the test harness, which keeps what passing tests print.
+                let _ = writeln!(std::io::stderr(), "HEVC NOT COVERED: this computer has no decoder for {}", path.display());
+                false
+            }
+            Err(e) => panic!("{}: {e:#}", path.display()),
+        }
+    }
+
+    /// Runs `f` without the system's decoders for `codecs` on this thread.
+    pub fn without<T>(codecs: &str, f: impl FnOnce() -> T) -> T {
+        struct Back(String);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                CODECS.set(std::mem::take(&mut self.0));
+            }
+        }
+        let _back = Back(CODECS.replace(codecs.to_string()));
+        f()
+    }
+}
+
+/// An error in place of the system's decoder for `codec` while a test hides it.
+pub(crate) fn check_system_has(codec: &str) -> anyhow::Result<()> {
+    #[cfg(test)]
+    if lacking::lacks(codec) {
+        anyhow::bail!("{codec} is hidden by a test");
+    }
+    let _ = codec;
+    Ok(())
+}
+
 /// FFmpeg's name for a codec from Media Foundation's subtype (fourcc or WAVE format tag) or
 /// GStreamer's caps name; unknown names stay as they are, lower-cased.
 pub fn codec_name(system: &str) -> String {
     match system {
-        "H264" | "video/x-h264" => "h264",
-        "HEVC" | "H265" | "video/x-h265" => "hevc",
+        // 3f40f4f0: MFVideoFormat_H264_ES (MPEG-TS).
+        "H264" | "3f40f4f0" | "video/x-h264" => "h264",
+        "HEVC" | "HEVS" | "H265" | "video/x-h265" => "hevc",
         "VP80" | "video/x-vp8" => "vp8",
         "VP90" | "video/x-vp9" => "vp9",
         "AV01" | "video/x-av1" => "av1",
         "MP4V" | "video/mpeg" => "mpeg4",
+        // MFVideoFormat_MPEG2.
+        "e06d8026" => "mpeg2video",
         "WMV3" => "wmv3",
         "WVC1" => "vc1",
         "MJPG" | "image/jpeg" => "mjpeg",

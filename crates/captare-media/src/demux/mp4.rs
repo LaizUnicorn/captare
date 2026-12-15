@@ -104,6 +104,8 @@ struct Trak {
     min_corrected_pts: i64,
     time_offset: i64,
     start_time: Option<i64>,
+    /// See [`Mp4Reader::edit_shift`]; set by `fix_index`.
+    edit_shift: Option<i64>,
     bit_rate: u64,
     current: usize,
     /// `first_discard_sample` / `last_discard_sample` (0 = not set), in samples.
@@ -219,6 +221,13 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// the first packet set it), when the track has samples.
     pub fn start_time(&self, track: usize) -> Option<i64> {
         self.traks.get(track)?.start_time
+    }
+
+    /// How far the times the track stores are ahead of the ones given here, in its time base:
+    /// what its edit list takes off (its first real edit, when it has several). For a decoder
+    /// that reads the file without the edit list.
+    pub fn edit_shift(&self, track: usize) -> i64 {
+        self.traks.get(track).map_or(0, |t| t.edit_shift.unwrap_or(t.time_offset))
     }
 
     /// The muxer settings that reproduce this track's sample entry when remuxing (what
@@ -1465,6 +1474,7 @@ fn build_index(t: &mut Trak, movie_ts: i64, file_size: u64) {
     let tables_sane = t.elst.iter().all(|&(d, m)| sane(d) && sane(m)) && t.index.iter().all(|s| sane(s.ts) && s.tts.is_none_or(|(o, d)| sane(o) && sane(d))) && sane(t.time_scale);
     if !t.elst.is_empty() && !tables_sane {
         log::warn!("mp4: track {}: timestamps out of range, ignoring the edit list", t.track_id);
+        t.edit_shift = Some(0);
     } else if !t.elst.is_empty() {
         fix_index(t, is_audio, audio_codec(&stsd) == Codec::Vorbis);
     }
@@ -1511,6 +1521,8 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
     let max_entries = old.len() as i64 * 16 + (1 << 16);
     let mut new: Vec<Sample> = Vec::with_capacity(old.len());
     let mut min_corrected_pts: i64 = -1;
+    // the stored and the corrected time of the first picture shown
+    let mut first_shown: Option<(i64, i64)> = None;
     let mut edit_list_dts_entry_end: i64 = 0;
     if t.dts_shift > 0 {
         edit_list_dts_entry_end -= t.dts_shift;
@@ -1589,6 +1601,9 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
                 }
             } else {
                 let v = edit_list_dts_counter + curr_ctts + t.dts_shift;
+                if first_shown.is_none_or(|(_, f)| v < f) {
+                    first_shown = Some((curr_cts, v));
+                }
                 min_corrected_pts = if min_corrected_pts < 0 { v } else { min_corrected_pts.min(v) };
                 if !start_encountered {
                     start_encountered = true;
@@ -1616,6 +1631,7 @@ fn fix_index(t: &mut Trak, is_audio: bool, is_vorbis: bool) {
         }
     }
     t.min_corrected_pts = min_corrected_pts;
+    t.edit_shift = first_shown.map(|(stored, v)| stored - (v - if is_audio { 0 } else { min_corrected_pts.max(0) }));
     t.start_time = Some(empty_sum);
     t.duration = t.duration.min(edit_list_dts_entry_end.saturating_sub(start_dts));
     t.index = new;

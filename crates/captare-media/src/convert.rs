@@ -45,7 +45,7 @@ use anyhow::{Context, Result, bail};
 use crate::audio::aac::AacEncoder;
 use crate::colour::ColourTags;
 use crate::audio::resample::Resampler;
-use crate::decode::{Nv12Picture, Reader, VideoInfo};
+use crate::decode::{Nv12Picture, Reader, UndecodableVideo, VideoInfo};
 use crate::filter::fps::Fps;
 use crate::filter::scale::{ChromaLoc, Filter, ScaleOptions, Scaler, scaled_size};
 use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvVideoProps, MkvWriter};
@@ -510,6 +510,10 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
     let mut r = match Reader::open(path, true, false) {
         Ok(r) => r,
         Err(e) => {
+            // Pictures nothing here decodes are not left out without a word.
+            if e.is::<UndecodableVideo>() {
+                return Err(e);
+            }
             // A sound-only file is fine for the formats with sound.
             log::debug!("{}: no pictures: {e:#}", path.display());
             if Reader::open(path, false, true).is_ok_and(|r| r.audio.is_some()) {
