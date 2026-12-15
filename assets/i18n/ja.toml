@@ -7483,3 +7483,11 @@
 "Debug Log…" = "デバッグログ…"
 "Save Report…" = "レポートを保存…"
 "Display Diagnostics…" = "ディスプレイ診断…"
+
+"delete" = "削除"
+
+"Type {word} to confirm" = "確認するには{word}と入力してください"
+
+"Type {word} to Clear History" = "履歴を消去する前に{word}と入力する"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "ホームの「履歴を消去」で、先にこの単語の入力を求めます。うっかり消去するのを防ぎます。オフ: はい・いいえだけで確認します"

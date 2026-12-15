@@ -248,6 +248,13 @@ fn star_disc(inset: f32, size: f32, icon_size: f32, t: &Theme) -> gpui::Div {
         .child(icon("star", t.warning, icon_size))
 }
 
+/// The word typed to clear the history, in the interface's language: the dialog shows it,
+/// checks it and Settings names it, all from here.
+pub(crate) fn clear_history_word() -> &'static str {
+    // TRANSLATORS: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
+    tr("delete")
+}
+
 /// Ask whether to clear the whole history (the word to type unless Settings asks for a plain
 /// yes or no), then clear it: entries and thumbnails only, files stay.
 pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
@@ -277,7 +284,7 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
                 danger: true,
                 checkbox: None,
                 // Unless Settings asks for a plain yes or no: the word must be typed.
-                type_to_confirm: type_to_clear.then(|| tr("delete").to_string()),
+                type_to_confirm: type_to_clear.then(|| clear_history_word().to_string()),
             },
             cx,
         )

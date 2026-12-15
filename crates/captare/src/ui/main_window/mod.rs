@@ -230,7 +230,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 archive_key_draft: String::new(),
                 archive_key_error: None,
                 settings_search: (0, String::new()),
-                settings_section: None,
+                settings_section: crate::debug_hooks::value(crate::debug_hooks::SETTINGS_SECTION),
                 #[cfg(debug_assertions)]
                 test_menu: crate::debug_hooks::value(crate::debug_hooks::MENU).map(|v| match v.split_once(':') {
                     Some((n, i)) => (n.to_string(), i.parse().ok()),

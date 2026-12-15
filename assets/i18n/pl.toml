@@ -7467,3 +7467,11 @@
 "Debug Log…" = "Dziennik debugowania…"
 "Save Report…" = "Zapisz raport…"
 "Display Diagnostics…" = "Diagnostyka ekranów…"
+
+"delete" = "usuń"
+
+"Type {word} to confirm" = "Wpisz {word}, aby potwierdzić"
+
+"Type {word} to Clear History" = "Wpisywanie {word} przed wyczyszczeniem historii"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Wyczyść historię na stronie głównej najpierw prosi o wpisanie słowa, aby pomyłka nie mogła jej wyczyścić. Wyłączone: zwykłe tak lub nie"

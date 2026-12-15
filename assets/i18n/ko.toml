@@ -7468,3 +7468,11 @@
 "Debug Log…" = "디버그 로그…"
 "Save Report…" = "보고서 저장…"
 "Display Diagnostics…" = "디스플레이 진단…"
+
+"delete" = "삭제"
+
+"Type {word} to confirm" = "확인하려면 {word}을(를) 입력하세요"
+
+"Type {word} to Clear History" = "기록을 지우기 전에 {word} 입력"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "홈의 기록 지우기에서 먼저 이 단어를 입력하도록 해 실수로 기록이 지워지지 않게 합니다. 끄면: 예 또는 아니요만 묻습니다"

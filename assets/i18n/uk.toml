@@ -7483,3 +7483,11 @@
 "Debug Log…" = "Журнал налагодження…"
 "Save Report…" = "Зберегти звіт…"
 "Display Diagnostics…" = "Діагностика екранів…"
+
+"delete" = "видалити"
+
+"Type {word} to confirm" = "Введіть {word} для підтвердження"
+
+"Type {word} to Clear History" = "Вводити {word} для очищення історії"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Очищення історії на головній спершу просить ввести слово, щоб історію не можна було очистити випадково. Якщо вимкнено, достатньо відповісти «так» чи «ні»"

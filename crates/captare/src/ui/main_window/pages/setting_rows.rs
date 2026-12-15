@@ -60,6 +60,12 @@ pub fn row(title: impl Into<SharedString>, desc: Option<&str>, control: impl Con
     SettingRow { title: title.to_string(), words, el: widgets::row(title, desc, control, t).into_any_element() }
 }
 
+/// [`row`] whose label is `title` drawn as `label` (the same text, styled).
+pub fn styled_row(title: String, label: gpui::StyledText, desc: Option<&str>, control: impl Control, t: &Theme) -> SettingRow {
+    let words = format!("{title}\n{}\n{}", desc.unwrap_or(""), control.words());
+    SettingRow { title, words, el: widgets::row_with(label, desc, control, t).into_any_element() }
+}
+
 /// Anything that isn't a [`row`] but is a setting of its own, found by `words`.
 pub fn block(words: impl Into<String>, el: impl IntoElement) -> SettingRow {
     SettingRow { title: String::new(), words: words.into(), el: el.into_any_element() }

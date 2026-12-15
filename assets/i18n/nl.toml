@@ -7483,3 +7483,11 @@
 "Debug Log…" = "Foutopsporingslogboek…"
 "Save Report…" = "Rapport opslaan…"
 "Display Diagnostics…" = "Beeldschermdiagnose…"
+
+"delete" = "verwijderen"
+
+"Type {word} to confirm" = "Typ {word} om te bevestigen"
+
+"Type {word} to Clear History" = "{word} typen om de geschiedenis te wissen"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Geschiedenis wissen op Start vraagt eerst om het woord te typen, zodat een vergissing de geschiedenis niet leegmaakt. Uit: een gewoon ja of nee"

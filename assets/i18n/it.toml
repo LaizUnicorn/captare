@@ -7483,3 +7483,11 @@
 "Debug Log…" = "Registro di debug…"
 "Save Report…" = "Salva rapporto…"
 "Display Diagnostics…" = "Diagnostica schermi…"
+
+"delete" = "elimina"
+
+"Type {word} to confirm" = "Digita {word} per confermare"
+
+"Type {word} to Clear History" = "Digitare {word} per cancellare la cronologia"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Cancella cronologia in Home chiede prima di digitare la parola, così una svista non può svuotarla. Disattivato: un semplice sì o no"

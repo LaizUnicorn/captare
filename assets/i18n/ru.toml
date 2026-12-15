@@ -7483,3 +7483,11 @@
 "Debug Log…" = "Журнал отладки…"
 "Save Report…" = "Сохранить отчёт…"
 "Display Diagnostics…" = "Диагностика экранов…"
+
+"delete" = "удалить"
+
+"Type {word} to confirm" = "Введите {word} для подтверждения"
+
+"Type {word} to Clear History" = "Вводить {word} для очистки истории"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Очистка истории на главной сначала просит ввести слово, чтобы историю нельзя было очистить случайно. Если выключено, достаточно ответить «да» или «нет»"

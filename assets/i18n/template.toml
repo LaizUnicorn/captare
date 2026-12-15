@@ -2725,6 +2725,10 @@
 "Content" = "Content"
 
 # crates/captare/src/ui/main_window/history.rs
+# Note: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
+"delete" = "delete"
+
+# crates/captare/src/ui/main_window/history.rs
 "Clear History" = "Clear History"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -2738,9 +2742,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "Files on disk and uploaded files are not deleted."
-
-# crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/settings.rs
-"delete" = "delete"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history" = "Cannot clear the history"
@@ -4168,7 +4169,7 @@
 "Inside the Window" = "Inside the Window"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Type '{word}' to Clear History" = "Type '{word}' to Clear History"
+"Type {word} to Clear History" = "Type {word} to Clear History"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no"

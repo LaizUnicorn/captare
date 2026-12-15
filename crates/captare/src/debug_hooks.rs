@@ -76,6 +76,9 @@ pub const DESTINATION: &str = "CAPTARE_TEST_DESTINATION";
 /// lower cards without scrolling.
 pub const PAGE_OFFSET: &str = "CAPTARE_TEST_PAGE_OFFSET";
 
+/// Settings page: show this section on its own (its English name, e.g. `History & Storage`).
+pub const SETTINGS_SECTION: &str = "CAPTARE_TEST_SETTINGS_SECTION";
+
 /// Home page: scroll the card grid to this row once the history has loaded.
 pub const HOME_SCROLL: &str = "CAPTARE_TEST_HOME_SCROLL";
 

@@ -7483,3 +7483,11 @@
 "Debug Log…" = "Registro de depuración…"
 "Save Report…" = "Guardar informe…"
 "Display Diagnostics…" = "Diagnóstico de pantallas…"
+
+"delete" = "eliminar"
+
+"Type {word} to confirm" = "Escriba {word} para confirmar"
+
+"Type {word} to Clear History" = "Escribir {word} para borrar el historial"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Borrar historial en Inicio pide escribir la palabra primero, para que un descuido no lo vacíe. Desactivado: un simple sí o no"

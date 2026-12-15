@@ -7467,3 +7467,11 @@
 "Debug Log…" = "Hata ayıklama günlüğü…"
 "Save Report…" = "Raporu kaydet…"
 "Display Diagnostics…" = "Ekran tanılaması…"
+
+"delete" = "sil"
+
+"Type {word} to confirm" = "Onaylamak için {word} yazın"
+
+"Type {word} to Clear History" = "Geçmişi temizlemek için {word} yazılsın"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Ana sayfadaki Geçmişi temizle, yanlışlıkla boşaltılmasın diye önce kelimenin yazılmasını ister. Kapalı: basit bir evet veya hayır"

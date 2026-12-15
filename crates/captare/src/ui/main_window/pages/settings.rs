@@ -798,12 +798,16 @@ impl MainWindow {
                     ),
                     t,
                 ))
-                .child(row(
-                    trf!("Type '{word}' to Clear History", word = tr("delete")),
-                    Some(tr("Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no")),
-                    self.toggle("type-to-clear", history.type_to_clear, |c| c.history.type_to_clear = !c.history.type_to_clear, t),
-                    t,
-                )),
+                .child({
+                    let (title, label) = crate::ui::confirm::word_label(tr("Type {word} to Clear History"), crate::ui::main_window::history::clear_history_word(), t);
+                    setting_rows::styled_row(
+                        title,
+                        label,
+                        Some(tr("Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no")),
+                        self.toggle("type-to-clear", history.type_to_clear, |c| c.history.type_to_clear = !c.history.type_to_clear, t),
+                        t,
+                    )
+                }),
         );
         cards.push(self.archive_settings(t, window, cx));
         cards.push(self.backup_settings(t, window, cx));

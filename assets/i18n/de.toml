@@ -7482,3 +7482,11 @@
 "Debug Log…" = "Debug-Protokoll…"
 "Save Report…" = "Bericht speichern…"
 "Display Diagnostics…" = "Bildschirmdiagnose…"
+
+"delete" = "löschen"
+
+"Type {word} to confirm" = "Geben Sie {word} ein, um zu bestätigen"
+
+"Type {word} to Clear History" = "Zum Leeren des Verlaufs {word} eingeben"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "„Verlauf leeren“ auf der Startseite verlangt zuerst die Eingabe des Wortes, damit ein Versehen den Verlauf nicht leert. Aus: ein einfaches Ja oder Nein"

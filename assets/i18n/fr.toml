@@ -7482,3 +7482,11 @@
 "Debug Log…" = "Journal de débogage…"
 "Save Report…" = "Enregistrer le rapport…"
 "Display Diagnostics…" = "Diagnostic des écrans…"
+
+"delete" = "supprimer"
+
+"Type {word} to confirm" = "Saisissez {word} pour confirmer"
+
+"Type {word} to Clear History" = "Saisir {word} pour effacer l'historique"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Effacer l'historique dans Accueil demande d'abord de saisir le mot, pour qu'une erreur ne puisse pas le vider. Désactivé : un simple oui ou non"

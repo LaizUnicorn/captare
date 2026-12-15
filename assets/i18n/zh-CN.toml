@@ -7483,3 +7483,11 @@
 "Debug Log…" = "调试日志…"
 "Save Report…" = "保存报告…"
 "Display Diagnostics…" = "显示器诊断…"
+
+"delete" = "删除"
+
+"Type {word} to confirm" = "输入{word}以确认"
+
+"Type {word} to Clear History" = "清除历史记录前输入{word}"
+
+"Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "主页上的“清除历史记录”会先要求输入这个词，以免误操作清空历史记录。关闭时：只需选择是或否"

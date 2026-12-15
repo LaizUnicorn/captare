@@ -34,19 +34,29 @@ pub struct Confirm {
     pub type_to_confirm: Option<String>,
 }
 
-/// `typed` is the word to type: spaces around it and capitals don't matter.
+/// `typed` is the word to type: spaces around it and capitals don't matter, in any script
+/// (Unicode lowercasing; Turkish İ counts as i).
 pub fn typed_matches(typed: &str, word: &str) -> bool {
-    let (typed, word) = (typed.trim(), word.trim());
-    !word.is_empty() && typed.to_lowercase() == word.to_lowercase()
+    let fold = |s: &str| s.trim().replace('İ', "i").to_lowercase();
+    let (typed, word) = (fold(typed), fold(word));
+    !word.is_empty() && typed == word
 }
 
-/// "Type “delete” to confirm" and where the quoted word is in it, to show it in red.
-fn type_prompt(word: &str) -> (String, std::ops::Range<usize>) {
+/// `template` (translated, with a `{word}` placeholder) with the word put in, quoted, and
+/// where the quoted word is in it.
+fn with_quoted_word(template: &str, word: &str) -> (String, std::ops::Range<usize>) {
     // TRANSLATORS: the word to type to confirm, in your language's quotation marks.
     let quoted = trf!("“{word}”", word = word);
-    let template = tr("Type {word} to confirm");
     let (before, after) = template.split_once("{word}").unwrap_or((template, ""));
     (format!("{before}{quoted}{after}"), before.len()..before.len() + quoted.len())
+}
+
+/// `template` with `word` quoted, red and semibold: the plain text (for search and logs)
+/// and the label to show. The dialog and the Settings row both name the word this way.
+pub fn word_label(template: &str, word: &str, t: &Theme) -> (String, StyledText) {
+    let (text, at) = with_quoted_word(template, word);
+    let style = HighlightStyle { color: Some(hsla(t.danger_text())), font_weight: Some(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+    (text.clone(), StyledText::new(text).with_highlights([(at, style)]))
 }
 
 /// The user's answer.
@@ -136,15 +146,14 @@ impl ConfirmView {
                 state.read(cx).focus_handle(cx).focus(window, cx);
             }
             self.unlocked = typed_matches(state.read(cx).as_str(), &word);
-            let (prompt, at) = type_prompt(&word);
-            let word_style = HighlightStyle { color: Some(hsla(red)), font_weight: Some(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+            let (_, prompt) = word_label(tr("Type {word} to confirm"), &word, &t);
             div()
                 .flex()
                 .flex_none()
                 .flex_col()
                 .gap_1p5()
                 .pt_2()
-                .child(div().text_sm().child(StyledText::new(prompt).with_highlights([(at, word_style)])))
+                .child(div().text_sm().child(prompt))
                 .child(div().w(px(260.0)).max_w_full().child(field))
         });
         let unlocked = self.unlocked;
@@ -368,13 +377,27 @@ mod tests {
         // An empty word never unlocks anything by accident.
         assert!(!typed_matches("", " "));
         assert!(typed_matches("LÖSCHEN", "löschen"));
+        // Other scripts and letters with marks: the shown word, in any capitals.
+        assert!(typed_matches("УДАЛИТЬ", "удалить"));
+        assert!(typed_matches("Видалити", "видалити"));
+        assert!(typed_matches("USUŃ", "usuń"));
+        assert!(!typed_matches("usun", "usuń"));
+        assert!(typed_matches("SİL", "sil"));
+        assert!(typed_matches("削除", "削除"));
+        // Only the word shown counts, not the English one.
+        assert!(!typed_matches("delete", "löschen"));
     }
 
     #[test]
     fn the_word_to_type_is_quoted() {
-        let (prompt, at) = type_prompt("delete");
+        let (prompt, at) = with_quoted_word("Type {word} to confirm", "delete");
         assert_eq!(prompt, "Type “delete” to confirm");
         assert_eq!(&prompt[at], "“delete”");
+        // The word may come first or last in other languages.
+        let (prompt, at) = with_quoted_word("{word} eingeben", "löschen");
+        assert_eq!(&prompt[at], "“löschen”");
+        let (prompt, at) = with_quoted_word("Onaylamak için {word}", "sil");
+        assert_eq!(&prompt[at], "“sil”");
     }
 
     #[test]
