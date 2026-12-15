@@ -220,6 +220,24 @@ struct CuePoint {
     relative_pos: u64,
 }
 
+/// mux.c `guess_pkt_duration` in milliseconds: video one frame at the track's rate, audio
+/// `av_get_audio_frame_duration2` (Opus by its packet, else the codec's frame size).
+fn guess_duration_ms(t: &Track, data: &[u8]) -> i64 {
+    match t.kind {
+        TrackKind::Video { frame_rate: Some(fr), .. } if fr.num > 0 && fr.den > 0 => rescale_q(1, fr.inv(), MS),
+        TrackKind::Audio { sample_rate, .. } if sample_rate > 0 => {
+            let (frame, rate) = match t.codec {
+                Codec::Opus => (opus_packet_duration(data).unwrap_or(0), 48000),
+                Codec::Aac => (crate::audio::asc::frame_size(&t.extradata).unwrap_or(1024) as i64, sample_rate as i64),
+                Codec::Mp3 => (1152, sample_rate as i64),
+                _ => (0, 1),
+            };
+            if frame > 0 { rescale_q(frame, Rational::new(1, rate), MS) } else { 0 }
+        }
+        _ => 0,
+    }
+}
+
 /// Matroska / WebM muxer.
 ///
 /// `new` → `write_packet` (in decoding order, interleaved) → `finish`. Packets are in their
@@ -799,11 +817,16 @@ impl<W: Write + Seek> MkvWriter<W> {
             track: pkt.track,
             pts: rescale_q(pkt.pts, tb, MS),
             dts: rescale_q(pkt.dts, tb, MS),
-            duration: rescale_q(pkt.duration, tb, MS),
+            duration: rescale_q(pkt.duration.max(0), tb, MS),
             // mux.c: intra-only codecs (all the audio ones here) have keyframes only.
             keyframe: pkt.keyframe || is_audio,
             data: Vec::new(),
         };
+        if p.duration == 0 {
+            // mux.c guess_pkt_duration, in the stream's time base (ms): a packet whose
+            // duration rounds to nothing (an encoder's last few samples) lasts one frame
+            p.duration = guess_duration_ms(&st.track, &pkt.data);
+        }
 
         let ts_offset = st.ts_offset;
         // mux.c handle_avoid_negative_ts, with avoid_negative_ts_use_pts as Matroska sets it.

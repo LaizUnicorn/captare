@@ -10,7 +10,8 @@ use std::sync::Mutex;
 /// Captare's media helper, `captare-media`, which records, converts and decodes video in
 /// place of ffmpeg. Only Captare's own copy is used, never one found on `PATH`: beside the
 /// program (where every package puts it), in a development build its target folder (tests
-/// run from `deps/`), or what `CAPTARE_MEDIA` names (tests).
+/// run from `deps/`, or `build/<package>/<hash>/out/` since cargo 1.100), or what
+/// `CAPTARE_MEDIA` names (tests).
 pub fn media() -> Result<PathBuf, String> {
     let found = media_candidates().into_iter().find(|p| is_executable(p));
     note(" (Captare's own)", "captare-media", found.as_deref());
@@ -31,6 +32,10 @@ fn media_candidates() -> Vec<PathBuf> {
             v.push(d.join(name));
             if d.file_name().is_some_and(|n| n == "deps") {
                 v.extend(d.parent().map(|p| p.join(name)));
+            }
+            // cargo 1.100 and later: library tests run from build/<package>/<hash>/out/
+            if let Some(build) = d.ancestors().nth(3).filter(|b| d.file_name().is_some_and(|n| n == "out") && b.file_name().is_some_and(|n| n == "build")) {
+                v.extend(build.parent().map(|p| p.join(name)));
             }
         }
     }

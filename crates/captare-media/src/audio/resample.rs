@@ -240,64 +240,157 @@ fn build_filter(bank: &mut [f32], factor: f64, tap_count: usize, alloc: usize, p
     }
 }
 
-/// The channel matrix swresample builds for the default layout of `in_ch` channels into
-/// stereo (`rows[out][in]`); `None` when the counts are equal (no rematrixing).
-fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> {
+/// FFmpeg's channel bits (`AV_CH_*`), the positions a channel mask names.
+pub mod ch {
+    pub const FRONT_LEFT: u64 = 1 << 0;
+    pub const FRONT_RIGHT: u64 = 1 << 1;
+    pub const FRONT_CENTER: u64 = 1 << 2;
+    pub const LOW_FREQUENCY: u64 = 1 << 3;
+    pub const BACK_LEFT: u64 = 1 << 4;
+    pub const BACK_RIGHT: u64 = 1 << 5;
+    pub const FRONT_LEFT_OF_CENTER: u64 = 1 << 6;
+    pub const FRONT_RIGHT_OF_CENTER: u64 = 1 << 7;
+    pub const BACK_CENTER: u64 = 1 << 8;
+    pub const SIDE_LEFT: u64 = 1 << 9;
+    pub const SIDE_RIGHT: u64 = 1 << 10;
+    pub const TOP_CENTER: u64 = 1 << 11;
+    pub const TOP_FRONT_LEFT: u64 = 1 << 12;
+    pub const TOP_FRONT_CENTER: u64 = 1 << 13;
+    pub const TOP_FRONT_RIGHT: u64 = 1 << 14;
+    pub const TOP_BACK_LEFT: u64 = 1 << 15;
+    pub const TOP_BACK_CENTER: u64 = 1 << 16;
+    pub const TOP_BACK_RIGHT: u64 = 1 << 17;
+    pub const STEREO_LEFT: u64 = 1 << 29;
+    pub const STEREO_RIGHT: u64 = 1 << 30;
+    pub const LOW_FREQUENCY_2: u64 = 1 << 35;
+    pub const TOP_SIDE_LEFT: u64 = 1 << 36;
+    pub const TOP_SIDE_RIGHT: u64 = 1 << 37;
+    pub const BOTTOM_FRONT_CENTER: u64 = 1 << 38;
+    pub const BOTTOM_FRONT_LEFT: u64 = 1 << 39;
+    pub const BOTTOM_FRONT_RIGHT: u64 = 1 << 40;
+    pub const STEREO: u64 = FRONT_LEFT | FRONT_RIGHT;
+    pub const SURROUND: u64 = STEREO | FRONT_CENTER;
+    pub const STEREO_DOWNMIX: u64 = STEREO_LEFT | STEREO_RIGHT;
+
+    /// `av_channel_layout_default`: the first layout of FFmpeg's list with `n` channels (0
+    /// past 8: there FFmpeg's own list goes on, but Captare never mixes those down).
+    pub fn default_layout(n: usize) -> u64 {
+        match n {
+            1 => FRONT_CENTER,
+            2 => STEREO,
+            3 => STEREO | LOW_FREQUENCY,                                  // 2.1
+            4 => SURROUND | BACK_CENTER,                                  // 4.0
+            5 => SURROUND | BACK_LEFT | BACK_RIGHT,                       // 5.0
+            6 => SURROUND | LOW_FREQUENCY | BACK_LEFT | BACK_RIGHT,       // 5.1
+            7 => SURROUND | LOW_FREQUENCY | BACK_CENTER | SIDE_LEFT | SIDE_RIGHT, // 6.1
+            8 => SURROUND | LOW_FREQUENCY | BACK_LEFT | BACK_RIGHT | SIDE_LEFT | SIDE_RIGHT, // 7.1
+            _ => 0,
+        }
+    }
+
+    /// The positions a mask names, FFmpeg's way ("FL+FR+FC+LFE+FLC+FRC").
+    pub fn describe(mask: u64) -> String {
+        const NAMES: [&str; 41] = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR", "", "", "", "", "", "", "", "", "", "", "", "DL", "DR", "WL", "WR", "SDL", "SDR", "LFE2", "TSL", "TSR", "BFC", "BFL", "BFR"];
+        (0..64).filter(|b| mask >> b & 1 != 0).map(|b| NAMES.get(b).copied().filter(|n| !n.is_empty()).map_or_else(|| format!("USR{b}"), str::to_string)).collect::<Vec<_>>().join("+")
+    }
+
+    /// `ff_vorbis_ch_layouts`: Vorbis and Opus (mapping family 1) layouts, 1-8 channels.
+    pub fn vorbis_layout(n: usize) -> u64 {
+        match n {
+            3 => SURROUND,
+            4 => STEREO | BACK_LEFT | BACK_RIGHT,
+            7 => SURROUND | LOW_FREQUENCY | SIDE_LEFT | SIDE_RIGHT | BACK_CENTER,
+            n => default_layout(n),
+        }
+    }
+}
+
+/// `even()` in rematrix.c: no channel of a pair without the other.
+fn even(mask: u64) -> bool {
+    mask == 0 || mask & (mask - 1) != 0
+}
+
+/// swresample's matrix (`swr_build_matrix2` with the default centre and surround levels,
+/// no LFE, no matrix encoding) from `in_ch` channels in the order of `in_mask`'s bits (0, or
+/// a mask that names a different count: FFmpeg's default layout for the count) into stereo
+/// (`rows[out][in]`); `None` when the counts are equal (no rematrixing). `maxval` is 1 when
+/// swresample gives integer samples (it then scales the matrix so no output can clip) and
+/// `INT_MAX` for float.
+fn stereo_matrix(in_ch: usize, in_mask: u64, out_ch: usize, maxval: f64) -> Result<Option<Vec<Vec<f32>>>> {
+    use ch::*;
     if in_ch == out_ch {
         return Ok(None);
     }
-    ensure!((1..=8).contains(&in_ch), "{in_ch} input channels are not supported");
     if out_ch != 2 {
         bail!("mixing {in_ch} channels into {out_ch} is not supported (only stereo or unchanged)");
     }
-    #[derive(Clone, Copy, PartialEq)]
-    enum Ch {
-        Fl,
-        Fr,
-        Fc,
-        Lfe,
-        Bl,
-        Br,
-        Bc,
-        Sl,
-        Sr,
+    let mut in_mask = if in_mask != 0 && in_mask.count_ones() as usize == in_ch { in_mask } else { default_layout(in_ch) };
+    ensure!(in_mask != 0, "{in_ch} input channels are not supported");
+    // clean_layout: one channel that is not the centre is treated as mono
+    if in_ch == 1 && in_mask != FRONT_CENTER {
+        in_mask = FRONT_CENTER;
     }
-    use Ch::*;
-    // av_channel_layout_default().
-    let layout: &[Ch] = match in_ch {
-        1 => &[Fc],
-        3 => &[Fl, Fr, Lfe],
-        4 => &[Fl, Fr, Fc, Bc],
-        5 => &[Fl, Fr, Fc, Bl, Br],
-        6 => &[Fl, Fr, Fc, Lfe, Bl, Br],
-        7 => &[Fl, Fr, Fc, Lfe, Bc, Sl, Sr],
-        8 => &[Fl, Fr, Fc, Lfe, Bl, Br, Sl, Sr],
-        _ => unreachable!(),
-    };
-    let has_stereo = layout.contains(&Fl) || layout.contains(&Fr);
+    // clean_downmix: stereo downmix channels are mixed as stereo
+    if in_mask == STEREO_DOWNMIX {
+        in_mask = STEREO;
+    }
+    // sane_layout(in, mixed)
+    let sane = in_mask & SURROUND != 0
+        && [STEREO, SIDE_LEFT | SIDE_RIGHT, BACK_LEFT | BACK_RIGHT, FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER, TOP_FRONT_LEFT | TOP_FRONT_RIGHT, TOP_BACK_LEFT | TOP_BACK_RIGHT, TOP_SIDE_LEFT | TOP_SIDE_RIGHT, BOTTOM_FRONT_LEFT | BOTTOM_FRONT_RIGHT]
+            .iter()
+            .all(|&pair| even(in_mask & pair));
+    ensure!(sane, "the input channel layout {in_mask:#x} isn't supported");
+    let out_mask = STEREO;
+    let unaccounted = in_mask & !out_mask;
     let clev = MIX_LEVEL_30DB;
     let slev = MIX_LEVEL_30DB;
     let lfe_mix_level = 0.0f64;
     let sqrt1_2 = std::f64::consts::FRAC_1_SQRT_2;
-    let mut m = vec![vec![0f32; in_ch]; 2];
-    for (j, &c) in layout.iter().enumerate() {
-        let (l, r) = match c {
-            Fl => (1.0, 0.0),
-            Fr => (0.0, 1.0),
-            Fc => {
-                let v = if has_stereo { clev } else { sqrt1_2 };
+    // what each input position adds to (left, right): build_matrix's branches for a stereo
+    // output
+    let to_lr = |c: u64| -> (f64, f64) {
+        if c & in_mask & out_mask != 0 {
+            return if c == FRONT_LEFT { (1.0, 0.0) } else { (0.0, 1.0) };
+        }
+        if c & unaccounted == 0 {
+            return (0.0, 0.0);
+        }
+        match c {
+            FRONT_CENTER => {
+                let v = if in_mask & STEREO != 0 { clev } else { sqrt1_2 };
                 (v, v)
             }
-            Lfe => (lfe_mix_level * sqrt1_2, lfe_mix_level * sqrt1_2),
-            Bc => (slev * sqrt1_2, slev * sqrt1_2),
-            Bl | Sl => (slev, 0.0),
-            Br | Sr => (0.0, slev),
-        };
-        m[0][j] = l as f32;
-        m[1][j] = r as f32;
+            BACK_CENTER => (slev * sqrt1_2, slev * sqrt1_2),
+            BACK_LEFT | SIDE_LEFT | TOP_BACK_LEFT | TOP_SIDE_LEFT => (slev, 0.0),
+            BACK_RIGHT | SIDE_RIGHT | TOP_BACK_RIGHT | TOP_SIDE_RIGHT => (0.0, slev),
+            FRONT_LEFT_OF_CENTER | TOP_FRONT_LEFT | BOTTOM_FRONT_LEFT => (1.0, 0.0),
+            FRONT_RIGHT_OF_CENTER | TOP_FRONT_RIGHT | BOTTOM_FRONT_RIGHT => (0.0, 1.0),
+            TOP_FRONT_CENTER | BOTTOM_FRONT_CENTER => (clev, clev),
+            TOP_BACK_CENTER | TOP_CENTER => (0.5, 0.5),
+            LOW_FREQUENCY | LOW_FREQUENCY_2 => (lfe_mix_level * sqrt1_2, lfe_mix_level * sqrt1_2),
+            // the others (wide, surround direct, ...) are not mixed into stereo by FFmpeg
+            _ => (0.0, 0.0),
+        }
+    };
+    let mut m = vec![vec![0f64; in_ch]; 2];
+    for (j, bit) in (0..64).map(|b| 1u64 << b).filter(|b| in_mask & b != 0).enumerate() {
+        let (l, r) = to_lr(bit);
+        m[0][j] = l;
+        m[1][j] = r;
     }
-    // Float output: maxval is INT_MAX, so no normalisation.
-    Ok(Some(m))
+    let maxcoef = m.iter().map(|row| row.iter().map(|c| c.abs()).sum::<f64>()).fold(0.0, f64::max);
+    if maxcoef > maxval {
+        let div = maxcoef / maxval;
+        for c in m.iter_mut().flatten() {
+            *c /= div;
+        }
+    }
+    Ok(Some(m.into_iter().map(|row| row.into_iter().map(|c| c as f32).collect()).collect()))
+}
+
+/// The matrix for float samples and FFmpeg's default layout of `in_ch` channels.
+fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> {
+    stereo_matrix(in_ch, 0, out_ch, i32::MAX as f64)
 }
 
 /// Mixes interleaved audio of `in_ch` channels into stereo with swresample's default
@@ -352,11 +445,19 @@ impl Resampler {
         Resampler::with_channels(in_rate, out_rate, channels, channels)
     }
 
-    /// `out_channels` is either `in_channels` or 2 (downmix or mono upmix).
+    /// `out_channels` is either `in_channels` or 2 (downmix or mono upmix), for float
+    /// samples and FFmpeg's default layout of `in_channels`.
     pub fn with_channels(in_rate: u32, out_rate: u32, in_channels: usize, out_channels: usize) -> Result<Resampler> {
+        Resampler::with_layout(in_rate, out_rate, in_channels, 0, out_channels, false)
+    }
+
+    /// As `with_channels`, with the input's channel positions (`in_mask`, FFmpeg's channel
+    /// bits in the order of the samples; 0 when unknown) and `int_output` when the mixed
+    /// samples are made 16-bit, where swresample scales the mix so it can't clip.
+    pub fn with_layout(in_rate: u32, out_rate: u32, in_channels: usize, in_mask: u64, out_channels: usize, int_output: bool) -> Result<Resampler> {
         ensure!(in_rate > 0 && out_rate > 0, "invalid sample rate");
         ensure!(in_channels > 0 && out_channels > 0, "invalid channel count");
-        let matrix = default_matrix(in_channels, out_channels)?;
+        let matrix = stereo_matrix(in_channels, in_mask, out_channels, if int_output { 1.0 } else { i32::MAX as f64 })?;
         let resample_first =
             (out_channels as f64 / in_channels as f64) - 1.0 < out_rate as f64 / in_rate as f64 - 1.0;
         let pp = if in_rate != out_rate { Some(Polyphase::new(in_rate, out_rate)?) } else { None };
@@ -564,6 +665,32 @@ fn resample_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_matrix_like_swresample() {
+        use ch::*;
+        let r = |v: f32| (v * 1e6).round() / 1e6;
+        let half = r(std::f32::consts::FRAC_1_SQRT_2);
+        // 5.1 into float: centre and surrounds at -3 dB, LFE dropped, nothing scaled
+        let m = stereo_matrix(6, 0, 2, i32::MAX as f64).unwrap().unwrap();
+        assert_eq!(m[0].iter().map(|&v| r(v)).collect::<Vec<_>>(), [1.0, 0.0, half, 0.0, half, 0.0]);
+        // into 16-bit: scaled so the largest row sums to one (1 + 2 x 0.7071)
+        let m = stereo_matrix(6, 0, 2, 1.0).unwrap().unwrap();
+        assert_eq!(r(m[0][0]), r(1.0 / (1.0 + 2.0 * MIX_LEVEL_30DB as f32)));
+        // three channels: FFmpeg's default is 2.1 (LFE dropped); AAC's 3.0 has a centre
+        let m = stereo_matrix(3, 0, 2, i32::MAX as f64).unwrap().unwrap();
+        assert_eq!(m[0], [1.0, 0.0, 0.0]);
+        let m = stereo_matrix(3, SURROUND, 2, i32::MAX as f64).unwrap().unwrap();
+        assert_eq!(r(m[0][2]), half);
+        // front left/right of centre go to their side at full level
+        let m = stereo_matrix(6, SURROUND | LOW_FREQUENCY | FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER, 2, i32::MAX as f64).unwrap().unwrap();
+        assert_eq!((m[0][4], m[1][5], m[0][5]), (1.0, 1.0, 0.0));
+        // mono to both sides at -3 dB; a lone non-centre channel is treated as mono
+        assert_eq!(r(stereo_matrix(1, FRONT_LEFT, 2, 1.0).unwrap().unwrap()[1][0]), half);
+        assert_eq!(describe(SURROUND | LOW_FREQUENCY | FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER), "FL+FR+FC+LFE+FLC+FRC");
+        // an asymmetric layout is refused, as swresample refuses it
+        assert!(stereo_matrix(3, STEREO | BACK_LEFT, 2, 1.0).is_err());
+    }
     use crate::filter::reftool;
 
     fn f32s(b: &[u8]) -> Vec<f32> {

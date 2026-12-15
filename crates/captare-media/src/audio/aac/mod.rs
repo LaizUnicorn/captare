@@ -19,6 +19,7 @@
 
 mod bits;
 mod coder;
+pub mod dec;
 mod mdct;
 mod nmr;
 mod psy;
@@ -28,7 +29,7 @@ mod tns;
 #[cfg(test)]
 mod tests;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 
 use crate::types::Packet;
 use bits::BitWriter;
@@ -196,6 +197,91 @@ struct Layout {
     num_ele: [u32; 4],
     pairing: [&'static [u32]; 3],
     index: [&'static [u32]; 4],
+    /// PCE height extension (`needs_height_ext`: a top channel in the layout), per front,
+    /// side and back element; `None` writes the "Lavc" comment instead.
+    height: Option<[&'static [u32]; 3]>,
+}
+
+/// One of FFmpeg's `aac_pce_configs` (aacenc.c): a layout coded with a PCE.
+struct Pce {
+    mask: u64,
+    num_ele: [u32; 4],
+    pairing: [&'static [u32]; 3],
+    index: [&'static [u32]; 4],
+    height: [&'static [u32]; 3],
+    config: &'static [u8],
+    reorder: &'static [usize],
+}
+
+/// `aac_pce_configs` up to 8 channels (FFmpeg n9.1; Captare mixes more down; the ambisonic
+/// ones have no channel mask), generated from aacenc.c.
+#[rustfmt::skip]
+const PCE_CONFIGS: &[Pce] = &[
+    Pce { mask: 0x4, num_ele: [1, 0, 0, 0], pairing: [&[0], &[], &[]], index: [&[0], &[], &[], &[]], height: [&[], &[], &[]], config: &[1, TYPE_SCE], reorder: &[0] },
+    Pce { mask: 0x3, num_ele: [1, 0, 0, 0], pairing: [&[1], &[], &[]], index: [&[0], &[], &[], &[]], height: [&[], &[], &[]], config: &[1, TYPE_CPE], reorder: &[0, 1] },
+    Pce { mask: 0xb, num_ele: [1, 0, 0, 1], pairing: [&[1], &[], &[]], index: [&[0], &[], &[], &[0]], height: [&[], &[], &[]], config: &[2, TYPE_CPE, TYPE_LFE], reorder: &[0, 1, 2] },
+    Pce { mask: 0x103, num_ele: [1, 0, 1, 0], pairing: [&[1], &[], &[0]], index: [&[0], &[], &[0], &[]], height: [&[], &[], &[]], config: &[2, TYPE_CPE, TYPE_SCE], reorder: &[0, 1, 2] },
+    Pce { mask: 0x7, num_ele: [2, 0, 0, 0], pairing: [&[0, 1], &[], &[]], index: [&[0, 0], &[], &[], &[]], height: [&[], &[], &[]], config: &[2, TYPE_SCE, TYPE_CPE], reorder: &[2, 0, 1] },
+    Pce { mask: 0xf, num_ele: [2, 0, 0, 1], pairing: [&[0, 1], &[], &[]], index: [&[0, 0], &[], &[], &[0]], height: [&[], &[], &[]], config: &[3, TYPE_SCE, TYPE_CPE, TYPE_LFE], reorder: &[2, 0, 1, 3] },
+    Pce { mask: 0x107, num_ele: [2, 0, 1, 0], pairing: [&[0, 1], &[], &[0]], index: [&[0, 0], &[], &[1], &[]], height: [&[], &[], &[]], config: &[3, TYPE_SCE, TYPE_CPE, TYPE_SCE], reorder: &[2, 0, 1, 3] },
+    Pce { mask: 0x10f, num_ele: [2, 0, 1, 1], pairing: [&[0, 1], &[], &[0]], index: [&[0, 0], &[], &[1], &[0]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_SCE, TYPE_LFE], reorder: &[2, 0, 1, 4, 3] },
+    Pce { mask: 0x603, num_ele: [1, 0, 1, 0], pairing: [&[1], &[], &[1]], index: [&[0], &[], &[1], &[]], height: [&[], &[], &[]], config: &[2, TYPE_CPE, TYPE_CPE], reorder: &[0, 1, 2, 3] },
+    Pce { mask: 0x33, num_ele: [1, 0, 1, 0], pairing: [&[1], &[], &[1]], index: [&[0], &[], &[1], &[]], height: [&[], &[], &[]], config: &[2, TYPE_CPE, TYPE_CPE], reorder: &[0, 1, 2, 3] },
+    Pce { mask: 0x607, num_ele: [2, 0, 1, 0], pairing: [&[0, 1], &[], &[1]], index: [&[0, 0], &[], &[1], &[]], height: [&[], &[], &[]], config: &[3, TYPE_SCE, TYPE_CPE, TYPE_CPE], reorder: &[2, 0, 1, 3, 4] },
+    Pce { mask: 0x60f, num_ele: [2, 0, 1, 1], pairing: [&[0, 1], &[], &[1]], index: [&[0, 0], &[], &[1], &[0]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[2, 0, 1, 4, 5, 3] },
+    Pce { mask: 0x37, num_ele: [2, 0, 1, 0], pairing: [&[0, 1], &[], &[1]], index: [&[0, 0], &[], &[1], &[]], height: [&[], &[], &[]], config: &[3, TYPE_SCE, TYPE_CPE, TYPE_CPE], reorder: &[2, 0, 1, 3, 4] },
+    Pce { mask: 0x3f, num_ele: [2, 0, 1, 1], pairing: [&[0, 1], &[], &[1]], index: [&[0, 0], &[], &[1], &[0]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[2, 0, 1, 4, 5, 3] },
+    Pce { mask: 0x707, num_ele: [2, 0, 2, 0], pairing: [&[0, 1], &[], &[1, 0]], index: [&[0, 0], &[], &[1, 1], &[]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_SCE], reorder: &[2, 0, 1, 4, 5, 3] },
+    Pce { mask: 0x6c3, num_ele: [2, 0, 1, 0], pairing: [&[1, 1], &[], &[1]], index: [&[0, 1], &[], &[2], &[]], height: [&[], &[], &[]], config: &[3, TYPE_CPE, TYPE_CPE, TYPE_CPE], reorder: &[2, 3, 0, 1, 4, 5] },
+    Pce { mask: 0x137, num_ele: [2, 0, 2, 0], pairing: [&[0, 1], &[], &[1, 0]], index: [&[0, 0], &[], &[1, 1], &[]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_SCE], reorder: &[2, 0, 1, 3, 4, 5] },
+    Pce { mask: 0x70f, num_ele: [2, 0, 2, 1], pairing: [&[0, 1], &[], &[1, 0]], index: [&[0, 0], &[], &[1, 1], &[0]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_SCE, TYPE_LFE], reorder: &[2, 0, 1, 5, 6, 4, 3] },
+    Pce { mask: 0x13f, num_ele: [2, 0, 2, 1], pairing: [&[0, 1], &[], &[1, 0]], index: [&[0, 0], &[], &[1, 1], &[0]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_SCE, TYPE_LFE], reorder: &[2, 0, 1, 4, 5, 6, 3] },
+    Pce { mask: 0x6cb, num_ele: [2, 0, 1, 1], pairing: [&[1, 1], &[], &[1]], index: [&[0, 1], &[], &[2], &[0]], height: [&[], &[], &[]], config: &[4, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[3, 4, 0, 1, 5, 6, 2] },
+    Pce { mask: 0x637, num_ele: [2, 0, 2, 0], pairing: [&[0, 1], &[], &[1, 1]], index: [&[0, 0], &[], &[2, 1], &[]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE], reorder: &[2, 0, 1, 3, 4, 5, 6] },
+    Pce { mask: 0x6c7, num_ele: [3, 0, 1, 0], pairing: [&[0, 1, 1], &[], &[1]], index: [&[0, 0, 1], &[], &[2], &[]], height: [&[], &[], &[]], config: &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE], reorder: &[2, 3, 4, 0, 1, 5, 6] },
+    Pce { mask: 0x63f, num_ele: [2, 0, 2, 1], pairing: [&[0, 1], &[], &[1, 1]], index: [&[0, 0], &[], &[2, 1], &[0]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[2, 0, 1, 4, 5, 6, 7, 3] },
+    Pce { mask: 0x6cf, num_ele: [3, 0, 1, 1], pairing: [&[0, 1, 1], &[], &[1]], index: [&[0, 0, 1], &[], &[2], &[0]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[2, 4, 5, 0, 1, 6, 7, 3] },
+    Pce { mask: 0xff, num_ele: [3, 0, 1, 1], pairing: [&[0, 1, 1], &[], &[1]], index: [&[0, 0, 1], &[], &[2], &[0]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_LFE], reorder: &[2, 6, 7, 0, 1, 4, 5, 3] },
+    Pce { mask: 0x737, num_ele: [2, 0, 3, 0], pairing: [&[0, 1], &[], &[1, 1, 0]], index: [&[0, 0], &[], &[1, 2, 1], &[]], height: [&[], &[], &[]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_SCE], reorder: &[2, 0, 1, 6, 7, 3, 4, 5] },
+    Pce { mask: 0x560f, num_ele: [3, 0, 1, 1], pairing: [&[0, 1, 1], &[], &[1]], index: [&[0, 0, 2], &[], &[1], &[0]], height: [&[0, 0, 1], &[], &[0]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE, TYPE_CPE], reorder: &[2, 0, 1, 4, 5, 3, 6, 7] },
+    Pce { mask: 0x503f, num_ele: [3, 0, 1, 1], pairing: [&[0, 1, 1], &[], &[1]], index: [&[0, 0, 2], &[], &[1], &[0]], height: [&[0, 0, 1], &[], &[0]], config: &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE, TYPE_CPE], reorder: &[2, 0, 1, 4, 5, 3, 6, 7] },
+];
+
+/// `aac_normal_chan_layouts` with `aac_chan_configs` / `aac_chan_maps`: (channel
+/// configuration, layout, elements, reorder). 7.1 (wide, back), configuration 7, is left out:
+/// FFmpeg codes it with a PCE unless told otherwise (`aac_allow_71wide`).
+#[rustfmt::skip]
+const NORMAL_CONFIGS: &[(u32, u64, &[u8], &[usize])] = &[
+    (1, 0x4, &[1, TYPE_SCE], &[0]),
+    (2, 0x3, &[1, TYPE_CPE], &[0, 1]),
+    (3, 0x7, &[2, TYPE_SCE, TYPE_CPE], &[2, 0, 1]),
+    (4, 0x107, &[3, TYPE_SCE, TYPE_CPE, TYPE_SCE], &[2, 0, 1, 3]),
+    (5, 0x37, &[3, TYPE_SCE, TYPE_CPE, TYPE_CPE], &[2, 0, 1, 3, 4]),
+    (6, 0x3f, &[4, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE], &[2, 0, 1, 4, 5, 3]),
+    (11, 0x13f, &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_SCE, TYPE_LFE], &[2, 0, 1, 4, 5, 6, 3]),
+    (12, 0x63f, &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_CPE, TYPE_LFE], &[2, 0, 1, 6, 7, 4, 5, 3]),
+    (14, 0x503f, &[5, TYPE_SCE, TYPE_CPE, TYPE_CPE, TYPE_LFE, TYPE_CPE], &[2, 0, 1, 4, 5, 3, 6, 7]),
+];
+
+/// Whether FFmpeg's encoder takes the layout `mask` names (FFmpeg's channel bits).
+pub fn layout_supported(mask: u64) -> bool {
+    layout_for_mask(mask).is_ok()
+}
+
+/// `aac_encode_init`'s choice for a layout given as FFmpeg channel bits: a standard channel
+/// configuration, else a PCE (with the height extension when a top channel is in it), else
+/// FFmpeg's "Unsupported channel layout".
+fn layout_for_mask(mask: u64) -> Result<Layout> {
+    const E: &[u32] = &[];
+    if let Some(&(chcfg, _, config, reorder)) = NORMAL_CONFIGS.iter().find(|c| c.1 == mask) {
+        return Ok(Layout { chcfg, config, reorder, num_ele: [0; 4], pairing: [E; 3], index: [E; 4], height: None });
+    }
+    let Some(p) = PCE_CONFIGS.iter().find(|p| p.mask == mask) else {
+        bail!("AAC: unsupported channel layout \"{}\"", crate::audio::resample::ch::describe(mask));
+    };
+    // check_height_ext: TOP_FRONT_LEFT .. TOP_BACK_RIGHT
+    let height_ext = mask & (0x3f << 12) != 0;
+    Ok(Layout { chcfg: 0, config: p.config, reorder: p.reorder, num_ele: p.num_ele, pairing: p.pairing, index: p.index, height: height_ext.then_some(p.height) })
 }
 
 /// The layout FFmpeg picks for raw input with `-ac N` (av_channel_layout_default) and how its
@@ -203,8 +289,8 @@ struct Layout {
 fn layout_for(channels: usize) -> Option<Layout> {
     const E: &[u32] = &[];
     Some(match channels {
-        1 => Layout { chcfg: 1, config: &[1, TYPE_SCE], reorder: &[0], num_ele: [0; 4], pairing: [E; 3], index: [E; 4] },
-        2 => Layout { chcfg: 2, config: &[1, TYPE_CPE], reorder: &[0, 1], num_ele: [0; 4], pairing: [E; 3], index: [E; 4] },
+        1 => Layout { chcfg: 1, config: &[1, TYPE_SCE], reorder: &[0], num_ele: [0; 4], pairing: [E; 3], index: [E; 4], height: None },
+        2 => Layout { chcfg: 2, config: &[1, TYPE_CPE], reorder: &[0, 1], num_ele: [0; 4], pairing: [E; 3], index: [E; 4], height: None },
         // "2.1": not a standard configuration, coded with a PCE
         3 => Layout {
             chcfg: 0,
@@ -213,6 +299,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [1, 0, 0, 1],
             pairing: [&[1], &[0], &[0]],
             index: [&[0], &[0], &[0], &[0]],
+            height: None,
         },
         // "4.0"
         4 => Layout {
@@ -222,6 +309,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [0; 4],
             pairing: [E; 3],
             index: [E; 4],
+            height: None,
         },
         // "5.0" (back)
         5 => Layout {
@@ -231,6 +319,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [0; 4],
             pairing: [E; 3],
             index: [E; 4],
+            height: None,
         },
         // "5.1" (back)
         6 => Layout {
@@ -240,6 +329,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [0; 4],
             pairing: [E; 3],
             index: [E; 4],
+            height: None,
         },
         // "6.1" (FL FR FC LFE BC SL SR): PCE
         7 => Layout {
@@ -249,6 +339,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [2, 0, 2, 1],
             pairing: [&[0, 1], &[0], &[1, 0]],
             index: [&[0, 0], &[0], &[1, 1], &[0]],
+            height: None,
         },
         // "7.1"
         8 => Layout {
@@ -258,6 +349,7 @@ fn layout_for(channels: usize) -> Option<Layout> {
             num_ele: [0; 4],
             pairing: [E; 3],
             index: [E; 4],
+            height: None,
         },
         _ => return None,
     })
@@ -294,9 +386,22 @@ impl AacEncoder {
     /// per-element default). Sample rates: the MPEG-4 ones (96000 ... 7350); channels 1 to 8 in
     /// FFmpeg's default order for that count (mono, stereo, 2.1, 4.0, 5.0, 5.1, 6.1, 7.1).
     pub fn new(sample_rate: u32, channels: u16, bitrate: u32) -> Result<AacEncoder> {
+        AacEncoder::with_layout(sample_rate, channels, 0, bitrate)
+    }
+
+    /// As [`AacEncoder::new`] for input whose channels are at the positions `mask` names
+    /// (FFmpeg's channel bits, in their order; 0: FFmpeg's default for the count), coded as
+    /// FFmpeg's encoder codes that layout or refused as it refuses it.
+    pub fn with_layout(sample_rate: u32, channels: u16, mask: u64, bitrate: u32) -> Result<AacEncoder> {
         let channels = channels as usize;
-        let Some(layout) = layout_for(channels) else {
-            bail!("AAC: unsupported channel count {channels}");
+        let layout = if mask == 0 {
+            match layout_for(channels) {
+                Some(l) => l,
+                None => bail!("AAC: unsupported channel count {channels}"),
+            }
+        } else {
+            ensure!(mask.count_ones() as usize == channels, "AAC: {channels} channels but a layout of {}", mask.count_ones());
+            layout_for_mask(mask)?
         };
         let Some(sri) = MPEG4_SAMPLE_RATES.iter().position(|&r| r == sample_rate) else {
             bail!("AAC: unsupported sample rate {sample_rate}");
@@ -897,15 +1002,47 @@ fn audio_specific_config(layout: &Layout, sri: usize) -> Vec<u8> {
             }
         }
         pb.align();
-        pb.put(8, aux.len() as u32);
-        for &c in aux {
-            pb.put(8, c as u32);
+        if let Some(height) = layout.height {
+            // the height extension: 0xAC, two bits per front/side/back element, CRC-8 (ATM)
+            let mut h = BitWriter::with_capacity(16);
+            h.put(8, 0xAC);
+            for i in 0..3 {
+                for j in 0..layout.num_ele[i] as usize {
+                    h.put(2, height[i][j]);
+                }
+            }
+            let bits = 8 + 2 * (layout.num_ele[0] + layout.num_ele[1] + layout.num_ele[2]) as usize;
+            h.align();
+            let buf = h.bytes().to_vec();
+            pb.put(8, buf.len() as u32 + 1);
+            for k in 0..bits {
+                pb.put(1, (buf[k / 8] >> (7 - k % 8) & 1) as u32);
+            }
+            pb.align();
+            pb.put(8, crc8_atm(&buf) as u32);
+        } else {
+            pb.put(8, aux.len() as u32);
+            for &c in aux {
+                pb.put(8, c as u32);
+            }
         }
     }
     pb.put(11, 0x2b7); // sync extension
     pb.put(5, 5); // AOT_SBR
     pb.put(1, 0); // SBR absent
     pb.bytes().to_vec()
+}
+
+/// `av_crc` with AV_CRC_8_ATM (polynomial 0x07) from 0xFF.
+fn crc8_atm(data: &[u8]) -> u8 {
+    let mut crc = 0xFFu8;
+    for &b in data {
+        crc ^= b;
+        for _ in 0..8 {
+            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+        }
+    }
+    crc
 }
 
 /// put_ics_info (Table 4.6).

@@ -595,9 +595,11 @@ impl<R: Read + Seek> Mp4Reader<R> {
             }
             // read_frame_internal (demux.c)
             if t.first_discard != 0 {
-                let codec = audio_codec(t.stsd.as_ref().unwrap_or(&Stsd::default()));
+                let stsd = t.stsd.as_ref();
+                let codec = audio_codec(stsd.unwrap_or(&Stsd::default()));
                 let frame_size = match codec {
-                    Codec::Aac => 1024,
+                    // 960 or 1024, doubled with SBR (see asc::frame_size)
+                    Codec::Aac => stsd.and_then(|s| crate::audio::asc::frame_size(&s.extradata)).unwrap_or(1024) as i64,
                     Codec::Mp3 => 1152,
                     _ => 0,
                 };
@@ -616,7 +618,11 @@ impl<R: Read + Seek> Mp4Reader<R> {
         ensure!(end.is_some_and(|e| e <= self.file_size), "mp4: track {ti}, offset {:#x}: partial file", s.pos);
         let mut data = vec![0u8; s.size as usize];
         self.r.seek(SeekFrom::Start(s.pos))?;
-        self.r.read_exact(&mut data).with_context(|| format!("mp4: track {ti}, offset {:#x}: partial file", s.pos))?;
+        self.r.read_exact(&mut data).map_err(|e| {
+            // a short read is a cut-off file; anything else is the system's read error
+            let what = if e.kind() == std::io::ErrorKind::UnexpectedEof { "partial file".to_string() } else { format!("read error: {e}") };
+            anyhow!("mp4: track {ti}, offset {:#x}: {what}", s.pos)
+        })?;
         // mov_read_packet: sdtp, indexed by the position in the (edit-list fixed) index
         let disposable = t.sdtp.get(t.current - 1).is_some_and(|&f| (f >> 2) & 3 == 2);
         let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable };
@@ -1284,28 +1290,11 @@ fn read_descr(c: &mut Rd) -> Result<(u8, u32)> {
     Ok((tag, len))
 }
 
-/// (sample rate, channels) from an AudioSpecificConfig, as `ff_mpeg4audio_get_config_gb`.
+/// (sample rate, channels) from an AudioSpecificConfig, as `ff_mp4_read_dec_config_descr`
+/// takes them from `avpriv_mpeg4audio_get_config2` (with the sync extension: SBR signalled
+/// after the core config gives the SBR rate).
 fn aac_config(asc: &[u8]) -> Result<(u32, u32)> {
-    const RATES: [u32; 16] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0, 0];
-    const CHANNELS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 0, 8];
-    fn object_type(r: &mut BitReader) -> u32 {
-        let o = r.bits(5);
-        if o == 31 { 32 + r.bits(6) } else { o }
-    }
-    fn rate(r: &mut BitReader) -> u32 {
-        let i = r.bits(4);
-        if i == 15 { r.bits(24) } else { RATES[i as usize] }
-    }
-    let mut r = BitReader::new(asc);
-    let ot = object_type(&mut r);
-    let sr = rate(&mut r);
-    let cc = r.bits(4) as usize;
-    ensure!(cc < CHANNELS.len(), "Invalid chan_config {cc}");
-    let mut ext = 0;
-    if ot == 5 || ot == 29 {
-        ext = rate(&mut r);
-    }
-    Ok((if ext != 0 { ext } else { sr }, CHANNELS[cc]))
+    crate::audio::asc::demuxed(asc)
 }
 
 /// `mov_build_index`, then `mov_fix_index` when there is an edit list.

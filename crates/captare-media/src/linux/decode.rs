@@ -257,6 +257,16 @@ impl FileReader {
                 Ok(()) => {}
                 Err(e) => log::debug!("no sound from {}: {e:#}", path.display()),
             }
+            // The channels' positions as FFmpeg's decoder gives them (Opus over two channels
+            // comes here: Vorbis layouts), when our demuxers read the file and the count agrees.
+            if let Some(a) = r.audio.as_mut()
+                && let Ok(Some(d)) = crate::demux::any::Demuxer::open(path)
+                && let Some(t) = d.tracks().iter().position(|t| matches!(t.kind, TrackKind::Audio { .. }))
+                && let Ok((_, ch, mask)) = crate::decode::audio_output_probed(path, t)
+                && ch == a.channels
+            {
+                a.channel_mask = mask;
+            }
         }
         if r.video.is_none() && r.audio.is_none() {
             bail!("{} has nothing GStreamer can decode (a decoder may be missing)", path.display());
@@ -303,7 +313,7 @@ impl FileReader {
             p.close(g);
             bail!("no sound came out");
         };
-        self.audio = Some(AudioInfo { sample_rate: rate, channels: ch, codec });
+        self.audio = Some(AudioInfo { sample_rate: rate, channels: ch, channel_mask: 0, codec });
         self.first_sound = Some((floats(&data), pts.map_or(0.0, |t| t as f64 / 1e9)));
         self.apipe = Some(p);
         Ok(())
@@ -360,6 +370,8 @@ struct StreamDec {
     tb: Rational,
     /// Raw PCM is turned into floats here, without GStreamer.
     pcm: Option<Codec>,
+    /// AAC is decoded here too (Captare's port of FFmpeg's decoder), without GStreamer.
+    aac: Option<Box<crate::audio::aac::dec::AacDecoder>>,
     pipe: Option<Pipe>,
     src: Ptr,
     caps: String,
@@ -378,20 +390,6 @@ struct StreamDec {
     path: std::path::PathBuf,
     origin: Option<f64>,
     tries: u32,
-}
-
-/// Whether AAC is decoded by faad: when GStreamer has no avdec_aac (gst-libav, FFmpeg's own
-/// decoder, float like FFmpeg's output). faad has 16-bit output only: within one step of
-/// FFmpeg's samples, but the AAC encoder then codes that rounding noise too (half as many
-/// bits again on a sine).
-fn faad_only(g: &Gst) -> bool {
-    !has_element(g, "avdec_aac") && has_element(g, "faad")
-}
-
-/// Whether AAC sound is decoded to 16-bit samples here (see `faad_only`).
-#[cfg(test)]
-pub(crate) fn aac_in_16_bits() -> bool {
-    gst().is_ok_and(faad_only)
 }
 
 /// Times a decoder that fails before its first output is made again. NVIDIA's decoders
@@ -413,12 +411,12 @@ fn packet_caps(t: &Track) -> Option<String> {
         (Codec::Vp8, TrackKind::Video { width, height, .. }) => format!("video/x-vp8,width={width},height={height}"),
         (Codec::Vp9, TrackKind::Video { width, height, .. }) => format!("video/x-vp9,width={width},height={height}"),
         (Codec::Av1, TrackKind::Video { width, height, .. }) => format!("video/x-av1,stream-format=obu-stream,alignment=tu,width={width},height={height}{}", cd("codec_data")),
-        (Codec::Aac, TrackKind::Audio { sample_rate, channels }) => format!("audio/mpeg,mpegversion=4,stream-format=raw,rate={sample_rate},channels={channels}{}", cd("codec_data")),
         (Codec::Mp3, TrackKind::Audio { sample_rate, channels }) => format!("audio/mpeg,mpegversion=1,layer=3,rate={sample_rate},channels={channels}"),
         // Without a stream header opusdec applies no pre-skip: the samples before 0 are
         // dropped here, as FFmpeg does. Over two channels needs the mapping table.
         (Codec::Opus, TrackKind::Audio { channels, .. }) if *channels <= 2 => format!("audio/x-opus,channel-mapping-family=0,rate=48000,channels={channels}"),
-        (Codec::PcmS16le | Codec::PcmF32le, TrackKind::Audio { .. }) => String::new(),
+        // decoded here, without GStreamer
+        (Codec::PcmS16le | Codec::PcmF32le | Codec::Aac, TrackKind::Audio { .. }) => String::new(),
         _ => return None,
     })
 }
@@ -429,24 +427,28 @@ impl StreamDec {
         let t = demux.tracks().get(track).ok_or_else(|| anyhow!("no track {track}"))?.clone();
         let caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
         let pcm = matches!(t.codec, Codec::PcmS16le | Codec::PcmF32le).then_some(t.codec);
+        let aac = match t.codec {
+            Codec::Aac => Some(Box::new(crate::decode::aac_decoder(&t)?)),
+            _ => None,
+        };
         // Decoders whose timing was checked against FFmpeg's are named; others are left to
-        // decodebin. faad swallows the first packet (one frame of delay); it is used only
-        // without FFmpeg's own decoder (avdec_aac, decodebin's first choice), as it gives
-        // 16-bit samples where FFmpeg's are float (see `faad_only`).
+        // decodebin.
         // At an odd width or height (only VP8, VP9 and AV1 have them) the hardware decoders
         // decodebin prefers go wrong: NVIDIA's gives VP8 no pictures and the last row and
         // column of VP9 and AV1 black. The software decoders here match FFmpeg's pictures.
         let odd = matches!(t.kind, TrackKind::Video { width, height, .. } if width % 2 == 1 || height % 2 == 1);
         let software = |names: &[&'static str]| names.iter().copied().find(|n| has_element(g, n));
         let (decoder, delay) = match t.codec {
-            Codec::Aac if faad_only(g) => (Some("faad"), 1),
             Codec::Vp8 if odd => (software(&["vp8dec"]), 0),
             Codec::Vp9 if odd => (software(&["vp9dec"]), 0),
             Codec::Av1 if odd => (software(&["av1dec", "dav1ddec"]), 0),
             _ => (None, 0),
         };
         let trim = match t.kind {
-            TrackKind::Audio { sample_rate, channels } => Some(AudioTrim::new(sample_rate, channels, demux.start_padding(track), if pcm.is_some() { 0 } else { delay }, demux.is_matroska())),
+            TrackKind::Audio { .. } => {
+                let (sample_rate, channels) = if aac.is_some() { crate::decode::audio_output_probed(path, track).map(|(r, c, _)| (r, c))? } else { crate::decode::audio_output(&t) };
+                Some(AudioTrim::new(sample_rate, channels, demux.start_padding(track), if pcm.is_some() || aac.is_some() { 0 } else { delay }, demux.is_matroska()))
+            }
             _ => None,
         };
         let mut d = StreamDec {
@@ -455,6 +457,7 @@ impl StreamDec {
             track,
             tb: t.time_base,
             pcm,
+            aac,
             pipe: None,
             src: std::ptr::null_mut(),
             caps,
@@ -473,6 +476,11 @@ impl StreamDec {
         Ok(d)
     }
 
+    /// Whether this stream is decoded here, without a GStreamer pipeline.
+    fn native(&self) -> bool {
+        self.pcm.is_some() || self.aac.is_some()
+    }
+
     /// A fresh pipeline (at the start and after seeking).
     fn restart(&mut self) -> Result<()> {
         let g = self.g;
@@ -481,7 +489,10 @@ impl StreamDec {
         self.pulled = 0;
         self.eos = false;
         self.pending.clear();
-        if self.pcm.is_some() {
+        if let Some(d) = &mut self.aac {
+            d.flush();
+        }
+        if self.native() {
             return Ok(());
         }
         let desc = format!("appsrc name=src format=time ! {} ! {} ! appsink name=sink sync=false max-buffers=8", self.decoder.unwrap_or("decodebin"), self.convert);
@@ -531,6 +542,14 @@ impl StreamDec {
                 let t = &self.demux.tracks()[self.track];
                 trim.on_packet(pkt.pts as f64 * self.tb.num as f64 / self.tb.den as f64, packet_samples(t, &pkt, self.demux.is_matroska()), discard);
             }
+            if self.aac.is_some() {
+                let t = self.secs(pkt.pts);
+                let s = self.aac.as_mut().map_or(Ok(Vec::new()), |d| d.decode(&pkt.data))?;
+                if !s.is_empty() {
+                    self.pending.push_back((s.iter().flat_map(|x| x.to_le_bytes()).collect(), t));
+                }
+                return Ok(true);
+            }
             if let Some(codec) = self.pcm {
                 let f: Vec<u8> = if codec == Codec::PcmS16le {
                     pkt.data.as_chunks::<2>().0.iter().flat_map(|c| (i16::from_le_bytes(*c) as f32 / 32768.0).to_le_bytes()).collect()
@@ -568,7 +587,7 @@ impl StreamDec {
             match self.next_once(&mut caps) {
                 // Nothing came out of this decoder yet: a new one from the same place gives
                 // the same output.
-                Err(e) if self.pcm.is_none() && self.pulled == 0 && self.tries < DECODER_TRIES => {
+                Err(e) if !self.native() && self.pulled == 0 && self.tries < DECODER_TRIES => {
                     log::debug!("{}: the decoder failed ({e:#}); making it again", self.path.display());
                     let (mut tries, origin) = (self.tries, self.origin);
                     *self = loop {
@@ -597,7 +616,7 @@ impl StreamDec {
 
     #[allow(clippy::type_complexity)]
     fn next_once<T>(&mut self, mut caps: impl FnMut(Ptr) -> T) -> Result<Option<(Vec<u8>, f64, Option<T>)>> {
-        if self.pcm.is_some() {
+        if self.native() {
             loop {
                 if let Some((d, t)) = self.pending.pop_front() {
                     return Ok(Some((d, t, None)));
@@ -712,11 +731,11 @@ impl PacketReader {
             r.vdec = Some(d);
         }
         if audio && let Some(t) = at {
-            let TrackKind::Audio { sample_rate, channels } = tracks[t].kind else { unreachable!() };
-            // The track's own channel count, as FFmpeg decodes it: faad gives mono AAC as two
-            // equal channels, which read as mono doubled the sound's length.
+            // The rate and channel count FFmpeg's decoder gives (the track's own, but for SBR
+            // and parametric stereo, found in the first packet when only the stream says so).
+            let (sample_rate, channels, channel_mask) = crate::decode::audio_output_probed(path, t)?;
             r.adec = Some(StreamDec::new(g, path, t, format!("audioconvert ! audio/x-raw,format=F32LE,layout=interleaved{}", if channels > 0 { format!(",channels={channels}") } else { String::new() }))?);
-            r.audio = Some(AudioInfo { sample_rate, channels, codec: tracks[t].codec.name().to_string() });
+            r.audio = Some(AudioInfo { sample_rate, channels, channel_mask, codec: tracks[t].codec.name().to_string() });
         }
         Ok(Some(r))
     }

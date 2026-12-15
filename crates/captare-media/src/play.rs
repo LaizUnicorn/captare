@@ -279,7 +279,9 @@ pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> 
         r.seek(from)?;
     }
     let ch = a.channels.max(1) as usize;
-    let mut rs = Resampler::with_channels(a.sample_rate, 48_000, ch, 2)?;
+    // 16-bit output: swresample's mix (by the decoder's channel positions) is scaled so it
+    // can't clip, as `ffmpeg -ac 2 -ar 48000 -f s16le` does
+    let mut rs = Resampler::with_layout(a.sample_rate, 48_000, ch, a.channel_mask, 2, true)?;
     let mut written = 0u64;
     let mut bytes = Vec::new();
     let mut put = |s: Vec<f32>, out: &mut dyn Write| -> Result<()> {
@@ -322,6 +324,111 @@ mod tests {
         // lrintf rounds halves to even.
         assert_eq!(to_s16(0.5 / 32768.0), 0);
         assert_eq!(to_s16(1.5 / 32768.0), 2);
+    }
+
+    /// The player's stereo mix of multichannel sound as `ffmpeg -ac 2 -ar 48000 -f s16le`
+    /// gives it (Opus with `-c:a libopus`): swresample's matrix by the decoder's channel
+    /// positions (AAC 3.0 is not 2.1; Opus uses Vorbis layouts), scaled so 16-bit samples
+    /// can't clip. Within one step: the
+    /// reference mixes in integers. FFmpeg's multichannel conformance samples too, when
+    /// CAPTARE_FATE_AAC names them.
+    #[test]
+    fn multichannel_sound_mixed_like_ffmpeg() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let mut files = Vec::new();
+        for (codec, ext, layouts) in [("aac", "m4a", &["3.0", "4.0", "5.0", "5.1", "7.1", "quad", "2.1"][..]), ("libopus", "webm", &["3.0", "quad", "5.0", "5.1", "6.1", "7.1"][..])] {
+            for l in layouts {
+                let f = ff.path(&format!("mix_{codec}_{l}.{ext}"));
+                let filter = format!("aformat=channel_layouts={l}");
+                ff.run(&["-v", "error", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=2", "-f", "lavfi", "-i", "anoisesrc=r=48000:d=2:a=0.3", "-filter_complex", &format!("[0][1]amix=inputs=2,{filter}"), "-c:a", codec, "-b:a", "256k", &f]);
+                files.push(f);
+            }
+        }
+        if let Some(dir) = std::env::var_os("CAPTARE_FATE_AAC") {
+            for name in ["al06_44", "al07_96", "al15_44", "am05_44", "al_sbr_cm_48_5.1"] {
+                let p = Path::new(&dir).join(format!("{name}.mp4"));
+                if p.exists() {
+                    files.push(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+        for f in &files {
+            // Captare decodes Opus as libopusdec.c does: FFmpeg's own Opus decoder gives
+            // different 5.1 (its centre channel, 11 dB apart from libopus)
+            let opus: &[&str] = if f.ends_with(".webm") { &["-c:a", "libopus"] } else { &[] };
+            let input = format!("file:{f}");
+            let mut args = vec!["-v", "error"];
+            args.extend(opus);
+            args.extend(["-i", &input, "-vn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"]);
+            let want = ff.run(&args);
+            let mut got = Vec::new();
+            sound(Path::new(f), 0.0, &AtomicBool::new(false), &mut got).unwrap();
+            let s16 = |b: &[u8]| -> Vec<i16> { b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect() };
+            let (g, w) = (s16(&got), s16(&want));
+            let worst = g.iter().zip(&w).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
+            eprintln!("{f}: {} vs {} frames, worst {worst}", g.len() / 2, w.len() / 2);
+            assert_eq!(g.len(), w.len(), "{f}: sample count");
+            assert!(worst <= 1, "{f}: off by {worst}");
+        }
+    }
+
+    /// The player's sound path (`Reader`: Captare's AAC decoder, the demuxer's trimming) on
+    /// HE-AAC and HE-AAC v2: FFmpeg's conformance samples (CAPTARE_FATE_AAC) and copies of
+    /// them whose AudioSpecificConfig says plain AAC at the core rate (SBR and parametric
+    /// stereo are then found in the stream alone). Every sample bit for bit as `ffmpeg
+    /// -cpuflags 0` gives it, at the rate and channel count it reports; a seek too.
+    #[test]
+    fn reader_decodes_he_aac_like_ffmpeg() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let Some(dir) = std::env::var_os("CAPTARE_FATE_AAC") else {
+            eprintln!("CAPTARE_FATE_AAC not set: skipped");
+            return;
+        };
+        let mut files = Vec::new();
+        for name in ["al_sbr_ps_04_new", "al_sbr_ps_06_new", "al_sbr_cm_48_2", "al_sbr_cm_48_5.1", "al_sbr_sr_48_2_fsaac48", "al05_44"] {
+            let src = Path::new(&dir).join(format!("{name}.mp4"));
+            if !src.exists() {
+                eprintln!("{name}: not in CAPTARE_FATE_AAC, skipped");
+                continue;
+            }
+            let src = src.to_string_lossy().into_owned();
+            // through ADTS and back: the new MP4's config is plain AAC at the core rate
+            let adts = ff.path(&format!("{name}.aac"));
+            ff.run(&["-v", "error", "-i", &format!("file:{src}"), "-vn", "-c:a", "copy", "-f", "adts", &adts]);
+            let implicit = ff.path(&format!("{name}_implicit.mp4"));
+            ff.run(&["-v", "error", "-i", &format!("file:{adts}"), "-c:a", "copy", &implicit]);
+            files.push(src);
+            files.push(implicit);
+        }
+        let exe = std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+        for f in &files {
+            let out = std::process::Command::new(&exe).args(["-hide_banner", "-nostdin", "-cpuflags", "0", "-i", &format!("file:{f}"), "-vn", "-f", "f32le", "pipe:1"]).output().expect("run ffmpeg");
+            assert!(out.status.success(), "{f}: ffmpeg failed");
+            let want: Vec<f32> = out.stdout.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            // ffmpeg's own report of the output: "Stream #0:0 ... 32000 Hz, stereo, fltp"
+            let log = String::from_utf8_lossy(&out.stderr);
+            let line = log.lines().find(|l| l.contains("Audio: pcm_f32le")).unwrap_or_default().to_string();
+            let mut r = Reader::open(Path::new(f), false, true).unwrap();
+            let a = r.audio.clone().unwrap();
+            assert!(line.contains(&format!(" {} Hz", a.sample_rate)), "{f}: rate {} vs ffmpeg's {line}", a.sample_rate);
+            let mut got = Vec::new();
+            while let Some((s, _)) = r.next_sound().unwrap() {
+                got.extend(s);
+            }
+            assert_eq!(got.len(), want.len(), "{f}: sample count ({} channels)", a.channels);
+            let diff = got.iter().zip(&want).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+            eprintln!("{f}: {} Hz {} ch, {} samples, {diff} differ", a.sample_rate, a.channels, got.len() / a.channels.max(1) as usize);
+            assert_eq!(diff, 0, "{f}: not bit-exact with ffmpeg -cpuflags 0");
+            // a seek: from there on as a fresh decode, both start without the packets before
+            let mut r = Reader::open(Path::new(f), false, true).unwrap();
+            r.seek(1.37).unwrap();
+            let mut n = 0;
+            while let Some((s, t)) = r.next_sound().unwrap() {
+                assert!(t <= 1.37 + 0.1 || n > 0, "{f}: first sound after the seek at {t}");
+                n += s.len();
+            }
+            assert!(n > 0, "{f}: no sound after the seek");
+        }
     }
 
     fn grab(path: &Path, from: f64, size: (u32, u32), fps: f64) -> Vec<u8> {

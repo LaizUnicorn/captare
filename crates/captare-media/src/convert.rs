@@ -52,7 +52,7 @@ use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvVideoProps, Mk
 use crate::mux::mp3::{MpaHeader, Mp3Writer};
 use crate::mux::mp4::{Mp4Options, Mp4TrackOptions, Mp4Writer, PacketExtra};
 use crate::mux::ogg::OggOpusWriter;
-use crate::mux::wav::WavWriter;
+use crate::mux::wav::{WavOptions, WavWriter};
 use crate::play::{StreamColour, stream_facts, to_pts, turn_plane};
 use crate::types::{Codec, Packet, PixelFormat, Rational, Track, TrackKind, VideoFrame, annexb_to_lengths, rescale_q};
 
@@ -902,6 +902,9 @@ struct AudioPipe {
     in_channels: usize,
     out_rate: u32,
     out_channels: usize,
+    /// The output's channel positions when they are the input's (the decoder's layout,
+    /// carried to the WAV header as ffmpeg does); 0 for the count's default layout.
+    out_mask: u64,
     offset: f64,
     trim_start: bool,
     rs: Resampler,
@@ -955,7 +958,9 @@ impl AudioPipe {
         if in_channels > 8 && out_channels != in_channels {
             bail!("{in_channels} sound channels can't be mixed down");
         }
-        let rs = Resampler::with_channels(a.sample_rate, out_rate, in_channels, out_channels)?;
+        // by the decoder's channel positions; float samples reach the encoders, so the mix
+        // is not scaled (swresample's maxval INT_MAX)
+        let rs = Resampler::with_layout(a.sample_rate, out_rate, in_channels, a.channel_mask, out_channels, false)?;
         let track = crate::demux::any::Demuxer::open(path).ok().flatten().and_then(|d| d.tracks().iter().find(|t| t.is_audio()).cloned());
         let tb = track.as_ref().map_or(1e-6, |t| t.time_base.as_f64()).clamp(1e-9, 1.0);
         // ts_offset is added to the packet timestamps in the stream's time base.
@@ -965,7 +970,18 @@ impl AudioPipe {
             _ => 0,
         };
         let left = plan.duration_us.map(|d| rescale_q(d, Rational::new(1, 1_000_000), Rational::new(1, out_rate as i64)).max(0) as u64);
-        Ok(Some(AudioPipe { r, in_rate: a.sample_rate, in_channels, out_rate, out_channels, offset, trim_start: t.trim_start, rs, left, first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
+        let out_mask = if out_channels == in_channels && a.channel_mask.count_ones() as usize == in_channels { a.channel_mask } else { 0 };
+        // libopusenc.c `libopus_check_vorbis_layout`: Opus takes only the Vorbis layout for
+        // its channel count (FFmpeg then fails to open the encoder; ffmpeg had no layout to
+        // convert to, since libopus lists none). An unknown order is taken as Vorbis's.
+        if matches!(plan.preset, Preset::WebmVp9 | Preset::WebmAv1 | Preset::Opus) && out_mask != 0 && out_mask != crate::audio::resample::ch::vorbis_layout(out_channels) {
+            bail!("the sound's {out_channels} channels are in a layout Opus can't store ({}): pick MP4, WAV or MP3", crate::audio::resample::ch::describe(out_mask));
+        }
+        // aacenc.c: a standard configuration or one of its PCE layouts, else it refuses
+        if matches!(plan.preset, Preset::Mp4H264 | Preset::Mp4H265) && out_mask != 0 && !crate::audio::aac::layout_supported(out_mask) {
+            bail!("the sound's {out_channels} channels are in a layout AAC can't store ({}): pick WAV or MP3", crate::audio::resample::ch::describe(out_mask));
+        }
+        Ok(Some(AudioPipe { r, in_rate: a.sample_rate, in_channels, out_rate, out_channels, out_mask, offset, trim_start: t.trim_start, rs, left, first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
     }
 
     /// The next samples at the output rate (empty while the resampler fills), `None` at the
@@ -1301,9 +1317,10 @@ struct Audio {
 }
 
 impl Audio {
-    fn new(preset: Preset, rate: u32, channels: usize) -> Result<Audio> {
+    /// `mask`: the channels' positions (0: FFmpeg's default for the count).
+    fn new(preset: Preset, rate: u32, channels: usize, mask: u64) -> Result<Audio> {
         let enc = match preset {
-            Preset::Mp4H264 | Preset::Mp4H265 => AudioEncoder::Aac(AacEncoder::new(rate, channels as u16, 160_000)?),
+            Preset::Mp4H264 | Preset::Mp4H265 => AudioEncoder::Aac(AacEncoder::with_layout(rate, channels as u16, mask, 160_000)?),
             Preset::WebmVp9 | Preset::WebmAv1 | Preset::Opus => AudioEncoder::Opus(captare_codecs::opus::Encoder::new(rate, channels as u32, 128_000)?),
             Preset::Mp3 => AudioEncoder::Mp3 { enc: captare_codecs::lame::Encoder::new(rate, channels as u32, 2.0)?, bytes: Vec::new() },
             Preset::Wav => AudioEncoder::Pcm,
@@ -1388,7 +1405,9 @@ fn mp3_frames(bytes: &mut Vec<u8>, out: &mut Vec<AudioPacket>) {
 enum Muxer {
     Mp4(Mp4Writer<File>),
     Mkv(MkvWriter<BufWriter<File>>),
-    Ogg(OggOpusWriter<BufWriter<File>>),
+    /// With the encoder's time base: Ogg Opus counts 48 kHz samples whatever rate the
+    /// encoder runs at (FFmpeg rescales the packets into the stream's 1/48000).
+    Ogg(OggOpusWriter<BufWriter<File>>, Rational),
     Mp3(Mp3Writer<BufWriter<File>>),
     Wav(WavWriter<BufWriter<File>>),
 }
@@ -1410,7 +1429,7 @@ impl Muxer {
         match self {
             Muxer::Mp4(m) => m.write_packet_ext(pkt, PacketExtra { discard_padding: (p.discard > 0).then_some(p.discard), disposable: false }),
             Muxer::Mkv(m) => m.write_packet_with(&pkt, BlockExtra { discard_padding: p.discard as i64 }),
-            Muxer::Ogg(m) => m.write_packet(&pkt.data, pkt.duration.max(0) as u32),
+            Muxer::Ogg(m, tb) => m.write_packet(&pkt.data, rescale_q(pkt.duration.max(0), *tb, Rational::new(1, 48000)) as u32),
             Muxer::Mp3(m) => m.write_frame(&pkt.data),
             Muxer::Wav(_) => Ok(()),
         }
@@ -1420,7 +1439,7 @@ impl Muxer {
         match self {
             Muxer::Mp4(m) => drop(m.finish()?),
             Muxer::Mkv(m) => drop(m.finish()?),
-            Muxer::Ogg(m) => m.finish()?.flush()?,
+            Muxer::Ogg(m, _) => m.finish()?.flush()?,
             Muxer::Mp3(m) => m.finish_with_samples(samples)?.flush()?,
             Muxer::Wav(m) => m.finish()?.flush()?,
         }
@@ -1469,7 +1488,7 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         None => None,
     };
     let mut aenc = match &audio {
-        Some(a) => Some(Audio::new(plan.preset, a.out_rate, a.out_channels)?),
+        Some(a) => Some(Audio::new(plan.preset, a.out_rate, a.out_channels, a.out_mask)?),
         None => None,
     };
     let mut tracks = Vec::new();
@@ -1506,9 +1525,17 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
             Muxer::Mp4(Mp4Writer::create(output, &tracks, Mp4Options { faststart: true, tracks: tracks_opts, ..Mp4Options::default() })?)
         }
         Preset::WebmVp9 | Preset::WebmAv1 => {
+            // matroskaenc's CodecDelay is the encoder's initial_padding at the encoder's rate
+            // (not the OpusHead pre-skip, which counts 48 kHz samples: they differ when
+            // libopus runs at 24, 16, 12 or 8 kHz)
+            let opus_padding = match aenc.as_ref().map(|a| &a.enc) {
+                Some(AudioEncoder::Opus(enc)) => Some(enc.initial_padding() as i64),
+                _ => None,
+            };
             let tracks_opts = tracks
                 .iter()
-                .map(|_| MkvTrackOptions {
+                .map(|t| MkvTrackOptions {
+                    initial_padding: if matches!(t.kind, TrackKind::Audio { .. }) { opus_padding } else { None },
                     // mkv_write_track_video / mkv_write_video_color from the encoder's values.
                     video: MkvVideoProps {
                         field_order: crate::mux::mkv::FieldOrder::Progressive,
@@ -1534,8 +1561,8 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
             Muxer::Mkv(MkvWriter::with_options(create(output)?, &tracks, MkvOptions { webm: true, tracks: tracks_opts, ..MkvOptions::default() })?)
         }
         Preset::Opus => {
-            let head = aenc.as_ref().and_then(|a| a.track()).map(|t| t.extradata).context("no sound")?;
-            Muxer::Ogg(OggOpusWriter::new(create(output)?, &head)?)
+            let track = aenc.as_ref().and_then(|a| a.track()).context("no sound")?;
+            Muxer::Ogg(OggOpusWriter::new(create(output)?, &track.extradata)?, track.time_base)
         }
         Preset::Mp3 => {
             let a = audio.as_ref().context("no sound")?;
@@ -1547,7 +1574,11 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         }
         Preset::Wav => {
             let a = audio.as_ref().context("no sound")?;
-            Muxer::Wav(WavWriter::new(create(output)?, a.out_rate, a.out_channels as u16)?)
+            let mut opts = WavOptions::new(a.out_channels as u16);
+            if a.out_mask != 0 {
+                opts.channel_mask = a.out_mask;
+            }
+            Muxer::Wav(WavWriter::with_options(create(output)?, a.out_rate, a.out_channels as u16, opts)?)
         }
         _ => bail!("unexpected preset"),
     };

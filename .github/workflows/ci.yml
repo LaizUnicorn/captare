@@ -63,6 +63,36 @@ jobs:
           head -n 1 "$dir/version.txt"
           echo "CAPTARE_REF_FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"
           tesseract --version
+      # TEST ONLY, never shipped or committed: FFmpeg's AAC conformance samples (its FATE
+      # suite) that the AAC decoder tests run (CAPTARE_FATE_AAC; they skip without it).
+      # Each checked by its SHA-256.
+      - name: AAC conformance samples (test only)
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/fate-aac"
+          mkdir -p "$dir"
+          while read -r sha256 file; do
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$dir/$file" "https://fate-suite.ffmpeg.org/aac/$file"
+            echo "$sha256  $dir/$file" | sha256sum -c -
+          done <<'EOF'
+          f5b3271f340162096a153a87e8b67c7e1b69f5c3198a6c6e525daa86ca548bb9 al_sbr_ps_04_new.mp4
+          19d241d01cc3490a133ade50f3dec58d2872ada855cf0d0f954102e774cd9841 al_sbr_ps_06_new.mp4
+          e98388671459a44e499e3ddbfb93ffb9bc027bb4a434dbba9ee9a918600dfebf al04_44.mp4
+          7dc63a8bbf3818af6e771ff359220ab9e0fe63fb0fad8550f55ccadb2df1a40b al04sf_48.mp4
+          cb322e5b75b3ef3a5e421f030521ed81028dc73d565f5250df3928b86c389de4 al05_44.mp4
+          c7c36aa972bea86c09bde15360866a60f014523291346857236b8ed7e0f932d1 al06_44.mp4
+          90c75d790c78c2eed70bf76d5ffa7ec1d1a04613f8e9ded6daf9f2ca30c7cc0a al07_96.mp4
+          8285a4df9afa6b54ee04f5d79e0f4f6ec9fdc2c327992f079e0ce86663d060ab al15_44.mp4
+          9d26cd8f1066385b06f6e53f6cf2c85e2d3eb72c970e1ae50f0d46d1c1a3bc18 al17_44.mp4
+          4730cf09e9b599f5376fa398e9901876b527114e08b4b857d80270375de85e21 al18_44.mp4
+          83e83c47115f443a8707412c1deb2c04ddd7258c52f38595b934ba1290767d09 am00_88.mp4
+          c2c82c447661b4e8fc1da278fffb19fc822e0fd8e0db912bfe4f7bfa2af280ae am05_44.mp4
+          8dc2c9a9f65c1fb7a6a797a4a9fd3574f4bffc1fa9d0b6e4550e9c530e4e2a76 ap05_48.mp4
+          7e7c0390c950eda21775d1a193e05ee703257bed85602884e7d30a8b3c65be90 al_sbr_cm_48_2.mp4
+          c49bf6c206e015b26f34d109693ac11e2434edebc321462c75b254d27a49ccf5 al_sbr_cm_48_5.1.mp4
+          d0b286c5f9bdb47ee1722ab64775cc507de27744c6a21143ce41fc7410cdbceb al_sbr_sr_48_2_fsaac48.mp4
+          EOF
+          echo "CAPTARE_FATE_AAC=$dir" >> "$GITHUB_ENV"
       # The tests find the helper in the target folder: build it first.
       - run: cargo build --locked -p captare-media --features worker --bin captare-media
       - run: cargo test --workspace --locked
@@ -280,6 +310,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the reference ffmpeg doesn't run" }
           $version[0]
           "CAPTARE_REF_FFMPEG=$ff" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # TEST ONLY, never shipped or committed: FFmpeg's AAC conformance samples (its FATE
+      # suite) that the AAC decoder tests run (CAPTARE_FATE_AAC; they skip without it).
+      # Each checked by its SHA-256.
+      - name: AAC conformance samples (test only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'fate-aac'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $files = [ordered]@{
+            'al_sbr_ps_04_new.mp4' = 'f5b3271f340162096a153a87e8b67c7e1b69f5c3198a6c6e525daa86ca548bb9'
+            'al_sbr_ps_06_new.mp4' = '19d241d01cc3490a133ade50f3dec58d2872ada855cf0d0f954102e774cd9841'
+            'al04_44.mp4' = 'e98388671459a44e499e3ddbfb93ffb9bc027bb4a434dbba9ee9a918600dfebf'
+            'al04sf_48.mp4' = '7dc63a8bbf3818af6e771ff359220ab9e0fe63fb0fad8550f55ccadb2df1a40b'
+            'al05_44.mp4' = 'cb322e5b75b3ef3a5e421f030521ed81028dc73d565f5250df3928b86c389de4'
+            'al06_44.mp4' = 'c7c36aa972bea86c09bde15360866a60f014523291346857236b8ed7e0f932d1'
+            'al07_96.mp4' = '90c75d790c78c2eed70bf76d5ffa7ec1d1a04613f8e9ded6daf9f2ca30c7cc0a'
+            'al15_44.mp4' = '8285a4df9afa6b54ee04f5d79e0f4f6ec9fdc2c327992f079e0ce86663d060ab'
+            'al17_44.mp4' = '9d26cd8f1066385b06f6e53f6cf2c85e2d3eb72c970e1ae50f0d46d1c1a3bc18'
+            'al18_44.mp4' = '4730cf09e9b599f5376fa398e9901876b527114e08b4b857d80270375de85e21'
+            'am00_88.mp4' = '83e83c47115f443a8707412c1deb2c04ddd7258c52f38595b934ba1290767d09'
+            'am05_44.mp4' = 'c2c82c447661b4e8fc1da278fffb19fc822e0fd8e0db912bfe4f7bfa2af280ae'
+            'ap05_48.mp4' = '8dc2c9a9f65c1fb7a6a797a4a9fd3574f4bffc1fa9d0b6e4550e9c530e4e2a76'
+            'al_sbr_cm_48_2.mp4' = '7e7c0390c950eda21775d1a193e05ee703257bed85602884e7d30a8b3c65be90'
+            'al_sbr_cm_48_5.1.mp4' = 'c49bf6c206e015b26f34d109693ac11e2434edebc321462c75b254d27a49ccf5'
+            'al_sbr_sr_48_2_fsaac48.mp4' = 'd0b286c5f9bdb47ee1722ab64775cc507de27744c6a21143ce41fc7410cdbceb'
+          }
+          foreach ($f in $files.Keys) {
+            $out = Join-Path $dir $f
+            Invoke-WebRequest "https://fate-suite.ffmpeg.org/aac/$f" -OutFile $out -MaximumRetryCount 3 -RetryIntervalSec 5
+            $got = (Get-FileHash $out -Algorithm SHA256).Hash
+            if ($got -ne $files[$f]) { throw "wrong checksum for ${f}: $got" }
+          }
+          "CAPTARE_FATE_AAC=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # After the installers, so a packaging problem shows up without waiting for the
       # tests. Report every failing test, not just the first crate's. The tests find the
       # helper in the target folder: build it first.

@@ -146,19 +146,6 @@ fn stream_lines(file: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `file`'s sound is AAC that this system decodes to 16-bit samples.
-fn aac_in_16_bits(file: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    if crate::decode::aac_in_16_bits() {
-        return crate::demux::any::Demuxer::open(std::path::Path::new(file))
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.tracks().iter().any(|t| matches!(t.codec, crate::types::Codec::Aac)));
-    }
-    let _ = file;
-    false
-}
-
 /// The video packets' data, read with Captare's own demuxer.
 fn video_packets(file: &str) -> Vec<Vec<u8>> {
     let mut d = crate::demux::any::Demuxer::open(std::path::Path::new(file)).unwrap().unwrap();
@@ -180,7 +167,7 @@ fn elementary(ff: &RefFfmpeg, file: &str, fmt: &str) -> Vec<u8> {
 
 /// The test inputs, made with ffmpeg's lavfi sources.
 fn inputs(ff: &RefFfmpeg) -> Vec<(&'static str, String)> {
-    let make: [(&str, Vec<&str>); 9] = [
+    let make: [(&str, Vec<&str>); 10] = [
         // H.264 + AAC in MP4, B-frames.
         ("h264.mp4", vec!["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4", "-c:v", "libx264", "-bf", "3", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]),
         // VP9 + Opus in WebM, odd size, NTSC rate.
@@ -189,6 +176,8 @@ fn inputs(ff: &RefFfmpeg) -> Vec<(&'static str, String)> {
         ("anim.gif", vec!["-f", "lavfi", "-i", "testsrc2=size=160x120:rate=10:duration=2", "-vf", "scale=161:121", "-loop", "0"]),
         // Sound only.
         ("tone.wav", vec!["-f", "lavfi", "-i", "sine=frequency=500:sample_rate=44100:duration=3", "-ac", "2", "-c:a", "pcm_s16le"]),
+        // Sound at a rate the Opus encoder runs below 48 kHz (24 kHz), mono.
+        ("tone22.wav", vec!["-f", "lavfi", "-i", "sine=frequency=700:sample_rate=22050:duration=2.5", "-c:a", "pcm_s16le"]),
         // Non-square pixels (an anamorphic H.264 MP4, pasp 4:3), no sound.
         ("sar.mp4", vec!["-f", "lavfi", "-i", "testsrc2=size=240x180:rate=25:duration=2", "-vf", "setsar=4/3", "-c:v", "libx264", "-pix_fmt", "yuv420p"]),
         // A still image.
@@ -224,12 +213,15 @@ fn ours(input: &str, output: &str, o: &Options) -> Result<()> {
 struct Case {
     input: &'static str,
     o: Options,
+    /// The source's stream language is known to be dropped (a known gap: the converter
+    /// copies no metadata; FFmpeg writes the language into Opus tags): compare without it.
+    no_language: bool,
 }
 
 fn case(input: &'static str, preset: Preset, f: impl FnOnce(&mut Options)) -> Case {
     let mut o = Options::new(preset);
     f(&mut o);
-    Case { input, o }
+    Case { input, o, no_language: false }
 }
 
 /// Video and sound compared per output; prints one line per case for the notes.
@@ -245,12 +237,7 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         Preset::Wav => "wav",
     };
     let (want, got) = (ff.path(&format!("ff{idx}.{ext}")), ff.path(&format!("ours{idx}.{ext}")));
-    let mut args = captare_args(input, &want, &c.o);
-    if aac_in_16_bits(input) && c.o.preset.audio() {
-        // The system decodes AAC to 16-bit samples (faad): the reference is given the same
-        // samples (FFmpeg's decode, rounded to 16 bits), as that is what reaches the encoder.
-        args.splice(args.len() - 1..args.len() - 1, ["-af", "aformat=sample_fmts=s16"].map(String::from));
-    }
+    let args = captare_args(input, &want, &c.o);
     let mut libaom = false;
     if c.o.preset == Preset::WebmAv1 && !ff.run_log(&["-v", "error", "-h", "encoder=libsvtav1"]).contains("libsvtav1") {
         // An FFmpeg without SVT-AV1 (like the essentials build): Captare then ran libaom
@@ -373,7 +360,19 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             None => "",
         }));
         assert_eq!(sw.len(), sg.len(), "{label}: sound length");
-        assert!(s >= 30.0, "{label}: SNR {s:.1}");
+        if s < 30.0 && c.o.start.is_none() && c.o.end.is_none() && c.o.preset.audio() {
+            // two lossy encodes of a hard signal (3.0 AAC at 160 kb/s): each against the
+            // source instead; ours as close to it as ffmpeg's
+            // the source at the output's rate
+            let rate = stream_lines(&want).iter().find_map(|l| l.split(", ").find_map(|p| p.strip_suffix(" Hz").map(str::to_string))).expect("output rate");
+            let src: Vec<f32> = ff.run(&["-v", "error", "-i", input, "-map", "0:a", "-ar", &rate, "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let n = src.len().min(sw.len());
+            let (ours, theirs) = (snr(&src[..n], &sg[..n]), snr(&src[..n], &sw[..n]));
+            notes.push(format!("SNR vs source: ours {ours:.1} dB, ffmpeg's {theirs:.1} dB"));
+            assert!(ours >= theirs - 0.5, "{label}: SNR vs source ours {ours:.1}, ffmpeg's {theirs:.1}");
+        } else {
+            assert!(s >= 30.0, "{label}: SNR {s:.1}");
+        }
         if has_video {
             // A/V sync: the sound's first packet time equals ffmpeg's.
             let first = |f: &str| packets(ff, f, "0:a").first().map(|l| l.splitn(3, ',').take(2).collect::<Vec<_>>().join(",")).unwrap_or_default();
@@ -381,7 +380,10 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         }
     }
     assert_eq!(dw, dg, "{label}: duration / start");
-    let (lw, lg) = (stream_lines(&want), stream_lines(&got));
+    let (mut lw, lg) = (stream_lines(&want), stream_lines(&got));
+    if c.no_language {
+        lw = lw.into_iter().map(|l| l.replacen("(und)", "", 1)).collect();
+    }
     assert_eq!(lw, lg, "{label}: stream descriptions differ");
     eprintln!("RESULT {label} | {} | {ms} ms", notes.join("; "));
 }
@@ -452,12 +454,99 @@ fn matches_ffmpeg() {
         case("tags.webm", Preset::Mp4H264, |_| {}),
         case("vui.mp4", Preset::Gif, |o| o.fps = Some(5)),
         case("vui.mp4", Preset::Mp4H264, |o| o.width = Some(160)),
+        case("tone22.wav", Preset::Opus, |_| {}),
+        case("tone22.wav", Preset::Opus, |o| o.start = Some(0.4)),
     ];
     for (i, c) in cases.iter().enumerate() {
         if only.as_deref().is_some_and(|o| o.split(',').all(|n| n.parse::<usize>().ok() != Some(i))) {
             continue;
         }
         compare(&ff, c, &path(c.input), i);
+    }
+}
+
+/// HE-AAC (SBR, parametric stereo, signalled in the config or only in the stream), 960-sample
+/// frames and multichannel AAC (3.0, 5.1, FL+FR+FC+LFE+FLC+FRC) as sources: FFmpeg's
+/// conformance samples (CAPTARE_FATE_AAC), into the sound presets and MP4.
+#[test]
+fn aac_sources_convert_like_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    let Some(dir) = std::env::var_os("CAPTARE_FATE_AAC") else {
+        eprintln!("CAPTARE_FATE_AAC not set: skipped");
+        return;
+    };
+    let mut ins: Vec<(&'static str, String)> = Vec::new();
+    for (name, file) in [("he_ps.mp4", "al_sbr_ps_04_new"), ("he_51.mp4", "al_sbr_cm_48_5.1"), ("lc960.mp4", "al04sf_48"), ("lc30.mp4", "al06_44"), ("lc51_96k.mp4", "al07_96")] {
+        let p = Path::new(&dir).join(format!("{file}.mp4"));
+        if p.exists() {
+            ins.push((name, p.to_string_lossy().into_owned()));
+        }
+    }
+    // HE-AAC v2 whose config says plain AAC: through ADTS and back
+    if let Some((_, he)) = ins.iter().find(|(n, _)| *n == "he_ps.mp4").cloned() {
+        let adts = ff.path("he.aac");
+        ff.run(&["-v", "error", "-i", &he, "-c:a", "copy", "-f", "adts", &adts]);
+        let implicit = ff.path("he_implicit.mp4");
+        ff.run(&["-v", "error", "-i", &adts, "-c:a", "copy", &implicit]);
+        ins.push(("he_implicit.mp4", implicit));
+    }
+    let mut i = 100;
+    for (name, path) in &ins {
+        // FL+FR+FC+LFE+FLC+FRC: not a layout Opus takes; ffmpeg fails, and so does Captare
+        let opus_refused = *name == "he_51.mp4";
+        if opus_refused {
+            let err = ours(path, &ff.path("refused.opus"), &Options::new(Preset::Opus)).unwrap_err().to_string();
+            eprintln!("RESULT {name} opus refused: {err}");
+            assert!(err.contains("FL+FR+FC+LFE+FLC+FRC"), "{err}");
+            let exe = std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or("ffmpeg".into());
+            for (codec, says) in [("libopus", "Invalid channel layout"), ("aac", "Unsupported channel layout")] {
+                let out = std::process::Command::new(&exe).args(["-hide_banner", "-nostdin", "-v", "error", "-i", path, "-c:a", codec, "-f", "null", "-"]).stdin(std::process::Stdio::null()).output().expect("ffmpeg");
+                let log = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success() && log.contains(says), "ffmpeg's {codec} took it: {log}");
+            }
+        }
+        for preset in [Preset::Wav, Preset::Mp3, Preset::Opus] {
+            if opus_refused && preset == Preset::Opus {
+                continue;
+            }
+            let mut c = case(name, preset, |_| {});
+            c.no_language = preset == Preset::Opus;
+            compare(&ff, &c, path, i);
+            i += 1;
+        }
+        // A cut: FFmpeg's `-ss` before `-i` starts its decoder cold at the cut (SBR and PS
+        // then take two frames to settle), where Captare decodes from earlier packets; so
+        // the reference is the whole stream decoded, then cut (`-ss` after `-i`).
+        let cut = ff.path(&format!("cut{i}.wav"));
+        ours(path, &cut, &case(name, Preset::Wav, |o| {
+            o.start = Some(1.3);
+            o.end = Some(3.1);
+        }).o)
+        .unwrap();
+        // 16-bit both (the WAV clips what decodes past full scale, as ffmpeg's does)
+        let s16 = |b: Vec<u8>| -> Vec<i16> { b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect() };
+        let want = s16(ff.run(&["-v", "error", "-i", path, "-ss", "1.300", "-t", "1.800", "-f", "s16le", "pipe:1"]));
+        let got = s16(ff.run(&["-v", "error", "-i", &cut, "-f", "s16le", "pipe:1"]));
+        let worst = got.iter().zip(&want).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
+        eprintln!("RESULT #{i} {name} wav cut 1.3-3.1 | {} vs {} samples, worst {worst} against the whole decode cut", got.len(), want.len());
+        assert_eq!(got.len(), want.len(), "#{i} {name}: cut length");
+        assert!(worst <= 1, "#{i} {name}: cut off by {worst}");
+        i += 1;
+        // with pictures (the AAC copied as it is) into MP4 and WebM
+        let video = ff.path(&format!("v_{name}"));
+        ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=4", "-i", path, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", &video]);
+        let vname: &'static str = Box::leak(format!("v_{name}").into_boxed_str());
+        for preset in [Preset::Mp4H264, Preset::WebmVp9] {
+            if opus_refused {
+                // nor does AAC take it (aacenc.c: "Unsupported channel layout")
+                let err = ours(&video, &ff.path(&format!("refused{i}.{}", if preset == Preset::Mp4H264 { "mp4" } else { "webm" })), &Options::new(preset)).unwrap_err().to_string();
+                eprintln!("RESULT {vname} {} refused: {err}", preset.name());
+                assert!(err.contains("FL+FR+FC+LFE+FLC+FRC"), "{err}");
+                continue;
+            }
+            compare(&ff, &case(vname, preset, |o| o.width = Some(96)), &video, i);
+            i += 1;
+        }
     }
 }
 

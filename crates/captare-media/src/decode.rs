@@ -29,6 +29,9 @@ pub struct VideoInfo {
 pub struct AudioInfo {
     pub sample_rate: u32,
     pub channels: u16,
+    /// The channels' positions as FFmpeg's decoder reports them (`AV_CH_*` bits in the order
+    /// of the samples); 0 when unknown (FFmpeg's default layout for the count).
+    pub channel_mask: u64,
     pub codec: String,
 }
 
@@ -75,8 +78,59 @@ pub use crate::win::decode::Reader;
 
 #[cfg(target_os = "linux")]
 pub use crate::linux::decode::Reader;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use crate::linux::decode::aac_in_16_bits;
+
+/// The (sample rate, channels) of a sound track's decoded samples, as FFmpeg's decoder gives
+/// them: for AAC from its AudioSpecificConfig (SBR doubles the rate; one channel with SBR is
+/// decoded as stereo), else the track's own.
+pub fn audio_output(t: &crate::types::Track) -> (u32, u16) {
+    let crate::types::TrackKind::Audio { sample_rate, channels } = t.kind else { return (0, 0) };
+    match t.codec {
+        crate::types::Codec::Aac => crate::audio::asc::decoded(&t.extradata).map_or((sample_rate, channels), |(r, c)| (r, c as u16)),
+        _ => (sample_rate, channels),
+    }
+}
+
+/// `audio_output`, and for AAC what the decoder itself gives after the track's first packet
+/// (as FFmpeg reports it once avformat_find_stream_info has decoded a frame): only that
+/// finds SBR and parametric stereo signalled in the stream alone (implicit HE-AAC), which
+/// raise the rate and the channel count. Reads one packet of a separately opened file.
+pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Result<(u32, u16, u64)> {
+    let mut demux = crate::demux::any::Demuxer::open_known(path)?;
+    let t = demux.tracks().get(track).ok_or_else(|| anyhow::anyhow!("no track {track}"))?.clone();
+    let (rate, channels) = audio_output(&t);
+    let signalled = (rate, channels, 0);
+    match t.codec {
+        crate::types::Codec::Aac => {}
+        // libopusdec.c: Vorbis layouts up to 8 channels
+        crate::types::Codec::Opus => return Ok((rate, channels, crate::audio::resample::ch::vorbis_layout(channels as usize))),
+        _ => return Ok(signalled),
+    }
+    // the first packets that give audio (as FFmpeg probes: a packet that gives none, such as
+    // an error, leaves the format as signalled)
+    let mut tried = 0;
+    while let Some((pkt, _)) = demux.next()? {
+        if pkt.track != track {
+            continue;
+        }
+        let mut d = aac_decoder(&t)?;
+        if d.decode(&pkt.data).is_ok_and(|s| !s.is_empty()) {
+            return Ok((d.sample_rate(), d.channels(), d.channel_mask()));
+        }
+        tried += 1;
+        if tried == 8 {
+            break;
+        }
+    }
+    Ok(signalled)
+}
+
+/// Captare's AAC decoder for a track: from its AudioSpecificConfig, else (none in the
+/// container) from its rate and channel count, as FFmpeg does.
+pub fn aac_decoder(t: &crate::types::Track) -> anyhow::Result<crate::audio::aac::dec::AacDecoder> {
+    use crate::audio::aac::dec::AacDecoder;
+    let crate::types::TrackKind::Audio { sample_rate, channels } = t.kind else { anyhow::bail!("not a sound track") };
+    if t.extradata.is_empty() { AacDecoder::from_params(sample_rate, channels) } else { AacDecoder::new(&t.extradata) }
+}
 
 /// Samples per channel in one audio packet, as FFmpeg's decoders give them.
 pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matroska: bool) -> u64 {
@@ -91,7 +145,7 @@ pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, m
         Codec::PcmS16le => (pkt.data.len() / 2 / ch) as u64,
         Codec::PcmF32le => (pkt.data.len() / 4 / ch) as u64,
         // Matroska times are in milliseconds: the frame length is exact, the duration not.
-        Codec::Aac if matroska || pkt.duration <= 0 => 1024,
+        Codec::Aac if matroska || pkt.duration <= 0 => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
         Codec::Mp3 if matroska || pkt.duration <= 0 => {
             if rate >= 32000 {
                 1152

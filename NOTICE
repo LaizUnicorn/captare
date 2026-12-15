@@ -7,6 +7,9 @@ This product contains code from other projects:
 FFmpeg (https://ffmpeg.org)
   Parts of crates/captare-media are Rust ports of FFmpeg's C code: the MP4/QuickTime and
   Matroska/WebM demuxers, the MP4, Matroska/WebM, Ogg and MP3 muxers, the AAC encoder,
+  the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
+  float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
+  tables),
   the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
   GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file

@@ -231,7 +231,7 @@ impl Reader {
             t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
             self.mf()?.SetCurrentMediaType(AUDIO, None, &t).context("no float sound")?;
             let cur = self.mf()?.GetCurrentMediaType(AUDIO)?;
-            Ok(AudioInfo { sample_rate: cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, channels: cur.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as u16, codec })
+            Ok(AudioInfo { sample_rate: cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, channels: cur.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as u16, channel_mask: 0, codec })
         }
     }
 
@@ -374,6 +374,7 @@ impl Reader {
 /// The sound decoders used for packets.
 enum SoundDec {
     Mf(super::audio::MfAudioDecoder),
+    Aac(Box<crate::audio::aac::dec::AacDecoder>),
     #[cfg(feature = "worker")]
     Opus(captare_codecs::opus::Decoder),
     PcmS16,
@@ -384,6 +385,7 @@ impl SoundDec {
     fn decode(&mut self, data: &[u8]) -> Result<Vec<f32>> {
         Ok(match self {
             SoundDec::Mf(d) => d.decode(data)?,
+            SoundDec::Aac(d) => d.decode(data)?,
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => d.decode(data)?,
             SoundDec::PcmS16 => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect(),
@@ -401,6 +403,7 @@ impl SoundDec {
     fn reset(&mut self) -> Result<()> {
         match self {
             SoundDec::Mf(d) => d.reset()?,
+            SoundDec::Aac(d) => d.flush(),
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => {
                 d.reset();
@@ -432,9 +435,13 @@ impl PacketSound {
         let Some(demux) = crate::demux::any::Demuxer::open(path)? else { return Ok(None) };
         let Some(track) = demux.tracks().iter().position(|t| matches!(t.kind, TrackKind::Audio { .. })) else { return Ok(None) };
         let t = demux.tracks()[track].clone();
-        let TrackKind::Audio { sample_rate, channels } = t.kind else { return Ok(None) };
+        let TrackKind::Audio { .. } = t.kind else { return Ok(None) };
+        // What FFmpeg's decoder gives: for HE-AAC the SBR rate, and two channels for one
+        // with parametric stereo (found in the first packet when only the stream says so).
+        let (sample_rate, channels, channel_mask) = crate::decode::audio_output_probed(path, track)?;
         let dec = match t.codec {
-            Codec::Aac | Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
+            Codec::Aac => SoundDec::Aac(Box::new(crate::decode::aac_decoder(&t)?)),
+            Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
             Codec::PcmS16le => SoundDec::PcmS16,
@@ -443,7 +450,7 @@ impl PacketSound {
         };
         let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), 0, demux.is_matroska());
         let duration = demux.duration();
-        Ok(Some(PacketSound { demux, track, dec, trim, pending: Default::default(), ended: false, info: AudioInfo { sample_rate, channels, codec: t.codec.name().to_string() }, duration }))
+        Ok(Some(PacketSound { demux, track, dec, trim, pending: Default::default(), ended: false, info: AudioInfo { sample_rate, channels, channel_mask, codec: t.codec.name().to_string() }, duration }))
     }
 
     fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {

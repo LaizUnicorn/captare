@@ -262,6 +262,25 @@ impl Sound {
         let args = input_args(input, from)?;
         let (h, n, program) = (helper.clone(), heard.clone(), program.to_path_buf());
         std::thread::Builder::new().name("captare-video-sound".into()).spawn(move || {
+            // Debug builds only: the sound the output would play, written to a file (checks of
+            // the player that make no noise).
+            #[cfg(debug_assertions)]
+            if let Some(file) = std::env::var_os("CAPTARE_TEST_SOUND_FILE") {
+                let mut cmd = proc::tool_command(program);
+                cmd.arg("sound").args(args);
+                let r = (|| -> Result<()> {
+                    let mut f = std::fs::File::create(&file)?;
+                    if let Some(mut out) = h.run(cmd, "writing a video's sound")? {
+                        std::io::copy(&mut out, &mut f)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = r {
+                    log::warn!("the video's sound was not written: {e:#}");
+                }
+                h.stop();
+                return;
+            }
             if let Err(e) = output::play(&h, &n, program, args) {
                 log::warn!("the video plays without sound: {e:#}");
             }

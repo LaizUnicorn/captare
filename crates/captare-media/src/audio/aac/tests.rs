@@ -364,3 +364,75 @@ fn every_rate_and_layout_encodes() {
         }
     }
 }
+
+/// Every layout FFmpeg's encoder takes (up to 8 channels): the AudioSpecificConfig (channel
+/// configuration or PCE, with the height extension for top channels) is FFmpeg's, the layout
+/// FFmpeg's own decoder reads back from it is the input's, and the sound comes back. The
+/// count's default layout codes as `AacEncoder::new` does.
+#[test]
+fn layouts_like_ffmpeg() {
+    use crate::audio::aac::dec::AacDecoder;
+    use crate::audio::resample::ch;
+    for n in 1..=8 {
+        let a = AacEncoder::new(48000, n, 0).unwrap();
+        let b = AacEncoder::with_layout(48000, n, ch::default_layout(n as usize), 0).unwrap();
+        assert_eq!(a.extradata(), b.extradata(), "{n} channels: default layout");
+    }
+    assert!(AacEncoder::with_layout(48000, 6, 0x0cf, 0).is_err(), "FL+FR+FC+LFE+FLC+FRC is refused");
+    let Some(ff) = ref_ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let masks: Vec<u64> = super::NORMAL_CONFIGS.iter().map(|c| c.1).chain(super::PCE_CONFIGS.iter().map(|p| p.mask)).collect();
+    for (k, mask) in masks.into_iter().enumerate() {
+        let n = mask.count_ones() as usize;
+        let desc = ch::describe(mask);
+        // a distinct tone per channel; low ones for the LFE channels (coded up to ~120 Hz)
+        let bits: Vec<u64> = (0..64).map(|b| 1u64 << b).filter(|b| mask & b != 0).collect();
+        let exprs = bits.iter().enumerate().map(|(c, &b)| if b == ch::LOW_FREQUENCY || b == ch::LOW_FREQUENCY_2 { format!("0.3*sin(2*PI*{}*t)", 40 + 25 * c) } else { format!("0.3*sin(2*PI*{}*t)", 300 + 170 * c) }).collect::<Vec<_>>().join("|");
+        let raw = dir.path().join(format!("l{k}.raw"));
+        let (ok, err) = run(&ff, &["-v", "error", "-f", "lavfi", "-i", &format!("aevalsrc=exprs='{exprs}':s=48000:d=0.5"), "-f", "f32le", raw.to_str().unwrap()]);
+        assert!(ok, "{desc}: {err}");
+        let refm = dir.path().join(format!("l{k}.mp4"));
+        let (ok, err) = run(&ff, &["-v", "error", "-f", "f32le", "-ar", "48000", "-ch_layout", &desc, "-i", raw.to_str().unwrap(), "-c:a", "aac", "-flags:a", "+bitexact", "-b:a", "160k", refm.to_str().unwrap()]);
+        assert!(ok, "{desc}: reference encode failed: {err}");
+        let ref_asc = mp4_asc(&std::fs::read(&refm).unwrap());
+        let src = read_f32(&raw);
+        let mut enc = AacEncoder::with_layout(48000, n as u16, mask, 160_000).unwrap();
+        assert_eq!(enc.extradata(), &ref_asc[..], "{desc}: AudioSpecificConfig");
+        let mut pkts = enc.encode(&src).unwrap();
+        pkts.extend(enc.flush().unwrap());
+        let mut dec = AacDecoder::new(enc.extradata()).unwrap();
+        let mut out = Vec::new();
+        for p in &pkts {
+            out.extend(dec.decode(&p.data).unwrap());
+        }
+        // a PCE names element positions, not every channel: FFmpeg codes 2_2 (FL+FR+SL+SR)
+        // as quad's back pair, so any decoder (FFmpeg's too: its ASC, a bit-exact decoder)
+        // reads it back as quad
+        let back = dec.channel_mask();
+        if back != mask {
+            eprintln!("{desc:<40} reads back as {}", ch::describe(back));
+            assert_eq!(back.count_ones(), mask.count_ones(), "{desc}: read back as {}", ch::describe(back));
+        }
+        let snr = snr_db(&src, &out, 1024 * n);
+        // FFmpeg's own encode of the same input, decoded by FFmpeg (priming trimmed)
+        let refd = dir.path().join(format!("l{k}.dec"));
+        let (ok, err) = run(&ff, &["-v", "error", "-i", refm.to_str().unwrap(), "-f", "f32le", refd.to_str().unwrap()]);
+        assert!(ok, "{desc}: {err}");
+        let ref_snr = snr_db(&src, &read_f32(&refd), 0);
+        if back == mask {
+            // read back as written: in place, so as close to the input as FFmpeg's encode
+            assert!(snr >= ref_snr - 1.5, "{desc}: SNR {snr:.1} vs ffmpeg's {ref_snr:.1}");
+        }
+        eprintln!("{desc:<40} chcfg {:>2} asc {} bytes | SNR mine {snr:.1} dB, ffmpeg's {ref_snr:.1} dB", enc.extradata()[1] >> 3 & 15, ref_asc.len());
+        // the channels come out where FFmpeg's encode puts them: each of ours decoded is
+        // nearest the same channel of FFmpeg's encode decoded (a distinct tone in each; for
+        // the layouts read back as another, both are reordered alike)
+        let theirs = read_f32(&refd);
+        let frames = (theirs.len() / n).min(out.len() / n - 1024);
+        for c in 0..n {
+            let err = |sc: usize| (2048..frames).map(|i| (out[(i + 1024) * n + c] - theirs[i * n + sc]).powi(2) as f64).sum::<f64>();
+            let best = (0..n).min_by(|&x, &y| err(x).total_cmp(&err(y))).unwrap();
+            assert_eq!(best, c, "{desc}: our channel {c} is FFmpeg's channel {best}");
+        }
+    }
+}
