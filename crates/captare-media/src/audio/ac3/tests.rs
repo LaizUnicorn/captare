@@ -129,6 +129,131 @@ fn encoded_like_ffmpeg() {
     assert!(failed.is_empty(), "{} of {} differ:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }
 
+/// Recordings from the world: FFmpeg's conformance samples in the directory `CAPTARE_FATE_AC3`
+/// (its folders `ac3` and `eac3`). The decoder alone; then the files, and copies of them in
+/// other containers, as the player reads them, its mix into two channels and a seek too.
+#[cfg(feature = "worker")]
+#[test]
+fn recordings_like_ffmpeg() {
+    let Some(ff) = reftool::ffmpeg() else { return };
+    let Some(dir) = std::env::var_os("CAPTARE_FATE_AC3") else {
+        eprintln!("CAPTARE_FATE_AC3 not set: skipped");
+        return;
+    };
+    let mut files: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path().to_string_lossy().replace('\\', "/")).collect();
+    files.sort();
+    let mut failed = Vec::new();
+    for f in &files {
+        let name = f.rsplit('/').next().unwrap();
+        let mut copies = vec![f.clone()];
+        let format = match name.rsplit('.').next().unwrap() { "ac3" => "ac3", "eac3" | "ec3" => "eac3", _ => "" };
+        if !format.is_empty() {
+            match compare(f, format) {
+                Ok(n) => eprintln!("{name}: {n} samples the same"),
+                Err(e) => failed.push(e),
+            }
+            for to in ["mkv", "mp4", "ts", "wav", "cut"] {
+                if to == "wav" && format != "ac3" {
+                    continue;
+                }
+                let copy = ff.path(&format!("{name}.{to}"));
+                if to == "cut" {
+                    // A recording that begins and ends in the middle of a frame.
+                    let b = std::fs::read(f).unwrap();
+                    std::fs::write(&copy, &b[301..b.len() - 99]).unwrap();
+                } else {
+                    ff.run(&["-v", "error", "-i", f, "-c", "copy", &copy]);
+                }
+                copies.push(copy);
+            }
+        }
+        for f in &copies {
+            match read_like_ffmpeg(&ff, f, if f.ends_with("cut") { f } else { &copies[0] }) {
+                Ok(text) => eprintln!("{f}: {text}"),
+                Err(e) => failed.push(format!("{f}: {e}")),
+            }
+        }
+    }
+    assert!(!files.is_empty());
+    assert!(failed.is_empty(), "{} differ:\n{}", failed.len(), failed.join("\n"));
+}
+
+/// What a decoder makes of a file after a seek to sample `at`. (Not a new one: FFmpeg's leaves
+/// its flag for mixed delay lines set when it opens and clear after a seek, and the first block
+/// of transforms of two lengths comes out otherwise.)
+#[cfg(feature = "worker")]
+fn from_there(path: &str, at: usize) -> Vec<f32> {
+    let mut frames = Frames::open(path.as_ref()).unwrap().unwrap();
+    let (mut d, mut n, mut all) = (Ac3Decoder::new(), 0, Vec::new());
+    while let Some((frame, _)) = frames.next().unwrap() {
+        let s = d.decode(&frame).unwrap_or_default();
+        if n >= at {
+            all.extend(s);
+            continue;
+        }
+        n += s.len();
+        if n >= at {
+            d.flush();
+        }
+    }
+    all
+}
+
+/// A file's sound as Captare reads it against FFmpeg's. `source` has the same frames.
+#[cfg(feature = "worker")]
+fn read_like_ffmpeg(ff: &reftool::RefFfmpeg, f: &str, source: &str) -> Result<String, String> {
+    use crate::decode::Reader;
+    let path = std::path::Path::new(f);
+    let want = f32s(&ff.run(&["-v", "quiet", "-cpuflags", "0", "-i", f, "-map", "0:a:0", "-f", "f32le", "-"]));
+    let read = |from: Option<f64>| -> Result<(Vec<f32>, Option<f64>, u32, usize), String> {
+        let mut r = Reader::open(path, false, true).map_err(|e| format!("{e:#}"))?;
+        if let Some(from) = from {
+            r.seek(from).map_err(|e| format!("seek: {e:#}"))?;
+        }
+        let a = r.audio.clone().ok_or("no sound")?;
+        let (mut all, mut start) = (Vec::new(), None);
+        while let Some((s, t)) = r.next_sound().map_err(|e| format!("{e:#}"))? {
+            start.get_or_insert(t);
+            all.extend(s);
+        }
+        Ok((all, start, a.sample_rate, a.channels as usize))
+    };
+    let (all, start, rate, channels) = read(None)?;
+    let mut bad = Vec::new();
+    if let Some(d) = difference(&all, &want) {
+        bad.push(format!("{d} ({rate} Hz, {channels} channels)"));
+    }
+    let long = all.len() as f64 / (rate as usize * channels) as f64;
+    let says = Reader::open(path, false, true).map_err(|e| format!("{e:#}"))?.duration.unwrap_or(0.0);
+    let log = std::process::Command::new(std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into())).args(["-hide_banner", "-nostdin", "-i", f]).output().unwrap().stderr;
+    let log = String::from_utf8_lossy(&log).into_owned();
+    let theirs: f64 = log.split("Duration: ").nth(1).unwrap_or_default().split(',').next().unwrap().split(':').fold(0.0, |s, p| s * 60.0 + p.trim().parse::<f64>().unwrap_or(0.0));
+    // (One has pictures too, and is cut off.)
+    let pictures = f.ends_with("small.ts");
+    if !pictures && (says - long).abs() > 0.05 && (says - theirs).abs() > 0.05 {
+        bad.push(format!("{says:.3} s long, not {long:.3} (FFmpeg says {theirs:.3})"));
+    }
+    let s16 = |b: &[u8]| -> Vec<i16> { b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect() };
+    let mixed = s16(&ff.run(&["-v", "quiet", "-i", f, "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "s16le", "-"]));
+    let mut ours = Vec::new();
+    crate::play::sound(path, 0.0, &std::sync::atomic::AtomicBool::new(false), &mut ours).map_err(|e| format!("{e:#}"))?;
+    let ours = s16(&ours);
+    let worst = ours.iter().zip(&mixed).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
+    if ours.len() != mixed.len() || worst > 1 {
+        bad.push(format!("mixed: {} for {} samples, off by {worst}", ours.len(), mixed.len()));
+    }
+    // After a seek, what FFmpeg gives for a file that begins there (the dither's noise starts
+    // anew), at the time of that place. Matroska's times are whole milliseconds; frames begin at
+    // multiples of 256 samples.
+    let begin = start.unwrap_or(0.0);
+    let (late, at, ..) = read(Some(0.3))?;
+    let at = ((at.unwrap_or(0.0) - begin) * rate as f64 / 256.0).round() as usize * 256 * channels;
+    if let Some(d) = difference(&late, &from_there(source, at)) {
+        bad.push(format!("after a seek, from {at} on: {d}"));
+    }
+    if bad.is_empty() { Ok(format!("{} samples the same, start {begin:.4}", all.len())) } else { Err(bad.join("; ")) }
+}
+
 /// What the made streams hold.
 #[derive(Default, Debug)]
 struct Used {

@@ -57,7 +57,7 @@ mod tests {
         let Some(ff) = ffmpeg() else { return };
         let video = &["-c:v", "libx264", "-g", "12", "-c:a", "aac"][..];
         let mpeg = &["-c:v", "mpeg2video", "-g", "12", "-c:a", "mp2"][..];
-        let files: [(&str, &[&str]); 16] = [
+        let files: [(&str, &[&str]); 20] = [
             ("a.mp4", video),
             ("b.mov", &["-c:v", "libx265", "-x265-params", "log-level=error", "-c:a", "pcm_s16le", "-movflags", "+faststart"]),
             ("c.mp4", &["-c:v", "libx264", "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov", "-g", "12"]),
@@ -74,6 +74,10 @@ mod tests {
             ("n.avi", &["-c:v", "libx264", "-bf", "0", "-c:a", "ac3"]),
             ("o.wmv", &["-c:v", "wmv2", "-c:a", "wmav2"]),
             ("p.mka", &["-vn", "-c:a", "flac"]),
+            ("q.wav", &["-vn", "-c:a", "ac3"]),
+            ("r.eac3", &["-vn", "-c:a", "eac3"]),
+            ("s.mp3", &["-vn", "-c:a", "libmp3lame"]),
+            ("t.aac", &["-vn", "-c:a", "aac"]),
         ];
         let mut seed = std::env::var("CAPTARE_TEST_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(0x1234_5678u64) | 1;
         let mut rand = |n: usize| {

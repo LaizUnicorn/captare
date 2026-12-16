@@ -164,7 +164,7 @@ impl Reader {
         }
         if let Some(s) = stream_sound {
             r.audio = Some(s.info.clone());
-            r.duration = r.duration.or(s.duration);
+            r.duration = s.duration_of(r.duration);
             r.stream_sound = Some(s);
         }
         if video && r.video.is_none()

@@ -132,6 +132,11 @@ impl StreamSound {
         Ok(None)
     }
 
+    /// The length of the file, which its reader says is `file`.
+    pub fn duration_of(&self, file: Option<f64>) -> Option<f64> {
+        if self.frames.alone() { self.duration } else { file.or(self.duration) }
+    }
+
     /// To somewhat before `secs`.
     pub fn seek(&mut self, secs: f64) -> Result<()> {
         self.first = None;
@@ -246,6 +251,42 @@ mod tests {
                 assert!((0..=2).any(|n| same(n, 0) || same(0, n)), "{name} from {at}: other sound");
             }
         }
+    }
+
+    /// Recordings that begin and end in the middle of a frame.
+    #[test]
+    fn cut_recordings_are_ffmpegs() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let mut bad = Vec::new();
+        for (name, codec) in [("a.aac", "aac"), ("a.ac3", "ac3"), ("a.eac3", "eac3"), ("a.mp3", "libmp3lame")] {
+            let (whole, cut) = (ff.path(name), ff.path(&format!("cut_{name}")));
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.4*sin(900*t*(1+t))|0.3*sin(2000*t)':s=48000:d=3", "-c:a", codec, "-b:a", "128k", &whole]);
+            let b = std::fs::read(&whole).unwrap();
+            std::fs::write(&cut, &b[b.len() / 3 + 37..b.len() - 99]).unwrap();
+            let want = ff.run(&["-v", "quiet", "-cpuflags", "0", "-i", &cut, "-f", "f32le", "-"]);
+            let want: Vec<f32> = want.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let mut got = Vec::new();
+            let mut says = None;
+            match crate::decode::Reader::open(Path::new(&cut), false, true) {
+                Ok(mut r) => {
+                    says = r.duration;
+                    while let Some((s, _)) = r.next_sound().unwrap() {
+                        got.extend(s);
+                    }
+                }
+                Err(e) => bad.push(format!("{name}: {e:#}")),
+            }
+            // The first frames of MP3 need bytes from before the cut: what decoders put in
+            // their place differs.
+            let skip = if name == "a.mp3" { 3 * 1152 * 2 } else { 0 };
+            let worst = got.iter().zip(&want).skip(skip).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            let text = format!("{name}: {} samples for {}, worst {worst:e}, {says:?} s", got.len(), want.len());
+            eprintln!("{text}");
+            if got.len() != want.len() || worst > 1e-4 || says.is_none_or(|s| (s - want.len() as f64 / 96000.0).abs() > 0.1) {
+                bad.push(text);
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// Cut short and damaged files give what they have, or an error.

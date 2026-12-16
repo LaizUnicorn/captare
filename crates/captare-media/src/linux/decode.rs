@@ -540,6 +540,8 @@ struct StreamDec {
     decoder: Option<&'static str>,
     /// FFmpeg's start and end trimming of the sound.
     trim: Option<AudioTrim>,
+    /// H.264 that goes to the decoder as a stream: see [`as_stream`].
+    stream: Option<(usize, Vec<u8>)>,
     /// The file, the last seek (None: from the start) and the decoders made so far, to
     /// make the decoder again when it fails before giving anything.
     path: std::path::PathBuf,
@@ -577,6 +579,70 @@ fn packet_caps(t: &Track) -> Option<String> {
     })
 }
 
+/// How MP4 and Matroska H.264 is written as a stream (Annex B): the size of the lengths in front
+/// of its units, and its parameter sets with start codes. `None` when it already is one.
+fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {
+    if avcc.first() != Some(&1) {
+        return None;
+    }
+    let size = (*avcc.get(4)? & 3) as usize + 1;
+    let (mut sets, mut at) = (Vec::new(), 5);
+    for mask in [0x1F, 0xFF] {
+        let n = avcc.get(at)? & mask;
+        at += 1;
+        for _ in 0..n {
+            let len = u16::from_be_bytes([*avcc.get(at)?, *avcc.get(at + 1)?]) as usize;
+            sets.extend_from_slice(&[0, 0, 0, 1]);
+            sets.extend_from_slice(avcc.get(at + 2..at + 2 + len)?);
+            at += 2 + len;
+        }
+    }
+    Some((size, sets))
+}
+
+/// A packet so written.
+fn packet_as_stream(data: &[u8], size: usize, sets: &[u8], key: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + sets.len() + 16);
+    if key {
+        out.extend_from_slice(sets);
+    }
+    for nal in crate::types::length_nals(data, size) {
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(nal);
+    }
+    out
+}
+
+/// The caps of an H.264 stream that comes in whole pictures, with the profile its parameter sets
+/// name, as GStreamer's parser calls it (OpenH264 asks for it).
+fn h264_caps(sets: &[u8]) -> String {
+    let profile = crate::types::annexb_nals(sets).into_iter().find(|n| n.len() > 3 && n[0] & 31 == 7).and_then(|sps| {
+        let set = |n: u8| sps[2] >> (7 - n) & 1 == 1;
+        Some(match sps[1] {
+            66 if set(1) => "constrained-baseline",
+            66 => "baseline",
+            77 => "main",
+            88 => "extended",
+            100 if set(4) && set(5) => "constrained-high",
+            100 if set(4) => "progressive-high",
+            100 => "high",
+            110 => "high-10",
+            122 => "high-4:2:2",
+            244 => "high-4:4:4",
+            _ => return None,
+        })
+    });
+    format!("video/x-h264,stream-format=byte-stream,alignment=au{}", profile.map(|p| format!(",profile={p}")).unwrap_or_default())
+}
+
+/// The size and rate in an MPEG-1 or MPEG-2 sequence header, as caps.
+fn mpeg_caps(b: &[u8]) -> Option<String> {
+    let h = b.windows(8).find(|w| w[..4] == [0, 0, 1, 0xB3])?;
+    let (width, height) = ((h[4] as u32) << 4 | h[5] as u32 >> 4, (h[5] as u32 & 15) << 8 | h[6] as u32);
+    let (num, den) = *[(24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1)].get((h[7] as usize & 15).checked_sub(1)?)?;
+    Some(format!(",parsed=true,width={width},height={height},framerate={num}/{den}"))
+}
+
 impl StreamDec {
     fn new(g: &'static Gst, path: &Path, what: What, convert: String) -> Result<StreamDec> {
         let What::Track(track) = what else {
@@ -586,9 +652,13 @@ impl StreamDec {
                 Format::Video(codec) => {
                     crate::decode::check_system_has(codec)?;
                     match *codec {
+                        // GStreamer's parsers are in a package of their own ("bad") that a
+                        // system may lack: without them the decoders are told here what they
+                        // say. Each piece is a whole picture.
+                        "h264" if !has_element(g, "h264parse") => h264_caps(&crate::demux::es::video_start(path).map(|s| s.first).unwrap_or_default()),
                         "h264" => "video/x-h264,stream-format=byte-stream".to_string(),
                         "hevc" => "video/x-h265,stream-format=byte-stream".to_string(),
-                        mpeg => format!("video/mpeg,mpegversion={},systemstream=false", if mpeg == "mpeg1video" { 1 } else { 2 }),
+                        mpeg => format!("video/mpeg,mpegversion={},systemstream=false{}", if mpeg == "mpeg1video" { 1 } else { 2 }, if has_element(g, "mpegvideoparse") { None } else { crate::demux::es::video_start(path).and_then(|s| mpeg_caps(&s.first)) }.unwrap_or_default()),
                     }
                 }
                 Format::Mpeg(layer) => {
@@ -618,6 +688,7 @@ impl StreamDec {
                 pending: Default::default(),
                 decoder: None,
                 trim: None,
+                stream: None,
                 path: path.to_path_buf(),
                 origin: None,
                 tries: 1,
@@ -630,7 +701,12 @@ impl StreamDec {
         if !matches!(t.codec, Codec::PcmS16le | Codec::PcmF32le) && !OwnSound::takes(&t) {
             crate::decode::check_system_has(t.codec.name())?;
         }
-        let caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
+        let mut caps = packet_caps(&t).ok_or_else(|| anyhow!("{:?} is not decoded from packets", t.codec))?;
+        // OpenH264 takes nothing else, and without the parser nobody turns it into one.
+        let stream = if t.codec == Codec::H264 && !has_element(g, "h264parse") { as_stream(&t.extradata) } else { None };
+        if let (Some((_, sets)), TrackKind::Video { width, height, .. }) = (&stream, &t.kind) {
+            caps = format!("{},width={width},height={height}", h264_caps(sets));
+        }
         let pcm = matches!(t.codec, Codec::PcmS16le | Codec::PcmF32le).then_some(t.codec);
         let own = OwnSound::new(&t)?;
         // Decoders whose timing was checked against FFmpeg's are named; others are left to
@@ -674,6 +750,7 @@ impl StreamDec {
             pending: Default::default(),
             decoder,
             trim,
+            stream,
             path: path.to_path_buf(),
             origin: None,
             tries: 1,
@@ -697,9 +774,6 @@ impl StreamDec {
         self.pending.clear();
         self.next_part = None;
         self.hidden.clear();
-        if let Some(d) = &mut self.own {
-            d.flush();
-        }
         if self.native() {
             return Ok(());
         }
@@ -795,9 +869,13 @@ impl StreamDec {
                 (s + OFFSET >= 0.0).then(|| ((s + OFFSET) * 1e9).round() as u64)
             };
             let dur = (pkt.duration > 0).then(|| (self.secs(pkt.duration) * 1e9).round() as u64);
+            let data = match &self.stream {
+                Some((size, sets)) => &packet_as_stream(&pkt.data, *size, sets, pkt.keyframe),
+                None => &pkt.data,
+            };
             // SAFETY: a new buffer handed over to the appsrc.
             unsafe {
-                let buf = new_buffer(g, &pkt.data, ns(pkt.pts), ns(pkt.dts), dur, pkt.keyframe);
+                let buf = new_buffer(g, data, ns(pkt.pts), ns(pkt.dts), dur, pkt.keyframe);
                 if buf.is_null() || (g.gst_app_src_push_buffer)(self.src, buf) != 0 {
                     bail!("{}", bus_error(g, self.pipe.as_ref().map_or(std::ptr::null_mut(), |p| p.pipeline), 0).unwrap_or_else(|| "the decoder refused a packet".into()));
                 }
@@ -896,6 +974,9 @@ impl StreamDec {
         self.part = None;
         if let Some(t) = &mut self.trim {
             t.restart(secs <= 0.0);
+        }
+        if let Some(d) = &mut self.own {
+            d.flush();
         }
         self.restart()
     }
@@ -1186,6 +1267,14 @@ impl OurSound {
         }
     }
 
+    /// The length of the file, which its reader says is `file`.
+    fn duration_of(&self, file: Option<f64>) -> Option<f64> {
+        match self {
+            OurSound::Stream(s) => s.duration_of(file),
+            _ => file.or(self.duration()),
+        }
+    }
+
     fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
         match self {
             OurSound::Stream(s) => s.next(),
@@ -1255,7 +1344,7 @@ impl Reader {
         let r = match FileReader::open(path, video, audio && sound.is_none()) {
             Ok(mut r) => {
                 if let Some(s) = sound {
-                    return Ok(Reader { video: r.video.take(), audio: s.info().cloned(), duration: r.duration.or(s.duration()), inner: if video { Inner::File(r) } else { Inner::Nothing }, sound: Some(s) });
+                    return Ok(Reader { video: r.video.take(), audio: s.info().cloned(), duration: s.duration_of(r.duration), inner: if video { Inner::File(r) } else { Inner::Nothing }, sound: Some(s) });
                 }
                 r
             }

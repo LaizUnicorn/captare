@@ -34,6 +34,8 @@ enum Container {
     Ps { id: u8, sub: Option<u8> },
     Flv,
     Avi { stream: [u8; 2] },
+    /// AC-3 dressed as PCM for a digital output (IEC 61937).
+    Wav,
     Bare,
 }
 
@@ -42,6 +44,8 @@ enum Container {
 enum Framing {
     Adts,
     Ac3,
+    /// MPEG audio, in files of nothing else that begin in the middle of a frame.
+    Mpeg,
     /// Each piece of data is a frame.
     Pieces,
     /// What starts with one stamp and ends before the next: a picture or more.
@@ -69,6 +73,7 @@ pub struct Frames {
     zero: (Option<i64>, f64),
     /// Read while seeking.
     held: Option<(Vec<u8>, f64)>,
+    sound_only: bool,
 }
 
 /// The largest piece of sound data taken from a container, and how much of a file is looked
@@ -122,6 +127,107 @@ fn ac3(b: &[u8]) -> Option<(usize, u32, u32, bool)> {
     };
     (len >= 7).then_some((len, blocks * 256, rate, b[2] >> 6 == 1))
 }
+
+/// Whether a file begins like none of the kinds that have a name in front.
+fn strange(head: &[u8]) -> bool {
+    !head.get(4..8).is_some_and(|b| b.iter().all(u8::is_ascii_alphanumeric)) && ![&b"ID3"[..], b"RIFF", b"OggS", b"fLaC", b"FORM", b"\x1A\x45\xDF\xA3", b"\x30\x26\xB2\x75", b"caff", b"\x89PNG"].iter().any(|m| head.starts_with(m))
+}
+
+/// An MPEG audio frame's length, its samples, rate and layer.
+fn mpeg(b: &[u8]) -> Option<(usize, u32, u32, u8)> {
+    let h = b.get(..4)?;
+    let layer = layer(h)?;
+    // MPEG-1, or the half and quarter rates of MPEG-2 and 2.5.
+    let version = match h[1] >> 3 & 3 {
+        3 => 0,
+        2 => 1,
+        0 => 2,
+        _ => return None,
+    };
+    let rate = *[44100u32, 48000, 32000].get((h[2] >> 2 & 3) as usize)? >> version;
+    let kbps: &[usize; 14] = match (version, layer) {
+        (0, 1) => &[32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+        (0, 2) => &[32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+        (0, _) => &[32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+        (_, 1) => &[32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+        _ => &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+    };
+    let bits = kbps.get((h[2] as usize >> 4).checked_sub(1)?)? * 1000;
+    let padding = (h[2] >> 1 & 1) as usize;
+    let samples = match layer {
+        1 => 384,
+        3 if version > 0 => 576,
+        _ => 1152,
+    };
+    let len = if layer == 1 { (bits * 12 / rate as usize + padding) * 4 } else { bits * samples as usize / 8 / rate as usize + padding };
+    Some((len, samples, rate, layer))
+}
+
+/// Where the first whole frame is in a file that begins in the middle of one: a row of them
+/// has to follow. `frame` gives a frame's length, its samples and rate. With the bytes a second
+/// takes, as far as the beginning says.
+fn cut_start(head: &[u8], frame: impl Fn(&[u8]) -> Option<(usize, u32, u32)>) -> Option<(usize, f64)> {
+    (1..head.len().min(4096)).find_map(|start| {
+        let (mut at, mut n, mut rate) = (start, 0, None);
+        let mut secs = 0.0;
+        while let Some(b) = head.get(at..).filter(|b| b.len() >= 7) {
+            let Some((len, samples, r)) = frame(b).filter(|f| *rate.get_or_insert(f.2) == f.2) else { break };
+            secs += samples as f64 / r as f64;
+            at += len;
+            n += 1;
+        }
+        (n > 3).then(|| (start, (at - start) as f64 / secs))
+    })
+}
+
+/// Where the first AC-3 or E-AC-3 frame of a bare file is, and the bytes a second takes. A
+/// recording may begin in the middle of a frame; then a row of them has to follow.
+fn bare_ac3(head: &[u8]) -> Option<(usize, f64)> {
+    let row = |start: usize| {
+        let (mut at, mut frames, mut parts, mut size) = (start, 0, 0, None);
+        let (mut bytes, mut secs) = (0, 0.0);
+        while let Some(b) = head.get(at..).filter(|b| b.len() >= 6) {
+            let Some((len, samples, rate, dependent)) = ac3(b) else {
+                // Damage after a good beginning.
+                if parts > if start == 0 { 1 } else { 2 } {
+                    break;
+                }
+                return None;
+            };
+            if dependent && frames == 0 {
+                return None;
+            }
+            if !dependent {
+                // All the parts of the frames before.
+                if frames > 0 {
+                    size = Some(bytes as f64 / secs);
+                }
+                frames += 1;
+                secs += samples as f64 / rate as f64;
+            }
+            parts += 1;
+            bytes += len;
+            at += len;
+        }
+        (parts > if start == 0 { 0 } else { 2 }).then(|| (start, size.unwrap_or(bytes as f64 / secs)))
+    };
+    (0..head.len().min(2 * 4096)).find_map(row)
+}
+
+/// Where in a WAV file AC-3 dressed as PCM begins: what looks like 16-bit stereo is a burst
+/// every 1536 samples, with a frame in it whose bytes are swapped.
+fn wav_ac3(head: &[u8]) -> Option<usize> {
+    if !head.starts_with(b"RIFF") || head.get(8..12) != Some(b"WAVE") {
+        return None;
+    }
+    let at = head.windows(6).position(|w| w == BURST)?;
+    let next = head.get(at + 6144..).is_none_or(|b| b.len() < 6 || b.starts_with(&BURST));
+    let frame: Vec<u8> = head.get(at + 8..at + 16)?.as_chunks::<2>().0.iter().flat_map(|w| [w[1], w[0]]).collect();
+    (next && ac3(&frame).is_some()).then_some(at)
+}
+
+/// What an AC-3 burst starts with: two sync words and its kind (whose upper bits vary).
+const BURST: [u8; 6] = [0x72, 0xF8, 0x1F, 0x4E, 1, 0];
 
 /// FFmpeg's name for the codec of a piece of video that starts with a key frame, `None` when
 /// it doesn't.
@@ -178,7 +284,7 @@ impl Frames {
         let Some(s) = super::start::start(path) else { return Ok(None) };
         let Some(v) = s.video else { return Ok(None) };
         let duration = s.video_last.into_iter().chain(s.audio_last).reduce(f64::max);
-        let mut s = Frames { f, len, container, framing: Framing::Stamped, format: Format::Video(""), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, v), held: None };
+        let mut s = Frames { f, len, container, framing: Framing::Stamped, format: Format::Video(""), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, v), held: None, sound_only: false };
         s.rewind()?;
         while let Some((b, _)) = s.next()? {
             if let Some(codec) = video(&b) {
@@ -191,6 +297,12 @@ impl Frames {
             }
         }
         Ok(None)
+    }
+
+    /// Whether [`Frames::duration`] is that of nothing but this sound, by its own frames. (The
+    /// systems guess, and take a file of 5 seconds for one of 56.)
+    pub fn alone(&self) -> bool {
+        self.sound_only && self.duration.is_some()
     }
 
     /// The first sound, `None` for other files and other sound.
@@ -216,29 +328,45 @@ impl Frames {
             let Some((stream, secs)) = find_avi(&mut f)? else { return Ok(None) };
             duration = secs;
             (Container::Avi { stream }, Framing::Ac3)
-        } else if let Some((n, samples, rate, _)) = ac3(&head)
-            && head.get(n..).is_some_and(|b| b.is_empty() || ac3(b).is_some())
-        {
-            duration = Some(len as f64 / n as f64 * samples as f64 / rate as f64);
+        } else if let Some(at) = wav_ac3(&head) {
+            let rate = u32::from_le_bytes(head[24..28].try_into()?).max(1);
+            duration = Some((len - at as u64) as f64 / 4.0 / rate as f64);
+            (Container::Wav, Framing::Ac3)
+        } else if let Some((at, rate)) = bare_ac3(&head) {
+            duration = Some((len - at as u64) as f64 / rate);
             (Container::Bare, Framing::Ac3)
         } else if let Some((_, n, ..)) = adts(&head)
             && head.get(n..).is_some_and(|b| b.is_empty() || adts(b).is_some())
         {
             (Container::Bare, Framing::Adts)
+        } else if strange(&head) && let Some((at, rate)) = cut_start(&head, |b| adts(b).map(|h| (h.1, 1024, h.3))) {
+            duration = Some((len - at as u64) as f64 / rate);
+            (Container::Bare, Framing::Adts)
+        } else if strange(&head) && mpeg(&head).is_none()
+            && let Some((at, rate)) = cut_start(&head, |b| mpeg(b).map(|h| (h.0, h.1, h.2)))
+            && let Some(h) = mpeg(&head[at..])
+        {
+            // The systems' readers take the first bytes for a frame of another kind, and
+            // GStreamer gives up over it.
+            format = Format::Mpeg(h.3);
+            duration = Some((len - at as u64) as f64 / rate);
+            (Container::Bare, Framing::Mpeg)
         } else {
             return Ok(None);
         };
-        let mut zero = (None, 0.0);
-        if !matches!(container, Container::Avi { .. } | Container::Bare) {
+        let (mut zero, mut pictures) = ((None, 0.0), None);
+        if !matches!(container, Container::Avi { .. } | Container::Wav | Container::Bare) {
             let Some(s) = super::start::start(path) else { return Ok(None) };
             let Some(a) = s.audio else { return Ok(None) };
             zero.1 = a;
+            pictures = s.video;
             duration = s.video_last.into_iter().chain(s.audio_last).reduce(f64::max);
         }
-        let mut s = Frames { f, len, container, framing, format, duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero, held: None };
+        let sound_only = matches!(container, Container::Wav | Container::Bare);
+        let mut s = Frames { f, len, container, framing, format, duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero, held: None, sound_only };
         s.rewind()?;
         match framing {
-            Framing::Ac3 | Framing::Stamped => {}
+            Framing::Ac3 | Framing::Mpeg | Framing::Stamped => {}
             Framing::Adts => {
                 // The configuration is in every header, but for unusual channels (0), which
                 // only the stream describes.
@@ -263,6 +391,16 @@ impl Frames {
             }
         }
         s.rewind()?;
+        // Sound alone: the last stamp may have seconds of it behind.
+        if matches!(s.container, Container::Ts { .. } | Container::Ps { .. }) && matches!(s.framing, Framing::Ac3 | Framing::Adts) && pictures.is_none()
+            && let Some(last) = s.duration
+        {
+            s.seek(last)?;
+            while s.next()?.is_some() {}
+            s.duration = Some(s.time.max(last));
+            s.sound_only = true;
+            s.rewind()?;
+        }
         Ok(Some(s))
     }
 
@@ -425,6 +563,28 @@ impl Frames {
                     self.f.seek_relative((size & 1) as i64)?;
                     return Ok(true);
                 }
+                Container::Wav => {
+                    let mut last = [0u8; 6];
+                    while last != BURST {
+                        last.rotate_left(1);
+                        if !read(&mut self.f, &mut last[5..])? {
+                            return Ok(false);
+                        }
+                    }
+                    // Its length in bits, then the frame.
+                    let mut bits = [0; 2];
+                    if !read(&mut self.f, &mut bits)? {
+                        return Ok(false);
+                    }
+                    let size = (u16::from_le_bytes(bits) as usize).div_ceil(8);
+                    let mut d = vec![0; size.next_multiple_of(2)];
+                    if !read(&mut self.f, &mut d)? {
+                        return Ok(false);
+                    }
+                    d.as_chunks_mut::<2>().0.iter_mut().for_each(|w| w.swap(0, 1));
+                    self.buf.extend_from_slice(&d[..size]);
+                    return Ok(true);
+                }
                 Container::Bare => {
                     let n = (&mut self.f).take(1 << 14).read_to_end(&mut self.buf)?;
                     return Ok(n > 0);
@@ -471,9 +631,12 @@ impl Frames {
                         self.time = self.marks.pop_front().map_or(0.0, |m| m.1);
                         self.places.pop_front();
                     }
-                    let frame = (self.buf[skip + head..skip + len].to_vec(), self.time);
+                    let end = skip + len;
+                    let mut frame = (self.buf[skip + head..end.min(self.buf.len())].to_vec(), self.time);
+                    // The rest of a frame that is cut off.
+                    frame.0.resize(len - head, 0);
                     self.time += secs;
-                    self.drop_front(skip + len);
+                    self.drop_front(end.min(self.buf.len()));
                     return Ok(Some(frame));
                 }
                 Found::Nothing => skip += 1,
@@ -518,20 +681,32 @@ impl Frames {
                     _ => Found::More,
                 }
             }
+            Framing::Mpeg => {
+                let Some((len, samples, rate, layer)) = mpeg(b) else { return if b.len() >= 4 || ended { Found::Nothing } else { Found::More } };
+                match b.get(len..) {
+                    Some(n) if n.len() >= 4 && mpeg(n).is_none_or(|m| (m.2, m.3) != (rate, layer)) => Found::Nothing,
+                    Some(n) if n.len() < 4 && !ended => Found::More,
+                    Some(_) => Found::Frame { head: 0, len, secs: samples as f64 / rate as f64 },
+                    None if ended => Found::Frame { head: 0, len, secs: samples as f64 / rate as f64 },
+                    None => Found::More,
+                }
+            }
             Framing::Ac3 => {
                 let Some((mut len, samples, rate, _)) = ac3(b) else { return if b.len() >= 6 || ended { Found::Nothing } else { Found::More } };
                 // With the dependent frames after it.
                 loop {
                     match b.get(len..) {
-                        None if ended => return Found::Nothing,
+                        // A recording cut off in a frame: the decoder makes what it can of it,
+                        // as FFmpeg's does.
+                        None if ended => return Found::Frame { head: 0, len: b.len(), secs: 0.0 },
                         None => return Found::More,
                         Some(n) if n.len() < 6 && !ended => return Found::More,
                         Some(n) => match ac3(n) {
                             Some((more, _, _, true)) => {
-                                if ended && b.len() < len + more {
-                                    break;
-                                }
                                 len += more;
+                                if ended {
+                                    len = len.min(b.len());
+                                }
                             }
                             None if n.len() >= 6 => return Found::Nothing,
                             _ => break,
@@ -720,7 +895,10 @@ pub fn sound_codec(path: &Path) -> Option<String> {
             tag => format!("0x{tag:04x}"),
         });
     }
-    ac3(&head).map(|_| if head[5] >> 3 > 10 { "eac3".into() } else { "ac3".into() })
+    if wav_ac3(&head).is_some() {
+        return Some("ac3".into());
+    }
+    bare_ac3(&head).map(|(at, _)| if head[at + 5] >> 3 > 10 { "eac3".into() } else { "ac3".into() })
 }
 
 /// Where the key frames of an MPEG transport or program stream are, looked up when asked for:
