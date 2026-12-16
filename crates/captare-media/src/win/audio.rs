@@ -55,6 +55,40 @@ pub const MP3_DELAY: usize = 528;
 // SAFETY: used from one thread at a time; MF objects live in the MTA.
 unsafe impl Send for MfAudioDecoder {}
 
+/// Whether Windows has a decoder for `codec` (FFmpeg's name) that takes it: one that is only
+/// listed doesn't count.
+#[cfg(test)]
+pub(crate) fn has_decoder(codec: &str) -> bool {
+    let (kind, major, sub) = match codec {
+        "mpeg1video" => (MFT_CATEGORY_VIDEO_DECODER, MFMediaType_Video, MFVideoFormat_MPG1),
+        "mpeg2video" => (MFT_CATEGORY_VIDEO_DECODER, MFMediaType_Video, MFVideoFormat_MPEG2),
+        "vorbis" => (MFT_CATEGORY_AUDIO_DECODER, MFMediaType_Audio, MFAudioFormat_Vorbis),
+        _ => panic!("{codec}"),
+    };
+    startup().unwrap();
+    // SAFETY: MF enumerates and creates the decoders; every result is checked.
+    unsafe {
+        let input = MFT_REGISTER_TYPE_INFO { guidMajorType: major, guidSubtype: sub };
+        let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+        let mut n = 0u32;
+        MFTEnumEx(kind, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None, &mut list, &mut n).unwrap();
+        let all: Vec<_> = (0..n as usize).filter_map(|i| (*list.add(i)).take()).collect();
+        CoTaskMemFree(Some(list as *const _));
+        all.iter().any(|a| {
+            let Ok(mft) = a.ActivateObject::<IMFTransform>() else { return false };
+            if codec == "vorbis" {
+                return true;
+            }
+            let t = MFCreateMediaType().unwrap();
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &major).unwrap();
+            t.SetGUID(&MF_MT_SUBTYPE, &sub).unwrap();
+            t.SetUINT64(&MF_MT_FRAME_SIZE, 160 << 32 | 96).unwrap();
+            t.SetUINT64(&MF_MT_FRAME_RATE, 25 << 32 | 1).unwrap();
+            mft.SetInputType(0, &t, 0).is_ok()
+        })
+    }
+}
+
 impl MfAudioDecoder {
     /// A decoder for `codec`: AAC and Vorbis with what their container says of them in
     /// `extradata`, MP3, or MP2 (which has no name of its own: `Codec::Other`).

@@ -130,6 +130,9 @@ mod tests {
     #[test]
     fn channels_are_ffmpegs() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        if crate::decode::lacking::skips("every file", "vorbis") {
+            return;
+        }
         for (name, n) in [("a.mkv", 6), ("b.ogg", 6), ("c.webm", 3), ("d.ogg", 1), ("e.ogg", 8), ("f.mkv", 2)] {
             let f = ff.path(name);
             let tones = (0..n).map(|c| format!("0.3*sin({}*t)", 2000 + 700 * c)).collect::<Vec<_>>().join("|");

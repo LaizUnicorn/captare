@@ -126,6 +126,25 @@ pub(crate) mod lacking {
         let _back = Back(CODECS.replace(codecs.to_string()));
         f()
     }
+
+    /// Whether to leave out the clip `name` because this computer has no decoder for its MPEG-1
+    /// or 2 pictures or its Vorbis sound, as Windows Server. Only those three: a missing decoder
+    /// for anything else still fails the test.
+    pub fn skips(name: &str, codec: &str) -> bool {
+        let codec = codec.trim_start_matches("lib");
+        if !matches!(codec, "mpeg1video" | "mpeg2video" | "vorbis") {
+            return false;
+        }
+        #[cfg(windows)]
+        let has = crate::win::audio::has_decoder(codec);
+        #[cfg(not(windows))]
+        let has = true;
+        let skip = !has || lacks(codec);
+        if skip {
+            eprintln!("SKIPPED {name}: this computer has no {codec} decoder");
+        }
+        skip
+    }
 }
 
 /// An error in place of the system's decoder for `codec` while a test hides it.
@@ -545,6 +564,9 @@ mod tests {
             ("j.ts", mpeg),
             ("k.avi", &["-c:v", "mpeg4", "-g", "15", "-c:a", "ac3"]),
         ];
+        if cfg!(target_os = "linux") {
+            files.push(("o.flv", &["-c:v", "libx264", "-g", "15", "-c:a", "aac"]));
+        }
         if cfg!(windows) {
             files.push(("l.wmv", &["-c:v", "wmv2", "-g", "15", "-c:a", "wmav2"]));
         }
@@ -610,6 +632,9 @@ mod tests {
         let Some(ff) = ffmpeg() else { return };
         let size = 160 * 96;
         for (name, codec, more) in [("a.mpg", "mpeg1video", "0"), ("b.mpg", "mpeg2video", "2"), ("c.vob", "mpeg2video", "0")] {
+            if super::lacking::skips(name, codec) {
+                continue;
+            }
             for secs in ["0.4", "4", "30"] {
                 let f = ff.path(&format!("{secs}-{name}"));
                 ff.run(&["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=160x96:rate=25:duration={secs}"), "-c:v", codec, "-bf", more, "-g", "12", "-pix_fmt", "yuv420p", "-b:v", "600k", &f]);
@@ -637,6 +662,9 @@ mod tests {
         let Some(ff) = ffmpeg() else { return };
         let size = 160 * 96;
         for (name, codec, sound) in [("a.mpg", "mpeg2video", true), ("b.mpg", "mpeg1video", false), ("c.ts", "mpeg2video", true), ("d.ts", "libx264", true), ("e.ts", "libx264", false), ("f.vob", "mpeg2video", false)] {
+            if super::lacking::skips(name, codec) {
+                continue;
+            }
             let f = ff.path(name);
             let sine: &[&str] = if sound { &["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=20"] } else { &[] };
             ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=20"], sine, &["-c:v", codec, "-g", "150", "-keyint_min", "150", "-sc_threshold", "1000000000", "-bf", "0", "-pix_fmt", "yuv420p", &f]].concat());
@@ -685,6 +713,9 @@ mod tests {
             #[cfg(windows)]
             ("h.wmv", ["-c:v", "wmv2", "-c:a", "wmav2"]),
         ] {
+            if super::lacking::skips(name, codecs[1]) {
+                continue;
+            }
             let f = ff.path(name);
             ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=8", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8"], &codecs[..], &["-g", "25", "-pix_fmt", "yuv420p", &f]].concat());
             let (want, times) = reference(&ff, &f);
@@ -788,6 +819,9 @@ mod tests {
             #[cfg(target_os = "linux")]
             ("v.flv", "libmp3lame"),
         ] {
+            if super::lacking::skips(name, codec) {
+                continue;
+            }
             let f = ff.path(name);
             let video: &[&str] = match name.split('.').nth(1).unwrap() {
                 "mp3" | "ogg" | "opus" | "flac" | "wav" | "mp2" | "wma" => &["-vn"],

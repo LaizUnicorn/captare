@@ -96,6 +96,8 @@ struct More {
     played: Option<u64>,
     flac: Option<crate::audio::flac::Info>,
     ogg: Option<Box<super::ogg::Ogg>>,
+    /// An FLV's H.264: the size of its units' lengths, and its parameter sets as a stream has them.
+    avc: Option<(usize, Vec<u8>)>,
 }
 
 /// The largest piece of sound data taken from a container, and how much of a file is looked
@@ -433,6 +435,85 @@ impl Frames {
         Ok(Some((s, (rate, scale))))
     }
 
+    /// The pictures of an FLV when they are H.264. (GStreamer's reader doesn't say that they come
+    /// whole, and without the parser of its "bad" plugins no decoder takes them then.)
+    #[cfg(target_os = "linux")]
+    pub fn open_flv_video(path: &Path) -> Result<Option<Frames>> {
+        let f = File::open(path)?;
+        let len = f.metadata()?.len();
+        let mut f = BufReader::with_capacity(1 << 16, f);
+        let mut head = [0; 4];
+        if !read(&mut f, &mut head)? || &head != b"FLV\x01" {
+            return Ok(None);
+        }
+        let Some(avc) = video_start(path).filter(|v| v.codec == "h264").and_then(|v| crate::avc::as_stream(&v.extradata)) else { return Ok(None) };
+        let Some(first) = super::start::start(path).and_then(|s| s.video) else { return Ok(None) };
+        let more = More { avc: Some(avc), ..Default::default() };
+        let mut s = Frames { f, len, container: Container::Flv, framing: Framing::Pieces, format: Format::Video("h264"), duration: None, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, first), held: None, sound_only: false, more };
+        s.rewind()?;
+        if !s.fill()? {
+            return Ok(None);
+        }
+        s.duration = s.flv_last()?;
+        s.rewind()?;
+        Ok(Some(s))
+    }
+
+    /// When the last picture of an FLV is shown, from its tags backwards.
+    #[cfg(target_os = "linux")]
+    fn flv_last(&mut self) -> Result<Option<f64>> {
+        let (mut at, mut last, mut seen) = (self.len, None::<f64>, 0);
+        // (Pictures are not stored in the order they are shown in.)
+        for _ in 0..1000 {
+            let mut h = [0; 16];
+            if at < 4 + 11 || seen == 20 {
+                break;
+            }
+            self.f.seek(SeekFrom::Start(at - 4))?;
+            self.f.read_exact(&mut h[..4])?;
+            let size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+            let Some(tag) = (at - 4).checked_sub(size).filter(|_| size >= 11) else { break };
+            self.f.seek(SeekFrom::Start(tag))?;
+            if let (true, Some((t, _))) = (read(&mut self.f, &mut h)?, flv_picture(&h)) {
+                last = Some(last.map_or(self.flv_secs(t), |l| l.max(self.flv_secs(t))));
+                seen += 1;
+            }
+            at = tag;
+        }
+        Ok(last)
+    }
+
+    fn flv_secs(&self, ms: i64) -> f64 {
+        self.zero.1 + (ms - self.zero.0.unwrap_or(ms)) as f64 / 1000.0
+    }
+
+    /// [`Frames::seek_key`] in an FLV: the tags' headers are read up to the place.
+    fn seek_flv_key(&mut self, secs: f64) -> Result<()> {
+        // The first picture, which the times count from.
+        while self.zero.0.is_none() && self.fill()? {}
+        self.rewind()?;
+        let mut at = self.f.stream_position()?;
+        let mut key = at;
+        let mut h = [0u8; 16];
+        loop {
+            self.f.seek(SeekFrom::Start(at))?;
+            if !read(&mut self.f, &mut h)? {
+                break;
+            }
+            if let Some((t, whole)) = flv_picture(&h) {
+                // (Stored before it is shown.)
+                if self.flv_secs(i32::from_be_bytes([h[7], h[4], h[5], h[6]]) as i64) > secs + 1.0 {
+                    break;
+                }
+                if whole && self.flv_secs(t) <= secs + 1e-6 {
+                    key = at;
+                }
+            }
+            at += 15 + u32::from_be_bytes([0, h[1], h[2], h[3]]) as u64;
+        }
+        self.go(key)
+    }
+
     /// How many samples the frame that starts at `time` gives, and how many of them, at its end,
     /// are not played.
     pub fn samples(&self, data: &[u8], time: f64) -> (u64, u32) {
@@ -529,6 +610,8 @@ impl Frames {
         } else {
             return Ok(None);
         };
+        // Windows' decoder gets single frames, and their samples are counted.
+        let framing = if cfg!(windows) && format == Format::Mpeg(2) { Framing::Mpeg } else { framing };
         let (mut zero, mut pictures) = ((None, 0.0), None);
         if let (Some(lead), Some(rate)) = (more.lead, more.rate) {
             zero.1 = -(lead as f64) / rate as f64;
@@ -691,6 +774,26 @@ impl Frames {
                     }
                     let size = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize;
                     let ms = i32::from_be_bytes([h[7], h[4], h[5], h[6]]) as i64;
+                    if let Some((len, sets)) = &self.more.avc {
+                        if h[0] & 0x1F != 9 || !(5..=MOST << 5).contains(&size) {
+                            self.f.seek_relative(size as i64 + 4)?;
+                            continue;
+                        }
+                        let mut d = vec![0; size + 4];
+                        if !read(&mut self.f, &mut d)? {
+                            return Ok(false);
+                        }
+                        d.truncate(size);
+                        let Some((t, key)) = flv_picture(&[&h[..], &d[..5]].concat()) else { continue };
+                        let data = crate::avc::packet_as_stream(&d[5..], *len, sets, key);
+                        if data.is_empty() {
+                            continue;
+                        }
+                        self.zero.0.get_or_insert(t);
+                        self.marks.push_back((self.buf.len(), self.flv_secs(t)));
+                        self.buf.extend_from_slice(&data);
+                        return Ok(true);
+                    }
                     if h[0] & 0x1F != 8 || !(3..=MOST).contains(&size) {
                         self.f.seek_relative(size as i64 + 4)?;
                         continue;
@@ -1000,6 +1103,9 @@ impl Frames {
         if let Container::Avi { .. } = self.container {
             return self.seek_avi_key(secs);
         }
+        if let Container::Flv = self.container {
+            return self.seek_flv_key(secs);
+        }
         if secs <= self.zero.1 {
             return Ok(());
         }
@@ -1116,6 +1222,35 @@ pub fn end_of_pictures(path: &Path) -> Option<Vec<u8>> {
     let sequence_end = [0, 0, 1, 0xB7];
     let size = (flags.len() + stamp.len() + sequence_end.len()) as u8;
     Some([&[0, 0, 1, id, 0, size], flags, &stamp, &sequence_end].concat())
+}
+
+/// A packet that ends the last H.264 picture of the MPEG transport stream `path`: one that starts
+/// another, with nothing but the mark between two pictures. `None` for other files.
+#[cfg(windows)]
+pub fn end_of_stream(path: &Path) -> Option<Vec<u8>> {
+    let mut f = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
+    let len = f.get_ref().metadata().ok()?.len();
+    let mut head = Vec::new();
+    (&mut f).take(1 << 14).read_to_end(&mut head).ok()?;
+    let (size, sync) = ts_layout(&head)?;
+    if !len.is_multiple_of(size as u64) {
+        return None;
+    }
+    let Frames { container: Container::Ts { pid, .. }, format: Format::Video("h264"), .. } = Frames::open_video(path).ok()?? else { return None };
+    // The stream's last packet, whose counter goes on.
+    f.seek(SeekFrom::Start(len.saturating_sub(size as u64 * 20_000))).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    let last = tail.chunks_exact(size).rev().find(|p| p[sync] == 0x47 && (p[sync + 1] as u16 & 0x1F) << 8 | p[sync + 2] as u16 == pid && p[sync + 3] & 0x10 != 0)?;
+    let pes = [0, 0, 1, 0xE0, 0, 0, 0x80, 0, 0, 0, 0, 0, 1, 9, 0xF0];
+    let mut p = last[..sync].to_vec();
+    p.extend([0x47, 0x40 | last[sync + 1] & 0x1F, last[sync + 2], 0x30 | last[sync + 3].wrapping_add(1) & 15]);
+    // Filled up in front.
+    let fill = 188 - 4 - pes.len();
+    p.extend([fill as u8 - 1, 0]);
+    p.resize(sync + 4 + fill, 0xFF);
+    p.extend(pes);
+    Some(p)
 }
 
 /// FFmpeg's name for the codec of the first sound stream of a file of these containers, as the
@@ -1269,6 +1404,15 @@ pub fn video_start(path: &Path) -> Option<VideoStart> {
             return Some(VideoStart { codec, extradata: Vec::new(), first: b, sar: None });
         }
     }
+}
+
+/// From an FLV tag's header and the 5 bytes after it: when its H.264 picture is shown, in
+/// milliseconds, and whether it is a key frame. `None` for anything else.
+fn flv_picture(h: &[u8]) -> Option<(i64, bool)> {
+    let h: &[u8; 16] = h.get(..16)?.try_into().ok()?;
+    let delay = (u32::from_be_bytes([0, h[13], h[14], h[15]]) << 8) as i32 >> 8;
+    let ms = i32::from_be_bytes([h[7], h[4], h[5], h[6]]) as i64;
+    (h[0] & 0x1F == 9 && h[11] & 15 == 7 && h[12] == 1).then_some((ms + delay as i64, h[11] >> 4 == 1))
 }
 
 /// An AVI's video stream: which one it is, how many times (scale, rate) it has in a second and

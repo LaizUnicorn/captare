@@ -69,10 +69,10 @@ struct System {
     ended: bool,
 }
 
-/// The sample rate and channels of the first MP3 frame in `b`.
+/// The sample rate and channels of the first MP3 or MP2 frame in `b`.
 pub(crate) fn mp3_header(b: &[u8]) -> Option<(u32, u16)> {
     b.windows(4).find_map(|h| {
-        if h[0] != 0xFF || h[1] & 0xE6 != 0xE2 || matches!(h[2] >> 4, 0 | 15) {
+        if h[0] != 0xFF || !matches!(h[1] & 0xE6, 0xE2 | 0xE4) || matches!(h[2] >> 4, 0 | 15) {
             return None;
         }
         let rate = *[44100u32, 48000, 32000].get((h[2] >> 2 & 3) as usize)?;
@@ -101,7 +101,7 @@ impl StreamSound {
         #[cfg_attr(not(windows), allow(unused_mut))]
         let Some(mut frames) = Frames::open(path)? else { return Ok(None) };
         #[cfg(windows)]
-        if let Format::Mpeg(3) | Format::Vorbis(_) | Format::Opus(_) = frames.format {
+        if let Format::Mpeg(2 | 3) | Format::Vorbis(_) | Format::Opus(_) = frames.format {
             use crate::types::Codec;
             let Some((first, _)) = frames.next()? else { return Ok(None) };
             frames.seek(0.0)?;
@@ -114,7 +114,8 @@ impl StreamSound {
                 None if let Some(h) = &opus => (Codec::Opus, 48000, h.get(9).copied().unwrap_or(2) as u16, None),
                 None => {
                     let Some((rate, channels)) = mp3_header(&first) else { return Ok(None) };
-                    (Codec::Mp3, rate, channels, None)
+                    // (MP2 has no name of its own.)
+                    (if frames.format == Format::Mpeg(2) { Codec::Other } else { Codec::Mp3 }, rate, channels, None)
                 }
                 Some(h) => {
                     let Some(h) = crate::audio::vorbis::headers(h) else { return Ok(None) };
@@ -129,9 +130,9 @@ impl StreamSound {
             };
             dec.reset()?;
             let trim = crate::decode::AudioTrim::new(sample_rate, channels, None, sizes.is_some() as u32, false);
-            let channel_mask = if codec != Codec::Mp3 { crate::audio::resample::ch::vorbis_layout(channels as usize) } else { 0 };
+            let channel_mask = if sizes.is_some() || codec == Codec::Opus { crate::audio::resample::ch::vorbis_layout(channels as usize) } else { 0 };
             let (dec, duration) = (Dec::System(System { dec, trim, sizes, until: None, ended: false }), frames.duration);
-            return Ok(Some(StreamSound { frames, dec, info: AudioInfo { sample_rate, channels, channel_mask, codec: codec.name().into(), mix: None }, duration, first: None }));
+            return Ok(Some(StreamSound { frames, dec, info: AudioInfo { sample_rate, channels, channel_mask, codec: if codec == Codec::Other { "mp2" } else { codec.name() }.into(), mix: None }, duration, first: None }));
         }
         let (dec, codec) = match &frames.format {
             Format::Aac(asc) => (OwnSound::Aac(Box::new(AacDecoder::new(asc)?)), "aac".to_string()),

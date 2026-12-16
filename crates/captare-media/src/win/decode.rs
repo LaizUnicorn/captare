@@ -259,19 +259,24 @@ impl Reader {
     }
 
     fn open_mf(path: &std::path::Path, video: bool, audio: bool) -> Result<Reader> {
+        Self::open_ended(path, video, audio, None)
+    }
+
+    /// [`Reader::open_mf`] of a transport stream with the packets `end` behind it.
+    fn open_ended(path: &std::path::Path, video: bool, audio: bool, end: Option<&[u8]>) -> Result<Reader> {
         let abs = plain_path(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
-            match Self::open_with(path, &abs, video, audio, false) {
+            match Self::open_with(path, &abs, video, audio, false, end) {
                 Ok(r) if !video || r.video.is_some() => return Ok(r),
                 Ok(_) | Err(_) => {}
             }
             // The decoder gives no NV12 by itself: let the reader's video processor convert.
-            Self::open_with(path, &abs, video, audio, true)
+            Self::open_with(path, &abs, video, audio, true, end)
         }
     }
 
-    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool) -> Result<Reader> {
+    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool, end: Option<&[u8]>) -> Result<Reader> {
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
             let mut attrs = None;
@@ -281,7 +286,9 @@ impl Reader {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
             let edits = mp4_edits(abs).unwrap_or_default();
-            let reader = if edits.boxes.is_empty() {
+            let reader = if let Some(end) = end {
+                MFCreateSourceReaderFromByteStream(&super::stream::ended_ts(abs, end.to_vec())?, &attrs)
+            } else if edits.boxes.is_empty() {
                 MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs).or_else(|e| {
                     // A short MPEG file without sound (see stream.rs).
                     let end = crate::demux::es::end_of_pictures(abs).ok_or_else(|| e.clone())?;
@@ -694,15 +701,25 @@ impl Reader {
                 self.shown = Some(p.time);
                 return Ok(Some(p));
             }
-            // After a seek Windows' MPEG-1 and 2 decoder ends some ten pictures early now and then.
+            // After a seek Windows' MPEG-1 and 2 decoder ends some ten pictures early now and then,
+            // and some versions always keep the last H.264 picture of a transport stream.
+            let h264 = self.video.as_ref().is_some_and(|v| v.codec == "h264");
             let frame = self.video.as_ref().and_then(|v| v.fps).map_or(0.04, |f| f.1 as f64 / f.0 as f64);
-            let last = if self.start.is_some() && before.is_some() { self.keys.last(&self.file, frame) } else { None };
+            let last = match &self.start {
+                Some(s) if before.is_some() && h264 => s.video_last,
+                Some(_) if before.is_some() => self.keys.last(&self.file, frame),
+                _ => None,
+            };
             let (video, audio) = self.mf_streams();
             match (before, last) {
-                (Some(b), Some(l)) if b < l - frame / 2.0 && self.again < 8 && video && !audio => {
+                (Some(b), Some(l)) if b < l - frame / 2.0 && self.again < if h264 { 1 } else { 8 } && video && !audio => {
                     let again = self.again + 1;
+                    let end = if h264 { crate::demux::es::end_of_stream(&self.file) } else { None };
+                    if h264 && end.is_none() {
+                        return Ok(None);
+                    }
                     // (The same reader at the same place mostly ends early again.)
-                    self.reader = Self::open_mf(&self.file, true, false)?.reader;
+                    self.reader = Self::open_ended(&self.file, true, false, end.as_deref())?.reader;
                     self.seek_stream((b - again as f64).max(0.0), true, false)?;
                     (self.shown, self.again) = (before, again);
                 }
@@ -1182,6 +1199,40 @@ mod tests {
 
     fn fixed(t: impl Iterator<Item = f64>) -> String {
         t.take(12).map(|t| format!("{t:.4}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The way to the last H.264 picture of a transport stream for the Windows versions that keep
+    /// it: all the pictures, each once and at its time, also after a seek. (Here it isn't needed.)
+    #[test]
+    fn ended_streams_give_every_picture() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        for (name, bf) in [("a.ts", "0"), ("b.ts", "3"), ("c.m2ts", "2"), ("d.mts", "0")] {
+            let f = ff.path(name);
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "sine=duration=3", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-g", "25", "-bf", bf, "-c:a", "aac", &f]);
+            let path = std::path::Path::new(&f);
+            let all = |r: &mut Reader| {
+                let mut v = Vec::new();
+                while let Some(p) = r.next_given().unwrap() {
+                    let Pixels::Nv12(d) = p.pixels else { panic!("{name}") };
+                    v.push(((p.time * 1e4).round() as i64, d));
+                }
+                v
+            };
+            let mut r = Reader::open(path, true, false).unwrap();
+            let want = all(&mut r);
+            eprintln!("{name}: {} pictures", want.len());
+            let end = crate::demux::es::end_of_stream(path).unwrap();
+            r.reader = Reader::open_ended(path, true, false, Some(&end)).unwrap().reader;
+            r.seek_stream(0.0, true, false).unwrap();
+            let got = all(&mut r);
+            assert_eq!(got.len(), 75, "{name}");
+            // (A Windows that keeps the last one gives one fewer without the packet.)
+            assert!(want.len() >= 74 && got[..want.len()] == want[..], "{name}: other pictures");
+            r.reader = Reader::open_ended(path, true, false, Some(&end)).unwrap().reader;
+            r.seek_stream(1.7, true, false).unwrap();
+            let late = all(&mut r);
+            assert!(late.len() >= 33 && got.ends_with(&late), "{name}: {} pictures after a seek", late.len());
+        }
     }
 
     /// Without an edit list nothing is taken off: an MP4 without B-frames, one whose edit

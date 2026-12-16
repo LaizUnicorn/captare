@@ -9,6 +9,9 @@
 //! and refuses a file that ends before it found any. Such a file gets padding packets, which
 //! the format has for this, behind its end, after a packet that ends the pictures (without it
 //! Windows keeps the last one or two).
+//!
+//! Some versions keep the last H.264 picture of a transport stream (.ts) too. There another
+//! packet behind the end brings it out.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -164,6 +167,12 @@ pub fn without_edit_lists(path: &Path, boxes: Vec<u64>) -> anyhow::Result<IMFByt
 pub fn padded_mpeg(path: &Path, end: Vec<u8>) -> anyhow::Result<IMFByteStream> {
     let padding = (end.len() + (8 << 20)) as u64;
     give(path, Vec::new(), end, padding, w!("video/mpeg"))
+}
+
+/// The MPEG transport stream `path` with the packets `end` behind it.
+pub fn ended_ts(path: &Path, end: Vec<u8>) -> anyhow::Result<IMFByteStream> {
+    let more = end.len() as u64;
+    give(path, Vec::new(), end, more, w!("video/vnd.dlna.mpeg-tts"))
 }
 
 fn give(path: &Path, boxes: Vec<u64>, end: Vec<u8>, padding: u64, kind: PCWSTR) -> anyhow::Result<IMFByteStream> {

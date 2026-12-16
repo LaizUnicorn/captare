@@ -154,6 +154,40 @@ pub fn avcc(extradata: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// How MP4 and Matroska H.264 is written as a stream (Annex B): the size of the lengths in front
+/// of its units, and its parameter sets with start codes. `None` when it already is one.
+pub fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {
+    if avcc.first() != Some(&1) {
+        return None;
+    }
+    let size = (*avcc.get(4)? & 3) as usize + 1;
+    let (mut sets, mut at) = (Vec::new(), 5);
+    for mask in [0x1F, 0xFF] {
+        let n = avcc.get(at)? & mask;
+        at += 1;
+        for _ in 0..n {
+            let len = u16::from_be_bytes([*avcc.get(at)?, *avcc.get(at + 1)?]) as usize;
+            sets.extend_from_slice(&[0, 0, 0, 1]);
+            sets.extend_from_slice(avcc.get(at + 2..at + 2 + len)?);
+            at += 2 + len;
+        }
+    }
+    Some((size, sets))
+}
+
+/// A packet so written.
+pub fn packet_as_stream(data: &[u8], size: usize, sets: &[u8], key: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + sets.len() + 16);
+    if key {
+        out.extend_from_slice(sets);
+    }
+    for nal in crate::types::length_nals(data, size) {
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(nal);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

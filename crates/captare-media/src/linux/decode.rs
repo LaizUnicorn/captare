@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow, bail};
 
 use super::gst::*;
+use crate::avc::{as_stream, packet_as_stream};
 use crate::demux::cut::Cutter;
 use crate::demux::es::{Format, Frames};
 use crate::stream_sound::StreamSound;
@@ -612,40 +613,6 @@ fn packet_caps(t: &Track) -> Option<String> {
     })
 }
 
-/// How MP4 and Matroska H.264 is written as a stream (Annex B): the size of the lengths in front
-/// of its units, and its parameter sets with start codes. `None` when it already is one.
-fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {
-    if avcc.first() != Some(&1) {
-        return None;
-    }
-    let size = (*avcc.get(4)? & 3) as usize + 1;
-    let (mut sets, mut at) = (Vec::new(), 5);
-    for mask in [0x1F, 0xFF] {
-        let n = avcc.get(at)? & mask;
-        at += 1;
-        for _ in 0..n {
-            let len = u16::from_be_bytes([*avcc.get(at)?, *avcc.get(at + 1)?]) as usize;
-            sets.extend_from_slice(&[0, 0, 0, 1]);
-            sets.extend_from_slice(avcc.get(at + 2..at + 2 + len)?);
-            at += 2 + len;
-        }
-    }
-    Some((size, sets))
-}
-
-/// A packet so written.
-fn packet_as_stream(data: &[u8], size: usize, sets: &[u8], key: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + sets.len() + 16);
-    if key {
-        out.extend_from_slice(sets);
-    }
-    for nal in crate::types::length_nals(data, size) {
-        out.extend_from_slice(&[0, 0, 0, 1]);
-        out.extend_from_slice(nal);
-    }
-    out
-}
-
 /// The caps of an H.264 stream that comes in whole pictures, with the profile its parameter sets
 /// name, as GStreamer's parser calls it (OpenH264 asks for it).
 ///
@@ -691,11 +658,11 @@ impl StreamDec {
                     cutter = Cutter::new(codec);
                 }
                 Some(f)
+            } else if let Some((f, r)) = Frames::open_avi_video(path)? {
+                (stored, rate) = (Some(Default::default()), Some(r));
+                Some(f)
             } else {
-                Frames::open_avi_video(path)?.map(|(f, r)| {
-                    (stored, rate) = (Some(Default::default()), Some(r));
-                    f
-                })
+                Frames::open_flv_video(path)?
             };
             let mut f = f.ok_or_else(|| anyhow!("not an MPEG stream"))?;
             // A bare file's sound is counted from its beginning, without the encoder's padding.
@@ -715,7 +682,7 @@ impl StreamDec {
                         // GStreamer's parsers are in a package of their own ("bad") that a
                         // system may lack: without them the decoders are told here what they
                         // say.
-                        "h264" if !has_element(g, "h264parse") => h264_caps(&crate::demux::es::video_start(path).map(|s| s.first).unwrap_or_default(), rate),
+                        "h264" if !has_element(g, "h264parse") => h264_caps(&crate::demux::es::video_start(path).map(|s| as_stream(&s.extradata).map_or(s.first, |a| a.1)).unwrap_or_default(), rate),
                         "h264" => "video/x-h264,stream-format=byte-stream".to_string(),
                         "hevc" => "video/x-h265,stream-format=byte-stream".to_string(),
                         mpeg => format!("video/mpeg,mpegversion={},systemstream=false{}", if mpeg == "mpeg1video" { 1 } else { 2 }, if has_element(g, "mpegvideoparse") { None } else { crate::demux::es::video_start(path).and_then(|s| mpeg_caps(&s.first)) }.unwrap_or_default()),
@@ -1190,7 +1157,10 @@ impl PacketReader {
                 Some(f) => (f, None),
                 None => match Frames::open_avi_video(path)? {
                     Some((f, r)) => (f, Some(Rational::new(r.0 as i64, r.1 as i64))),
-                    None => return Ok(None),
+                    None => match Frames::open_flv_video(path)? {
+                        Some(f) => (f, None),
+                        None => return Ok(None),
+                    },
                 },
             };
             let Format::Video(codec) = f.format else { return Ok(None) };

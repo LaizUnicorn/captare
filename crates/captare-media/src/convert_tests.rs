@@ -733,6 +733,9 @@ fn own_pictures_beside_the_systems_sound() {
         ("hevc-mp2.ts", x265, &["-c:a", "mp2"]),
     ];
     for (name, video, sound) in files {
+        if crate::decode::lacking::skips(name, sound[1]) {
+            continue;
+        }
         let f = ff.path(name);
         ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=161x96:rate=25:duration=2", "-f", "lavfi", "-i", "sine=duration=2:sample_rate=48000", "-pix_fmt", "yuv420p"][..], video, sound, &[&f]].concat());
         // The pictures alone are compared with FFmpeg's elsewhere: here the sound may not change
@@ -861,6 +864,9 @@ fn pixel_shapes_are_kept_as_ffmpeg_keeps_them() {
     ];
     let mut bad = Vec::new();
     for &(name, codec, more) in files {
+        if crate::decode::lacking::skips(name, codec) {
+            continue;
+        }
         let f = ff.path(name);
         ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=25:duration=4", "-pix_fmt", "yuv420p", "-b:v", "3M", "-bf", "0", "-c:v", codec][..], if codec == "libx265" { &["-x265-params", "log-level=none"] } else { &[] }, more, &[&f]].concat());
         // What FFmpeg says of a file's pictures: colours and shape.
@@ -940,6 +946,9 @@ fn undecodable_sound_is_an_error() {
         ("b.avi", "mp3", &["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
         ("d.mka", "dts", &["-vn", "-c:a", "dca"]),
     ] {
+        if crate::decode::lacking::skips(name, args[1]) {
+            continue;
+        }
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
         crate::decode::lacking::without("dts,truehd,vorbis,mp2,mp3", || {
