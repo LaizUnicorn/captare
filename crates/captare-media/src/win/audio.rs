@@ -16,7 +16,14 @@ pub struct MfAudioDecoder {
     mft: IMFTransform,
     provides_samples: bool,
     out_size: u32,
+    /// Samples (of all channels) to put in front of the next output: Windows' MP3 decoder leaves
+    /// out its own delay at the start, where FFmpeg's gives it.
+    delay: usize,
+    start_delay: usize,
 }
+
+/// The MP3 decoder's delay: what Windows leaves out at the start.
+pub const MP3_DELAY: usize = 528;
 
 // SAFETY: used from one thread at a time; MF objects live in the MTA.
 unsafe impl Send for MfAudioDecoder {}
@@ -88,7 +95,8 @@ impl MfAudioDecoder {
             let provides_samples = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32) != 0;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-            Ok(MfAudioDecoder { mft, provides_samples, out_size: info.cbSize.max(8192 * 8 * 4) })
+            let start_delay = if codec == Codec::Mp3 { MP3_DELAY * channels as usize } else { 0 };
+            Ok(MfAudioDecoder { delay: start_delay, start_delay, mft, provides_samples, out_size: info.cbSize.max(8192 * 8 * 4) })
         }
     }
 
@@ -134,6 +142,7 @@ impl MfAudioDecoder {
     pub fn reset(&mut self) -> Result<()> {
         // SAFETY: valid decoder.
         unsafe { self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0)? };
+        self.delay = self.start_delay;
         Ok(())
     }
 
@@ -171,6 +180,9 @@ impl MfAudioDecoder {
                 let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
                 mb.Lock(&mut p, None, Some(&mut len))?;
                 let bytes = std::slice::from_raw_parts(p, len as usize);
+                if !bytes.is_empty() {
+                    out.resize(out.len() + std::mem::take(&mut self.delay), 0.0);
+                }
                 out.extend(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)));
                 mb.Unlock()?;
                 any = true;

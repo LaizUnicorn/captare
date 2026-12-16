@@ -22,7 +22,7 @@ install -Dm644 "$ROOT/LICENSE" "$DEST$PREFIX/share/licenses/captare/LICENSE"
 # What Captare contains from other projects, and the licences of the codecs captare-media
 # links (built from third_party/codecs).
 install -Dm644 "$ROOT/NOTICE" "$DEST$PREFIX/share/licenses/captare/NOTICE"
-for f in x264/COPYING x265/COPYING libvpx/LICENSE svt-av1/LICENSE.md opus/COPYING libwebp/COPYING lame/COPYING; do
+for f in x264/COPYING x265/COPYING libvpx/LICENSE svt-av1/LICENSE.md opus/COPYING libwebp/COPYING dav1d/COPYING libde265/COPYING lame/COPYING; do
   install -Dm644 "$ROOT/third_party/codecs/$f" "$DEST$PREFIX/share/licenses/captare/codecs/$f"
 done
 install -Dm644 "$ROOT/crates/captare-media/src/jpeg2000/LICENSE" "$DEST$PREFIX/share/licenses/captare/openjpeg/LICENSE"

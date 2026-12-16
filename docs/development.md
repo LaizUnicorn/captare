@@ -22,8 +22,8 @@ git clone --recurse-submodules https://github.com/LaizUnicorn/captare.git
 cd captare
 ```
 
-The codecs that Captare's media helper links (x264, x265, libvpx, SVT-AV1, Opus and
-libwebp) are git submodules in `third_party/codecs`; LAME is kept in the repository
+The codecs that Captare's media helper links (x264, x265, libvpx, SVT-AV1, Opus,
+libwebp, dav1d and libde265) are git submodules in `third_party/codecs`; LAME is kept in the repository
 itself. In a clone made without `--recurse-submodules`, fetch them with:
 
 ```sh
@@ -83,7 +83,7 @@ work on:
 | Feature | Programs |
 |---|---|
 | Screen recording on Linux | GStreamer with `gst-plugins-base` and `gst-plugins-good` (`ximagesrc` on X11, `pulsesrc` for sound), plus its PipeWire plugin on Wayland (`gst-plugin-pipewire` / `gstreamer1.0-pipewire` / `pipewire-gstreamer`) |
-| Video previews, thumbnails and conversions from other programs' files on Linux | GStreamer's decoders: `gst-libav` / `gstreamer1.0-libav` / `gstreamer1-plugin-libav` for H.264, HEVC and AAC, `gst-plugins-bad` for more; VP9 needs none (libvpx is linked in) |
+| Video previews, thumbnails and conversions from other programs' files on Linux | GStreamer's decoders: `gst-libav` / `gstreamer1.0-libav` / `gstreamer1-plugin-libav` for H.264 and AAC, `gst-plugins-bad` for more; VP8, VP9, AV1 and HEVC video and AC-3 and E-AC-3 sound need none (Captare has its own decoders) |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 
@@ -192,6 +192,23 @@ cargo clippy -p captare-media --features worker --all-targets -- -D warnings
   CAPTARE_REF_FFMPEG=/usr/bin/ffmpeg cargo test --workspace
   ```
 
+- **Damaged video:** `damaged_video_is_harmless` in `captare-media` gives the linked
+  decoders thousands of broken files; `CAPTARE_TEST_ROUNDS=100` runs more,
+  `CAPTARE_TEST_SEED` starts elsewhere and `CAPTARE_TEST_KEEP=round.txt` writes down which
+  round a crash was in. With AddressSanitizer in the C code (GCC, on Linux) it also sees
+  what doesn't crash by itself:
+
+  ```sh
+  export CAPTARE_REF_FFMPEG=/path/to/ffmpeg   # a script that unsets LD_PRELOAD and runs it
+  CFLAGS="-fsanitize=address -g" CXXFLAGS="-fsanitize=address -g" \
+  RUSTFLAGS="-Clinker=gcc -Clink-arg=-Wl,--no-as-needed -Clink-arg=-lasan" \
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="setarch -R env LD_PRELOAD=$(gcc -print-file-name=libasan.so)" \
+  ASAN_OPTIONS=detect_leaks=0 CARGO_TARGET_DIR=target/asan \
+  cargo test --target x86_64-unknown-linux-gnu -p captare-media --features worker --lib damaged_video
+  ```
+
+  `CAPTARE_CODECS_NO_ASM=1` (another target folder) puts the parts that are otherwise
+  assembly under it too.
 - **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
   the whole project: it would rewrite thousands of unrelated lines. Match the style of
   the code around your change.

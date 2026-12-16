@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context, Result, bail};
 
 use crate::audio::resample::Resampler;
-use crate::decode::{Nv12Picture, Reader, VideoInfo};
+use crate::decode::{Picture, Pixels, Reader, VideoInfo};
 use crate::filter::fps::Fps;
 use crate::filter::scale::{ChromaLoc, ColorMatrix, Filter, ScaleOptions, Scaler, scaled_size};
 use crate::types::{PixelFormat, Rational, VideoFrame};
@@ -29,23 +29,27 @@ use crate::types::{PixelFormat, Rational, VideoFrame};
 /// The system decoder's own time unit, used when our demuxers don't read the file.
 const SYSTEM_TIME_BASE: Rational = if cfg!(windows) { Rational { num: 1, den: 10_000_000 } } else { Rational { num: 1, den: 1_000_000_000 } };
 
-/// A decoded picture as an NV12 frame of its visible size.
-fn visible(v: &VideoInfo, p: &Nv12Picture, pts: i64) -> Result<VideoFrame> {
+/// The visible part of a decoded picture (of the system's, an even size).
+fn visible(v: &VideoInfo, p: Picture, pts: i64) -> Result<VideoFrame> {
+    let data = match p.pixels {
+        Pixels::Nv12(d) => d,
+        Pixels::Planes(f) => return Ok(VideoFrame { pts, ..f }),
+    };
     let (w, h) = (v.width as usize & !1, v.height as usize & !1);
     let (stride, ox, oy) = (v.stride as usize, v.offset_x as usize & !1, v.offset_y as usize & !1);
     let uv_at = stride * v.coded_height as usize;
-    if w == 0 || h == 0 || p.data.len() < uv_at + stride * (oy / 2 + h / 2) {
+    if w == 0 || h == 0 || data.len() < uv_at + stride * (oy / 2 + h / 2) {
         bail!("a picture smaller than its stream says");
     }
     let mut y = Vec::with_capacity(w * h);
     for r in 0..h {
         let s = (oy + r) * stride + ox;
-        y.extend_from_slice(&p.data[s..s + w]);
+        y.extend_from_slice(&data[s..s + w]);
     }
     let mut uv = Vec::with_capacity(w * h / 2);
     for r in 0..h / 2 {
         let s = uv_at + (oy / 2 + r) * stride + ox;
-        uv.extend_from_slice(&p.data[s..s + w]);
+        uv.extend_from_slice(&data[s..s + w]);
     }
     Ok(VideoFrame { format: PixelFormat::Nv12, width: w as u32, height: h as u32, planes: vec![y, uv], strides: vec![w, w], pts })
 }
@@ -86,17 +90,34 @@ pub(crate) fn turn_plane(plane: &[u8], w: usize, h: usize, unit: usize, degrees:
     out
 }
 
-/// An NV12 frame turned as ffmpeg's autorotate turns it (`degrees` clockwise: 0, 90, 180
-/// or 270), before the fps and scale filters.
-fn autorotate(f: VideoFrame, degrees: u32) -> VideoFrame {
+/// A frame turned as ffmpeg's autorotate turns it (`degrees` clockwise: 0, 90, 180 or 270),
+/// before the fps and scale filters.
+pub(crate) fn autorotate(f: VideoFrame, degrees: u32) -> VideoFrame {
     if degrees == 0 {
         return f;
     }
     let (w, h) = (f.width as usize, f.height as usize);
-    let y = turn_plane(&f.planes[0], w, h, 1, degrees);
-    let uv = turn_plane(&f.planes[1], w / 2, h / 2, 2, degrees);
-    let (w2, h2) = if degrees == 180 { (w, h) } else { (h, w) };
-    VideoFrame { format: PixelFormat::Nv12, width: w2 as u32, height: h2 as u32, planes: vec![y, uv], strides: vec![w2, w2], pts: f.pts }
+    let (sx, sy) = f.format.chroma();
+    let (mut planes, mut strides) = (Vec::new(), Vec::new());
+    for (i, p) in f.planes.iter().enumerate() {
+        let unit = match f.format {
+            PixelFormat::Bgra => 4,
+            PixelFormat::Nv12 if i > 0 => 2,
+            x if x.depth() > 8 => 2,
+            _ => 1,
+        };
+        let (pw, ph) = if i == 0 { (w, h) } else { (w.div_ceil(1 << sx), h.div_ceil(1 << sy)) };
+        planes.push(turn_plane(p, pw, ph, unit, degrees));
+        strides.push(if degrees == 180 { pw } else { ph } * unit);
+    }
+    let (mut w2, mut h2, mut format) = (f.width, f.height, f.format);
+    if degrees != 180 {
+        (w2, h2) = (h2, w2);
+        if let PixelFormat::Yuv { h, v, .. } = &mut format {
+            std::mem::swap(h, v);
+        }
+    }
+    VideoFrame { format, width: w2, height: h2, planes, strides, pts: f.pts }
 }
 
 /// What swscale takes from the decoded frame: its matrix, range and chroma siting. These
@@ -109,37 +130,67 @@ pub(crate) struct StreamColour(pub(crate) Option<crate::colour::Colour>);
 /// The video track's time base, which timestamps are rounded to (FFmpeg works in it), and
 /// its colour, read once with our demuxers.
 pub(crate) fn stream_facts(path: &Path) -> (Rational, StreamColour, u32) {
-    let (mut tb, mut turn) = (SYSTEM_TIME_BASE, 0);
-    let colour = StreamColour({
-        let mut read = || {
-            let mut d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
-            let i = d.tracks().iter().position(|t| t.is_video())?;
-            let track = d.tracks()[i].clone();
-            tb = track.time_base;
-            // The display matrix (phones store upright videos lying down).
-            let matrix = match &d {
-                crate::demux::any::Demuxer::Mp4(r) => r.display_matrix(i),
-                crate::demux::any::Demuxer::Mkv(r) => r.display_matrix(i),
-            };
-            turn = matrix.map(|m| crate::remux::autorotate_from(crate::remux::display_rotation_get(&m))).unwrap_or(0);
-            let container = crate::colour::container_colour(&d, i);
-            // The first keyframe of the track, within the first few hundred packets.
-            let mut key = None;
-            for _ in 0..512 {
-                match d.next() {
-                    Ok(Some((p, _))) if p.track == i && p.keyframe => {
-                        key = Some(p.data);
-                        break;
-                    }
-                    Ok(Some(_)) => {}
-                    _ => break,
-                }
-            }
-            Some(crate::colour::stream_colour_with(&track, key.as_deref(), &container, crate::colour::Av1Decoder::Libaom))
+    match VideoFacts::read(path) {
+        // Not known what it is: what the system says of its colours.
+        Some(f) if f.track.codec_tag.is_empty() => (f.tb, StreamColour(None), f.turn),
+        Some(f) => (f.tb, StreamColour(Some(crate::colour::stream_colour_with(&f.track, f.key.as_deref(), &f.colour, crate::colour::Av1Decoder::Libaom))), f.turn),
+        None => (SYSTEM_TIME_BASE, StreamColour(None), 0),
+    }
+}
+
+/// A file's video track as its container describes it, and its first keyframe.
+pub(crate) struct VideoFacts {
+    pub tb: Rational,
+    pub turn: u32,
+    pub track: crate::types::Track,
+    pub key: Option<Vec<u8>>,
+    pub colour: crate::colour::ContainerColour,
+    pub tags: crate::colour::ColourTags,
+    pub sar: Option<Rational>,
+}
+
+impl VideoFacts {
+    pub fn read(path: &Path) -> Option<VideoFacts> {
+        use crate::demux::any::Demuxer;
+        let Some(mut d) = Demuxer::open(path).ok().flatten() else { return Self::of_the_systems(path) };
+        let i = d.tracks().iter().position(|t| t.is_video())?;
+        let track = d.tracks()[i].clone();
+        // The display matrix (phones store upright videos lying down).
+        let (matrix, sar) = match &d {
+            Demuxer::Mp4(r) => (r.display_matrix(i), r.mux_options(i).sample_aspect_ratio),
+            Demuxer::Mkv(r) => (r.display_matrix(i), r.track_info().get(i).and_then(|t| t.video.sample_aspect_ratio)),
         };
-        read()
-    });
-    (tb, colour, turn)
+        let turn = matrix.map(|m| crate::remux::autorotate_from(crate::remux::display_rotation_get(&m))).unwrap_or(0);
+        let (colour, tags) = (crate::colour::container_colour(&d, i), crate::colour::container_tags(&d, i));
+        // The first keyframe of the track (in-band parameter sets), within the first few
+        // hundred packets.
+        let mut key = None;
+        for _ in 0..512 {
+            match d.next() {
+                Ok(Some((p, _))) if p.track == i && p.keyframe => {
+                    key = Some(p.data);
+                    break;
+                }
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+        Some(VideoFacts { tb: track.time_base, turn, track, key, colour, tags, sar })
+    }
+
+    /// Of a container only the system reads, whose reader does not say all of it.
+    fn of_the_systems(path: &Path) -> Option<VideoFacts> {
+        use crate::types::{Codec, Track, TrackKind};
+        let s = crate::demux::es::video_start(path)?;
+        let codec = match s.codec {
+            "h264" => Codec::H264,
+            "hevc" => Codec::Hevc,
+            _ => Codec::Other,
+        };
+        let kind = TrackKind::Video { width: 0, height: 0, frame_rate: None };
+        let track = Track { codec, kind, time_base: SYSTEM_TIME_BASE, extradata: s.extradata, duration: None, codec_tag: s.codec.into() };
+        Some(VideoFacts { tb: SYSTEM_TIME_BASE, turn: 0, track, key: Some(s.first), colour: Default::default(), tags: crate::colour::ColourTags::UNSPECIFIED, sar: s.sar.map(|(n, d)| Rational::new(n, d)) })
+    }
 }
 
 impl StreamColour {
@@ -202,8 +253,8 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
     let mut emit = |frames: Vec<VideoFrame>, scaler: &mut Option<Scaler>, v: &VideoInfo| -> Result<bool> {
         for f in frames {
             // Rebuilt when the stream changes size on the way.
-            if scaler.as_ref().is_none_or(|s| s.src_size() != (f.width, f.height)) {
-                *scaler = Some(Scaler::with_options(f.width, f.height, PixelFormat::Nv12, size.0, size.1, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(v))?);
+            if scaler.as_ref().is_none_or(|s| s.src_size() != (f.width, f.height) || s.src_format() != f.format) {
+                *scaler = Some(Scaler::with_options(f.width, f.height, f.format, size.0, size.1, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(v))?);
             }
             let Some(s) = scaler.as_ref() else { continue };
             let pic = s.run(&f)?;
@@ -238,7 +289,7 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
         if let Some(now) = r.video.as_ref().filter(|now| **now != v) {
             v = now.clone();
         }
-        let f = autorotate(visible(&v, &p, pts)?, turn);
+        let f = autorotate(visible(&v, p, pts)?, turn);
         if !emit(filter.push_frame(f), &mut scaler, &v)? {
             return Ok(n);
         }
@@ -263,9 +314,9 @@ pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, 
             continue;
         }
         let v = r.video.clone().unwrap_or(v);
-        let f = autorotate(visible(&v, &p, pts)?, turn);
+        let f = autorotate(visible(&v, p, pts)?, turn);
         let (w, h) = scaled_size(f.width, f.height, width as i32, -2);
-        let s = Scaler::with_options(f.width, f.height, PixelFormat::Nv12, w, h, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(&v))?;
+        let s = Scaler::with_options(f.width, f.height, f.format, w, h, PixelFormat::Bgra, Filter::Bicubic, colour.scale_options(&v))?;
         let mut px = s.run(&f)?.planes.swap_remove(0);
         crate::filter::scale::bgra_to_rgba(&mut px);
         return Ok(Some((w, h, px)));
@@ -283,14 +334,14 @@ fn to_s16(x: f32) -> i16 {
 /// Gives the number of samples per channel written.
 pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> Result<u64> {
     let mut r = Reader::open(path, false, true)?;
-    let a = r.audio.clone().with_context(|| format!("{} has no sound", path.display()))?;
+    let mut a = r.audio.clone().with_context(|| format!("{} has no sound", path.display()))?;
     if from > 0.0 {
         r.seek(from)?;
     }
-    let ch = a.channels.max(1) as usize;
     // 16-bit output: swresample's mix (by the decoder's channel positions) is scaled so it
     // can't clip, as `ffmpeg -ac 2 -ar 48000 -f s16le` does
-    let mut rs = Resampler::with_layout(a.sample_rate, 48_000, ch, a.channel_mask, 2, true)?;
+    let mix = |a: &crate::decode::AudioInfo| Resampler::mixing((a.sample_rate, a.channels.max(1) as usize, a.channel_mask), (48_000, 2, crate::audio::resample::ch::STEREO), a.mix, true);
+    let mut rs = mix(&a)?;
     let mut written = 0u64;
     let mut bytes = Vec::new();
     let mut put = |s: Vec<f32>, out: &mut dyn Write| -> Result<()> {
@@ -305,6 +356,12 @@ pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> 
         if stop.load(Ordering::Relaxed) {
             return Ok(written);
         }
+        // FFmpeg makes its filters anew when the sound changes.
+        if let Some(now) = r.audio.as_ref().filter(|now| **now != a) {
+            a = now.clone();
+            rs = mix(&a)?;
+        }
+        let ch = a.channels.max(1) as usize;
         // Accurate seek: the samples before the asked time are dropped, to the sample.
         if time < from {
             let drop = (((from - time) * a.sample_rate as f64).round() as usize).min(s.len() / ch);
@@ -337,7 +394,8 @@ mod tests {
 
     /// The player's stereo mix of multichannel sound as `ffmpeg -ac 2 -ar 48000 -f s16le`
     /// gives it (Opus with `-c:a libopus`): swresample's matrix by the decoder's channel
-    /// positions (AAC 3.0 is not 2.1; Opus uses Vorbis layouts), scaled so 16-bit samples
+    /// positions (AAC 3.0 is not 2.1; Opus uses Vorbis layouts; AC-3 also says how loud its
+    /// centre and surround channels are to be), scaled so 16-bit samples
     /// can't clip. Within one step: the
     /// reference mixes in integers. FFmpeg's multichannel conformance samples too, when
     /// CAPTARE_FATE_AAC names them.
@@ -345,7 +403,7 @@ mod tests {
     fn multichannel_sound_mixed_like_ffmpeg() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
         let mut files = Vec::new();
-        for (codec, ext, layouts) in [("aac", "m4a", &["3.0", "4.0", "5.0", "5.1", "7.1", "quad", "2.1"][..]), ("libopus", "webm", &["3.0", "quad", "5.0", "5.1", "6.1", "7.1"][..])] {
+        for (codec, ext, layouts) in [("aac", "m4a", &["3.0", "4.0", "5.0", "5.1", "7.1", "quad", "2.1"][..]), ("libopus", "webm", &["3.0", "quad", "5.0", "5.1", "6.1", "7.1"][..]), ("ac3", "mkv", &["2.1", "3.0", "4.0", "quad(side)", "5.0(side)", "5.1(side)"]), ("eac3", "mp4", &["3.0", "4.1", "5.1(side)"]), ("ac3", "ts", &["5.1(side)"]), ("eac3", "ts", &["5.1(side)"]), ("ac3", "avi", &["4.1"]), ("eac3", "eac3", &["5.0(side)"])] {
             for l in layouts {
                 let f = ff.path(&format!("mix_{codec}_{l}.{ext}"));
                 let filter = format!("aformat=channel_layouts={l}");

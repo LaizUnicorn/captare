@@ -39,7 +39,7 @@ use crate::demux::mkv::MkvReader;
 use crate::demux::mp4::Mp4Reader;
 use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvWriter};
 use crate::mux::mp4::{Mp4Flavor, Mp4Options, Mp4TrackOptions, Mp4Writer, PacketExtra};
-use crate::types::{Codec, Rational, Round, Track, TrackKind, rescale_q, rescale_rnd};
+use crate::types::{Codec, MAX_TIME, Rational, Round, Track, TrackKind, rescale_q, rescale_rnd};
 
 pub(crate) const AV_TIME_BASE: i64 = 1_000_000;
 pub(crate) const US: Rational = Rational::new(1, AV_TIME_BASE);
@@ -336,7 +336,7 @@ impl Input {
                         frame_size: audio_frame_size(t),
                     });
                 }
-                let duration_us = r.duration().map(|d| (d * AV_TIME_BASE as f64).round() as i64);
+                let duration_us = r.duration().map(|d| ((d * AV_TIME_BASE as f64).round() as i64).min(MAX_TIME));
                 let mp4_mux = (0..streams.len()).map(|i| r.mux_options(i)).collect();
                 let creation_time = r.creation_time();
                 let n = streams.len();
@@ -372,7 +372,7 @@ impl Input {
                     })
                     .collect();
                 let paddings: Vec<i64> = r.track_info().iter().map(|i| i.initial_padding).collect();
-                let duration_us = r.duration_us();
+                let duration_us = r.duration_us().map(|d| d.min(MAX_TIME));
                 let mkv_opts = Some((r.writer_options(r.is_webm(), "Lavf"), r.is_webm()));
                 // find_stream_info: start times from the first packets (update_initial_timestamps:
                 // the first pts, plus the skip samples (CodecDelay) for sound)
@@ -441,6 +441,8 @@ impl Input {
             self.failed = true;
         }
         let Some(mut p) = r? else { return Ok(None) };
+        let sane = |t: i64| t.clamp(-MAX_TIME, MAX_TIME);
+        (p.pts, p.dts, p.duration) = (p.pts.map(sane), p.dts.map(sane), sane(p.duration));
         if let Some(st) = self.lavf.get_mut(p.stream) {
             if matches!(self.reader, Reader::Mkv(_)) {
                 // Matroska has presentation times only: libavformat derives the dts
@@ -709,7 +711,7 @@ impl Concat {
         let mut total = c.file_duration;
         for p in &parts[1..] {
             total = match (total, Input::open(p).ok().and_then(|i| i.duration_us)) {
-                (Some(t), Some(d)) if d > 0 => Some(t + d),
+                (Some(t), Some(d)) if d > 0 => Some(t.saturating_add(d)),
                 _ => None,
             };
         }
@@ -738,7 +740,7 @@ impl Concat {
         loop {
             let Some(mut p) = self.input.read()? else {
                 // open_next_file
-                let d = self.file_duration.or_else(|| self.next_dts.map(|n| n - self.file_start_time));
+                let d = self.file_duration.or_else(|| self.next_dts.map(|n| n.saturating_sub(self.file_start_time)));
                 let Some(d) = d else { bail!("the duration of '{}' is unknown", self.parts[self.cur].display()) };
                 if self.cur + 1 >= self.parts.len() {
                     return Ok(None);
@@ -746,7 +748,7 @@ impl Concat {
                 self.cur += 1;
                 let path = &self.parts[self.cur];
                 self.input = Input::open(path).with_context(|| format!("Impossible to open '{}'", path.display()))?;
-                self.file_start += d;
+                self.file_start = self.file_start.saturating_add(d);
                 self.file_start_time = self.input.start_us.unwrap_or(0);
                 self.file_duration = self.input.duration_us.filter(|&d| d > 0);
                 self.next_dts = None;
@@ -764,9 +766,9 @@ impl Concat {
             if let Some(b) = &mut self.bsf[p.stream] {
                 p.data = b.filter(&p.data)?;
             }
-            let delta = rescale_q(self.file_start - self.file_start_time, US, inner.tb());
-            p.pts = p.pts.map(|t| t + delta);
-            p.dts = p.dts.map(|t| t + delta);
+            let delta = rescale_q(self.file_start.saturating_sub(self.file_start_time), US, inner.tb());
+            p.pts = p.pts.map(|t| t.saturating_add(delta));
+            p.dts = p.dts.map(|t| t.saturating_add(delta));
             if self.file_duration.is_none() {
                 let end = p.dts.or(p.pts).map(|d| rescale_q(d.saturating_add(p.duration), inner.tb(), US));
                 if let Some(e) = end {
@@ -1354,12 +1356,12 @@ fn copy_packets(
         // ts_discontinuity_detect (formats without AVFMT_TS_DISCONT)
         if let (Some(next), Some(dts)) = (d.next_dts, p.dts) {
             let pkt_dts = rescale_q(dts, s.tb(), US);
-            if (pkt_dts - next).abs() > DTS_ERROR_THRESHOLD * AV_TIME_BASE {
+            if pkt_dts.abs_diff(next) > (DTS_ERROR_THRESHOLD * AV_TIME_BASE) as u64 {
                 log::warn!("DTS {dts}, next:{next} st:{} invalid dropping", p.stream);
                 p.dts = None;
             }
             if let Some(pts) = p.pts
-                && (rescale_q(pts, s.tb(), US) - next).abs() > DTS_ERROR_THRESHOLD * AV_TIME_BASE
+                && rescale_q(pts, s.tb(), US).abs_diff(next) > (DTS_ERROR_THRESHOLD * AV_TIME_BASE) as u64
             {
                 log::warn!("PTS {pts}, next:{next} invalid dropping st:{}", p.stream);
                 p.pts = None;
@@ -1372,7 +1374,7 @@ fn copy_packets(
                 _ => 0,
             };
             if let Some(pts) = p.pts {
-                d.dts += rescale_q(pts, s.tb(), US);
+                d.dts = d.dts.saturating_add(rescale_q(pts, s.tb(), US));
             }
             d.saw_first_ts = true;
         }
@@ -1389,12 +1391,12 @@ fn copy_packets(
         if s.track.is_audio() {
             let sr = s.sample_rate();
             if sr > 0 {
-                next += AV_TIME_BASE * s.frame_size / sr;
+                next = next.saturating_add(AV_TIME_BASE * s.frame_size / sr);
             } else {
-                next += rescale_q(p.duration, s.tb(), US);
+                next = next.saturating_add(rescale_q(p.duration, s.tb(), US));
             }
         } else if s.track.is_video() && p.duration != 0 {
-            next += rescale_q(p.duration, s.tb(), US);
+            next = next.saturating_add(rescale_q(p.duration, s.tb(), US));
         }
         d.next_dts = Some(next);
         // -to: this stream's copy ends at the first packet at or past the end
@@ -1463,16 +1465,17 @@ pub(crate) fn mux_fixup(c: &mut CopyStream, k: usize, p: Pkt) -> Result<OutPkt> 
     if dts > pts {
         log::warn!("Invalid DTS: {dts} PTS: {pts}, replacing by guess");
         let v = match c.last_mux_dts {
-            Some(l) => l.clamp(pts - 1, dts - 1),
-            None => pts - 1,
-        } + 1;
+            Some(l) => l.clamp(pts.saturating_sub(1), dts.saturating_sub(1)),
+            None => pts.saturating_sub(1),
+        }
+        .saturating_add(1);
         pts = v;
         dts = v;
     }
     if c.is_av
         && let Some(last) = c.last_mux_dts
     {
-        let max = last + c.strict_step();
+        let max = last.saturating_add(c.strict_step());
         if dts < max {
             log::debug!("Non-monotonic DTS; previous: {last}, current: {dts}; changing to {max}");
             if pts >= dts {
@@ -1520,8 +1523,8 @@ impl NegTs {
             self.offsets = Some(vec![off; self.lowest.len()]);
         }
         let off = self.offsets.as_ref().map_or(0, |o| o[p.stream]);
-        p.dts += off;
-        p.pts += off;
+        p.dts = p.dts.saturating_add(off);
+        p.pts = p.pts.saturating_add(off);
     }
 }
 
@@ -1616,8 +1619,8 @@ fn measure_duration(mut input: Input) -> Result<Option<f64>> {
             continue;
         }
         if let Some(dts) = p.dts {
-            let dts = dts + rescale_q(ts_offset, US, s.tb());
-            last[p.stream] = Some(rescale_q(dts + p.duration, s.tb(), US));
+            let dts = dts.saturating_add(rescale_q(ts_offset, US, s.tb()));
+            last[p.stream] = Some(rescale_q(dts.saturating_add(p.duration), s.tb(), US));
         }
     }
     let us = last.iter().flatten().copied().max();

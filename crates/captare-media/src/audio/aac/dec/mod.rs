@@ -33,8 +33,8 @@
 // Loops and comparisons mirror FFmpeg's C so the port can be checked line by line.
 #![allow(clippy::too_many_arguments)]
 
-mod bits;
-mod dsp;
+pub(in crate::audio) mod bits;
+pub(in crate::audio) mod dsp;
 mod ics;
 mod ps;
 mod sbr;

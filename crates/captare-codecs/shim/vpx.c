@@ -1,4 +1,4 @@
-/* A flat interface to libvpx's VP9 encoder and decoder for Rust, so Rust never depends on
+/* A flat interface to libvpx's VP9 encoder and its VP8 and VP9 decoders for Rust, so Rust never depends on
  * vpx_codec_enc_cfg_t / vpx_image_t layouts. The encoder is set up the way FFmpeg's
  * libavcodec/libvpxenc.c sets up `-c:v libvpx-vp9` (see vpx.rs), the decoder like
  * libavcodec/libvpxdec.c. */
@@ -10,6 +10,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx/vp8cx.h"
 #include "vpx/vp8dx.h"
+#include "picture.h"
 
 /* libvpxenc.c / libvpxdec.c: MAX_VPX_THREADS */
 #define MAX_VPX_THREADS 64
@@ -162,13 +163,13 @@ typedef struct cvpx_dec {
     vpx_codec_iter_t iter;
 } cvpx_dec;
 
-cvpx_dec *cvpx_dec_open(int threads, char *err, int errlen)
+cvpx_dec *cvpx_dec_open(int vp8, int threads, char *err, int errlen)
 {
     vpx_codec_dec_cfg_t cfg = { 0 };
     cvpx_dec *c = calloc(1, sizeof(*c));
     if (!c) return NULL;
     cfg.threads = threads < MAX_VPX_THREADS ? threads : MAX_VPX_THREADS;
-    if (vpx_codec_dec_init(&c->ctx, vpx_codec_vp9_dx(), &cfg, 0) != VPX_CODEC_OK) {
+    if (vpx_codec_dec_init(&c->ctx, vp8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx(), &cfg, 0) != VPX_CODEC_OK) {
         snprintf(err, errlen, "libvpx: failed to initialize decoder: %s", vpx_codec_error(&c->ctx));
         free(c);
         return NULL;
@@ -187,19 +188,28 @@ int cvpx_dec_decode(cvpx_dec *c, const uint8_t *data, size_t size, char *err, in
     return 0;
 }
 
-/* The next picture: 1 with its planes (valid until the next decoder call), 0 when there are
- * no more, -1 when it is not 8-bit 4:2:0 (fmt holds libvpx's format). */
-int cvpx_dec_next(cvpx_dec *c, const uint8_t **planes, int *strides, int *width, int *height, int *fmt)
+/* The next picture: 1 with it, 0 when there are no more, -1 for a format not expected. */
+int cvpx_dec_next(cvpx_dec *c, cpicture *p)
 {
     vpx_image_t *img = vpx_codec_get_frame(&c->ctx, &c->iter);
     if (!img) return 0;
-    *fmt = img->fmt;
-    *width = img->d_w;
-    *height = img->d_h;
-    if (img->fmt != VPX_IMG_FMT_I420 || img->bit_depth != 8) return -1;
+    memset(p, 0, sizeof(*p));
+    p->width = img->d_w;
+    p->height = img->d_h;
+    p->hsub = img->x_chroma_shift;
+    p->vsub = img->y_chroma_shift;
+    p->depth = 8;
+    p->rgb = img->cs == VPX_CS_SRGB && img->fmt == VPX_IMG_FMT_I444;
+    switch (img->fmt) {
+    case VPX_IMG_FMT_I420:
+    case VPX_IMG_FMT_I422:
+    case VPX_IMG_FMT_I440:
+    case VPX_IMG_FMT_I444: break;
+    default: return -1;
+    }
     for (int i = 0; i < 3; i++) {
-        planes[i] = img->planes[i];
-        strides[i] = img->stride[i];
+        p->planes[i] = img->planes[i];
+        p->strides[i] = img->stride[i];
     }
     return 1;
 }

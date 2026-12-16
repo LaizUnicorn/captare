@@ -16,9 +16,17 @@
 	shallow = true
 [submodule "third_party/codecs/opus"]
 	path = third_party/codecs/opus
-	url = https://gitlab.xiph.org/xiph/opus.git
+	url = https://github.com/xiph/opus.git
 	shallow = true
 [submodule "third_party/codecs/libwebp"]
 	path = third_party/codecs/libwebp
 	url = https://chromium.googlesource.com/webm/libwebp
+	shallow = true
+[submodule "third_party/codecs/dav1d"]
+	path = third_party/codecs/dav1d
+	url = https://code.videolan.org/videolan/dav1d.git
+	shallow = true
+[submodule "third_party/codecs/libde265"]
+	path = third_party/codecs/libde265
+	url = https://github.com/strukturag/libde265.git
 	shallow = true

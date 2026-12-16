@@ -9,6 +9,15 @@ fn fmt_name(f: PixelFormat) -> &'static str {
         PixelFormat::Yuv420p => "yuv420p",
         PixelFormat::Nv12 => "nv12",
         PixelFormat::Yuv444p => "yuv444p",
+        PixelFormat::Yuv { h: 1, v: 1, depth: 10 } => "yuv420p10le",
+        PixelFormat::Yuv { h: 1, v: 1, depth: 12 } => "yuv420p12le",
+        PixelFormat::Yuv { h: 0, v: 0, depth: 10 } => "yuv444p10le",
+        PixelFormat::Yuv { h: 1, v: 0, depth: 8 } => "yuv422p",
+        PixelFormat::Yuv { h: 1, v: 0, depth: 10 } => "yuv422p10le",
+        PixelFormat::Yuv { h: 0, v: 1, depth: 8 } => "yuv440p",
+        PixelFormat::Gray { depth: 8 } => "gray",
+        PixelFormat::Gray { depth: 10 } => "gray10le",
+        f => panic!("{f:?}"),
     }
 }
 
@@ -218,6 +227,39 @@ fn filter_unscaled_repacks() {
     check(&ff, &s, 174, 98, PixelFormat::Bgra, Filter::Bicubic, ScaleOptions::default(), None, 0);
 }
 
+/// The layouts only decoders give: 10 and 12 bits (dithered to 8), 4:4:4, 4:2:2, 4:4:0 and
+/// gray, at their own and other sizes, odd ones too.
+#[test]
+fn filter_decoder_layouts() {
+    let Some(ff) = reftool::ffmpeg() else { return };
+    let yuv = PixelFormat::yuv;
+    for sf in [yuv(1, 1, 10), yuv(1, 1, 12), yuv(0, 0, 10), yuv(1, 0, 8), yuv(1, 0, 10), yuv(0, 1, 8), PixelFormat::Gray { depth: 8 }, PixelFormat::Gray { depth: 10 }, yuv(0, 0, 8)] {
+        for (src, w, h) in [("testsrc2", 1280, 720), ("mandelbrot", 173, 97)] {
+            let s = source(&ff, src, sf, w, h);
+            let opt = ScaleOptions::default();
+            // swscale has converters of its own for 8-bit 4:2:2 at the same size.
+            if sf != yuv(1, 0, 8) {
+                check(&ff, &s, w, h, PixelFormat::Bgra, Filter::Bicubic, opt, None, 0);
+            }
+            check(&ff, &s, w, h, PixelFormat::Yuv420p, Filter::Bicubic, opt, None, 0);
+            check(&ff, &s, 320, 180, PixelFormat::Bgra, Filter::Bicubic, opt, Some("scale=320:180:flags=bicubic"), 0);
+            check(&ff, &s, 321, 181, PixelFormat::Bgra, Filter::Bicubic, opt, Some("scale=321:181:flags=bicubic"), 0);
+            check(&ff, &s, 640, 362, PixelFormat::Yuv420p, Filter::Lanczos, opt, Some("scale=640:362:flags=lanczos"), 0);
+            check(&ff, &s, 333, 187, PixelFormat::Yuv420p, Filter::Bicubic, opt, Some("scale=333:187"), 0);
+            let left = ScaleOptions { src_chroma_loc: ChromaLoc::Left, matrix: ColorMatrix::Bt709, ..opt };
+            check(&ff, &s, 320, 180, PixelFormat::Bgra, Filter::Bicubic, left, Some("setparams=chroma_location=left:colorspace=bt709,scale=320:180"), 0);
+            let full = ScaleOptions { src_full_range: true, ..opt };
+            check(&ff, &s, 320, 180, PixelFormat::Bgra, Filter::Bicubic, full, Some("setparams=range=pc,scale=320:180"), 0);
+        }
+    }
+    for sf in [yuv(1, 1, 10), yuv(1, 1, 12)] {
+        let s = source(&ff, "testsrc2", sf, 1280, 720);
+        let both = ScaleOptions { full_to_full: true, ..Default::default() };
+        check(&ff, &s, 1280, 720, PixelFormat::Yuv420p, Filter::Bicubic, both, Some("setparams=range=pc,scale=out_range=pc,format=yuv420p"), 0);
+        check(&ff, &s, 640, 360, PixelFormat::Yuv420p, Filter::Bicubic, both, Some("setparams=range=pc,scale=640:360:out_range=pc,format=yuv420p"), 0);
+    }
+}
+
 /// Release-mode timings (`cargo test --release -- --ignored --nocapture filter_speed`).
 #[test]
 #[ignore]
@@ -282,7 +324,7 @@ fn filter_fast_rows_match_scalar() {
             let mut y15 = vec![0i16; w * 2];
             hscale16_identity(&y14, &mut y15);
             let mut y8 = vec![0u8; w * 2];
-            output::plane1(&y15, &mut y8);
+            output::plane1(&y15, &mut y8, &output::PLAIN);
             assert_eq!(y, y8, "luma, width {w}");
             let mut u = vec![0i16; w];
             let mut v = vec![0i16; w];

@@ -12,7 +12,7 @@ use super::mft::startup;
 use crate::types::{Codec, TrackKind};
 use crate::demux::start::Start;
 use crate::stream_sound::StreamSound;
-pub use crate::decode::{AudioInfo, Nv12Picture, UndecodableSound, UndecodableVideo, VideoInfo};
+pub use crate::decode::{AudioInfo, Picture, Pixels, UndecodableSound, UndecodableVideo, VideoInfo};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
@@ -21,6 +21,7 @@ const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 pub struct Reader {
     /// For messages.
     name: String,
+    file: std::path::PathBuf,
     reader: Option<IMFSourceReader>,
     pub video: Option<VideoInfo>,
     pub audio: Option<AudioInfo>,
@@ -59,13 +60,17 @@ pub struct Reader {
     given: Option<f64>,
     late: u32,
     /// Read while looking for the start of the times, or the place to land on.
-    first_picture: Option<Nv12Picture>,
+    first_picture: Option<Picture>,
+    keys: crate::demux::es::Keys,
+    /// The picture after the last one given, when it had to be looked at (`None` inside: there
+    /// is none).
+    peeked: Option<Option<(Vec<u8>, f64)>>,
     first_sound: Option<(Vec<f32>, f64)>,
     /// The pictures of an MP4 whose edit list has several parts.
     plan: Option<Plan>,
-    /// Pictures from our own demuxer and libvpx, where Windows has no VP9 decoder.
+    /// Pictures by our own decoders, where Windows has none.
     #[cfg(feature = "worker")]
-    vp9: Option<crate::vp9::Vp9Pictures>,
+    soft: Option<crate::soft::SoftPictures>,
 }
 
 /// What an edit list of several parts plays: each part's pictures as (the time in the file,
@@ -127,20 +132,26 @@ impl Reader {
             None
         };
         let mf_audio = audio && packet_sound.is_none() && stream_sound.is_none();
+        // Deeper pictures than the 8-bit 4:2:0 Windows gives are decoded here in any case.
+        #[cfg(feature = "worker")]
+        let ours = video && crate::soft::deeper_file(path);
+        #[cfg(not(feature = "worker"))]
+        let ours = false;
         // Only packet sound: no Media Foundation reader needed, but for the length.
-        let (mut r, failed) = match Self::open_mf(path, video, mf_audio) {
+        let (mut r, failed) = match Self::open_mf(path, video && !ours, mf_audio) {
             Ok(r) => (r, None),
             Err(e) => (Reader::empty(None), Some(e)),
         };
         r.name = path.display().to_string();
+        r.file = path.to_path_buf();
         #[cfg(feature = "worker")]
         if video && r.video.is_none() {
-            match crate::vp9::Vp9Pictures::open(path) {
+            match crate::soft::SoftPictures::open(path) {
                 Ok(Some(p)) => {
-                    log::debug!("{}: Windows has no VP9 decoder here; libvpx decodes it", path.display());
+                    log::debug!("{}: {} is not decoded by Windows here", path.display(), p.info.codec);
                     r.video = Some(p.info.clone());
                     r.duration = r.duration.or(p.duration());
-                    r.vp9 = Some(p);
+                    r.soft = Some(p);
                 }
                 Ok(None) => {}
                 Err(e) => log::warn!("{}: {e:#}", path.display()),
@@ -184,6 +195,7 @@ impl Reader {
     fn empty(reader: Option<IMFSourceReader>) -> Reader {
         Reader {
             name: String::new(),
+            file: Default::default(),
             reader,
             video: None,
             audio: None,
@@ -207,17 +219,19 @@ impl Reader {
             given: None,
             late: 0,
             first_picture: None,
+            keys: Default::default(),
+            peeked: None,
             first_sound: None,
             plan: None,
             #[cfg(feature = "worker")]
-            vp9: None,
+            soft: None,
         }
     }
 
     /// Whether Media Foundation decodes the pictures and the sound (not our own decoders).
     fn mf_streams(&self) -> (bool, bool) {
         #[cfg(feature = "worker")]
-        let ours = self.vp9.is_some();
+        let ours = self.soft.is_some();
         #[cfg(not(feature = "worker"))]
         let ours = false;
         (self.video.is_some() && !ours, self.audio.is_some() && self.packet_sound.is_none() && self.stream_sound.is_none())
@@ -247,7 +261,12 @@ impl Reader {
             }
             let edits = mp4_edits(abs).unwrap_or_default();
             let reader = if edits.boxes.is_empty() {
-                MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs)
+                MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs).or_else(|e| {
+                    // A short MPEG file without sound (see stream.rs).
+                    let end = crate::demux::es::end_of_pictures(abs).ok_or_else(|| e.clone())?;
+                    let padded = super::stream::padded_mpeg(abs, end).map_err(|_| e)?;
+                    MFCreateSourceReaderFromByteStream(&padded, &attrs)
+                })
             } else {
                 MFCreateSourceReaderFromByteStream(&super::stream::without_edit_lists(abs, edits.boxes)?, &attrs)
             }
@@ -285,6 +304,9 @@ impl Reader {
             r.audio_lead = edits.audio.start;
             r.video_end = edits.video.len.map(|l| edits.video.start + l - r.video_shift);
             r.audio_len = edits.audio.len;
+            if audio && let Some((shift, len)) = mp3_start(abs) {
+                (r.audio_shift, r.audio_lead, r.audio_len) = (shift, shift.max(0.0), len);
+            }
             r.find_start(abs);
             if video && r.video.is_some() && r.audio.is_none() {
                 r.plan = plan(abs);
@@ -306,7 +328,7 @@ impl Reader {
             match self.read(VIDEO) {
                 Ok(Some((data, t))) => {
                     self.pictured = true;
-                    self.first_picture = Some(Nv12Picture { data, time: v });
+                    self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time: v });
                     t - v
                 }
                 _ => return,
@@ -334,12 +356,13 @@ impl Reader {
     /// it landed, and try earlier until the first picture (or sound) is not after `secs`.
     fn seek_stream(&mut self, secs: f64, video: bool, audio: bool) -> Result<()> {
         (self.first_picture, self.first_sound) = (None, None);
-        (self.given, self.late) = (None, 0);
+        (self.given, self.late, self.peeked) = (None, 0, None);
         (self.video_done, self.audio_done) = (!video, !audio);
         if self.duration.is_some_and(|d| secs >= d) {
             (self.video_done, self.audio_done) = (true, true);
             return Ok(());
         }
+        let secs = if video { self.keys.before(&self.file, secs) } else { secs };
         for earlier in crate::demux::start::EARLIER {
             let from = secs - earlier;
             let start = secs <= 0.0 || from <= 0.0;
@@ -364,14 +387,34 @@ impl Reader {
             if !start && time > secs {
                 continue;
             }
+            // Windows may not go all the way back; a reader that was just opened is there.
+            if start && video && time > self.start.as_ref().and_then(|s| s.video).unwrap_or(0.0) + 0.1 {
+                let new = Self::open_mf(&self.file, video, audio)?;
+                (self.reader, self.first_picture, self.first_sound) = (new.reader, new.first_picture, new.first_sound);
+                return Ok(());
+            }
             if video {
-                self.first_picture = Some(Nv12Picture { data, time });
+                self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time });
             } else {
                 self.first_sound = Some((floats(&data), time));
             }
             return Ok(());
         }
         Ok(())
+    }
+
+    /// In MPEG streams a picture now and then gets the time of one several further on. The next
+    /// one tells: it is back in the row.
+    fn in_row(&mut self, time: f64) -> Result<f64> {
+        let frame = self.start.and(self.video.as_ref()).filter(|v| v.codec.starts_with("mpeg")).and_then(|v| v.fps).map(|f| f.1 as f64 / f.0 as f64);
+        let (Some(frame), Some(before)) = (frame, self.given) else { return Ok(time) };
+        if time - before < frame * 2.5 {
+            return Ok(time);
+        }
+        let next = self.read(VIDEO)?;
+        let back = next.as_ref().is_some_and(|n| (n.1 - self.video_shift - before - 2.0 * frame).abs() < frame / 2.0);
+        self.peeked = Some(next);
+        Ok(if back { before + frame } else { time })
     }
 
     /// In MPEG program streams, where not every picture has a stamp of its own, Windows gives
@@ -498,7 +541,15 @@ impl Reader {
             if self.doubled {
                 channels = 1;
             }
-            Ok(AudioInfo { sample_rate: cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, channels, channel_mask: 0, codec })
+            Ok(AudioInfo { sample_rate: cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, channels, channel_mask: 0, codec, mix: None })
+        }
+    }
+
+    /// No pictures of this file are used: its sound then starts after a seek where FFmpeg's
+    /// does without them.
+    pub fn no_pictures(&mut self) {
+        if let Some(p) = &mut self.packet_sound {
+            p.demux.no_pictures();
         }
     }
 
@@ -513,7 +564,7 @@ impl Reader {
             s.seek(secs)?;
         }
         #[cfg(feature = "worker")]
-        if let Some(p) = &mut self.vp9 {
+        if let Some(p) = &mut self.soft {
             p.seek(secs)?;
         }
         // Without a stream selected, Windows' reader refuses to seek.
@@ -601,7 +652,7 @@ impl Reader {
                 let mut data = std::slice::from_raw_parts(p, len as usize).to_vec();
                 buf.Unlock()?;
                 if self.doubled && stream == AUDIO {
-                    data = data.chunks_exact(8).flat_map(|c| c[..4].iter().copied()).collect();
+                    data = data.as_chunks::<8>().0.iter().flat_map(|c| c[..4].iter().copied()).collect();
                 }
                 return Ok(Some((data, ts as f64 / 1e7)));
             }
@@ -609,16 +660,16 @@ impl Reader {
     }
 
     /// The next picture, `None` at the end.
-    pub fn next_picture(&mut self) -> Result<Option<Nv12Picture>> {
+    pub fn next_picture(&mut self) -> Result<Option<Picture>> {
         #[cfg(feature = "worker")]
-        if let Some(p) = &mut self.vp9 {
+        if let Some(p) = &mut self.soft {
             let pic = p.next()?;
             if self.video.as_ref() != Some(&p.info) {
                 self.video = Some(p.info.clone());
             }
             return Ok(pic);
         }
-        if self.video_done {
+        if self.video_done || self.video.is_none() {
             return Ok(None);
         }
         if let Some(p) = self.first_picture.take() {
@@ -626,7 +677,13 @@ impl Reader {
             return Ok(Some(p));
         }
         let planned = self.plan.is_some();
-        let read = match if planned { self.next_planned() } else { self.read(VIDEO) } {
+        let read = match if planned {
+            self.next_planned()
+        } else if let Some(p) = self.peeked.take() {
+            Ok(p)
+        } else {
+            self.read(VIDEO)
+        } {
             // Windows takes some formats it can't decode (H.264 with 10 bits or 4:4:4), and
             // only fails at the first picture.
             Err(e) if !self.pictured => {
@@ -644,14 +701,15 @@ impl Reader {
                     bail!("a picture of {} bytes, {} expected", data.len(), need);
                 }
                 if planned {
-                    return Ok(Some(Nv12Picture { data, time }));
+                    return Ok(Some(Picture { pixels: Pixels::Nv12(data), time }));
                 }
-                let time = self.on_time(time - self.video_shift);
+                let time = self.in_row(time - self.video_shift)?;
+                let time = self.on_time(time);
                 if self.video_end.is_some_and(|end| time >= end - 1e-4) {
                     self.video_done = true;
                     return Ok(None);
                 }
-                Ok(Some(Nv12Picture { data, time }))
+                Ok(Some(Picture { pixels: Pixels::Nv12(data), time }))
             }
             None => {
                 self.video_done = true;
@@ -662,13 +720,21 @@ impl Reader {
 
     /// The next block of sound (interleaved f32) and its time, `None` at the end.
     pub fn next_sound(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
-        if let Some(p) = &mut self.packet_sound {
-            return p.next();
+        let own = if let Some(p) = &mut self.packet_sound {
+            Some((p.next()?, &p.info))
+        } else if let Some(s) = &mut self.stream_sound {
+            Some((s.next()?, &s.info))
+        } else {
+            None
+        };
+        if let Some((s, info)) = own {
+            if self.audio.as_ref() != Some(info) {
+                self.audio = Some(info.clone());
+            }
+            return Ok(s);
         }
-        if let Some(s) = &mut self.stream_sound {
-            return s.next();
-        }
-        if self.audio_done {
+        // Asked for a stream the file doesn't have, Windows can search forever.
+        if self.audio_done || self.audio.is_none() {
             return Ok(None);
         }
         if let Some(s) = self.first_sound.take() {
@@ -715,7 +781,7 @@ fn floats(b: &[u8]) -> Vec<f32> {
 /// The sound decoders used for packets.
 enum SoundDec {
     Mf(super::audio::MfAudioDecoder),
-    Aac(Box<crate::audio::aac::dec::AacDecoder>),
+    Own(crate::decode::OwnSound),
     #[cfg(feature = "worker")]
     Opus(captare_codecs::opus::Decoder),
     PcmS16,
@@ -726,7 +792,7 @@ impl SoundDec {
     fn decode(&mut self, data: &[u8]) -> Result<Vec<f32>> {
         Ok(match self {
             SoundDec::Mf(d) => d.decode(data)?,
-            SoundDec::Aac(d) => d.decode(data)?,
+            SoundDec::Own(d) => d.decode(data)?,
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => d.decode(data)?,
             SoundDec::PcmS16 => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect(),
@@ -744,7 +810,7 @@ impl SoundDec {
     fn reset(&mut self) -> Result<()> {
         match self {
             SoundDec::Mf(d) => d.reset()?,
-            SoundDec::Aac(d) => d.flush(),
+            SoundDec::Own(d) => d.flush(),
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => {
                 d.reset();
@@ -778,19 +844,22 @@ impl PacketSound {
         let TrackKind::Audio { .. } = t.kind else { return Ok(None) };
         // What FFmpeg's decoder gives: for HE-AAC the SBR rate, and two channels for one
         // with parametric stereo (found in the first packet when only the stream says so).
-        let (sample_rate, channels, channel_mask) = crate::decode::audio_output_probed(path, track)?;
+        let info = crate::decode::audio_output_probed(path, track)?;
+        let (sample_rate, channels) = (info.sample_rate, info.channels);
         let dec = match t.codec {
-            Codec::Aac => SoundDec::Aac(Box::new(crate::decode::aac_decoder(&t)?)),
             Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
             Codec::PcmS16le => SoundDec::PcmS16,
             Codec::PcmF32le => SoundDec::PcmF32,
-            _ => return Ok(None),
+            _ => match crate::decode::OwnSound::new(&t)? {
+                Some(d) => SoundDec::Own(d),
+                None => return Ok(None),
+            },
         };
         let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), 0, demux.is_matroska());
         let duration = demux.duration();
-        Ok(Some(PacketSound { demux, track, dec, trim, pending: Default::default(), ended: false, info: AudioInfo { sample_rate, channels, channel_mask, codec: t.codec.name().to_string() }, duration }))
+        Ok(Some(PacketSound { demux, track, dec, trim, pending: Default::default(), ended: false, info, duration }))
     }
 
     fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
@@ -815,6 +884,11 @@ impl PacketSound {
                     self.trim.on_packet(pkt.pts as f64 * tb.num as f64 / tb.den as f64, crate::decode::packet_samples(t, &pkt, self.demux.is_matroska()), discard);
                     let s = self.dec.decode(&pkt.data)?;
                     if !s.is_empty() {
+                        if let SoundDec::Own(d) = &self.dec
+                            && d.update(&mut self.info)
+                        {
+                            self.trim.reformat(self.info.sample_rate, self.info.channels);
+                        }
                         self.pending.push_back(s);
                     }
                 }
@@ -836,6 +910,49 @@ impl PacketSound {
         self.pending.clear();
         self.ended = false;
         Ok(())
+    }
+}
+
+/// How much of what Windows gives of a bare MP3 file FFmpeg doesn't play at the start, and how
+/// long what it plays is, in seconds: Windows plays the frame that describes the file and the
+/// encoder's padding on both ends (but not its decoder's own delay). As `mp3_parse_vbr_tags`.
+fn mp3_start(path: &std::path::Path) -> Option<(f64, Option<f64>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut b = [0u8; 10];
+    f.read_exact(&mut b).ok()?;
+    let at = if b.starts_with(b"ID3") {
+        let size = b[6..10].iter().fold(0u64, |s, x| s << 7 | (x & 0x7F) as u64);
+        10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
+    } else {
+        0
+    };
+    f.seek(SeekFrom::Start(at)).ok()?;
+    let mut b = Vec::new();
+    f.take(400).read_to_end(&mut b).ok()?;
+    let (rate, channels) = crate::stream_sound::mp3_header(b.get(..4)?)?;
+    let delay = super::audio::MP3_DELAY as f64;
+    let (frame, side) = match (b[1] >> 3 & 3 == 3, channels) {
+        (true, 2) => (1152.0, 32),
+        (true, _) => (1152.0, 17),
+        (false, 2) => (576.0, 17),
+        (false, _) => (576.0, 9),
+    };
+    let secs = |samples: f64| samples / rate as f64;
+    let tag = b.get(4 + side..)?;
+    if !tag.starts_with(b"Xing") && !tag.starts_with(b"Info") {
+        return Some((secs(-delay), None));
+    }
+    let flags = *tag.get(7)?;
+    let frames = (flags & 1 != 0).then(|| tag.get(8..12).map(|n| u32::from_be_bytes(n.try_into().unwrap()) as f64)).flatten();
+    let encoder = 8 + [(1, 4), (2, 4), (4, 100), (8, 4)].iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| n).sum::<usize>();
+    match tag.get(encoder..encoder + 24) {
+        Some(e) if [&b"LAME"[..], b"Lavf", b"Lavc"].contains(&&e[..4]) => {
+            let (start, end) = ((e[21] as u32) << 4 | e[22] as u32 >> 4, (e[22] as u32 & 15) << 8 | e[23] as u32);
+            let len = frames.map(|n| n * frame - start as f64 - end as f64).filter(|l| *l > 0.0);
+            Some((secs(frame - delay + start as f64 + 529.0), len.map(secs)))
+        }
+        _ => Some((secs(frame - delay), None)),
     }
 }
 
@@ -1111,7 +1228,8 @@ mod tests {
                     assert!(there.is_some_and(|(_, d)| same(d)), "no such packet at {t:.4}: {times}");
                 }
             }
-            if name == "hevc.mp4" && !crate::decode::lacking::hevc(&f) {
+            // Without the worker's decoders HEVC needs the Store's extension.
+            if name == "hevc.mp4" && cfg!(not(feature = "worker")) && Reader::open(&f, true, false).is_err() {
                 continue;
             }
             let mut want: Vec<f64> = demuxed(&f, true).iter().map(|(t, _)| *t).filter(|t| *t >= -1e-6).collect();
@@ -1126,6 +1244,41 @@ mod tests {
             let times = format!("{name}: {} pictures at {}, FFmpeg {} at {}", got.len(), fixed(got.iter().copied()), want.len(), fixed(want.iter().copied()));
             eprintln!("{times}");
             assert!(got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-3), "{times}");
+        }
+    }
+
+    /// MP3 starts and ends where FFmpeg has it: the decoder's delay, the encoder's padding and
+    /// the frame that describes a bare file.
+    #[test]
+    fn mp3_is_where_ffmpeg_has_it() {
+        let Some(ff) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        for (name, args, late) in [
+            ("a.mkv", &["-ac", "2"][..], 0),
+            ("b.mp4", &["-ac", "1"], 0),
+            ("c.mp3", &["-ac", "2"], 0),
+            ("d.mp3", &["-ac", "1", "-ar", "22050", "-id3v2_version", "3", "-metadata", "title=A"], 0),
+            // Nothing tells Windows' start from FFmpeg's here: the times do.
+            ("e.mp3", &["-ac", "1", "-write_xing", "0"], 528),
+        ] {
+            let f = dir.path().join(name);
+            run(&ff, &[&["-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*(300*t+200*t*t)):s=48000:d=3", "-c:a", "libmp3lame", "-b:a", "128k"][..], args, &[f.to_str().unwrap()]].concat());
+            let raw = dir.path().join(format!("{name}.f32"));
+            run(&ff, &["-i", f.to_str().unwrap(), "-f", "f32le", raw.to_str().unwrap()]);
+            let want = floats(&std::fs::read(&raw).unwrap());
+            let mut r = Reader::open(&f, false, true).unwrap();
+            let (mut got, mut first) = (Vec::new(), None);
+            while let Some((s, t)) = r.next_sound().unwrap() {
+                first.get_or_insert(t);
+                got.extend(s);
+            }
+            let info = r.audio.clone().unwrap();
+            let first = first.unwrap() * info.sample_rate as f64;
+            let late_samples = late * info.channels as usize;
+            assert!((first - late as f64).abs() < 2.0, "{name}: from sample {first}");
+            assert_eq!(got.len() + late_samples, want.len(), "{name}");
+            let (e, all) = got.iter().zip(&want[late_samples..]).fold((0.0f64, 0.0f64), |(e, p), (a, b)| (e + (a - b).powi(2) as f64, p + b.powi(2) as f64));
+            assert!(10.0 * (all / e).log10() > 70.0, "{name}: other sound");
         }
     }
 

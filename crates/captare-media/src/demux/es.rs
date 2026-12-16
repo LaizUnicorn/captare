@@ -643,6 +643,31 @@ enum Found {
     More,
 }
 
+/// A packet that ends the pictures of the MPEG program stream (.mpg, .vob) `path`, stamped
+/// later than all of them; `None` for other files.
+pub fn end_of_pictures(path: &Path) -> Option<Vec<u8>> {
+    let mut f = File::open(path).ok()?;
+    let mut head = [0u8; 5];
+    f.read_exact(&mut head).ok()?;
+    if head[..4] != [0, 0, 1, 0xBA] {
+        return None;
+    }
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(4 << 20))).ok()?;
+    let mut tail = Vec::new();
+    f.take(4 << 20).read_to_end(&mut tail).ok()?;
+    let stamped = |i: usize| (tail[i..i + 3] == [0, 0, 1] && (0xE0..=0xEF).contains(&tail[i + 3])).then(|| pes_header(&tail[i..])?.1.map(|t| (tail[i + 3], t))).flatten();
+    let (id, _) = (0..tail.len().saturating_sub(4)).rev().find_map(stamped)?;
+    let last = (0..tail.len().saturating_sub(4)).filter_map(stamped).map(|s| s.1).max()?;
+    let t = (last + CLOCK) % WRAP;
+    let stamp = [0x21 | (t >> 29) as u8 & 0x0E, (t >> 22) as u8, (t >> 14) as u8 | 1, (t >> 7) as u8, (t << 1) as u8 | 1];
+    // MPEG-1 writes the stamp alone, MPEG-2 flags and a length before it.
+    let flags: &[u8] = if head[4] >> 4 == 2 { &[] } else { &[0x80, 0x80, 5] };
+    let sequence_end = [0, 0, 1, 0xB7];
+    let size = (flags.len() + stamp.len() + sequence_end.len()) as u8;
+    Some([&[0, 0, 1, id, 0, size], flags, &stamp, &sequence_end].concat())
+}
+
 /// FFmpeg's name for the codec of the first sound stream of a file of these containers, as the
 /// container says it; `None` when it has none or doesn't say.
 pub fn sound_codec(path: &Path) -> Option<String> {
@@ -669,7 +694,7 @@ pub fn sound_codec(path: &Path) -> Option<String> {
         return None;
     }
     if head.starts_with(b"FLV\x01") {
-        let mut at = u32::from_be_bytes(head[5..9].try_into().ok()?) as u64 + 4;
+        let mut at = u32::from_be_bytes(head.get(5..9)?.try_into().ok()?) as u64 + 4;
         while at < PROBE {
             let mut h = [0u8; 12];
             f.seek(SeekFrom::Start(at)).ok()?;
@@ -695,10 +720,158 @@ pub fn sound_codec(path: &Path) -> Option<String> {
             tag => format!("0x{tag:04x}"),
         });
     }
-    if ac3(&head).is_some() {
-        return Some("ac3".into());
+    ac3(&head).map(|_| if head[5] >> 3 > 10 { "eac3".into() } else { "ac3".into() })
+}
+
+/// Where the key frames of an MPEG transport or program stream are, looked up when asked for:
+/// the systems' readers may land between them, and give broken pictures up to the next.
+#[derive(Default)]
+pub struct Keys(Option<Option<Box<Frames>>>);
+
+impl Keys {
+    /// The time of the last key frame at or before `secs` (or a little earlier), `secs` itself
+    /// for other files.
+    pub fn before(&mut self, path: &Path, secs: f64) -> f64 {
+        let frames = self.0.get_or_insert_with(|| Frames::open_video(path).ok().flatten().map(Box::new));
+        let key = frames.as_mut().and_then(|f| {
+            f.seek(secs).ok()?;
+            f.next().ok()?.map(|k| k.1)
+        });
+        key.map_or(secs, |k| k.min(secs))
     }
-    None
+}
+
+/// The start of the pictures of a file only the system reads, as far as it says what they are.
+pub struct VideoStart {
+    /// FFmpeg's name for the codec.
+    pub codec: &'static str,
+    /// The decoder's settings, where the container keeps them apart.
+    pub extradata: Vec<u8>,
+    /// The first picture.
+    pub first: Vec<u8>,
+    /// The shape of a pixel, when the container has it.
+    pub sar: Option<(i64, i64)>,
+}
+
+/// The first pictures of an MPEG transport or program stream, FLV, AVI or ASF file.
+pub fn video_start(path: &Path) -> Option<VideoStart> {
+    let mut f = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
+    let mut head = Vec::new();
+    (&mut f).take(1 << 20).read_to_end(&mut head).ok()?;
+    if head.starts_with(b"FLV\x01") {
+        let mut at = u32::from_be_bytes(head.get(5..9)?.try_into().ok()?) as usize + 4;
+        loop {
+            let h = head.get(at..at + 16)?;
+            let size = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize;
+            // AVC's settings
+            if h[0] & 0x1F == 9 && h[11] & 15 == 7 && h[12] == 0 {
+                return Some(VideoStart { codec: "h264", extradata: head.get(at + 16..at + 11 + size)?.to_vec(), first: Vec::new(), sar: None });
+            }
+            at += 15 + size;
+        }
+    }
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
+        return avi_video(&mut f);
+    }
+    if head.starts_with(&[0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11]) {
+        return Some(VideoStart { codec: "", extradata: Vec::new(), first: Vec::new(), sar: asf_aspect(&head) });
+    }
+    let mut s = Frames::open_video(path).ok()??;
+    let Format::Video(codec) = s.format else { return None };
+    loop {
+        let (b, _) = s.next().ok()??;
+        if video(&b).is_some() {
+            return Some(VideoStart { codec, extradata: Vec::new(), first: b, sar: None });
+        }
+    }
+}
+
+/// The first video stream of an AVI (avidec.c).
+fn avi_video(f: &mut BufReader<File>) -> Option<VideoStart> {
+    let mut at = 12u64;
+    let (mut n, mut ours) = (0u8, None);
+    let mut v = VideoStart { codec: "", extradata: Vec::new(), first: Vec::new(), sar: None };
+    while at < PROBE {
+        let mut h = [0u8; 12];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        if !read(f, &mut h[..8]).ok()? {
+            break;
+        }
+        let size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        if &h[..4] == b"LIST" {
+            if !read(f, &mut h[8..]).ok()? {
+                break;
+            }
+            if matches!(&h[8..], b"hdrl" | b"strl" | b"movi" | b"rec ") {
+                at += 12;
+                continue;
+            }
+        }
+        let mine = ours.is_some_and(|o| o + 1 == n);
+        let picture = ours.is_some_and(|o| h[0] == b'0' + o / 10 && h[1] == b'0' + o % 10 && matches!(&h[2..4], b"dc" | b"db"));
+        let mut data = vec![0; if picture || matches!(&h[..4], b"strh" | b"strf" | b"vprp") { (size as usize).min(MOST) } else { 0 }];
+        if !read(f, &mut data).ok()? {
+            break;
+        }
+        let le = |at: usize| data.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64);
+        match &h[..4] {
+            b"strh" => {
+                if ours.is_none() && data.starts_with(b"vids") && n < 100 {
+                    ours = Some(n);
+                }
+                n = n.saturating_add(1);
+            }
+            b"strf" if mine => {
+                v.codec = match data.get(16..20)?.to_ascii_uppercase().as_slice() {
+                    b"H264" | b"X264" | b"AVC1" | b"DAVC" | b"VSSH" => "h264",
+                    b"HEVC" | b"H265" | b"X265" | b"HVC1" | b"HEV1" => "hevc",
+                    b"FMP4" | b"XVID" | b"DIVX" | b"DX50" | b"MP4V" | b"MP4S" | b"M4S2" | b"3IVX" | b"RMP4" => "mpeg4",
+                    b"MPG1" | b"MPEG" => "mpeg1video",
+                    b"MPG2" => "mpeg2video",
+                    _ => "",
+                };
+                v.extradata = data.get(40..).unwrap_or_default().to_vec();
+            }
+            b"vprp" if mine && data.len() >= 36 => {
+                let (high, wide) = (le(20) & 0xFFFF, le(20) >> 16);
+                if high != 0 && wide != 0 && le(24) != 0 && le(28) != 0 {
+                    v.sar = Some(crate::demux::ebml::av_reduce(wide * le(28), high * le(24), i32::MAX as i64));
+                }
+            }
+            _ if picture && !data.is_empty() => {
+                v.first = data;
+                break;
+            }
+            _ => {}
+        }
+        at += 8 + size as u64 + (size & 1) as u64;
+    }
+    ours.map(|_| v)
+}
+
+/// The pixels' shape in an ASF (WMV) header: "AspectRatioX" and "AspectRatioY" in its extended
+/// content description or its metadata (asfdec_f.c).
+fn asf_aspect(head: &[u8]) -> Option<(i64, i64)> {
+    let name = |n: &str| n.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let all = u64::from_le_bytes(head.get(16..24)?.try_into().ok()?).min(head.len() as u64) as usize;
+    let value = |n: &str| {
+        let key = name(n);
+        let at = head[..all].windows(key.len()).position(|w| w == key)?;
+        let after = &head[at + key.len()..all];
+        // In the metadata the name's length, the type and the value's length come before the
+        // name, else the last two behind it; a number of 16 or 32 bits (types 5 and 3).
+        let before = head.get(at.checked_sub(8)?..at)?;
+        let len = key.len() as u16 + 2;
+        let after = after.strip_prefix(&[0, 0])?;
+        let (kind, data) = if before[..2] == len.to_le_bytes() && before[5..] == [0, 0, 0] {
+            (before[2], after)
+        } else {
+            (*after.first()?, after.get(4..)?)
+        };
+        Some(if kind == 5 { u16::from_le_bytes(data.get(..2)?.try_into().ok()?) as i64 } else { u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as i64 })
+    };
+    let (x, y) = (value("AspectRatioX")?, value("AspectRatioY")?);
+    (x > 0 && y > 0).then(|| crate::demux::ebml::av_reduce(x, y, i32::MAX as i64))
 }
 
 /// From a transport stream's tables: the type of the first sound stream of its first program.
@@ -723,7 +896,7 @@ fn ts_sound(f: &mut impl Read, size: usize, sync: usize) -> Option<&'static str>
         let Some(t) = table.get(..(3 + len).saturating_sub(4)).filter(|_| table.len() >= 3 + len) else { continue };
         if pid == 0 {
             // The first program that isn't the network's.
-            pid = t.get(8..)?.chunks_exact(4).find(|c| c[..2] != [0, 0]).map(|c| (c[2] as u16 & 0x1F) << 8 | c[3] as u16)?;
+            pid = t.get(8..)?.as_chunks::<4>().0.iter().find(|c| c[..2] != [0, 0]).map(|c| (c[2] as u16 & 0x1F) << 8 | c[3] as u16)?;
             table.clear();
             continue;
         }
@@ -799,7 +972,7 @@ fn find_ts(f: &mut BufReader<File>, size: usize, sync: usize) -> Result<Option<(
         let Some(d) = p.get(from..).filter(|d| d.starts_with(&[0, 0, 1])) else { continue };
         let Some((start, _)) = pes_header(d) else { continue };
         let (framing, format) = match (d[3], d.get(start..).unwrap_or_default()) {
-            (0xBD | 0xFD | 0xC0..=0xDF, b) if b.starts_with(&[0x0B, 0x77]) => (Framing::Ac3, Format::Ac3),
+            (0xBD | 0xFD | 0xC0..=0xDF, [0x0B, 0x77, ..]) => (Framing::Ac3, Format::Ac3),
             (0xC0..=0xDF, b) if adts(b).is_some() => (Framing::Adts, Format::Aac(Vec::new())),
             (0xC0..=0xDF, b) if layer(b).is_some() => (Framing::Stamped, Format::Mpeg(layer(b).unwrap_or(2))),
             // Other sound comes first: the system's.
@@ -893,7 +1066,10 @@ fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64)>> {
             }
             b"strf" => {
                 if let Some(secs) = sound {
-                    return Ok(data.get(..2).map(|t| (u16::from_le_bytes([t[0], t[1]]), n.saturating_sub(1), secs)));
+                    let tag = |at: usize| data.get(at..at + 2).map(|t| u16::from_le_bytes([t[0], t[1]]));
+                    // WAVE_FORMAT_EXTENSIBLE: the real one starts its last field.
+                    let tag = tag(0).map(|t| if t == 0xFFFE { tag(24).unwrap_or(t) } else { t });
+                    return Ok(tag.map(|t| (t, n.saturating_sub(1), secs)));
                 }
             }
             _ => {}

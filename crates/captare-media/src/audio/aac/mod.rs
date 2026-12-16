@@ -20,7 +20,7 @@
 mod bits;
 mod coder;
 pub mod dec;
-mod mdct;
+pub(in crate::audio) mod mdct;
 mod nmr;
 mod psy;
 mod tables;

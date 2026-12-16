@@ -45,7 +45,7 @@ use anyhow::{Context, Result, bail};
 use crate::audio::aac::AacEncoder;
 use crate::colour::ColourTags;
 use crate::audio::resample::Resampler;
-use crate::decode::{Nv12Picture, Reader, UndecodableSound, UndecodableVideo, VideoInfo};
+use crate::decode::{AudioInfo, Picture, Pixels, Reader, UndecodableSound, UndecodableVideo, VideoInfo};
 use crate::filter::fps::Fps;
 use crate::filter::scale::{ChromaLoc, Filter, ScaleOptions, Scaler, scaled_size};
 use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvVideoProps, MkvWriter};
@@ -53,7 +53,7 @@ use crate::mux::mp3::{MpaHeader, Mp3Writer};
 use crate::mux::mp4::{Mp4Options, Mp4TrackOptions, Mp4Writer, PacketExtra};
 use crate::mux::ogg::OggOpusWriter;
 use crate::mux::wav::{WavOptions, WavWriter};
-use crate::play::{StreamColour, stream_facts, to_pts, turn_plane};
+use crate::play::{autorotate, StreamColour, stream_facts, to_pts};
 use crate::types::{Codec, Packet, PixelFormat, Rational, Track, TrackKind, VideoFrame, annexb_to_lengths, rescale_q};
 
 /// The output formats, Captare's `ConvertPreset`.
@@ -243,7 +243,7 @@ fn timing(path: &Path, plan: &Plan) -> Timing {
 
 /// av_guess_frame_rate as it comes out for ordinary files: the nominal rate snapped to the
 /// standard rates `ff_rfps_calculate` tries (multiples of 1/12 and the NTSC 1001 ones).
-fn snap_rate(r: Rational) -> Rational {
+pub(crate) fn snap_rate(r: Rational) -> Rational {
     let x = r.as_f64();
     if !(x.is_finite() && x > 0.0) {
         return Rational::new(25, 1);
@@ -357,30 +357,11 @@ fn input_facts(path: &Path) -> (Rational, ColourTags) {
         }
         return unknown;
     }
-    let Ok(Some(mut d)) = crate::demux::any::Demuxer::open(path) else { return unknown };
-    let Some(i) = d.tracks().iter().position(|t| t.is_video()) else { return unknown };
-    let track = d.tracks()[i].clone();
-    let container = match &d {
-        crate::demux::any::Demuxer::Mkv(r) => r.track_info().get(i).and_then(|t| t.video.sample_aspect_ratio),
-        crate::demux::any::Demuxer::Mp4(r) => r.mux_options(i).sample_aspect_ratio,
-    };
-    let container_tags = crate::colour::container_tags(&d, i);
-    // The first keyframe (in-band parameter sets), within the first few hundred packets.
-    let mut key = None;
-    for _ in 0..512 {
-        match d.next() {
-            Ok(Some((p, _))) if p.track == i && p.keyframe => {
-                key = Some(p.data);
-                break;
-            }
-            Ok(Some(_)) => {}
-            _ => break,
-        }
-    }
-    let tags = crate::colour::stream_tags(&track, key.as_deref(), container_tags);
-    let sar = match container.filter(|s| s.num > 0 && s.den > 0) {
+    let Some(f) = crate::play::VideoFacts::read(path) else { return unknown };
+    let tags = crate::colour::stream_tags(&f.track, f.key.as_deref(), f.tags);
+    let sar = match f.sar.filter(|s| s.num > 0 && s.den > 0) {
         Some(s) => s,
-        None => crate::colour::stream_sar(&track, key.as_deref()).map_or(unknown.0, |(n, d)| Rational::new(n as i64, d as i64)),
+        None => crate::colour::stream_sar(&f.track, f.key.as_deref()).map_or(unknown.0, |(n, d)| Rational::new(n as i64, d as i64)),
     };
     (sar, tags)
 }
@@ -446,9 +427,13 @@ impl ImageSource {
     }
 }
 
-/// A decoded NV12 picture as yuv420p of the stream's size (odd sizes kept: chroma rounded
-/// up, as FFmpeg's decoders give them).
-fn yuv420p(v: &VideoInfo, size: Option<(u32, u32)>, p: &Nv12Picture, pts: i64) -> Result<VideoFrame> {
+/// A decoded picture as FFmpeg's decoders give them; the system's NV12 as yuv420p of the
+/// stream's size (odd sizes kept: chroma rounded up).
+fn planar(v: &VideoInfo, size: Option<(u32, u32)>, p: Picture, pts: i64) -> Result<VideoFrame> {
+    let data = match p.pixels {
+        Pixels::Nv12(d) => d,
+        Pixels::Planes(f) => return Ok(VideoFrame { pts, ..f }),
+    };
     let (stride, ox, oy) = (v.stride as usize, v.offset_x as usize & !1, v.offset_y as usize & !1);
     let (cw, ch) = (v.coded_width as usize, v.coded_height as usize);
     let (mut w, mut h) = (v.width as usize, v.height as usize);
@@ -461,37 +446,23 @@ fn yuv420p(v: &VideoInfo, size: Option<(u32, u32)>, p: &Nv12Picture, pts: i64) -
     }
     let (uw, uh) = (w.div_ceil(2), h.div_ceil(2));
     let uv_at = stride * ch;
-    if w == 0 || h == 0 || p.data.len() < uv_at + stride * (oy / 2 + uh) || ox + uw * 2 > stride {
+    if w == 0 || h == 0 || data.len() < uv_at + stride * (oy / 2 + uh) || ox + uw * 2 > stride {
         bail!("a picture smaller than its stream says");
     }
     let mut y = Vec::with_capacity(w * h);
     for r in 0..h {
         let s = (oy + r) * stride + ox;
-        y.extend_from_slice(&p.data[s..s + w]);
+        y.extend_from_slice(&data[s..s + w]);
     }
     let (mut u, mut vv) = (Vec::with_capacity(uw * uh), Vec::with_capacity(uw * uh));
     for r in 0..uh {
         let s = uv_at + (oy / 2 + r) * stride + ox;
-        for c in p.data[s..s + uw * 2].as_chunks::<2>().0 {
+        for c in data[s..s + uw * 2].as_chunks::<2>().0 {
             u.push(c[0]);
             vv.push(c[1]);
         }
     }
     Ok(VideoFrame { format: PixelFormat::Yuv420p, width: w as u32, height: h as u32, planes: vec![y, u, vv], strides: vec![w, uw, uw], pts })
-}
-
-/// ffmpeg's autorotate (transpose / hflip,vflip) on a yuv420p picture.
-fn turn_yuv(f: VideoFrame, degrees: u32) -> VideoFrame {
-    if degrees == 0 || f.format != PixelFormat::Yuv420p {
-        return f;
-    }
-    let (w, h) = (f.width as usize, f.height as usize);
-    let (uw, uh) = (w.div_ceil(2), h.div_ceil(2));
-    let y = turn_plane(&f.planes[0], w, h, 1, degrees);
-    let u = turn_plane(&f.planes[1], uw, uh, 1, degrees);
-    let v = turn_plane(&f.planes[2], uw, uh, 1, degrees);
-    let (w2, h2, cw2) = if degrees == 180 { (w, h, uw) } else { (h, w, uh) };
-    VideoFrame { format: PixelFormat::Yuv420p, width: w2 as u32, height: h2 as u32, planes: vec![y, u, v], strides: vec![w2, cw2, cw2], pts: f.pts }
 }
 
 /// Opens the picture stream of `path`; `None` when it has none.
@@ -554,7 +525,7 @@ impl Source {
                     s.v = now.clone();
                 }
                 let pts = to_pts(p.time, s.tb) + s.offset;
-                let pic = turn_yuv(yuv420p(&s.v, s.size, &p, pts)?, s.turn);
+                let pic = autorotate(planar(&s.v, s.size, p, pts)?, s.turn);
                 Ok(Some((InPicture { pic, pts }, None)))
             }
             Source::Image(s) => Ok(s.next()?.map(|(p, d)| (p, Some(d)))),
@@ -670,6 +641,8 @@ struct VideoPipe {
     sink_tb: Rational,
     /// `-t` in `sink_tb`, and the first pts it counts from.
     trim_duration: Option<i64>,
+    /// The same, in microseconds.
+    duration_us: Option<i64>,
     first_pts: Option<i64>,
     target: Target,
     size: Option<(u32, u32)>,
@@ -706,6 +679,7 @@ impl VideoPipe {
             fps,
             sink_tb,
             trim_duration,
+            duration_us: plan.duration_us,
             first_pts: None,
             target,
             size: None,
@@ -808,6 +782,12 @@ impl VideoPipe {
             }
         }
         let Some((out_pts, out_dur)) = self.sync.push(pts, duration, self.sink_tb) else { return Ok(()) };
+        // ffmpeg_enc.c `check_recording_time`: the time rounded for the encoder may reach the end.
+        let tb = self.sync.tb_out;
+        if self.duration_us.is_some_and(|d| out_pts as i128 * tb.num as i128 * 1_000_000 >= d as i128 * tb.den as i128) {
+            self.ended = true;
+            return Ok(());
+        }
         let (iw, ih) = (pic.width as i64, pic.height as i64);
         let mut pic = self.scale(pic)?;
         pic.pts = out_pts;
@@ -833,7 +813,7 @@ impl VideoPipe {
                 None => (w, h),
             }
         });
-        if self.scaler.as_ref().is_none_or(|s| s.src_size() != (pic.width, pic.height)) {
+        if self.scaler.as_ref().is_none_or(|s| s.src_size() != (pic.width, pic.height) || s.src_format() != pic.format) {
             let opts = self.scale_options(pic.format);
             self.scaler = Some(Scaler::with_options(pic.width, pic.height, pic.format, size.0, size.1, self.target.format, self.filter, opts)?);
         }
@@ -848,6 +828,11 @@ impl VideoPipe {
     fn out_colour(&self) -> OutColour {
         if self.target.format == PixelFormat::Bgra {
             return OutColour::UNKNOWN;
+        }
+        // Gray and RGB pictures (full range, without YUV's matrix) become ordinary YUV.
+        if self.scaler.as_ref().is_some_and(|s| matches!(s.src_format(), PixelFormat::Bgra | PixelFormat::Gray { .. })) {
+            let t = self.info.tags;
+            return if self.info.colour.is_some() { OutColour { primaries: t.primaries, transfer: t.transfer, ..OutColour::UNKNOWN } } else { OutColour::UNKNOWN };
         }
         match (self.info.colour, self.src.video_info()) {
             (Some(StreamColour(Some(c))), _) => OutColour {
@@ -879,7 +864,7 @@ impl VideoPipe {
             // YUV to YUV: the chroma siting stays (vf_scale negotiates the input's), and the
             // range is not converted (see the notes: full-range input is rare).
             o.dst_chroma_loc = o.src_chroma_loc;
-            o.src_full_range = false;
+            o.full_to_full = std::mem::take(&mut o.src_full_range);
         } else {
             o.dst_chroma_loc = ChromaLoc::Unspecified;
         }
@@ -903,6 +888,11 @@ impl VideoPipe {
 /// `-t` atrim (counted at the output rate, after the resampler, as in the negotiated graph).
 struct AudioPipe {
     r: Reader,
+    /// Read already, while opening.
+    ahead: VecDeque<(Vec<f32>, f64)>,
+    /// The output holds whole numbers: what is mixed into fewer channels is made quieter, so
+    /// that nothing is cut off (swresample's maxval).
+    int_out: bool,
     in_rate: u32,
     in_channels: usize,
     out_rate: u32,
@@ -913,6 +903,8 @@ struct AudioPipe {
     offset: f64,
     trim_start: bool,
     rs: Resampler,
+    /// What `rs` takes.
+    from: AudioInfo,
     /// Output samples (per channel) still allowed by `-t`.
     left: Option<u64>,
     /// Where the first sample kept sits (seconds, after the offset).
@@ -947,12 +939,32 @@ impl AudioPipe {
             Err(e) if e.is::<UndecodableSound>() => return Err(e),
             Err(_) => return Ok(None),
         };
-        let Some(a) = r.audio.clone() else { return Ok(None) };
+        if r.audio.is_none() {
+            return Ok(None);
+        }
+        if !plan.preset.video() {
+            r.no_pictures();
+        }
+        let mut ahead = VecDeque::new();
         if let Some(s) = t.seek {
             // A little early: the system decoders seek sound to the sample at or after the
             // time, FFmpeg's trim keeps the one the rounded offset names (it may be before).
             r.seek((s - 0.1).max(0.0))?;
+            // The output takes its form from the sound there, not from the file's first.
+            loop {
+                let was = r.audio.clone();
+                let Some((b, time)) = r.next_sound()? else { break };
+                if r.audio != was {
+                    ahead.clear();
+                }
+                let end = r.audio.as_ref().map_or(0.0, |a| time + (b.len() / a.channels.max(1) as usize) as f64 / a.sample_rate.max(1) as f64);
+                ahead.push_back((b, time));
+                if end > s {
+                    break;
+                }
+            }
         }
+        let Some(a) = r.audio.clone() else { return Ok(None) };
         let in_channels = a.channels.max(1) as usize;
         let (rates, max_ch): (&[u32], usize) = match plan.preset {
             Preset::Mp4H264 | Preset::Mp4H265 => (&[96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350], 8),
@@ -967,7 +979,7 @@ impl AudioPipe {
         }
         // by the decoder's channel positions; float samples reach the encoders, so the mix
         // is not scaled (swresample's maxval INT_MAX)
-        let rs = Resampler::with_layout(a.sample_rate, out_rate, in_channels, a.channel_mask, out_channels, false)?;
+        let rs = Resampler::mixing((a.sample_rate, in_channels, a.channel_mask), (out_rate, out_channels, 0), a.mix, false)?;
         let track = crate::demux::any::Demuxer::open(path).ok().flatten().and_then(|d| d.tracks().iter().find(|t| t.is_audio()).cloned());
         let tb = track.as_ref().map_or(1e-6, |t| t.time_base.as_f64()).clamp(1e-9, 1.0);
         // ts_offset is added to the packet timestamps in the stream's time base.
@@ -988,7 +1000,7 @@ impl AudioPipe {
         if matches!(plan.preset, Preset::Mp4H264 | Preset::Mp4H265) && out_mask != 0 && !crate::audio::aac::layout_supported(out_mask) {
             bail!("the sound's {out_channels} channels are in a layout AAC can't store ({}): pick WAV or MP3", crate::audio::resample::ch::describe(out_mask));
         }
-        Ok(Some(AudioPipe { r, in_rate: a.sample_rate, in_channels, out_rate, out_channels, out_mask, offset, trim_start: t.trim_start, rs, left, first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
+        Ok(Some(AudioPipe { r, ahead, int_out: plan.preset == Preset::Wav, in_rate: a.sample_rate, in_channels, out_rate, out_channels, out_mask, offset, trim_start: t.trim_start, rs, from: a, left, first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
     }
 
     /// The next samples at the output rate (empty while the resampler fills), `None` at the
@@ -998,8 +1010,15 @@ impl AudioPipe {
             return Ok(None);
         }
         let out = loop {
-            match self.r.next_sound()? {
+            let next = match self.ahead.pop_front() {
+                Some(b) => Some(b),
+                None => self.r.next_sound()?,
+            };
+            match next {
                 Some((mut s, time)) => {
+                    if self.r.audio.as_ref().is_some_and(|a| *a != self.from) {
+                        self.reformat()?;
+                    }
                     let time = self.stamp(&mut s, time);
                     if s.is_empty() {
                         continue;
@@ -1025,6 +1044,21 @@ impl AudioPipe {
             }
         };
         Ok(Some(self.limit(out)))
+    }
+
+    /// The sound became another: FFmpeg makes its filters anew, with the output as it was
+    /// (ffmpeg_filter.c `send_frame`; what the old resampler still holds is not played).
+    fn reformat(&mut self) -> Result<()> {
+        let Some(a) = self.r.audio.clone() else { return Ok(()) };
+        let mask = |count: usize, mask: u64| if mask.count_ones() as usize == count { mask } else { crate::audio::resample::ch::default_layout(count) };
+        let was = (self.from.channels as usize, self.from.channel_mask);
+        let out = if self.out_channels == was.0 { mask(was.0, if self.out_mask != 0 { self.out_mask } else { was.1 }) } else { mask(self.out_channels, 0) };
+        // The output's own positions stay those of the sound it started with.
+        self.out_mask = if self.out_mask == 0 && self.out_channels != 2 { out } else { self.out_mask };
+        self.rs = Resampler::mixing((a.sample_rate, a.channels.max(1) as usize, a.channel_mask), (self.out_rate, self.out_channels, out), a.mix, self.int_out)?;
+        (self.in_rate, self.in_channels) = (a.sample_rate, a.channels.max(1) as usize);
+        self.from = a;
+        Ok(())
     }
 
     /// The time FFmpeg gives a decoded chunk: after a seek an Opus decoder drops its pre-skip
@@ -1133,7 +1167,7 @@ impl Video {
                             o.push(("chromaloc".into(), (colour.chroma_loc - 1).to_string()));
                         }
                         if colour.full_range == Some(true) {
-                            o.push(("range".into(), "pc".into()));
+                            o.push(("fullrange".into(), "on".into()));
                         }
                         // vui.i_colmatrix / i_colorprim / i_transfer when known (by name: x264's
                         // parser takes no numbers; codes x264 has no name for are left out).

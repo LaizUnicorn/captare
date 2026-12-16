@@ -379,6 +379,8 @@ pub struct MkvReader<R: Read> {
     queue: VecDeque<(Packet, BlockExtra)>,
     done: bool,
     skip_to_keyframe: bool,
+    /// Pictures are not wanted (FFmpeg's `-vn`): see `parse_block`.
+    no_pictures: bool,
     skip_to_timecode: i64,
     /// Start of the last level 1 element, where a resync starts from.
     resync_pos: u64,
@@ -435,6 +437,7 @@ impl<R: Read> MkvReader<R> {
             queue: VecDeque::new(),
             done: false,
             skip_to_keyframe: false,
+            no_pictures: false,
             skip_to_timecode: 0,
             resync_pos: 0,
         };
@@ -977,6 +980,9 @@ impl<R: Read> MkvReader<R> {
     fn resync(&mut self) -> PResult<()> {
         if self.src.seek.is_some() && self.resync_pos < self.src.pos {
             self.src.seek_to(self.resync_pos + 1)?;
+        } else if self.resync_pos == self.src.pos && !self.src.peek(1)?.is_empty() {
+            // The element the last search found is itself damaged: not found again.
+            self.src.consume(1);
         }
         self.cluster = None;
         // Treat the segment as of unknown length, not to lose valid data past a bad size.
@@ -1154,6 +1160,11 @@ impl<R: Read> MkvReader<R> {
             timecode = Some(tc);
         }
         let rt = &self.rt[ti];
+        // A stream nobody wants (AVDISCARD_ALL) doesn't end the skipping: sound then starts
+        // with its first packet at or after the keyframe's time.
+        if self.skip_to_keyframe && self.no_pictures && self.tracks[ti].is_video() {
+            return Ok(());
+        }
         if self.skip_to_keyframe && !rt.is_subtitle {
             if timecode.unwrap_or(i64::MIN) < self.skip_to_timecode {
                 return Ok(());
@@ -1436,6 +1447,11 @@ impl<R: Read> MkvReader<R> {
             None => self.reset_to(first).map_err(fail_to_anyhow)?,
         }
         Ok(())
+    }
+
+    /// Only the sound is used, so seek as FFmpeg does when no output takes the pictures.
+    pub fn no_pictures(&mut self) {
+        self.no_pictures = true;
     }
 
     fn reset_to(&mut self, pos: u64) -> PResult<()> {

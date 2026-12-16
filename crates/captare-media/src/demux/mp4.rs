@@ -163,6 +163,7 @@ pub struct Mp4Reader<R: Read + Seek> {
     creation_time: Option<u64>,
     /// See [`Mp4Reader::last_packet`].
     last: (u32, bool),
+    opus_discard: u32,
 }
 
 /// Opens `path` and reads its headers only (tracks and duration).
@@ -183,7 +184,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// Reads the headers of an MP4 / MOV stream.
     pub fn new(mut r: R) -> Result<Mp4Reader<R>> {
         let file_size = r.seek(SeekFrom::End(0))?;
-        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, major_brand: String::new(), encoding_tool: None, fragmented: false, creation_time: None, last: (0, false) };
+        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, major_brand: String::new(), encoding_tool: None, fragmented: false, creation_time: None, last: (0, false), opus_discard: 0 };
         me.read_top_level()?;
         Ok(me)
     }
@@ -556,6 +557,13 @@ impl<R: Read + Seek> Mp4Reader<R> {
         Ok(self.next_packet_ext()?.map(|(p, _)| p))
     }
 
+    /// The samples at the end of the Opus packet last given that FFmpeg's decoder doesn't play:
+    /// its own length (20 ms, say) is more than the file gives it. Copying leaves them out of
+    /// account (see `discard_padding`).
+    pub fn opus_discard(&self) -> u32 {
+        self.opus_discard
+    }
+
     /// Of the packet last given: which of the edit list's parts it is in, from 0, and whether
     /// it is only there for later ones to be decoded.
     pub fn last_packet(&self) -> (u32, bool) {
@@ -607,7 +615,17 @@ impl<R: Read + Seek> Mp4Reader<R> {
             }
             dts
         };
+        let end = s.pos.checked_add(s.size as u64);
+        ensure!(end.is_some_and(|e| e <= self.file_size), "mp4: track {ti}, offset {:#x}: partial file", s.pos);
+        let mut data = vec![0u8; s.size as usize];
+        self.r.seek(SeekFrom::Start(s.pos))?;
+        self.r.read_exact(&mut data).map_err(|e| {
+            // a short read is a cut-off file; anything else is the system's read error
+            let what = if e.kind() == std::io::ErrorKind::UnexpectedEof { "partial file".to_string() } else { format!("read error: {e}") };
+            anyhow!("mp4: track {ti}, offset {:#x}: {what}", s.pos)
+        })?;
         let mut discard_padding = 0u32;
+        let mut opus_end = None;
         if let (b"soun", Some(sr)) = (&t.handler, t.stsd.as_ref().map(|s| s.sample_rate as i64).filter(|&r| r > 0)) {
             let tb = t.time_scale;
             let to_samples = |ts: i64| rescale(ts, sr, tb);
@@ -629,31 +647,31 @@ impl<R: Read + Seek> Mp4Reader<R> {
                     // 960 or 1024, doubled with SBR (see asc::frame_size)
                     Codec::Aac => stsd.and_then(|s| crate::audio::asc::frame_size(&s.extradata)).unwrap_or(1024) as i64,
                     Codec::Mp3 => 1152,
+                    // What the frames themselves hold, which FFmpeg's parser counts.
+                    _ if stsd.is_some_and(|s| matches!(&s.format, b"ac-3" | b"ec-3") || matches!(s.oti, Some(0xA5 | 0xA6))) => crate::audio::ac3::packet_samples(&data) as i64,
                     _ => 0,
                 };
                 let sample = to_samples(pts);
                 let dur = to_samples(duration).max(frame_size);
                 let end_sample = sample.saturating_add(dur);
+                if codec == Codec::Opus && sample < t.last_discard {
+                    opus_end = Some(t.first_discard - sample);
+                }
                 // movenc only uses it when the stream has a frame size, which after
-                // avformat_find_stream_info is the case for AAC and MP3, not Opus: report it
+                // avformat_find_stream_info is the case for AAC, MP3 and AC-3, not Opus: report it
                 // for those only, so a remux matches `ffmpeg -c copy`
                 if frame_size > 0 && dur > 0 && end_sample >= t.first_discard && sample < t.last_discard {
                     discard_padding = (end_sample - t.first_discard).min(dur).clamp(0, u32::MAX as i64) as u32;
                 }
             }
         }
-        let end = s.pos.checked_add(s.size as u64);
-        ensure!(end.is_some_and(|e| e <= self.file_size), "mp4: track {ti}, offset {:#x}: partial file", s.pos);
-        let mut data = vec![0u8; s.size as usize];
-        self.r.seek(SeekFrom::Start(s.pos))?;
-        self.r.read_exact(&mut data).map_err(|e| {
-            // a short read is a cut-off file; anything else is the system's read error
-            let what = if e.kind() == std::io::ErrorKind::UnexpectedEof { "partial file".to_string() } else { format!("read error: {e}") };
-            anyhow!("mp4: track {ti}, offset {:#x}: {what}", s.pos)
-        })?;
         // mov_read_packet: sdtp, indexed by the position in the (edit-list fixed) index
         let disposable = t.sdtp.get(t.current - 1).is_some_and(|&f| (f >> 2) & 3 == 2);
         self.last = (s.part, s.discard);
+        self.opus_discard = match (opus_end, crate::mux::ogg::opus_packet_samples(&data)) {
+            (Some(end), Some(n)) => (n as i64 - end).clamp(0, n as i64) as u32,
+            _ => 0,
+        };
         let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable };
         Ok(Some((Packet { track: ti, pts, dts, duration, keyframe: s.keyframe, data }, extra)))
     }

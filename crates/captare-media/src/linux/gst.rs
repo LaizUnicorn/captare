@@ -82,6 +82,7 @@ api! {
     gst_app_src_set_caps: fn(Ptr, Ptr) -> ();
     gst_caps_from_string: fn(*const c_char) -> Ptr;
     gst_element_factory_find: fn(*const c_char) -> Ptr;
+    gst_plugin_feature_set_rank: fn(Ptr, c_uint) -> ();
     gst_buffer_new_allocate: fn(Ptr, usize, Ptr) -> Ptr;
     gst_buffer_fill: fn(Ptr, usize, *const c_void, usize) -> usize;
     gst_sample_get_buffer: fn(Ptr) -> Ptr;
@@ -135,6 +136,18 @@ pub fn gst() -> Result<&'static Gst> {
         if unsafe { (g.gst_init_check)(std::ptr::null_mut(), std::ptr::null_mut(), &mut err) } == 0 {
             // SAFETY: err is a GError when set.
             return Err(format!("GStreamer did not start: {}", unsafe { error_text(&g, err) }));
+        }
+        // GStreamer's libde265 element writes past its picture when the stream's size isn't the
+        // container's (seen with HEVC 161 pixels wide in a Matroska file, GStreamer 1.22): it is
+        // never chosen. Our own libde265 decodes what it would have.
+        #[cfg(feature = "worker")]
+        // SAFETY: a lookup; the factory is a GstPluginFeature, and its reference is released.
+        unsafe {
+            let f = (g.gst_element_factory_find)(c"libde265dec".as_ptr());
+            if !f.is_null() {
+                (g.gst_plugin_feature_set_rank)(f, 0);
+                (g.gst_object_unref)(f);
+            }
         }
         Ok(g)
     })

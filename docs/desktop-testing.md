@@ -17,7 +17,7 @@ Install only what you want to test.
 | GNOME | `gnome-shell`, `mutter`, `xdg-desktop-portal-gnome` (GNOME ≥ 49 nests with `--devkit`, which needs `mutter`'s `mutter-devkit` viewer) |
 | portals for wlroots | `xdg-desktop-portal-wlr` |
 | X11 | `xorg-server-xephyr` (nested X server, or use the rootful `Xwayland` you already have), `xorg-xrdb`, `xterm`, and the window managers: `i3-wm`, `openbox`, `bspwm` (+ `sxhkd`), `xfwm4` (+ `xfconf`), `marco`, `muffin` (Cinnamon), `picom` (to test compositing on/off) |
-| recording | `gst-plugin-pipewire`, `gst-plugins-base`, `gst-plugins-good` (`ximagesrc`, `pulsesrc`), `gst-libav` (previews of H.264/HEVC files); `ffmpeg` only as the tests' reference (`CAPTARE_REF_FFMPEG`) |
+| recording | `gst-plugin-pipewire`, `gst-plugins-base`, `gst-plugins-good` (`ximagesrc`, `pulsesrc`), `gst-libav` (previews of H.264 files); `ffmpeg` only as the tests' reference (`CAPTARE_REF_FFMPEG`) |
 
 Already used by the KDE-only checks below and present on a Plasma install: `kwin_wayland`,
 `Xwayland`, `xrdb`, `dbus-run-session`.

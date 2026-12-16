@@ -86,9 +86,13 @@ pub fn rescale_rnd(a: i64, b: i64, c: i64, rnd: Round) -> i64 {
     r.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
-/// `t` from time base `from` to time base `to` (FFmpeg's `av_rescale_q`).
+/// The largest time taken from a file. Only damaged files have larger ones, and a few of these
+/// can be added without an overflow.
+pub const MAX_TIME: i64 = 1 << 58;
+
+/// `t` from time base `from` to time base `to` (FFmpeg's `av_rescale_q`), at most [`MAX_TIME`].
 pub fn rescale_q(t: i64, from: Rational, to: Rational) -> i64 {
-    rescale(t, from.num * to.den, from.den * to.num)
+    rescale(t, from.num * to.den, from.den * to.num).clamp(-MAX_TIME, MAX_TIME)
 }
 
 /// A compressed format.
@@ -201,6 +205,58 @@ pub enum PixelFormat {
     Nv12,
     /// Planar Y, U, V at full size.
     Yuv444p,
+    /// The other planar Y, U, V layouts decoders give: U and V halved `h` times across and `v`
+    /// times down, `depth` bits a sample (two bytes each, little endian, above 8).
+    Yuv { h: u8, v: u8, depth: u8 },
+    /// Y only, `depth` bits a sample as above.
+    Gray { depth: u8 },
+}
+
+impl PixelFormat {
+    /// The planar YUV format of this subsampling and depth.
+    pub fn yuv(h: u8, v: u8, depth: u8) -> PixelFormat {
+        match (h, v, depth) {
+            (1, 1, 8) => PixelFormat::Yuv420p,
+            (0, 0, 8) => PixelFormat::Yuv444p,
+            _ => PixelFormat::Yuv { h, v, depth },
+        }
+    }
+
+    /// Bits a sample.
+    pub fn depth(self) -> u8 {
+        match self {
+            PixelFormat::Yuv { depth, .. } | PixelFormat::Gray { depth } => depth,
+            _ => 8,
+        }
+    }
+
+    /// How many times U and V are halved across and down.
+    pub fn chroma(self) -> (u32, u32) {
+        match self {
+            PixelFormat::Yuv420p | PixelFormat::Nv12 => (1, 1),
+            PixelFormat::Yuv { h, v, .. } => (h as u32, v as u32),
+            PixelFormat::Bgra | PixelFormat::Yuv444p | PixelFormat::Gray { .. } => (0, 0),
+        }
+    }
+
+    pub fn planes(self) -> usize {
+        match self {
+            PixelFormat::Bgra | PixelFormat::Gray { .. } => 1,
+            PixelFormat::Nv12 => 2,
+            _ => 3,
+        }
+    }
+
+    /// Bytes a row and rows of plane `p` of a `w` x `h` picture.
+    pub fn plane_bytes(self, w: u32, h: u32, p: usize) -> (usize, usize) {
+        let (sx, sy) = if p == 0 { (0, 0) } else { self.chroma() };
+        let (w, h) = ((w as usize).div_ceil(1 << sx), (h as usize).div_ceil(1 << sy));
+        match self {
+            PixelFormat::Bgra => (w * 4, h),
+            PixelFormat::Nv12 if p > 0 => (w * 2, h),
+            _ => (w * if self.depth() > 8 { 2 } else { 1 }, h),
+        }
+    }
 }
 
 /// A raw picture. `planes[i]` has `strides[i]` bytes per row.

@@ -76,7 +76,7 @@ impl Demuxer {
     #[allow(clippy::should_implement_trait)] // fallible: not an Iterator
     pub fn next(&mut self) -> Result<Option<(Packet, u32)>> {
         Ok(match self {
-            Demuxer::Mp4(r) => r.next_packet_ext()?.map(|(p, x)| (p, x.discard_padding.unwrap_or(0))),
+            Demuxer::Mp4(r) => r.next_packet_ext()?.map(|(p, x)| (p, x.discard_padding.unwrap_or(r.opus_discard()))),
             Demuxer::Mkv(r) => r.read_packet_with()?.map(|(p, x)| (p, x.discard_padding.max(0) as u32)),
         })
     }
@@ -102,6 +102,13 @@ impl Demuxer {
         match self {
             Demuxer::Mp4(_) => None,
             Demuxer::Mkv(r) => Some(r.track_info().get(track).map_or(0, |i| i.initial_padding.max(0) as u64)),
+        }
+    }
+
+    /// See [`MkvReader::no_pictures`]; MP4 tracks are sought one by one anyway.
+    pub fn no_pictures(&mut self) {
+        if let Demuxer::Mkv(r) = self {
+            r.no_pictures();
         }
     }
 

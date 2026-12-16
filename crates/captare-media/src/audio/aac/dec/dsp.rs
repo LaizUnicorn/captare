@@ -67,7 +67,7 @@ fn vector_fmac_scalar(dst: &mut [f32], src: &[f32], mul: f32) {
 }
 
 /// `vector_fmul_window_c`: dst[0 .. 2 len] from src0[0 .. len], src1[0 .. len], win[0 .. 2 len].
-pub(super) fn vector_fmul_window(dst: &mut [f32], src0: &[f32], src1: &[f32], win: &[f32], len: usize) {
+pub(in crate::audio) fn vector_fmul_window(dst: &mut [f32], src0: &[f32], src1: &[f32], win: &[f32], len: usize) {
     for k in 0..len {
         // i = k - len (negative offsets from the middle), j = len - 1 - k
         let i = k;

@@ -1,6 +1,6 @@
-//! VP9 with libvpx: the encoder set up as FFmpeg's `-c:v libvpx-vp9` sets it up
-//! (libavcodec/libvpxenc.c) and the decoder as `-c:v libvpx-vp9` decodes
-//! (libavcodec/libvpxdec.c).
+//! libvpx: the VP9 encoder set up as FFmpeg's `-c:v libvpx-vp9` sets it up
+//! (libavcodec/libvpxenc.c), and decoders for VP8 and VP9 that decode as its `libvpx` and
+//! `libvpx-vp9` do (libavcodec/libvpxdec.c).
 //!
 //! Encoder: libvpx's defaults, then what libvpxenc.c changes for yuv420p with `-b:v 0 -crf Q`:
 //! constant-quality mode (VPX_Q) at cq-level Q, 25 frames of look-ahead, one thread per CPU
@@ -12,11 +12,13 @@
 //! frame joined to the next shown one in a superframe, pts and keyframe flag from libvpx.
 //!
 //! Decoder: threads like libvpxdec.c (one per CPU, at most 64); takes packets (superframes
-//! included) and gives 8-bit 4:2:0 pictures with the pts of the packet that showed them.
+//! included) and gives 8-bit pictures with the number of the packet that showed them.
 
 use std::ffi::{CStr, c_char, c_int, c_ulong};
 
 use anyhow::{Result, bail};
+
+use crate::picture::{Picture, Raw};
 
 #[repr(C)]
 struct RawEnc {
@@ -58,9 +60,9 @@ unsafe extern "C" {
     fn cvpx_enc_next(c: *mut RawEnc, data: *mut *const u8, size: *mut usize, pts: *mut i64, key: *mut c_int, invisible: *mut c_int) -> c_int;
     fn cvpx_enc_close(c: *mut RawEnc);
     fn cvpx_enc_colour(c: *mut RawEnc, cs: c_int, range: c_int, warn: *mut c_char, warnlen: c_int);
-    fn cvpx_dec_open(threads: c_int, err: *mut c_char, errlen: c_int) -> *mut RawDec;
+    fn cvpx_dec_open(vp8: c_int, threads: c_int, err: *mut c_char, errlen: c_int) -> *mut RawDec;
     fn cvpx_dec_decode(c: *mut RawDec, data: *const u8, size: usize, err: *mut c_char, errlen: c_int) -> c_int;
-    fn cvpx_dec_next(c: *mut RawDec, planes: *mut *const u8, strides: *mut c_int, width: *mut c_int, height: *mut c_int, fmt: *mut c_int) -> c_int;
+    fn cvpx_dec_next(c: *mut RawDec, p: *mut Raw) -> c_int;
     fn cvpx_dec_close(c: *mut RawDec);
     fn cvpx_version() -> *const c_char;
 }
@@ -299,17 +301,14 @@ impl Drop for Encoder {
     }
 }
 
-/// One decoded picture: 8-bit 4:2:0, planes tightly packed (stride = plane width).
-#[derive(Debug, Clone)]
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    /// Y, U, V.
-    pub planes: [Vec<u8>; 3],
-    pub strides: [usize; 3],
-    pub pts: i64,
+/// What a [`Decoder`] decodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    Vp8,
+    Vp9,
 }
 
+/// Gives 8-bit pictures: 4:2:0, and what else VP9's profile 1 has (4:4:4, 4:2:2, 4:4:0).
 pub struct Decoder {
     raw: *mut RawDec,
 }
@@ -318,10 +317,10 @@ pub struct Decoder {
 unsafe impl Send for Decoder {}
 
 impl Decoder {
-    pub fn new() -> Result<Decoder> {
+    pub fn new(codec: Codec) -> Result<Decoder> {
         let mut err = [0 as c_char; 512];
         // SAFETY: valid buffer.
-        let raw = unsafe { cvpx_dec_open(threads(), err.as_mut_ptr(), err.len() as c_int) };
+        let raw = unsafe { cvpx_dec_open((codec == Codec::Vp8) as c_int, threads(), err.as_mut_ptr(), err.len() as c_int) };
         if raw.is_null() {
             bail!("{}", message(&err));
         }
@@ -329,57 +328,32 @@ impl Decoder {
     }
 
     /// Decode one packet (a superframe counts as one); gives the picture it shows, if any,
-    /// with `pts`.
-    pub fn decode(&mut self, data: &[u8], pts: i64) -> Result<Vec<Frame>> {
+    /// with `id`. libvpx holds no pictures back.
+    pub fn decode(&mut self, data: &[u8], id: i64) -> Result<Vec<Picture>> {
         if data.is_empty() {
             return Ok(Vec::new());
         }
         if data.len() > u32::MAX as usize {
             bail!("libvpx: packet too large");
         }
-        self.run(data.as_ptr(), data.len(), pts)
-    }
-
-    /// Pictures still held back (none for VP9, which libvpx decodes without delay).
-    pub fn flush(&mut self) -> Result<Vec<Frame>> {
-        self.run(std::ptr::null(), 0, 0)
-    }
-
-    fn run(&mut self, data: *const u8, size: usize, pts: i64) -> Result<Vec<Frame>> {
         let mut err = [0 as c_char; 512];
-        // SAFETY: data is valid for size bytes (or null for a flush).
-        if unsafe { cvpx_dec_decode(self.raw, data, size, err.as_mut_ptr(), err.len() as c_int) } < 0 {
+        // SAFETY: data is valid for its length.
+        if unsafe { cvpx_dec_decode(self.raw, data.as_ptr(), data.len(), err.as_mut_ptr(), err.len() as c_int) } < 0 {
             bail!("{}", message(&err));
         }
         let mut out = Vec::new();
         loop {
-            let mut planes = [std::ptr::null(); 3];
-            let mut strides = [0 as c_int; 3];
-            let (mut w, mut h, mut fmt) = (0, 0, 0);
-            // SAFETY: valid handle and out pointers.
-            let r = unsafe { cvpx_dec_next(self.raw, planes.as_mut_ptr(), strides.as_mut_ptr(), &mut w, &mut h, &mut fmt) };
-            if r == 0 {
-                break;
+            let mut p = Raw::new();
+            // SAFETY: valid handle and picture.
+            match unsafe { cvpx_dec_next(self.raw, &mut p) } {
+                0 => return Ok(out),
+                r if r < 0 => bail!("libvpx: unsupported picture format"),
+                _ => {}
             }
-            if r < 0 {
-                bail!("libvpx: unsupported picture format {fmt:#x} (only 8-bit 4:2:0)");
-            }
-            let (w, h) = (w as usize, h as usize);
-            let dims = [(w, h), (w.div_ceil(2), h.div_ceil(2)), (w.div_ceil(2), h.div_ceil(2))];
-            let mut copies: [Vec<u8>; 3] = Default::default();
-            for i in 0..3 {
-                let (pw, ph) = dims[i];
-                let mut v = Vec::with_capacity(pw * ph);
-                for y in 0..ph {
-                    // SAFETY: libvpx's plane has ph rows of stride bytes, each at least pw wide.
-                    let row = unsafe { std::slice::from_raw_parts(planes[i].offset(y as isize * strides[i] as isize), pw) };
-                    v.extend_from_slice(row);
-                }
-                copies[i] = v;
-            }
-            out.push(Frame { width: w as u32, height: h as u32, planes: copies, strides: [dims[0].0, dims[1].0, dims[2].0], pts });
+            p.id = id;
+            // SAFETY: libvpx's planes, valid until the next call.
+            out.push(unsafe { Picture::copy(&p) }?);
         }
-        Ok(out)
     }
 }
 
@@ -461,12 +435,11 @@ mod tests {
         assert!(packets[0].keyframe);
         let pts: Vec<i64> = packets.iter().map(|p| p.pts).collect();
         assert_eq!(pts, (0..n as i64).collect::<Vec<_>>());
-        let mut d = Decoder::new().unwrap();
+        let mut d = Decoder::new(Codec::Vp9).unwrap();
         let mut frames = Vec::new();
         for p in &packets {
             frames.extend(d.decode(&p.data, p.pts).unwrap());
         }
-        frames.extend(d.flush().unwrap());
         assert_eq!(frames.len(), n as usize);
         let mut sum = 0.0;
         for (f, p) in frames.iter().zip(&pics) {
@@ -477,7 +450,7 @@ mod tests {
         let bytes: usize = packets.iter().map(|p| p.data.len()).sum();
         eprintln!("{w}x{h} {deadline:?}: {n} frames, {bytes} bytes, luma PSNR {avg:.2} dB");
         assert!(avg > 30.0, "PSNR {avg}");
-        assert_eq!(frames.iter().map(|f| f.pts).collect::<Vec<_>>(), pts);
+        assert_eq!(frames.iter().map(|f| f.id).collect::<Vec<_>>(), pts);
     }
 
     #[test]
@@ -508,9 +481,9 @@ mod tests {
         assert_eq!(packets.len(), 12);
         let keys: Vec<usize> = packets.iter().enumerate().filter(|(_, p)| p.keyframe).map(|(i, _)| i).collect();
         assert_eq!(keys, vec![0, 5, 10]);
-        let mut d = Decoder::new().unwrap();
+        let mut d = Decoder::new(Codec::Vp9).unwrap();
         let f = d.decode(&packets[0].data, 0).unwrap();
-        assert_eq!((f[0].width, f[0].height, f[0].strides), (33, 17, [33, 17, 17]));
+        assert_eq!((f[0].width, f[0].height, f[0].planes[1].len()), (33, 17, 17 * 9));
     }
 
     #[test]
@@ -520,8 +493,17 @@ mod tests {
         let mut e = Encoder::new(&settings(64, 48, Deadline::Realtime, 30)).unwrap();
         let small = vec![0u8; 10];
         assert!(e.encode(&[&small, &small, &small], &[64, 32, 32], 0, 1, false).is_err());
-        let mut d = Decoder::new().unwrap();
+        let mut d = Decoder::new(Codec::Vp9).unwrap();
         assert!(d.decode(&[1, 2, 3, 4, 5, 6, 7, 8], 0).is_err());
+    }
+
+    /// A broken file can claim 65536x65536, which would take gigabytes: refused by its size.
+    #[test]
+    fn enormous_pictures_are_refused() {
+        // A keyframe's header: marker, sync code, BT.601, then 16 bits each of width and height.
+        let mut d = Decoder::new(Codec::Vp9).unwrap();
+        let err = d.decode(&[0x82, 0x49, 0x83, 0x42, 0x2F, 0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 0, 0, 0, 0], 0).unwrap_err().to_string();
+        assert!(err.contains("beyond allowed size"), "{err}");
     }
 
     // --- against the reference ffmpeg ---------------------------------------------------
@@ -634,7 +616,7 @@ mod tests {
 
         // Our decoder gives exactly what ffmpeg's (native and libvpx) decoding gives, for both files.
         for (name, file, packets) in [("ours", "ours.ivf", &ours), ("ffmpeg", "ref.ivf", &theirs)] {
-            let mut d = Decoder::new().unwrap();
+            let mut d = Decoder::new(Codec::Vp9).unwrap();
             let mut mine: Vec<u8> = Vec::new();
             for p in packets.iter() {
                 for f in d.decode(&p.data, p.pts).unwrap() {

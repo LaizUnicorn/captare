@@ -128,6 +128,28 @@ takes in whatever memory follows, and the encoded stream depended on that.
 When updating x264, see whether upstream fixed it. The build stops if that line is no longer
 there exactly once.
 
+# libde265 (git submodule, built with two changes)
+
+`codecs/libde265` is upstream's source (release 1.1.3), unchanged. The build
+(`crates/captare-codecs/build/de265.rs`, table `FIXES`) compiles corrected copies of:
+
+1. `sao.cc`: the slice of a block is looked up by luma position, where upstream gave the
+   position in the plane. With 4:2:0 or 4:2:2 chroma and several slices a picture, some
+   chroma came out wrong.
+2. `decctx.cc`: adds Captare's AVX2 functions for pictures of 9 to 12 bits
+   (`crates/captare-codecs/shim/de265-avx2.cc`), which upstream decodes in plain C++. They
+   give exactly the same samples (test `de265_acceleration_changes_nothing`).
+
+When updating libde265, see whether upstream fixed the first. The build stops if one of the
+lines is no longer there exactly once.
+
+# dav1d (git submodule, unchanged)
+
+`codecs/dav1d` is upstream's source (release 1.5.5), built by
+`crates/captare-codecs/build/dav1d.rs`. `shim/dav1d.c` asks it for pictures only right after
+giving it data, or at the end of the stream, as FFmpeg does: asked without, after a broken
+frame, 1.5.5 can wait forever.
+
 # OpenJPEG (ported, not vendored)
 
 `crates/captare-media/src/jpeg2000` is a Rust port of the decoding part of

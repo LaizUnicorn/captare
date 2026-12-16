@@ -472,11 +472,6 @@ fn matches_ffmpeg() {
         if only.as_deref().is_some_and(|o| o.split(',').all(|n| n.parse::<usize>().ok() != Some(i))) {
             continue;
         }
-        if c.input == "vui.mp4" && !crate::decode::lacking::hevc(Path::new(&path(c.input))) {
-            let e = ours(&path(c.input), &ff.path("none"), &c.o).unwrap_err();
-            assert!(e.is::<UndecodableVideo>(), "case {i}: {e:#}");
-            continue;
-        }
         compare(&ff, c, &path(c.input), i);
         if c.o.preset == Preset::Mp4H264 && c.o.width == Some(256) {
             crate::x264_banner::note_avx512("conversion 256 pixels wide");
@@ -664,6 +659,235 @@ fn vp9_converts_without_the_systems_decoder() {
     }
 }
 
+/// What Captare's own decoders give is converted as FFmpeg converts it: every codec, 8 to 12
+/// bits, each chroma layout, gray and RGB, limited and full range, turned, trimmed and resized.
+#[test]
+fn own_decoders_convert_as_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    let x265 = &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=20"][..];
+    let aom = &["-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "35", "-g", "20"][..];
+    let vp9 = &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "35", "-g", "20"][..];
+    let trim = |o: &mut Options| (o.start, o.end) = (Some(0.5), Some(1.4));
+    let small = |o: &mut Options| (o.start, o.end, o.width, o.fps) = (Some(0.5), Some(1.4), Some(150), Some(10));
+    type Change<'a> = &'a dyn Fn(&mut Options);
+    let files: [(&'static str, &str, &[&str], &[&str]); 21] = [
+        ("8.webm", "yuv420p", &["-c:v", "libvpx", "-b:v", "500k", "-g", "20"], &[]),
+        ("9-444.webm", "yuv444p", vp9, &[]),
+        ("9-440.mkv", "yuv440p", vp9, &[]),
+        ("9-rgb.mkv", "gbrp", vp9, &[]),
+        ("a.mp4", "yuv420p", aom, &[]),
+        ("a-10.mkv", "yuv420p10le", aom, &[]),
+        ("a-10full.mp4", "yuv420p10le", aom, &["-color_range", "pc", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]),
+        ("a-gray.mkv", "gray", aom, &[]),
+        ("a-gray709.mkv", "gray", aom, &["-vf", "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"]),
+        ("h-rgb709.mkv", "gbrp", x265, &["-vf", "format=gbrp,setparams=range=pc:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=gbr"]),
+        ("a-full.webm", "yuv420p", aom, &["-color_range", "pc"]),
+        ("h.mp4", "yuv420p", x265, &[]),
+        ("h-full.mkv", "yuv420p", x265, &["-color_range", "pc"]),
+        ("h-10.mp4", "yuv420p10le", x265, &[]),
+        ("h-10full.mkv", "yuv420p10le", x265, &["-color_range", "pc"]),
+        ("h-10bt2020.mkv", "yuv420p10le", x265, &["-color_range", "tv", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67"]),
+        ("h-12.mkv", "yuv420p12le", x265, &[]),
+        ("h-422-10.mkv", "yuv422p10le", x265, &[]),
+        ("h-444.mkv", "yuv444p", x265, &[]),
+        ("h-444-10.mkv", "yuv444p10le", x265, &[]),
+        ("h-gray10.mkv", "gray10le", x265, &[]),
+    ];
+    let mut made: Vec<(&'static str, String)> = files
+        .iter()
+        .map(|(name, pix, args, more)| {
+            let p = ff.path(name);
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=321x180:rate=25:duration=2,noise=alls=5:allf=t", "-f", "lavfi", "-i", "sine=duration=2:sample_rate=48000", "-pix_fmt", pix][..], args, more, &["-c:a", "libopus", &p]].concat());
+            (*name, p)
+        })
+        .collect();
+    for (name, from) in [("h-turned.mp4", "h-10.mp4"), ("a-turned.mp4", "a.mp4")] {
+        let p = ff.path(name);
+        ff.run(&["-v", "error", "-display_rotation", "90", "-i", &ff.path(from), "-c", "copy", &p]);
+        made.push((name, p));
+    }
+    let mut n = 1000;
+    let only = std::env::var("CAPTARE_TEST_ONLY").unwrap_or_default();
+    for (name, p) in made.iter().filter(|m| only.is_empty() || only.split(',').any(|o| o == m.0)) {
+        let changes: [(Preset, Change); 4] = [(Preset::Mp4H264, &|_| {}), (Preset::Mp4H264, &small), (Preset::WebmVp9, &trim), (Preset::Gif, &small)];
+        for (preset, change) in changes {
+            crate::decode::lacking::without("vp8,vp9,av1,hevc", || compare(&ff, &case(name, preset, change), p, n));
+            n += 1;
+        }
+    }
+}
+
+/// Pictures by our decoders beside sound only the system's decoders read, which takes reading
+/// the file by its own demuxers.
+#[test]
+fn own_pictures_beside_the_systems_sound() {
+    let Some(ff) = ffmpeg() else { return };
+    let x265 = &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=20"][..];
+    let files: [(&'static str, &[&str], &[&str]); 7] = [
+        ("vp8-vorbis.webm", &["-c:v", "libvpx", "-b:v", "500k", "-g", "20"], &["-c:a", "libvorbis"]),
+        ("vp9-vorbis.webm", &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "20"], &["-c:a", "libvorbis"]),
+        ("av1-flac.mkv", &["-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "35", "-g", "20"], &["-c:a", "flac"]),
+        ("hevc-vorbis.mkv", x265, &["-c:a", "libvorbis"]),
+        ("hevc10-flac.mkv", x265, &["-c:a", "flac", "-pix_fmt", "yuv420p10le"]),
+        ("hevc-mp3.ts", x265, &["-c:a", "libmp3lame"]),
+        ("hevc-mp2.ts", x265, &["-c:a", "mp2"]),
+    ];
+    for (name, video, sound) in files {
+        let f = ff.path(name);
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=161x96:rate=25:duration=2", "-f", "lavfi", "-i", "sine=duration=2:sample_rate=48000", "-pix_fmt", "yuv420p"][..], video, sound, &[&f]].concat());
+        // The pictures alone are compared with FFmpeg's elsewhere: here the sound may not change
+        // them.
+        let read = |sound: bool| {
+            let mut r = crate::decode::Reader::open(std::path::Path::new(&f), true, sound).unwrap();
+            assert_eq!(r.audio.is_some(), sound, "{name}");
+            let mut all = Vec::new();
+            for from in [None, Some(1.1)] {
+                if let Some(secs) = from {
+                    r.seek(secs).unwrap();
+                }
+                while let Some(p) = r.next_picture().unwrap() {
+                    let crate::decode::Pixels::Planes(f) = p.pixels else { panic!("{name}: not by our decoder") };
+                    all.push((p.time, f.planes));
+                }
+                if sound {
+                    let (_, time) = r.next_sound().unwrap().expect(name);
+                    // (A seek may land before the place asked for: what is too early is dropped.)
+                    let from = from.unwrap_or(0.0);
+                    assert!(time < from + 0.1, "{name}: sound at {time}, asked for {from}");
+                }
+            }
+            all
+        };
+        crate::decode::lacking::without("vp8,vp9,av1,hevc", || {
+            let (with, alone) = (read(true), read(false));
+            assert!(with.len() > 70, "{name}: {} pictures", with.len());
+            assert!(with == alone, "{name}: the pictures differ");
+        });
+    }
+}
+
+/// AC-3 and E-AC-3 in every container FFmpeg writes them into, stereo and 5.1, with levels of
+/// their own for the mix into two channels, whole and trimmed.
+#[test]
+fn ac3_sources_convert_as_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    let levels = &["-center_mixlev", "0.5", "-surround_mixlev", "0.5"][..];
+    let files: [(&'static str, &str, &[&str], &[&str]); 8] = [
+        ("ac3.mkv", "ac3", &["-ac", "2"], &["-c:v", "libx264"]),
+        ("ac3-51.mkv", "ac3", levels, &["-c:v", "libx264"]),
+        ("ac3-51.mp4", "ac3", &["-ar", "44100"], &["-c:v", "libx264"]),
+        ("eac3.mp4", "eac3", &["-ac", "2", "-ar", "32000"], &["-c:v", "libx264"]),
+        ("eac3-51.mkv", "eac3", &["-b:a", "640k"], &["-c:v", "libx264"]),
+        ("ac3-51.ts", "ac3", levels, &["-c:v", "libx264"]),
+        ("eac3-51.ts", "eac3", &[], &["-c:v", "libx264"]),
+        ("ac3.avi", "ac3", &["-ac", "2"], &["-c:v", "libx264", "-bf", "0"]),
+    ];
+    let tones = "aevalsrc='0.3*sin(2800*t)|0.3*sin(4100*t)|0.2*sin(6100*t)|0.2*sin(300*t)|0.3*sin(7700*t*(1+t))|0.2*sin(9100*t)':c=5.1(side):s=48000:d=3";
+    let mut n = 2000;
+    let mut own = Vec::new();
+    for (name, codec, sound, video) in files {
+        let f = ff.path(name);
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", tones, "-pix_fmt", "yuv420p", "-g", "25"][..], video, &["-c:a", codec], sound, &[&f]].concat());
+        own.push((name, f));
+    }
+    // Broadcasts and DVDs go from stereo to 5.1 and back: the output keeps the first's form.
+    let (mut there, mut back) = (Vec::new(), Vec::new());
+    for (i, layout) in ["stereo", "5.1(side)", "mono", "5.1(side)", "stereo"].into_iter().enumerate() {
+        let f = ff.path(&format!("{i}.ac3"));
+        ff.run(&["-v", "error", "-f", "lavfi", "-i", tones, "-t", "0.7", "-af", &format!("aformat=channel_layouts={layout}"), "-c:a", "ac3", "-b:a", "384k", &f]);
+        let b = std::fs::read(&f).unwrap();
+        there.extend_from_slice(&b);
+        if i > 0 {
+            back.extend_from_slice(&b);
+        }
+    }
+    own.push(("changes.ac3", ff.file("changes.ac3", &there)));
+    let f = ff.file("later.ac3", &back);
+    let mkv = ff.path("changes.mkv");
+    ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-i", &f, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", &mkv]);
+    own.push(("changes.mkv", mkv));
+    for (name, f) in &own {
+        for preset in [Preset::Wav, Preset::Mp3, Preset::Mp4H264] {
+            if name.ends_with(".ac3") && preset == Preset::Mp4H264 {
+                continue;
+            }
+            compare(&ff, &case(name, preset, |_| {}), f, n);
+            if name.starts_with("changes") {
+                // FFmpeg starts counting the length anew at each change, and gives too much.
+                let (a, b) = (ff.path("trim-ff.wav"), ff.path("trim-ours.wav"));
+                let c = case(name, Preset::Wav, |o| (o.start, o.end) = (Some(1.6), Some(2.9)));
+                run_ff(&ff, &captare_args(f, &a, &c.o));
+                ours(f, &b, &c.o).unwrap();
+                let data = |b: &[u8]| b.windows(4).position(|w| w == b"data").unwrap() + 8;
+                let (a, b) = (std::fs::read(a).unwrap(), std::fs::read(b).unwrap());
+                assert_eq!(a[22..24], b[22..24], "{name}: channels");
+                assert_eq!((b.len() - data(&b)) / b[22] as usize / 2, 62_400, "{name}: length");
+                // (FFmpeg's first frame lacks the half it shares with the one before.)
+                let worst = a[data(&a)..].as_chunks::<2>().0.iter().zip(b[data(&b)..].as_chunks::<2>().0).take(9600).skip(1536).map(|(a, b)| i16::from_le_bytes(*a).abs_diff(i16::from_le_bytes(*b))).max().unwrap();
+                assert!(worst <= 1, "{name}: {worst}");
+                continue;
+            }
+            // (FFmpeg lands late in a .ts, and 12 ms late in this AVI: its sound then starts at
+            // 1.312 s. Captare's starts at 1.3 s.)
+            if !name.ends_with(".ts") && !name.ends_with(".avi") {
+                compare(&ff, &case(name, preset, |o| (o.start, o.end) = (Some(1.3), Some(2.6))), f, n + 1);
+            }
+            n += 2;
+        }
+    }
+}
+
+/// The pixels' shape and the colours of sources only the system reads: wide pictures stay
+/// wide, whichever way the file says it.
+#[test]
+fn pixel_shapes_are_kept_as_ffmpeg_keeps_them() {
+    let Some(ff) = ffmpeg() else { return };
+    let tagged = &["-color_primaries", "smpte170m", "-color_trc", "smpte170m", "-colorspace", "smpte170m"][..];
+    let wide = &["-aspect", "16:9"][..];
+    let files: &[(&'static str, &str, &[&str])] = &[
+        ("h264.ts", "libx264", wide),
+        ("h264-plain.ts", "libx264", &[]),
+        ("h264-tags.ts", "libx264", tagged),
+        ("hevc.ts", "libx265", wide),
+        ("mpeg2.ts", "mpeg2video", wide),
+        ("mpeg2.vob", "mpeg2video", &["-aspect", "4:3"]),
+        ("mpeg2-tags.mpg", "mpeg2video", tagged),
+        ("mpeg1.mpg", "mpeg1video", wide),
+        ("mpeg4.avi", "mpeg4", wide),
+        ("h264.avi", "libx264", wide),
+        ("mpeg4.mkv", "mpeg4", wide),
+        #[cfg(windows)]
+        ("wmv.wmv", "wmv2", wide),
+    ];
+    let mut bad = Vec::new();
+    for &(name, codec, more) in files {
+        let f = ff.path(name);
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=25:duration=4", "-pix_fmt", "yuv420p", "-b:v", "3M", "-bf", "0", "-c:v", codec][..], if codec == "libx265" { &["-x265-params", "log-level=none"] } else { &[] }, more, &[&f]].concat());
+        // What FFmpeg says of a file's pictures: colours and shape.
+        let says = |f: &str| {
+            let text = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-frames:v", "1", "-vf", "scale=iw:ih", "-f", "yuv4mpegpipe", "-strict", "-1", "-"]);
+            let line = text.split(|b| *b == b'\n').next().unwrap();
+            let line = String::from_utf8_lossy(line).into_owned();
+            line.split(' ').find(|p| p.starts_with('A')).unwrap().to_string()
+        };
+        let ours_out = ff.path(&format!("ours-{name}.mp4"));
+        let c = case(name, Preset::Mp4H264, |_| {});
+        ours(&f, &ours_out, &c.o).unwrap();
+        let ref_out = ff.path(&format!("ff-{name}.mp4"));
+        run_ff(&ff, &captare_args(&f, &ref_out, &c.o));
+        let facts = |f: &str| {
+            let v = crate::play::VideoFacts::read(Path::new(f)).unwrap();
+            (says(f), v.sar, crate::colour::stream_sar(&v.track, v.key.as_deref()), crate::colour::stream_tags(&v.track, v.key.as_deref(), v.tags), crate::colour::stream_colour(&v.track, v.key.as_deref()))
+        };
+        let (a, b) = (facts(&ours_out), facts(&ref_out));
+        eprintln!("{name} ({}): {a:?}", says(&f));
+        if a != b {
+            bad.push(format!("{name}: {a:?}, FFmpeg {b:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// A video nothing here decodes is a clear error in every format with pictures, never a file
 /// with the sound alone; its sound can still be taken out.
 #[test]
@@ -672,14 +896,13 @@ fn undecodable_video_is_an_error() {
     let clip = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p"];
     for (name, codec, args) in [
         ("a.mp4", "h264", &["-c:v", "libx264", "-c:a", "aac"][..]),
-        ("a.mkv", "hevc", &["-c:v", "libx265", "-x265-params", "log-level=error", "-c:a", "libopus"]),
-        ("b.webm", "vp8", &["-c:v", "libvpx", "-c:a", "libopus"]),
+        ("a.mkv", "mpeg2video", &["-c:v", "mpeg2video", "-c:a", "libopus"]),
         ("a.avi", "h264", &["-c:v", "libx264", "-bf", "0", "-c:a", "pcm_s16le"]),
         ("silent.mp4", "h264", &["-an", "-c:v", "libx264"]),
     ] {
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
-        crate::decode::lacking::without("h264,hevc,vp8", || {
+        crate::decode::lacking::without("h264,mpeg2video", || {
             for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::WebmAv1, Preset::Gif, Preset::Webp, Preset::Apng] {
                 let out = ff.path("out");
                 let e = ours(&f, &out, &Options::new(preset)).expect_err(&format!("{name} to {preset:?}"));
@@ -749,4 +972,20 @@ fn video_that_fails_at_the_first_picture_is_a_clear_error() {
     let e = ours(&f, &out, &Options::new(Preset::Mp4H264)).unwrap_err();
     assert!(format!("{e:#}").contains("ten.mp4: this computer can't decode its video (h264)"), "{e:#}");
     assert!(!Path::new(&out).exists());
+}
+
+/// Converts the files in `CAPTARE_TEST_FILES` (`in|out;...`) from 0.5 to 1.4 seconds.
+#[test]
+#[ignore = "needs files"]
+fn given_files() {
+    for f in std::env::var("CAPTARE_TEST_FILES").unwrap_or_default().split(';').filter(|f| !f.is_empty()) {
+        let (i, out) = f.split_once('|').unwrap();
+        let mut o = Options::new(Preset::Wav);
+        if out.ends_with(".mp4") {
+            o = Options::new(Preset::Mp4H264);
+        } else if !out.contains("whole") {
+            (o.start, o.end) = (Some(0.5), Some(1.4));
+        }
+        ours(i, out, &o).unwrap();
+    }
 }

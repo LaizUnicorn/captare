@@ -1,5 +1,5 @@
-//! libvpx with VP9 only (encoder and decoder, 8-bit), as `./configure --disable-vp8
-//! --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs
+//! libvpx with the VP9 encoder and the VP8 and VP9 decoders (8-bit), as `./configure
+//! --enable-vp8 --disable-vp8-encoder --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs
 //! --disable-unit-tests --enable-static --disable-shared --enable-pic
 //! --enable-runtime-cpu-detect --enable-multithread` builds it, without running configure or
 //! make: vpx-config/ holds what they produce (vpx_config.h, the *_rtcd.h dispatch headers and
@@ -98,7 +98,7 @@ pub fn build(t: &Target) {
     // through the include path (as in libvpx's out-of-tree builds).
     let cfgdir = t.out.join("vpx");
     std::fs::create_dir_all(&cfgdir).unwrap();
-    for h in ["vp9_rtcd.h", "vpx_dsp_rtcd.h", "vpx_scale_rtcd.h"] {
+    for h in ["vp8_rtcd.h", "vp9_rtcd.h", "vpx_dsp_rtcd.h", "vpx_scale_rtcd.h"] {
         std::fs::copy(pre.join(h), cfgdir.join(h)).unwrap();
     }
     std::fs::copy(manifest.join("vpx-config/vpx_version.h"), cfgdir.join("vpx_version.h")).unwrap();
@@ -121,7 +121,7 @@ pub fn build(t: &Target) {
     std::fs::write(
         cfgdir.join("vpx_config.c"),
         format!(
-            "#include \"vpx/vpx_codec.h\"\nstatic const char *const cfg = \"captare-codecs {arch}: --disable-vp8 --enable-vp9 --disable-vp9-highbitdepth --enable-pic --enable-runtime-cpu-detect --enable-multithread\";\nconst char *vpx_codec_build_config(void) {{ return cfg; }}\n"
+            "#include \"vpx/vpx_codec.h\"\nstatic const char *const cfg = \"captare-codecs {arch}: --enable-vp8 --disable-vp8-encoder --enable-vp9 --disable-vp9-highbitdepth --enable-pic --enable-runtime-cpu-detect --enable-multithread\";\nconst char *vpx_codec_build_config(void) {{ return cfg; }}\n"
         ),
     )
     .unwrap();
@@ -190,6 +190,7 @@ pub fn build(t: &Target) {
     let mut sb = c_build(t);
     sb.include(&cfgdir).include(&src).file(Path::new(env!("CARGO_MANIFEST_DIR")).join("shim/vpx.c"));
     println!("cargo:rerun-if-changed=shim/vpx.c");
+    println!("cargo:rerun-if-changed=shim/picture.h");
     objs.extend(sb.compile_intermediates());
     let mut ar = cc::Build::new();
     for o in &objs {

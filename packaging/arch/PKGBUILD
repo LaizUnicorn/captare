@@ -18,7 +18,7 @@ optdepends=(
   'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
   'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'
   'xdg-desktop-portal-wlr: screen recording on wlroots compositors'
-  'gst-libav: H.264, HEVC and AAC in video previews, thumbnails and conversions'
+  'gst-libav: H.264 and AAC in video previews, thumbnails and conversions'
   'gst-plugins-bad: more decoders for previews and conversions (AV1 among them)'
   'gst-plugin-va: hardware-accelerated video'
   'tesseract: text recognition (OCR)'

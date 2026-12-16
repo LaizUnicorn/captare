@@ -185,12 +185,13 @@ Download a package from the [Releases page](../../releases):
 **Recording and the video tools** (GIF, WebP and APNG, conversions, thumbnails and the
 player) need no setup and no FFmpeg: they use Captare's own media helper, `captare-media`,
 which every package installs beside Captare. It is built from source with the x264, x265,
-libvpx, SVT-AV1, Opus, LAME and libwebp codecs. On Linux it records and decodes through
-GStreamer, which the packages install or recommend; on Windows through Media Foundation. VP9
-needs neither's decoder: Captare brings its own.
+libvpx, SVT-AV1, Opus, LAME, libwebp, dav1d and libde265 codecs. On Linux it records and
+decodes through GStreamer, which the packages install or recommend; on Windows through Media
+Foundation. Neither needs a decoder for HEVC, AV1, VP8 and VP9 video or AC-3 and E-AC-3
+sound: Captare brings its own.
 
 **Optional Helpers**, used when installed: GStreamer's PipeWire plugin (screen recording on
-Wayland) and `gst-libav` / `gstreamer1.0-libav` (H.264, HEVC and AAC in previews and
+Wayland) and `gst-libav` / `gstreamer1.0-libav` (H.264 and AAC in previews and
 conversions on Linux), `tesseract` (text recognition on Linux; Windows has its own) and
 your desktop's `xdg-desktop-portal` backend. [docs/desktops.md](docs/desktops.md) lists the exact
 packages for each desktop.
@@ -309,9 +310,9 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
   **[ureq](https://github.com/algesten/ureq)** with rustls for uploads.
 - **GStreamer** / **PipeWire** (Linux) and **Media Foundation** (Windows) for recording and
   decoding; **x264**, **x265**, **libvpx**, **SVT-AV1**, **Opus**, **LAME** and **libwebp**
-  for encoding, with parts of **FFmpeg** and **OpenJPEG** (JPEG 2000 decoding) ported to Rust
-  ([NOTICE](NOTICE)); **Tesseract**
-  for text recognition.
+  for encoding, and **libvpx**, **dav1d** and **libde265** for decoding, with parts of
+  **FFmpeg** and **OpenJPEG** (JPEG 2000 decoding) ported to Rust ([NOTICE](NOTICE));
+  **Tesseract** for text recognition.
 - Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
   coding assistant.
 

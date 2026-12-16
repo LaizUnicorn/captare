@@ -10,23 +10,32 @@
 /// Zero bytes kept after the data, enough for a 64-bit read at the furthest position.
 const PAD: usize = 16;
 
-pub(super) struct Bits {
+pub(in crate::audio) struct Bits {
     buf: Vec<u8>,
     size_bits: usize,
     pos: usize,
 }
 
 impl Bits {
-    pub(super) fn new(data: &[u8]) -> Bits {
+    pub(in crate::audio) fn new(data: &[u8]) -> Bits {
         let mut buf = Vec::with_capacity(data.len() + PAD);
         buf.extend_from_slice(data);
         buf.resize(data.len() + PAD, 0);
         Bits { buf, size_bits: data.len() * 8, pos: 0 }
     }
 
+    /// The first `size` bytes of `data`; what reads past them is the rest of `data`, as where
+    /// FFmpeg reads from a buffer it uses again.
+    pub(in crate::audio) fn within(data: &[u8], size: usize) -> Bits {
+        let size = size.min(data.len());
+        let mut buf = data[..data.len().min(size + PAD)].to_vec();
+        buf.resize(size + PAD, 0);
+        Bits { buf, size_bits: size * 8, pos: 0 }
+    }
+
     /// The next 32 bits (zeros past the end), without moving.
     #[inline]
-    pub(super) fn peek32(&self) -> u32 {
+    pub(in crate::audio) fn peek32(&self) -> u32 {
         let b = self.pos >> 3;
         let w = u64::from_be_bytes(self.buf[b..b + 8].try_into().unwrap());
         ((w << (self.pos & 7)) >> 32) as u32
@@ -34,56 +43,56 @@ impl Bits {
 
     /// `show_bits(n)`, n <= 32.
     #[inline]
-    pub(super) fn show(&self, n: u32) -> u32 {
+    pub(in crate::audio) fn show(&self, n: u32) -> u32 {
         if n == 0 { 0 } else { self.peek32() >> (32 - n) }
     }
 
     /// The checked skip: the position stops 8 bits past the end.
     #[inline]
-    pub(super) fn skip(&mut self, n: u32) {
+    pub(in crate::audio) fn skip(&mut self, n: u32) {
         self.pos = (self.pos + n as usize).min(self.size_bits + 8);
     }
 
     /// `get_bits(n)`, n <= 32.
     #[inline]
-    pub(super) fn get(&mut self, n: u32) -> u32 {
+    pub(in crate::audio) fn get(&mut self, n: u32) -> u32 {
         let v = self.show(n);
         self.skip(n);
         v
     }
 
     #[inline]
-    pub(super) fn get1(&mut self) -> u32 {
+    pub(in crate::audio) fn get1(&mut self) -> u32 {
         self.get(1)
     }
 
     /// `skip_bits_long`: clipped to [0, end + 8].
-    pub(super) fn skip_long(&mut self, n: i64) {
+    pub(in crate::audio) fn skip_long(&mut self, n: i64) {
         let p = (self.pos as i64 + n).clamp(0, self.size_bits as i64 + 8);
         self.pos = p as usize;
     }
 
     /// `get_bits_left`.
     #[inline]
-    pub(super) fn left(&self) -> i64 {
+    pub(in crate::audio) fn left(&self) -> i64 {
         self.size_bits as i64 - self.pos as i64
     }
 
     /// `get_bits_count`.
     #[inline]
-    pub(super) fn count(&self) -> usize {
+    pub(in crate::audio) fn count(&self) -> usize {
         self.pos
     }
 
     /// `align_get_bits`.
-    pub(super) fn align(&mut self) {
+    pub(in crate::audio) fn align(&mut self) {
         let n = (8 - (self.pos & 7)) & 7;
         self.skip(n as u32);
     }
 
     /// Back to a position `count` gave: reading ahead and coming back is what FFmpeg does by
     /// reading from a copy of the GetBitContext.
-    pub(super) fn set_pos(&mut self, pos: usize) {
+    pub(in crate::audio) fn set_pos(&mut self, pos: usize) {
         self.pos = pos.min(self.size_bits + 8);
     }
 }
@@ -99,7 +108,7 @@ struct Entry {
 
 /// A decoding table for a complete prefix code (every AAC codebook is complete, checked in
 /// the tests), so every bit pattern decodes as FFmpeg's GET_VLC decodes it.
-pub(super) struct Vlc {
+pub(in crate::audio) struct Vlc {
     root_bits: u32,
     max_len: u32,
     t: Vec<Entry>,
@@ -107,7 +116,7 @@ pub(super) struct Vlc {
 
 impl Vlc {
     /// `codes[i]` / `lens[i]` is the code of symbol `syms[i]`.
-    pub(super) fn new(codes: &[u32], lens: &[u8], syms: &[u16]) -> Vlc {
+    pub(in crate::audio) fn new(codes: &[u32], lens: &[u8], syms: &[u16]) -> Vlc {
         let max_len = *lens.iter().max().unwrap() as u32;
         let root_bits = max_len.min(9);
         let mut t = vec![Entry::default(); 1 << root_bits];
@@ -151,7 +160,7 @@ impl Vlc {
     /// `ff_vlc_init_tables_from_lengths` with symbols: `entries` are (symbol, code length) in
     /// the order the codes are assigned (each code follows the previous one in tree order),
     /// `offset` is added to every symbol. Read with [`Vlc::read_signed`].
-    pub(super) fn from_lengths(entries: &[(u8, u8)], offset: i8) -> Vlc {
+    pub(in crate::audio) fn from_lengths(entries: &[(u8, u8)], offset: i8) -> Vlc {
         let mut code = 0u64;
         let mut codes = Vec::with_capacity(entries.len());
         let mut lens = Vec::with_capacity(entries.len());
@@ -167,19 +176,19 @@ impl Vlc {
 
     /// `get_vlc2` of a table with signed symbols.
     #[inline]
-    pub(super) fn read_signed(&self, b: &mut Bits) -> i32 {
+    pub(in crate::audio) fn read_signed(&self, b: &mut Bits) -> i32 {
         self.read(b) as i16 as i32
     }
 
     /// Whether the code is complete (Kraft sum 1), so that every bit pattern decodes.
     #[cfg(test)]
-    pub(super) fn complete(lens: &[u8]) -> bool {
+    pub(in crate::audio) fn complete(lens: &[u8]) -> bool {
         lens.iter().map(|&l| 1u64 << (32 - l)).sum::<u64>() == 1 << 32
     }
 
     /// `get_vlc2`: the symbol of the next code.
     #[inline]
-    pub(super) fn read(&self, b: &mut Bits) -> u16 {
+    pub(in crate::audio) fn read(&self, b: &mut Bits) -> u16 {
         let v = b.peek32();
         let e = self.t[(v >> (32 - self.root_bits)) as usize];
         if e.len > 0 {

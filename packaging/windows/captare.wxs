@@ -84,6 +84,8 @@
       <File Id="LicSvtAv1" Name="svt-av1-LICENSE.txt" Source="third_party\codecs\svt-av1\LICENSE.md" />
       <File Id="LicOpus" Name="opus-COPYING.txt" Source="third_party\codecs\opus\COPYING" />
       <File Id="LicWebp" Name="libwebp-COPYING.txt" Source="third_party\codecs\libwebp\COPYING" />
+      <File Id="LicDav1d" Name="dav1d-COPYING.txt" Source="third_party\codecs\dav1d\COPYING" />
+      <File Id="LicDe265" Name="libde265-COPYING.txt" Source="third_party\codecs\libde265\COPYING" />
       <File Id="LicLame" Name="lame-COPYING.txt" Source="third_party\codecs\lame\COPYING" />
       <File Id="LicOpenjpeg" Name="openjpeg-LICENSE.txt" Source="crates\captare-media\src\jpeg2000\LICENSE" />
       <RemoveFolder Id="RemoveLicensesFolder" On="uninstall" />

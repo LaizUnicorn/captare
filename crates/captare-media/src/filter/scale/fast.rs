@@ -353,11 +353,11 @@ pub(super) fn run(p: &Plan, s: &SrcView, out: &mut VideoFrame, workers: usize) {
                 for (l, d, st) in [(&ul, &mut *ud, s1), (&vl, &mut *vd, s2)] {
                     let d = &mut d[(c - c0) * st..(c - c0) * st + cw];
                     if taps.len() == 1 {
-                        output::plane1(l[0], d);
+                        output::plane1(l[0], d, &output::PLAIN);
                     } else if (c << 1) + 2 < h {
-                        output::plane_x_mmx(taps, l, d);
+                        output::plane_x_mmx(taps, l, d, &output::PLAIN);
                     } else {
-                        output::plane_x_c(taps, l, d);
+                        output::plane_x_c(taps, l, d, &output::PLAIN);
                     }
                 }
             }

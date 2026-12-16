@@ -1,14 +1,16 @@
 //! Builds the codec libraries in third_party/codecs into static libraries linked into
-//! `captare-media`. Only what Captare uses is built: 8-bit encoders, VP9 (encoder and decoder),
-//! no command-line tools, tests or other bit depths.
+//! `captare-media`. Only what Captare uses is built: 8-bit encoders, and decoders for VP8, VP9
+//! (libvpx), AV1 (dav1d) and HEVC (libde265); no command-line tools, tests or other bit depths.
 //!
-//! Needs a C compiler (and C++ for x265), CMake (x265, SVT-AV1, Opus, libwebp) and, on x86_64,
+//! Needs a C compiler (and C++ for x265 and libde265), CMake (x265, SVT-AV1, Opus, libwebp) and, on x86_64,
 //! NASM for the assembly that makes the encoders fast. Without NASM the x86_64 build stops
 //! with a message, unless CAPTARE_CODECS_NO_ASM=1 asks for the slower C-only build.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod dav1d;
+mod de265;
 mod lame;
 mod opus;
 mod svtav1;
@@ -88,6 +90,8 @@ fn main() {
     vpx::build(&t);
     opus::build(&t);
     webp::build(&t);
+    dav1d::build(&t);
+    de265::build(&t);
 }
 
 /// NASM from $NASM, the PATH, or its usual place on Windows.

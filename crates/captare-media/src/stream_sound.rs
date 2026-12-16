@@ -6,11 +6,43 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::audio::aac::dec::AacDecoder;
-use crate::decode::AudioInfo;
+use crate::decode::{AudioInfo, OwnSound};
 use crate::demux::es::{Format, Frames};
 
 enum Dec {
-    Aac(Box<AacDecoder>),
+    Own(OwnSound),
+    /// MP3 by Windows' decoder: its transport and program stream readers take all MPEG audio for
+    /// MP2, and MP3 then gives no sound and no error.
+    #[cfg(windows)]
+    Mp3(Mp3),
+}
+
+#[cfg(windows)]
+struct Mp3 {
+    dec: crate::win::audio::MfAudioDecoder,
+    /// The first packet's time, and the samples given since: the decoder is some frames late.
+    from: Option<f64>,
+    given: u64,
+    ended: bool,
+}
+
+/// The sample rate and channels of the first MP3 frame in `b`.
+#[cfg(windows)]
+pub(crate) fn mp3_header(b: &[u8]) -> Option<(u32, u16)> {
+    b.windows(4).find_map(|h| {
+        if h[0] != 0xFF || h[1] & 0xE6 != 0xE2 || matches!(h[2] >> 4, 0 | 15) {
+            return None;
+        }
+        let rate = *[44100u32, 48000, 32000].get((h[2] >> 2 & 3) as usize)?;
+        // MPEG-1, MPEG-2 and 2.5.
+        let rate = match h[1] >> 3 & 3 {
+            3 => rate,
+            2 => rate / 2,
+            0 => rate / 4,
+            _ => return None,
+        };
+        Some((rate, if h[3] >> 6 == 3 { 1 } else { 2 }))
+    })
 }
 
 pub struct StreamSound {
@@ -24,33 +56,74 @@ pub struct StreamSound {
 impl StreamSound {
     /// `Ok(None)` when the file's sound is left to the system.
     pub fn open(path: &Path) -> Result<Option<StreamSound>> {
-        let Some(frames) = Frames::open(path)? else { return Ok(None) };
-        let dec = match &frames.format {
-            Format::Aac(asc) => Dec::Aac(Box::new(AacDecoder::new(asc)?)),
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let Some(mut frames) = Frames::open(path)? else { return Ok(None) };
+        #[cfg(windows)]
+        if let Format::Mpeg(3) = frames.format {
+            let Some((first, _)) = frames.next()? else { return Ok(None) };
+            let Some((sample_rate, channels)) = mp3_header(&first) else { return Ok(None) };
+            frames.seek(0.0)?;
+            let dec = crate::win::audio::MfAudioDecoder::new(crate::types::Codec::Mp3, sample_rate, channels, &[])?;
+            let (dec, duration) = (Dec::Mp3(Mp3 { dec, from: None, given: 0, ended: false }), frames.duration);
+            return Ok(Some(StreamSound { frames, dec, info: AudioInfo { sample_rate, channels, channel_mask: 0, codec: "mp3".into(), mix: None }, duration, first: None }));
+        }
+        let (dec, codec) = match &frames.format {
+            Format::Aac(asc) => (OwnSound::Aac(Box::new(AacDecoder::new(asc)?)), "aac".to_string()),
+            Format::Ac3 => (OwnSound::Ac3(Box::default()), crate::demux::es::sound_codec(path).filter(|c| c == "eac3").unwrap_or_else(|| "ac3".into())),
             _ => return Ok(None),
         };
         let duration = frames.duration;
-        let mut s = StreamSound { frames, dec, info: AudioInfo { sample_rate: 0, channels: 0, channel_mask: 0, codec: "aac".into() }, duration, first: None };
+        let mut s = StreamSound { frames, dec: Dec::Own(dec), info: AudioInfo { sample_rate: 0, channels: 0, channel_mask: 0, codec, mix: None }, duration, first: None };
         // What the decoder gives, not what the container says.
         s.first = s.next()?;
-        if s.first.is_none() {
-            return Ok(None);
-        }
-        let Dec::Aac(d) = &s.dec;
-        (s.info.sample_rate, s.info.channels, s.info.channel_mask) = (d.sample_rate(), d.channels(), d.channel_mask());
-        Ok(Some(s))
+        Ok(s.first.is_some().then_some(s))
     }
 
-    /// The next block of sound (interleaved) and its time, `None` at the end.
+    /// The next block of sound (interleaved) and its time, `None` at the end. `info` is what
+    /// it is.
     #[allow(clippy::should_implement_trait)] // fallible: not an Iterator
     pub fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
         if let Some(s) = self.first.take() {
             return Ok(Some(s));
         }
+        #[cfg_attr(not(windows), allow(clippy::infallible_destructuring_match))]
+        let dec = match &mut self.dec {
+            Dec::Own(d) => d,
+            #[cfg(windows)]
+            Dec::Mp3(m) => {
+                let rate = self.info.sample_rate as f64;
+                while !m.ended {
+                    let s = match self.frames.next()? {
+                        Some((data, time)) => {
+                            // A gap in the stream: the sound goes on at its new time.
+                            if m.from.is_none_or(|f| (f + m.given as f64 / rate - time).abs() > 0.3) {
+                                (m.from, m.given) = (Some(time), 0);
+                            }
+                            m.dec.decode(&data).unwrap_or_else(|e| {
+                                log::debug!("mp3 at {time:.3}: {e:#}");
+                                Vec::new()
+                            })
+                        }
+                        None => {
+                            m.ended = true;
+                            m.dec.flush()?
+                        }
+                    };
+                    if !s.is_empty() {
+                        let time = m.from.unwrap_or(0.0) + m.given as f64 / rate;
+                        m.given += s.len() as u64 / self.info.channels.max(1) as u64;
+                        return Ok(Some((s, time)));
+                    }
+                }
+                return Ok(None);
+            }
+        };
         while let Some((frame, time)) = self.frames.next()? {
-            let Dec::Aac(d) = &mut self.dec;
-            match d.decode(&frame) {
-                Ok(s) if !s.is_empty() => return Ok(Some((s, time))),
+            match dec.decode(&frame) {
+                Ok(s) if !s.is_empty() => {
+                    dec.update(&mut self.info);
+                    return Ok(Some((s, time)));
+                }
                 Ok(_) => {}
                 // FFmpeg reports a broken frame and goes on with the next one.
                 Err(e) => log::debug!("{} at {time:.3}: {e:#}", self.info.codec),
@@ -62,8 +135,14 @@ impl StreamSound {
     /// To somewhat before `secs`.
     pub fn seek(&mut self, secs: f64) -> Result<()> {
         self.first = None;
-        let Dec::Aac(d) = &mut self.dec;
-        d.flush();
+        match &mut self.dec {
+            Dec::Own(d) => d.flush(),
+            #[cfg(windows)]
+            Dec::Mp3(m) => {
+                m.dec.reset()?;
+                (m.from, m.given, m.ended) = (None, 0, false);
+            }
+        }
         self.frames.seek(secs)
     }
 }
@@ -84,10 +163,11 @@ mod tests {
 
     const VIDEO: [&str; 10] = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=6", "-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*(300*t+200*t*t))|0.3*sin(2*PI*500*t*t):s=48000:d=6"];
 
-    /// AAC from every container read here, sample for sample what FFmpeg's decoder gives, and
-    /// after a seek the same sound at the same time (without noise filling, which is random).
+    /// AAC and AC-3 from every container read here, sample for sample what FFmpeg's decoders
+    /// give, and after a seek the same sound at the same time (AAC without noise filling, which
+    /// is random, as is the noise AC-3 has in place of what it leaves out).
     #[test]
-    fn aac_is_ffmpegs() {
+    fn sound_is_ffmpegs() {
         let Some(ff) = ffmpeg() else { return };
         for (name, args) in [
             ("a.ts", vec!["-c:v", "libx264"]),
@@ -95,10 +175,16 @@ mod tests {
             ("c.m2ts", vec!["-c:v", "libx264", "-ac", "6", "-b:a", "320k"]),
             ("d.flv", vec!["-c:v", "libx264", "-ar", "44100"]),
             ("e.aac", vec!["-vn", "-ar", "32000"]),
+            ("f.ts", vec!["-c:v", "libx264", "-c:a", "ac3", "-ac", "6"]),
+            ("g.vob", vec!["-c:v", "mpeg2video", "-c:a", "ac3"]),
+            ("h.avi", vec!["-c:v", "mpeg4", "-c:a", "ac3", "-ac", "6"]),
+            ("i.ac3", vec!["-vn", "-c:a", "ac3"]),
+            ("j.eac3", vec!["-vn", "-c:a", "eac3", "-ac", "6"]),
+            ("k.ts", vec!["-c:v", "libx264", "-c:a", "eac3"]),
         ] {
             let f = ff.path(name);
-            ff.run(&[&VIDEO[..], &args[..], &["-c:a", "aac", "-aac_pns", "0", "-pix_fmt", "yuv420p", &f]].concat());
-            let want: Vec<f32> = ff.run(&["-v", "error", "-cpuflags", "0", "-i", &f, "-vn", "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            ff.run(&[&VIDEO[..], &["-c:a", "aac", "-aac_pns", "0"], &args[..], &["-pix_fmt", "yuv420p", &f]].concat());
+            let want: Vec<f32> = ff.run(&["-v", "error", "-cpuflags", "0", "-i", &f, "-vn", "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c) + 0.0).collect();
             let mut s = StreamSound::open(Path::new(&f)).unwrap().unwrap();
             let (got, first) = all(&mut s);
             eprintln!("{name}: {:?}, {} samples from {first:?}", s.info, got.len());
@@ -115,12 +201,50 @@ mod tests {
                 let skip = ((from - first.unwrap()) * rate).round() as usize;
                 let (a, b) = (&later[3 * 1024 * ch..], &got[(skip + 3 * 1024) * ch..]);
                 // FLV's times are in milliseconds.
-                let near = (0..=48).any(|n| [(n, 0), (0, n)].iter().any(|(x, y)| a[x * ch..].iter().zip(&b[y * ch..]).take(20_000).all(|(a, b)| (a - b).abs() < 1e-5)));
+                let noisy = s.info.codec != "aac";
+                let same = |a: &[f32], b: &[f32]| {
+                    if !noisy {
+                        return a.iter().zip(b).take(20_000).all(|(a, b)| (a - b).abs() < 1e-5);
+                    }
+                    let (e, all) = a.iter().zip(b).take(20_000).fold((0.0, 0.0), |(e, all), (a, b)| (e + (a - b).powi(2), all + b * b));
+                    e <= all * 1e-3
+                };
+                let near = (0..=48).any(|n| [(n, 0), (0, n)].iter().any(|(x, y)| same(&a[x * ch..], &b[y * ch..])));
                 assert!(near, "{name} from {at}: other sound");
             }
             // Past the end there is nothing.
             s.seek(60.0).unwrap();
             assert!(s.next().unwrap().is_none(), "{name}");
+        }
+    }
+
+    /// MP3 in transport and program streams, which Windows' own readers give no sound for.
+    #[cfg(windows)]
+    #[test]
+    fn mp3_in_streams_is_heard() {
+        let Some(ff) = ffmpeg() else { return };
+        for (name, args) in [("a.ts", &["-c:v", "libx264"][..]), ("b.ts", &["-c:v", "libx264", "-ac", "1", "-ar", "44100"]), ("c.m2ts", &["-vn", "-ar", "24000"]), ("d.mpg", &["-c:v", "mpeg2video", "-f", "vob"])] {
+            let f = ff.path(name);
+            ff.run(&[&VIDEO[..], &["-c:a", "libmp3lame", "-b:a", "160k"], args, &["-pix_fmt", "yuv420p", &f]].concat());
+            let want: Vec<f32> = ff.run(&["-v", "error", "-i", &f, "-vn", "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let mut s = StreamSound::open(Path::new(&f)).unwrap().unwrap();
+            let (got, first) = all(&mut s);
+            let ch = s.info.channels as usize;
+            let n = got.len().min(want.len());
+            let (e, power) = got[..n].iter().zip(&want[..n]).fold((0.0f64, 0.0f64), |(e, p), (a, b)| (e + (a - b).powi(2) as f64, p + b.powi(2) as f64));
+            let snr = 10.0 * (power / e).log10();
+            eprintln!("{name}: {:?}, {} samples from {first:?}, FFmpeg {}, {snr:.1} dB", s.info, got.len() / ch, want.len() / ch);
+            assert!(got.len().abs_diff(want.len()) <= 1152 * ch && snr > 80.0, "{name}: {} and {} samples, {snr:.1} dB", got.len(), want.len());
+            for at in [0.0, 1.37, 4.9] {
+                s.seek(at).unwrap();
+                let (later, from) = all(&mut s);
+                let from = from.unwrap();
+                assert!(from <= at.max(first.unwrap()) + 0.001 && from > at - 0.5, "{name}: landed at {from} for {at}");
+                let skip = ((from - first.unwrap()) * s.info.sample_rate as f64).round() as usize;
+                let (a, b) = (&later[4 * 1152 * ch..], &got[(skip + 4 * 1152) * ch..]);
+                let same = |x: usize, y: usize| a[x * ch..].iter().zip(&b[y * ch..]).take(20_000).all(|(a, b)| (a - b).abs() < 1e-3);
+                assert!((0..=2).any(|n| same(n, 0) || same(0, n)), "{name} from {at}: other sound");
+            }
         }
     }
 
@@ -133,7 +257,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) as usize % n.max(1)
         };
-        for (name, codec) in [("a.ts", "aac"), ("b.flv", "aac"), ("c.aac", "aac"), ("d.ts", "ac3"), ("e.vob", "ac3"), ("f.avi", "ac3"), ("g.ac3", "ac3"), ("h.eac3", "eac3")] {
+        for (name, codec) in [("a.ts", "aac"), ("b.flv", "aac"), ("c.aac", "aac"), ("d.ts", "ac3"), ("e.vob", "ac3"), ("f.avi", "ac3"), ("g.ac3", "ac3"), ("h.eac3", "eac3"), ("i.ts", "libmp3lame")] {
             let f = ff.path(name);
             let bare = !matches!(&name[2..], "ts" | "flv" | "vob" | "avi");
             let video: &[&str] = if bare { &["-vn"] } else { &["-c:v", if name.ends_with("vob") { "mpeg2video" } else { "libx264" }, "-b:v", "100k"] };

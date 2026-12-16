@@ -4,7 +4,7 @@
 //! `multiple_resample`, `invert_initial_buffer`, `resample_flush`), resample_template.c
 //! (`resample_common`, `resample_linear`), swresample.c (`resample`, `swr_convert`: input
 //! buffering, the flush at end of stream, whether to resample before or after rematrixing)
-//! and rematrix.c (`build_matrix` for the default layouts of 1-8 channels into stereo), with
+//! and rematrix.c (`build_matrix`), with
 //! libavutil/mathematics.c (`av_bessel_i0`) and rational.c (`av_reduce`). Settings are
 //! swresample's defaults: 32 taps, phase shift 10, linear interpolation, exact rationals,
 //! cutoff 0.97, Kaiser window with beta 9, float (FLTP) processing.
@@ -20,8 +20,6 @@ const FILTER_SIZE: i64 = 32;
 const PHASE_SHIFT: u32 = 10;
 const CUTOFF: f64 = 0.97;
 const KAISER_BETA: f64 = 9.0;
-/// `C_30DB`, stored by swresample's options as a float.
-const MIX_LEVEL_30DB: f64 = std::f32::consts::FRAC_1_SQRT_2 as f64;
 
 fn gcd(mut a: i64, mut b: i64) -> i64 {
     while b != 0 {
@@ -310,20 +308,42 @@ fn even(mask: u64) -> bool {
     mask == 0 || mask & (mask - 1) != 0
 }
 
-/// swresample's matrix (`swr_build_matrix2` with the default centre and surround levels,
-/// no LFE, no matrix encoding) from `in_ch` channels in the order of `in_mask`'s bits (0, or
-/// a mask that names a different count: FFmpeg's default layout for the count) into stereo
-/// (`rows[out][in]`); `None` when the counts are equal (no rematrixing). `maxval` is 1 when
-/// swresample gives integer samples (it then scales the matrix so no output can clip) and
-/// `INT_MAX` for float.
-fn stereo_matrix(in_ch: usize, in_mask: u64, out_ch: usize, maxval: f64) -> Result<Option<Vec<Vec<f32>>>> {
+/// `AVMatrixEncoding`, for what swresample makes of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Encoding {
+    None,
+    Dolby,
+    Dplii,
+}
+
+/// How channels are mixed down, when the sound itself says (`AVDownmixInfo`, as
+/// af_aresample.c hands it to swresample).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MixLevels {
+    pub center: f32,
+    pub surround: f32,
+    pub lfe: f32,
+    pub encoding: Encoding,
+}
+
+/// swresample's defaults: centre and surround at -3 dB, no LFE, no matrix encoding.
+const DEFAULT_MIX: MixLevels = MixLevels { center: std::f32::consts::FRAC_1_SQRT_2, surround: std::f32::consts::FRAC_1_SQRT_2, lfe: 0.0, encoding: Encoding::None };
+
+/// swresample's matrix (`swr_build_matrix2`) from `in_ch` channels in the order of `in_mask`'s
+/// bits (0, or a mask that names a different count: FFmpeg's default layout for the count)
+/// into `out_mask` (`rows[out][in]`); `None` when nothing is mixed. Without an `out_mask` the
+/// output is stereo, or the input's own layout. `maxval` is 1 when swresample gives integer
+/// samples (it then scales the matrix so no output can clip) and `INT_MAX` for float.
+fn mix_matrix((in_ch, in_mask): (usize, u64), (out_ch, out_mask): (usize, u64), mix: Option<MixLevels>, maxval: f64) -> Result<Option<Vec<Vec<f32>>>> {
     use ch::*;
-    if in_ch == out_ch {
+    if in_ch == out_ch && (out_mask == 0 || in_mask == 0 || in_mask == out_mask) {
         return Ok(None);
     }
-    if out_ch != 2 {
+    if out_ch != 2 && out_mask == 0 {
         bail!("mixing {in_ch} channels into {out_ch} is not supported (only stereo or unchanged)");
     }
+    let out_mask = if out_mask == 0 { STEREO } else { out_mask };
+    ensure!(out_mask.count_ones() as usize == out_ch, "{out_ch} channels are not the layout {out_mask:#x}");
     let mut in_mask = if in_mask != 0 && in_mask.count_ones() as usize == in_ch { in_mask } else { default_layout(in_ch) };
     ensure!(in_mask != 0, "{in_ch} input channels are not supported");
     // clean_layout: one channel that is not the centre is treated as mono
@@ -331,53 +351,28 @@ fn stereo_matrix(in_ch: usize, in_mask: u64, out_ch: usize, maxval: f64) -> Resu
         in_mask = FRONT_CENTER;
     }
     // clean_downmix: stereo downmix channels are mixed as stereo
-    if in_mask == STEREO_DOWNMIX {
+    if in_mask == STEREO_DOWNMIX && out_mask & STEREO_DOWNMIX == 0 {
         in_mask = STEREO;
     }
-    // sane_layout(in, mixed)
-    let sane = in_mask & SURROUND != 0
-        && [STEREO, SIDE_LEFT | SIDE_RIGHT, BACK_LEFT | BACK_RIGHT, FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER, TOP_FRONT_LEFT | TOP_FRONT_RIGHT, TOP_BACK_LEFT | TOP_BACK_RIGHT, TOP_SIDE_LEFT | TOP_SIDE_RIGHT, BOTTOM_FRONT_LEFT | BOTTOM_FRONT_RIGHT]
-            .iter()
-            .all(|&pair| even(in_mask & pair));
-    ensure!(sane, "the input channel layout {in_mask:#x} isn't supported");
-    let out_mask = STEREO;
-    let unaccounted = in_mask & !out_mask;
-    let clev = MIX_LEVEL_30DB;
-    let slev = MIX_LEVEL_30DB;
-    let lfe_mix_level = 0.0f64;
-    let sqrt1_2 = std::f64::consts::FRAC_1_SQRT_2;
-    // what each input position adds to (left, right): build_matrix's branches for a stereo
-    // output
-    let to_lr = |c: u64| -> (f64, f64) {
-        if c & in_mask & out_mask != 0 {
-            return if c == FRONT_LEFT { (1.0, 0.0) } else { (0.0, 1.0) };
-        }
-        if c & unaccounted == 0 {
-            return (0.0, 0.0);
-        }
-        match c {
-            FRONT_CENTER => {
-                let v = if in_mask & STEREO != 0 { clev } else { sqrt1_2 };
-                (v, v)
-            }
-            BACK_CENTER => (slev * sqrt1_2, slev * sqrt1_2),
-            BACK_LEFT | SIDE_LEFT | TOP_BACK_LEFT | TOP_SIDE_LEFT => (slev, 0.0),
-            BACK_RIGHT | SIDE_RIGHT | TOP_BACK_RIGHT | TOP_SIDE_RIGHT => (0.0, slev),
-            FRONT_LEFT_OF_CENTER | TOP_FRONT_LEFT | BOTTOM_FRONT_LEFT => (1.0, 0.0),
-            FRONT_RIGHT_OF_CENTER | TOP_FRONT_RIGHT | BOTTOM_FRONT_RIGHT => (0.0, 1.0),
-            TOP_FRONT_CENTER | BOTTOM_FRONT_CENTER => (clev, clev),
-            TOP_BACK_CENTER | TOP_CENTER => (0.5, 0.5),
-            LOW_FREQUENCY | LOW_FREQUENCY_2 => (lfe_mix_level * sqrt1_2, lfe_mix_level * sqrt1_2),
-            // the others (wide, surround direct, ...) are not mixed into stereo by FFmpeg
-            _ => (0.0, 0.0),
-        }
-    };
-    let mut m = vec![vec![0f64; in_ch]; 2];
-    for (j, bit) in (0..64).map(|b| 1u64 << b).filter(|b| in_mask & b != 0).enumerate() {
-        let (l, r) = to_lr(bit);
-        m[0][j] = l;
-        m[1][j] = r;
+    if in_mask == out_mask {
+        return Ok(None);
     }
+    // sane_layout(.., mixed)
+    let sane = |mask: u64| {
+        mask & SURROUND != 0
+            && [STEREO, SIDE_LEFT | SIDE_RIGHT, BACK_LEFT | BACK_RIGHT, FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER, TOP_FRONT_LEFT | TOP_FRONT_RIGHT, TOP_BACK_LEFT | TOP_BACK_RIGHT, TOP_SIDE_LEFT | TOP_SIDE_RIGHT, BOTTOM_FRONT_LEFT | BOTTOM_FRONT_RIGHT]
+                .iter()
+                .all(|&pair| even(mask & pair))
+    };
+    ensure!(sane(in_mask), "the input channel layout {in_mask:#x} isn't supported");
+    ensure!(sane(out_mask), "the output channel layout {out_mask:#x} isn't supported");
+    let mix = mix.unwrap_or(DEFAULT_MIX);
+    let m = build_matrix(in_mask, out_mask, mix);
+    let bits = |mask: u64| (0..64).filter(move |b| mask >> b & 1 != 0);
+    let cell = |o: usize, i: usize| -> f64 {
+        if o < NAMED && i < NAMED { m[o][i] } else { (o == i && in_mask & out_mask & (1 << i) != 0) as u8 as f64 }
+    };
+    let mut m: Vec<Vec<f64>> = bits(out_mask).map(|o| bits(in_mask).map(|i| cell(o, i)).collect()).collect();
     let maxcoef = m.iter().map(|row| row.iter().map(|c| c.abs()).sum::<f64>()).fold(0.0, f64::max);
     if maxcoef > maxval {
         let div = maxcoef / maxval;
@@ -388,9 +383,247 @@ fn stereo_matrix(in_ch: usize, in_mask: u64, out_ch: usize, maxval: f64) -> Resu
     Ok(Some(m.into_iter().map(|row| row.into_iter().map(|c| c as f32).collect()).collect()))
 }
 
+/// `NUM_NAMED_CHANNELS`
+const NAMED: usize = 41;
+
+/// `build_matrix`: what each input position (by its bit's number) adds to each output one.
+fn build_matrix(in_mask: u64, out_mask: u64, mix: MixLevels) -> Box<[[f64; NAMED]; NAMED]> {
+    use ch::*;
+    use std::f64::consts::{FRAC_1_SQRT_2 as HALF, SQRT_2};
+    const SQRT3_2: f64 = 1.224_744_871_391_589;
+    let sqrt2_3 = (2f64 / 3.0).sqrt();
+    let sqrt1_3 = (1f64 / 3.0).sqrt();
+    let (center, surround, lfe) = (mix.center as f64, mix.surround as f64, mix.lfe as f64);
+    let mut m = Box::new([[0f64; NAMED]; NAMED]);
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = (in_mask & out_mask & (1 << i) != 0) as u8 as f64;
+    }
+    // A middle that is there already, and gets a pair mixed into it.
+    for (middle, pair) in [(FRONT_CENTER, STEREO), (TOP_FRONT_CENTER, TOP_FRONT_LEFT), (BOTTOM_FRONT_CENTER, BOTTOM_FRONT_LEFT)] {
+        if in_mask & out_mask & middle != 0 && in_mask & !out_mask & pair != 0 {
+            let i = middle.trailing_zeros() as usize;
+            m[i][i] = center * SQRT_2;
+        }
+    }
+    let mut add = |out: u64, from: u64, v: f64| m[out.trailing_zeros() as usize][from.trailing_zeros() as usize] += v;
+    let left = |c: u64| in_mask & !out_mask & c != 0;
+    let has = |c: u64| out_mask & c == c;
+    // Both of a pair, each into its own side.
+    macro_rules! pair {
+        ($ol:expr, $or:expr, $il:expr, $ir:expr, $v:expr) => {{
+            add($ol, $il, $v);
+            add($or, $ir, $v);
+        }};
+    }
+    // What is in the middle into both of a pair, or both of a pair into the middle.
+    macro_rules! spread {
+        ($ol:expr, $or:expr, $i:expr, $v:expr) => {{
+            add($ol, $i, $v);
+            add($or, $i, $v);
+        }};
+    }
+    macro_rules! join {
+        ($o:expr, $il:expr, $ir:expr, $v:expr) => {{
+            add($o, $il, $v);
+            add($o, $ir, $v);
+        }};
+    }
+    if left(FRONT_CENTER) && has(STEREO) {
+        spread!(FRONT_LEFT, FRONT_RIGHT, FRONT_CENTER, if in_mask & STEREO != 0 { center } else { HALF });
+    }
+    if left(STEREO) && has(FRONT_CENTER) {
+        join!(FRONT_CENTER, FRONT_LEFT, FRONT_RIGHT, HALF);
+    }
+    if left(BACK_CENTER) {
+        if has(BACK_LEFT) {
+            spread!(BACK_LEFT, BACK_RIGHT, BACK_CENTER, HALF);
+        } else if has(SIDE_LEFT) {
+            spread!(SIDE_LEFT, SIDE_RIGHT, BACK_CENTER, HALF);
+        } else if has(FRONT_LEFT) {
+            if mix.encoding != Encoding::None {
+                let v = if left(BACK_LEFT | SIDE_LEFT) { surround * HALF } else { surround };
+                add(FRONT_LEFT, BACK_CENTER, -v);
+                add(FRONT_RIGHT, BACK_CENTER, v);
+            } else {
+                spread!(FRONT_LEFT, FRONT_RIGHT, BACK_CENTER, surround * HALF);
+            }
+        } else if has(FRONT_CENTER) {
+            add(FRONT_CENTER, BACK_CENTER, surround * HALF);
+        }
+    }
+    // The surround channels into the front ones.
+    macro_rules! encode {
+        ($l:expr, $r:expr) => {
+            match mix.encoding {
+                Encoding::Dolby => {
+                    join!(FRONT_LEFT, $l, $r, -(surround * HALF));
+                    join!(FRONT_RIGHT, $l, $r, surround * HALF);
+                }
+                Encoding::Dplii => {
+                    add(FRONT_LEFT, $l, -(surround * SQRT3_2));
+                    add(FRONT_LEFT, $r, -(surround * HALF));
+                    add(FRONT_RIGHT, $l, surround * HALF);
+                    add(FRONT_RIGHT, $r, surround * SQRT3_2);
+                }
+                Encoding::None => pair!(FRONT_LEFT, FRONT_RIGHT, $l, $r, surround),
+            }
+        };
+    }
+    if left(BACK_LEFT) {
+        if has(BACK_CENTER) {
+            join!(BACK_CENTER, BACK_LEFT, BACK_RIGHT, HALF);
+        } else if has(SIDE_LEFT) {
+            pair!(SIDE_LEFT, SIDE_RIGHT, BACK_LEFT, BACK_RIGHT, if in_mask & SIDE_LEFT != 0 { HALF } else { 1.0 });
+        } else if has(FRONT_LEFT) {
+            encode!(BACK_LEFT, BACK_RIGHT);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, BACK_LEFT, BACK_RIGHT, surround * HALF);
+        }
+    }
+    if left(SIDE_LEFT) {
+        if has(BACK_LEFT) {
+            pair!(BACK_LEFT, BACK_RIGHT, SIDE_LEFT, SIDE_RIGHT, if in_mask & BACK_LEFT != 0 { HALF } else { 1.0 });
+        } else if has(BACK_CENTER) {
+            join!(BACK_CENTER, SIDE_LEFT, SIDE_RIGHT, HALF);
+        } else if has(FRONT_LEFT) {
+            encode!(SIDE_LEFT, SIDE_RIGHT);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, SIDE_LEFT, SIDE_RIGHT, surround * HALF);
+        }
+    }
+    if left(FRONT_LEFT_OF_CENTER) {
+        if has(FRONT_LEFT) {
+            pair!(FRONT_LEFT, FRONT_RIGHT, FRONT_LEFT_OF_CENTER, FRONT_RIGHT_OF_CENTER, 1.0);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, FRONT_LEFT_OF_CENTER, FRONT_RIGHT_OF_CENTER, HALF);
+        }
+    }
+    if left(TOP_FRONT_LEFT) {
+        if has(TOP_FRONT_CENTER) {
+            join!(TOP_FRONT_CENTER, TOP_FRONT_LEFT, TOP_FRONT_RIGHT, HALF);
+        } else if has(FRONT_LEFT) {
+            pair!(FRONT_LEFT, FRONT_RIGHT, TOP_FRONT_LEFT, TOP_FRONT_RIGHT, 1.0);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, TOP_FRONT_LEFT, TOP_FRONT_RIGHT, HALF);
+        }
+    }
+    if left(TOP_FRONT_CENTER) {
+        if has(TOP_FRONT_LEFT) {
+            spread!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_FRONT_CENTER, HALF);
+        } else if has(FRONT_CENTER) {
+            add(FRONT_CENTER, TOP_FRONT_CENTER, 1.0);
+        } else if has(FRONT_LEFT) {
+            spread!(FRONT_LEFT, FRONT_RIGHT, TOP_FRONT_CENTER, center);
+        }
+    }
+    if left(TOP_BACK_LEFT) {
+        if has(TOP_BACK_CENTER) {
+            join!(TOP_BACK_CENTER, TOP_BACK_LEFT, TOP_BACK_RIGHT, HALF);
+        } else if has(TOP_FRONT_LEFT) {
+            pair!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_BACK_LEFT, TOP_BACK_RIGHT, HALF);
+        } else if has(BACK_LEFT) {
+            pair!(BACK_LEFT, BACK_RIGHT, TOP_BACK_LEFT, TOP_BACK_RIGHT, 1.0);
+        } else if has(SIDE_LEFT) {
+            pair!(SIDE_LEFT, SIDE_RIGHT, TOP_BACK_LEFT, TOP_BACK_RIGHT, 1.0);
+        } else if has(FRONT_LEFT) {
+            pair!(FRONT_LEFT, FRONT_RIGHT, TOP_BACK_LEFT, TOP_BACK_RIGHT, surround);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, TOP_BACK_LEFT, TOP_BACK_RIGHT, surround * HALF);
+        }
+    }
+    if left(TOP_BACK_CENTER) {
+        if has(TOP_BACK_LEFT) {
+            spread!(TOP_BACK_LEFT, TOP_BACK_RIGHT, TOP_BACK_CENTER, HALF);
+        } else if has(BACK_LEFT) {
+            spread!(BACK_LEFT, BACK_RIGHT, TOP_BACK_CENTER, HALF);
+        } else if has(SIDE_LEFT) {
+            spread!(SIDE_LEFT, SIDE_RIGHT, TOP_BACK_CENTER, HALF);
+        } else if has(FRONT_LEFT) {
+            spread!(FRONT_LEFT, FRONT_RIGHT, TOP_BACK_CENTER, 0.5);
+        } else if has(FRONT_CENTER) {
+            add(FRONT_CENTER, TOP_BACK_CENTER, 0.5);
+        }
+    }
+    if left(TOP_SIDE_LEFT) {
+        if has(TOP_FRONT_LEFT | TOP_BACK_CENTER) {
+            pair!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, sqrt2_3);
+            join!(TOP_BACK_CENTER, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, sqrt1_3);
+        } else if has(TOP_FRONT_LEFT | TOP_BACK_LEFT) {
+            pair!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+            pair!(TOP_BACK_LEFT, TOP_BACK_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+        } else if has(TOP_FRONT_LEFT) && (has(BACK_LEFT) || has(SIDE_LEFT)) {
+            pair!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+            if has(BACK_LEFT) {
+                pair!(BACK_LEFT, BACK_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+            } else {
+                pair!(SIDE_LEFT, SIDE_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+            }
+        } else if has(SIDE_LEFT) {
+            pair!(SIDE_LEFT, SIDE_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, 1.0);
+        } else if has(FRONT_LEFT) {
+            pair!(FRONT_LEFT, FRONT_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, surround);
+            if has(BACK_LEFT) {
+                pair!(BACK_LEFT, BACK_RIGHT, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, HALF);
+            }
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, TOP_SIDE_LEFT, TOP_SIDE_RIGHT, surround * HALF);
+        }
+    }
+    if left(TOP_CENTER) {
+        if has(TOP_FRONT_LEFT | TOP_BACK_LEFT) {
+            spread!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_CENTER, 0.5);
+            spread!(TOP_BACK_LEFT, TOP_BACK_RIGHT, TOP_CENTER, 0.5);
+        } else if has(TOP_FRONT_LEFT | TOP_BACK_CENTER) {
+            spread!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_CENTER, sqrt1_3);
+            add(TOP_BACK_CENTER, TOP_CENTER, sqrt1_3);
+        } else if has(TOP_FRONT_LEFT) || has(FRONT_LEFT) {
+            if has(TOP_FRONT_LEFT) && (has(BACK_LEFT) || has(SIDE_LEFT)) {
+                spread!(TOP_FRONT_LEFT, TOP_FRONT_RIGHT, TOP_CENTER, 0.5);
+            } else {
+                spread!(FRONT_LEFT, FRONT_RIGHT, TOP_CENTER, 0.5);
+            }
+            if has(BACK_LEFT) {
+                spread!(BACK_LEFT, BACK_RIGHT, TOP_CENTER, 0.5);
+            } else if has(SIDE_LEFT) {
+                spread!(SIDE_LEFT, SIDE_RIGHT, TOP_CENTER, 0.5);
+            }
+        } else if has(FRONT_CENTER) {
+            add(FRONT_CENTER, TOP_CENTER, 0.5);
+        }
+    }
+    if left(BOTTOM_FRONT_CENTER) {
+        if has(FRONT_CENTER) {
+            add(FRONT_CENTER, BOTTOM_FRONT_CENTER, 1.0);
+        } else if has(FRONT_LEFT) {
+            spread!(FRONT_LEFT, FRONT_RIGHT, BOTTOM_FRONT_CENTER, center);
+        }
+    }
+    if left(BOTTOM_FRONT_LEFT) {
+        if has(BOTTOM_FRONT_CENTER) {
+            join!(BOTTOM_FRONT_CENTER, BOTTOM_FRONT_LEFT, BOTTOM_FRONT_RIGHT, HALF);
+        } else if has(FRONT_LEFT) {
+            pair!(FRONT_LEFT, FRONT_RIGHT, BOTTOM_FRONT_LEFT, BOTTOM_FRONT_RIGHT, 1.0);
+        } else if has(FRONT_CENTER) {
+            join!(FRONT_CENTER, BOTTOM_FRONT_LEFT, BOTTOM_FRONT_RIGHT, HALF);
+        }
+    }
+    for low in [LOW_FREQUENCY, LOW_FREQUENCY_2] {
+        if left(low) {
+            if low == LOW_FREQUENCY_2 && has(LOW_FREQUENCY) {
+                add(LOW_FREQUENCY, LOW_FREQUENCY_2, HALF);
+            } else if has(FRONT_CENTER) {
+                add(FRONT_CENTER, low, lfe);
+            } else if has(FRONT_LEFT) {
+                spread!(FRONT_LEFT, FRONT_RIGHT, low, lfe * HALF);
+            }
+        }
+    }
+    m
+}
+
 /// The matrix for float samples and FFmpeg's default layout of `in_ch` channels.
 fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> {
-    stereo_matrix(in_ch, 0, out_ch, i32::MAX as f64)
+    mix_matrix((in_ch, 0), (out_ch, 0), None, i32::MAX as f64)
 }
 
 /// Mixes interleaved audio of `in_ch` channels into stereo with swresample's default
@@ -398,11 +631,13 @@ fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> 
 pub fn downmix_to_stereo(samples: &[f32], channels: usize) -> Result<Vec<f32>> {
     match default_matrix(channels, 2)? {
         None => Ok(samples.to_vec()),
-        Some(m) => Ok(apply_matrix(&m, samples, channels)),
+        Some(m) => Ok(apply_matrix(&m, samples, channels, false)),
     }
 }
 
-fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize) -> Vec<f32> {
+/// `middle_first`: the centre and the LFE are added up before the rest (`mix6to2` and
+/// `mix8to2`), which rounds differently.
+fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize, middle_first: bool) -> Vec<f32> {
     let out_ch = m.len();
     let frames = samples.len() / in_ch;
     let mut out = vec![0f32; frames * out_ch];
@@ -410,8 +645,13 @@ fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize) -> Vec<f32> {
         let src = &samples[f * in_ch..(f + 1) * in_ch];
         for (o, row) in m.iter().enumerate() {
             let mut v = 0f32;
-            for (s, c) in src.iter().zip(row) {
-                v += s * c;
+            if middle_first {
+                v = src[2] * row[2] + src[3] * row[3];
+            }
+            for (i, (s, c)) in src.iter().zip(row).enumerate() {
+                if !(middle_first && (i == 2 || i == 3)) {
+                    v += s * c;
+                }
             }
             out[f * out_ch + o] = v;
         }
@@ -428,6 +668,7 @@ pub struct Resampler {
     in_channels: usize,
     out_channels: usize,
     matrix: Option<Vec<Vec<f32>>>,
+    middle_first: bool,
     resample_first: bool,
     pp: Option<Polyphase>,
     /// Planar unconsumed input (after the initial mirror once started).
@@ -455,9 +696,22 @@ impl Resampler {
     /// bits in the order of the samples; 0 when unknown) and `int_output` when the mixed
     /// samples are made 16-bit, where swresample scales the mix so it can't clip.
     pub fn with_layout(in_rate: u32, out_rate: u32, in_channels: usize, in_mask: u64, out_channels: usize, int_output: bool) -> Result<Resampler> {
+        Resampler::mixing((in_rate, in_channels, in_mask), (out_rate, out_channels, 0), None, int_output)
+    }
+
+    /// As `with_layout`, into the positions `out_mask` (0: stereo, or the input's own) and
+    /// mixed with the levels the sound itself asks for.
+    pub fn mixing((in_rate, in_channels, in_mask): (u32, usize, u64), (out_rate, out_channels, out_mask): (u32, usize, u64), mix: Option<MixLevels>, int_output: bool) -> Result<Resampler> {
         ensure!(in_rate > 0 && out_rate > 0, "invalid sample rate");
         ensure!(in_channels > 0 && out_channels > 0, "invalid channel count");
-        let matrix = stereo_matrix(in_channels, in_mask, out_channels, if int_output { 1.0 } else { i32::MAX as f64 })?;
+        let matrix = mix_matrix((in_channels, in_mask), (out_channels, out_mask), mix, if int_output { 1.0 } else { i32::MAX as f64 })?;
+        // `get_mix_any_func`: 5.1 and 7.1 into stereo, each side from its own side.
+        let positions = if in_mask.count_ones() as usize == in_channels { in_mask } else { ch::default_layout(in_channels) };
+        let (sides, backs) = (ch::SIDE_LEFT | ch::SIDE_RIGHT, ch::BACK_LEFT | ch::BACK_RIGHT);
+        let middle_first = [sides, backs, sides | backs].contains(&(positions & !(ch::SURROUND | ch::LOW_FREQUENCY)))
+            && positions & (ch::SURROUND | ch::LOW_FREQUENCY) == ch::SURROUND | ch::LOW_FREQUENCY
+            && (out_mask == 0 || out_mask == ch::STEREO)
+            && matrix.as_ref().is_some_and(|m| m.len() == 2 && m[0][2..4] == m[1][2..4] && (0..in_channels).filter(|i| !(2..4).contains(i)).all(|i| m[1 - i % 2][i] == 0.0));
         let resample_first =
             (out_channels as f64 / in_channels as f64) - 1.0 < out_rate as f64 / in_rate as f64 - 1.0;
         let pp = if in_rate != out_rate { Some(Polyphase::new(in_rate, out_rate)?) } else { None };
@@ -469,6 +723,7 @@ impl Resampler {
             in_channels,
             out_channels,
             matrix,
+            middle_first,
             resample_first,
             pp,
             buf: vec![Vec::new(); res_ch],
@@ -500,7 +755,7 @@ impl Resampler {
         let mixed;
         let input = match (&self.matrix, self.resample_first) {
             (Some(m), false) => {
-                mixed = apply_matrix(m, samples, self.in_channels);
+                mixed = apply_matrix(m, samples, self.in_channels, self.middle_first);
                 &mixed[..]
             }
             _ => samples,
@@ -541,7 +796,7 @@ impl Resampler {
 
     fn post_mix(&self, out: Vec<f32>) -> Vec<f32> {
         match (&self.matrix, self.resample_first) {
-            (Some(m), true) => apply_matrix(m, &out, self.in_channels),
+            (Some(m), true) => apply_matrix(m, &out, self.in_channels, self.middle_first),
             _ => out,
         }
     }
@@ -672,24 +927,24 @@ mod tests {
         let r = |v: f32| (v * 1e6).round() / 1e6;
         let half = r(std::f32::consts::FRAC_1_SQRT_2);
         // 5.1 into float: centre and surrounds at -3 dB, LFE dropped, nothing scaled
-        let m = stereo_matrix(6, 0, 2, i32::MAX as f64).unwrap().unwrap();
+        let m = mix_matrix((6, 0), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         assert_eq!(m[0].iter().map(|&v| r(v)).collect::<Vec<_>>(), [1.0, 0.0, half, 0.0, half, 0.0]);
         // into 16-bit: scaled so the largest row sums to one (1 + 2 x 0.7071)
-        let m = stereo_matrix(6, 0, 2, 1.0).unwrap().unwrap();
-        assert_eq!(r(m[0][0]), r(1.0 / (1.0 + 2.0 * MIX_LEVEL_30DB as f32)));
+        let m = mix_matrix((6, 0), (2, 0), None, 1.0).unwrap().unwrap();
+        assert_eq!(r(m[0][0]), r(1.0 / (1.0 + 2.0 * std::f32::consts::FRAC_1_SQRT_2)));
         // three channels: FFmpeg's default is 2.1 (LFE dropped); AAC's 3.0 has a centre
-        let m = stereo_matrix(3, 0, 2, i32::MAX as f64).unwrap().unwrap();
+        let m = mix_matrix((3, 0), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         assert_eq!(m[0], [1.0, 0.0, 0.0]);
-        let m = stereo_matrix(3, SURROUND, 2, i32::MAX as f64).unwrap().unwrap();
+        let m = mix_matrix((3, SURROUND), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         assert_eq!(r(m[0][2]), half);
         // front left/right of centre go to their side at full level
-        let m = stereo_matrix(6, SURROUND | LOW_FREQUENCY | FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER, 2, i32::MAX as f64).unwrap().unwrap();
+        let m = mix_matrix((6, SURROUND | LOW_FREQUENCY | FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         assert_eq!((m[0][4], m[1][5], m[0][5]), (1.0, 1.0, 0.0));
         // mono to both sides at -3 dB; a lone non-centre channel is treated as mono
-        assert_eq!(r(stereo_matrix(1, FRONT_LEFT, 2, 1.0).unwrap().unwrap()[1][0]), half);
+        assert_eq!(r(mix_matrix((1, FRONT_LEFT), (2, 0), None, 1.0).unwrap().unwrap()[1][0]), half);
         assert_eq!(describe(SURROUND | LOW_FREQUENCY | FRONT_LEFT_OF_CENTER | FRONT_RIGHT_OF_CENTER), "FL+FR+FC+LFE+FLC+FRC");
         // an asymmetric layout is refused, as swresample refuses it
-        assert!(stereo_matrix(3, STEREO | BACK_LEFT, 2, 1.0).is_err());
+        assert!(mix_matrix((3, STEREO | BACK_LEFT), (2, 0), None, 1.0).is_err());
     }
     use crate::filter::reftool;
 

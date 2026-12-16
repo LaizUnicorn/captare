@@ -15,10 +15,11 @@ About page and, when there is an update, in the update window.
 ### Improved
 - JPEG 2000 pictures (.jp2, .j2k, .j2c) open with Captare's own decoder, a Rust port of
   OpenJPEG, on Windows and Linux alike; raw .j2k and .j2c codestreams open too
-- VP9 videos, Captare's own WebM recordings included, open without a decoder from the
-  system (on Windows, the Microsoft Store's VP9 extension)
-- Converting a video this computer can't decode fails with a message that says so, instead
-  of leaving the pictures out
+- HEVC (H.265), AV1, VP8 and VP9 videos and AC-3 and E-AC-3 (Dolby Digital) sound open
+  with Captare's own decoders, Captare's own recordings and conversions included. Nothing
+  from the system is needed, such as the Microsoft Store's video extensions on Windows
+- Converting a video this computer can't decode the pictures or the sound of fails with a
+  message that says so, instead of leaving them out
 
 ## 0.1.19 - 2026-12-14
 

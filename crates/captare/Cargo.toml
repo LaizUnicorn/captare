@@ -110,6 +110,8 @@ assets = [
   ["../../third_party/codecs/svt-av1/LICENSE.md", "usr/share/doc/captare/codecs/svt-av1/LICENSE.md", "644"],
   ["../../third_party/codecs/opus/COPYING", "usr/share/doc/captare/codecs/opus/COPYING", "644"],
   ["../../third_party/codecs/libwebp/COPYING", "usr/share/doc/captare/codecs/libwebp/COPYING", "644"],
+  ["../../third_party/codecs/dav1d/COPYING", "usr/share/doc/captare/codecs/dav1d/COPYING", "644"],
+  ["../../third_party/codecs/libde265/COPYING", "usr/share/doc/captare/codecs/libde265/COPYING", "644"],
   ["../../third_party/codecs/lame/COPYING", "usr/share/doc/captare/codecs/lame/COPYING", "644"],
   ["../../crates/captare-media/src/jpeg2000/LICENSE", "usr/share/doc/captare/openjpeg/LICENSE", "644"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],

@@ -9,7 +9,7 @@ FFmpeg (https://ffmpeg.org)
   Matroska/WebM demuxers, the MP4, Matroska/WebM, Ogg and MP3 muxers, the AAC encoder,
   the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
   float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
-  tables),
+  tables), the AC-3 and E-AC-3 decoder,
   the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
   GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file
@@ -33,7 +33,12 @@ third_party/codecs (each with its licence text there):
   SVT-AV1   BSD 3-Clause Clear                  third_party/codecs/svt-av1/LICENSE.md
   Opus      BSD 3-Clause                        third_party/codecs/opus/COPYING
   libwebp   BSD 3-Clause                        third_party/codecs/libwebp/COPYING
+  dav1d     BSD 2-Clause                        third_party/codecs/dav1d/COPYING
+  libde265  GNU LGPL version 3 or later         third_party/codecs/libde265/COPYING
   LAME      GNU LGPL version 2 or later         third_party/codecs/lame/COPYING
+
+libde265 is built with corrections and AVX2 code of Captare's own (build/de265.rs and
+shim/de265-*.cc in crates/captare-codecs, under libde265's licence).
 
 The libraries the helper loads from the system at run time (Media Foundation on
 Windows; GStreamer, PipeWire and PulseAudio on Linux) are not part of Captare.

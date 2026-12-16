@@ -6,8 +6,8 @@
 #
 # For each of x86_64 (x86_64-linux-gcc), aarch64 (arm64-linux-gcc) and generic (generic-gnu,
 # the C-only build) it runs configure with Captare's feature set, then
-# `make libvpx_srcs.txt vp9_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h vpx_version.h`, and copies
-# vpx_config.h, the three *_rtcd.h and the .c/.asm entries of libvpx_srcs.txt (sources.txt)
+# `make libvpx_srcs.txt vp8_rtcd.h vp9_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h vpx_version.h`, and copies
+# vpx_config.h, the four *_rtcd.h and the .c/.asm entries of libvpx_srcs.txt (sources.txt)
 # here. build/vpx.rs rewrites the OS/compiler lines of vpx_config.h (INLINE, HAVE_PTHREAD_H,
 # HAVE_PTHREAD_SETNAME_NP, HAVE_UNISTD_H, CONFIG_GCC, CONFIG_MSVS) for the target, so one copy
 # per architecture serves Linux and Windows.
@@ -22,7 +22,7 @@ SRC=$(realpath "${1:-$(dirname "$0")/../../../third_party/codecs/libvpx}")
 OUT=$(realpath "$(dirname "$0")")
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-FLAGS="--disable-vp8 --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic --enable-runtime-cpu-detect --enable-multithread"
+FLAGS="--enable-vp8 --disable-vp8-encoder --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic --enable-runtime-cpu-detect --enable-multithread --size-limit=16384x16384"
 
 # A copy with LF line endings (a Windows checkout may have CRLF, which perl and sh refuse).
 cp -r "$SRC" "$W/src"
@@ -52,10 +52,10 @@ for p in x86_64:x86_64-linux-gcc aarch64:arm64-linux-gcc generic:generic-gnu; do
     cd "$W/b-$target"
     if [ "$name" = aarch64 ]; then export PATH="$W/fake:$PATH" CROSS=aarch64-linux-gnu-; fi
     ../src/configure --target=$target $FLAGS > configure.log 2>&1 || { tail -30 config.log; exit 1; }
-    make libvpx_srcs.txt vp9_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h vpx_version.h > make.log 2>&1 || { cat make.log; exit 1; }
+    make libvpx_srcs.txt vp8_rtcd.h vp9_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h vpx_version.h > make.log 2>&1 || { cat make.log; exit 1; }
   )
   mkdir -p "$OUT/$name"
-  cp "$W/b-$target"/{vpx_config.h,vp9_rtcd.h,vpx_dsp_rtcd.h,vpx_scale_rtcd.h} "$OUT/$name/"
+  cp "$W/b-$target"/{vpx_config.h,vp8_rtcd.h,vp9_rtcd.h,vpx_dsp_rtcd.h,vpx_scale_rtcd.h} "$OUT/$name/"
   grep -E '\.(c|asm|S)$' "$W/b-$target/libvpx_srcs.txt" | grep -v '^vpx_config\.c$' > "$OUT/$name/sources.txt"
   echo "$name: $(wc -l < "$OUT/$name/sources.txt") sources"
 done

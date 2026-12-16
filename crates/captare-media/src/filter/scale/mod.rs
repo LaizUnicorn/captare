@@ -141,13 +141,9 @@ pub struct ScaleOptions {
     /// (`yuv2rgb24_{X,2,1}_c`); the unscaled 4:2:0 converter (`ff_yuv_420_rgb24_ssse3`)
     /// rounds as its RGB32 sibling does.
     pub rgb24: bool,
-}
-
-fn chroma_sub(f: PixelFormat) -> (u32, u32) {
-    match f {
-        PixelFormat::Yuv420p | PixelFormat::Nv12 => (1, 1),
-        PixelFormat::Bgra | PixelFormat::Yuv444p => (0, 0),
-    }
+    /// YUV to YUV where both sides are full range (the range isn't converted). Only matters
+    /// for the luma of sources deeper than 8 bits copied at their own size.
+    pub full_to_full: bool,
 }
 
 fn ceil_rshift(v: u32, s: u32) -> u32 {
@@ -168,6 +164,9 @@ enum Packed {
 #[derive(Debug, Clone)]
 enum Mode {
     Copy,
+    /// Planes of the same layout brought to 8 bits with an ordered dither
+    /// (`planarCopyWrapper`); whether the luma is full range.
+    Dither(bool),
     Yuv420pToNv12,
     Nv12ToYuv420p,
     /// swscale's special unscaled YUV 4:2:0 -> RGB converter (`ff_yuv2rgb_get_func_ptr`).
@@ -198,6 +197,8 @@ struct Plan {
     hchr_id: bool,
     /// BGRA in, YUV out, luma unscaled: luma goes straight from pixels to bytes.
     fused_luma: bool,
+    /// Gray in (always full range to swscale), limited range YUV out.
+    gray_to_limited: bool,
 }
 
 /// A configured conversion from one picture size and format to another.
@@ -240,7 +241,10 @@ impl Scaler {
     ) -> Result<Scaler> {
         ensure!(src_w > 0 && src_h > 0 && dst_w > 0 && dst_h > 0, "{src_w}x{src_h} -> {dst_w}x{dst_h} is invalid scaling dimension");
         ensure!(src_w < 1 << 16 && src_h < 1 << 16 && dst_w < 1 << 16 && dst_h < 1 << 16, "picture too large");
-        let src_yuv = src_fmt != PixelFormat::Bgra;
+        ensure!(matches!(dst_fmt, PixelFormat::Bgra | PixelFormat::Yuv420p | PixelFormat::Nv12 | PixelFormat::Yuv444p), "{dst_fmt:?} is not a format to convert to");
+        ensure!((8..=14).contains(&src_fmt.depth()) && (src_fmt.depth() == 8 || dst_fmt != PixelFormat::Nv12), "{src_fmt:?} to {dst_fmt:?} is not supported");
+        let gray = matches!(src_fmt, PixelFormat::Gray { .. });
+        let src_yuv = src_fmt != PixelFormat::Bgra && !gray;
         let dst_yuv = dst_fmt != PixelFormat::Bgra;
         if opts.src_full_range && src_yuv && dst_yuv {
             bail!("full range YUV to YUV is not supported");
@@ -253,6 +257,8 @@ impl Scaler {
         let unscaled = src_w == dst_w && src_h == dst_h;
         let mode = if unscaled && src_fmt == dst_fmt && !(src_yuv && opts.src_full_range) {
             Mode::Copy
+        } else if unscaled && src_yuv && src_fmt.depth() > 8 && dst_fmt == PixelFormat::yuv(src_fmt.chroma().0 as u8, src_fmt.chroma().1 as u8, 8) {
+            Mode::Dither(opts.full_to_full)
         } else if unscaled && src_fmt == PixelFormat::Yuv420p && dst_fmt == PixelFormat::Nv12 {
             Mode::Yuv420pToNv12
         } else if unscaled && src_fmt == PixelFormat::Nv12 && dst_fmt == PixelFormat::Yuv420p {
@@ -268,6 +274,10 @@ impl Scaler {
 
     pub fn src_size(&self) -> (u32, u32) {
         (self.src_w, self.src_h)
+    }
+
+    pub fn src_format(&self) -> PixelFormat {
+        self.src_fmt
     }
 
     pub fn dst_size(&self) -> (u32, u32) {
@@ -295,18 +305,30 @@ impl Scaler {
         match &self.mode {
             Mode::Copy => {
                 for p in 0..out.planes.len() {
-                    let (w, h) = plane_bytes(self.dst_fmt, self.dst_w, self.dst_h, p);
+                    let (w, h) = self.dst_fmt.plane_bytes(self.dst_w, self.dst_h, p);
                     for y in 0..h {
                         out.planes[p][y * out.strides[p]..y * out.strides[p] + w].copy_from_slice(s.row(p, y, w));
                     }
                 }
             }
+            Mode::Dither(full) => {
+                let shift = self.src_fmt.depth() as u32 - 8;
+                for p in 0..out.planes.len() {
+                    let (w, h) = self.dst_fmt.plane_bytes(self.dst_w, self.dst_h, p);
+                    let stride = out.strides[p];
+                    par_rows(self.workers(w * h), h, &mut out.planes[p], stride, |rows, o| {
+                        for (k, y) in rows.enumerate() {
+                            output::dither_copy(s.row(p, y, w * 2), shift, y, *full && p == 0, &mut o[k * stride..k * stride + w]);
+                        }
+                    });
+                }
+            }
             Mode::Yuv420pToNv12 => {
-                let (w, h) = plane_bytes(PixelFormat::Yuv420p, self.src_w, self.src_h, 0);
+                let (w, h) = PixelFormat::Yuv420p.plane_bytes(self.src_w, self.src_h, 0);
                 for y in 0..h {
                     out.planes[0][y * out.strides[0]..y * out.strides[0] + w].copy_from_slice(s.row(0, y, w));
                 }
-                let (cw, ch) = plane_bytes(PixelFormat::Yuv420p, self.src_w, self.src_h, 1);
+                let (cw, ch) = PixelFormat::Yuv420p.plane_bytes(self.src_w, self.src_h, 1);
                 for y in 0..ch {
                     let (u, v) = (s.row(1, y, cw), s.row(2, y, cw));
                     let d = &mut out.planes[1][y * out.strides[1]..y * out.strides[1] + 2 * cw];
@@ -317,11 +339,11 @@ impl Scaler {
                 }
             }
             Mode::Nv12ToYuv420p => {
-                let (w, h) = plane_bytes(PixelFormat::Nv12, self.src_w, self.src_h, 0);
+                let (w, h) = PixelFormat::Nv12.plane_bytes(self.src_w, self.src_h, 0);
                 for y in 0..h {
                     out.planes[0][y * out.strides[0]..y * out.strides[0] + w].copy_from_slice(s.row(0, y, w));
                 }
-                let (cw2, ch) = plane_bytes(PixelFormat::Nv12, self.src_w, self.src_h, 1);
+                let (cw2, ch) = PixelFormat::Nv12.plane_bytes(self.src_w, self.src_h, 1);
                 let cw = cw2 / 2;
                 let (s1, s2) = (out.strides[1], out.strides[2]);
                 let (pu, pv) = out.planes.split_at_mut(2);
@@ -367,6 +389,8 @@ impl Scaler {
         let (sw, sh) = (self.src_w as usize, self.src_h as usize);
         let (dw, dh) = (self.dst_w as usize, self.dst_h as usize);
         let src_rgb = self.src_fmt == PixelFormat::Bgra;
+        // The depth of sources above 8 bits.
+        let deep = if self.src_fmt.depth() > 8 { self.src_fmt.depth() as u32 } else { 0 };
 
         // Horizontal pass: every source row into 15-bit lines of the destination width.
         let mut lum = if p.fused_luma { Vec::new() } else { vec![0i16; sh * dw] };
@@ -386,8 +410,14 @@ impl Scaler {
                     } else {
                         hscale16(tmp.i16_padded(sw, &p.hlum), &p.hlum, d);
                     }
+                } else if deep > 0 {
+                    wide_line(s.row(0, y, sw * 2), deep, tmp.i16_line(sw));
+                    fast::hscale(tmp.i16_padded(sw, &p.hlum), &p.hlum, d, deep - 1);
                 } else {
                     hscale8(tmp.u8_padded(s.row(0, y, sw), &p.hlum), &p.hlum, d);
+                }
+                if p.gray_to_limited {
+                    luma_to_limited(d);
                 }
             }
         });
@@ -447,7 +477,18 @@ impl Scaler {
                             hscale8(tmp.u8_self_padded(csw, &p.hchr), &p.hchr, du);
                             hscale8(tmp2.u8_self_padded(csw, &p.hchr), &p.hchr, dv);
                         }
-                        PixelFormat::Yuv420p | PixelFormat::Yuv444p => {
+                        // No chroma: the middle.
+                        PixelFormat::Gray { .. } => {
+                            du.fill(1 << 14);
+                            dv.fill(1 << 14);
+                        }
+                        _ if deep > 0 => {
+                            for (plane, t, d) in [(1, &mut tmp, du), (2, &mut tmp2, dv)] {
+                                wide_line(s.row(plane, y, csw * 2), deep, t.i16_line(csw));
+                                fast::hscale(t.i16_padded(csw, &p.hchr), &p.hchr, d, deep - 1);
+                            }
+                        }
+                        PixelFormat::Yuv420p | PixelFormat::Yuv444p | PixelFormat::Yuv { .. } => {
                             hscale8(tmp.u8_padded(s.row(1, y, csw), &p.hchr), &p.hchr, du);
                             hscale8(tmp2.u8_padded(s.row(2, y, csw), &p.hchr), &p.hchr, dv);
                         }
@@ -486,8 +527,10 @@ impl Scaler {
                     }
                 });
             }
-            PixelFormat::Yuv420p | PixelFormat::Yuv444p | PixelFormat::Nv12 => {
+            _ => {
                 let mmx = p.mmx_vfilter;
+                // Sources above 8 bits are dithered, V with the pattern moved by three.
+                let dith = |y: usize, moved: usize| if deep > 0 { output::dither_row(y, moved) } else { output::PLAIN };
                 let stride = out.strides[0];
                 par_rows(n, dh, &mut out.planes[0], stride, |rows, o| {
                     for (k, y) in rows.enumerate() {
@@ -498,12 +541,13 @@ impl Scaler {
                         }
                         let f = p.vlum.taps(y);
                         let l = lines(&lum, dw, &p.vlum, sh, y);
+                        let di = dith(y, 0);
                         if f.len() == 1 {
-                            output::plane1(l[0], d);
+                            output::plane1(l[0], d, &di);
                         } else if mmx && y + 2 < dh {
-                            output::plane_x_mmx(f, &l, d);
+                            output::plane_x_mmx(f, &l, d, &di);
                         } else {
-                            output::plane_x_c(f, &l, d);
+                            output::plane_x_c(f, &l, d, &di);
                         }
                     }
                 });
@@ -522,18 +566,19 @@ impl Scaler {
                     let (a, b) = out.planes.split_at_mut(2);
                     let (pu, pv) = (&mut a[1], &mut b[0]);
                     let vsub = p.chr_dst_vsub;
-                    for (plane, buf, st) in [(pu, &chr_u, s1), (pv, &chr_v, s2)] {
+                    for (plane, buf, st, moved) in [(pu, &chr_u, s1, 0), (pv, &chr_v, s2, 3)] {
                         par_rows(cn, p.chr_dst_h, plane, st, |rows, o| {
                             for (k, cy) in rows.enumerate() {
                                 let d = &mut o[k * st..k * st + cdw];
                                 let f = p.vchr.taps(cy);
                                 let l = lines(buf, cdw, &p.vchr, p.chr_src_h, cy);
+                                let di = dith(cy, moved);
                                 if f.len() == 1 {
-                                    output::plane1(l[0], d);
+                                    output::plane1(l[0], d, &di);
                                 } else if mmx && (cy << vsub) + 2 < dh {
-                                    output::plane_x_mmx(f, &l, d);
+                                    output::plane_x_mmx(f, &l, d, &di);
                                 } else {
-                                    output::plane_x_c(f, &l, d);
+                                    output::plane_x_c(f, &l, d, &di);
                                 }
                             }
                         });
@@ -558,8 +603,9 @@ impl Plan {
     ) -> Result<Plan> {
         let src_rgb = src_fmt == PixelFormat::Bgra;
         let dst_rgb = dst_fmt == PixelFormat::Bgra;
-        let (mut chr_src_hsub, chr_src_vsub) = chroma_sub(src_fmt);
-        let (mut chr_dst_hsub, chr_dst_vsub) = chroma_sub(dst_fmt);
+        let gray = matches!(src_fmt, PixelFormat::Gray { .. });
+        let (mut chr_src_hsub, chr_src_vsub) = src_fmt.chroma();
+        let (mut chr_dst_hsub, chr_dst_vsub) = dst_fmt.chroma();
 
         // RGB output: full chroma interpolation for odd widths and for sources without
         // subsampled chroma, else chroma for pairs of pixels.
@@ -589,7 +635,7 @@ impl Plan {
         // Chroma positions as graph.c hands them over: from the chroma location for
         // subsampled formats, -513 (none) otherwise.
         let chr_pos = |fmt: PixelFormat, loc: ChromaLoc| -> (i32, i32) {
-            let (sx, sy) = chroma_sub(fmt);
+            let (sx, sy) = fmt.chroma();
             let (x, y) = loc.pos();
             (if sx > 0 { x * ((1 << sx) - 1) } else { -513 }, if sy > 0 { y * ((1 << sy) - 1) } else { -513 })
         };
@@ -624,7 +670,7 @@ impl Plan {
         // gbr on both sides selects row 0 of ff_yuv2rgb_coeffs, which is BT.601.
         let rgb2yuv = init::rgb2yuv_table(if dst_rgb { &init::COEFFS_BT601 } else { &yuv_coeffs });
         let yuv2rgb = if dst_rgb {
-            let (table, full) = if src_rgb { (&init::COEFFS_BT601, false) } else { (&yuv_coeffs, opts.src_full_range) };
+            let (table, full) = if src_rgb { (&init::COEFFS_BT601, false) } else { (&yuv_coeffs, opts.src_full_range || gray) };
             Some(Yuv2Rgb::new(table, full))
         } else {
             None
@@ -657,6 +703,7 @@ impl Plan {
             hlum_id,
             hchr_id,
             fused_luma,
+            gray_to_limited: gray && !dst_rgb,
         })
     }
 }
@@ -680,14 +727,10 @@ struct SrcView<'a> {
 
 impl<'a> SrcView<'a> {
     fn new(f: &'a VideoFrame) -> Result<SrcView<'a>> {
-        let n = match f.format {
-            PixelFormat::Bgra => 1,
-            PixelFormat::Nv12 => 2,
-            PixelFormat::Yuv420p | PixelFormat::Yuv444p => 3,
-        };
+        let n = f.format.planes();
         ensure!(f.planes.len() >= n && f.strides.len() >= n, "{:?} frame needs {n} planes", f.format);
         for p in 0..n {
-            let (w, h) = plane_bytes(f.format, f.width, f.height, p);
+            let (w, h) = f.format.plane_bytes(f.width, f.height, p);
             ensure!(f.strides[p] >= w, "plane {p} stride {} below {w}", f.strides[p]);
             ensure!(f.planes[p].len() >= (h - 1) * f.strides[p] + w, "plane {p} too short");
         }
@@ -701,28 +744,13 @@ impl<'a> SrcView<'a> {
     }
 }
 
-/// Bytes per row and rows of plane `p`.
-fn plane_bytes(f: PixelFormat, w: u32, h: u32, p: usize) -> (usize, usize) {
-    let (w, h) = (w as usize, h as usize);
-    match (f, p) {
-        (PixelFormat::Bgra, _) => (w * 4, h),
-        (PixelFormat::Yuv444p, _) | (_, 0) => (w, h),
-        (PixelFormat::Yuv420p, _) => (w.div_ceil(2), h.div_ceil(2)),
-        (PixelFormat::Nv12, _) => (w.div_ceil(2) * 2, h.div_ceil(2)),
-    }
-}
-
 /// A tightly packed picture.
 fn alloc_frame(f: PixelFormat, w: u32, h: u32, pts: i64) -> VideoFrame {
-    let n = match f {
-        PixelFormat::Bgra => 1,
-        PixelFormat::Nv12 => 2,
-        _ => 3,
-    };
+    let n = f.planes();
     let mut planes = Vec::with_capacity(n);
     let mut strides = Vec::with_capacity(n);
     for p in 0..n {
-        let (bw, bh) = plane_bytes(f, w, h, p);
+        let (bw, bh) = f.plane_bytes(w, h, p);
         planes.push(vec![0u8; bw * bh]);
         strides.push(bw);
     }
@@ -793,6 +821,26 @@ impl LineTmp {
 /// How far into the input line a filter reads.
 fn filter_reach(f: &FilterBank) -> usize {
     f.pos.last().map(|&p| p as usize + f.size).unwrap_or(0).max(f.pos.iter().map(|&p| p as usize + f.size).max().unwrap_or(0))
+}
+
+/// A row of samples above 8 bits (below 32768: signed and unsigned agree).
+fn wide_line(src: &[u8], depth: u32, dst: &mut [i16]) {
+    let most = (1u16 << depth) - 1;
+    for (d, s) in dst.iter_mut().zip(src.as_chunks::<2>().0) {
+        *d = u16::from_le_bytes(*s).min(most) as i16;
+    }
+}
+
+/// `lumRangeFromJpeg_c` for 8-bit output: full range luma as 15-bit lines to limited range.
+fn luma_to_limited(line: &mut [i16]) {
+    // `solve_range_convert`: 0..255 to 16..235.
+    const SRC_SHIFT: u32 = 7;
+    const TOTAL: u32 = 14 + SRC_SHIFT;
+    const COEFF: i32 = ((((219u64 << TOTAL) / 255) + (1 << SRC_SHIFT) - 1) >> SRC_SHIFT) as i32;
+    const OFFSET: i32 = ((235i64 << TOTAL) - ((255i64 << SRC_SHIFT) * COEFF as i64) + (1 << 13)) as i32;
+    for v in line {
+        *v = ((*v as i32 * COEFF + OFFSET) >> 14) as i16;
+    }
 }
 
 /// `hScale8To15_c` (the SIMD versions give the same values).

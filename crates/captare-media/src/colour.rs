@@ -95,6 +95,10 @@ pub fn stream_colour_with(track: &Track, first_keyframe: Option<&[u8]>, containe
     };
     match track.codec {
         Codec::H264 => h264_colour(&track.extradata, first_keyframe, base),
+        Codec::Other => match old_facts(track, first_keyframe) {
+            Some(o) => Colour { matrix: o.desc.map_or(base.matrix, |d| d[2]), full_range: o.full_range.or(base.full_range), chroma_loc: o.chroma_loc },
+            None => base,
+        },
         Codec::Hevc => hevc_colour(&track.extradata, first_keyframe, base),
         Codec::Vp9 => vp9_colour(first_keyframe, base),
         Codec::Vp8 => vp8_colour(first_keyframe, base),
@@ -803,9 +807,13 @@ fn hevc_sps(nal: &[u8]) -> Option<HevcSps> {
     Some(HevcSps { id, chroma_format_idc: chroma, vui })
 }
 
-fn hevc_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
-    // ff_hevc_decode_extradata: hvcC unless it looks like a start code.
-    if !(ex.len() > 3 && (ex[0] != 0 || ex[1] != 0 || ex[2] > 1)) {
+/// ff_hevc_decode_extradata: hvcC unless it looks like a start code.
+pub(crate) fn is_hvcc(ex: &[u8]) -> bool {
+    ex.len() > 3 && (ex[0] != 0 || ex[1] != 0 || ex[2] > 1)
+}
+
+pub(crate) fn hevc_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
+    if !is_hvcc(ex) {
         return (annexb_nals(ex), 4);
     }
     let mut nals = Vec::new();
@@ -1320,19 +1328,134 @@ pub fn stream_tags(track: &Track, first_keyframe: Option<&[u8]>, container: Colo
             Some(s) => ColourTags { primaries: s.primaries, transfer: s.transfer },
             None => container,
         },
+        Codec::Other => match old_facts(track, first_keyframe).and_then(|o| o.desc) {
+            Some([primaries, transfer, _]) => ColourTags { primaries, transfer },
+            None => container,
+        },
         _ => container,
     }
 }
 
-/// The sample aspect ratio the H.264 / HEVC SPS's VUI signals (`ff_set_sar` input), `None`
-/// when it gives none (or for other codecs).
+/// The sample aspect ratio the H.264 / HEVC SPS's VUI signals (`ff_set_sar` input), or the
+/// headers of MPEG-1, 2 and 4; `None` when they give none (or for other codecs).
 pub fn stream_sar(track: &Track, first_keyframe: Option<&[u8]>) -> Option<(u32, u32)> {
     let v = match track.codec {
         Codec::H264 => h264_active_sps(&track.extradata, first_keyframe)?.vui?,
         Codec::Hevc => hevc_active_sps(&track.extradata, first_keyframe)?.vui?,
+        Codec::Other => return old_facts(track, first_keyframe)?.sar,
         _ => return None,
     };
     (v.sar.0 != 0 && v.sar.1 != 0).then_some(v.sar)
+}
+
+/// What the headers of MPEG-1, MPEG-2 and MPEG-4 part 2 video say of the pictures.
+#[derive(Default)]
+struct OldFacts {
+    sar: Option<(u32, u32)>,
+    /// Primaries, transfer, matrix.
+    desc: Option<[u8; 3]>,
+    full_range: Option<bool>,
+    /// Where the decoder says the chroma samples are: left, for MPEG-1 the centre.
+    chroma_loc: u8,
+}
+
+fn old_facts(track: &Track, first_keyframe: Option<&[u8]>) -> Option<OldFacts> {
+    let name = if track.codec_tag.starts_with("mpeg") { track.codec_tag.as_str() } else { crate::remux::codec_name(track) };
+    if !matches!(name, "mpeg1video" | "mpeg2video" | "mpeg4") {
+        return None;
+    }
+    let mut o = OldFacts { chroma_loc: if name == "mpeg1video" { 2 } else { 1 }, ..OldFacts::default() };
+    // What stands after each start code.
+    let parts = [&track.extradata[..], first_keyframe.unwrap_or_default()].into_iter().flat_map(|b| b.windows(4).enumerate().filter(|(_, w)| w[..3] == [0, 0, 1]).map(move |(i, w)| (w[3], &b[i + 4..])));
+    if name == "mpeg4" {
+        for (code, b) in parts {
+            let mut g = Br::new(b);
+            match code {
+                // mpeg4_decode_visual_object
+                0xB5 => {
+                    if g.flag() {
+                        g.skip(7);
+                    }
+                    if matches!(g.bits(4), 1 | 2) && g.flag() {
+                        g.skip(3);
+                        o.full_range = Some(g.flag());
+                        if g.flag() {
+                            o.desc = Some([g.bits(8) as u8, g.bits(8) as u8, g.bits(8) as u8]);
+                        }
+                    }
+                }
+                // decode_vol_header
+                0x20..=0x2F => {
+                    g.skip(9);
+                    if g.flag() {
+                        g.skip(7);
+                    }
+                    o.sar = match g.bits(4) {
+                        1 => Some((1, 1)),
+                        2 => Some((12, 11)),
+                        3 => Some((10, 11)),
+                        4 => Some((16, 11)),
+                        5 => Some((40, 33)),
+                        15 => Some((g.bits(8), g.bits(8))).filter(|s| s.0 != 0 && s.1 != 0),
+                        _ => None,
+                    };
+                }
+                0xB6 => break,
+                _ => {}
+            }
+        }
+        return Some(o);
+    }
+    let (mut w, mut h, mut code, mut shown) = (0i64, 0i64, 0usize, (0i64, 0i64));
+    for (start, b) in parts {
+        let mut g = Br::new(b);
+        match start {
+            // mpeg1_decode_sequence
+            0xB3 => (w, h, code) = (g.bits(12) as i64, g.bits(12) as i64, g.bits(4) as usize),
+            0xB5 => match g.bits(4) {
+                1 => {
+                    g.skip(11);
+                    w |= (g.bits(2) as i64) << 12;
+                    h |= (g.bits(2) as i64) << 12;
+                }
+                // mpeg_decode_sequence_display_extension
+                2 => {
+                    g.skip(3);
+                    if g.flag() {
+                        o.desc = Some([g.bits(8) as u8, g.bits(8) as u8, g.bits(8) as u8]);
+                    }
+                    shown.0 = g.bits(14) as i64;
+                    g.skip(1);
+                    shown.1 = g.bits(14) as i64;
+                }
+                _ => {}
+            },
+            // The first slice.
+            1..=0xAF => break,
+            _ => {}
+        }
+    }
+    // mpeg_decode_postinit
+    let reduce = |n: i64, d: i64, most: i64| Some(crate::demux::ebml::av_reduce(n, d, most)).filter(|r| r.0 > 0 && r.1 > 0).map(|r| (r.0 as u32, r.1 as u32));
+    o.sar = if name == "mpeg1video" {
+        let high = [0.0f32, 1.0, 0.6735, 0.7031, 0.7615, 0.8055, 0.8437, 0.8935, 0.9157, 0.9815, 1.0255, 1.0695, 1.0950, 1.1575, 1.2015, 0.0][code];
+        // av_d2q
+        reduce((high as f64 * (1i64 << 61) as f64 + 0.5) as i64, 1 << 61, 255).map(|(n, d)| (d, n))
+    } else {
+        match code {
+            1 => Some((1, 1)),
+            2..=4 if w > 0 && h > 0 => {
+                let (x, y) = [(4, 3), (16, 9), (221, 100)][code - 2];
+                // The shown part's shape counts when that makes the whole picture 4:3 or 16:9.
+                let (dx, dy) = (x * shown.1 * w, y * shown.0 * h);
+                let whole = shown.0 == 0 || shown.1 == 0 || (dx * 3 != dy * 4 && dx * 9 != dy * 16);
+                let (w, h) = if whole { (w, h) } else { shown };
+                reduce(x * h, y * w, i32::MAX as i64)
+            }
+            _ => None,
+        }
+    };
+    Some(o)
 }
 
 #[cfg(test)]

@@ -18,6 +18,50 @@ use super::init::Yuv2Rgb;
 
 /// The dither swscale applies to 8-bit sources: a constant 64 (`sws_pb_64`).
 const DITHER: i32 = 64;
+pub(super) const PLAIN: [u8; 8] = [DITHER as u8; 8];
+
+/// `ff_dither_8x8_128`, for sources above 8 bits.
+const DITHER_128: [[u8; 8]; 8] = [
+    [36, 68, 60, 92, 34, 66, 58, 90],
+    [100, 4, 124, 28, 98, 2, 122, 26],
+    [52, 84, 44, 76, 50, 82, 42, 74],
+    [116, 20, 108, 12, 114, 18, 106, 10],
+    [32, 64, 56, 88, 38, 70, 62, 94],
+    [96, 0, 120, 24, 102, 6, 126, 30],
+    [48, 80, 40, 72, 54, 86, 46, 78],
+    [112, 16, 104, 8, 118, 22, 110, 14],
+];
+
+/// The dither of output row `y`, its pattern moved `by` columns.
+pub(super) fn dither_row(y: usize, by: usize) -> [u8; 8] {
+    let mut r = DITHER_128[y & 7];
+    r.rotate_left(by);
+    r
+}
+
+/// swscale_unscaled.c's `dithers` for samples losing 1 to 4 bits (they repeat every 4 rows and
+/// columns).
+const DITHERS: [[[u8; 4]; 4]; 4] = [
+    [[0, 1, 0, 1], [1, 0, 1, 0], [0, 1, 0, 1], [1, 0, 1, 0]],
+    [[1, 2, 1, 2], [3, 0, 3, 0], [1, 2, 1, 2], [3, 0, 3, 0]],
+    [[2, 4, 3, 5], [6, 0, 7, 1], [3, 5, 2, 4], [7, 1, 6, 0]],
+    [[4, 8, 7, 11], [12, 0, 15, 3], [6, 10, 5, 9], [14, 2, 13, 1]],
+];
+
+/// `DITHER_COPY`: row `y` of samples `shift` bits deeper than 8 as bytes.
+pub(super) fn dither_copy(src: &[u8], shift: u32, y: usize, full_luma: bool, dst: &mut [u8]) {
+    let dith = DITHERS[(shift as usize).clamp(1, 4) - 1][y & 3].map(|d| d as u32);
+    let most = (1u32 << (8 + shift)) - 1;
+    for (i, (d, s)) in dst.iter_mut().zip(src.as_chunks::<2>().0).enumerate() {
+        let (v, di) = ((u16::from_le_bytes(*s) as u32).min(most), dith[i & 3]);
+        *d = if full_luma {
+            (v - (v >> 8) + di) >> shift
+        } else {
+            let t = (v + di) >> shift;
+            t - (t >> 8)
+        } as u8;
+    }
+}
 
 #[inline(always)]
 fn clip_u8(v: i32) -> u8 {
@@ -37,17 +81,20 @@ fn sat_u8(v: i16) -> u8 {
 }
 
 /// `yuv2plane1_8_c` (the SSE2 version gives the same bytes for 15-bit input).
-pub(super) fn plane1(src: &[i16], dst: &mut [u8]) {
-    for (d, &s) in dst.iter_mut().zip(src) {
-        *d = clip_u8((s as i32 + DITHER) >> 7);
+pub(super) fn plane1(src: &[i16], dst: &mut [u8], dith: &[u8; 8]) {
+    for (d, s) in dst.chunks_mut(8).zip(src.chunks(8)) {
+        for ((d, &s), &di) in d.iter_mut().zip(s).zip(dith) {
+            *d = clip_u8((s as i32 + di as i32) >> 7);
+        }
     }
 }
 
 /// `yuv2planeX_8_c` (and the SSE2/AVX `ff_yuv2planeX_8`, which give the same bytes).
-pub(super) fn plane_x_c(filter: &[i16], src: &[&[i16]], dst: &mut [u8]) {
+pub(super) fn plane_x_c(filter: &[i16], src: &[&[i16]], dst: &mut [u8], dith: &[u8; 8]) {
+    let start: [i32; CHUNK] = std::array::from_fn(|i| (dith[i & 7] as i32) << 12);
     for (c, d) in dst.chunks_mut(CHUNK).enumerate() {
         let o = c * CHUNK;
-        let mut acc = [DITHER << 12; CHUNK];
+        let mut acc = start;
         let acc = &mut acc[..d.len()];
         for (line, &f) in src.iter().zip(filter) {
             let f = f as i32;
@@ -67,11 +114,11 @@ const CHUNK: usize = 256;
 
 /// x86 `ff_yuv2yuvX_{sse2,sse3,avx2}` (swscale's default vertical scaler for planar 8-bit
 /// output when SWS_ACCURATE_RND is off): 16-bit accumulation of `pmulhw` products.
-pub(super) fn plane_x_mmx(filter: &[i16], src: &[&[i16]], dst: &mut [u8]) {
-    let init = ((((filter.len() as i32 - 1) << 3) + DITHER) >> 4) as i16;
+pub(super) fn plane_x_mmx(filter: &[i16], src: &[&[i16]], dst: &mut [u8], dith: &[u8; 8]) {
+    let start: [i16; CHUNK] = std::array::from_fn(|i| ((((filter.len() as i32 - 1) << 3) + dith[i & 7] as i32) >> 4) as i16);
     for (c, d) in dst.chunks_mut(CHUNK).enumerate() {
         let o = c * CHUNK;
-        let mut acc = [init; CHUNK];
+        let mut acc = start;
         let acc = &mut acc[..d.len()];
         for (line, &f) in src.iter().zip(filter) {
             super::fast::mulhw_acc(acc, &line[o..o + d.len()], f);

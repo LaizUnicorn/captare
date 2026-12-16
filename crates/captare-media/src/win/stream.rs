@@ -1,9 +1,14 @@
-//! A file as Windows reads it, with an MP4's edit lists hidden.
+//! A file as Windows reads it, with an MP4's edit lists hidden or an MPEG file made longer.
 //!
 //! Some Windows versions apply MP4 edit lists and some don't (with the same DLL version, and
 //! not even the same way for every track of a file), so the times they give can't be trusted.
 //! Captare applies the lists itself, as FFmpeg does; Windows gets the file with each `edts`
 //! box renamed to `free`, and then every version gives the times the track stores.
+//!
+//! Windows looks for sound through the first megabytes of an MPEG program stream (.mpg, .vob)
+//! and refuses a file that ends before it found any. Such a file gets padding packets, which
+//! the format has for this, behind its end, after a packet that ends the pictures (without it
+//! Windows keeps the last one or two).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -14,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER, S_FALSE, S_OK, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION, STG_E_READFAULT};
 use windows::Win32::Media::MediaFoundation::{IMFAttributes, IMFByteStream, MF_BYTESTREAM_CONTENT_TYPE, MF_BYTESTREAM_ORIGIN_NAME, MFCreateMFByteStreamOnStream};
 use windows::Win32::System::Com::{ISequentialStream_Impl, IStream, IStream_Impl, LOCKTYPE, STATFLAG, STATSTG, STGC, STGTY_STREAM, STREAM_SEEK, STREAM_SEEK_CUR, STREAM_SEEK_END, STREAM_SEEK_SET};
-use windows::core::{HRESULT, HSTRING, Interface, Ref, Result, implement, w};
+use windows::core::{HRESULT, HSTRING, Interface, PCWSTR, Ref, Result, implement, w};
 
 #[implement(IStream)]
 struct Hidden {
@@ -23,7 +28,18 @@ struct Hidden {
     at: AtomicU64,
     /// Where the 4 bytes `edts` stand.
     boxes: Vec<u64>,
+    /// What follows the file: `end`, then padding, `padding` bytes together (`len` counts
+    /// them).
+    end: Vec<u8>,
+    padding: u64,
 }
+
+/// One padding packet of a program stream, 2048 bytes.
+const PADDING: [u8; 2048] = {
+    let mut p = [0xFF; 2048];
+    (p[0], p[1], p[2], p[3], p[4], p[5]) = (0, 0, 1, 0xBE, 0x07, 0xFA);
+    p
+};
 
 /// `buf`, read from `at`, with the boxes at `boxes` renamed.
 fn rename(buf: &mut [u8], at: u64, boxes: &[u64]) {
@@ -50,6 +66,13 @@ impl Hidden {
             }
         }
         rename(&mut buf[..n], at, &self.boxes);
+        let file = self.len - self.padding;
+        // (Only past the file's true end, should it have been cut since.)
+        while n < buf.len() && at + n as u64 >= file && at + (n as u64) < self.len {
+            let i = (at + n as u64 - file) as usize;
+            buf[n] = self.end.get(i).copied().unwrap_or_else(|| PADDING[(i - self.end.len()) % PADDING.len()]);
+            n += 1;
+        }
         Ok(n)
     }
 }
@@ -133,15 +156,26 @@ impl IStream_Impl for Hidden_Impl {
 /// The MP4/MOV file `path` for Media Foundation, the `edts` boxes whose names stand at
 /// `boxes` hidden.
 pub fn without_edit_lists(path: &Path, boxes: Vec<u64>) -> anyhow::Result<IMFByteStream> {
+    give(path, boxes, Vec::new(), 0, w!("video/mp4"))
+}
+
+/// The MPEG program stream `path` with `end` and enough padding behind it for Windows to open
+/// it.
+pub fn padded_mpeg(path: &Path, end: Vec<u8>) -> anyhow::Result<IMFByteStream> {
+    let padding = (end.len() + (8 << 20)) as u64;
+    give(path, Vec::new(), end, padding, w!("video/mpeg"))
+}
+
+fn give(path: &Path, boxes: Vec<u64>, end: Vec<u8>, padding: u64, kind: PCWSTR) -> anyhow::Result<IMFByteStream> {
     let file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let stream: IStream = Hidden { file, len, at: AtomicU64::new(0), boxes }.into();
+    let len = file.metadata()?.len() + padding;
+    let stream: IStream = Hidden { file, len, at: AtomicU64::new(0), boxes, end, padding }.into();
     // SAFETY: a valid stream, which Media Foundation keeps; valid strings.
     unsafe {
         let bytes = MFCreateMFByteStreamOnStream(&stream)?;
         // What tells Media Foundation the kind of file: it has no name to go by.
         let attrs: IMFAttributes = bytes.cast()?;
-        attrs.SetString(&MF_BYTESTREAM_CONTENT_TYPE, w!("video/mp4"))?;
+        attrs.SetString(&MF_BYTESTREAM_CONTENT_TYPE, kind)?;
         attrs.SetString(&MF_BYTESTREAM_ORIGIN_NAME, &HSTRING::from(path.as_os_str()))?;
         Ok(bytes)
     }

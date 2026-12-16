@@ -1,5 +1,6 @@
 //! Decoding video and sound files with the system's own decoders: Media Foundation on
-//! Windows, GStreamer on Linux. Pictures come out as NV12 and sound as interleaved f32, with
+//! Windows, GStreamer on Linux. Pictures come out as NV12 (those of our own decoders as the
+//! stream has them) and sound as interleaved f32, with
 //! the times FFmpeg's demuxers give (edit lists, encoder priming and padding applied).
 
 /// What the file's picture stream is.
@@ -25,6 +26,7 @@ pub struct VideoInfo {
     pub codec: String,
 }
 
+/// What a block of sound is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioInfo {
     pub sample_rate: u32,
@@ -33,14 +35,23 @@ pub struct AudioInfo {
     /// of the samples); 0 when unknown (FFmpeg's default layout for the count).
     pub channel_mask: u64,
     pub codec: String,
+    /// How it is mixed down, when the sound itself says.
+    pub mix: Option<crate::audio::resample::MixLevels>,
 }
 
-/// One decoded picture: NV12, `stride` bytes per row, `coded_height` rows of Y then the
-/// interleaved UV rows.
-pub struct Nv12Picture {
-    pub data: Vec<u8>,
+/// One decoded picture.
+pub struct Picture {
+    pub pixels: Pixels,
     /// Seconds from the start of the file.
     pub time: f64,
+}
+
+pub enum Pixels {
+    /// NV12 by the system's decoders: `stride` bytes per row, `coded_height` rows of Y then the
+    /// interleaved UV rows.
+    Nv12(Vec<u8>),
+    /// The visible part as the stream has it, by our own decoders.
+    Planes(crate::types::VideoFrame),
 }
 
 /// A video stream nothing here can decode. Never to be taken for a file without pictures: the
@@ -86,8 +97,8 @@ pub(crate) fn sound_codec(path: &std::path::Path) -> Option<String> {
 pub(crate) fn video_codec(path: &std::path::Path) -> Option<String> {
     let d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
     let t = d.tracks().iter().find(|t| t.is_video())?;
-    let tag = t.codec_tag.trim();
-    Some(if t.codec == crate::types::Codec::Other && !tag.is_empty() { tag.to_string() } else { t.codec.name().to_string() })
+    let (name, tag) = (crate::remux::codec_name(t), t.codec_tag.trim());
+    Some(if name == "unknown" && !tag.is_empty() { tag.to_string() } else { name.to_string() })
 }
 
 /// Tests: codecs the system's decoders are to refuse, as on a computer that lacks them (FFmpeg's
@@ -102,21 +113,6 @@ pub(crate) mod lacking {
 
     pub fn lacks(codec: &str) -> bool {
         CODECS.with_borrow(|c| c.split(',').any(|c| c == codec))
-    }
-
-    /// Whether this computer decodes the HEVC file `path` (Windows needs the Store's extension
-    /// for it). Where it doesn't, the caller tests that Captare says so, and not the pictures.
-    pub fn hevc(path: &std::path::Path) -> bool {
-        match super::Reader::open(path, true, false).and_then(|mut r| r.next_picture()) {
-            Ok(p) => p.is_some(),
-            Err(e) if e.downcast_ref::<super::UndecodableVideo>().is_some_and(|u| u.codec == "hevc") => {
-                use std::io::Write;
-                // Past the test harness, which keeps what passing tests print.
-                let _ = writeln!(std::io::stderr(), "HEVC NOT COVERED: this computer has no decoder for {}", path.display());
-                false
-            }
-            Err(e) => panic!("{}: {e:#}", path.display()),
-        }
     }
 
     /// Runs `f` without the system's decoders for `codecs` on this thread.
@@ -206,16 +202,17 @@ pub fn audio_output(t: &crate::types::Track) -> (u32, u16) {
 /// (as FFmpeg reports it once avformat_find_stream_info has decoded a frame): only that
 /// finds SBR and parametric stereo signalled in the stream alone (implicit HE-AAC), which
 /// raise the rate and the channel count. Reads one packet of a separately opened file.
-pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Result<(u32, u16, u64)> {
+pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Result<AudioInfo> {
     let mut demux = crate::demux::any::Demuxer::open_known(path)?;
     let t = demux.tracks().get(track).ok_or_else(|| anyhow::anyhow!("no track {track}"))?.clone();
     let (rate, channels) = audio_output(&t);
-    let signalled = (rate, channels, 0);
-    match t.codec {
-        crate::types::Codec::Aac => {}
-        // libopusdec.c: Vorbis layouts up to 8 channels
-        crate::types::Codec::Opus => return Ok((rate, channels, crate::audio::resample::ch::vorbis_layout(channels as usize))),
-        _ => return Ok(signalled),
+    let mut info = AudioInfo { sample_rate: rate, channels, channel_mask: 0, codec: crate::remux::codec_name(&t).to_string(), mix: None };
+    // libopusdec.c: Vorbis layouts up to 8 channels
+    if t.codec == crate::types::Codec::Opus {
+        info.channel_mask = crate::audio::resample::ch::vorbis_layout(channels as usize);
+    }
+    if !OwnSound::takes(&t) {
+        return Ok(info);
     }
     // the first packets that give audio (as FFmpeg probes: a packet that gives none, such as
     // an error, leaves the format as signalled)
@@ -224,16 +221,77 @@ pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Resu
         if pkt.track != track {
             continue;
         }
-        let mut d = aac_decoder(&t)?;
+        let Some(mut d) = OwnSound::new(&t)? else { break };
         if d.decode(&pkt.data).is_ok_and(|s| !s.is_empty()) {
-            return Ok((d.sample_rate(), d.channels(), d.channel_mask()));
+            d.update(&mut info);
+            return Ok(info);
         }
         tried += 1;
         if tried == 8 {
             break;
         }
     }
-    Ok(signalled)
+    Ok(info)
+}
+
+/// Sound Captare decodes itself, whatever the system's decoders are.
+pub enum OwnSound {
+    Aac(Box<crate::audio::aac::dec::AacDecoder>),
+    Ac3(Box<crate::audio::ac3::Ac3Decoder>),
+}
+
+impl OwnSound {
+    pub fn takes(t: &crate::types::Track) -> bool {
+        t.codec == crate::types::Codec::Aac || is_ac3(t)
+    }
+
+    /// `None` for a track whose sound is not decoded here.
+    pub fn new(t: &crate::types::Track) -> anyhow::Result<Option<OwnSound>> {
+        Ok(if t.codec == crate::types::Codec::Aac {
+            Some(OwnSound::Aac(Box::new(aac_decoder(t)?)))
+        } else if is_ac3(t) {
+            Some(OwnSound::Ac3(Box::default()))
+        } else {
+            None
+        })
+    }
+
+    /// The packet's samples, interleaved; none when it gives nothing.
+    pub fn decode(&mut self, data: &[u8]) -> anyhow::Result<Vec<f32>> {
+        match self {
+            OwnSound::Aac(d) => d.decode(data),
+            // FFmpeg reports a packet it can't use and goes on with the next.
+            OwnSound::Ac3(d) => Ok(d.decode(data).unwrap_or_else(|e| {
+                log::debug!("AC-3: {e:#}");
+                Vec::new()
+            })),
+        }
+    }
+
+    /// After a seek.
+    pub fn flush(&mut self) {
+        match self {
+            OwnSound::Aac(d) => d.flush(),
+            OwnSound::Ac3(d) => d.flush(),
+        }
+    }
+
+    /// Puts what the samples last given are into `info`: a broadcast may change from stereo
+    /// to 5.1 and back. Says whether the rate or the channels changed.
+    pub fn update(&self, info: &mut AudioInfo) -> bool {
+        let (rate, channels, mask, mix) = match self {
+            OwnSound::Aac(d) => (d.sample_rate(), d.channels(), d.channel_mask(), None),
+            OwnSound::Ac3(d) => (d.sample_rate(), d.channels(), d.channel_mask(), d.mix()),
+        };
+        let changed = (info.sample_rate, info.channels) != (rate, channels);
+        (info.sample_rate, info.channels, info.channel_mask, info.mix) = (rate, channels, mask, mix);
+        changed
+    }
+}
+
+/// AC-3 or E-AC-3.
+pub fn is_ac3(t: &crate::types::Track) -> bool {
+    t.is_audio() && matches!(crate::remux::codec_name(t), "ac3" | "eac3")
 }
 
 /// Captare's AAC decoder for a track: from its AudioSpecificConfig, else (none in the
@@ -256,6 +314,7 @@ pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, m
         Codec::Opus => crate::mux::ogg::opus_packet_samples(&pkt.data).map_or_else(from_duration, |n| n as u64),
         Codec::PcmS16le => (pkt.data.len() / 2 / ch) as u64,
         Codec::PcmF32le => (pkt.data.len() / 4 / ch) as u64,
+        Codec::Other if is_ac3(track) => crate::audio::ac3::packet_samples(&pkt.data) as u64,
         // Matroska times are in milliseconds: the frame length is exact, the duration not.
         Codec::Aac if matroska || pkt.duration <= 0 => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
         Codec::Mp3 if matroska || pkt.duration <= 0 => {
@@ -300,16 +359,27 @@ impl AudioTrim {
         AudioTrim { rate: rate as f64, channels: channels.max(1) as usize, skip, delay: decoder_delay, snap, skip_total: None, base: None, pushed: 0, cap: None, out: 0, initial: (skip, decoder_delay) }
     }
 
-    /// After seeking: from the start everything applies again; elsewhere no start delay.
+    /// After seeking: from the start everything applies again; elsewhere no start delay, unless the first packet is before 0.
     pub fn restart(&mut self, at_start: bool) {
         let (skip, delay) = self.initial;
-        *self = AudioTrim { skip: if at_start { skip } else { Some(0) }, delay, skip_total: None, base: None, pushed: 0, cap: None, out: 0, ..self.clone() };
+        *self = AudioTrim { skip: if at_start { skip } else { None }, delay, skip_total: None, base: None, pushed: 0, cap: None, out: 0, ..self.clone() };
+    }
+
+    /// The samples are of another rate or channel count from here on.
+    pub fn reformat(&mut self, rate: u32, channels: u16) {
+        if let Some(b) = &mut self.base {
+            *b += self.out as f64 / self.rate;
+            (self.out, self.pushed, self.skip_total) = (0, 0, Some(0));
+        }
+        (self.rate, self.channels) = (rate as f64, channels.max(1) as usize);
     }
 
     /// A packet of `samples` at `time` seconds went into the decoder, `discard` samples of it
     /// not to be played (the last packet).
     pub fn on_packet(&mut self, time: f64, samples: u64, discard: u32) {
-        let skip = *self.skip.get_or_insert_with(|| if time < 0.0 { (-time * self.rate).round() as u64 } else { 0 });
+        // (A seek may also land on the track's first packet.)
+        let initial = self.initial.0;
+        let skip = *self.skip.get_or_insert_with(|| if time < 0.0 { initial.unwrap_or((-time * self.rate).round() as u64) } else { 0 });
         if self.delay > 0 {
             self.delay -= 1;
             self.skip = Some(skip.saturating_sub(samples));
@@ -361,8 +431,12 @@ mod tests {
     use crate::filter::reftool::ffmpeg;
 
     /// The visible luma of a picture.
-    fn luma(v: &VideoInfo, p: &Nv12Picture) -> Vec<u8> {
-        (0..v.height).flat_map(|r| &p.data[((r + v.offset_y) * v.stride + v.offset_x) as usize..][..v.width as usize]).copied().collect()
+    fn luma(v: &VideoInfo, p: &Picture) -> Vec<u8> {
+        let data = match &p.pixels {
+            Pixels::Nv12(d) => d,
+            Pixels::Planes(f) => return f.planes[0].clone(),
+        };
+        (0..v.height).flat_map(|r| &data[((r + v.offset_y) * v.stride + v.offset_x) as usize..][..v.width as usize]).copied().collect()
     }
 
     /// FFmpeg's pictures of a 160x96 file (their luma), one after the other, and their times,
@@ -371,15 +445,170 @@ mod tests {
         let yuv = ff.run(&["-v", "error", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]);
         let crc = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a", "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000", "-f", "framecrc", "-"]);
         let times: Vec<f64> = String::from_utf8_lossy(&crc).lines().filter_map(|l| l.strip_prefix("0,")).map(|l| l.split(',').nth(1).unwrap().trim().parse::<f64>().unwrap() / 1000.0).collect();
-        let pictures = yuv.chunks_exact(160 * 96 * 3 / 2).flat_map(|p| p[..160 * 96].iter().copied()).collect::<Vec<u8>>();
+        let pictures = yuv.as_chunks::<{ 160 * 96 * 3 / 2 }>().0.iter().flat_map(|p| p[..160 * 96].iter().copied()).collect::<Vec<u8>>();
         assert_eq!(pictures.len(), times.len() * 160 * 96, "{f}");
         (pictures, times)
+    }
+
+    /// The luma of FFmpeg's pictures of a 160x96 file, one after the other.
+    fn lumas(ff: &crate::filter::reftool::RefFfmpeg, f: &str) -> Vec<u8> {
+        let yuv = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]);
+        yuv.as_chunks::<{ 160 * 96 * 3 / 2 }>().0.iter().flat_map(|p| p[..160 * 96].iter().copied()).collect()
     }
 
     /// Which of `all` the picture is.
     fn which(all: &[u8], size: usize, luma: &[u8]) -> usize {
         let far = |f: &[u8]| f.iter().zip(luma).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>();
         all.chunks_exact(size).enumerate().min_by_key(|(_, f)| far(f)).unwrap().0
+    }
+
+    /// Damaged files of every container, cut off and with bytes changed: the colour notes and
+    /// shape are read, pictures and sound decoded, a place in the file looked for and the
+    /// player's picture made, with errors at worst and in a bounded time. `CAPTARE_TEST_ROUNDS`
+    /// runs more, `CAPTARE_TEST_ONLY` only the files named. (On Linux GStreamer reads the files
+    /// our demuxer refuses, and its AV1 parser aborts on a few of these: 1.22 does in `d.mp4`
+    /// from some 100 rounds on, as `gst-launch-1.0` with the same file.)
+    #[test]
+    fn damaged_video_files_are_harmless() {
+        let Some(ff) = ffmpeg() else { return };
+        let x265 = &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=15", "-c:a", "aac"][..];
+        let aom = &["-c:v", "libaom-av1", "-cpu-used", "8", "-g", "15", "-c:a", "libopus"][..];
+        let mpeg = &["-c:v", "mpeg2video", "-g", "15", "-c:a", "mp2"][..];
+        // (Not Vorbis on Windows: its own reader crashes at a seek in some damaged files.)
+        let vp8 = &["-c:v", "libvpx", "-deadline", "realtime", "-g", "15", "-c:a", if cfg!(windows) { "libopus" } else { "libvorbis" }][..];
+        let mut files: Vec<(&str, &[&str])> = vec![
+            ("a.mp4", x265),
+            ("b.mkv", x265),
+            ("c.ts", x265),
+            ("d.mp4", aom),
+            ("e.webm", aom),
+            ("f.webm", vp8),
+            ("g.mp4", &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "15", "-c:a", "ac3"]),
+            ("h.mpg", mpeg),
+            ("i.mpg", &["-c:v", "mpeg2video", "-g", "15", "-an"]),
+            ("j.ts", mpeg),
+            ("k.avi", &["-c:v", "mpeg4", "-g", "15", "-c:a", "ac3"]),
+        ];
+        if cfg!(windows) {
+            files.push(("l.wmv", &["-c:v", "wmv2", "-g", "15", "-c:a", "wmav2"]));
+        }
+        let mut seed = 7u32;
+        let mut rand = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as usize % n.max(1)
+        };
+        let rounds = std::env::var("CAPTARE_TEST_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(1) * 24;
+        let only = std::env::var("CAPTARE_TEST_ONLY").unwrap_or_default();
+        for (name, codecs) in files.into_iter().filter(|(name, _)| only.is_empty() || only.split(',').any(|o| o == *name)) {
+            let f = ff.path(name);
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=176x144:rate=25:duration=1.6", "-f", "lavfi", "-i", "sine=duration=1.6:sample_rate=48000", "-pix_fmt", "yuv420p", "-map", "0:v", "-map", "1:a"][..], codecs, &[&f]].concat());
+            let good = std::fs::read(&f).unwrap();
+            let bad = ff.path(&format!("bad-{name}"));
+            let (mut opened, mut pictures) = (0, 0);
+            for round in 0..rounds {
+                let mut b = good.clone();
+                if round % 4 == 3 {
+                    b.truncate(rand(good.len()));
+                }
+                for _ in 0..1 + round % 24 {
+                    // The beginning and the end more often than chance would hit them.
+                    let at = match rand(4) {
+                        0 | 1 => rand(b.len().min(3000)),
+                        2 => b.len().saturating_sub(1 + rand(b.len().min(2000))),
+                        _ => rand(b.len()),
+                    };
+                    if let Some(x) = b.get_mut(at) {
+                        *x = if rand(3) == 0 { [0, 0xFF][rand(2)] } else { rand(256) as u8 };
+                    }
+                }
+                std::fs::write(&bad, &b).unwrap();
+                let path = std::path::Path::new(&bad);
+                let began = std::time::Instant::now();
+                let _ = crate::demux::es::video_start(path);
+                let _ = crate::demux::es::end_of_pictures(path);
+                super::lacking::without("vp8,vp9,av1,hevc", || {
+                    let Ok(mut r) = Reader::open(path, true, true) else { return };
+                    opened += 1;
+                    let mut n = 0;
+                    while let Ok(Some(_)) = r.next_picture() {
+                        n += 1;
+                        assert!(n < 5000, "{name} {round}");
+                    }
+                    pictures += n;
+                    let _ = r.seek(0.9);
+                    let _ = r.next_picture();
+                    let _ = r.next_sound();
+                    drop(r);
+                    let _ = crate::play::picture_at(path, 0.7, 64);
+                });
+                assert!(began.elapsed().as_secs() < 60, "{name} {round} took {:?}", began.elapsed());
+            }
+            eprintln!("{name}: {opened} of {rounds} opened, {pictures} pictures");
+        }
+    }
+
+    /// MPEG program streams without sound, also short ones, which Windows alone refuses: every
+    /// picture to the last, in order, at FFmpeg's times.
+    #[test]
+    fn silent_mpeg_files_open() {
+        let Some(ff) = ffmpeg() else { return };
+        let size = 160 * 96;
+        for (name, codec, more) in [("a.mpg", "mpeg1video", "0"), ("b.mpg", "mpeg2video", "2"), ("c.vob", "mpeg2video", "0")] {
+            for secs in ["0.4", "4", "30"] {
+                let f = ff.path(&format!("{secs}-{name}"));
+                ff.run(&["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=160x96:rate=25:duration={secs}"), "-c:v", codec, "-bf", more, "-g", "12", "-pix_fmt", "yuv420p", "-b:v", "600k", &f]);
+                let all = lumas(&ff, &f);
+                let count = all.len() / size;
+                let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+                let v = r.video.clone().unwrap();
+                let mut got = 0;
+                while let Some(p) = r.next_picture().unwrap() {
+                    assert!((p.time - got as f64 / 25.0).abs() < 0.0021, "{name} {secs}: picture {got} at {}", p.time);
+                    if got % 9 == 0 || got + 3 > count {
+                        assert_eq!(which(&all, size, &luma(&v, &p)), got, "{name} {secs}");
+                    }
+                    got += 1;
+                }
+                assert_eq!(got, count, "{name} of {secs} s");
+            }
+        }
+    }
+
+    /// After a seek in an MPEG stream whose key frames are far apart, the pictures from the
+    /// asked time on are whole, and the right ones.
+    #[test]
+    fn seeks_land_before_a_key_frame() {
+        let Some(ff) = ffmpeg() else { return };
+        let size = 160 * 96;
+        for (name, codec, sound) in [("a.mpg", "mpeg2video", true), ("b.mpg", "mpeg1video", false), ("c.ts", "mpeg2video", true), ("d.ts", "libx264", true), ("e.ts", "libx264", false), ("f.vob", "mpeg2video", false)] {
+            let f = ff.path(name);
+            let sine: &[&str] = if sound { &["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=20"] } else { &[] };
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=20"], sine, &["-c:v", codec, "-g", "150", "-keyint_min", "150", "-sc_threshold", "1000000000", "-bf", "0", "-pix_fmt", "yuv420p", &f]].concat());
+            let all = lumas(&ff, &f);
+            let (_, times) = if sound { reference(&ff, &f) } else { (Vec::new(), (0..all.len() / size).map(|i| i as f64 / 25.0).collect()) };
+            let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+            for at in [5.5, 11.9, 12.1, 3.0, 17.4, 8.0] {
+                r.seek(at).unwrap();
+                let first = r.next_picture().unwrap().unwrap();
+                assert!(first.time <= at, "{name}: landed at {} for {at}", first.time);
+                let mut seen = 0;
+                let mut next = Some(first);
+                while let Some(p) = next
+                    && seen < 5
+                {
+                    if p.time >= at {
+                        let l = luma(r.video.as_ref().unwrap(), &p);
+                        let k = which(&all, size, &l);
+                        let far = all[k * size..][..size].iter().zip(&l).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / size as f64;
+                        assert!(far < 1.5, "{name} at {}: {far} from picture {k}", p.time);
+                        assert!((p.time - times[k]).abs() < 0.0421, "{name}: picture {k} at {}", p.time);
+                        seen += 1;
+                    }
+                    next = r.next_picture().unwrap();
+                }
+                assert_eq!(seen, 5, "{name} {at}");
+            }
+        }
     }
 
     /// In the containers the system reads, each picture has FFmpeg's time, also after seeks,

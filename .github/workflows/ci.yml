@@ -454,6 +454,7 @@ jobs:
           squashfs-root/usr/lib/captare/captare-media convert --preset mp4-h264 --quality 23 --output /tmp/test.mp4 -- /tmp/test.gif < /dev/null
           test -s /tmp/test.mp4
           test -s squashfs-root/usr/share/licenses/captare/NOTICE
+          for l in dav1d libde265; do test -s squashfs-root/usr/share/licenses/captare/codecs/$l/COPYING; done
 
   verify-flatpak:
     name: Verify (Flatpak)
@@ -519,7 +520,7 @@ jobs:
           [IO.File]::WriteAllBytes((Join-Path $PWD 'test.gif'), [Convert]::FromBase64String($env:TEST_GIF))
           '' | & $media convert --preset mp4-h264 --quality 23 --output test.mp4 -- test.gif
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4) -or (Get-Item test.mp4).Length -eq 0) { throw "the installed captare-media can't encode" }
-          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\lame-COPYING.txt') {
+          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\dav1d-COPYING.txt', 'licenses\libde265-COPYING.txt', 'licenses\lame-COPYING.txt') {
             if (-not (Test-Path (Join-Path (Split-Path $exe) $f))) { throw "not installed: $f" }
           }
           # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
@@ -594,7 +595,7 @@ jobs:
           [IO.File]::WriteAllBytes((Join-Path $PWD 'test.gif'), [Convert]::FromBase64String($env:TEST_GIF))
           '' | & $media convert --preset mp4-h264 --quality 23 --output test.mp4 -- test.gif
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path test.mp4) -or (Get-Item test.mp4).Length -eq 0) { throw "the installed captare-media can't encode" }
-          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\lame-COPYING.txt') {
+          foreach ($f in 'NOTICE.txt', 'licenses\x264-COPYING.txt', 'licenses\dav1d-COPYING.txt', 'licenses\libde265-COPYING.txt', 'licenses\lame-COPYING.txt') {
             if (-not (Test-Path (Join-Path (Split-Path $exe) $f))) { throw "not installed: $f" }
           }
           # The embedded resources: file details and icon (build.rs), DPI-aware manifest (gpui).
