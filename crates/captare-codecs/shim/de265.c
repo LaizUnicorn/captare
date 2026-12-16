@@ -5,9 +5,13 @@
 #include "libde265/de265.h"
 #include "picture.h"
 
+/* shim/de265-frames.cc */
+int cde265_decoded(de265_decoder_context *, int wait);
+int cde265_wait_for_one(de265_decoder_context *);
+
 typedef struct cde265 {
     de265_decoder_context *ctx;
-    int threads;
+    int threads, ended;
     unsigned max_pixels;
 } cde265;
 
@@ -44,24 +48,35 @@ int cde265_give(cde265 *c, const uint8_t *data, int size, int64_t id)
  * pictures held back for their order too early.) */
 
 /* No more units come: the pictures held back for their order can be had. */
-void cde265_end(cde265 *c) { de265_flush_data(c->ctx); }
+void cde265_end(cde265 *c)
+{
+    de265_flush_data(c->ctx);
+    c->ended = 1;
+}
 
 /* The next picture: 1 with it (valid until the next call), 0 when more units are needed (or
- * nothing is left), -1 for an error, with its text; more may come after one. */
+ * nothing is left), -1 for an error, with its text; more may come after one. Several pictures
+ * are decoded at the same time: one that is not ready yet is left for a later call, until the
+ * end. (Giving a unit waits when too many are not.) */
 int cde265_next(cde265 *c, cpicture *p, char *err, int errlen)
 {
     const struct de265_image *img;
     /* Each turn takes in a unit, gives a picture or ends; the bound is for a decoder that
      * says there is more without doing either. */
-    for (int idle = 0; !(img = de265_get_next_picture(c->ctx)); ) {
+    for (int idle = 0;;) {
+        if (de265_peek_next_picture(c->ctx) && cde265_decoded(c->ctx, c->ended)) {
+            img = de265_get_next_picture(c->ctx);
+            break;
+        }
         int more = 0, left = de265_get_number_of_NAL_units_pending(c->ctx);
         de265_error e = de265_decode(c->ctx, &more);
         if (e == DE265_ERROR_WAITING_FOR_INPUT_DATA) return 0;
+        if (e == DE265_ERROR_IMAGE_BUFFER_FULL && cde265_wait_for_one(c->ctx)) continue;
         if (e != DE265_OK && e != DE265_ERROR_IMAGE_BUFFER_FULL) {
             snprintf(err, errlen, "libde265: %s", de265_get_error_text(e));
             return -1;
         }
-        if (!more && !(img = de265_peek_next_picture(c->ctx))) return 0;
+        if (!more && !(de265_peek_next_picture(c->ctx) && cde265_decoded(c->ctx, c->ended))) return 0;
         idle = de265_get_number_of_NAL_units_pending(c->ctx) == left ? idle + 1 : 0;
         if (idle > 1000) {
             snprintf(err, errlen, "libde265: no progress");
@@ -100,6 +115,7 @@ int cde265_reset(cde265 *c)
         c->ctx = old;
         return -1;
     }
+    c->ended = 0;
     de265_free_decoder(old);
     return 0;
 }

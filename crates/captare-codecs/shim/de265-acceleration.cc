@@ -6,6 +6,7 @@
 #include "config.h"
 #include "libde265/acceleration.h"
 #include "libde265/fallback.h"
+#include "de265-frames.h"
 #if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
 #endif
@@ -33,11 +34,56 @@ static bool has_avx2()
 
 void captare_de265_acceleration(acceleration_functions *f)
 {
+    static const bool avx2 = [] {
+        plain_filters(&filters_8, &filters_16);
 #if HAVE_SSE4_1
-    if (has_avx2()) captare_de265_avx2(f);
+        if (has_avx2()) {
+            captare_de265_filters_avx2(&filters_8, &filters_16);
+            return true;
+        }
+#endif
+        return false;
+    }();
+#if HAVE_SSE4_1
+    if (avx2) captare_de265_avx2(f);
 #else
     (void)f;
 #endif
+}
+
+template <class P>
+static int sao_differs(const sample_filters<P> &plain, const sample_filters<P> &fast, unsigned seed, int w, int h, int bits, bool extreme)
+{
+    auto rnd = [&seed]() { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+    enum { S = 80, H = 80 };
+    static P src[S * H], d1[S * H], d2[S * H];
+    const int max = (1 << bits) - 1, near = 1 + rnd() % 8;
+    // Neighbours that are often the same, as in pictures.
+    for (int i = 0; i < S * H; i++) {
+        src[i] = extreme ? (rnd() & 1 ? max : 0) : (P)(rnd() % 4 ? max / 2 + rnd() % near : rnd() & max);
+        d1[i] = d2[i] = 77;
+    }
+    const P *at = src + 4 * S + 4;
+    int8_t by_sign[5], band[32];
+    for (int8_t &o : by_sign) o = (int8_t)(rnd() % 249 - 124);
+    for (int8_t &o : band) o = rnd() % 4 ? 0 : (int8_t)(rnd() % 249 - 124);
+    static const int next[4] = {-1, -S, -S - 1, -S + 1};
+    const int a = next[rnd() % 4];
+    plain.sao_edge(d1 + S, S, at, S, w, h, a, -a, by_sign, max);
+    fast.sao_edge(d2 + S, S, at, S, w, h, a, -a, by_sign, max);
+    int bad = memcmp(d1, d2, sizeof(d1)) != 0;
+    plain.sao_band(d1 + S, S, at, S, w, h, band, bits - 5, max);
+    fast.sao_band(d2 + S, S, at, S, w, h, band, bits - 5, max);
+    return bad + (memcmp(d1, d2, sizeof(d1)) != 0);
+}
+
+static int sao_differs(unsigned seed, int w, int h, int bits, bool extreme)
+{
+    static sample_filters<uint8_t> plain_8;
+    static sample_filters<uint16_t> plain_16;
+    plain_filters(&plain_8, &plain_16);
+    w -= (int)(seed & 1);
+    return sao_differs<uint8_t>(plain_8, filters_8, seed, w, h, 8, extreme) + sao_differs<uint16_t>(plain_16, filters_16, seed, w, h, bits, extreme);
 }
 
 // For the tests: how many results of the replacements differ from the plain functions', over
@@ -83,6 +129,7 @@ extern "C" int cde265_acceleration_differs(unsigned seed, int rounds)
         plain.put_weighted_pred_avg_16(d1, S, a, b, S, w, h, bits);
         fast.put_weighted_pred_avg_16(d2, S, a, b, S, w, h, bits);
         bad += memcmp(d1, d2, sizeof(d1)) != 0;
+        bad += sao_differs(seed, w, h, bits, extreme);
         for (int size = 1; size < 4; size++) {
             const int n = 4 << size, depth = round % 8 == 7 ? 14 : bits;
             memset(co, 0, sizeof(co));

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "libde265/acceleration.h"
 #include "libde265/fallback-dct.h"
+#include "de265-frames.h"
 
 namespace {
 
@@ -254,7 +255,97 @@ void idct(uint16_t *dst, const int16_t *coeffs, ptrdiff_t stride, int bit_depth)
         }
 }
 
+// --- sample adaptive offset ---
+
+// The first `n` bytes of `v` (at most 32), the rest as it was: the memory reaches that far.
+inline void put(void *to, __m256i v, int n)
+{
+    if (n < 32) {
+        alignas(32) static const int8_t on[64] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+        v = _mm256_blendv_epi8(_mm256_loadu_si256((const __m256i *)to), v, _mm256_loadu_si256((const __m256i *)(on + 32 - n)));
+    }
+    _mm256_storeu_si256((__m256i *)to, v);
+}
+
+inline __m256i all(const void *p) { return _mm256_loadu_si256((const __m256i *)p); }
+
+void sao_edge_8(uint8_t *dst, ptrdiff_t dst_stride, const uint8_t *src, ptrdiff_t src_stride, int w, int h, ptrdiff_t a, ptrdiff_t b, const int8_t *offsets, int)
+{
+    const __m256i sign = _mm256_set1_epi8(-128), two = _mm256_set1_epi8(2);
+    const __m256i table = _mm256_broadcastsi128_si256(_mm_setr_epi8(offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    for (int y = 0; y < h; y++, dst += dst_stride, src += src_stride)
+        for (int x = 0; x < w; x += 32) {
+            const __m256i v = _mm256_xor_si256(all(src + x), sign), p = _mm256_xor_si256(all(src + x + a), sign), q = _mm256_xor_si256(all(src + x + b), sign);
+            __m256i i = _mm256_add_epi8(two, _mm256_sub_epi8(_mm256_cmpgt_epi8(p, v), _mm256_cmpgt_epi8(v, p)));
+            i = _mm256_add_epi8(i, _mm256_sub_epi8(_mm256_cmpgt_epi8(q, v), _mm256_cmpgt_epi8(v, q)));
+            put(dst + x, _mm256_xor_si256(_mm256_adds_epi8(v, _mm256_shuffle_epi8(table, i)), sign), w - x);
+        }
+}
+
+// For at most 12 bits.
+void sao_edge_16(uint16_t *dst, ptrdiff_t dst_stride, const uint16_t *src, ptrdiff_t src_stride, int w, int h, ptrdiff_t a, ptrdiff_t b, const int8_t *offsets, int max)
+{
+    if (max > 4095) {
+        sample_filters<uint8_t> f8;
+        sample_filters<uint16_t> f16;
+        plain_filters(&f8, &f16);
+        f16.sao_edge(dst, dst_stride, src, src_stride, w, h, a, b, offsets, max);
+        return;
+    }
+    const __m256i two = _mm256_set1_epi16(2), top = _mm256_set1_epi16((short)max), zero = _mm256_setzero_si256(), high = _mm256_set1_epi16((short)0x8000);
+    const __m256i table = _mm256_broadcastsi128_si256(_mm_setr_epi8(offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    for (int y = 0; y < h; y++, dst += dst_stride, src += src_stride)
+        for (int x = 0; x < w; x += 16) {
+            const __m256i v = all(src + x), p = all(src + x + a), q = all(src + x + b);
+            __m256i i = _mm256_add_epi16(two, _mm256_sub_epi16(_mm256_cmpgt_epi16(p, v), _mm256_cmpgt_epi16(v, p)));
+            i = _mm256_add_epi16(i, _mm256_sub_epi16(_mm256_cmpgt_epi16(q, v), _mm256_cmpgt_epi16(v, q)));
+            // The offset into the high byte, and down again with its sign.
+            const __m256i o = _mm256_srai_epi16(_mm256_shuffle_epi8(table, _mm256_or_si256(_mm256_slli_epi16(i, 8), _mm256_srli_epi16(high, 8))), 8);
+            put(dst + x, _mm256_min_epi16(_mm256_max_epi16(_mm256_add_epi16(v, o), zero), top), 2 * (w - x));
+        }
+}
+
+void sao_band_8(uint8_t *dst, ptrdiff_t dst_stride, const uint8_t *src, ptrdiff_t src_stride, int w, int h, const int8_t *offsets, int, int)
+{
+    const __m256i sign = _mm256_set1_epi8(-128), low = _mm256_set1_epi8(31);
+    const __m256i t0 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)offsets)), t1 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)(offsets + 16)));
+    for (int y = 0; y < h; y++, dst += dst_stride, src += src_stride)
+        for (int x = 0; x < w; x += 32) {
+            const __m256i v = all(src + x), i = _mm256_and_si256(_mm256_srli_epi16(v, 3), low);
+            const __m256i o = _mm256_blendv_epi8(_mm256_shuffle_epi8(t0, i), _mm256_shuffle_epi8(t1, i), _mm256_slli_epi16(i, 3));
+            put(dst + x, _mm256_xor_si256(_mm256_adds_epi8(_mm256_xor_si256(v, sign), o), sign), w - x);
+        }
+}
+
+void sao_band_16(uint16_t *dst, ptrdiff_t dst_stride, const uint16_t *src, ptrdiff_t src_stride, int w, int h, const int8_t *offsets, int shift, int max)
+{
+    if (max > 4095) {
+        sample_filters<uint8_t> f8;
+        sample_filters<uint16_t> f16;
+        plain_filters(&f8, &f16);
+        f16.sao_band(dst, dst_stride, src, src_stride, w, h, offsets, shift, max);
+        return;
+    }
+    const __m128i s = _mm_cvtsi32_si128(shift);
+    const __m256i low = _mm256_set1_epi16(31), top = _mm256_set1_epi16((short)max), zero = _mm256_setzero_si256();
+    const __m256i t0 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)offsets)), t1 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)(offsets + 16)));
+    for (int y = 0; y < h; y++, dst += dst_stride, src += src_stride)
+        for (int x = 0; x < w; x += 16) {
+            const __m256i v = all(src + x), i = _mm256_slli_epi16(_mm256_and_si256(_mm256_srl_epi16(v, s), low), 8);
+            const __m256i o = _mm256_srai_epi16(_mm256_blendv_epi8(_mm256_shuffle_epi8(t0, i), _mm256_shuffle_epi8(t1, i), _mm256_slli_epi16(i, 3)), 8);
+            put(dst + x, _mm256_min_epi16(_mm256_max_epi16(_mm256_add_epi16(v, o), zero), top), 2 * (w - x));
+        }
+}
+
 } // namespace
+
+void captare_de265_filters_avx2(sample_filters<uint8_t> *a, sample_filters<uint16_t> *b)
+{
+    a->sao_edge = sao_edge_8;
+    a->sao_band = sao_band_8;
+    b->sao_edge = sao_edge_16;
+    b->sao_band = sao_band_16;
+}
 
 void captare_de265_avx2(acceleration_functions *f)
 {

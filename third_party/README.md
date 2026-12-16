@@ -128,20 +128,36 @@ takes in whatever memory follows, and the encoded stream depended on that.
 When updating x264, see whether upstream fixed it. The build stops if that line is no longer
 there exactly once.
 
-# libde265 (git submodule, built with two changes)
+# libde265 (git submodule, built with changes)
 
 `codecs/libde265` is upstream's source (release 1.1.3), unchanged. The build
-(`crates/captare-codecs/build/de265.rs`, table `FIXES`) compiles corrected copies of:
+(`crates/captare-codecs/build/de265.rs`) copies it, applies `codecs/libde265.patch` to the
+copies and compiles them with `crates/captare-codecs/shim/de265-*`. What is changed:
 
 1. `sao.cc`: the slice of a block is looked up by luma position, where upstream gave the
    position in the plane. With 4:2:0 or 4:2:2 chroma and several slices a picture, some
    chroma came out wrong.
-2. `decctx.cc`: adds Captare's AVX2 functions for pictures of 9 to 12 bits
-   (`crates/captare-codecs/shim/de265-avx2.cc`), which upstream decodes in plain C++. They
-   give exactly the same samples (test `de265_acceleration_changes_nothing`).
+2. Several pictures are decoded at the same time, one thread each (`shim/de265-frames.cc`),
+   each waiting only for the lines it needs of the pictures it is predicted from. Upstream
+   decodes one after the other and uses more threads only for pictures made of tiles or
+   wavefronts, which most encoders don't make. Deblocking and SAO follow the decoding row by
+   row, and the memory of the pictures is used again instead of being cleared each time.
+   (`decctx`, `image`, `slice.h`, `motion.cc`, `slice.cc`)
+3. The arithmetic decoder takes in four bytes at once, and the coefficients are read in one
+   function around it (`cabac`, `slice.cc`).
+4. Prediction without fractions is a copy, and the deblocking looks at fewer tables
+   (`motion.cc`, `deblock.cc`, `image.cc`).
+5. AVX2 functions (`shim/de265-avx2.cc`): pictures of 9 to 12 bits, which upstream decodes in
+   plain C++, and SAO.
 
-When updating libde265, see whether upstream fixed the first. The build stops if one of the
-lines is no longer there exactly once.
+All of it gives the same samples as before: `de265_acceleration_changes_nothing` compares the
+functions, `every_codec_gives_ffmpegs_pictures` whole files. (A stream whose picture size
+changes is better than before: upstream spoiled the last pictures before the change.)
+
+When updating libde265, see whether upstream fixed the first, and make the patch anew: the
+build stops if a line it names is not exactly where it says. The patch is
+`git diff --no-index` between the `libde265/libde265` folder as released and as changed, with
+the paths cut down to the file names (`--- a/slice.cc`).
 
 # dav1d (git submodule, unchanged)
 

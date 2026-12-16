@@ -61,7 +61,8 @@ impl Decoder {
     }
 
     /// Takes in the NAL units (without start codes) of one picture and adds the pictures whose
-    /// turn it is to `out` (a picture is decoded when the next one begins); each has the `id` given with its units. After an error the next
+    /// turn it is and that are ready to `out`; each has the `id` given with its units. Several
+    /// are decoded at the same time, so they come some packets later. After an error the next
     /// packets can still be given.
     pub fn decode<'a>(&mut self, nals: impl IntoIterator<Item = &'a [u8]>, id: i64, out: &mut Vec<Picture>) -> Result<()> {
         self.give(nals, id);
@@ -118,7 +119,7 @@ mod tests {
         fn cde265_acceleration_differs(seed: std::ffi::c_uint, rounds: std::ffi::c_int) -> std::ffi::c_int;
     }
 
-    /// Captare's AVX2 functions give exactly what libde265's plain ones do.
+    /// Captare's AVX2 functions give exactly what the plain ones do.
     #[test]
     fn de265_acceleration_changes_nothing() {
         // SAFETY: plain values; called once (it works in static buffers).

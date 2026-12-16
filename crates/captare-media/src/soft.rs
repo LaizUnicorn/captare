@@ -486,6 +486,9 @@ mod tests {
             ("h-open.mkv", "640x360", "yuv420p", ["-c:v", "libx265", "-x265-params", "log-level=error:keyint=20:min-keyint=20:open-gop=1:bframes=4:ctu=16"].to_vec()),
             ("h-intra.mkv", "320x180", "yuv420p10le", ["-c:v", "libx265", "-x265-params", "log-level=error:keyint=1"].to_vec()),
             ("h-small.mkv", "64x66", "yuv420p", x265.to_vec()),
+            ("h-slices.mkv", "640x360", "yuv420p10le", ["-c:v", "libx265", "-x265-params", "log-level=error:slices=5:keyint=40:deblock=6,-6"].to_vec()),
+            ("h-weights.mkv", "640x360", "yuv420p", ["-vf", "fade=in:0:40", "-c:v", "libx265", "-x265-params", "log-level=error:weightp=1:weightb=1:ref=5:bframes=8:crf=18"].to_vec()),
+            ("h-fine.mkv", "321x181", "yuv444p12le", ["-c:v", "libx265", "-x265-params", "log-level=error:crf=4:tskip=1:rdoq-level=0:qg-size=8:aq-mode=3"].to_vec()),
             ("h.ts", "320x180", "yuv420p", x265.to_vec()),
             ("h-10.ts", "322x182", "yuv420p10le", x265.to_vec()),
         ];
@@ -692,19 +695,22 @@ mod tests {
                     d.start();
                 }
                 errors += d.decode(p, i as i64, &mut out).is_err() as u64;
-                for p in out.drain(..) {
-                    let (w, h) = (p.width, p.height);
-                    if let Ok(f) = frame(p) {
-                        for (i, plane) in f.planes.iter().enumerate() {
-                            let (bytes, rows) = f.format.plane_bytes(w, h, i);
-                            assert_eq!(plane.len(), bytes * rows, "round {round}: plane {i} of {w}x{h} {:?}", f.format);
-                        }
-                        pictures += 1;
+            }
+            // Now and then closed with pictures still on their way.
+            if rand(8) > 0 {
+                errors += d.finish(&mut out).is_err() as u64;
+            }
+            drop(d);
+            for p in out {
+                let (w, h) = (p.width, p.height);
+                if let Ok(f) = frame(p) {
+                    for (i, plane) in f.planes.iter().enumerate() {
+                        let (bytes, rows) = f.format.plane_bytes(w, h, i);
+                        assert_eq!(plane.len(), bytes * rows, "round {round}: plane {i} of {w}x{h} {:?}", f.format);
                     }
+                    pictures += 1;
                 }
             }
-            errors += d.finish(&mut out).is_err() as u64;
-            drop(d);
             assert!(began.elapsed().as_secs() < 60, "round {round} took {:?}", began.elapsed());
         }
         eprintln!("{pictures} pictures, {errors} errors");
