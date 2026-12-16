@@ -302,15 +302,21 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
     Ok(n)
 }
 
-/// One picture at second `at` (the first at or after it), `width` wide with an even height
-/// keeping the aspect ratio (`scale=W:-2`), as RGBA.
+/// One picture at second `at` (the first at or after it, or the file's last one when that is
+/// less than 0.2 seconds before: Windows loses the last two of some MPEG-2 streams), `width`
+/// wide with an even height keeping the aspect ratio (`scale=W:-2`), as RGBA.
 pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, Vec<u8>)>> {
     let (mut r, v) = open_video(path, at)?;
     let (tb, colour, turn) = stream_facts(path);
     let start = to_pts(at.max(0.0), tb);
-    while let Some(p) = r.next_picture()? {
+    let mut next = r.next_picture()?;
+    while let Some(p) = next {
         let pts = to_pts(p.time, tb) - start;
         if pts < 0 {
+            next = r.next_picture()?;
+            if next.is_none() && p.time > at - 0.2 {
+                next = Some(Picture { time: at.max(0.0), ..p });
+            }
             continue;
         }
         let v = r.video.clone().unwrap_or(v);

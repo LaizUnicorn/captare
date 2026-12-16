@@ -10,6 +10,7 @@ FFmpeg (https://ffmpeg.org)
   the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
   float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
   tables), the AC-3 and E-AC-3 decoder,
+  the Vorbis packet parser,
   the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
   GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file

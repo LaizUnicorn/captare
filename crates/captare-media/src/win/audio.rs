@@ -1,4 +1,4 @@
-//! Decoding AAC and MP3 packets with Windows' own audio decoders (Media Foundation
+//! Decoding sound packets with Windows' own audio decoders (Media Foundation
 //! transforms), to 32-bit float. The packets come from captare-media's demuxers so that the
 //! trimming and timing follow FFmpeg's (see `crate::decode::AudioTrim`).
 
@@ -12,6 +12,27 @@ use windows::core::GUID;
 use super::mft::startup;
 use crate::types::Codec;
 
+/// The float sound a decoder offers, or else whole numbers and how many bits they have.
+unsafe fn pick(mft: &IMFTransform) -> Result<(IMFMediaType, Option<u32>)> {
+    let mut whole = None;
+    for i in 0.. {
+        // SAFETY: valid decoder and types.
+        unsafe {
+            let Ok(o) = mft.GetOutputAvailableType(0, i) else { break };
+            let kind = o.GetGUID(&MF_MT_SUBTYPE).ok();
+            if kind == Some(MFAudioFormat_Float) {
+                return Ok((o, None));
+            }
+            if kind == Some(MFAudioFormat_PCM)
+                && let Ok(bits @ (16 | 24 | 32)) = o.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE)
+            {
+                whole.get_or_insert((o, Some(bits)));
+            }
+        }
+    }
+    whole.ok_or_else(|| anyhow!("no sound of a known kind"))
+}
+
 pub struct MfAudioDecoder {
     mft: IMFTransform,
     provides_samples: bool,
@@ -20,6 +41,12 @@ pub struct MfAudioDecoder {
     /// out its own delay at the start, where FFmpeg's gives it.
     delay: usize,
     start_delay: usize,
+    /// What it gives: float, or whole numbers of this many bits.
+    bits: Option<u32>,
+    /// It makes two channels of one.
+    doubled: bool,
+    /// Packets so far.
+    fed: i64,
 }
 
 /// The MP3 decoder's delay: what Windows leaves out at the start.
@@ -29,12 +56,16 @@ pub const MP3_DELAY: usize = 528;
 unsafe impl Send for MfAudioDecoder {}
 
 impl MfAudioDecoder {
-    /// A decoder for `codec` (AAC with its AudioSpecificConfig in `extradata`, or MP3).
+    /// A decoder for `codec`: AAC and Vorbis with what their container says of them in
+    /// `extradata`, MP3, or MP2 (which has no name of its own: `Codec::Other`).
     pub fn new(codec: Codec, rate: u32, channels: u16, extradata: &[u8]) -> Result<MfAudioDecoder> {
         startup()?;
+        crate::decode::check_system_has(if codec == Codec::Other { "mp2" } else { codec.name() })?;
         let subtype = match codec {
             Codec::Aac => MFAudioFormat_AAC,
             Codec::Mp3 => MFAudioFormat_MP3,
+            Codec::Other => MFAudioFormat_MPEG,
+            Codec::Vorbis => MFAudioFormat_Vorbis,
             _ => bail!("Windows has no decoder used here for {}", codec.name()),
         };
         // SAFETY: MF enumerates and creates the decoder; every result is checked.
@@ -80,23 +111,24 @@ impl MfAudioDecoder {
                 ud.extend_from_slice(extradata);
                 t.SetBlob(&MF_MT_USER_DATA, &ud)?;
             }
-            mft.SetInputType(0, &t, 0).with_context(|| format!("the {} decoder refused the stream", codec.name()))?;
-            let mut chosen = None;
-            for i in 0.. {
-                let Ok(o) = mft.GetOutputAvailableType(0, i) else { break };
-                if o.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFAudioFormat_Float) {
-                    chosen = Some(o);
-                    break;
-                }
+            if codec == Codec::Vorbis {
+                // VORBISFORMAT2, then the three headers.
+                let h = crate::audio::vorbis::headers(extradata).ok_or_else(|| anyhow!("broken Vorbis headers"))?;
+                let sizes = [channels as u32, rate, 32, h[0].len() as u32, h[1].len() as u32, h[2].len() as u32];
+                let ud = [&sizes.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>()[..], h[0], h[1], h[2]].concat();
+                t.SetBlob(&MF_MT_USER_DATA, &ud)?;
+                t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32)?;
             }
-            let o = chosen.ok_or_else(|| anyhow!("the {} decoder gives no float sound", codec.name()))?;
+            mft.SetInputType(0, &t, 0).with_context(|| format!("the {} decoder refused the stream", codec.name()))?;
+            let (o, bits) = pick(&mft).with_context(|| format!("the {} decoder", codec.name()))?;
+            let doubled = channels == 1 && o.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) == Ok(2);
             mft.SetOutputType(0, &o, 0)?;
             let info = mft.GetOutputStreamInfo(0)?;
             let provides_samples = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32) != 0;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let start_delay = if codec == Codec::Mp3 { MP3_DELAY * channels as usize } else { 0 };
-            Ok(MfAudioDecoder { delay: start_delay, start_delay, mft, provides_samples, out_size: info.cbSize.max(8192 * 8 * 4) })
+            Ok(MfAudioDecoder { delay: start_delay, start_delay, bits, doubled, fed: 0, mft, provides_samples, out_size: info.cbSize.max(8192 * 8 * 4) })
         }
     }
 
@@ -112,6 +144,10 @@ impl MfAudioDecoder {
             buf.SetCurrentLength(data.len() as u32)?;
             let s = MFCreateSample()?;
             s.AddBuffer(&buf)?;
+            // The Vorbis decoder refuses a sample without times; nothing uses them.
+            s.SetSampleTime(self.fed * 200_000)?;
+            s.SetSampleDuration(200_000)?;
+            self.fed += 1;
             let mut out = Vec::new();
             loop {
                 match self.mft.ProcessInput(0, &s, 0) {
@@ -148,7 +184,7 @@ impl MfAudioDecoder {
 
     /// Take every output ready; whether any came.
     fn drain_into(&mut self, out: &mut Vec<f32>) -> Result<bool> {
-        let mut any = false;
+        let (mut any, mut changes) = (false, 0);
         loop {
             // SAFETY: the output buffer and sample are valid for the call.
             unsafe {
@@ -168,9 +204,14 @@ impl MfAudioDecoder {
                     Ok(()) => {}
                     Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(any),
                     Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
-                        if let Ok(t) = self.mft.GetOutputAvailableType(0, 0) {
-                            self.mft.SetOutputType(0, &t, 0)?;
+                        changes += 1;
+                        if changes > 8 {
+                            bail!("the audio decoder keeps changing what it gives");
                         }
+                        let (t, bits) = pick(&self.mft)?;
+                        log::debug!("the decoder changes to {:?} Hz, {:?} channels, {bits:?} bits", t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND), t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS));
+                        self.mft.SetOutputType(0, &t, 0)?;
+                        self.bits = bits;
                         continue;
                     }
                     Err(e) => return Err(e).context("decoding sound"),
@@ -183,8 +224,19 @@ impl MfAudioDecoder {
                 if !bytes.is_empty() {
                     out.resize(out.len() + std::mem::take(&mut self.delay), 0.0);
                 }
-                out.extend(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)));
+                let before = out.len();
+                match self.bits {
+                    None => out.extend(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c))),
+                    Some(16) => out.extend(bytes.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)),
+                    Some(24) => out.extend(bytes.as_chunks::<3>().0.iter().map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) as f64 / 2147483648.0) as f32)),
+                    Some(_) => out.extend(bytes.as_chunks::<4>().0.iter().map(|c| (i32::from_le_bytes(*c) as f64 / 2147483648.0) as f32)),
+                }
                 mb.Unlock()?;
+                if self.doubled {
+                    let one: Vec<f32> = out[before..].iter().step_by(2).copied().collect();
+                    out.truncate(before);
+                    out.extend(one);
+                }
                 any = true;
             }
         }

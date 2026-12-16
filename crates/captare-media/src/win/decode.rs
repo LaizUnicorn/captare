@@ -41,6 +41,8 @@ pub struct Reader {
     video_end: Option<f64>,
     /// Sound samples (per channel) still allowed out.
     audio_left: Option<u64>,
+    /// After a seek: how much is left depends on where the first block lands.
+    audio_landed: bool,
     audio_len: Option<f64>,
     /// Whether Windows has decoded a picture yet.
     pictured: bool,
@@ -59,6 +61,10 @@ pub struct Reader {
     /// row it has given too late.
     given: Option<f64>,
     late: u32,
+    /// The time of the last picture given out, and how often its successors were looked for
+    /// after an end that came too soon.
+    shown: Option<f64>,
+    again: u32,
     /// Read while looking for the start of the times, or the place to land on.
     first_picture: Option<Picture>,
     keys: crate::demux::es::Keys,
@@ -104,6 +110,18 @@ fn plain_path(p: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// Whether a file's sound is FLAC, or Vorbis in Matroska. When ours can't read it, it is damaged,
+/// and Windows' FLAC decoder goes on forever with some of those.
+fn never_by_windows(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0; 4];
+    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"fLaC" {
+        return true;
+    }
+    let Ok(Some(d)) = crate::demux::any::Demuxer::open(path) else { return false };
+    d.tracks().iter().find(|t| t.is_audio()).is_some_and(|t| matches!(t.codec, Codec::Flac | Codec::Vorbis))
+}
+
 impl Reader {
     fn mf(&self) -> Result<&IMFSourceReader> {
         self.reader.as_ref().ok_or_else(|| anyhow!("no Media Foundation reader"))
@@ -131,7 +149,7 @@ impl Reader {
         } else {
             None
         };
-        let mf_audio = audio && packet_sound.is_none() && stream_sound.is_none();
+        let mf_audio = audio && packet_sound.is_none() && stream_sound.is_none() && !never_by_windows(path);
         // Deeper pictures than the 8-bit 4:2:0 Windows gives are decoded here in any case.
         #[cfg(feature = "worker")]
         let ours = video && crate::soft::deeper_file(path);
@@ -208,6 +226,7 @@ impl Reader {
             audio_skip: 0,
             video_end: None,
             audio_left: None,
+            audio_landed: false,
             audio_len: None,
             pictured: false,
             video_codec: None,
@@ -218,6 +237,8 @@ impl Reader {
             start: None,
             given: None,
             late: 0,
+            shown: None,
+            again: 0,
             first_picture: None,
             keys: Default::default(),
             peeked: None,
@@ -304,9 +325,6 @@ impl Reader {
             r.audio_lead = edits.audio.start;
             r.video_end = edits.video.len.map(|l| edits.video.start + l - r.video_shift);
             r.audio_len = edits.audio.len;
-            if audio && let Some((shift, len)) = mp3_start(abs) {
-                (r.audio_shift, r.audio_lead, r.audio_len) = (shift, shift.max(0.0), len);
-            }
             r.find_start(abs);
             if video && r.video.is_some() && r.audio.is_none() {
                 r.plan = plan(abs);
@@ -357,6 +375,7 @@ impl Reader {
     fn seek_stream(&mut self, secs: f64, video: bool, audio: bool) -> Result<()> {
         (self.first_picture, self.first_sound) = (None, None);
         (self.given, self.late, self.peeked) = (None, 0, None);
+        (self.shown, self.again) = (None, 0);
         (self.video_done, self.audio_done) = (!video, !audio);
         if self.duration.is_some_and(|d| secs >= d) {
             (self.video_done, self.audio_done) = (true, true);
@@ -584,14 +603,17 @@ impl Reader {
             return Ok(());
         }
         let shift = if video { self.video_shift } else { self.audio_shift };
-        let media = if secs <= 0.0 { 0.0 } else { (secs + shift).max(0.0) };
+        // WMA's decoder gives nothing for the first block it gets.
+        let early = if !video && self.audio.as_ref().is_some_and(|a| a.codec.starts_with("wma")) { 0.1 } else { 0.0 };
+        let media = if secs <= 0.0 { 0.0 } else { (secs - early + shift).max(0.0) };
         if secs <= 0.0 {
             self.audio_skip = self.audio.as_ref().map_or(0, |a| (self.audio_lead * a.sample_rate as f64).round() as u64);
         } else {
             self.audio_skip = 0;
         }
         let rate = self.audio.as_ref().map_or(0.0, |a| a.sample_rate as f64);
-        self.audio_left = self.audio_len.map(|l| ((l - secs.max(0.0)).max(0.0) * rate).round() as u64);
+        self.audio_left = self.audio_len.map(|l| (l * rate).round() as u64);
+        self.audio_landed = secs > 0.0;
         let pos = PROPVARIANT::from((media * 1e7) as i64);
         // SAFETY: valid reader and position.
         if let Err(e) = unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) } {
@@ -661,6 +683,35 @@ impl Reader {
 
     /// The next picture, `None` at the end.
     pub fn next_picture(&mut self) -> Result<Option<Picture>> {
+        loop {
+            let before = self.shown;
+            let next = self.next_given()?;
+            if let Some(p) = next {
+                // (Come back to.)
+                if self.again > 0 && before.is_some_and(|b| p.time <= b + 1e-3) {
+                    continue;
+                }
+                self.shown = Some(p.time);
+                return Ok(Some(p));
+            }
+            // After a seek Windows' MPEG-1 and 2 decoder ends some ten pictures early now and then.
+            let frame = self.video.as_ref().and_then(|v| v.fps).map_or(0.04, |f| f.1 as f64 / f.0 as f64);
+            let last = if self.start.is_some() && before.is_some() { self.keys.last(&self.file, frame) } else { None };
+            let (video, audio) = self.mf_streams();
+            match (before, last) {
+                (Some(b), Some(l)) if b < l - frame / 2.0 && self.again < 8 && video && !audio => {
+                    let again = self.again + 1;
+                    // (The same reader at the same place mostly ends early again.)
+                    self.reader = Self::open_mf(&self.file, true, false)?.reader;
+                    self.seek_stream((b - again as f64).max(0.0), true, false)?;
+                    (self.shown, self.again) = (before, again);
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    fn next_given(&mut self) -> Result<Option<Picture>> {
         #[cfg(feature = "worker")]
         if let Some(p) = &mut self.soft {
             let pic = p.next()?;
@@ -755,6 +806,9 @@ impl Reader {
                         return self.next_sound();
                     }
                 }
+                if std::mem::take(&mut self.audio_landed) && let Some(left) = &mut self.audio_left {
+                    *left = left.saturating_sub((t.max(0.0) * rate).round() as u64);
+                }
                 if let Some(left) = &mut self.audio_left {
                     let keep = (*left as usize).min(s.len() / ch);
                     s.truncate(keep * ch);
@@ -785,6 +839,7 @@ enum SoundDec {
     #[cfg(feature = "worker")]
     Opus(captare_codecs::opus::Decoder),
     PcmS16,
+    PcmS16Be,
     PcmF32,
 }
 
@@ -796,6 +851,7 @@ impl SoundDec {
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => d.decode(data)?,
             SoundDec::PcmS16 => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect(),
+            SoundDec::PcmS16Be => data.as_chunks::<2>().0.iter().map(|c| i16::from_be_bytes(*c) as f32 / 32768.0).collect(),
             SoundDec::PcmF32 => data.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
         })
     }
@@ -829,8 +885,11 @@ struct PacketSound {
     track: usize,
     dec: SoundDec,
     trim: crate::decode::AudioTrim,
+    samples: crate::decode::PacketSamples,
     pending: std::collections::VecDeque<Vec<f32>>,
     ended: bool,
+    /// Whether the decoder has given any sound yet.
+    given: bool,
     info: AudioInfo,
     duration: Option<f64>,
 }
@@ -847,7 +906,9 @@ impl PacketSound {
         let info = crate::decode::audio_output_probed(path, track)?;
         let (sample_rate, channels) = (info.sample_rate, info.channels);
         let dec = match t.codec {
-            Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
+            Codec::Other if crate::remux::codec_name(&t) == "pcm_s16be" => SoundDec::PcmS16Be,
+            Codec::Mp3 | Codec::Vorbis => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
+            Codec::Other if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &[])?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
             Codec::PcmS16le => SoundDec::PcmS16,
@@ -857,9 +918,10 @@ impl PacketSound {
                 None => return Ok(None),
             },
         };
-        let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), 0, demux.is_matroska());
+        let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), crate::decode::first_packets(&t), demux.is_matroska());
+        let samples = crate::decode::PacketSamples::new(&t, demux.is_matroska());
         let duration = demux.duration();
-        Ok(Some(PacketSound { demux, track, dec, trim, pending: Default::default(), ended: false, info, duration }))
+        Ok(Some(PacketSound { demux, track, dec, trim, samples, pending: Default::default(), ended: false, given: false, info, duration }))
     }
 
     fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
@@ -879,10 +941,18 @@ impl PacketSound {
                     if pkt.track != self.track {
                         continue;
                     }
-                    let t = &self.demux.tracks()[self.track];
-                    let tb = t.time_base;
-                    self.trim.on_packet(pkt.pts as f64 * tb.num as f64 / tb.den as f64, crate::decode::packet_samples(t, &pkt, self.demux.is_matroska()), discard);
-                    let s = self.dec.decode(&pkt.data)?;
+                    let tb = self.demux.tracks()[self.track].time_base;
+                    let samples = self.samples.of(&pkt);
+                    self.trim.on_packet(pkt.pts as f64 * tb.num as f64 / tb.den as f64, samples, discard);
+                    let s = match self.dec.decode(&pkt.data) {
+                        // FFmpeg goes on after a broken packet; what follows keeps its place.
+                        Err(e) if matches!(self.dec, SoundDec::Mf(_)) && self.given => {
+                            log::debug!("{}: {e:#}", self.info.codec);
+                            vec![0.0; samples as usize * self.info.channels.max(1) as usize]
+                        }
+                        s => s?,
+                    };
+                    self.given |= !s.is_empty();
                     if !s.is_empty() {
                         if let SoundDec::Own(d) = &self.dec
                             && d.update(&mut self.info)
@@ -904,55 +974,13 @@ impl PacketSound {
     }
 
     fn seek(&mut self, secs: f64) -> Result<()> {
-        self.demux.seek(secs)?;
+        if secs <= 0.0 { self.demux.rewind()? } else { self.demux.seek(secs)? }
         self.dec.reset()?;
+        self.samples.reset();
         self.trim.restart(secs <= 0.0);
         self.pending.clear();
         self.ended = false;
         Ok(())
-    }
-}
-
-/// How much of what Windows gives of a bare MP3 file FFmpeg doesn't play at the start, and how
-/// long what it plays is, in seconds: Windows plays the frame that describes the file and the
-/// encoder's padding on both ends (but not its decoder's own delay). As `mp3_parse_vbr_tags`.
-fn mp3_start(path: &std::path::Path) -> Option<(f64, Option<f64>)> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let mut b = [0u8; 10];
-    f.read_exact(&mut b).ok()?;
-    let at = if b.starts_with(b"ID3") {
-        let size = b[6..10].iter().fold(0u64, |s, x| s << 7 | (x & 0x7F) as u64);
-        10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
-    } else {
-        0
-    };
-    f.seek(SeekFrom::Start(at)).ok()?;
-    let mut b = Vec::new();
-    f.take(400).read_to_end(&mut b).ok()?;
-    let (rate, channels) = crate::stream_sound::mp3_header(b.get(..4)?)?;
-    let delay = super::audio::MP3_DELAY as f64;
-    let (frame, side) = match (b[1] >> 3 & 3 == 3, channels) {
-        (true, 2) => (1152.0, 32),
-        (true, _) => (1152.0, 17),
-        (false, 2) => (576.0, 17),
-        (false, _) => (576.0, 9),
-    };
-    let secs = |samples: f64| samples / rate as f64;
-    let tag = b.get(4 + side..)?;
-    if !tag.starts_with(b"Xing") && !tag.starts_with(b"Info") {
-        return Some((secs(-delay), None));
-    }
-    let flags = *tag.get(7)?;
-    let frames = (flags & 1 != 0).then(|| tag.get(8..12).map(|n| u32::from_be_bytes(n.try_into().unwrap()) as f64)).flatten();
-    let encoder = 8 + [(1, 4), (2, 4), (4, 100), (8, 4)].iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| n).sum::<usize>();
-    match tag.get(encoder..encoder + 24) {
-        Some(e) if [&b"LAME"[..], b"Lavf", b"Lavc"].contains(&&e[..4]) => {
-            let (start, end) = ((e[21] as u32) << 4 | e[22] as u32 >> 4, (e[22] as u32 & 15) << 8 | e[23] as u32);
-            let len = frames.map(|n| n * frame - start as f64 - end as f64).filter(|l| *l > 0.0);
-            Some((secs(frame - delay + start as f64 + 529.0), len.map(secs)))
-        }
-        _ => Some((secs(frame - delay), None)),
     }
 }
 
@@ -1253,13 +1281,12 @@ mod tests {
     fn mp3_is_where_ffmpeg_has_it() {
         let Some(ff) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
-        for (name, args, late) in [
-            ("a.mkv", &["-ac", "2"][..], 0),
-            ("b.mp4", &["-ac", "1"], 0),
-            ("c.mp3", &["-ac", "2"], 0),
-            ("d.mp3", &["-ac", "1", "-ar", "22050", "-id3v2_version", "3", "-metadata", "title=A"], 0),
-            // Nothing tells Windows' start from FFmpeg's here: the times do.
-            ("e.mp3", &["-ac", "1", "-write_xing", "0"], 528),
+        for (name, args) in [
+            ("a.mkv", &["-ac", "2"][..]),
+            ("b.mp4", &["-ac", "1"]),
+            ("c.mp3", &["-ac", "2"]),
+            ("d.mp3", &["-ac", "1", "-ar", "22050", "-id3v2_version", "3", "-metadata", "title=A"]),
+            ("e.mp3", &["-ac", "1", "-write_xing", "0"]),
         ] {
             let f = dir.path().join(name);
             run(&ff, &[&["-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*(300*t+200*t*t)):s=48000:d=3", "-c:a", "libmp3lame", "-b:a", "128k"][..], args, &[f.to_str().unwrap()]].concat());
@@ -1274,10 +1301,9 @@ mod tests {
             }
             let info = r.audio.clone().unwrap();
             let first = first.unwrap() * info.sample_rate as f64;
-            let late_samples = late * info.channels as usize;
-            assert!((first - late as f64).abs() < 2.0, "{name}: from sample {first}");
-            assert_eq!(got.len() + late_samples, want.len(), "{name}");
-            let (e, all) = got.iter().zip(&want[late_samples..]).fold((0.0f64, 0.0f64), |(e, p), (a, b)| (e + (a - b).powi(2) as f64, p + b.powi(2) as f64));
+            assert!(first.abs() < 2.0, "{name}: from sample {first}");
+            assert_eq!(got.len(), want.len(), "{name}");
+            let (e, all) = got.iter().zip(&want).fold((0.0f64, 0.0f64), |(e, p), (a, b)| (e + (a - b).powi(2) as f64, p + b.powi(2) as f64));
             assert!(10.0 * (all / e).log10() > 70.0, "{name}: other sound");
         }
     }

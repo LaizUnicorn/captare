@@ -296,6 +296,8 @@ struct H264Sps {
     id: u32,
     /// `None` without VUI.
     vui: Option<Vui>,
+    /// num_units_in_tick and time_scale, where the VUI has them.
+    tick: Option<(u32, u32)>,
 }
 
 /// `decode_scaling_list`; `None` on an invalid delta.
@@ -423,16 +425,18 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
         }
     }
     if !g.flag() {
-        return Some(H264Sps { id, vui: None });
+        return Some(H264Sps { id, vui: None, tick: None });
     }
     // decode_vui_parameters
     let vui = common_vui(&mut g);
-    let done = Some(H264Sps { id, vui: Some(vui) });
+    let mut done = Some(H264Sps { id, vui: Some(vui), tick: None });
     if g.show_bit() == 1 && g.left() < 10 {
         return done; // "Truncated VUI"
     }
     if g.flag() {
-        g.skip(65); // num_units_in_tick, time_scale, fixed_frame_rate_flag
+        let tick = (g.bits(32), g.bits(32));
+        g.skip(1); // fixed_frame_rate_flag
+        done = Some(H264Sps { id, vui: Some(vui), tick: (g.left() >= 0).then_some(tick) });
     }
     let nal_hrd = g.flag();
     if nal_hrd {
@@ -545,6 +549,15 @@ fn h264_active_sps(extradata: &[u8], keyframe: Option<&[u8]>) -> Option<H264Sps>
         }
     }
     chosen.or_else(|| first_pps.and_then(|p| pps[p as usize]).and_then(|s| sps[s as usize])).or_else(|| first_sps.and_then(|s| sps[s as usize]))
+}
+
+/// The frame rate an H.264 stream (Annex B) says it has.
+#[cfg(all(target_os = "linux", feature = "platform"))]
+pub(crate) fn h264_rate(stream: &[u8]) -> Option<(u32, u32)> {
+    let (units, scale) = h264_active_sps(stream, None)?.tick?;
+    // A tick is a field.
+    let (n, d) = crate::demux::ebml::av_reduce(scale as i64, units as i64 * 2, i32::MAX as i64);
+    (n > 0 && d > 0 && n / d < 1000).then_some((n as u32, d as u32))
 }
 
 fn h264_colour(extradata: &[u8], keyframe: Option<&[u8]>, base: Colour) -> Colour {

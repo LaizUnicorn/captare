@@ -207,8 +207,8 @@ pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Resu
     let t = demux.tracks().get(track).ok_or_else(|| anyhow::anyhow!("no track {track}"))?.clone();
     let (rate, channels) = audio_output(&t);
     let mut info = AudioInfo { sample_rate: rate, channels, channel_mask: 0, codec: crate::remux::codec_name(&t).to_string(), mix: None };
-    // libopusdec.c: Vorbis layouts up to 8 channels
-    if t.codec == crate::types::Codec::Opus {
+    // libopusdec.c and vorbisdec.c: Vorbis layouts up to 8 channels
+    if matches!(t.codec, crate::types::Codec::Opus | crate::types::Codec::Vorbis) {
         info.channel_mask = crate::audio::resample::ch::vorbis_layout(channels as usize);
     }
     if !OwnSound::takes(&t) {
@@ -238,11 +238,12 @@ pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Resu
 pub enum OwnSound {
     Aac(Box<crate::audio::aac::dec::AacDecoder>),
     Ac3(Box<crate::audio::ac3::Ac3Decoder>),
+    Flac(crate::audio::flac::Decoder),
 }
 
 impl OwnSound {
     pub fn takes(t: &crate::types::Track) -> bool {
-        t.codec == crate::types::Codec::Aac || is_ac3(t)
+        matches!(t.codec, crate::types::Codec::Aac | crate::types::Codec::Flac) || is_ac3(t)
     }
 
     /// `None` for a track whose sound is not decoded here.
@@ -251,6 +252,8 @@ impl OwnSound {
             Some(OwnSound::Aac(Box::new(aac_decoder(t)?)))
         } else if is_ac3(t) {
             Some(OwnSound::Ac3(Box::default()))
+        } else if t.codec == crate::types::Codec::Flac {
+            Some(OwnSound::Flac(crate::audio::flac::Decoder::new(&t.extradata)?))
         } else {
             None
         })
@@ -265,6 +268,11 @@ impl OwnSound {
                 log::debug!("AC-3: {e:#}");
                 Vec::new()
             })),
+            // What follows a broken frame keeps its place.
+            OwnSound::Flac(d) => Ok(d.decode(data).unwrap_or_else(|e| {
+                log::debug!("FLAC: {e:#}");
+                vec![0.0; d.samples(data) as usize * d.channels() as usize]
+            })),
         }
     }
 
@@ -273,6 +281,7 @@ impl OwnSound {
         match self {
             OwnSound::Aac(d) => d.flush(),
             OwnSound::Ac3(d) => d.flush(),
+            OwnSound::Flac(_) => {}
         }
     }
 
@@ -282,6 +291,7 @@ impl OwnSound {
         let (rate, channels, mask, mix) = match self {
             OwnSound::Aac(d) => (d.sample_rate(), d.channels(), d.channel_mask(), None),
             OwnSound::Ac3(d) => (d.sample_rate(), d.channels(), d.channel_mask(), d.mix()),
+            OwnSound::Flac(d) => (d.sample_rate(), d.channels(), d.channel_mask(), None),
         };
         let changed = (info.sample_rate, info.channels) != (rate, channels);
         (info.sample_rate, info.channels, info.channel_mask, info.mix) = (rate, channels, mask, mix);
@@ -302,8 +312,49 @@ pub fn aac_decoder(t: &crate::types::Track) -> anyhow::Result<crate::audio::aac:
     if t.extradata.is_empty() { AacDecoder::from_params(sample_rate, channels) } else { AacDecoder::new(&t.extradata) }
 }
 
+/// [`packet_samples`] of a track's packets, one after the other.
+pub struct PacketSamples {
+    track: crate::types::Track,
+    matroska: bool,
+    vorbis: Option<crate::audio::vorbis::Sizes>,
+    flac: Option<crate::audio::flac::Info>,
+}
+
+impl PacketSamples {
+    pub fn new(track: &crate::types::Track, matroska: bool) -> PacketSamples {
+        let vorbis = if track.codec == crate::types::Codec::Vorbis { crate::audio::vorbis::headers(&track.extradata).and_then(crate::audio::vorbis::Sizes::new) } else { None };
+        let flac = if track.codec == crate::types::Codec::Flac { crate::audio::flac::Info::new(&track.extradata) } else { None };
+        PacketSamples { track: track.clone(), matroska, vorbis, flac }
+    }
+
+    pub fn of(&mut self, pkt: &crate::types::Packet) -> u64 {
+        match (&mut self.vorbis, &self.flac) {
+            (Some(v), _) => v.packet(&pkt.data) as u64,
+            (_, Some(f)) => crate::audio::flac::header(&pkt.data, f).map_or(0, |h| h.samples as u64),
+            _ => packet_samples(&self.track, pkt, self.matroska),
+        }
+    }
+
+    /// After a seek.
+    pub fn reset(&mut self) {
+        if let Some(v) = &mut self.vorbis {
+            v.reset();
+        }
+    }
+}
+
+/// Packets the decoders take before they give anything: Vorbis' first one only starts them.
+pub fn first_packets(track: &crate::types::Track) -> u32 {
+    (track.codec == crate::types::Codec::Vorbis) as u32
+}
+
+/// MP2 in Matroska.
+pub fn is_mp2(t: &crate::types::Track) -> bool {
+    t.is_audio() && crate::remux::codec_name(t) == "mp2"
+}
+
 /// Samples per channel in one audio packet, as FFmpeg's decoders give them.
-pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matroska: bool) -> u64 {
+fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matroska: bool) -> u64 {
     use crate::types::{Codec, TrackKind};
     let (rate, ch) = match track.kind {
         TrackKind::Audio { sample_rate, channels } => (sample_rate as i64, channels.max(1) as usize),
@@ -313,7 +364,9 @@ pub fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, m
     match track.codec {
         Codec::Opus => crate::mux::ogg::opus_packet_samples(&pkt.data).map_or_else(from_duration, |n| n as u64),
         Codec::PcmS16le => (pkt.data.len() / 2 / ch) as u64,
+        Codec::Other if crate::remux::codec_name(track) == "pcm_s16be" => (pkt.data.len() / 2 / ch) as u64,
         Codec::PcmF32le => (pkt.data.len() / 4 / ch) as u64,
+        Codec::Other if is_mp2(track) => 1152,
         Codec::Other if is_ac3(track) => crate::audio::ac3::packet_samples(&pkt.data) as u64,
         // Matroska times are in milliseconds: the frame length is exact, the duration not.
         Codec::Aac if matroska || pkt.duration <= 0 => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
@@ -338,7 +391,7 @@ pub struct AudioTrim {
     /// Samples still to drop at the start; `None` until the first packet says (MP4: the
     /// samples before 0).
     skip: Option<u64>,
-    /// Packets the decoder swallows before its first output (faad: one), whose samples are
+    /// Packets the decoder swallows before its first output (Vorbis: one), whose samples are
     /// then not in its output either.
     delay: u32,
     snap: bool,
@@ -389,7 +442,7 @@ impl AudioTrim {
         let skip = *self.skip_total.get_or_insert(skip);
         if self.base.is_none() {
             let b = time + skip as f64 / self.rate;
-            self.base = Some(if self.snap && b.abs() < 0.0015 { 0.0 } else { b });
+            self.base = Some(if self.snap && b.abs() < 0.0015 && (skip > 0 || time <= 0.0) { 0.0 } else { b });
         }
         self.pushed += samples;
         if discard > 0 {
@@ -474,8 +527,7 @@ mod tests {
         let x265 = &["-c:v", "libx265", "-x265-params", "log-level=error:keyint=15", "-c:a", "aac"][..];
         let aom = &["-c:v", "libaom-av1", "-cpu-used", "8", "-g", "15", "-c:a", "libopus"][..];
         let mpeg = &["-c:v", "mpeg2video", "-g", "15", "-c:a", "mp2"][..];
-        // (Not Vorbis on Windows: its own reader crashes at a seek in some damaged files.)
-        let vp8 = &["-c:v", "libvpx", "-deadline", "realtime", "-g", "15", "-c:a", if cfg!(windows) { "libopus" } else { "libvorbis" }][..];
+        let vp8 = &["-c:v", "libvpx", "-deadline", "realtime", "-g", "15", "-c:a", "libvorbis"][..];
         let mut files: Vec<(&str, &[&str])> = vec![
             ("a.mp4", x265),
             ("b.mkv", x265),
@@ -483,6 +535,10 @@ mod tests {
             ("d.mp4", aom),
             ("e.webm", aom),
             ("f.webm", vp8),
+            // (Not H.264 in MKV: Windows' own Matroska reader, mfmkvsrcsnk.dll, crashes at a seek in
+            // some damaged files. It only reads the pictures other decoders here don't take.)
+            ("m.mp4", &["-c:v", "libx264", "-g", "15", "-c:a", "flac"]),
+            ("n.avi", &["-c:v", "libx264", "-g", "15", "-c:a", "libmp3lame"]),
             ("g.mp4", &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "15", "-c:a", "ac3"]),
             ("h.mpg", mpeg),
             ("i.mpg", &["-c:v", "mpeg2video", "-g", "15", "-an"]),
@@ -601,7 +657,7 @@ mod tests {
                         let k = which(&all, size, &l);
                         let far = all[k * size..][..size].iter().zip(&l).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / size as f64;
                         assert!(far < 1.5, "{name} at {}: {far} from picture {k}", p.time);
-                        assert!((p.time - times[k]).abs() < 0.0421, "{name}: picture {k} at {}", p.time);
+                        assert!((p.time - times[k]).abs() < 0.0021, "{name}: picture {k} at {}", p.time);
                         seen += 1;
                     }
                     next = r.next_picture().unwrap();
@@ -623,6 +679,7 @@ mod tests {
             ("d.mpg", ["-c:v", "mpeg1video", "-c:a", "mp2"]),
             ("e.avi", ["-c:v", "mjpeg", "-c:a", "libmp3lame"]),
             ("f.avi", ["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
+            ("i.avi", ["-c:v", "mpeg4", "-c:a", "ac3"]),
             #[cfg(target_os = "linux")] // Windows doesn't read FLV
             ("g.flv", ["-c:v", "libx264", "-c:a", "aac"]),
             #[cfg(windows)]
@@ -632,8 +689,9 @@ mod tests {
             ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=8", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8"], &codecs[..], &["-g", "25", "-pix_fmt", "yuv420p", &f]].concat());
             let (want, times) = reference(&ff, &f);
             let size = 160 * 96;
-            let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
-            for at in [None, Some(3.3), Some(0.5), Some(6.1), Some(7.5), Some(0.0)] {
+            // (With the sound open too, as the player has it.)
+            let mut r = Reader::open(std::path::Path::new(&f), true, true).unwrap();
+            for at in [None, Some(3.3), Some(0.5), Some(6.1), Some(7.5), Some(0.0), Some(1.9), Some(4.7), Some(5.2)] {
                 if let Some(at) = at {
                     r.seek(at).unwrap();
                 }
@@ -644,9 +702,7 @@ mod tests {
                     n += 1;
                     // After a seek the first pictures may lack those they build on.
                     if at.is_none_or(|at| p.time >= at) {
-                        // Windows may land among pictures it gives one too late.
-                        let off = if cfg!(windows) && at.is_some() && name.ends_with(".mpg") { 0.0421 } else { 0.0021 };
-                        assert!((p.time - times[k]).abs() < off, "{name} from {at:?}: picture {k} at {:.4}, FFmpeg's {:.4}", p.time, times[k]);
+                        assert!((p.time - times[k]).abs() < 0.0021, "{name} from {at:?}: picture {k} at {:.4}, FFmpeg's {:.4}", p.time, times[k]);
                     }
                 }
                 let first = first.unwrap();
@@ -657,7 +713,144 @@ mod tests {
             }
             let d = r.duration.unwrap();
             assert!((d - 8.0).abs() < 0.15, "{name}: {d} s");
+            // A thumbnail from after the last key frame, up to the last picture.
+            for at in [7.1, 7.6, 7.9, 7.95] {
+                assert!(crate::play::picture_at(std::path::Path::new(&f), at, 64).unwrap().is_some(), "{name}: no picture at {at}");
+            }
         }
+    }
+
+    /// H.264 with B-frames in an AVI: a picture and a tone that begin together in the source still
+    /// do. (FFmpeg gives the pictures the times they are stored at, which is as many pictures too
+    /// late as the decoder holds back: 80 ms here.)
+    #[test]
+    fn b_frames_in_avi_are_with_the_sound() {
+        let Some(ff) = ffmpeg() else { return };
+        for bf in ["0", "2", "3"] {
+            let f = ff.path("a.avi");
+            let white = "color=black:size=160x96:rate=25:duration=4,geq=lum='if(gte(T,2),235,16)':cb=128:cr=128";
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", white, "-f", "lavfi", "-i", "aevalsrc='if(gte(t,2),0.5*sin(6000*t),0)':s=48000:d=4", "-c:v", "libx264", "-bf", bf, "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", &f]);
+            let mut r = Reader::open(std::path::Path::new(&f), true, true).unwrap();
+            for at in [None, Some(1.5), Some(0.0)] {
+                if let Some(at) = at {
+                    r.seek(at).unwrap();
+                }
+                let (mut seen, mut heard) = (None, None);
+                while let Some(p) = r.next_picture().unwrap() {
+                    if luma(r.video.as_ref().unwrap(), &p)[0] > 128 {
+                        seen.get_or_insert(p.time);
+                    }
+                }
+                while let Some((s, t)) = r.next_sound().unwrap() {
+                    if let Some(i) = s.iter().position(|x| x.abs() > 0.1) {
+                        heard.get_or_insert(t + i as f64 / 48000.0);
+                    }
+                }
+                let (seen, heard) = (seen.unwrap(), heard.unwrap());
+                assert!((seen - 2.0).abs() < 0.0021 && (heard - 2.0).abs() < 0.0021, "{bf} B-frames from {at:?}: seen at {seen}, heard at {heard}");
+            }
+        }
+    }
+
+    /// Every sound in every container plays where FFmpeg has it, from the start to the end and
+    /// after seeks: to the sample, or as near as the container's times are.
+    #[test]
+    fn sound_is_where_ffmpeg_has_it() {
+        let Some(ff) = ffmpeg() else { return };
+        let mut bad = Vec::new();
+        for (name, codec) in [
+            ("a.mkv", "libmp3lame"),
+            ("b.mp4", "libmp3lame"),
+            ("c.avi", "libmp3lame"),
+            ("d.ts", "libmp3lame"),
+            ("e.ts", "mp2"),
+            ("f.mpg", "mp2"),
+            ("g.mp3", "libmp3lame"),
+            ("h.mkv", "mp2"),
+            ("i.avi", "mp2"),
+            ("j.webm", "libvorbis"),
+            ("k.mkv", "flac"),
+            ("l.avi", "ac3"),
+            ("m.mkv", "libvorbis"),
+            ("n.ogg", "libvorbis"),
+            ("o.flac", "flac"),
+            ("p.wav", "pcm_s16le"),
+            ("q.avi", "pcm_s16le"),
+            ("r.mp2", "mp2"),
+            ("s.mov", "pcm_s16be"),
+            ("w.opus", "libopus"),
+            ("x.mp4", "flac"),
+            ("y.webm", "libopus"),
+            #[cfg(windows)]
+            ("t.wma", "wmav2"),
+            #[cfg(windows)]
+            ("u.wmv", "wmav2"),
+            #[cfg(target_os = "linux")]
+            ("v.flv", "libmp3lame"),
+        ] {
+            let f = ff.path(name);
+            let video: &[&str] = match name.split('.').nth(1).unwrap() {
+                "mp3" | "ogg" | "opus" | "flac" | "wav" | "mp2" | "wma" => &["-vn"],
+                "webm" => &["-c:v", "libvpx"],
+                "mpg" => &["-c:v", "mpeg2video"],
+                "wmv" => &["-c:v", "wmv2"],
+                _ => &["-c:v", "libx264", "-bf", "0"],
+            };
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*(300*t+200*t*t)):s=48000:d=3", "-pix_fmt", "yuv420p"][..], video, &["-c:a", codec, "-b:a", "128k", &f]].concat());
+            let want: Vec<f32> = ff.run(&["-v", "error", "-i", &f, "-vn", "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            // With the pictures, which say where the file starts.
+            let crc = ff.run(&["-v", "error", "-i", &f, "-map", "0", "-f", "framecrc", "-"]);
+            let sound = if video[0] == "-vn" { "0," } else { "1," };
+            let start = String::from_utf8(crc).unwrap().lines().find_map(|l| l.strip_prefix(sound)?.split(',').nth(1)?.trim().parse::<f64>().ok()).unwrap() / 48000.0;
+            let mut r = match Reader::open(std::path::Path::new(&f), false, true) {
+                Ok(r) => r,
+                Err(e) => {
+                    bad.push(format!("{name}: {e:#}"));
+                    continue;
+                }
+            };
+            for at in [None, Some(1.5), Some(0.3), Some(2.6), Some(0.0)] {
+                if let Some(at) = at {
+                    r.seek(at).unwrap();
+                }
+                let (mut got, mut first, mut next) = (Vec::new(), None, 0.0);
+                let mut jump = 0.0f64;
+                while let Some((s, t)) = r.next_sound().unwrap() {
+                    first.get_or_insert(t);
+                    let a = r.audio.as_ref().unwrap();
+                    if !got.is_empty() {
+                        jump = jump.max((t - next).abs());
+                    }
+                    next = t + s.len() as f64 / a.channels as f64 / a.sample_rate as f64;
+                    got.extend(s.chunks_exact(a.channels as usize).map(|c| c[0]));
+                }
+                let first = first.unwrap_or(99.0);
+                // The sound 0.1 s after the first that is wanted (decoders need a little before).
+                let i = ((at.unwrap_or(0.0).max(first) + 0.1 - start) * 48000.0).round() as usize;
+                let here = ((start - first) * 48000.0).round() as i64 + i as i64;
+                let far = |lag: i64| {
+                    let from = usize::try_from(here + lag).ok()?;
+                    Some(got.get(from..from + 4000)?.iter().zip(want.get(i..i + 4000)?).map(|(a, b)| (a - b).powi(2) as f64).sum::<f64>())
+                };
+                let place = (-4000i64..=4000).filter_map(|l| far(l).map(|e| (e, l))).min_by(|a, b| a.0.total_cmp(&b.0));
+                let end = (next - start) * 48000.0 - want.len() as f64;
+                let text = format!("{name} ({codec}) from {at:?}: {} samples from {first:.4} (FFmpeg {} from {start:.4}), place {place:?}, end {end:.0}, jumps {jump:.4}", got.len(), want.len());
+                eprintln!("{text}");
+                // Windows' reader rounds the times of WMA to milliseconds; its decoder keeps the
+                // last block, where FFmpeg's leaves out the first. And it starts AVI's PCM 2 ms in.
+                let (apart, least) = match name.split('.').nth(1) {
+                    Some("wma" | "wmv") => (48, -2112.0),
+                    // FFmpeg too takes the first packet's time after a seek, which is in ms.
+                    Some("mkv" | "webm") => (24, -24.0),
+                    _ => (1, -1.0),
+                };
+                let late = if cfg!(windows) && name == "q.avi" { 0.0021 } else { 0.001 };
+                if place.is_none_or(|p| p.1.abs() > apart || p.0 > 0.01) || !(least..=apart as f64).contains(&end) || first > at.unwrap_or(0.0).max(start) + late || jump > 0.002 {
+                    bad.push(text);
+                }
+            }
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
 
     /// An MP4 whose video's edit list is `edits` (seconds it plays, seconds it starts at).

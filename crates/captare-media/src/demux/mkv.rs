@@ -1449,6 +1449,23 @@ impl<R: Read> MkvReader<R> {
         Ok(())
     }
 
+    /// To the first packet of the file, also those before its first keyframe, which FFmpeg's
+    /// seeking leaves out.
+    pub fn rewind(&mut self) -> Result<()> {
+        if self.src.seek.is_none() {
+            bail!("Matroska: cannot seek in a stream");
+        }
+        self.rt.iter_mut().for_each(|rt| rt.end_timecode = 0);
+        match self.first_cluster {
+            Some(first) => self.reset_to(first).map_err(fail_to_anyhow),
+            None => {
+                self.queue.clear();
+                self.done = true;
+                Ok(())
+            }
+        }
+    }
+
     /// Only the sound is used, so seek as FFmpeg does when no output takes the pictures.
     pub fn no_pictures(&mut self) {
         self.no_pictures = true;

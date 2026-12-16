@@ -112,6 +112,14 @@ impl Demuxer {
         }
     }
 
+    /// To the first packet of every track.
+    pub fn rewind(&mut self) -> Result<()> {
+        match self {
+            Demuxer::Mp4(r) => r.seek(0.0),
+            Demuxer::Mkv(r) => r.rewind(),
+        }
+    }
+
     /// To the keyframes at or before `secs` (each track on its own).
     pub fn seek(&mut self, secs: f64) -> Result<()> {
         match self {

@@ -934,7 +934,7 @@ fn undecodable_sound_is_an_error() {
         ("a.ts", "dts", &["-c:v", "libx264", "-c:a", "dca"]),
         ("a.avi", "dts", &["-c:v", "mpeg4", "-c:a", "dca"]),
         ("b.mkv", "truehd", &["-c:v", "libx264", "-c:a", "truehd"]),
-        ("c.mkv", "flac", &["-c:v", "libx264", "-c:a", "flac"]),
+        ("c.mkv", "vorbis", &["-c:v", "libx264", "-c:a", "libvorbis"]),
         ("b.ts", "mp2", &["-c:v", "libx264", "-c:a", "mp2"]),
         ("b.mpg", "mp2", &["-c:v", "mpeg2video", "-c:a", "mp2"]),
         ("b.avi", "mp3", &["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
@@ -942,7 +942,7 @@ fn undecodable_sound_is_an_error() {
     ] {
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
-        crate::decode::lacking::without("dts,truehd,flac,mp2,mp3", || {
+        crate::decode::lacking::without("dts,truehd,vorbis,mp2,mp3", || {
             for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::WebmAv1, Preset::Mp3, Preset::Wav, Preset::Opus] {
                 let out = ff.path("out");
                 let e = ours(&f, &out, &Options::new(preset)).expect_err(&format!("{name} to {preset:?}"));

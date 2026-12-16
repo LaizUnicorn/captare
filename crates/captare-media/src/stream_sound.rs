@@ -11,23 +11,65 @@ use crate::demux::es::{Format, Frames};
 
 enum Dec {
     Own(OwnSound),
-    /// MP3 by Windows' decoder: its transport and program stream readers take all MPEG audio for
-    /// MP2, and MP3 then gives no sound and no error.
+    /// MP3 and Vorbis by Windows' decoders, and Opus by libopus. Its readers start Opus early and
+    /// lose the place in Vorbis at a seek; those of transport and program streams take all MPEG
+    /// audio for MP2, and MP3 then gives no sound and no error.
     #[cfg(windows)]
-    Mp3(Mp3),
+    System(System),
 }
 
 #[cfg(windows)]
-struct Mp3 {
-    dec: crate::win::audio::MfAudioDecoder,
-    /// The first packet's time, and the samples given since: the decoder is some frames late.
-    from: Option<f64>,
-    given: u64,
+enum Packets {
+    Mf(crate::win::audio::MfAudioDecoder),
+    #[cfg(feature = "worker")]
+    Opus(captare_codecs::opus::Decoder),
+}
+
+#[cfg(windows)]
+impl Packets {
+    fn decode(&mut self, data: &[u8]) -> Result<Vec<f32>> {
+        match self {
+            Packets::Mf(d) => d.decode(data),
+            #[cfg(feature = "worker")]
+            Packets::Opus(d) => d.decode(data),
+        }
+    }
+
+    fn flush(&mut self) -> Result<Vec<f32>> {
+        match self {
+            Packets::Mf(d) => d.flush(),
+            #[cfg(feature = "worker")]
+            Packets::Opus(_) => Ok(Vec::new()),
+        }
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        match self {
+            Packets::Mf(d) => d.reset(),
+            // The start is taken off by [`System::trim`].
+            #[cfg(feature = "worker")]
+            Packets::Opus(d) => {
+                d.reset();
+                d.set_skip(0);
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct System {
+    dec: Packets,
+    /// Where the decoder's output belongs, which is some frames late.
+    trim: crate::decode::AudioTrim,
+    /// For Vorbis.
+    sizes: Option<crate::audio::vorbis::Sizes>,
+    /// Where the last packet ends.
+    until: Option<f64>,
     ended: bool,
 }
 
 /// The sample rate and channels of the first MP3 frame in `b`.
-#[cfg(windows)]
 pub(crate) fn mp3_header(b: &[u8]) -> Option<(u32, u16)> {
     b.windows(4).find_map(|h| {
         if h[0] != 0xFF || h[1] & 0xE6 != 0xE2 || matches!(h[2] >> 4, 0 | 15) {
@@ -59,17 +101,42 @@ impl StreamSound {
         #[cfg_attr(not(windows), allow(unused_mut))]
         let Some(mut frames) = Frames::open(path)? else { return Ok(None) };
         #[cfg(windows)]
-        if let Format::Mpeg(3) = frames.format {
+        if let Format::Mpeg(3) | Format::Vorbis(_) | Format::Opus(_) = frames.format {
+            use crate::types::Codec;
             let Some((first, _)) = frames.next()? else { return Ok(None) };
-            let Some((sample_rate, channels)) = mp3_header(&first) else { return Ok(None) };
             frames.seek(0.0)?;
-            let dec = crate::win::audio::MfAudioDecoder::new(crate::types::Codec::Mp3, sample_rate, channels, &[])?;
-            let (dec, duration) = (Dec::Mp3(Mp3 { dec, from: None, given: 0, ended: false }), frames.duration);
-            return Ok(Some(StreamSound { frames, dec, info: AudioInfo { sample_rate, channels, channel_mask: 0, codec: "mp3".into(), mix: None }, duration, first: None }));
+            let (vorbis, opus) = match &frames.format {
+                Format::Vorbis(h) => (Some(h.clone()), None),
+                Format::Opus(h) => (None, Some(h.clone())),
+                _ => (None, None),
+            };
+            let (codec, sample_rate, channels, sizes) = match &vorbis {
+                None if let Some(h) = &opus => (Codec::Opus, 48000, h.get(9).copied().unwrap_or(2) as u16, None),
+                None => {
+                    let Some((rate, channels)) = mp3_header(&first) else { return Ok(None) };
+                    (Codec::Mp3, rate, channels, None)
+                }
+                Some(h) => {
+                    let Some(h) = crate::audio::vorbis::headers(h) else { return Ok(None) };
+                    let (Some(channels), Some(rate)) = (h[0].get(11), h[0].get(12..16)) else { return Ok(None) };
+                    (Codec::Vorbis, u32::from_le_bytes(rate.try_into()?), *channels as u16, crate::audio::vorbis::Sizes::new(h))
+                }
+            };
+            let mut dec = match opus {
+                #[cfg(feature = "worker")]
+                Some(h) => Packets::Opus(captare_codecs::opus::Decoder::new(&h)?),
+                _ => Packets::Mf(crate::win::audio::MfAudioDecoder::new(codec, sample_rate, channels, &vorbis.unwrap_or_default())?),
+            };
+            dec.reset()?;
+            let trim = crate::decode::AudioTrim::new(sample_rate, channels, None, sizes.is_some() as u32, false);
+            let channel_mask = if codec != Codec::Mp3 { crate::audio::resample::ch::vorbis_layout(channels as usize) } else { 0 };
+            let (dec, duration) = (Dec::System(System { dec, trim, sizes, until: None, ended: false }), frames.duration);
+            return Ok(Some(StreamSound { frames, dec, info: AudioInfo { sample_rate, channels, channel_mask, codec: codec.name().into(), mix: None }, duration, first: None }));
         }
         let (dec, codec) = match &frames.format {
             Format::Aac(asc) => (OwnSound::Aac(Box::new(AacDecoder::new(asc)?)), "aac".to_string()),
             Format::Ac3 => (OwnSound::Ac3(Box::default()), crate::demux::es::sound_codec(path).filter(|c| c == "eac3").unwrap_or_else(|| "ac3".into())),
+            Format::Flac(info) => (OwnSound::Flac(crate::audio::flac::Decoder::new(info)?), "flac".to_string()),
             _ => return Ok(None),
         };
         let duration = frames.duration;
@@ -90,18 +157,31 @@ impl StreamSound {
         let dec = match &mut self.dec {
             Dec::Own(d) => d,
             #[cfg(windows)]
-            Dec::Mp3(m) => {
-                let rate = self.info.sample_rate as f64;
+            Dec::System(m) => {
+                let rate = self.info.sample_rate;
                 while !m.ended {
                     let s = match self.frames.next()? {
                         Some((data, time)) => {
                             // A gap in the stream: the sound goes on at its new time.
-                            if m.from.is_none_or(|f| (f + m.given as f64 / rate - time).abs() > 0.3) {
-                                (m.from, m.given) = (Some(time), 0);
+                            if !self.frames.counted() && m.until.is_some_and(|u| (u - time).abs() > 0.3) {
+                                m.trim.restart(false);
                             }
+                            let (samples, over) = match &mut m.sizes {
+                                Some(s) => {
+                                    let n = s.packet(&data) as u64;
+                                    (n, self.frames.beyond(time, n, rate))
+                                }
+                                None if self.info.codec == "opus" => {
+                                    let n = crate::mux::ogg::opus_packet_samples(&data).unwrap_or(0) as u64;
+                                    (n, self.frames.beyond(time, n, rate))
+                                }
+                                None => self.frames.samples(&data, time),
+                            };
+                            m.until = Some(time + samples as f64 / rate as f64);
+                            m.trim.on_packet(time, samples, over);
                             m.dec.decode(&data).unwrap_or_else(|e| {
-                                log::debug!("mp3 at {time:.3}: {e:#}");
-                                Vec::new()
+                                log::debug!("{} at {time:.3}: {e:#}", self.info.codec);
+                                vec![0.0; samples as usize * self.info.channels as usize]
                             })
                         }
                         None => {
@@ -110,9 +190,11 @@ impl StreamSound {
                         }
                     };
                     if !s.is_empty() {
-                        let time = m.from.unwrap_or(0.0) + m.given as f64 / rate;
-                        m.given += s.len() as u64 / self.info.channels.max(1) as u64;
-                        return Ok(Some((s, time)));
+                        match m.trim.apply(s) {
+                            Some(s) => return Ok(Some(s)),
+                            None if m.trim.done() => m.ended = true,
+                            None => {}
+                        }
                     }
                 }
                 return Ok(None);
@@ -143,9 +225,13 @@ impl StreamSound {
         match &mut self.dec {
             Dec::Own(d) => d.flush(),
             #[cfg(windows)]
-            Dec::Mp3(m) => {
+            Dec::System(m) => {
                 m.dec.reset()?;
-                (m.from, m.given, m.ended) = (None, 0, false);
+                m.trim.restart(false);
+                if let Some(s) = &mut m.sizes {
+                    s.reset();
+                }
+                (m.until, m.ended) = (None, false);
             }
         }
         self.frames.seek(secs)
@@ -298,7 +384,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) as usize % n.max(1)
         };
-        for (name, codec) in [("a.ts", "aac"), ("b.flv", "aac"), ("c.aac", "aac"), ("d.ts", "ac3"), ("e.vob", "ac3"), ("f.avi", "ac3"), ("g.ac3", "ac3"), ("h.eac3", "eac3"), ("i.ts", "libmp3lame")] {
+        for (name, codec) in [("a.ts", "aac"), ("b.flv", "aac"), ("c.aac", "aac"), ("d.ts", "ac3"), ("e.vob", "ac3"), ("f.avi", "ac3"), ("g.ac3", "ac3"), ("h.eac3", "eac3"), ("i.ts", "libmp3lame"), ("j.mp3", "libmp3lame"), ("k.flac", "flac"), ("l.ogg", "libvorbis"), ("m.opus", "libopus"), ("n.avi", "libmp3lame")] {
             let f = ff.path(name);
             let bare = !matches!(&name[2..], "ts" | "flv" | "vob" | "avi");
             let video: &[&str] = if bare { &["-vn"] } else { &["-c:v", if name.ends_with("vob") { "mpeg2video" } else { "libx264" }, "-b:v", "100k"] };
