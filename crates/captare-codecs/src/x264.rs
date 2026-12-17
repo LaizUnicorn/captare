@@ -207,11 +207,15 @@ impl Encoder {
 
     /// The frames x264 still holds back; call until it gives `None`.
     pub fn flush(&mut self) -> Result<Option<Frame>> {
+        // It gives nothing for a while when fewer pictures came than its threads take at once
+        // (FFmpeg asks on, too).
         // SAFETY: valid handle.
-        if unsafe { cx264_delayed(self.raw) } <= 0 {
-            return Ok(None);
+        while unsafe { cx264_delayed(self.raw) } > 0 {
+            if let Some(f) = self.run(None, 0, false)? {
+                return Ok(Some(f));
+            }
         }
-        self.run(None, 0, false)
+        Ok(None)
     }
 
     fn run(&mut self, pic: Option<(&[*const u8], &[c_int])>, pts: i64, force_key: bool) -> Result<Option<Frame>> {
@@ -249,6 +253,35 @@ impl Drop for Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However few pictures there are, all come out (a recording of a second lost them all
+    /// when x264 had more threads than pictures).
+    #[test]
+    fn short_clips_come_out_whole() {
+        let (w, h) = (64u32, 64u32);
+        for threads in ["auto", "1", "16", "48"] {
+            for n in (1..=24).chain([40, 60]) {
+                let s = Settings {
+                    width: w,
+                    height: h,
+                    csp: Csp::I420,
+                    fps: (10, 1),
+                    time_base: (1, 10),
+                    preset: "veryfast".into(),
+                    tune: None,
+                    options: vec![("crf".into(), "23".into()), ("threads".into(), threads.into())],
+                };
+                let mut e = Encoder::new(&s).unwrap();
+                let (y, c) = (vec![90u8; (w * h) as usize], vec![128u8; (w * h / 4) as usize]);
+                let mut pts: Vec<i64> = (0..n).filter_map(|i| e.encode(&[&y, &c, &c], &[w as usize, w as usize / 2, w as usize / 2], i, false).unwrap()).map(|f| f.pts).collect();
+                while let Some(f) = e.flush().unwrap() {
+                    pts.push(f.pts);
+                }
+                pts.sort();
+                assert_eq!(pts, (0..n).collect::<Vec<_>>(), "{threads} threads");
+            }
+        }
+    }
 
     #[test]
     fn encodes_and_flushes() {

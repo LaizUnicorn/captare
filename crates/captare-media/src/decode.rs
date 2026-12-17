@@ -64,6 +64,16 @@ pub enum Pixels {
     Planes(crate::types::VideoFrame),
 }
 
+/// What would help with `codec`, as the rest of the message that it can't be decoded.
+fn remedy(codec: &str) -> String {
+    #[cfg(all(windows, feature = "platform"))]
+    if let Some(a) = crate::win::mf::advice(codec) {
+        return format!(": {a}");
+    }
+    let _ = codec;
+    String::new()
+}
+
 /// A video stream nothing here can decode. Never to be taken for a file without pictures: the
 /// converter would leave them out without a word.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +84,7 @@ pub struct UndecodableVideo {
 
 impl std::fmt::Display for UndecodableVideo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this computer can't decode its video ({})", self.codec)
+        write!(f, "this computer can't decode its video ({}){}", self.codec, remedy(&self.codec))
     }
 }
 
@@ -89,7 +99,7 @@ pub struct UndecodableSound {
 
 impl std::fmt::Display for UndecodableSound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this computer can't decode its sound ({})", self.codec)
+        write!(f, "this computer can't decode its sound ({}){}", self.codec, remedy(&self.codec))
     }
 }
 
@@ -103,12 +113,32 @@ pub(crate) fn sound_codec(path: &std::path::Path) -> Option<String> {
     Some(if name == "unknown" && !tag.is_empty() { tag.to_string() } else { name.to_string() })
 }
 
-/// The codec of the first video track of `path`, when it has one and our demuxers read it.
+/// The codec of the first video track of `path`, when it has one and one of our readers knows.
 pub(crate) fn video_codec(path: &std::path::Path) -> Option<String> {
-    let d = crate::demux::any::Demuxer::open(path).ok().flatten()?;
+    let Some(d) = crate::demux::any::Demuxer::open(path).ok().flatten() else {
+        return crate::demux::es::video_start(path).map(|v| v.codec).filter(|c| !c.is_empty()).or_else(|| crate::demux::ogg_video_codec(path)).map(String::from);
+    };
     let t = d.tracks().iter().find(|t| t.is_video())?;
     let (name, tag) = (crate::remux::codec_name(t), t.codec_tag.trim());
     Some(if name == "unknown" && !tag.is_empty() { tag.to_string() } else { name.to_string() })
+}
+
+/// Tests: whether OpenH264 decodes H.264 here. It gets B-pictures with divided
+/// macroblocks wrong by a few levels (2.3.1, as Debian 12 has it), so what is made of them can't
+/// be compared with FFmpeg's byte for byte. It takes no interlaced pictures, and a computer with
+/// only it has no decoder for MPEG-4 either: files of those kinds are errors that say so.
+#[cfg(test)]
+pub(crate) fn by_openh264() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::linux::gst::gst().is_ok_and(crate::linux::decode::only_openh264);
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Tests: what keeps x264 from making the pictures OpenH264 gets wrong, where that decodes them.
+#[cfg(test)]
+pub(crate) fn for_openh264() -> &'static [&'static str] {
+    if by_openh264() { &["-x264-params", "partitions=none"] } else { &[] }
 }
 
 /// Tests: codecs the system's decoders are to refuse, as on a computer that lacks them (FFmpeg's
@@ -525,7 +555,7 @@ mod tests {
     /// which count from the first of all streams.
     fn reference(ff: &crate::filter::reftool::RefFfmpeg, f: &str) -> (Vec<u8>, Vec<f64>) {
         let yuv = ff.run(&["-v", "error", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]);
-        let crc = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a", "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000", "-f", "framecrc", "-"]);
+        let crc = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a?", "-fps_mode", "passthrough", "-enc_time_base:v", "1:1000", "-f", "framecrc", "-"]);
         let times: Vec<f64> = String::from_utf8_lossy(&crc).lines().filter_map(|l| l.strip_prefix("0,")).map(|l| l.split(',').nth(1).unwrap().trim().parse::<f64>().unwrap() / 1000.0).collect();
         let pictures = yuv.as_chunks::<{ 160 * 96 * 3 / 2 }>().0.iter().flat_map(|p| p[..160 * 96].iter().copied()).collect::<Vec<u8>>();
         assert_eq!(pictures.len(), times.len() * 160 * 96, "{f}");
@@ -720,6 +750,13 @@ mod tests {
         ] {
             let f = ff.path(name);
             ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=8", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8"], &codecs[..], &["-g", "25", "-pix_fmt", "yuv420p", &f]].concat());
+            // A computer with nothing but GStreamer's "good" plugins and OpenH264 has no decoder
+            // for MPEG-4, and says so.
+            if codecs[1] == "mpeg4" && by_openh264() {
+                let e = Reader::open(std::path::Path::new(&f), true, false).err().unwrap();
+                assert!(e.downcast_ref::<UndecodableVideo>().is_some_and(|e| e.codec == "mpeg4"), "{name}: {e:#}");
+                continue;
+            }
             let (want, times) = reference(&ff, &f);
             let size = 160 * 96;
             // (With the sound open too, as the player has it.)
@@ -767,8 +804,10 @@ mod tests {
                 if let Some(at) = at {
                     r.seek(at).unwrap();
                 }
-                let (mut seen, mut heard) = (None, None);
+                let (mut seen, mut heard, mut last) = (None, None, None::<f64>);
                 while let Some(p) = r.next_picture().unwrap() {
+                    assert!(last.is_none_or(|l| (p.time - l - 0.04).abs() < 0.0021), "{bf} B-frames from {at:?}: {} after {last:?}", p.time);
+                    last = Some(p.time);
                     if luma(r.video.as_ref().unwrap(), &p)[0] > 128 {
                         seen.get_or_insert(p.time);
                     }
@@ -778,6 +817,7 @@ mod tests {
                         heard.get_or_insert(t + i as f64 / 48000.0);
                     }
                 }
+                assert!((last.unwrap() - 3.96).abs() < 0.0021, "{last:?}");
                 let (seen, heard) = (seen.unwrap(), heard.unwrap());
                 assert!((seen - 2.0).abs() < 0.0021 && (heard - 2.0).abs() < 0.0021, "{bf} B-frames from {at:?}: seen at {seen}, heard at {heard}");
             }
@@ -929,6 +969,29 @@ mod tests {
         std::fs::write(path, b).unwrap();
     }
 
+    /// Clips of a picture or a few, and with key frames close together, give every picture.
+    #[test]
+    fn short_clips_give_every_picture() {
+        let Some(ff) = ffmpeg() else { return };
+        for kind in ["mp4", "mkv", "ts", "avi"] {
+            for (n, gap) in [("1", "25"), ("2", "25"), ("3", "25"), ("5", "1"), ("12", "4"), ("13", "4")] {
+                let f = ff.path(&format!("{n}.{kind}"));
+                let more: &[&str] = if kind == "avi" { &["-bf", "0"] } else { &[] };
+                ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25", "-frames:v", n, "-c:v", "libx264", "-g", gap, "-pix_fmt", "yuv420p"][..], more, for_openh264(), &[&f]].concat());
+                let (want, times) = reference(&ff, &f);
+                let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+                let mut got = Vec::new();
+                while let Some(p) = r.next_picture().unwrap() {
+                    got.push((p.time, luma(r.video.as_ref().unwrap(), &p)));
+                }
+                assert_eq!(got.len().to_string(), n, "{n}.{kind}");
+                for (i, (t, l)) in got.iter().enumerate() {
+                    assert!((t - times[i]).abs() < 0.0021 && want[i * 160 * 96..][..160 * 96] == l[..], "{n}.{kind}: picture {i} at {t}, FFmpeg's {:?}", times);
+                }
+            }
+        }
+    }
+
     /// Every part of an edit list is played, in order, as FFmpeg plays it.
     #[test]
     fn edit_lists_of_several_parts_play_like_ffmpeg() {
@@ -939,7 +1002,7 @@ mod tests {
             ("c.mp4", "2", &[(1.0, 3.0), (1.2, 0.5), (0.4, 3.2)]),
         ] {
             let f = ff.path(name);
-            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=6", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=3", "-c:v", "libx264", "-bf", bf, "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", &f]);
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=6", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=3", "-c:v", "libx264", "-bf", bf, "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac"][..], for_openh264(), &[&f]].concat());
             edited(&f, edits);
             let (want, times) = reference(&ff, &f);
             let mut r = Reader::open(std::path::Path::new(&f), true, true).unwrap();

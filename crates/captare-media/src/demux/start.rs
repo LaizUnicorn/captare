@@ -29,13 +29,13 @@ const CLOCK: f64 = 90_000.0;
 const WRAP: i64 = 1 << 33;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Video,
     Audio,
 }
 
 /// The stamps of one part of the file, in order: each stream's number, kind and time.
-type Stamps = Vec<(u32, Kind, i64)>;
+pub(super) type Stamps = Vec<(u32, Kind, i64)>;
 
 /// `None` for other containers, and where no stamp was found.
 pub fn start(path: &Path) -> Option<Start> {
@@ -74,7 +74,13 @@ pub fn start(path: &Path) -> Option<Start> {
     // After the start, however long: the last stamps, unwrapped once.
     let tail = if len > HEAD { read(&part(len.saturating_sub(TAIL), TAIL)?) } else { first };
     let last = |k: Kind| tail.iter().filter(|s| s.1 == k).map(|s| secs(base + (s.2 - base).rem_euclid(WRAP))).filter(|t| *t < (WRAP - CLOCK as i64 * 60) as f64 / CLOCK).reduce(f64::max);
-    Some(Start { video: of(Kind::Video), audio: of(Kind::Audio), video_last: last(Kind::Video), audio_last: last(Kind::Audio) })
+    let start = Start { video: of(Kind::Video), audio: of(Kind::Audio), video_last: last(Kind::Video), audio_last: last(Kind::Audio) };
+    #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+    if let Some(r) = super::clock::restarts(path, false) {
+        let [video_last, audio_last] = r.last.map(|t| t.map(secs));
+        return Some(Start { video_last, audio_last, ..start });
+    }
+    Some(start)
 }
 
 /// Packet size and the offset of the first sync byte: 188 bytes, or 192 with a time before
@@ -83,7 +89,7 @@ pub(super) fn ts_layout(b: &[u8]) -> Option<(usize, usize)> {
     [(188, 0), (192, 4)].into_iter().find(|(size, at)| (0..5).all(|i| b.get(at + i * size) == Some(&0x47)))
 }
 
-fn ts(b: &[u8]) -> Stamps {
+pub(super) fn ts(b: &[u8]) -> Stamps {
     // A part from the middle of the file starts inside a packet.
     let Some((size, at)) = (0..192).find_map(|i| ts_layout(b.get(i..)?).map(|(s, a)| (s, i + a))) else { return Vec::new() };
     let mut out = Vec::new();
@@ -100,7 +106,7 @@ fn ts(b: &[u8]) -> Stamps {
     out
 }
 
-fn ps(b: &[u8]) -> Stamps {
+pub(super) fn ps(b: &[u8]) -> Stamps {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some(n) = b.get(i..).and_then(|b| b.windows(3).position(|w| w == [0, 0, 1])) {

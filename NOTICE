@@ -11,8 +11,9 @@ FFmpeg (https://ffmpeg.org)
   float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
   tables), the AC-3 and E-AC-3 decoder, the Vorbis decoder and packet parser, the MPEG-1 and
   MPEG-2 video decoder with its error concealment, the MPEG video parser and the working out
-  of missing timestamps,
-  the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
+  of missing timestamps and of those after a clock that starts again in the middle of a
+  recording, the H.264/HEVC/AV1 parameter-set and colour readers, the notes on interlaced
+  H.264 and HEVC pictures, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
   GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file
   says "Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE".

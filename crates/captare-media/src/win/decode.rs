@@ -8,7 +8,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::{GUID, HSTRING};
 
-use super::mft::startup;
+use super::mf::{MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromByteStream, MFCreateSourceReaderFromURL, startup};
 use crate::types::{Codec, TrackKind};
 use crate::demux::start::Start;
 use super::pictures::StreamPictures;
@@ -120,7 +120,10 @@ impl Reader {
 
     /// Open `path`, decoding pictures and/or sound.
     pub fn open(path: &std::path::Path, video: bool, audio: bool) -> Result<Reader> {
-        startup()?;
+        // (Our own decoders do without it.)
+        if let Err(e) = startup() {
+            log::debug!("{e}");
+        }
         let packet_sound = if audio {
             match PacketSound::open(path) {
                 Ok(p) => p,
@@ -160,7 +163,11 @@ impl Reader {
         };
         if let Some(p) = pictures {
             r.video = Some(p.info.clone());
-            r.duration = p.duration();
+            r.duration = match p.duration() {
+                // (The sound of an AVI may be longer, and is not looked at there.)
+                d if p.is_avi() => [d, r.duration].into_iter().flatten().reduce(f64::max),
+                d => d,
+            };
             r.pictures = Some(p);
         }
         r.name = path.display().to_string();
@@ -189,7 +196,7 @@ impl Reader {
             r.stream_sound = Some(s);
         }
         if video && r.video.is_none()
-            && let Some(codec) = crate::decode::video_codec(path).or(r.video_codec.take())
+            && let Some(codec) = crate::decode::video_codec(path).or(r.video_codec.take()).or(given_up.then(|| "h264".into()))
         {
             let e = UndecodableVideo { codec };
             if r.audio.is_none() {
@@ -257,6 +264,7 @@ impl Reader {
     }
 
     fn open_mf(path: &std::path::Path, video: bool, audio: bool) -> Result<Reader> {
+        startup().with_context(|| format!("Windows cannot open {}", path.display()))?;
         let abs = plain_path(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
@@ -272,9 +280,7 @@ impl Reader {
     unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool) -> Result<Reader> {
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
-            let mut attrs = None;
-            MFCreateAttributes(&mut attrs, 2)?;
-            let attrs = attrs.ok_or_else(|| anyhow!("no attributes"))?;
+            let attrs = MFCreateAttributes(2)?;
             if processing {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
@@ -286,7 +292,7 @@ impl Reader {
             }
             .with_context(|| format!("Windows cannot open {}", path.display()))?;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-            let mut r = Reader { video_done: !video, audio_done: !audio, ..Reader::empty(Some(reader)) };
+            let mut r = Reader { file: path.to_path_buf(), video_done: !video, audio_done: !audio, ..Reader::empty(Some(reader)) };
             if video {
                 r.video_codec = r.mf()?.GetNativeMediaType(VIDEO, 0).and_then(|t| t.GetGUID(&MF_MT_SUBTYPE)).ok().map(|g| crate::decode::codec_name(&fourcc_name(&g)));
             }
@@ -450,7 +456,11 @@ impl Reader {
         // SAFETY: valid reader; media types made here.
         unsafe {
             let native = self.mf()?.GetNativeMediaType(VIDEO, 0)?;
-            let codec = crate::decode::codec_name(&fourcc_name(&native.GetGUID(&MF_MT_SUBTYPE)?));
+            let mut codec = crate::decode::codec_name(&fourcc_name(&native.GetGUID(&MF_MT_SUBTYPE)?));
+            // Windows' Ogg reader (of the Web Media Extensions) decodes Theora itself.
+            if codec == "nv12" && let Some(c) = crate::decode::video_codec(&self.file) {
+                codec = c;
+            }
             crate::decode::check_system_has(&codec)?;
             let t = MFCreateMediaType()?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -754,10 +764,7 @@ pub(super) unsafe fn picture_format(cur: &IMFMediaType, codec: String) -> Result
             && area.Area.cx > 0
             && area.Area.cy > 0
         {
-            ox = area.OffsetX.value.max(0) as u32;
-            oy = area.OffsetY.value.max(0) as u32;
-            w = (area.Area.cx as u32).min(cw - ox);
-            h = (area.Area.cy as u32).min(ch - oy);
+            ((ox, w), (oy, h)) = (shown_part(cw, area.OffsetX.value, area.Area.cx), shown_part(ch, area.OffsetY.value, area.Area.cy));
         }
         let fps = cur.GetUINT64(&MF_MT_FRAME_RATE).ok().map(|f| ((f >> 32) as u32, f as u32)).filter(|f| f.0 > 0 && f.1 > 0);
         Ok(VideoInfo {
@@ -773,6 +780,16 @@ pub(super) unsafe fn picture_format(cur: &IMFMediaType, codec: String) -> Result
             full_range: false,
             codec,
         })
+    }
+}
+
+/// Where the part of a side that is shown begins, and its length: `offset` and `length` as far
+/// as they lie within the `coded` one. Without anything there, all of it.
+fn shown_part(coded: u32, offset: i16, length: i32) -> (u32, u32) {
+    let offset = offset.max(0) as u32;
+    match coded.checked_sub(offset) {
+        Some(left) if left > 0 => (offset, (length.max(0) as u32).min(left)),
+        _ => (0, coded),
     }
 }
 
@@ -1101,6 +1118,18 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a damaged stream says of the part shown never reaches past the picture.
+    #[test]
+    fn the_part_shown_lies_in_the_picture() {
+        assert_eq!(shown_part(1088, 0, 1080), (0, 1080));
+        assert_eq!(shown_part(1088, 8, 1080), (8, 1080));
+        assert_eq!(shown_part(1088, 8, 2000), (8, 1080));
+        assert_eq!(shown_part(1088, -5, 100), (0, 100));
+        assert_eq!(shown_part(16, 16, 10), (0, 16));
+        assert_eq!(shown_part(16, 32767, i32::MAX), (0, 16));
+        assert_eq!(shown_part(0, 3, 3), (0, 0));
+    }
 
     /// The packets of a file's first video or sound track from our demuxer: FFmpeg's times,
     /// and the contents (NAL units for H.264 and HEVC, which Windows gives with start codes).

@@ -279,6 +279,8 @@ struct InPicture {
     pts: i64,
     /// See [`crate::decode::Picture`].
     interlaced: Option<bool>,
+    /// When the file shows it.
+    time: f64,
 }
 
 #[allow(clippy::large_enum_variant)] // one per conversion
@@ -288,6 +290,7 @@ enum Source {
 }
 
 struct SystemSource {
+    path: std::path::PathBuf,
     r: Reader,
     v: VideoInfo,
     /// The size the container gives (odd sizes too), when known.
@@ -425,7 +428,7 @@ impl ImageSource {
         crate::filter::scale::bgra_to_rgba(&mut px);
         let pts = self.next_pts + self.offset;
         self.next_pts += dur;
-        Ok(Some((InPicture { pic: VideoFrame::bgra(w, h, px, pts), pts, interlaced: None }, dur)))
+        Ok(Some((InPicture { pic: VideoFrame::bgra(w, h, px, pts), pts, interlaced: None, time: 0.0 }, dur)))
     }
 }
 
@@ -514,7 +517,7 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
     let default_duration = rescale_q(1, rate.inv(), tb).max(1);
     let (sar, tags) = input_facts(path);
     let info = SourceInfo { tb, rate, colour: Some(colour), tags, default_duration, sar: turn_sar(sar, turn) };
-    Ok(Some((Source::System(SystemSource { r, v, size, turn, tb, offset }), info)))
+    Ok(Some((Source::System(SystemSource { path: path.to_path_buf(), r, v, size, turn, tb, offset }), info)))
 }
 
 impl Source {
@@ -527,9 +530,9 @@ impl Source {
                     s.v = now.clone();
                 }
                 let pts = to_pts(p.time, s.tb) + s.offset;
-                let interlaced = p.interlaced;
+                let (interlaced, time) = (p.interlaced, p.time);
                 let pic = autorotate(planar(&s.v, s.size, p, pts)?, s.turn);
-                Ok(Some((InPicture { pic, pts, interlaced }, None)))
+                Ok(Some((InPicture { pic, pts, interlaced, time }, None)))
             }
             Source::Image(s) => Ok(s.next()?.map(|(p, d)| (p, Some(d)))),
         }
@@ -761,7 +764,12 @@ impl VideoPipe {
         if self.trim_start && p.pts < 0 {
             return Ok(());
         }
-        self.interlaced.get_or_insert(p.interlaced);
+        if self.interlaced.is_none() {
+            self.interlaced = Some(match &self.src {
+                Source::System(s) if p.interlaced.is_none() && matches!(s.v.codec.as_str(), "h264" | "hevc") => crate::fields::shown_at(&s.path, p.time, !self.trim_start),
+                _ => p.interlaced,
+            });
+        }
         match self.fps.as_mut() {
             Some(f) => {
                 self.fps_fed = true;
@@ -944,6 +952,9 @@ impl AudioPipe {
             Ok(r) => r,
             // Sound nothing here decodes is not left out without a word.
             Err(e) if e.is::<UndecodableSound>() => return Err(e),
+            // Nor what only Windows could have read.
+            #[cfg(windows)]
+            Err(e) if e.is::<crate::win::mf::Unusable>() => return Err(e),
             Err(_) => return Ok(None),
         };
         if r.audio.is_none() {
@@ -1310,11 +1321,6 @@ impl Video {
     }
 
     fn finish(&mut self, out: &mut Vec<VideoPacket>) -> Result<()> {
-        // x264 can give nothing for a flush call while pictures are still in its threads;
-        // libx264.c calls again while x264_encoder_delayed_frames() says some are left. The
-        // wrapper's flush() reports both as None, so a few more calls (instant once none is
-        // left) stand in for that loop.
-        let mut misses = 0;
         loop {
             let got = match &mut self.enc {
                 VideoEncoder::X264(e) => e.flush()?.map(|x| (x.pts, x.dts, x.keyframe, false, annexb_to_lengths(&x.data))),
@@ -1329,10 +1335,8 @@ impl Video {
             };
             match got {
                 Some((pts, dts, key, disp, data)) => {
-                    misses = 0;
                     out.push(self.packet(pts, dts, key, disp, data));
                 }
-                None if matches!(self.enc, VideoEncoder::X264(_)) && misses < 256 => misses += 1,
                 None => return Ok(()),
             }
         }
@@ -1525,7 +1529,7 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         v.sar = v.queue[0].sar;
         video = Some(v);
     }
-    let mut audio = if plan.preset.audio() { AudioPipe::open(input, &plan, &t)? } else { None };
+    let mut audio = if plan.preset.audio() { crate::demux::clock::following([plan.preset.video(), true], || AudioPipe::open(input, &plan, &t))? } else { None };
     if video.is_none() && audio.is_none() {
         bail!("{} has {}", input.display(), if plan.preset.video() { "no pictures or sound" } else { "no sound" });
     }
@@ -1700,7 +1704,8 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
 
 /// The pictures of the GIF / WebP / APNG presets: BGRA, scaled to `W` (not made even).
 fn picture_pipe(input: &Path, plan: &Plan, t: &Timing) -> Result<VideoPipe> {
-    let (src, info) = open_source(input, t)?.with_context(|| format!("{} has no pictures", input.display()))?;
+    // (FFmpeg doesn't read the sound then, nor let it say where a clock starts again.)
+    let (src, info) = crate::demux::clock::following([true, false], || open_source(input, t))?.with_context(|| format!("{} has no pictures", input.display()))?;
     // libwebp_anim takes RGB32, yuv420p and yuva420p: the negotiation keeps a YUV input YUV
     // (decoded video: yuv420p, no alpha) and an RGB one RGB32. palettegen / paletteuse take
     // RGB32 only.

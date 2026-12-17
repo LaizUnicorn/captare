@@ -526,6 +526,9 @@ mod tests {
         for (name, args) in clips {
             let f = ff.path(name);
             let mut a = args.clone();
+            if args.contains(&"libx264") {
+                a.extend(crate::decode::for_openh264());
+            }
             a.push(&f);
             ff.run(&a);
             let path = Path::new(&f);

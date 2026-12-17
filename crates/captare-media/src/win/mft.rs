@@ -14,9 +14,11 @@ use std::mem::ManuallyDrop;
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_UI4};
 use windows::core::{GUID, Interface, PWSTR};
+
+use super::mf::{MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, startup, transforms};
 
 /// A graphics card maker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,20 +46,6 @@ impl Vendor {
     }
 }
 
-/// Media Foundation, started once per process (COM in the multithreaded apartment).
-pub fn startup() -> Result<()> {
-    static DONE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-    DONE.get_or_init(|| {
-        // SAFETY: plain COM / MF start-up; never shut down (the process ends instead).
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(|e| format!("Media Foundation did not start: {e}"))
-        }
-    })
-    .clone()
-    .map_err(|e| anyhow!(e))
-}
-
 fn ui4(v: u32) -> VARIANT {
     VARIANT { Anonymous: VARIANT_0 { Anonymous: ManuallyDrop::new(VARIANT_0_0 { vt: VT_UI4, wReserved1: 0, wReserved2: 0, wReserved3: 0, Anonymous: VARIANT_0_0_0 { ulVal: v } }) } }
 }
@@ -74,18 +62,9 @@ fn boolean(v: bool) -> VARIANT {
 fn activates(vendor: Vendor, hevc: bool) -> Result<Vec<IMFActivate>> {
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
     let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: if hevc { MFVideoFormat_HEVC } else { MFVideoFormat_H264 } };
-    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
-    let mut n = 0u32;
-    // SAFETY: MF fills an array it allocates; each entry is taken over and the array freed.
+    let all = transforms(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), Some(&output)).context("listing hardware video encoders")?;
+    // SAFETY: live objects; the string is taken over.
     unsafe {
-        MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), Some(&output), &mut list, &mut n).context("listing hardware video encoders")?;
-        let mut all = Vec::new();
-        for i in 0..n as usize {
-            if let Some(a) = (*list.add(i)).take() {
-                all.push(a);
-            }
-        }
-        CoTaskMemFree(Some(list as *const _));
         let mut mine = Vec::new();
         for a in all {
             let mut s = PWSTR::null();

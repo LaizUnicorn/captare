@@ -9,6 +9,7 @@ use crate::audio::aac::dec::AacDecoder;
 use crate::decode::{AudioInfo, OwnSound};
 use crate::demux::es::{Format, Frames};
 
+#[allow(clippy::large_enum_variant)] // one per open file
 enum Dec {
     Own(OwnSound),
     /// Vorbis, and on Windows MP3 by its decoder and Opus by libopus. Windows' readers start Opus
@@ -70,6 +71,8 @@ struct Counted {
     dec: Packets,
     /// Where the decoder's output belongs, which is some frames late.
     trim: crate::decode::AudioTrim,
+    /// Of files joined into one: which this is, and the second it starts at.
+    link: (usize, f64),
     /// For Vorbis.
     sizes: Option<crate::audio::vorbis::Sizes>,
     /// Where the last packet ends.
@@ -95,6 +98,34 @@ pub(crate) fn mp3_header(b: &[u8]) -> Option<(u32, u16)> {
     })
 }
 
+impl Counted {
+    fn new(mut dec: Packets, info: &AudioInfo, sizes: Option<crate::audio::vorbis::Sizes>, link: (usize, f64)) -> Result<Counted> {
+        dec.reset()?;
+        let trim = crate::decode::AudioTrim::new(info.sample_rate, info.channels, None, sizes.is_some() as u32, false);
+        Ok(Counted { dec, trim, link, sizes, until: None, ended: false })
+    }
+}
+
+/// For Vorbis and Opus: how it is decoded, what it is, and for Vorbis how long its packets are.
+#[allow(clippy::type_complexity)]
+fn by_headers(format: &Format) -> Result<Option<(Packets, AudioInfo, Option<crate::audio::vorbis::Sizes>)>> {
+    Ok(match format {
+        Format::Vorbis(h) => {
+            let dec = OwnSound::vorbis(h)?;
+            let mut info = AudioInfo { sample_rate: 0, channels: 0, channel_mask: 0, codec: "vorbis".into(), mix: None };
+            dec.update(&mut info);
+            Some((Packets::Own(dec), info, crate::audio::vorbis::headers(h).and_then(crate::audio::vorbis::Sizes::new)))
+        }
+        #[cfg(all(windows, feature = "worker"))]
+        Format::Opus(h) => {
+            let channels = h.get(9).copied().unwrap_or(2) as u16;
+            let info = AudioInfo { sample_rate: 48000, channels, channel_mask: crate::audio::resample::ch::vorbis_layout(channels as usize), codec: "opus".into(), mix: None };
+            Some((Packets::Opus(captare_codecs::opus::Decoder::new(h)?), info, None))
+        }
+        _ => None,
+    })
+}
+
 pub struct StreamSound {
     frames: Frames,
     dec: Dec,
@@ -109,20 +140,8 @@ impl StreamSound {
         #[cfg_attr(not(windows), allow(unused_mut))]
         let Some(mut frames) = Frames::open(path)? else { return Ok(None) };
         let duration = frames.duration;
-        // How it is decoded, what it is, and for Vorbis how long its packets are.
         let counted = match frames.format.clone() {
-            Format::Vorbis(h) => {
-                let dec = OwnSound::vorbis(&h)?;
-                let mut info = AudioInfo { sample_rate: 0, channels: 0, channel_mask: 0, codec: "vorbis".into(), mix: None };
-                dec.update(&mut info);
-                Some((Packets::Own(dec), info, crate::audio::vorbis::headers(&h).and_then(crate::audio::vorbis::Sizes::new)))
-            }
-            #[cfg(all(windows, feature = "worker"))]
-            Format::Opus(h) => {
-                let channels = h.get(9).copied().unwrap_or(2) as u16;
-                let info = AudioInfo { sample_rate: 48000, channels, channel_mask: crate::audio::resample::ch::vorbis_layout(channels as usize), codec: "opus".into(), mix: None };
-                Some((Packets::Opus(captare_codecs::opus::Decoder::new(&h)?), info, None))
-            }
+            f @ (Format::Vorbis(_) | Format::Opus(_)) => by_headers(&f)?,
             #[cfg(windows)]
             Format::Mpeg(layer @ (2 | 3)) => {
                 use crate::types::Codec;
@@ -136,10 +155,9 @@ impl StreamSound {
             }
             _ => None,
         };
-        if let Some((mut dec, info, sizes)) = counted {
-            dec.reset()?;
-            let trim = crate::decode::AudioTrim::new(info.sample_rate, info.channels, None, sizes.is_some() as u32, false);
-            return Ok(Some(StreamSound { frames, dec: Dec::Counted(Counted { dec, trim, sizes, until: None, ended: false }), info, duration, first: None }));
+        if let Some((dec, info, sizes)) = counted {
+            let counted = Counted::new(dec, &info, sizes, (0, 0.0))?;
+            return Ok(Some(StreamSound { frames, dec: Dec::Counted(counted), info, duration, first: None }));
         }
         let (dec, codec) = match &frames.format {
             Format::Aac(asc) => (OwnSound::Aac(Box::new(AacDecoder::new(asc)?)), "aac".to_string()),
@@ -163,10 +181,24 @@ impl StreamSound {
         let dec = match &mut self.dec {
             Dec::Own(d) => d,
             Dec::Counted(m) => {
-                let rate = self.info.sample_rate;
                 while !m.ended {
                     let s = match self.frames.next()? {
                         Some((data, time)) => {
+                            if let Some((n, from, format)) = self.frames.link().filter(|l| l.0 != m.link.0) {
+                                // The next of several files, which may be of another kind.
+                                match by_headers(&format) {
+                                    Ok(Some((dec, info, sizes))) => {
+                                        *m = Counted::new(dec, &info, sizes, (n, from))?;
+                                        self.info = info;
+                                    }
+                                    e => {
+                                        log::warn!("the sound ends at {from:.3}: {:?}", e.err());
+                                        m.ended = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            let rate = self.info.sample_rate;
                             // A gap in the stream: the sound goes on at its new time.
                             if !self.frames.counted() && m.until.is_some_and(|u| (u - time).abs() > 0.3) {
                                 m.trim.restart(false);
@@ -183,7 +215,7 @@ impl StreamSound {
                                 None => self.frames.samples(&data, time),
                             };
                             m.until = Some(time + samples as f64 / rate as f64);
-                            m.trim.on_packet(time, samples, over);
+                            m.trim.on_packet(time - m.link.1, samples, over);
                             m.dec.decode(&data).unwrap_or_else(|e| {
                                 log::debug!("{} at {time:.3}: {e:#}", self.info.codec);
                                 vec![0.0; samples as usize * self.info.channels as usize]
@@ -196,8 +228,9 @@ impl StreamSound {
                     };
                     if !s.is_empty() {
                         match m.trim.apply(s) {
-                            Some(s) => return Ok(Some(s)),
-                            None if m.trim.done() => m.ended = true,
+                            Some((s, t)) => return Ok(Some((s, t + m.link.1))),
+                            // (Another file may follow.)
+                            None if m.trim.done() && self.frames.link().is_none() => m.ended = true,
                             None => {}
                         }
                     }

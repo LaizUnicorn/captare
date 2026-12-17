@@ -194,6 +194,9 @@ fn inputs(ff: &RefFfmpeg) -> Vec<(&'static str, String)> {
         .map(|(name, args)| {
             let p = ff.path(name);
             let mut a = args.clone();
+            if args.contains(&"libx264") {
+                a.extend(crate::decode::for_openh264());
+            }
             a.push(&p);
             ff.run(&a);
             (name, p)
@@ -548,7 +551,7 @@ fn aac_sources_convert_like_ffmpeg() {
         i += 1;
         // with pictures (the AAC copied as it is) into MP4 and WebM
         let video = ff.path(&format!("v_{name}"));
-        ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=4", "-i", path, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", &video]);
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=4", "-i", path, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest"][..], crate::decode::for_openh264(), &[&video]].concat());
         let vname: &'static str = Box::leak(format!("v_{name}").into_boxed_str());
         for preset in [Preset::Mp4H264, Preset::WebmVp9] {
             if opus_refused {
@@ -787,7 +790,7 @@ fn ac3_sources_convert_as_ffmpeg() {
     let mut own = Vec::new();
     for (name, codec, sound, video) in files {
         let f = ff.path(name);
-        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", tones, "-pix_fmt", "yuv420p", "-g", "25"][..], video, &["-c:a", codec], sound, &[&f]].concat());
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", tones, "-pix_fmt", "yuv420p", "-g", "25"][..], video, crate::decode::for_openh264(), &["-c:a", codec], sound, &[&f]].concat());
         own.push((name, f));
     }
     // Broadcasts and DVDs go from stereo to 5.1 and back: the output keeps the first's form.
@@ -804,7 +807,7 @@ fn ac3_sources_convert_as_ffmpeg() {
     own.push(("changes.ac3", ff.file("changes.ac3", &there)));
     let f = ff.file("later.ac3", &back);
     let mkv = ff.path("changes.mkv");
-    ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-i", &f, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", &mkv]);
+    ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-i", &f, "-c:v", "libx264", "-pix_fmt", "yuv420p"][..], crate::decode::for_openh264(), &["-c:a", "copy", &mkv]].concat());
     own.push(("changes.mkv", mkv));
     for (name, f) in &own {
         for preset in [Preset::Wav, Preset::Mp3, Preset::Mp4H264] {
@@ -894,6 +897,30 @@ fn mpeg_and_vorbis_sources_convert_as_ffmpeg() {
     }
 }
 
+/// Recordings joined end to end, whose clock starts again in the middle.
+#[test]
+fn joined_recordings_convert_as_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    let mut n = 4000;
+    for (name, args) in [
+        ("joined.ts", &["-c:v", "libx264", "-bf", "2", "-g", "25", "-c:a", "aac"][..]),
+        ("joined.vob", &["-c:v", "mpeg2video", "-bf", "2", "-b:v", "2M", "-c:a", "ac3"]),
+        ("joined.mpg", &["-c:v", "mpeg2video", "-bf", "2", "-b:v", "2M", "-c:a", "mp2", "-f", "vob"]),
+    ] {
+        let mut all = Vec::new();
+        for (v, a) in [("3", "3"), ("2", "2"), ("3", "2.9")] {
+            let f = ff.path(&format!("part-{name}"));
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size=160x96:rate=25:duration={v}"), "-f", "lavfi", "-i", &format!("aevalsrc='0.3*sin(2800*t)|0.3*sin(4100*t*(1+t))':s=48000:d={a}"), "-pix_fmt", "yuv420p"][..], args, if name.ends_with(".ts") { crate::decode::for_openh264() } else { &[] }, &[&f]].concat());
+            all.extend(std::fs::read(&f).unwrap());
+        }
+        let f = ff.file(name, &all);
+        for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::Gif, Preset::Wav] {
+            compare(&ff, &case(name, preset, |_| {}), &f, n);
+            n += 1;
+        }
+    }
+}
+
 /// The pixels' shape and the colours of sources only the system reads: wide pictures stay
 /// wide, whichever way the file says it.
 #[test]
@@ -918,6 +945,9 @@ fn pixel_shapes_are_kept_as_ffmpeg_keeps_them() {
     ];
     let mut bad = Vec::new();
     for &(name, codec, more) in files {
+        if codec == "mpeg4" && crate::decode::by_openh264() {
+            continue;
+        }
         let f = ff.path(name);
         ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=25:duration=4", "-pix_fmt", "yuv420p", "-b:v", "3M", "-bf", "0", "-c:v", codec][..], if codec == "libx265" { &["-x265-params", "log-level=none"] } else { &[] }, more, &[&f]].concat());
         // What FFmpeg says of a file's pictures: colours and shape.
@@ -955,11 +985,17 @@ fn undecodable_video_is_an_error() {
         ("a.mp4", "h264", &["-c:v", "libx264", "-c:a", "aac"][..]),
         ("a.mkv", "mpeg4", &["-c:v", "mpeg4", "-c:a", "libopus"]),
         ("a.avi", "h264", &["-c:v", "libx264", "-bf", "0", "-c:a", "pcm_s16le"]),
+        ("a.ts", "h264", &["-c:v", "libx264", "-c:a", "aac"]),
+        ("a.mpg", "h264", &["-c:v", "libx264", "-c:a", "mp2", "-f", "vob"]),
+        ("a.flv", "h264", &["-c:v", "libx264", "-c:a", "aac"]),
+        #[cfg(windows)]
+        ("a.ogv", "theora", &["-c:v", "libtheora", "-c:a", "libvorbis"]),
         ("silent.mp4", "h264", &["-an", "-c:v", "libx264"]),
+        ("silent.ts", "h264", &["-an", "-c:v", "libx264"]),
     ] {
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
-        crate::decode::lacking::without("h264,mpeg4", || {
+        crate::decode::lacking::without("h264,mpeg4,theora", || {
             for preset in [Preset::Mp4H264, Preset::Mp4H265, Preset::WebmVp9, Preset::WebmAv1, Preset::Gif, Preset::Webp, Preset::Apng] {
                 let out = ff.path("out");
                 let e = ours(&f, &out, &Options::new(preset)).expect_err(&format!("{name} to {preset:?}"));
@@ -970,7 +1006,7 @@ fn undecodable_video_is_an_error() {
             for e in [crate::play::picture_at(Path::new(&f), 0.0, 64).unwrap_err(), crate::play::pictures(Path::new(&f), 0.0, (64, 48), 10.0, &AtomicBool::new(false), &mut |_| true).unwrap_err()] {
                 assert!(format!("{e:#}").contains("can't decode its video"), "{name}: {e:#}");
             }
-            if name != "silent.mp4" {
+            if !name.starts_with("silent") {
                 let wav = ff.path("sound.wav");
                 ours(&f, &wav, &Options::new(Preset::Wav)).unwrap_or_else(|e| panic!("{name} to WAV: {e:#}"));
                 assert!(std::fs::metadata(&wav).unwrap().len() > 40_000, "{name}: no sound");
@@ -997,6 +1033,9 @@ fn undecodable_sound_is_an_error() {
         ("b.avi", "mp3", &["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
         ("d.mka", "dts", &["-vn", "-c:a", "dca"]),
     ] {
+        if args[1] == "mpeg4" && crate::decode::by_openh264() {
+            continue;
+        }
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
         crate::decode::lacking::without("dts,truehd,mp2,mp3", || {

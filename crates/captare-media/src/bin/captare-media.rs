@@ -405,6 +405,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("captare-media: {e:#}");
+            // Nothing was found out about the encoder: the test is worth doing again.
+            #[cfg(windows)]
+            if e.is::<captare_media::win::mf::Unusable>() {
+                return ExitCode::from(captare_media::win::mf::NO_MEDIA_FOUNDATION);
+            }
             ExitCode::FAILURE
         }
     }

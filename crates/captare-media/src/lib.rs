@@ -12,6 +12,8 @@ pub mod avc;
 pub mod colour;
 pub mod hevc;
 pub mod demux;
+#[cfg(feature = "platform")]
+mod fields;
 pub mod filter;
 pub mod gif;
 pub mod mux;

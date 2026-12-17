@@ -308,6 +308,9 @@ pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
 
 type Seen = Mutex<Vec<(&'static str, bool)>>;
 
+/// What the helper exits with when Windows has no Media Foundation.
+const NO_MEDIA_FOUNDATION: i32 = 3;
+
 /// Whether `hw` encodes `codec` here: a three-frame test encode, remembered (between
 /// starts too, while the helper and the graphics driver stay the same). An error when the
 /// helper itself could not run.
@@ -319,7 +322,7 @@ fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
         let key = saved::identity(&helper);
         if let Some(ok) = key.as_deref().and_then(|k| saved::get(k, name)) {
             log::debug!("{name} was tested on an earlier start with this helper and graphics driver");
-            return Ok(ok);
+            return Ok(Some(ok));
         }
         let mut c = Command::new(&helper);
         c.args(["test-encoder", "--encoder", hw.helper_name(), "--codec", if codec == VideoCodec::Hevc { "hevc" } else { "h264" }]);
@@ -328,11 +331,15 @@ fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
         let t = std::time::Instant::now();
         let out = c.output().context("starting captare-media")?;
         log::debug!("test of {}: {} ({} ms) {}", hw.encoder(codec), out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
+        // That says nothing of the encoder, and the user may add it.
+        if out.status.code() == Some(NO_MEDIA_FOUNDATION) {
+            return Ok(None);
+        }
         let ok = out.status.success();
         if let Some(k) = key {
             saved::put(&k, name, ok);
         }
-        Ok(ok)
+        Ok(Some(ok))
     })
 }
 
@@ -415,12 +422,12 @@ mod saved {
 }
 
 /// `probe`'s answer for `name`, asked once. An error is not remembered: the helper may be
-/// put back while Captare runs.
-fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<bool>) -> Result<bool> {
+/// put back while Captare runs. Nor is `None`, not to be found out now.
+fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<Option<bool>>) -> Result<bool> {
     if let Some(ok) = seen.lock().ok().and_then(|s| s.iter().find(|(n, _)| *n == name).map(|(_, ok)| *ok)) {
         return Ok(ok);
     }
-    let ok = probe()?;
+    let Some(ok) = probe()? else { return Ok(false) };
     log::info!("video encoder {name}: {}", if ok { "works" } else { "not available" });
     if let Ok(mut s) = seen.lock() {
         s.push((name, ok));
@@ -514,7 +521,9 @@ mod tests {
     fn a_missing_helper_is_not_remembered() {
         let seen = Seen::default();
         assert!(remembered(&seen, "h264_nvenc", || bail!("captare-media not found")).is_err());
-        assert!(remembered(&seen, "h264_nvenc", || Ok(true)).unwrap());
+        // Nor is a Windows without Media Foundation.
+        assert!(!remembered(&seen, "h264_nvenc", || Ok(None)).unwrap());
+        assert!(remembered(&seen, "h264_nvenc", || Ok(Some(true))).unwrap());
         // Now it is known.
         assert!(remembered(&seen, "h264_nvenc", || unreachable!()).unwrap());
     }

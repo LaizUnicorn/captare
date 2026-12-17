@@ -169,6 +169,20 @@ void cx265_describe(cx265 *c, char *buf, int len)
 
 int cx265_bframes(cx265 *c) { return c->p->bframes; }
 
+/* How many pictures come before it knows how much earlier than shown they are decoded
+ * (Encoder::m_bframeDelay). */
+int cx265_delay(cx265 *c)
+{
+    x265_param *p = x265_param_alloc();
+    int n = 0;
+    if (p) {
+        x265_encoder_parameters(c->enc, p);
+        n = p->bframes ? (p->bBPyramid ? 2 : 1) : 0;
+        x265_param_free(p);
+    }
+    return n;
+}
+
 const char *cx265_version(void) { return x265_version_str; }
 
 void cx265_close(cx265 *c)

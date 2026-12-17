@@ -50,6 +50,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn cx265_describe(c: *mut Raw, buf: *mut c_char, len: c_int);
     fn cx265_bframes(c: *mut Raw) -> c_int;
+    fn cx265_delay(c: *mut Raw) -> c_int;
     fn cx265_version() -> *const c_char;
     fn cx265_close(c: *mut Raw);
 }
@@ -127,6 +128,8 @@ pub struct Encoder {
     height: u32,
     headers: Vec<u8>,
     flushing: bool,
+    /// The times of the pictures given, as long as there are only a few.
+    first: Vec<i64>,
 }
 
 // SAFETY: the x265 handle is used from one thread at a time (&mut self); x265's own threads
@@ -174,7 +177,7 @@ impl Encoder {
             // SAFETY: the shim wrote a NUL-terminated message.
             bail!("{}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
         }
-        let mut enc = Encoder { raw, width: s.width, height: s.height, headers: Vec::new(), flushing: false };
+        let mut enc = Encoder { raw, width: s.width, height: s.height, headers: Vec::new(), flushing: false, first: Vec::new() };
         let (mut p, mut len) = (std::ptr::null_mut(), 0);
         // SAFETY: valid handle and out pointers; the buffer is freed below.
         if unsafe { cx265_headers(raw, &mut p, &mut len) } < 0 {
@@ -224,6 +227,9 @@ impl Encoder {
                 bail!("x265: plane {i} is too small");
             }
         }
+        if self.first.len() < 4 {
+            self.first.push(pts);
+        }
         let ptrs = [planes[0].as_ptr(), planes[1].as_ptr(), planes[2].as_ptr()];
         let st = [strides[0] as c_int, strides[1] as c_int, strides[2] as c_int];
         self.run(ptrs.as_ptr(), st.as_ptr(), pts, force_key)
@@ -248,6 +254,14 @@ impl Encoder {
         }
         // SAFETY: x265 returned `size` contiguous bytes valid until the next call.
         let data = unsafe { std::slice::from_raw_parts(out, size as usize) }.to_vec();
+        // x265 learns how much earlier than shown pictures are decoded from the first ones
+        // (m_bframeDelayTime): with fewer, it takes off what happens to be in its memory. FFmpeg
+        // passes that on; where the memory is empty, it is nothing.
+        // SAFETY: valid handle.
+        if self.flushing && !self.first.is_empty() && self.first.len() <= unsafe { cx265_delay(self.raw) }.max(0) as usize {
+            self.first.sort_unstable();
+            odts = self.first.remove(0);
+        }
         // X265_TYPE_B = 5
         Ok(Some(Frame { data, pts: opts, dts: odts, keyframe: key != 0, disposable: slice == 5 }))
     }
@@ -438,6 +452,28 @@ mod tests {
     fn x265_encodes_small_and_odd_sizes() {
         check(&settings(64, 48), 90);
         check(&settings(1366, 768), 30);
+    }
+
+    /// Clips of fewer pictures than x265 looks ahead for have proper times too, every time.
+    #[test]
+    fn x265_short_clips_have_times() {
+        let (w, h) = (64usize, 64usize);
+        for n in (0..60).map(|i| i % 4 + 1) {
+            let mut e = Encoder::new(&Settings::recording(w as u32, h as u32, 10, 28.0)).unwrap();
+            let mut out = Vec::new();
+            for i in 0..n {
+                let v = picture(w, h, i);
+                let (p, s) = planes(&v, w, h);
+                out.extend(e.encode(&p, &s, i as i64, false).unwrap());
+            }
+            while let Some(f) = e.flush().unwrap() {
+                out.push(f);
+            }
+            assert_eq!(out.len(), n);
+            let first = if n > 2 { -2 } else { 0 };
+            assert_eq!(out[0].dts, first, "{n} pictures");
+            assert!(out.iter().all(|f| f.dts <= f.pts) && out.windows(2).all(|w| w[0].dts < w[1].dts), "{n} pictures");
+        }
     }
 
     #[test]

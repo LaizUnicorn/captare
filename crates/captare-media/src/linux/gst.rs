@@ -78,11 +78,13 @@ api! {
     gst_app_sink_try_pull_sample: fn(Ptr, u64) -> Ptr;
     gst_app_sink_is_eos: fn(Ptr) -> c_int;
     gst_app_src_push_buffer: fn(Ptr, Ptr) -> c_int;
+    gst_app_src_get_current_level_bytes: fn(Ptr) -> u64;
     gst_app_src_end_of_stream: fn(Ptr) -> c_int;
     gst_app_src_set_caps: fn(Ptr, Ptr) -> ();
     gst_caps_from_string: fn(*const c_char) -> Ptr;
     gst_element_factory_find: fn(*const c_char) -> Ptr;
     gst_plugin_feature_set_rank: fn(Ptr, c_uint) -> ();
+    gst_plugin_feature_get_rank: fn(Ptr) -> c_uint;
     gst_buffer_new_allocate: fn(Ptr, usize, Ptr) -> Ptr;
     gst_buffer_fill: fn(Ptr, usize, *const c_void, usize) -> usize;
     gst_sample_get_buffer: fn(Ptr) -> Ptr;
@@ -220,6 +222,20 @@ pub fn has_element(g: &Gst, name: &str) -> bool {
         }
         (g.gst_object_unref)(f);
         true
+    }
+}
+
+/// Whether GStreamer takes the element `name` by itself.
+pub fn is_ranked(g: &Gst, name: &str) -> bool {
+    // SAFETY: a lookup; the factory reference is released.
+    unsafe {
+        let f = (g.gst_element_factory_find)(cstr(name).as_ptr());
+        if f.is_null() {
+            return false;
+        }
+        let rank = (g.gst_plugin_feature_get_rank)(f);
+        (g.gst_object_unref)(f);
+        rank > 0
     }
 }
 

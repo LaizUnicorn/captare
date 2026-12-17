@@ -1,6 +1,7 @@
-//! H.264 pictures of MPEG transport and program streams (.ts, .mpg, .vob): the file is
-//! read here and only decoded by Windows, whose own readers of such files lose the last picture
-//! (Windows Server 2025), refuse short files without sound, and land anywhere after a seek.
+//! H.264 pictures of MPEG transport and program streams (.ts, .mpg, .vob) and of AVI: the file
+//! is read here and only decoded by Windows, whose own readers of such streams lose the last
+//! picture (Windows Server 2025), refuse short files without sound, and land anywhere after a
+//! seek, and whose reader of AVI gives the pictures the times they are stored at, not shown at.
 
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
@@ -8,17 +9,98 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::CoTaskMemFree;
 
-use super::mft::startup;
+use super::mf::{MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, startup, transforms};
 use crate::decode::VideoInfo;
 use crate::demux::es::{Format, Frames};
+use crate::fields::{Pairs, Piece, sets_at_start};
 
 /// Added to the times given to Windows, which are never to be negative (100 ns).
 const EARLY: i64 = 600_000_000;
 
+/// The most pictures that wait for one with a time. Those before it are the ones that began
+/// before the key frame, and H.264 moves no picture further than this.
+const UNTIMED: usize = 16;
+
+/// Pictures decoded and not given yet.
+struct Waiting {
+    /// NV12, its time (NaN until a later one tells) and format.
+    list: VecDeque<(Vec<u8>, f64, VideoInfo)>,
+    /// The time of the last one, once one is known, and that of the piece decoding began with.
+    last: Option<f64>,
+    from: f64,
+}
+
+impl Waiting {
+    fn new() -> Waiting {
+        Waiting { list: VecDeque::new(), last: None, from: 0.0 }
+    }
+
+    /// `told`: the time the decoder says it has.
+    fn push(&mut self, data: Vec<u8>, told: Option<f64>, info: VideoInfo) {
+        let frame = info.frame();
+        let time = told.or(self.last.map(|l| l + frame));
+        if let (None, Some(t)) = (self.last, time) {
+            self.list.iter_mut().rev().zip(1..).for_each(|(p, n)| p.1 = t - n as f64 * frame);
+        }
+        self.last = time;
+        self.list.push_back((data, time.unwrap_or(f64::NAN), info));
+        if self.list.len() > UNTIMED {
+            self.settle();
+        }
+    }
+
+    /// Nothing will tell the times any more: counted from where decoding began.
+    fn settle(&mut self) {
+        if self.last.is_some() {
+            return;
+        }
+        for p in &mut self.list {
+            p.1 = self.from;
+            self.last = Some(self.from);
+            self.from += p.2.frame();
+        }
+    }
+
+    /// Whether the next one can be given.
+    fn ready(&self) -> bool {
+        self.list.front().is_some_and(|p| !p.1.is_nan())
+    }
+}
+
+/// The times of an AVI's pictures: those they are stored at, in the order they are shown in.
+struct Stored {
+    /// Of those given to the decoder and not come out yet.
+    times: VecDeque<f64>,
+    /// What tells the fields of a picture that are stored one by one.
+    pairs: Pairs,
+    /// The parameter sets at the start of the file, for the first picture after a seek.
+    sets: Option<Vec<u8>>,
+    lead: bool,
+}
+
+impl Stored {
+    fn given(&mut self, data: &[u8], time: f64) {
+        if self.pairs.piece(data) == Piece::Second {
+            // (FFmpeg gives the picture the place of its last piece then.)
+            self.times.pop_back();
+        }
+        self.times.push_back(time);
+    }
+
+    /// The time of the next picture, which is stored at `told`.
+    fn shown(&mut self, told: Option<f64>, frame: f64) -> Option<f64> {
+        // Those the decoder gave no picture for, being damaged: H.264 moves none so far.
+        while self.times.front().zip(told).is_some_and(|(t, told)| t + (2 * UNTIMED + 1) as f64 * frame < told) {
+            self.times.pop_front();
+        }
+        self.times.pop_front()
+    }
+}
+
 pub struct StreamPictures {
     frames: Box<Frames>,
+    stored: Option<Stored>,
     mft: IMFTransform,
     provides_samples: bool,
     out_size: u32,
@@ -26,11 +108,7 @@ pub struct StreamPictures {
     pub info: VideoInfo,
     /// Of those being decoded.
     now: VideoInfo,
-    /// Decoded and not given yet: NV12 and its time (NaN until a later one tells).
-    ready: VecDeque<(Vec<u8>, f64, VideoInfo)>,
-    /// The time of the last one, once one is known, and that of the piece decoding began with.
-    last: Option<f64>,
-    from: f64,
+    ready: Waiting,
     ended: bool,
     /// Nothing was given to the decoder since the start or a seek.
     fresh: bool,
@@ -45,9 +123,19 @@ unsafe impl Send for StreamPictures {}
 impl StreamPictures {
     /// `Ok(None)` for other files and codecs.
     pub fn open(path: &Path) -> Result<Option<StreamPictures>> {
-        let Some(frames) = Frames::open_video(path)? else { return Ok(None) };
+        let (frames, rate) = match Frames::open_video(path)? {
+            Some(f) => (f, None),
+            None => match Frames::open_avi_video(path)? {
+                Some((f, rate)) => (f, Some(rate)),
+                None => return Ok(None),
+            },
+        };
         if !matches!(frames.format, Format::Video("h264")) {
             return Ok(None);
+        }
+        let start = crate::demux::es::video_start(path);
+        if rate.is_some() && start.as_ref().is_some_and(|s| s.extradata.first() == Some(&1)) {
+            return Ok(None); // written as in MP4, which is for Windows' reader
         }
         startup()?;
         crate::decode::check_system_has("h264")?;
@@ -60,7 +148,7 @@ impl StreamPictures {
             stride: 0,
             offset_x: 0,
             offset_y: 0,
-            fps: crate::demux::es::video_start(path).and_then(|s| crate::colour::h264_rate(&s.first)),
+            fps: rate.or_else(|| start.and_then(|s| crate::colour::h264_rate(&s.first))),
             bt709: colour.is_some_and(|c| c.matrix == 1),
             full_range: colour.and_then(|c| c.full_range).unwrap_or(false),
             codec: "h264".into(),
@@ -70,11 +158,7 @@ impl StreamPictures {
             let mut all = Vec::new();
             for subtype in [MFVideoFormat_H264_ES, MFVideoFormat_H264] {
                 let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
-                let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
-                let mut n = 0u32;
-                MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None, &mut list, &mut n).context("listing video decoders")?;
-                all.extend((0..n as usize).filter_map(|i| (*list.add(i)).take()));
-                CoTaskMemFree(Some(list as *const _));
+                all.extend(transforms(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None).context("listing video decoders")?);
             }
             let mut last = anyhow!("Windows has no H.264 decoder");
             all.into_iter()
@@ -95,7 +179,8 @@ impl StreamPictures {
                 })
                 .ok_or(last)?
         };
-        let mut p = StreamPictures { frames: Box::new(frames), mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: VecDeque::new(), last: None, from: 0.0, ended: false, fresh: true, decoded: false, refused: None };
+        let stored = rate.map(|_| Stored { times: VecDeque::new(), pairs: Pairs::of_stream(path), sets: sets_at_start(path, false), lead: false });
+        let mut p = StreamPictures { frames: Box::new(frames), stored, mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: Waiting::new(), ended: false, fresh: true, decoded: false, refused: None };
         // (It may offer a format before it has seen the stream, and wants one set then.)
         let _ = p.choose_output();
         // SAFETY: valid decoder.
@@ -103,19 +188,23 @@ impl StreamPictures {
             p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         }
-        while p.ready.len() < 2 && !p.ended {
+        while p.ready.list.len() < 2 && !p.ended {
             p.step()?;
         }
-        let Some(first) = p.ready.front() else { return Err(p.refused.unwrap_or_else(|| anyhow!("no picture came out"))) };
+        let Some(first) = p.ready.list.front() else { return Err(p.refused.unwrap_or_else(|| anyhow!("no picture came out"))) };
         let first_info = first.2.clone();
         p.info.fps = p.info.fps.or_else(|| {
-            let apart = p.ready.get(1)?.1 - first.1;
+            let apart = p.ready.list.get(1)?.1 - first.1;
             let r = (apart > 0.0).then(|| crate::convert::snap_rate(crate::types::Rational::new((90_000.0 / apart).round() as i64, 90_000)))?;
             Some((r.num as u32, r.den as u32))
         });
         p.now.fps = p.info.fps;
         p.info = VideoInfo { fps: p.info.fps, ..first_info };
         Ok(Some(p))
+    }
+
+    pub fn is_avi(&self) -> bool {
+        self.stored.is_some()
     }
 
     /// Seconds.
@@ -125,14 +214,13 @@ impl StreamPictures {
 
     /// The next picture (see [`StreamPictures::info`]) and its time, `None` at the end.
     pub fn next(&mut self) -> Result<Option<(Vec<u8>, f64)>> {
-        while !self.ended && self.ready.front().is_none_or(|p| p.1.is_nan()) {
+        while !self.ended && !self.ready.ready() {
             self.step()?;
         }
-        if let Some(p) = self.ready.front_mut().filter(|p| p.1.is_nan()) {
-            p.1 = self.from;
-            self.from += self.now.frame();
+        if self.ended {
+            self.ready.settle();
         }
-        match self.ready.pop_front() {
+        match self.ready.list.pop_front() {
             Some((data, time, info)) => {
                 self.info = VideoInfo { fps: self.info.fps, ..info };
                 Ok(Some((data, time)))
@@ -149,9 +237,13 @@ impl StreamPictures {
             self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0)?;
             self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         }
-        self.ready.clear();
-        self.last = None;
+        self.ready = Waiting::new();
         self.fresh = true;
+        if let Some(s) = &mut self.stored {
+            s.times.clear();
+            s.pairs.clear();
+            s.lead = secs > 0.0;
+        }
         self.ended = self.duration().is_some_and(|d| secs >= d);
         self.frames.seek(secs)
     }
@@ -169,6 +261,20 @@ impl StreamPictures {
             }
             return given.and_then(|()| self.collect()).or_else(|e| self.pass_over(e));
         };
+        if let Some(s) = &mut self.stored {
+            if data.is_empty() {
+                return Ok(());
+            }
+            s.given(&data, time);
+            if std::mem::take(&mut s.lead)
+                && let Some(sets) = &s.sets
+            {
+                data.splice(..0, sets.iter().copied());
+            }
+            self.ready.from = if self.fresh { time } else { self.ready.from };
+            self.fresh = false;
+            return self.give(&data, Some(time)).or_else(|e| self.pass_over(e));
+        }
         if std::mem::take(&mut self.fresh) {
             // From the key frame on. The time is that of the first picture beginning in the piece,
             // which may be another.
@@ -180,7 +286,7 @@ impl StreamPictures {
                 kind == 7
             });
             data.drain(..key.unwrap_or(0));
-            self.from = time;
+            self.ready.from = time;
             if key.is_some() && other {
                 return self.give(&data, None).or_else(|e| self.pass_over(e));
             }
@@ -219,9 +325,9 @@ impl StreamPictures {
             match unsafe { self.mft.ProcessInput(0, &s, 0) } {
                 Ok(()) => return self.collect(),
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                    let before = self.ready.len();
+                    let before = self.ready.list.len();
                     self.collect()?;
-                    if self.ready.len() == before {
+                    if self.ready.list.len() == before {
                         bail!("the decoder takes nothing more");
                     }
                 }
@@ -276,14 +382,13 @@ impl StreamPictures {
                     }
                     Err(e) => return Err(e).context("decoding"),
                 }
-                let Some(sample) = sample else { continue };
+                let Some(sample) = sample else { return Ok(()) };
                 // (Without one it counts from 0.)
                 let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2).map(|t| (t - EARLY) as f64 / 1e7);
-                let time = told.or(self.last.map(|l| l + self.now.frame()));
-                if let (None, Some(t)) = (self.last, time) {
-                    let frame = self.now.frame();
-                    self.ready.iter_mut().rev().zip(1..).for_each(|(p, n)| p.1 = t - n as f64 * frame);
-                }
+                let told = match &mut self.stored {
+                    Some(s) => s.shown(told, self.now.frame()),
+                    None => told,
+                };
                 let mb = sample.ConvertToContiguousBuffer()?;
                 let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
                 mb.Lock(&mut p, None, Some(&mut len))?;
@@ -293,9 +398,54 @@ impl StreamPictures {
                 if data.len() < need {
                     bail!("a picture of {} bytes, {need} expected", data.len());
                 }
-                (self.last, self.decoded) = (time, true);
-                self.ready.push_back((data, time.unwrap_or(f64::NAN), self.now.clone()));
+                self.decoded = true;
+                self.ready.push(data, told, self.now.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info() -> VideoInfo {
+        VideoInfo { width: 2, height: 2, coded_width: 2, coded_height: 2, stride: 2, offset_x: 0, offset_y: 0, fps: Some((25, 1)), bt709: false, full_range: false, codec: "h264".into() }
+    }
+
+    /// Takes what can be given, as `next` does.
+    fn given(w: &mut Waiting) -> Vec<f64> {
+        std::iter::from_fn(|| w.ready().then(|| (w.list.pop_front().unwrap().1 * 1000.0).round() / 1000.0)).collect()
+    }
+
+    /// Pictures without a time get theirs from the next one that has one.
+    #[test]
+    fn a_later_time_tells_the_earlier_ones() {
+        let mut w = Waiting { from: 5.0, ..Waiting::new() };
+        for told in [None, None, Some(5.2), None] {
+            assert!(told.is_some() || w.last.is_some() || given(&mut w).is_empty());
+            w.push(Vec::new(), told, info());
+        }
+        assert_eq!(given(&mut w), [5.12, 5.16, 5.2, 5.24]);
+    }
+
+    /// A decoder that never tells a time doesn't have a whole file wait in memory.
+    #[test]
+    fn pictures_without_any_time_do_not_pile_up() {
+        let mut w = Waiting { from: 2.0, ..Waiting::new() };
+        let (mut times, mut most) = (Vec::new(), 0);
+        for _ in 0..1000 {
+            w.push(Vec::new(), None, info());
+            most = most.max(w.list.len());
+            times.extend(given(&mut w));
+        }
+        assert!(most <= UNTIMED + 1, "{most} waited");
+        assert_eq!(times, (0..1000).map(|n| 2.0 + n as f64 / 25.0).map(|t| (t * 1000.0f64).round() / 1000.0).collect::<Vec<_>>());
+        // Fewer than that are settled at the end.
+        let mut w = Waiting { from: 2.0, ..Waiting::new() };
+        w.push(Vec::new(), None, info());
+        assert!(!w.ready());
+        w.settle();
+        assert_eq!(given(&mut w), [2.0]);
     }
 }

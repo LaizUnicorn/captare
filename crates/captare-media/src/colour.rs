@@ -291,9 +291,25 @@ fn image_size_ok(w: u64, h: u64) -> bool {
 // ---------------------------------------------------------------------------------------------
 // H.264
 
+/// How the order pictures are shown in is written (pic_order_cnt_type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct H264Sps {
-    id: u32,
+pub(crate) enum Order {
+    Lsb { bits: u32 },
+    Cycle { always_zero: bool, top_to_bottom: i64 },
+    Decoding,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "platform"), allow(dead_code))] // for `crate::fields`
+pub(crate) struct H264Sps {
+    pub(crate) id: u32,
+    pub(crate) frame_num_bits: u32,
+    pub(crate) order: Order,
+    pub(crate) frame_mbs_only: bool,
+    pub(crate) mb_aff: bool,
+    /// With HRD parameters: the bits of cpb_removal_delay, dpb_output_delay and time_offset.
+    pub(crate) delay_bits: Option<(u32, u32, u32)>,
+    pub(crate) pic_struct_present: bool,
     /// `None` without VUI.
     vui: Option<Vui>,
     /// num_units_in_tick and time_scale, where the VUI has them.
@@ -324,8 +340,8 @@ fn h264_scaling_list(g: &mut Br, size: usize) -> Option<()> {
     Some(())
 }
 
-/// `decode_hrd_parameters`.
-fn h264_hrd(g: &mut Br) -> Option<()> {
+/// `decode_hrd_parameters`: the bits of cpb_removal_delay, dpb_output_delay and time_offset.
+fn h264_hrd(g: &mut Br) -> Option<(u32, u32, u32)> {
     let cpb_count = g.ue()? as u64 + 1;
     if cpb_count > 32 {
         return None;
@@ -337,13 +353,13 @@ fn h264_hrd(g: &mut Br) -> Option<()> {
         g.ue();
         g.bit();
     }
-    g.bits(20);
-    Some(())
+    g.bits(5); // initial_cpb_removal_delay_length_minus1
+    Some((g.bits(5) + 1, g.bits(5) + 1, g.bits(5)))
 }
 
 /// `ff_h264_decode_seq_parameter_set` as far as it decides the colour values, with its
 /// rejections (`None` = the decoder drops this SPS). `nal` starts with the NAL header byte.
-fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
+pub(crate) fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
     let r = rbsp(nal);
     let mut g = Br::new(r.get(1..)?);
     let profile = g.bits(8);
@@ -371,19 +387,22 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
             }
         }
     }
-    if g.ue()? > 12 {
+    let frame_num = g.ue()?;
+    if frame_num > 12 {
         return None; // log2_max_frame_num_minus4
     }
-    match g.ue()? {
+    let order = match g.ue()? {
         0 => {
-            if g.ue()? > 12 {
+            let lsb = g.ue()?;
+            if lsb > 12 {
                 return None;
             }
+            Order::Lsb { bits: lsb + 4 }
         }
         1 => {
-            g.bit();
+            let always_zero = g.flag();
             g.se()?;
-            g.se()?;
+            let top_to_bottom = g.se()?;
             let cycle = g.ue()?;
             if cycle >= 256 {
                 return None;
@@ -391,10 +410,11 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
             for _ in 0..cycle {
                 g.se()?;
             }
+            Order::Cycle { always_zero, top_to_bottom }
         }
-        2 => {}
+        2 => Order::Decoding,
         _ => return None,
-    }
+    };
     if g.ue()? > 16 {
         return None; // ref_frame_count
     }
@@ -405,9 +425,10 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
     if mb_h >= (i32::MAX / 2) as u64 {
         return None;
     }
+    let mut mb_aff = false;
     if !frame_mbs_only {
         mb_h *= 2;
-        g.bit(); // mb_aff
+        mb_aff = g.flag();
     }
     if mb_w >= (i32::MAX / 16) as u64 || mb_h >= (i32::MAX / 16) as u64 || !image_size_ok(16 * mb_w, 16 * mb_h) {
         return None;
@@ -424,34 +445,35 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
             return None;
         }
     }
+    let mut s = H264Sps { id, frame_num_bits: frame_num + 4, order, frame_mbs_only, mb_aff, delay_bits: None, pic_struct_present: false, vui: None, tick: None };
     if !g.flag() {
-        return Some(H264Sps { id, vui: None, tick: None });
+        return Some(s);
     }
     // decode_vui_parameters
     let vui = common_vui(&mut g);
-    let mut done = Some(H264Sps { id, vui: Some(vui), tick: None });
+    s.vui = Some(vui);
     if g.show_bit() == 1 && g.left() < 10 {
-        return done; // "Truncated VUI"
+        return Some(s); // "Truncated VUI"
     }
     if g.flag() {
         let tick = (g.bits(32), g.bits(32));
         g.skip(1); // fixed_frame_rate_flag
-        done = Some(H264Sps { id, vui: Some(vui), tick: (g.left() >= 0).then_some(tick) });
+        s.tick = (g.left() >= 0).then_some(tick);
     }
     let nal_hrd = g.flag();
     if nal_hrd {
-        h264_hrd(&mut g)?;
+        s.delay_bits = Some(h264_hrd(&mut g)?);
     }
     let vcl_hrd = g.flag();
     if vcl_hrd {
-        h264_hrd(&mut g)?;
+        s.delay_bits = Some(h264_hrd(&mut g)?);
     }
     if nal_hrd || vcl_hrd {
         g.bit(); // low_delay_hrd_flag
     }
-    g.bit(); // pic_struct_present_flag
+    s.pic_struct_present = g.flag();
     if g.left() == 0 {
-        return done;
+        return Some(s);
     }
     if g.flag() {
         g.bit();
@@ -465,12 +487,12 @@ fn h264_sps(nal: &[u8]) -> Option<H264Sps> {
             return None;
         }
     }
-    done
+    Some(s)
 }
 
 /// The NAL units of avcC / hvcC parameter-set arrays or Annex B extradata, and the NAL length
 /// size the packets use.
-fn h264_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
+pub(crate) fn h264_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
     if ex.first() != Some(&1) {
         return (annexb_nals(ex), 4);
     }
@@ -494,7 +516,7 @@ fn h264_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
 }
 
 /// The packet's NAL units: length-prefixed, or Annex B when it starts with a start code.
-fn packet_nals(data: &[u8], len_size: usize) -> Vec<&[u8]> {
+pub(crate) fn packet_nals(data: &[u8], len_size: usize) -> Vec<&[u8]> {
     if data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]) {
         annexb_nals(data)
     } else {
@@ -587,6 +609,8 @@ struct HevcSps {
     id: u32,
     chroma_format_idc: u32,
     vui: Option<Vui>,
+    /// frame_field_info_present_flag
+    field_info: bool,
 }
 
 /// `parse_ptl` (with `decode_profile_tier_level`'s fixed 88 bits).
@@ -809,6 +833,10 @@ fn hevc_sps(nal: &[u8]) -> Option<HevcSps> {
     g.bit(); // temporal_mvp
     g.bit(); // strong_intra_smoothing
     let vui = if g.flag() { Some(common_vui(&mut g)) } else { None };
+    let field_info = vui.is_some() && {
+        g.bits(2); // neutral_chroma_indication_flag, field_seq_flag
+        g.flag()
+    };
     // The checks after the VUI that do not depend on what follows it.
     let ctb = min_cb + diff_cb;
     if !(4..=6).contains(&ctb) || w & ((1 << min_cb) - 1) != 0 || h & ((1 << min_cb) - 1) != 0 {
@@ -817,7 +845,13 @@ fn hevc_sps(nal: &[u8]) -> Option<HevcSps> {
     if depth_inter > ctb - min_tb || depth_intra > ctb - min_tb || diff_tb + min_tb > ctb.min(5) {
         return None;
     }
-    Some(HevcSps { id, chroma_format_idc: chroma, vui })
+    Some(HevcSps { id, chroma_format_idc: chroma, vui, field_info })
+}
+
+/// An SPS's number and whether pictures come with what fields they are.
+#[cfg(feature = "platform")]
+pub(crate) fn hevc_field_info(nal: &[u8]) -> Option<(u32, bool)> {
+    hevc_sps(nal).map(|s| (s.id, s.field_info))
 }
 
 /// ff_hevc_decode_extradata: hvcC unless it looks like a start code.

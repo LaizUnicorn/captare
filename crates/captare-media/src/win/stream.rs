@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::Foundation::{E_NOTIMPL, E_POINTER, S_FALSE, S_OK, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION, STG_E_READFAULT};
-use windows::Win32::Media::MediaFoundation::{IMFAttributes, IMFByteStream, MF_BYTESTREAM_CONTENT_TYPE, MF_BYTESTREAM_ORIGIN_NAME, MFCreateMFByteStreamOnStream};
+use windows::Win32::Media::MediaFoundation::{IMFAttributes, IMFByteStream, MF_BYTESTREAM_CONTENT_TYPE, MF_BYTESTREAM_ORIGIN_NAME};
 use windows::Win32::System::Com::{ISequentialStream_Impl, IStream, IStream_Impl, LOCKTYPE, STATFLAG, STATSTG, STGC, STGTY_STREAM, STREAM_SEEK, STREAM_SEEK_CUR, STREAM_SEEK_END, STREAM_SEEK_SET};
 use windows::core::{HRESULT, HSTRING, Interface, Ref, Result, implement, w};
 
@@ -138,7 +138,7 @@ pub fn without_edit_lists(path: &Path, boxes: Vec<u64>) -> anyhow::Result<IMFByt
     let stream: IStream = Hidden { file, len, at: AtomicU64::new(0), boxes }.into();
     // SAFETY: a valid stream, which Media Foundation keeps; valid strings.
     unsafe {
-        let bytes = MFCreateMFByteStreamOnStream(&stream)?;
+        let bytes = super::mf::MFCreateMFByteStreamOnStream(&stream)?;
         // What tells Media Foundation the kind of file: it has no name to go by.
         let attrs: IMFAttributes = bytes.cast()?;
         attrs.SetString(&MF_BYTESTREAM_CONTENT_TYPE, w!("video/mp4"))?;

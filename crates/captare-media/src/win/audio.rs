@@ -6,10 +6,9 @@ use std::mem::ManuallyDrop;
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::GUID;
 
-use super::mft::startup;
+use super::mf::{MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, startup, transforms};
 use crate::types::Codec;
 
 /// The float sound a decoder offers, or else whole numbers and how many bits they have.
@@ -69,16 +68,7 @@ impl MfAudioDecoder {
         // SAFETY: MF enumerates and creates the decoder; every result is checked.
         unsafe {
             let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Audio, guidSubtype: subtype };
-            let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
-            let mut n = 0u32;
-            MFTEnumEx(MFT_CATEGORY_AUDIO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None, &mut list, &mut n).context("listing audio decoders")?;
-            let mut all = Vec::new();
-            for i in 0..n as usize {
-                if let Some(a) = (*list.add(i)).take() {
-                    all.push(a);
-                }
-            }
-            CoTaskMemFree(Some(list as *const _));
+            let all = transforms(MFT_CATEGORY_AUDIO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None).context("listing audio decoders")?;
             let mut last = anyhow!("Windows has no {} decoder", codec.name());
             for a in all {
                 match a.ActivateObject::<IMFTransform>() {

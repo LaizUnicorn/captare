@@ -1,6 +1,8 @@
 //! demux (filled in by the ports).
 pub mod mp4;
 mod ogg;
+#[cfg(feature = "platform")]
+pub(crate) use ogg::video_codec as ogg_video_codec;
 pub mod ebml;
 pub mod mkv;
 pub mod any;
@@ -8,6 +10,8 @@ pub mod es;
 pub mod cut;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 pub mod mpeg_video;
+#[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+pub(crate) mod clock;
 pub mod start;
 
 #[cfg(test)]
@@ -98,6 +102,10 @@ mod tests {
                 (*name, std::fs::read(&f).unwrap())
             })
             .collect();
+        // Recordings joined end to end, whose clock starts again.
+        let twice = |of: &str| good.iter().find(|g| g.0 == of).map(|g| [&g.1[..], &g.1].concat()).unwrap();
+        let joined = [("gg.ts", twice("g.ts")), ("jj.mpg", twice("j.mpg")), ("kk.vob", twice("k.vob"))];
+        let good: Vec<(&str, Vec<u8>)> = good.into_iter().chain(joined).collect();
         let mut failed = Vec::new();
         for round in 0..rounds {
             for (name, good) in &good {

@@ -28,12 +28,12 @@ pub struct Stamp {
 }
 
 /// A picture (one field of two belongs to the other) as the parser found it.
-struct Found {
+pub(super) struct Found {
     data: Vec<u8>,
-    pts: Option<i64>,
-    dts: Option<i64>,
+    pub(super) pts: Option<i64>,
+    pub(super) dts: Option<i64>,
     /// 1 I, 2 P, 3 B.
-    kind: u8,
+    pub(super) kind: u8,
     /// For how many fields beyond one it is shown.
     repeat: i64,
     rate: (i64, i64),
@@ -49,7 +49,7 @@ struct Piece {
 }
 
 /// `AVCodecParserContext` and `MpvParseContext`.
-struct Parser {
+pub(super) struct Parser {
     buf: Vec<u8>,
     state: u32,
     /// How much of a picture was seen: `frame_start_found`.
@@ -68,7 +68,7 @@ struct Parser {
 }
 
 impl Parser {
-    fn new() -> Parser {
+    pub(super) fn new() -> Parser {
         // (Pieces are told from none by their places being above 0.)
         let at = 1 << 10;
         Parser { buf: Vec::new(), state: !0, seen: 0, at, next_frame: at, frame: 0, pieces: Default::default(), piece: 0, fetch: true, pts: None, dts: None, kind: 0, repeat: 0, progressive: false }
@@ -147,7 +147,7 @@ impl Parser {
     }
 
     /// A piece of the stream with its times, or its end: the pictures that end in it.
-    fn push(&mut self, data: Option<&[u8]>, pts: Option<i64>, dts: Option<i64>, rate: &mut (i64, i64), low_delay: &mut Option<bool>) -> Vec<Found> {
+    pub(super) fn push(&mut self, data: Option<&[u8]>, pts: Option<i64>, dts: Option<i64>, rate: &mut (i64, i64), low_delay: &mut Option<bool>) -> Vec<Found> {
         let mut out = Vec::new();
         let (mut b, ended) = (data.unwrap_or_default(), data.is_none());
         if !b.is_empty() {
@@ -238,7 +238,7 @@ fn rescale(a: i64, num: i128, den: i128) -> i64 {
 
 /// The times of a stream's pictures, in the order they are stored in (`FFStream`).
 #[derive(Default)]
-struct Times {
+pub(super) struct Times {
     last_dts: Option<i64>,
     ordered: i64,
     misordered: i64,
@@ -251,7 +251,7 @@ struct Times {
 impl Times {
     /// `compute_pkt_fields`; `delay`: there may be B-pictures. `next` are the times of the piece
     /// in which the picture after `f` begins.
-    fn fill(&mut self, f: &Found, delay: bool, next: (Option<i64>, Option<i64>)) -> Stamp {
+    pub(super) fn fill(&mut self, f: &Found, delay: bool, next: (Option<i64>, Option<i64>)) -> Stamp {
         let (mut pts, mut dts) = (f.pts, f.dts);
         if dts.is_some() {
             if dts == pts && self.last_dts.is_some() {
@@ -376,6 +376,12 @@ impl MpegVideo {
         Ok((!v.ready.is_empty()).then_some(v))
     }
 
+    /// Seconds from the start of the file for a picture's time.
+    #[cfg(test)]
+    pub fn secs_of(&self, ticks: i64) -> f64 {
+        self.frames.secs_of(ticks)
+    }
+
     pub fn duration(&self) -> Option<f64> {
         self.frames.duration
     }
@@ -397,7 +403,9 @@ impl MpegVideo {
                 }
                 // (MPEG-1 doesn't say: FFmpeg expects B-pictures.)
                 let delay = self.low_delay != Some(true) || f.kind == 3;
-                let stamp = self.times.fill(&f, delay, if i == 0 { (pts, dts) } else { (None, None) });
+                let mut stamp = self.times.fill(&f, delay, if i == 0 { (pts, dts) } else { (None, None) });
+                let add = self.frames.added(pes.as_ref().map_or(u64::MAX, |p| p.place), i);
+                (stamp.pts, stamp.dts) = (stamp.pts.map(|t| t + add), stamp.dts.map(|t| t + add));
                 self.ready.push_back((f.data, stamp, f.kind));
             }
         }

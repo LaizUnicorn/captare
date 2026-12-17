@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn records_like_ffmpeg() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
-        let (fps, n) = (30u32, 75u32);
+        let fps = 30u32;
         let cases: Vec<(&str, Kind, Format, Vec<&str>)> = vec![
             ("x264.mp4", Kind::X264, Format::Mp4 { faststart: true }, vec!["-c:v", "libx264", "-crf", "23", "-preset", "veryfast", "-g", "60", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]),
             ("x264.mkv", Kind::X264, Format::Matroska, vec!["-c:v", "libx264", "-crf", "23", "-preset", "veryfast", "-g", "60", "-pix_fmt", "yuv420p", "-f", "matroska"]),
@@ -201,8 +201,10 @@ mod tests {
             ("x265.mp4", Kind::X265, Format::Mp4 { faststart: false }, vec!["-c:v", "libx265", "-crf", "23", "-preset", "veryfast", "-x265-params", "log-level=error", "-g", "60", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-f", "mp4"]),
         ];
         // The second size is 16 macroblocks wide: x264 with all the processor has, AVX-512 too.
-        let runs = cases.iter().map(|c| (174u32, 98u32, c)).chain(cases.iter().filter(|c| c.1 == Kind::X264).map(|c| (256, 144, c)));
-        for (w, h, (name, kind, format, args)) in runs {
+        let runs = cases.iter().map(|c| (174u32, 98u32, 75, c)).chain(cases.iter().filter(|c| c.1 == Kind::X264).map(|c| (256, 144, 75, c)));
+        // Short recordings: fewer pictures than an encoder takes at once.
+        let runs = runs.chain(cases.iter().flat_map(|c| [1, 2, 7, 11, 24].map(|n| (174, 98, n, c))));
+        for (w, h, n, (name, kind, format, args)) in runs {
             let (kind, format) = (*kind, *format);
             let mut raw = Vec::new();
             for i in 0..n {
@@ -240,13 +242,15 @@ mod tests {
             let (a, b) = (packets(&got), packets(&want));
             assert_eq!(a.len(), b.len(), "{name}: packet count");
             for (i, (x, y)) in a.iter().zip(&b).enumerate() {
-                assert_eq!((x.0, x.1, x.2), (y.0, y.1, y.2), "{name}: packet {i} timing");
+                // (For so few pictures, FFmpeg's decoding times are what x265 had in its memory.)
+                let decoded = if kind == Kind::X265 && n <= 2 { x.0 } else { y.1 };
+                assert_eq!((x.0, x.1, x.2), (y.0, decoded, y.2), "{name}: packet {i} timing");
                 // x264's version text is the reference build's own: compared without its
                 // revision (see x264_banner), everything else byte for byte.
                 let (dx, dy) = if kind == Kind::X264 { (crate::x264_banner::avcc(&x.3), crate::x264_banner::avcc(&y.3)) } else { (x.3.clone(), y.3.clone()) };
                 assert!(dx == dy, "{name}: packet {i} data differs ({} vs {} bytes)", x.3.len(), y.3.len());
             }
-            eprintln!("{w}x{h} {name}: {} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
+            eprintln!("{w}x{h} {name}: {} of {n} packets identical; files {} / {} bytes", a.len(), std::fs::metadata(&got).unwrap().len(), std::fs::metadata(&want).unwrap().len());
             if w == 256 {
                 crate::x264_banner::note_avx512(&format!("recording 256 pixels wide, {name}"));
             }

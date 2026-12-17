@@ -77,6 +77,11 @@ pub struct Frames {
     places: VecDeque<u64>,
     /// The time of the next frame, unless a mark says otherwise.
     time: f64,
+    /// Of sound: where the piece stands that the last marked frame began in, how many began
+    /// since, and what was added to its time for a clock that started again.
+    began: (u64, usize, i64),
+    /// The stream's last transport packet.
+    packet: [u8; 188],
     /// Whether a packet that starts a frame's data was seen since the last seek.
     started: bool,
     /// The stream's first stamp, once seen, and the seconds it stands for.
@@ -98,17 +103,64 @@ struct More {
     played: Option<u64>,
     flac: Option<crate::audio::flac::Info>,
     ogg: Option<Box<super::ogg::Ogg>>,
+    /// An AVI's Vorbis: how long its packets are, and the sample the next one starts at.
+    vorbis: Option<(crate::audio::vorbis::Sizes, u32, Option<i64>)>,
     /// An FLV's H.264: the size of its units' lengths, and its parameter sets as a stream has them.
     avc: Option<(usize, Vec<u8>)>,
+    #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+    path: std::path::PathBuf,
+    /// The last stamp read, and where the clock starts again.
+    before: Option<i64>,
+    #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+    restarts: Option<std::sync::Arc<super::clock::Restarts>>,
+}
+
+impl More {
+    /// Of a transport or program stream.
+    #[allow(unused_variables)]
+    fn stream(path: &Path) -> More {
+        More {
+            #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+            path: path.to_path_buf(),
+            #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+            restarts: super::clock::restarts(path, false),
+            ..Default::default()
+        }
+    }
+}
+
+/// A frame of AAC, AC-3 or MPEG audio, as its header has it.
+#[cfg(feature = "worker")]
+pub(super) struct SoundFrame {
+    pub len: usize,
+    pub samples: u32,
+    pub rate: u32,
+    pub ac3: bool,
+    /// Part of the one before.
+    pub dependent: bool,
+}
+
+#[cfg(feature = "worker")]
+pub(super) fn sound_frame(b: &[u8]) -> Option<SoundFrame> {
+    if let Some((_, len, _, rate)) = adts(b) {
+        return Some(SoundFrame { len, samples: 1024, rate, ac3: false, dependent: false });
+    }
+    if let Some((len, samples, rate, dependent)) = ac3(b) {
+        return Some(SoundFrame { len, samples, rate, ac3: true, dependent });
+    }
+    mpeg(b).map(|(len, samples, rate, _)| SoundFrame { len, samples, rate, ac3: false, dependent: false })
 }
 
 /// The largest piece of sound data taken from a container, and how much of a file is looked
 /// through for its sound (FFmpeg's probesize).
 const MOST: usize = 1 << 20;
 const PROBE: u64 = 5_000_000;
+/// FFmpeg's `MAX_PES_PAYLOAD`: longer ones come in several parts.
+#[cfg(feature = "worker")]
+pub(super) const LONG: usize = 200 * 1024;
 /// MPEG's clock, and where its 33 bits start again.
-const CLOCK: i64 = 90_000;
-const WRAP: i64 = 1 << 33;
+pub(super) const CLOCK: i64 = 90_000;
+pub(super) const WRAP: i64 = 1 << 33;
 
 /// An ADTS header: its length, the frame's, the AudioSpecificConfig and the sample rate.
 fn adts(b: &[u8]) -> Option<(usize, usize, [u8; 2], u32)> {
@@ -345,7 +397,7 @@ const BURST: [u8; 6] = [0x72, 0xF8, 0x1F, 0x4E, 1, 0];
 
 /// FFmpeg's name for the codec of a piece of video that starts with a key frame, `None` when
 /// it doesn't.
-fn video(b: &[u8]) -> Option<&'static str> {
+pub(super) fn video(b: &[u8]) -> Option<&'static str> {
     let mut codes = b.windows(5).filter(|w| w[..3] == [0, 0, 1]);
     codes.clone().find_map(|w| match (w[3], w[4]) {
         (0xB3, _) => Some(if codes.any(|w| w[3] == 0xB5) { "mpeg2video" } else { "mpeg1video" }),
@@ -398,7 +450,7 @@ impl Frames {
         let Some(s) = super::start::start(path) else { return Ok(None) };
         let Some(v) = s.video else { return Ok(None) };
         let duration = s.video_last.into_iter().chain(s.audio_last).reduce(f64::max);
-        let mut s = Frames { f, len, container, framing: Framing::Stamped, format: Format::Video(""), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, v), held: None, sound_only: false, more: More::default() };
+        let mut s = Frames { f, len, container, framing: Framing::Stamped, format: Format::Video(""), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, began: (0, 0, 0), packet: [0; 188], started: false, zero: (None, v), held: None, sound_only: false, more: More::stream(path) };
         s.rewind()?;
         while let Some((b, _)) = s.next()? {
             if let Some(codec) = video(&b) {
@@ -432,14 +484,13 @@ impl Frames {
         let frame = scale as f64 / rate as f64;
         let container = Container::Avi { stream: [b'0' + info.number / 10, b'0' + info.number % 10], count: 0, frame };
         let duration = (info.count > 0).then(|| (info.count - 1) as f64 * frame);
-        let mut s = Frames { f, len, container, framing: Framing::Pieces, format: Format::Video(v.codec), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, 0.0), held: None, sound_only: false, more: More::default() };
+        let mut s = Frames { f, len, container, framing: Framing::Pieces, format: Format::Video(v.codec), duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, began: (0, 0, 0), packet: [0; 188], started: false, zero: (None, 0.0), held: None, sound_only: false, more: More::default() };
         s.rewind()?;
         Ok(Some((s, (rate, scale))))
     }
 
     /// The pictures of an FLV when they are H.264. (GStreamer's reader doesn't say that they come
     /// whole, and without the parser of its "bad" plugins no decoder takes them then.)
-    #[cfg(target_os = "linux")]
     pub fn open_flv_video(path: &Path) -> Result<Option<Frames>> {
         let f = File::open(path)?;
         let len = f.metadata()?.len();
@@ -451,7 +502,7 @@ impl Frames {
         let Some(avc) = video_start(path).filter(|v| v.codec == "h264").and_then(|v| crate::avc::as_stream(&v.extradata)) else { return Ok(None) };
         let Some(first) = super::start::start(path).and_then(|s| s.video) else { return Ok(None) };
         let more = More { avc: Some(avc), ..Default::default() };
-        let mut s = Frames { f, len, container: Container::Flv, framing: Framing::Pieces, format: Format::Video("h264"), duration: None, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero: (None, first), held: None, sound_only: false, more };
+        let mut s = Frames { f, len, container: Container::Flv, framing: Framing::Pieces, format: Format::Video("h264"), duration: None, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, began: (0, 0, 0), packet: [0; 188], started: false, zero: (None, first), held: None, sound_only: false, more };
         s.rewind()?;
         if !s.fill()? {
             return Ok(None);
@@ -462,7 +513,6 @@ impl Frames {
     }
 
     /// When the last picture of an FLV is shown, from its tags backwards.
-    #[cfg(target_os = "linux")]
     fn flv_last(&mut self) -> Result<Option<f64>> {
         let (mut at, mut last, mut seen) = (self.len, None::<f64>, 0);
         // (Pictures are not stored in the order they are shown in.)
@@ -525,8 +575,20 @@ impl Frames {
 
     /// How many of `samples` from `time` on come after the end of what is played.
     pub fn beyond(&self, time: f64, samples: u64, rate: u32) -> u32 {
+        if let Some(o) = &self.more.ogg {
+            let end = ((time - o.link_now().1) * rate as f64).round() as i64 + samples as i64;
+            return (end - o.samples().0 as i64).clamp(0, u32::MAX as i64) as u32;
+        }
         let end = (time * rate as f64).round() as i64 + samples as i64;
         self.more.played.map_or(0, |p| (end - p as i64).clamp(0, u32::MAX as i64) as u32)
+    }
+
+    /// Of files joined into one, which the last frame is from, the second that one starts at, and
+    /// what its sound is.
+    pub fn link(&self) -> Option<(usize, f64, Format)> {
+        let o = self.more.ogg.as_ref()?;
+        let (n, from) = o.link_now();
+        Some((n, from, ogg_format(o.headers())))
     }
 
     /// Whether the sound's times are only counted from the beginning, frame by frame.
@@ -560,14 +622,23 @@ impl Frames {
         } else if head.starts_with(b"FLV\x01") {
             (Container::Flv, Framing::Pieces)
         } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
-            let Some((stream, secs, tag)) = find_avi(&mut f)? else { return Ok(None) };
+            let Some((stream, secs, tag, extra)) = find_avi(&mut f)? else { return Ok(None) };
             duration = secs;
             // Windows' reader leaves a hole of 13 ms after the first MP3 frame, and GStreamer gives
             // no sound beside video it can't read.
-            if tag != 0x2000 {
+            if tag == VORBIS {
+                let Some((rate, h)) = extra else { return Ok(None) };
+                // (FFmpeg's AVIs say a length of nothing for it.)
+                duration = None;
+                more.vorbis = crate::audio::vorbis::headers(&h).and_then(crate::audio::vorbis::Sizes::new).map(|s| (s, rate, None));
+                if more.vorbis.is_none() {
+                    return Ok(None);
+                }
+                format = Format::Vorbis(h);
+            } else if tag != 0x2000 {
                 format = Format::Mpeg(if tag == 0x50 { 2 } else { 3 });
             }
-            (Container::Avi { stream, count: 0, frame: 0.0 }, if tag == 0x2000 { Framing::Ac3 } else { Framing::Mpeg })
+            (Container::Avi { stream, count: 0, frame: 0.0 }, if tag == 0x2000 { Framing::Ac3 } else if tag == VORBIS { Framing::Pieces } else { Framing::Mpeg })
         } else if let Some(at) = wav_ac3(&head) {
             let rate = u32::from_le_bytes(head[24..28].try_into()?).max(1);
             duration = Some((len - at as u64) as f64 / 4.0 / rate as f64);
@@ -587,11 +658,9 @@ impl Frames {
             (Container::Bare, Framing::Flac)
         // (Opus is read by GStreamer on Linux.)
         } else if head.starts_with(b"OggS") && (cfg!(windows) || !head.windows(8).any(|w| w == b"OpusHead")) && let Some(o) = super::ogg::Ogg::open(&mut f, len)? {
-            more.first = o.start;
-            more.played = Some(o.end);
-            duration = Some(o.end as f64 / o.rate as f64);
-            format = if o.headers.starts_with(b"OpusHead") { Format::Opus(o.headers.clone()) } else { Format::Vorbis(o.headers.clone()) };
-            (more.lead, more.rate) = (Some(o.lead), Some(o.rate));
+            more.first = o.start().0;
+            duration = Some(o.duration());
+            format = ogg_format(o.headers());
             more.ogg = Some(Box::new(o));
             (Container::Ogg, Framing::Pieces)
         } else if let Some((m, secs)) = mp3_start(&mut f, len)? {
@@ -620,15 +689,21 @@ impl Frames {
         if let (Some(lead), Some(rate)) = (more.lead, more.rate) {
             zero.1 = -(lead as f64) / rate as f64;
         }
+        if let Some(o) = &more.ogg {
+            zero.1 = o.start().1;
+        }
         if !matches!(container, Container::Avi { .. } | Container::Wav | Container::Bare | Container::Ogg) {
             let Some(s) = super::start::start(path) else { return Ok(None) };
             let Some(a) = s.audio else { return Ok(None) };
+            if !matches!(container, Container::Flv) {
+                more = More::stream(path);
+            }
             zero.1 = a;
             pictures = s.video;
             duration = s.video_last.into_iter().chain(s.audio_last).reduce(f64::max);
         }
-        let sound_only = matches!(container, Container::Wav | Container::Bare | Container::Ogg);
-        let mut s = Frames { f, len, container, framing, format, duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, started: false, zero, held: None, sound_only, more };
+        let sound_only = matches!(container, Container::Wav | Container::Bare | Container::Ogg) && more.ogg.as_ref().is_none_or(|o| o.alone);
+        let mut s = Frames { f, len, container, framing, format, duration, buf: Vec::new(), marks: VecDeque::new(), places: VecDeque::new(), time: 0.0, began: (0, 0, 0), packet: [0; 188], started: false, zero, held: None, sound_only, more };
         s.rewind()?;
         match framing {
             Framing::Ac3 | Framing::Mpeg | Framing::Flac | Framing::Stamped => {}
@@ -654,6 +729,13 @@ impl Frames {
                     return Ok(None);
                 }
             }
+        }
+        s.rewind()?;
+        if s.more.vorbis.is_some() && avi_video(&mut s.f).is_none() {
+            s.rewind()?;
+            while s.next()?.is_some() {}
+            s.duration = s.more.vorbis.as_ref().and_then(|v| Some(v.2? as f64 / v.1 as f64));
+            s.sound_only = true;
         }
         s.rewind()?;
         // Sound alone: the last stamp may have seconds of it behind.
@@ -690,8 +772,13 @@ impl Frames {
         self.places.clear();
         self.held = None;
         self.started = false;
+        self.more.before = None;
         if let Some(o) = &mut self.more.ogg {
             o.reset();
+        }
+        if let Some(v) = &mut self.more.vorbis {
+            v.0.reset();
+            v.2 = None;
         }
         match &mut self.container {
             Container::Ts { counter, .. } => *counter = None,
@@ -705,11 +792,16 @@ impl Frames {
     /// time `stamp`.
     fn mark(&mut self, stamp: Option<i64>, size: usize) -> Result<()> {
         let Some(stamp) = stamp else { return Ok(()) };
-        self.places.push_back(self.f.stream_position()? - size as u64);
+        let place = self.f.stream_position()? - size as u64;
+        self.places.push_back(place);
         let zero = *self.zero.0.get_or_insert(stamp);
         // A minute before the first stamp is still before it.
         let early = 60 * CLOCK;
-        let secs = ((stamp - zero + early).rem_euclid(WRAP) - early) as f64 / CLOCK as f64;
+        let t = (stamp - zero + early).rem_euclid(WRAP) - early;
+        self.runs_on(zero + t);
+        #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+        let t = t + self.more.restarts.as_ref().map_or(0, |r| if matches!(self.format, Format::Video(_)) { r.pictures_at(place) } else { r.sound(place, 0) });
+        let secs = t as f64 / CLOCK as f64;
         self.marks.push_back((self.buf.len(), self.zero.1 + secs));
         Ok(())
     }
@@ -733,11 +825,13 @@ impl Frames {
                     if (p[1] as u16 & 0x1F) << 8 | p[2] as u16 != pid || p[3] & 0x10 == 0 {
                         continue;
                     }
-                    // A packet sent twice.
+                    // A packet sent twice. (Where streams were joined, another one may have
+                    // the same number.)
                     let c = p[3] & 15;
-                    if counter == Some(c) {
+                    if counter == Some(c) && p == self.packet {
                         continue;
                     }
+                    self.packet.copy_from_slice(p);
                     self.container = Container::Ts { size, sync, pid, counter: Some(c) };
                     let from = if p[3] & 0x20 != 0 { 5 + p[4] as usize } else { 4 };
                     let Some(data) = p.get(from..) else { continue };
@@ -860,6 +954,13 @@ impl Frames {
                         return Ok(false);
                     }
                     self.f.seek_relative((size & 1) as i64)?;
+                    if let Some((sizes, rate, next)) = &mut self.more.vorbis {
+                        // The first only starts the decoder.
+                        let samples = sizes.packet(&self.buf[at..]) as i64;
+                        let from = next.unwrap_or(-samples);
+                        *next = Some(from + samples);
+                        self.marks.push_back((at, from as f64 / *rate as f64));
+                    }
                     return Ok(true);
                 }
                 Container::Wav => {
@@ -886,12 +987,12 @@ impl Frames {
                 }
                 Container::Ogg => {
                     let Some(o) = &mut self.more.ogg else { return Ok(false) };
-                    let Some(all) = o.read(&mut self.f, self.len)? else { return Ok(false) };
+                    let Some(all) = o.read(&mut self.f)? else { return Ok(false) };
                     if all.is_empty() {
                         continue;
                     }
                     for (packet, at) in all {
-                        self.marks.push_back((self.buf.len(), at as f64 / o.rate as f64));
+                        self.marks.push_back((self.buf.len(), at));
                         self.buf.extend_from_slice(&packet);
                     }
                     return Ok(true);
@@ -908,8 +1009,6 @@ impl Frames {
     /// MPEG's clock, or an AVI's next picture with its number. For [`super::mpeg_video`].
     #[cfg(feature = "worker")]
     pub fn pes(&mut self) -> Result<Option<Pes>> {
-        // (FFmpeg's `MAX_PES_PAYLOAD`: longer ones come in several parts.)
-        const LONG: usize = 200 * 1024;
         match self.container {
             Container::Ts { size, sync, pid, .. } => {
                 let (mut out, mut begun) = (Pes::default(), false);
@@ -930,7 +1029,7 @@ impl Frames {
                     }
                     let Container::Ts { counter, .. } = &mut self.container else { return Ok(None) };
                     let c = p[3] & 15;
-                    if *counter == Some(c) {
+                    if *counter == Some(c) && p == self.packet {
                         continue;
                     }
                     let Some(data) = p.get(if p[3] & 0x20 != 0 { 5 + p[4] as usize } else { 4 }..) else {
@@ -938,6 +1037,7 @@ impl Frames {
                         continue;
                     };
                     let starts = p[1] & 0x40 != 0;
+                    let place = self.f.stream_position()? - size as u64;
                     // The next one, or too much: this packet is read again.
                     if !out.data.is_empty() && (starts || out.data.len() + data.len() > LONG) {
                         self.f.seek_relative(-(size as i64))?;
@@ -945,12 +1045,17 @@ impl Frames {
                         return Ok(Some(out));
                     }
                     *counter = Some(c);
+                    self.packet.copy_from_slice(p);
                     if starts {
                         let Some((at, pts)) = pes_header(data).filter(|_| data.starts_with(&[0, 0, 1])) else { continue };
                         (out.pts, out.dts) = (self.ticks(pts), self.ticks(pes_dts(data)));
+                        out.place = place;
                         out.data.extend_from_slice(data.get(at..).unwrap_or_default());
                         (self.started, begun) = (true, true);
                     } else if self.started {
+                        if !begun {
+                            out.place = place;
+                        }
                         out.data.extend_from_slice(data);
                         begun = true;
                     }
@@ -963,7 +1068,8 @@ impl Frames {
                 }
                 let Some((at, pts)) = pes_header(&pes) else { continue };
                 let data = pes.get(at..).unwrap_or_default().to_vec();
-                return Ok(Some(Pes { data, pts: self.ticks(pts), dts: self.ticks(pes_dts(&pes)) }));
+                let place = self.f.stream_position()? - pes.len() as u64;
+                return Ok(Some(Pes { place, data, pts: self.ticks(pts), dts: self.ticks(pes_dts(&pes)) }));
             },
             Container::Avi { .. } => {
                 if !self.fill()? {
@@ -971,7 +1077,7 @@ impl Frames {
                 }
                 let Container::Avi { count, .. } = self.container else { return Ok(None) };
                 self.marks.clear();
-                Ok(Some(Pes { data: std::mem::take(&mut self.buf), pts: None, dts: Some(count as i64 - 1) }))
+                Ok(Some(Pes { place: 0, data: std::mem::take(&mut self.buf), pts: None, dts: Some(count as i64 - 1) }))
             }
             _ => Ok(None),
         }
@@ -983,7 +1089,38 @@ impl Frames {
         let stamp = stamp?;
         let zero = *self.zero.0.get_or_insert(stamp);
         let early = 60 * CLOCK;
-        Some(zero + (stamp - zero + early).rem_euclid(WRAP) - early)
+        let t = zero + (stamp - zero + early).rem_euclid(WRAP) - early;
+        self.runs_on(t);
+        Some(t)
+    }
+
+    /// What is added to the times of the `n`th picture that came out with the piece at `place`,
+    /// when the stream's clock started again before it.
+    #[cfg(feature = "worker")]
+    pub fn added(&self, place: u64, n: usize) -> i64 {
+        self.more.restarts.as_ref().map_or(0, |r| r.picture(place, n))
+    }
+
+    /// The same for the `n`th frame of sound since the piece at `place` began.
+    #[allow(unused_variables)]
+    fn sound_added(&self, place: u64, n: usize) -> i64 {
+        #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+        if let Some(r) = self.more.restarts.as_ref().filter(|_| !matches!(self.format, Format::Video(_))) {
+            return r.sound(place, n);
+        }
+        0
+    }
+
+    /// Looks through a file whose clock turns out to start again, when that wasn't known.
+    #[allow(unused_variables)]
+    fn runs_on(&mut self, t: i64) {
+        #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+        if let Some(before) = self.more.before.replace(t)
+            && self.more.restarts.is_none()
+            && !(-CLOCK..10 * CLOCK).contains(&(t - before))
+        {
+            self.more.restarts = super::clock::restarts(&self.more.path, true);
+        }
     }
 
     /// Seconds from the start of the file for one of [`Frames::pes`]'s times.
@@ -1028,15 +1165,19 @@ impl Frames {
                     // frame beginning in it.
                     while self.marks.front().is_some_and(|m| m.0 <= skip) {
                         self.time = self.marks.pop_front().map_or(0.0, |m| m.1);
-                        self.places.pop_front();
+                        if let Some(place) = self.places.pop_front() {
+                            self.began = (place, 0, self.sound_added(place, 0));
+                        }
                     }
+                    let later = self.sound_added(self.began.0, self.began.1) - self.began.2;
+                    self.began.1 += 1;
                     if let Some(info) = &self.more.flac
                         && let Some(h) = crate::audio::flac::header(&self.buf[skip..], info)
                     {
                         self.time = h.at as f64 / info.rate as f64;
                     }
                     let end = skip + len;
-                    let mut frame = (self.buf[skip + head..end.min(self.buf.len())].to_vec(), self.time);
+                    let mut frame = (self.buf[skip + head..end.min(self.buf.len())].to_vec(), self.time + later as f64 / CLOCK as f64);
                     // The rest of a frame that is cut off.
                     frame.0.resize(len - head, 0);
                     self.time += secs;
@@ -1151,7 +1292,7 @@ impl Frames {
             if at == 0 { self.rewind()? } else { self.go(at)? }
         }
         if let Some(o) = &mut self.more.ogg {
-            o.seek(&mut self.f, self.len, (to * o.rate as f64) as u64)?;
+            o.seek(&mut self.f, to)?;
         } else if self.more.flac.is_some() {
             let (mut lo, mut hi) = (self.more.first, self.len);
             while hi - lo > 1 << 18 {
@@ -1288,6 +1429,8 @@ impl Frames {
 #[cfg(feature = "worker")]
 #[derive(Default)]
 pub struct Pes {
+    /// Where in the file it stands.
+    pub place: u64,
     pub data: Vec<u8>,
     pub pts: Option<i64>,
     pub dts: Option<i64>,
@@ -1350,14 +1493,20 @@ pub fn sound_codec(path: &Path) -> Option<String> {
             0x161 => "wmav2".into(),
             0x2000 => "ac3".into(),
             0x2001 => "dts".into(),
-            0x674F..=0x6771 => "vorbis".into(),
+            VORBIS | 0x674F..=0x6771 => "vorbis".into(),
             tag => format!("0x{tag:04x}"),
         });
     }
     if wav_ac3(&head).is_some() {
         return Some("ac3".into());
     }
-    bare_ac3(&head).map(|(at, _)| if head[at + 5] >> 3 > 10 { "eac3".into() } else { "ac3".into() })
+    if let Some((at, _)) = bare_ac3(&head) {
+        return Some(if head[at + 5] >> 3 > 10 { "eac3".into() } else { "ac3".into() });
+    }
+    match Frames::open(path).ok()??.format {
+        Format::Mpeg(layer) => Some(format!("mp{layer}")),
+        _ => None,
+    }
 }
 
 /// Where the key frames of an MPEG transport or program stream are, looked up when asked for:
@@ -1381,6 +1530,7 @@ impl Keys {
 }
 
 /// The start of the pictures of a file only the system reads, as far as it says what they are.
+#[derive(Default)]
 pub struct VideoStart {
     /// FFmpeg's name for the codec.
     pub codec: &'static str,
@@ -1600,7 +1750,7 @@ fn ts_sound(f: &mut impl Read, size: usize, sync: usize) -> Option<&'static str>
 }
 
 /// Fills `b`; false when the file ends first.
-fn read(f: &mut impl Read, b: &mut [u8]) -> Result<bool> {
+pub(super) fn read(f: &mut impl Read, b: &mut [u8]) -> Result<bool> {
     match f.read_exact(b) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
@@ -1644,7 +1794,7 @@ fn find_ts(f: &mut BufReader<File>, size: usize, sync: usize) -> Result<Option<(
 }
 
 /// The next PES packet of a program stream, header included.
-fn next_pes(f: &mut BufReader<File>) -> Result<Option<Vec<u8>>> {
+pub(super) fn next_pes(f: &mut BufReader<File>) -> Result<Option<Vec<u8>>> {
     let mut code = u32::MAX;
     loop {
         let mut b = [0u8; 1];
@@ -1700,12 +1850,22 @@ fn find_ps(f: &mut BufReader<File>) -> Result<Option<(u8, Option<u8>, Format)>> 
 
 /// The first sound stream of an AVI when it is AC-3, MP3 or (on Linux) MP2, as its chunks are named, and its length.
 #[allow(clippy::type_complexity)]
-fn find_avi(f: &mut BufReader<File>) -> Result<Option<([u8; 2], Option<f64>, u16)>> {
-    Ok(avi_sound(f)?.filter(|s| (matches!(s.0, 0x2000 | 0x55) || cfg!(target_os = "linux") && s.0 == 0x50) && s.1 < 100).map(|(tag, n, secs)| ([b'0' + n / 10, b'0' + n % 10], (secs > 0.0).then_some(secs), tag)))
+fn find_avi(f: &mut BufReader<File>) -> Result<Option<([u8; 2], Option<f64>, u16, Option<(u32, Vec<u8>)>)>> {
+    Ok(avi_sound(f)?.filter(|s| (matches!(s.0, 0x2000 | 0x55 | VORBIS) || cfg!(target_os = "linux") && s.0 == 0x50) && s.1 < 100).map(|(tag, n, secs, extra)| ([b'0' + n / 10, b'0' + n % 10], (secs > 0.0).then_some(secs), tag, extra)))
 }
 
-/// The first sound stream of an AVI: its format's number, its own and its length.
-fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64)>> {
+/// Vorbis in an AVI, as FFmpeg writes and reads it.
+const VORBIS: u16 = 0x566F;
+
+/// What an Ogg file's sound is, by its headers.
+fn ogg_format(headers: &[u8]) -> Format {
+    if headers.starts_with(b"OpusHead") { Format::Opus(headers.to_vec()) } else { Format::Vorbis(headers.to_vec()) }
+}
+
+/// The first sound stream of an AVI: its format's number, its own and its length, and its sample
+/// rate and what the decoder needs to know.
+#[allow(clippy::type_complexity)]
+fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64, Option<(u32, Vec<u8>)>)>> {
     f.seek(SeekFrom::Start(12))?;
     let mut head = Vec::new();
     f.take(1 << 20).read_to_end(&mut head)?;
@@ -1729,7 +1889,8 @@ fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64)>> {
                     let tag = |at: usize| data.get(at..at + 2).map(|t| u16::from_le_bytes([t[0], t[1]]));
                     // WAVE_FORMAT_EXTENSIBLE: the real one starts its last field.
                     let tag = tag(0).map(|t| if t == 0xFFFE { tag(24).unwrap_or(t) } else { t });
-                    return Ok(tag.map(|t| (t, n.saturating_sub(1), secs)));
+                    let extra = le(data, 4).filter(|r| *r > 0).zip(data.get(18..size as usize).map(<[u8]>::to_vec));
+                    return Ok(tag.map(|t| (t, n.saturating_sub(1), secs, extra)));
                 }
             }
             _ => {}
