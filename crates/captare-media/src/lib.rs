@@ -37,6 +37,8 @@ pub mod decode;
 #[cfg(all(any(windows, target_os = "linux"), feature = "platform"))]
 pub mod stream_sound;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+mod mpeg12;
+#[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 mod soft;
 #[cfg(all(windows, feature = "worker"))]
 pub mod capture;

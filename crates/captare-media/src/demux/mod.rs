@@ -6,6 +6,8 @@ pub mod mkv;
 pub mod any;
 pub mod es;
 pub mod cut;
+#[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+pub mod mpeg_video;
 pub mod start;
 
 #[cfg(test)]
@@ -40,7 +42,6 @@ mod tests {
         }
         let _ = super::start::start(path);
         let _ = es::video_start(path);
-        let _ = es::end_of_pictures(path);
         let _ = es::sound_codec(path);
         let _ = es::Keys::default().before(path, 0.9);
         for f in [es::Frames::open(path), es::Frames::open_video(path)] {

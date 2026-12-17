@@ -122,6 +122,21 @@ fn ps(b: &[u8]) -> Stamps {
     out
 }
 
+/// When the picture or sound in a PES packet is decoded: not said when it is shown then too.
+#[cfg(feature = "worker")]
+pub(super) fn pes_dts(b: &[u8]) -> Option<i64> {
+    let (at, pts) = pes_header(b)?;
+    let mpeg2 = b[6] & 0xC0 == 0x80;
+    let s = if mpeg2 && b[7] & 0xC0 == 0xC0 {
+        b.get(14..19)?
+    } else if !mpeg2 && b[at.checked_sub(10)?] & 0xF0 == 0x30 {
+        b.get(at - 5..at)?
+    } else {
+        return pts;
+    };
+    Some((s[0] as i64 >> 1 & 7) << 30 | (s[1] as i64) << 22 | (s[2] as i64 >> 1) << 15 | (s[3] as i64) << 7 | s[4] as i64 >> 1)
+}
+
 /// Where a PES packet's data starts and its presentation time.
 pub(super) fn pes_header(b: &[u8]) -> Option<(usize, Option<i64>)> {
     let stamp = |at: usize| -> Option<i64> {

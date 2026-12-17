@@ -1,6 +1,11 @@
 //! What a Vorbis stream's headers and its packets' first bytes say: how many samples each packet
-//! gives, as FFmpeg's vorbis_parser.c. The sound itself is decoded by the system.
+//! gives, as FFmpeg's vorbis_parser.c; and the decoder.
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
+
+pub mod dec;
+#[cfg(test)]
+#[path = "vorbis/tests.rs"]
+mod dec_tests;
 
 /// The three headers of a Matroska CodecPrivate (or any laced as Xiph does it).
 pub fn headers(private: &[u8]) -> Option<[&[u8]; 3]> {
@@ -130,15 +135,12 @@ mod tests {
     #[test]
     fn channels_are_ffmpegs() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
-        if crate::decode::lacking::skips("every file", "vorbis") {
-            return;
-        }
         for (name, n) in [("a.mkv", 6), ("b.ogg", 6), ("c.webm", 3), ("d.ogg", 1), ("e.ogg", 8), ("f.mkv", 2)] {
             let f = ff.path(name);
             let tones = (0..n).map(|c| format!("0.3*sin({}*t)", 2000 + 700 * c)).collect::<Vec<_>>().join("|");
             let layout = ["", "mono", "stereo", "3.0", "", "", "5.1", "", "7.1"][n];
             ff.run(&["-v", "error", "-f", "lavfi", "-i", &format!("aevalsrc='{tones}':s=48000:d=3:c={layout}"), "-c:a", "libvorbis", "-q:a", "8", &f]);
-            let want: Vec<f32> = ff.run(&["-v", "error", "-i", &f, "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let want: Vec<f32> = ff.run(&["-v", "error", "-cpuflags", "0", "-i", &f, "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c) + 0.0).collect();
             let mut r = crate::decode::Reader::open(std::path::Path::new(&f), false, true).unwrap();
             let mut got = Vec::new();
             while let Some((s, _)) = r.next_sound().unwrap() {
@@ -147,9 +149,9 @@ mod tests {
             let a = r.audio.clone().unwrap();
             eprintln!("{name}: {a:?}, {} samples for {}", got.len(), want.len());
             assert_eq!(a.channels as usize, n, "{name}");
-            assert!(got.len().abs_diff(want.len()) <= n, "{name}: {} samples for {}", got.len(), want.len());
-            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-            assert!(worst < 1e-3, "{name}: {worst} apart");
+            assert_eq!(got.len(), want.len(), "{name}");
+            let at = got.iter().zip(&want).position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(at, None, "{name}: where it differs");
         }
     }
 

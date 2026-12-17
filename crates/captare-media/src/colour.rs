@@ -552,7 +552,7 @@ fn h264_active_sps(extradata: &[u8], keyframe: Option<&[u8]>) -> Option<H264Sps>
 }
 
 /// The frame rate an H.264 stream (Annex B) says it has.
-#[cfg(all(target_os = "linux", feature = "platform"))]
+#[cfg(feature = "platform")]
 pub(crate) fn h264_rate(stream: &[u8]) -> Option<(u32, u32)> {
     let (units, scale) = h264_active_sps(stream, None)?.tick?;
     // A tick is a field.
@@ -1368,12 +1368,17 @@ struct OldFacts {
     /// Primaries, transfer, matrix.
     desc: Option<[u8; 3]>,
     full_range: Option<bool>,
-    /// Where the decoder says the chroma samples are: left, for MPEG-1 the centre.
+    /// Where the decoder says the chroma samples are: left, for MPEG-1 the centre, for MPEG-2
+    /// with more than 4:2:0 the top left.
     chroma_loc: u8,
 }
 
 fn old_facts(track: &Track, first_keyframe: Option<&[u8]>) -> Option<OldFacts> {
-    let name = if track.codec_tag.starts_with("mpeg") { track.codec_tag.as_str() } else { crate::remux::codec_name(track) };
+    // (The tag is FFmpeg's name already for the containers only the system reads.)
+    let name = match crate::remux::codec_name(track) {
+        "unknown" => track.codec_tag.as_str(),
+        name => name,
+    };
     if !matches!(name, "mpeg1video" | "mpeg2video" | "mpeg4") {
         return None;
     }
@@ -1427,7 +1432,11 @@ fn old_facts(track: &Track, first_keyframe: Option<&[u8]>) -> Option<OldFacts> {
             0xB3 => (w, h, code) = (g.bits(12) as i64, g.bits(12) as i64, g.bits(4) as usize),
             0xB5 => match g.bits(4) {
                 1 => {
-                    g.skip(11);
+                    g.skip(9);
+                    // 4:2:2 and 4:4:4: top left.
+                    if g.bits(2) > 1 {
+                        o.chroma_loc = 3;
+                    }
                     w |= (g.bits(2) as i64) << 12;
                     h |= (g.bits(2) as i64) << 12;
                 }

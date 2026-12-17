@@ -277,6 +277,8 @@ fn reduce(num: i64, den: i64) -> Rational {
 struct InPicture {
     pic: VideoFrame,
     pts: i64,
+    /// See [`crate::decode::Picture`].
+    interlaced: Option<bool>,
 }
 
 #[allow(clippy::large_enum_variant)] // one per conversion
@@ -423,7 +425,7 @@ impl ImageSource {
         crate::filter::scale::bgra_to_rgba(&mut px);
         let pts = self.next_pts + self.offset;
         self.next_pts += dur;
-        Ok(Some((InPicture { pic: VideoFrame::bgra(w, h, px, pts), pts }, dur)))
+        Ok(Some((InPicture { pic: VideoFrame::bgra(w, h, px, pts), pts, interlaced: None }, dur)))
     }
 }
 
@@ -525,8 +527,9 @@ impl Source {
                     s.v = now.clone();
                 }
                 let pts = to_pts(p.time, s.tb) + s.offset;
+                let interlaced = p.interlaced;
                 let pic = autorotate(planar(&s.v, s.size, p, pts)?, s.turn);
-                Ok(Some((InPicture { pic, pts }, None)))
+                Ok(Some((InPicture { pic, pts, interlaced }, None)))
             }
             Source::Image(s) => Ok(s.next()?.map(|(p, d)| (p, Some(d)))),
         }
@@ -657,6 +660,8 @@ struct VideoPipe {
     time: f64,
     /// The first picture's sample aspect ratio (what the encoder is opened with).
     sar: Rational,
+    /// Whether the first picture is made of two fields, the top one first or not.
+    interlaced: Option<Option<bool>>,
 }
 
 impl VideoPipe {
@@ -691,6 +696,7 @@ impl VideoPipe {
             queue: VecDeque::new(),
             time: 0.0,
             sar: Rational::new(0, 1),
+            interlaced: None,
         }
     }
 
@@ -755,6 +761,7 @@ impl VideoPipe {
         if self.trim_start && p.pts < 0 {
             return Ok(());
         }
+        self.interlaced.get_or_insert(p.interlaced);
         match self.fps.as_mut() {
             Some(f) => {
                 self.fps_fed = true;
@@ -1547,14 +1554,18 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
     let sar = video.as_ref().map_or(Rational::new(0, 1), |v| v.sar);
     let known = sar.num > 0 && sar.den > 0;
     let colour = video.as_ref().map_or(OutColour::UNKNOWN, |v| v.out_colour());
+    // The encoder's field order is the first picture's (ffmpeg_enc.c).
+    let fields = video.as_ref().and_then(|v| v.interlaced).flatten();
     let mut mux = match plan.preset {
         Preset::Mp4H264 | Preset::Mp4H265 => {
-            // The encoder's field order is progressive (ffmpeg_enc.c), written as fiel for HEVC.
+            // Written as fiel for HEVC.
+            use crate::mux::mp4::FieldOrder;
+            let order = fields.map_or(FieldOrder::Progressive, |top| if top { FieldOrder::Tb } else { FieldOrder::Bt });
             let tracks_opts = tracks
                 .iter()
                 .map(|t| Mp4TrackOptions {
                     sample_aspect_ratio: (t.is_video() && known).then_some(sar),
-                    field_order: t.is_video().then_some(crate::mux::mp4::FieldOrder::Progressive),
+                    field_order: t.is_video().then_some(order),
                     // movenc.c writes colr when primaries, transfer and matrix are all known.
                     color: t.is_video().then_some(crate::mux::mp4::ColorInfo {
                         primaries: colour.primaries as u16,
@@ -1575,13 +1586,15 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
                 Some(AudioEncoder::Opus(enc)) => Some(enc.initial_padding() as i64),
                 _ => None,
             };
+            use crate::mux::mkv::FieldOrder;
+            let order = fields.map_or(FieldOrder::Progressive, |top| if top { FieldOrder::Tb } else { FieldOrder::Bt });
             let tracks_opts = tracks
                 .iter()
                 .map(|t| MkvTrackOptions {
                     initial_padding: if matches!(t.kind, TrackKind::Audio { .. }) { opus_padding } else { None },
                     // mkv_write_track_video / mkv_write_video_color from the encoder's values.
                     video: MkvVideoProps {
-                        field_order: crate::mux::mkv::FieldOrder::Progressive,
+                        field_order: order,
                         sample_aspect_ratio: (sar.num != 0).then_some(sar),
                         color_matrix: Some(colour.matrix as u64),
                         color_primaries: Some(colour.primaries as u64),

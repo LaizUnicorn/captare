@@ -5,4 +5,5 @@ pub mod dda;
 pub mod decode;
 pub mod gdi;
 pub mod mft;
+mod pictures;
 mod stream;

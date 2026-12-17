@@ -9,8 +9,9 @@ FFmpeg (https://ffmpeg.org)
   Matroska/WebM demuxers, the MP4, Matroska/WebM, Ogg and MP3 muxers, the AAC encoder,
   the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
   float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
-  tables), the AC-3 and E-AC-3 decoder,
-  the Vorbis packet parser,
+  tables), the AC-3 and E-AC-3 decoder, the Vorbis decoder and packet parser, the MPEG-1 and
+  MPEG-2 video decoder with its error concealment, the MPEG video parser and the working out
+  of missing timestamps,
   the H.264/HEVC/AV1 parameter-set and colour readers, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
   GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file

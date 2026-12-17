@@ -39,6 +39,9 @@ pub struct Picture {
     pub planes: Vec<Vec<u8>>,
     /// What was given with the packet the picture came from.
     pub id: i64,
+    /// Two fields taken one after the other: whether the top one came first. (Only MPEG-1 and 2
+    /// say it here.)
+    pub interlaced: Option<bool>,
 }
 
 impl Picture {
@@ -66,6 +69,6 @@ impl Picture {
             }
             planes.push(v);
         }
-        Ok(Picture { width: r.width as u32, height: r.height as u32, hsub: r.hsub as u8, vsub: r.vsub as u8, depth: r.depth as u8, rgb: r.rgb != 0, planes, id: r.id })
+        Ok(Picture { width: r.width as u32, height: r.height as u32, hsub: r.hsub as u8, vsub: r.vsub as u8, depth: r.depth as u8, rgb: r.rgb != 0, planes, id: r.id, interlaced: None })
     }
 }

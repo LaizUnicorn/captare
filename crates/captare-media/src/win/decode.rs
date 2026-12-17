@@ -11,6 +11,7 @@ use windows::core::{GUID, HSTRING};
 use super::mft::startup;
 use crate::types::{Codec, TrackKind};
 use crate::demux::start::Start;
+use super::pictures::StreamPictures;
 use crate::stream_sound::StreamSound;
 pub use crate::decode::{AudioInfo, Picture, Pixels, UndecodableSound, UndecodableVideo, VideoInfo};
 
@@ -57,23 +58,13 @@ pub struct Reader {
     stream_sound: Option<StreamSound>,
     /// Where an MPEG stream's or an FLV's times start (the shifts above take it off).
     start: Option<Start>,
-    /// The last picture's time in such a stream, as Windows gave it, and how many pictures in a
-    /// row it has given too late.
-    given: Option<f64>,
-    late: u32,
-    /// The time of the last picture given out, and how often its successors were looked for
-    /// after an end that came too soon.
-    shown: Option<f64>,
-    again: u32,
     /// Read while looking for the start of the times, or the place to land on.
     first_picture: Option<Picture>,
-    keys: crate::demux::es::Keys,
-    /// The picture after the last one given, when it had to be looked at (`None` inside: there
-    /// is none).
-    peeked: Option<Option<(Vec<u8>, f64)>>,
     first_sound: Option<(Vec<f32>, f64)>,
     /// The pictures of an MP4 whose edit list has several parts.
     plan: Option<Plan>,
+    /// Pictures of an MPEG stream (.ts, .mpg), read here and decoded by Windows.
+    pictures: Option<StreamPictures>,
     /// Pictures by our own decoders, where Windows has none.
     #[cfg(feature = "worker")]
     soft: Option<crate::soft::SoftPictures>,
@@ -155,11 +146,23 @@ impl Reader {
         let ours = video && crate::soft::deeper_file(path);
         #[cfg(not(feature = "worker"))]
         let ours = false;
+        let (pictures, given_up) = match if video && !ours { StreamPictures::open(path) } else { Ok(None) } {
+            Ok(p) => (p, false),
+            Err(e) => {
+                log::debug!("{}: {e:#}", path.display());
+                (None, true)
+            }
+        };
         // Only packet sound: no Media Foundation reader needed, but for the length.
-        let (mut r, failed) = match Self::open_mf(path, video && !ours, mf_audio) {
+        let (mut r, failed) = match Self::open_mf(path, video && !ours && !given_up && pictures.is_none(), mf_audio) {
             Ok(r) => (r, None),
             Err(e) => (Reader::empty(None), Some(e)),
         };
+        if let Some(p) = pictures {
+            r.video = Some(p.info.clone());
+            r.duration = p.duration();
+            r.pictures = Some(p);
+        }
         r.name = path.display().to_string();
         r.file = path.to_path_buf();
         #[cfg(feature = "worker")]
@@ -235,13 +238,8 @@ impl Reader {
             doubled: false,
             stream_sound: None,
             start: None,
-            given: None,
-            late: 0,
-            shown: None,
-            again: 0,
+            pictures: None,
             first_picture: None,
-            keys: Default::default(),
-            peeked: None,
             first_sound: None,
             plan: None,
             #[cfg(feature = "worker")]
@@ -255,28 +253,23 @@ impl Reader {
         let ours = self.soft.is_some();
         #[cfg(not(feature = "worker"))]
         let ours = false;
-        (self.video.is_some() && !ours, self.audio.is_some() && self.packet_sound.is_none() && self.stream_sound.is_none())
+        (self.video.is_some() && !ours && self.pictures.is_none(), self.audio.is_some() && self.packet_sound.is_none() && self.stream_sound.is_none())
     }
 
     fn open_mf(path: &std::path::Path, video: bool, audio: bool) -> Result<Reader> {
-        Self::open_ended(path, video, audio, None)
-    }
-
-    /// [`Reader::open_mf`] of a transport stream with the packets `end` behind it.
-    fn open_ended(path: &std::path::Path, video: bool, audio: bool, end: Option<&[u8]>) -> Result<Reader> {
         let abs = plain_path(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
-            match Self::open_with(path, &abs, video, audio, false, end) {
+            match Self::open_with(path, &abs, video, audio, false) {
                 Ok(r) if !video || r.video.is_some() => return Ok(r),
                 Ok(_) | Err(_) => {}
             }
             // The decoder gives no NV12 by itself: let the reader's video processor convert.
-            Self::open_with(path, &abs, video, audio, true, end)
+            Self::open_with(path, &abs, video, audio, true)
         }
     }
 
-    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool, end: Option<&[u8]>) -> Result<Reader> {
+    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool) -> Result<Reader> {
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
             let mut attrs = None;
@@ -286,15 +279,8 @@ impl Reader {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
             let edits = mp4_edits(abs).unwrap_or_default();
-            let reader = if let Some(end) = end {
-                MFCreateSourceReaderFromByteStream(&super::stream::ended_ts(abs, end.to_vec())?, &attrs)
-            } else if edits.boxes.is_empty() {
-                MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs).or_else(|e| {
-                    // A short MPEG file without sound (see stream.rs).
-                    let end = crate::demux::es::end_of_pictures(abs).ok_or_else(|| e.clone())?;
-                    let padded = super::stream::padded_mpeg(abs, end).map_err(|_| e)?;
-                    MFCreateSourceReaderFromByteStream(&padded, &attrs)
-                })
+            let reader = if edits.boxes.is_empty() {
+                MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs)
             } else {
                 MFCreateSourceReaderFromByteStream(&super::stream::without_edit_lists(abs, edits.boxes)?, &attrs)
             }
@@ -353,7 +339,7 @@ impl Reader {
             match self.read(VIDEO) {
                 Ok(Some((data, t))) => {
                     self.pictured = true;
-                    self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time: v });
+                    self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time: v, interlaced: None });
                     t - v
                 }
                 _ => return,
@@ -381,14 +367,11 @@ impl Reader {
     /// it landed, and try earlier until the first picture (or sound) is not after `secs`.
     fn seek_stream(&mut self, secs: f64, video: bool, audio: bool) -> Result<()> {
         (self.first_picture, self.first_sound) = (None, None);
-        (self.given, self.late, self.peeked) = (None, 0, None);
-        (self.shown, self.again) = (None, 0);
         (self.video_done, self.audio_done) = (!video, !audio);
         if self.duration.is_some_and(|d| secs >= d) {
             (self.video_done, self.audio_done) = (true, true);
             return Ok(());
         }
-        let secs = if video { self.keys.before(&self.file, secs) } else { secs };
         for earlier in crate::demux::start::EARLIER {
             let from = secs - earlier;
             let start = secs <= 0.0 || from <= 0.0;
@@ -420,43 +403,13 @@ impl Reader {
                 return Ok(());
             }
             if video {
-                self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time });
+                self.first_picture = Some(Picture { pixels: Pixels::Nv12(data), time, interlaced: None });
             } else {
                 self.first_sound = Some((floats(&data), time));
             }
             return Ok(());
         }
         Ok(())
-    }
-
-    /// In MPEG streams a picture now and then gets the time of one several further on. The next
-    /// one tells: it is back in the row.
-    fn in_row(&mut self, time: f64) -> Result<f64> {
-        let frame = self.start.and(self.video.as_ref()).filter(|v| v.codec.starts_with("mpeg")).and_then(|v| v.fps).map(|f| f.1 as f64 / f.0 as f64);
-        let (Some(frame), Some(before)) = (frame, self.given) else { return Ok(time) };
-        if time - before < frame * 2.5 {
-            return Ok(time);
-        }
-        let next = self.read(VIDEO)?;
-        let back = next.as_ref().is_some_and(|n| (n.1 - self.video_shift - before - 2.0 * frame).abs() < frame / 2.0);
-        self.peeked = Some(next);
-        Ok(if back { before + frame } else { time })
-    }
-
-    /// In MPEG program streams, where not every picture has a stamp of its own, Windows gives
-    /// some pictures in a row one picture too late: the time skips one, and stands still at the
-    /// end of the row.
-    fn on_time(&mut self, time: f64) -> f64 {
-        /// A longer row is a picture that is missing.
-        const MOST: u32 = 30;
-        let Some(frame) = self.start.and(self.video.as_ref()).filter(|v| v.codec.starts_with("mpeg")).and_then(|v| v.fps).map(|f| f.1 as f64 / f.0 as f64) else { return time };
-        let step = self.given.replace(time).map_or(1.0, |g| (time - g) / frame);
-        if (step - 2.0).abs() < 0.1 {
-            self.late = 1;
-        } else if self.late > 0 {
-            self.late = if (step - 1.0).abs() < 0.1 && self.late < MOST { self.late + 1 } else { 0 };
-        }
-        if self.late > 0 { time - frame } else { time }
     }
 
     /// The next picture of a [`Plan`].
@@ -515,38 +468,9 @@ impl Reader {
             if cur.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12 {
                 bail!("the decoder switched away from NV12");
             }
-            let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            let (cw, ch) = ((size >> 32) as u32, size as u32);
-            let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(cw as i32).unsigned_abs().max(cw);
-            let (mut w, mut h, mut ox, mut oy) = (cw, ch, 0, 0);
-            let mut area = MFVideoArea::default();
-            let mut got = 0u32;
-            if cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, std::slice::from_raw_parts_mut((&mut area as *mut MFVideoArea).cast::<u8>(), std::mem::size_of::<MFVideoArea>()), Some(&mut got)).is_ok()
-                && got as usize == std::mem::size_of::<MFVideoArea>()
-                && area.Area.cx > 0
-                && area.Area.cy > 0
-            {
-                ox = area.OffsetX.value.max(0) as u32;
-                oy = area.OffsetY.value.max(0) as u32;
-                w = (area.Area.cx as u32).min(cw - ox);
-                h = (area.Area.cy as u32).min(ch - oy);
-            }
-            let fps = cur.GetUINT64(&MF_MT_FRAME_RATE).ok().map(|f| ((f >> 32) as u32, f as u32)).filter(|f| f.0 > 0 && f.1 > 0);
             let matrix = native.GetUINT32(&MF_MT_YUV_MATRIX).unwrap_or(0);
             let full = native.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).unwrap_or(0) == MFNominalRange_0_255.0 as u32;
-            Ok(VideoInfo {
-                width: w,
-                height: h,
-                coded_width: cw,
-                coded_height: ch,
-                stride,
-                offset_x: ox,
-                offset_y: oy,
-                fps,
-                bt709: matrix == MFVideoTransferMatrix_BT709.0 as u32,
-                full_range: full,
-                codec,
-            })
+            Ok(VideoInfo { bt709: matrix == MFVideoTransferMatrix_BT709.0 as u32, full_range: full, ..picture_format(&cur, codec)? })
         }
     }
 
@@ -588,6 +512,9 @@ impl Reader {
         }
         if let Some(s) = &mut self.stream_sound {
             s.seek(secs)?;
+        }
+        if let Some(p) = &mut self.pictures {
+            p.seek(secs)?;
         }
         #[cfg(feature = "worker")]
         if let Some(p) = &mut self.soft {
@@ -690,45 +617,13 @@ impl Reader {
 
     /// The next picture, `None` at the end.
     pub fn next_picture(&mut self) -> Result<Option<Picture>> {
-        loop {
-            let before = self.shown;
-            let next = self.next_given()?;
-            if let Some(p) = next {
-                // (Come back to.)
-                if self.again > 0 && before.is_some_and(|b| p.time <= b + 1e-3) {
-                    continue;
-                }
-                self.shown = Some(p.time);
-                return Ok(Some(p));
+        if let Some(p) = &mut self.pictures {
+            let pic = p.next()?;
+            if self.video.as_ref() != Some(&p.info) {
+                self.video = Some(p.info.clone());
             }
-            // After a seek Windows' MPEG-1 and 2 decoder ends some ten pictures early now and then,
-            // and some versions always keep the last H.264 picture of a transport stream.
-            let h264 = self.video.as_ref().is_some_and(|v| v.codec == "h264");
-            let frame = self.video.as_ref().and_then(|v| v.fps).map_or(0.04, |f| f.1 as f64 / f.0 as f64);
-            let last = match &self.start {
-                Some(s) if before.is_some() && h264 => s.video_last,
-                Some(_) if before.is_some() => self.keys.last(&self.file, frame),
-                _ => None,
-            };
-            let (video, audio) = self.mf_streams();
-            match (before, last) {
-                (Some(b), Some(l)) if b < l - frame / 2.0 && self.again < if h264 { 1 } else { 8 } && video && !audio => {
-                    let again = self.again + 1;
-                    let end = if h264 { crate::demux::es::end_of_stream(&self.file) } else { None };
-                    if h264 && end.is_none() {
-                        return Ok(None);
-                    }
-                    // (The same reader at the same place mostly ends early again.)
-                    self.reader = Self::open_ended(&self.file, true, false, end.as_deref())?.reader;
-                    self.seek_stream((b - again as f64).max(0.0), true, false)?;
-                    (self.shown, self.again) = (before, again);
-                }
-                _ => return Ok(None),
-            }
+            return Ok(pic.map(|(data, time)| Picture { pixels: Pixels::Nv12(data), time, interlaced: None }));
         }
-    }
-
-    fn next_given(&mut self) -> Result<Option<Picture>> {
         #[cfg(feature = "worker")]
         if let Some(p) = &mut self.soft {
             let pic = p.next()?;
@@ -741,14 +636,11 @@ impl Reader {
             return Ok(None);
         }
         if let Some(p) = self.first_picture.take() {
-            self.given = Some(p.time);
             return Ok(Some(p));
         }
         let planned = self.plan.is_some();
         let read = match if planned {
             self.next_planned()
-        } else if let Some(p) = self.peeked.take() {
-            Ok(p)
         } else {
             self.read(VIDEO)
         } {
@@ -769,15 +661,14 @@ impl Reader {
                     bail!("a picture of {} bytes, {} expected", data.len(), need);
                 }
                 if planned {
-                    return Ok(Some(Picture { pixels: Pixels::Nv12(data), time }));
+                    return Ok(Some(Picture { pixels: Pixels::Nv12(data), time, interlaced: None }));
                 }
-                let time = self.in_row(time - self.video_shift)?;
-                let time = self.on_time(time);
+                let time = time - self.video_shift;
                 if self.video_end.is_some_and(|end| time >= end - 1e-4) {
                     self.video_done = true;
                     return Ok(None);
                 }
-                Ok(Some(Picture { pixels: Pixels::Nv12(data), time }))
+                Ok(Some(Picture { pixels: Pixels::Nv12(data), time, interlaced: None }))
             }
             None => {
                 self.video_done = true;
@@ -842,6 +733,46 @@ impl Reader {
                 Ok(None)
             }
         }
+    }
+}
+
+/// The size and layout of pictures of the NV12 type `cur`.
+///
+/// # Safety
+/// `cur` is a valid media type.
+pub(super) unsafe fn picture_format(cur: &IMFMediaType, codec: String) -> Result<VideoInfo> {
+    // SAFETY: valid type; the blob is read into a struct of its size.
+    unsafe {
+        let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let (cw, ch) = ((size >> 32) as u32, size as u32);
+        let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(cw as i32).unsigned_abs().max(cw);
+        let (mut w, mut h, mut ox, mut oy) = (cw, ch, 0, 0);
+        let mut area = MFVideoArea::default();
+        let mut got = 0u32;
+        if cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, std::slice::from_raw_parts_mut((&mut area as *mut MFVideoArea).cast::<u8>(), std::mem::size_of::<MFVideoArea>()), Some(&mut got)).is_ok()
+            && got as usize == std::mem::size_of::<MFVideoArea>()
+            && area.Area.cx > 0
+            && area.Area.cy > 0
+        {
+            ox = area.OffsetX.value.max(0) as u32;
+            oy = area.OffsetY.value.max(0) as u32;
+            w = (area.Area.cx as u32).min(cw - ox);
+            h = (area.Area.cy as u32).min(ch - oy);
+        }
+        let fps = cur.GetUINT64(&MF_MT_FRAME_RATE).ok().map(|f| ((f >> 32) as u32, f as u32)).filter(|f| f.0 > 0 && f.1 > 0);
+        Ok(VideoInfo {
+            width: w,
+            height: h,
+            coded_width: cw,
+            coded_height: ch,
+            stride,
+            offset_x: ox,
+            offset_y: oy,
+            fps,
+            bt709: false,
+            full_range: false,
+            codec,
+        })
     }
 }
 
@@ -924,7 +855,7 @@ impl PacketSound {
         let (sample_rate, channels) = (info.sample_rate, info.channels);
         let dec = match t.codec {
             Codec::Other if crate::remux::codec_name(&t) == "pcm_s16be" => SoundDec::PcmS16Be,
-            Codec::Mp3 | Codec::Vorbis => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
+            Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
             Codec::Other if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &[])?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
@@ -1201,37 +1132,39 @@ mod tests {
         t.take(12).map(|t| format!("{t:.4}")).collect::<Vec<_>>().join(" ")
     }
 
-    /// The way to the last H.264 picture of a transport stream for the Windows versions that keep
-    /// it: all the pictures, each once and at its time, also after a seek. (Here it isn't needed.)
+    /// MPEG streams of H.264 and HEVC: all the pictures, each once and at its time, also after a
+    /// seek. (Windows Server's own reader keeps the last one.)
     #[test]
-    fn ended_streams_give_every_picture() {
+    fn streams_give_every_picture() {
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
-        for (name, bf) in [("a.ts", "0"), ("b.ts", "3"), ("c.m2ts", "2"), ("d.mts", "0")] {
+        for (name, codec, bf) in [("a.ts", "libx264", "0"), ("b.ts", "libx264", "3"), ("c.m2ts", "libx264", "2"), ("d.mts", "libx264", "0"), ("e.mpg", "libx264", "2"), ("f.vob", "libx264", "0"), ("g.ts", "libx265", "3")] {
             let f = ff.path(name);
-            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "sine=duration=3", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-g", "25", "-bf", bf, "-c:a", "aac", &f]);
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "sine=duration=3", "-pix_fmt", "yuv420p", "-c:v", codec, "-g", "25", "-bf", bf, "-c:a", if name < "e" || name == "g.ts" { "aac" } else { "mp2" }, &f]);
             let path = std::path::Path::new(&f);
             let all = |r: &mut Reader| {
                 let mut v = Vec::new();
-                while let Some(p) = r.next_given().unwrap() {
-                    let Pixels::Nv12(d) = p.pixels else { panic!("{name}") };
+                while let Some(p) = r.next_picture().unwrap() {
+                    let d = match p.pixels {
+                        Pixels::Nv12(d) => d,
+                        #[cfg(feature = "worker")]
+                        Pixels::Planes(q) => q.planes.concat(),
+                    };
                     v.push(((p.time * 1e4).round() as i64, d));
                 }
                 v
             };
             let mut r = Reader::open(path, true, false).unwrap();
-            let want = all(&mut r);
-            eprintln!("{name}: {} pictures", want.len());
-            let end = crate::demux::es::end_of_stream(path).unwrap();
-            r.reader = Reader::open_ended(path, true, false, Some(&end)).unwrap().reader;
-            r.seek_stream(0.0, true, false).unwrap();
+            eprintln!("{name}: by Windows {}, {:?}", r.pictures.is_some(), r.video);
+            assert!(r.pictures.is_some() || codec == "libx265", "{name}");
             let got = all(&mut r);
             assert_eq!(got.len(), 75, "{name}");
-            // (A Windows that keeps the last one gives one fewer without the packet.)
-            assert!(want.len() >= 74 && got[..want.len()] == want[..], "{name}: other pictures");
-            r.reader = Reader::open_ended(path, true, false, Some(&end)).unwrap().reader;
-            r.seek_stream(1.7, true, false).unwrap();
-            let late = all(&mut r);
-            assert!(late.len() >= 33 && got.ends_with(&late), "{name}: {} pictures after a seek", late.len());
+            assert!(got.windows(2).all(|w| (w[1].0 - w[0].0 - 400).abs() <= 1), "{name}");
+            for at in [1.7, 0.0, 2.97] {
+                r.seek(at).unwrap();
+                let late = all(&mut r);
+                // (The stream itself may begin later than 0.)
+                assert!(late[0].0 <= ((at * 1e4) as i64).max(got[0].0) && got.ends_with(&late), "{name}: {} pictures from {at}, the first at {}", late.len(), late[0].0);
+            }
         }
     }
 

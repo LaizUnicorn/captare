@@ -1,0 +1,301 @@
+//! H.264 pictures of MPEG transport and program streams (.ts, .mpg, .vob): the file is
+//! read here and only decoded by Windows, whose own readers of such files lose the last picture
+//! (Windows Server 2025), refuse short files without sound, and land anywhere after a seek.
+
+use std::collections::VecDeque;
+use std::mem::ManuallyDrop;
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+
+use super::mft::startup;
+use crate::decode::VideoInfo;
+use crate::demux::es::{Format, Frames};
+
+/// Added to the times given to Windows, which are never to be negative (100 ns).
+const EARLY: i64 = 600_000_000;
+
+pub struct StreamPictures {
+    frames: Box<Frames>,
+    mft: IMFTransform,
+    provides_samples: bool,
+    out_size: u32,
+    /// Of the last picture given.
+    pub info: VideoInfo,
+    /// Of those being decoded.
+    now: VideoInfo,
+    /// Decoded and not given yet: NV12 and its time (NaN until a later one tells).
+    ready: VecDeque<(Vec<u8>, f64, VideoInfo)>,
+    /// The time of the last one, once one is known, and that of the piece decoding began with.
+    last: Option<f64>,
+    from: f64,
+    ended: bool,
+    /// Nothing was given to the decoder since the start or a seek.
+    fresh: bool,
+    /// Whether a picture came since the start, and what Windows refused before.
+    decoded: bool,
+    refused: Option<anyhow::Error>,
+}
+
+// SAFETY: used from one thread at a time; MF objects live in the MTA.
+unsafe impl Send for StreamPictures {}
+
+impl StreamPictures {
+    /// `Ok(None)` for other files and codecs.
+    pub fn open(path: &Path) -> Result<Option<StreamPictures>> {
+        let Some(frames) = Frames::open_video(path)? else { return Ok(None) };
+        if !matches!(frames.format, Format::Video("h264")) {
+            return Ok(None);
+        }
+        startup()?;
+        crate::decode::check_system_has("h264")?;
+        let colour = crate::play::stream_facts(path).1.0;
+        let info = VideoInfo {
+            width: 0,
+            height: 0,
+            coded_width: 0,
+            coded_height: 0,
+            stride: 0,
+            offset_x: 0,
+            offset_y: 0,
+            fps: crate::demux::es::video_start(path).and_then(|s| crate::colour::h264_rate(&s.first)),
+            bt709: colour.is_some_and(|c| c.matrix == 1),
+            full_range: colour.and_then(|c| c.full_range).unwrap_or(false),
+            codec: "h264".into(),
+        };
+        // SAFETY: MF enumerates and creates the decoder; every result is checked.
+        let mft = unsafe {
+            let mut all = Vec::new();
+            for subtype in [MFVideoFormat_H264_ES, MFVideoFormat_H264] {
+                let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
+                let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+                let mut n = 0u32;
+                MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&input), None, &mut list, &mut n).context("listing video decoders")?;
+                all.extend((0..n as usize).filter_map(|i| (*list.add(i)).take()));
+                CoTaskMemFree(Some(list as *const _));
+            }
+            let mut last = anyhow!("Windows has no H.264 decoder");
+            all.into_iter()
+                .find_map(|a| {
+                    let made = a.ActivateObject::<IMFTransform>().map_err(Into::into).and_then(|mft| {
+                        // Pieces of the stream as they come, which may begin and end in a picture.
+                        let t = MFCreateMediaType()?;
+                        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                        t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264_ES)?;
+                        if let Some((n, d)) = info.fps {
+                            // What it gives pictures without a time of their own.
+                            t.SetUINT64(&MF_MT_FRAME_RATE, (n as u64) << 32 | d as u64)?;
+                        }
+                        mft.SetInputType(0, &t, 0).context("the H.264 decoder refused the stream")?;
+                        Ok(mft)
+                    });
+                    made.map_err(|e: anyhow::Error| last = e).ok()
+                })
+                .ok_or(last)?
+        };
+        let mut p = StreamPictures { frames: Box::new(frames), mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: VecDeque::new(), last: None, from: 0.0, ended: false, fresh: true, decoded: false, refused: None };
+        // (It may offer a format before it has seen the stream, and wants one set then.)
+        let _ = p.choose_output();
+        // SAFETY: valid decoder.
+        unsafe {
+            p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        }
+        while p.ready.len() < 2 && !p.ended {
+            p.step()?;
+        }
+        let Some(first) = p.ready.front() else { return Err(p.refused.unwrap_or_else(|| anyhow!("no picture came out"))) };
+        let first_info = first.2.clone();
+        p.info.fps = p.info.fps.or_else(|| {
+            let apart = p.ready.get(1)?.1 - first.1;
+            let r = (apart > 0.0).then(|| crate::convert::snap_rate(crate::types::Rational::new((90_000.0 / apart).round() as i64, 90_000)))?;
+            Some((r.num as u32, r.den as u32))
+        });
+        p.now.fps = p.info.fps;
+        p.info = VideoInfo { fps: p.info.fps, ..first_info };
+        Ok(Some(p))
+    }
+
+    /// Seconds.
+    pub fn duration(&self) -> Option<f64> {
+        self.frames.duration.map(|d| d + self.info.frame())
+    }
+
+    /// The next picture (see [`StreamPictures::info`]) and its time, `None` at the end.
+    pub fn next(&mut self) -> Result<Option<(Vec<u8>, f64)>> {
+        while !self.ended && self.ready.front().is_none_or(|p| p.1.is_nan()) {
+            self.step()?;
+        }
+        if let Some(p) = self.ready.front_mut().filter(|p| p.1.is_nan()) {
+            p.1 = self.from;
+            self.from += self.now.frame();
+        }
+        match self.ready.pop_front() {
+            Some((data, time, info)) => {
+                self.info = VideoInfo { fps: self.info.fps, ..info };
+                Ok(Some((data, time)))
+            }
+            None if !self.decoded => self.refused.take().map_or(Ok(None), Err),
+            None => Ok(None),
+        }
+    }
+
+    /// Goes to the last key frame at or before `secs`.
+    pub fn seek(&mut self, secs: f64) -> Result<()> {
+        // SAFETY: valid decoder.
+        unsafe {
+            self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0)?;
+            self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        }
+        self.ready.clear();
+        self.last = None;
+        self.fresh = true;
+        self.ended = self.duration().is_some_and(|d| secs >= d);
+        self.frames.seek(secs)
+    }
+
+    /// Decodes another piece, or what is left at the end.
+    fn step(&mut self) -> Result<()> {
+        let Some((mut data, time)) = self.frames.next()? else {
+            self.ended = true;
+            // A mark between two pictures: nothing more belongs to the last.
+            let given = self.give(&[0, 0, 0, 1, 9, 0xF0], None);
+            // SAFETY: valid decoder.
+            unsafe {
+                self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
+                self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?;
+            }
+            return given.and_then(|()| self.collect()).or_else(|e| self.pass_over(e));
+        };
+        if std::mem::take(&mut self.fresh) {
+            // From the key frame on. The time is that of the first picture beginning in the piece,
+            // which may be another.
+            let mut other = false;
+            let key = data.windows(5).position(|w| {
+                let kind = if w[..3] == [0, 0, 1] { w[3] & 31 } else { 0 };
+                // (A slice's first bit says that it begins with the first block.)
+                other |= (1..=5).contains(&kind) && w[4] & 0x80 != 0;
+                kind == 7
+            });
+            data.drain(..key.unwrap_or(0));
+            self.from = time;
+            if key.is_some() && other {
+                return self.give(&data, None).or_else(|e| self.pass_over(e));
+            }
+        }
+        self.give(&data, Some(time)).or_else(|e| self.pass_over(e))
+    }
+
+    /// A damaged piece: what follows may be good, as FFmpeg takes it.
+    fn pass_over(&mut self, e: anyhow::Error) -> Result<()> {
+        log::debug!("{}: {e:#}", self.info.codec);
+        self.refused.get_or_insert(e);
+        Ok(())
+    }
+
+    fn give(&mut self, data: &[u8], time: Option<f64>) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: a sample with one memory buffer, handed to the decoder.
+        let s = unsafe {
+            let buf = MFCreateMemoryBuffer(data.len() as u32)?;
+            let mut p = std::ptr::null_mut();
+            buf.Lock(&mut p, None, None)?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+            buf.Unlock()?;
+            buf.SetCurrentLength(data.len() as u32)?;
+            let s = MFCreateSample()?;
+            s.AddBuffer(&buf)?;
+            if let Some(t) = time {
+                s.SetSampleTime((t * 1e7).round() as i64 + EARLY)?;
+            }
+            s
+        };
+        loop {
+            // SAFETY: valid decoder and sample.
+            match unsafe { self.mft.ProcessInput(0, &s, 0) } {
+                Ok(()) => return self.collect(),
+                Err(e) if e.code() == MF_E_NOTACCEPTING => {
+                    let before = self.ready.len();
+                    self.collect()?;
+                    if self.ready.len() == before {
+                        bail!("the decoder takes nothing more");
+                    }
+                }
+                Err(e) => return Err(e).context("decoding"),
+            }
+        }
+    }
+
+    /// NV12, as the decoder now gives it.
+    fn choose_output(&mut self) -> Result<()> {
+        // SAFETY: valid decoder and types.
+        unsafe {
+            let t = (0..).map_while(|i| self.mft.GetOutputAvailableType(0, i).ok()).find(|t| t.GetGUID(&MF_MT_SUBTYPE) == Ok(MFVideoFormat_NV12)).ok_or_else(|| anyhow!("no NV12 pictures"))?;
+            self.mft.SetOutputType(0, &t, 0)?;
+            let info = self.mft.GetOutputStreamInfo(0)?;
+            self.provides_samples = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32) != 0;
+            self.out_size = info.cbSize;
+            let (fps, bt709, full_range) = (self.now.fps, self.now.bt709, self.now.full_range);
+            self.now = VideoInfo { fps, bt709, full_range, ..super::decode::picture_format(&t, self.now.codec.clone())? };
+        }
+        Ok(())
+    }
+
+    /// Takes every picture that is done.
+    fn collect(&mut self) -> Result<()> {
+        let mut changes = 0;
+        loop {
+            // SAFETY: the output buffer and sample are valid for the call.
+            unsafe {
+                let sample = if self.provides_samples {
+                    None
+                } else {
+                    let s = MFCreateSample()?;
+                    s.AddBuffer(&MFCreateMemoryBuffer(self.out_size.max(1))?)?;
+                    Some(s)
+                };
+                let mut b = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(sample), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
+                let mut status = 0;
+                let r = self.mft.ProcessOutput(0, &mut b, &mut status);
+                let sample = ManuallyDrop::take(&mut b[0].pSample);
+                drop(ManuallyDrop::take(&mut b[0].pEvents));
+                match r {
+                    Ok(()) => {}
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
+                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                        changes += 1;
+                        if changes > 8 {
+                            bail!("the decoder keeps changing what it gives");
+                        }
+                        self.choose_output()?;
+                        continue;
+                    }
+                    Err(e) => return Err(e).context("decoding"),
+                }
+                let Some(sample) = sample else { continue };
+                // (Without one it counts from 0.)
+                let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2).map(|t| (t - EARLY) as f64 / 1e7);
+                let time = told.or(self.last.map(|l| l + self.now.frame()));
+                if let (None, Some(t)) = (self.last, time) {
+                    let frame = self.now.frame();
+                    self.ready.iter_mut().rev().zip(1..).for_each(|(p, n)| p.1 = t - n as f64 * frame);
+                }
+                let mb = sample.ConvertToContiguousBuffer()?;
+                let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
+                mb.Lock(&mut p, None, Some(&mut len))?;
+                let data = std::slice::from_raw_parts(p, len as usize).to_vec();
+                mb.Unlock()?;
+                let need = self.now.stride as usize * self.now.coded_height as usize * 3 / 2;
+                if data.len() < need {
+                    bail!("a picture of {} bytes, {need} expected", data.len());
+                }
+                (self.last, self.decoded) = (time, true);
+                self.ready.push_back((data, time.unwrap_or(f64::NAN), self.now.clone()));
+            }
+        }
+    }
+}

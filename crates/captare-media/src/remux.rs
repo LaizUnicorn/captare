@@ -1816,6 +1816,10 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
     }
     match tag {
         "mp4v" | "DIVX" | "XVID" | "FMP4" => "mpeg4",
+        "mp4v.6A" | "m1v " | "m1v1" | "mpeg" | "mp1v" => "mpeg1video",
+        "mp4v.60" | "mp4v.61" | "mp4v.62" | "mp4v.63" | "mp4v.64" | "mp4v.65" | "m2v1" | "mp2v" | "AVmp" | "xdhd" | "xdh2" => "mpeg2video",
+        // Camcorders' kinds of MPEG-2: HDV, IMX, XDCAM HD422 and EX.
+        t if t.len() == 4 && ["hdv", "mx3", "mx4", "mx5", "xd5", "xdv"].contains(&t.get(..3).unwrap_or_default()) => "mpeg2video",
         "jpeg" | "mjpa" | "AVDJ" | "dmb1" => "mjpeg",
         "s263" | "h263" | "H263" => "h263",
         "apch" | "apcn" | "apcs" | "apco" | "ap4h" | "ap4x" => "prores",

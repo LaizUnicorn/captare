@@ -218,6 +218,10 @@ fn filter_unscaled_repacks() {
         let opt = ScaleOptions { matrix: ColorMatrix::Bt709, src_full_range: true, ..Default::default() };
         check(&ff, &s, w, h, PixelFormat::Bgra, Filter::Bicubic, opt, Some("setparams=colorspace=bt709:range=pc"), 0);
     }
+    for (w, h) in [(1920, 1080), (173, 98), (14, 8), (17, 6)] {
+        let s = source(&ff, "testsrc2", PixelFormat::yuv(1, 0, 8), w, h);
+        check(&ff, &s, w, h, PixelFormat::Bgra, Filter::Bicubic, ScaleOptions::default(), None, 0);
+    }
     let s = source(&ff, "testsrc2", PixelFormat::Yuv420p, 174, 97);
     check(&ff, &s, 174, 97, PixelFormat::Bgra, Filter::Bicubic, ScaleOptions::default(), None, 0);
     let s = source(&ff, "testsrc2", PixelFormat::Yuv444p, 174, 98);
@@ -237,10 +241,7 @@ fn filter_decoder_layouts() {
         for (src, w, h) in [("testsrc2", 1280, 720), ("mandelbrot", 173, 97)] {
             let s = source(&ff, src, sf, w, h);
             let opt = ScaleOptions::default();
-            // swscale has converters of its own for 8-bit 4:2:2 at the same size.
-            if sf != yuv(1, 0, 8) {
-                check(&ff, &s, w, h, PixelFormat::Bgra, Filter::Bicubic, opt, None, 0);
-            }
+            check(&ff, &s, w, h, PixelFormat::Bgra, Filter::Bicubic, opt, None, 0);
             check(&ff, &s, w, h, PixelFormat::Yuv420p, Filter::Bicubic, opt, None, 0);
             check(&ff, &s, 320, 180, PixelFormat::Bgra, Filter::Bicubic, opt, Some("scale=320:180:flags=bicubic"), 0);
             check(&ff, &s, 321, 181, PixelFormat::Bgra, Filter::Bicubic, opt, Some("scale=321:181:flags=bicubic"), 0);

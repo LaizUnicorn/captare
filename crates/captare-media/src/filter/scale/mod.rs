@@ -169,8 +169,9 @@ enum Mode {
     Dither(bool),
     Yuv420pToNv12,
     Nv12ToYuv420p,
-    /// swscale's special unscaled YUV 4:2:0 -> RGB converter (`ff_yuv2rgb_get_func_ptr`).
-    Yuv420pToBgra(Box<Yuv2Rgb>),
+    /// swscale's special unscaled YUV 4:2:0 and 4:2:2 -> RGB converter
+    /// (`ff_yuv2rgb_get_func_ptr`), and how far the chroma rows are halved.
+    YuvToBgra(Box<Yuv2Rgb>, u32),
     General(Box<Plan>),
 }
 
@@ -263,9 +264,9 @@ impl Scaler {
             Mode::Yuv420pToNv12
         } else if unscaled && src_fmt == PixelFormat::Nv12 && dst_fmt == PixelFormat::Yuv420p {
             Mode::Nv12ToYuv420p
-        } else if unscaled && src_fmt == PixelFormat::Yuv420p && dst_fmt == PixelFormat::Bgra && dst_h & 1 == 0 {
+        } else if unscaled && (src_fmt == PixelFormat::Yuv420p || src_fmt == PixelFormat::yuv(1, 0, 8)) && dst_fmt == PixelFormat::Bgra && dst_h & 1 == 0 {
             let table = opts.matrix.coeffs();
-            Mode::Yuv420pToBgra(Box::new(Yuv2Rgb::new(table, opts.src_full_range)))
+            Mode::YuvToBgra(Box::new(Yuv2Rgb::new(table, opts.src_full_range)), src_fmt.chroma().1)
         } else {
             Mode::General(Box::new(Plan::new(src_w, src_h, src_fmt, dst_w, dst_h, dst_fmt, filter, &opts)?))
         };
@@ -355,7 +356,7 @@ impl Scaler {
                     }
                 }
             }
-            Mode::Yuv420pToBgra(c) => {
+            &Mode::YuvToBgra(ref c, down) => {
                 let (w, h) = (self.dst_w as usize, self.dst_h as usize);
                 let cw = w.div_ceil(2);
                 let stride = out.strides[0];
@@ -363,7 +364,7 @@ impl Scaler {
                 par_rows(n, h, &mut out.planes[0], stride, |rows, o| {
                     for (k, y) in rows.enumerate() {
                         let d = &mut o[k * stride..k * stride + w * 4];
-                        let (py, pu, pv) = (s.row(0, y, w), s.row(1, y >> 1, cw), s.row(2, y >> 1, cw));
+                        let (py, pu, pv) = (s.row(0, y, w), s.row(1, y >> down, cw), s.row(2, y >> down, cw));
                         if w >= 16 {
                             output::yuv420_bgra_ssse3(c, py, pu, pv, d);
                         } else {

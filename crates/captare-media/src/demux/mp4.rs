@@ -781,6 +781,10 @@ fn make_track(t: &Trak) -> Track {
     {
         tag = format!("mp4a.{oti:02X}");
     }
+    // MPEG-1 and MPEG-2 video.
+    if let (b"mp4v", Some(oti @ (0x60..=0x65 | 0x6A))) = (&s.format, s.oti) {
+        tag = format!("mp4v.{oti:02X}");
+    }
     Track { codec, kind, time_base: Rational::new(1, t.time_scale.max(1)), extradata: s.extradata, duration: (t.duration > 0).then_some(t.duration), codec_tag: tag }
 }
 

@@ -127,4 +127,32 @@ impl Demuxer {
             Demuxer::Mkv(r) => r.seek(secs),
         }
     }
+
+    /// [`Demuxer::seek`] to where the pictures of `track` can be shown from `secs` on. An MP4's
+    /// keyframe is found by when it is decoded (as FFmpeg does), and may be shown after `secs`.
+    pub fn seek_shown(&mut self, secs: f64, track: usize) -> Result<()> {
+        self.seek(secs)?;
+        let Some(tb) = self.tracks().get(track).map(|t| t.time_base) else { return Ok(()) };
+        if self.is_matroska() {
+            return Ok(());
+        }
+        let mut at = secs;
+        while at > 0.0 {
+            let first = loop {
+                match self.next()? {
+                    Some((p, _)) if p.track != track => {}
+                    p => break p.map(|p| p.0.pts as f64 * tb.num as f64 / tb.den as f64),
+                }
+            };
+            let late = first.map_or(0.0, |t| t - secs);
+            if late > 1e-6 {
+                at = (at - late.max(0.01)).max(0.0);
+            }
+            self.seek(at)?;
+            if late <= 1e-6 {
+                break;
+            }
+        }
+        Ok(())
+    }
 }
