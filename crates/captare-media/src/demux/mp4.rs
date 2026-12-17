@@ -4,7 +4,7 @@
 //! Follows FFmpeg's libavformat/mov.c (the box readers for moov, trak, mdhd, hdlr, stsd and
 //! its sample entries, stts, ctts, stss, stsc, stsz / stz2, stco / co64, elst, esds, dOps,
 //! dfLa, moof / traf / tfhd / tfdt / trun; `mov_build_index`, `mov_fix_index` (the advanced
-//! edit list), `mov_find_next_sample`, `mov_finalize_packet`, `mov_seek_stream` /
+//! edit list), `mov_update_sample_durations`, `mov_find_next_sample`, `mov_finalize_packet`, `mov_seek_stream` /
 //! `mov_read_seek` with seek_streams_individually), libavformat/isom.c
 //! (`ff_mp4_read_dec_config_descr`), libavformat/seek.c (`ff_index_search_timestamp`),
 //! libavformat/demux.c (`update_stream_timings`, for the duration) and libavcodec/mpeg4audio.c
@@ -67,6 +67,8 @@ struct Stsd {
     colr: Option<ColorInfo>,
     fiel: Option<FieldOrder>,
     lpcm_flags: Option<u32>,
+    /// The vpcC box's contents.
+    vpcc: Vec<u8>,
 }
 
 /// Per-track parse state (FFmpeg's `MOVStreamContext`).
@@ -110,6 +112,8 @@ struct Trak {
     edit_shift: Option<i64>,
     /// See [`Mp4Reader::edited`]; set by `fix_index`.
     edited: Vec<Vec<(i64, i64)>>,
+    /// The first decoding times as stored, without the edit list.
+    stored_dts: Vec<i64>,
     bit_rate: u64,
     current: usize,
     /// `first_discard_sample` / `last_discard_sample` (0 = not set), in samples.
@@ -244,6 +248,67 @@ impl<R: Read + Seek> Mp4Reader<R> {
         self.traks.get(track).map_or(&[], |t| if t.edited.len() > 1 { &t.edited } else { &[] })
     }
 
+    /// The track's samples in the order they are stored in, with the times of their packets.
+    #[cfg(feature = "platform")]
+    pub fn stored_pictures(&self, track: usize) -> Vec<super::shown::Stored> {
+        let Some(t) = self.traks.get(track) else { return Vec::new() };
+        let next = |i: usize| t.index.get(i + 1).map_or(t.duration, |n| n.ts);
+        let one = |(i, s): (usize, &Sample)| {
+            let (offset, duration) = match s.tts {
+                Some((o, d)) => (if t.has_ctts { t.dts_shift.saturating_add(o) } else { 0 }, if t.has_stts { d } else { 0 }),
+                None => (0, 0),
+            };
+            let duration = if duration == 0 && !(t.has_ctts && s.tts.is_some()) { (next(i).saturating_sub(s.ts)).max(0) } else { duration };
+            super::shown::Stored { pts: s.ts.saturating_add(offset), dts: s.ts, duration, keyframe: s.keyframe, hidden: s.discard }
+        };
+        t.index.iter().enumerate().map(one).collect()
+    }
+
+    /// The first 64 KiB of a stored sample; none when the file can't be read there.
+    #[cfg(feature = "worker")]
+    pub fn start_of(&mut self, track: usize, sample: usize) -> Option<Vec<u8>> {
+        let s = self.traks.get(track)?.index.get(sample)?;
+        let mut data = vec![0; s.size.min(1 << 16) as usize];
+        self.r.seek(SeekFrom::Start(s.pos)).ok()?;
+        self.r.read_exact(&mut data).ok()?;
+        Some(data)
+    }
+
+    /// Where the track plays on from the place it was moved to: how many of its shown samples
+    /// are stored before that, and the first time shown in the same part of its edit list.
+    pub fn plays_on(&self, track: usize) -> Option<(usize, i64)> {
+        let t = self.traks.get(track)?;
+        let part = t.index.get(t.current)?.part;
+        let before = t.index[..t.current].iter().filter(|s| !s.discard).count();
+        let pts = |s: &Sample| s.ts.saturating_add(if t.has_ctts { s.tts.map_or(0, |(o, _)| t.dts_shift.saturating_add(o)) } else { 0 });
+        let first = t.index[t.current..].iter().take_while(|s| s.part == part).filter(|s| !s.discard).map(pts).min()?;
+        Some((before, first))
+    }
+
+    /// The rate FFmpeg takes the track's pictures to be made in, see [`super::rate`].
+    #[cfg(feature = "platform")]
+    pub fn guessed_rate(&self, track: usize) -> Option<Rational> {
+        self.rate_by(track, super::rate::guess)
+    }
+
+    /// The rate a video track's pictures are made in (FFmpeg's `r_frame_rate`).
+    #[cfg(feature = "platform")]
+    pub fn made_rate(&self, track: usize) -> Option<Rational> {
+        self.rate_by(track, super::rate::made)
+    }
+
+    #[cfg(feature = "platform")]
+    fn rate_by(&self, track: usize, rate: fn(&super::rate::Track) -> Rational) -> Option<Rational> {
+        let (t, i) = (self.traks.get(track)?, self.tracks.get(track)?);
+        let TrackKind::Video { frame_rate: Some(average), .. } = i.kind else { return None };
+        let packets: Vec<(i64, i64)> = self.stored_pictures(track).iter().map(|p| (p.dts, p.duration)).collect();
+        let first: Vec<i64> = packets.iter().take(100).map(|p| p.0).collect();
+        let stored = if t.stored_dts.is_empty() { &first } else { &t.stored_dts };
+        let h264 = i.codec == Codec::H264;
+        let codec = if h264 { crate::colour::h264_rate(&i.extradata).map(|(n, d)| Rational::new(n as i64, d as i64)) } else { None };
+        Some(rate(&super::rate::Track { tb: i.time_base, stored, packets: &packets, average, codec, h264, unreliable: h264 || i.codec == Codec::Hevc }))
+    }
+
     /// The muxer settings that reproduce this track's sample entry when remuxing (what
     /// ffmpeg carries over from the demuxer to movenc with `-c copy`).
     pub fn mux_options(&self, track: usize) -> Mp4TrackOptions {
@@ -258,6 +323,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
             cpb: None,
             language: t.language.clone(),
             handler_name: t.handler_name.clone(),
+            vpcc: s.vpcc,
         }
     }
 
@@ -672,7 +738,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
             (Some(end), Some(n)) => (n as i64 - end).clamp(0, n as i64) as u32,
             _ => 0,
         };
-        let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable };
+        let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable, hidden: s.discard };
         Ok(Some((Packet { track: ti, pts, dts, duration, keyframe: s.keyframe, data }, extra)))
     }
 
@@ -1236,6 +1302,7 @@ fn parse_entry_children(d: &[u8], s: &mut Stsd) -> Result<()> {
                     s.extradata = body.to_vec();
                 }
             }
+            b"vpcC" => s.vpcc = body.to_vec(),
             b"esds" => read_esds(body, s)?,
             b"wave" => parse_entry_children(body, s)?,
             b"dOps" => {
@@ -1524,7 +1591,29 @@ fn build_index(t: &mut Trak, movie_ts: i64, file_size: u64) {
         log::warn!("mp4: track {}: timestamps out of range, ignoring the edit list", t.track_id);
         t.edit_shift = Some(0);
     } else if !t.elst.is_empty() {
+        t.stored_dts = t.index.iter().take(100).map(|s| s.ts).collect();
         fix_index(t, is_audio, audio_codec(&stsd) == Codec::Vorbis);
+    }
+    if t.handler == *b"vide" {
+        durations_as_shown(t);
+    }
+}
+
+/// `mov_update_sample_durations`: in a file whose pictures don't all last as long, each lasts
+/// until the next one shown, not until the next one stored.
+fn durations_as_shown(t: &mut Trak) {
+    if !t.has_ctts || t.stts.len() < 2 || t.index.len() < 2 {
+        return;
+    }
+    let pts = |s: &Sample| s.tts.and_then(|(o, _)| s.ts.checked_add(t.dts_shift.checked_add(o)?));
+    let Some(mut shown) = t.index.iter().enumerate().map(|(i, s)| Some((pts(s)?, i))).collect::<Option<Vec<_>>>() else { return };
+    shown.sort_unstable();
+    let last = |w: &[(i64, usize)]| w[1].0.checked_sub(w[0].0).filter(|d| (1..=u32::MAX as i64).contains(d));
+    let Some(lasts) = shown.windows(2).map(last).collect::<Option<Vec<_>>>() else { return };
+    for (&(_, i), d) in shown.iter().zip(lasts) {
+        if let Some(tts) = &mut t.index[i].tts {
+            tts.1 = d;
+        }
     }
 }
 

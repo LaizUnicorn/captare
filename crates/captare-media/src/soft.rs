@@ -101,7 +101,8 @@ impl Dec {
 
 #[allow(clippy::large_enum_variant)] // one per open file
 enum Source {
-    File { demux: Demuxer, track: usize, tb: Rational },
+    /// And where the clips after the first begin, see [`crate::demux::clips`].
+    File { demux: Demuxer, track: usize, tb: Rational, begins: Vec<i64> },
     /// The first pictures of an MPEG transport or program stream.
     Stream(Box<Frames>),
     /// MPEG-1 or MPEG-2 in one of these or in an AVI.
@@ -121,10 +122,12 @@ struct Given {
 impl Source {
     fn next(&mut self) -> Result<Option<Given>> {
         match self {
-            Source::File { demux, track, tb } => {
+            Source::File { demux, track, tb, begins } => {
                 while let Some((p, _)) = demux.next()? {
                     if p.track == *track {
                         let (part, hidden) = demux.last_packet();
+                        // A clip joined on counts as another part.
+                        let part = part + begins.partition_point(|b| *b <= p.dts) as u32;
                         return Ok(Some(Given { time: p.pts as f64 * tb.num as f64 / tb.den as f64, data: p.data, part, hidden, stamp: Stamp::default() }));
                     }
                 }
@@ -206,6 +209,10 @@ pub fn deeper_file(path: &Path) -> bool {
     };
     let Some(i) = d.tracks().iter().position(|t| t.is_video()) else { return false };
     let t = d.tracks()[i].clone();
+    // The computer's decoders go on where a joined file's next clip begins.
+    if !crate::demux::clips::begins(&mut d, i).is_empty() {
+        return true;
+    }
     deeper(&t, || {
         while let Ok(Some((p, _))) = d.next() {
             if p.track == i {
@@ -223,13 +230,15 @@ impl SoftPictures {
         let (source, dec, (width, height), fps, codec) = match Demuxer::open(path)? {
             Some(demux) => {
                 let Some(track) = demux.tracks().iter().position(|t| t.is_video()) else { return Ok(None) };
+                let mut demux = demux;
+                let begins = crate::demux::clips::begins(&mut demux, track);
                 let t = &demux.tracks()[track];
                 let TrackKind::Video { width, height, frame_rate } = t.kind else { return Ok(None) };
                 let codec = crate::remux::codec_name(t);
                 let Some(dec) = Dec::new(codec, &t.extradata)? else { return Ok(None) };
                 let tb = t.time_base;
                 let fps = frame_rate.filter(|f| f.num > 0 && f.den > 0).map(|f| (f.num as u32, f.den as u32));
-                (Source::File { demux, track, tb }, dec, (width, height), fps, codec)
+                (Source::File { demux, track, tb, begins }, dec, (width, height), fps, codec)
             }
             None => match Frames::open_video(path)? {
                 Some(f) if matches!(f.format, Format::Video("hevc")) => {

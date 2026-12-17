@@ -285,10 +285,11 @@ impl Reader {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
             let edits = mp4_edits(abs).unwrap_or_default();
-            let reader = if edits.boxes.is_empty() {
+            let hidden = !edits.changes.is_empty();
+            let reader = if !hidden {
                 MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs)
             } else {
-                MFCreateSourceReaderFromByteStream(&super::stream::without_edit_lists(abs, edits.boxes)?, &attrs)
+                MFCreateSourceReaderFromByteStream(&super::stream::without_edit_lists(abs, edits.changes)?, &attrs)
             }
             .with_context(|| format!("Windows cannot open {}", path.display()))?;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
@@ -318,6 +319,9 @@ impl Reader {
                 if d > 0 {
                     r.duration = Some(d as f64 / 1e7);
                 }
+            }
+            if hidden && let Ok(Some(d)) = crate::demux::any::Demuxer::open(abs) {
+                r.duration = d.duration().or(r.duration);
             }
             r.video_shift = video_shift(abs, edits.video);
             r.audio_shift = edits.audio.start - edits.audio.delay;
@@ -539,9 +543,24 @@ impl Reader {
             return self.seek_stream(secs, video, audio);
         }
         if let Some(p) = &mut self.plan {
-            // The last picture shown at or before `secs`.
-            let all = p.edits.iter().enumerate().flat_map(|(k, e)| e.iter().enumerate().map(move |(i, t)| ((k, i), t.1)));
-            p.at = all.filter(|(_, t)| *t <= secs + 1e-6).max_by(|a, b| a.1.total_cmp(&b.1)).map_or((0, 0), |(at, _)| at);
+            // Into the part FFmpeg's demuxer goes to.
+            p.at = (0, 0);
+            if secs > 0.0
+                && let Some(mut d) = crate::demux::any::Demuxer::open(&self.file)?
+                && let Some(track) = d.tracks().iter().position(|t| t.is_video())
+            {
+                d.seek_shown(secs, track)?;
+                let tb = d.tracks()[track].time_base.as_f64();
+                let (mut before, first) = d.plays_on(track).unwrap_or((usize::MAX, 0));
+                p.at = (p.edits.len(), 0);
+                for (k, e) in p.edits.iter().enumerate() {
+                    if before < e.len() {
+                        p.at = (k, e.iter().position(|t| t.1 >= first as f64 * tb - 1e-6).unwrap_or(0));
+                        break;
+                    }
+                    before -= e.len();
+                }
+            }
             p.jump = true;
             self.video_done = false;
             return Ok(());
@@ -558,6 +577,34 @@ impl Reader {
         let rate = self.audio.as_ref().map_or(0.0, |a| a.sample_rate as f64);
         self.audio_left = self.audio_len.map(|l| (l * rate).round() as u64);
         self.audio_landed = secs > 0.0;
+        self.first_picture = None;
+        if !self.go_to(media, secs)? {
+            return Ok(());
+        }
+        self.video_done = !video;
+        self.audio_done = !audio;
+        // Windows goes by the decoding times: it can land on a key frame whose picture comes after
+        // `secs`, with pictures before it that need the key frame before (HEVC's open GOPs).
+        if video && media > 0.0 {
+            for earlier in [0.0, 0.2].into_iter().chain(crate::demux::start::EARLIER) {
+                let from = (media - earlier).max(0.0);
+                if earlier > 0.0 && !self.go_to(from, secs)? {
+                    return Ok(());
+                }
+                (self.video_done, self.audio_done) = (false, !audio);
+                let p = self.next_by_windows()?;
+                if from == 0.0 || p.as_ref().is_some_and(|p| p.time <= secs) || p.is_none() && self.duration.is_some_and(|d| secs >= d) {
+                    self.video_done = p.is_none();
+                    self.first_picture = p;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Move Windows' reader to `media`; false past the end.
+    fn go_to(&mut self, media: f64, secs: f64) -> Result<bool> {
         let pos = PROPVARIANT::from((media * 1e7) as i64);
         // SAFETY: valid reader and position.
         if let Err(e) = unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) } {
@@ -565,13 +612,11 @@ impl Reader {
             if self.duration.is_some_and(|d| secs >= d) {
                 self.video_done = true;
                 self.audio_done = true;
-                return Ok(());
+                return Ok(false);
             }
             return Err(e).context("seeking");
         }
-        self.video_done = !video;
-        self.audio_done = !audio;
-        Ok(())
+        Ok(true)
     }
 
     fn read(&mut self, stream: u32) -> Result<Option<(Vec<u8>, f64)>> {
@@ -645,9 +690,21 @@ impl Reader {
         if self.video_done || self.video.is_none() {
             return Ok(None);
         }
-        if let Some(p) = self.first_picture.take() {
-            return Ok(Some(p));
+        loop {
+            let p = match self.first_picture.take() {
+                Some(p) => Some(p),
+                None => self.next_by_windows()?,
+            };
+            // Pictures before the start (an edit list cutting into a GOP) are not shown.
+            // Windows' times are rounded to 100 ns.
+            if p.as_ref().is_some_and(|p| p.time < -1e-5) {
+                continue;
+            }
+            return Ok(p.map(|p| Picture { time: p.time.max(0.0), ..p }));
         }
+    }
+
+    fn next_by_windows(&mut self) -> Result<Option<Picture>> {
         let planned = self.plan.is_some();
         let read = match if planned {
             self.next_planned()
@@ -884,7 +941,7 @@ impl PacketSound {
             },
         };
         let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), crate::decode::first_packets(&t), demux.is_matroska());
-        let samples = crate::decode::PacketSamples::new(&t, demux.is_matroska());
+        let samples = crate::decode::PacketSamples::new(&t);
         let duration = demux.duration();
         Ok(Some(PacketSound { demux, track, dec, trim, samples, pending: Default::default(), ended: false, given: false, info, duration }))
     }
@@ -923,6 +980,10 @@ impl PacketSound {
                             && d.update(&mut self.info)
                         {
                             self.trim.reformat(self.info.sample_rate, self.info.channels);
+                        }
+                        if !matches!(self.dec, SoundDec::Mf(_)) {
+                            let gave = if matches!(self.dec, SoundDec::Own(_)) { s.len() / self.info.channels.max(1) as usize } else { samples as usize };
+                            self.trim.follow(pkt.pts as f64 * tb.as_f64(), gave, tb.as_f64());
                         }
                         self.pending.push_back(s);
                     }
@@ -976,8 +1037,9 @@ struct Edit {
 struct Edits {
     video: Edit,
     audio: Edit,
-    /// Where the names of the file's `edts` boxes stand; none when no list moves anything.
-    boxes: Vec<u64>,
+    /// What hides the lists from Windows: its `edts` boxes renamed, and the lengths of the
+    /// file and its tracks as without them. None when no list moves anything.
+    changes: Vec<super::stream::Change>,
 }
 
 /// Seconds to take off the picture times the file stores: FFmpeg starts with the first picture
@@ -1059,12 +1121,14 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
     });
     let mut e = Edits::default();
     let (mut lists, mut moves) = (Vec::new(), false);
+    // Each track's header, and how long the track stored is, in seconds.
+    let mut tracks: Vec<(&[u8], f64)> = Vec::new();
     let (mut got_v, mut got_a) = (false, false);
     for (kind, trak) in boxes(&moov) {
         if kind != b"trak" {
             continue;
         }
-        lists.extend(boxes(trak).iter().filter(|(kind, _)| *kind == b"edts").map(|(kind, _)| moov_at + (kind.as_ptr() as usize - moov.as_ptr() as usize) as u64));
+        lists.extend(boxes(trak).iter().filter(|(kind, _)| *kind == b"edts").map(|(kind, _)| (moov_at + (kind.as_ptr() as usize - moov.as_ptr() as usize) as u64, b"free".to_vec())));
         let Some(mdia) = child(trak, b"mdia") else { continue };
         let Some(hdlr) = child(mdia, b"hdlr") else { continue };
         let Some(mdhd) = child(mdia, b"mdhd") else { continue };
@@ -1072,6 +1136,11 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
         let timescale = if mdhd.first() == Some(&1) { u32::from_be_bytes(mdhd.get(20..24)?.try_into().ok()?) } else { u32::from_be_bytes(mdhd.get(12..16)?.try_into().ok()?) };
         if timescale == 0 {
             continue;
+        }
+        if let Some(tkhd) = child(trak, b"tkhd") {
+            let at = if mdhd.first() == Some(&1) { 24..32 } else { 16..20 };
+            let len = mdhd.get(at).map_or(0, |d| d.iter().fold(0u64, |n, b| n << 8 | *b as u64));
+            tracks.push((tkhd, len as f64 / timescale as f64));
         }
         let mut edit = Edit::default();
         if let Some(elst) = child(trak, b"edts").and_then(|edts| child(edts, b"elst")) {
@@ -1110,7 +1179,21 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
         }
     }
     if moves {
-        e.boxes = lists;
+        if let (Some(mvhd), Some(scale)) = (child(&moov, b"mvhd"), movie_scale) {
+            let secs = tracks.iter().map(|t| t.1).fold(0.0, f64::max);
+            for (body, at, secs) in tracks.iter().map(|(t, s)| (*t, 20, *s)).chain([(mvhd, 16, secs)]) {
+                // Version 1 has 8 bytes for each time.
+                let (at, wide) = if body.first() == Some(&1) { (at + 8, true) } else { (at, false) };
+                let Some(was) = body.get(at..at + if wide { 8 } else { 4 }) else { continue };
+                let was_len = was.iter().fold(0u64, |n, b| n << 8 | *b as u64);
+                let len = (secs * scale as f64).ceil() as u64;
+                if len > was_len && (wide || len < u32::MAX as u64) {
+                    let new = if wide { len.to_be_bytes().to_vec() } else { (len as u32).to_be_bytes().to_vec() };
+                    lists.push((moov_at + (was.as_ptr() as usize - moov.as_ptr() as usize) as u64, new));
+                }
+            }
+        }
+        e.changes = lists;
     }
     (got_v || got_a).then_some(e)
 }
@@ -1211,7 +1294,7 @@ mod tests {
             let f = dir.path().join(name);
             run(&ff, &[&["-f", "lavfi", "-i", "testsrc2=size=160x120:rate=30:duration=2", "-pix_fmt", "yuv420p", "-c:v", "libx264"], &args[..], &[f.to_str().unwrap()]].concat());
             let e = mp4_edits(&f).unwrap();
-            assert!(e.video.start == 0.0 && e.video.delay == 0.0 && e.boxes.is_empty(), "{name}: {e:?}");
+            assert!(e.video.start == 0.0 && e.video.delay == 0.0 && e.changes.is_empty(), "{name}: {e:?}");
             let want = demuxed(&f, true).iter().map(|(t, _)| *t).fold(f64::MAX, f64::min);
             assert!(start.is_nan() || want == start, "{name}: {want}");
             let mut r = Reader::open(&f, true, false).unwrap();
@@ -1247,7 +1330,7 @@ mod tests {
         for name in ["full.mp4", "cut.mp4", "cut.mov", "fragments.mp4", "hevc.mp4", "late.mp4"] {
             let f = path(name);
             let e = mp4_edits(&f).unwrap();
-            assert!(!e.boxes.is_empty(), "{name}: {e:?}");
+            assert!(!e.changes.is_empty(), "{name}: {e:?}");
             assert_eq!(name == "late.mp4", e.video.delay > 0.6, "{name}: {e:?}");
             for (stream, edit) in [(VIDEO, e.video), (AUDIO, e.audio)] {
                 let ours = demuxed(&f, stream == VIDEO);

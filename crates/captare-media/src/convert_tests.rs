@@ -4,7 +4,7 @@
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use super::*;
-use crate::filter::reftool::{RefFfmpeg, ffmpeg};
+use crate::filter::reftool::{RefFfmpeg, edited, ffmpeg};
 
 /// Captare's ffmpeg arguments for `o` (`build_convert_args` without the progress, protocol
 /// and logging options), input and output included.
@@ -361,7 +361,7 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             }
         }
     }
-    let has_audio = c.o.preset.audio() && !matches!(c.input, "anim.gif" | "sar.mp4" | "bt709.mp4" | "tags.webm" | "vui.mp4");
+    let has_audio = c.o.preset.audio() && !c.input.starts_with("silent") && !matches!(c.input, "anim.gif" | "sar.mp4" | "bt709.mp4" | "tags.webm" | "vui.mp4");
     if has_audio {
         let (sw, sg) = (sound(ff, &want), sound(ff, &got));
         let s = snr(&sw, &sg);
@@ -371,7 +371,9 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             Some(false) => ", packets differ",
             None => "",
         }));
-        assert_eq!(sw.len(), sg.len(), "{label}: sound length");
+        // (A cut Matroska file's holes are within 1 ms, see below.)
+        let rounded = c.input.starts_with("hole") && !c.input.ends_with(".mp4") && c.o.start.is_some();
+        assert!(sw.len().abs_diff(sg.len()) <= if rounded { 48 * 2 } else { 0 }, "{label}: sound length {} and {}", sw.len(), sg.len());
         if s < 30.0 && c.o.start.is_none() && c.o.end.is_none() && c.o.preset.audio() {
             // two lossy encodes of a hard signal (3.0 AAC at 160 kb/s): each against the
             // source instead; ours as close to it as ffmpeg's
@@ -382,6 +384,16 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             let (ours, theirs) = (snr(&src[..n], &sg[..n]), snr(&src[..n], &sw[..n]));
             notes.push(format!("SNR vs source: ours {ours:.1} dB, ffmpeg's {theirs:.1} dB"));
             assert!(ours >= theirs - 0.5, "{label}: SNR vs source ours {ours:.1}, ffmpeg's {theirs:.1}");
+        } else if rounded && s < 30.0 {
+            // Matroska's times are whole milliseconds: FFmpeg cuts the sound at those, ours at
+            // the exact sample. The same sound, then, up to 1 ms (48 samples) apart: in one
+            // block before the hole and one after it.
+            let ch = 2;
+            let near = |w: &[f32], g: &[f32]| (0..=48 * ch).step_by(ch).flat_map(|d| [snr(&w[d..], g), snr(w, &g[d..])]).fold(f64::MIN, f64::max);
+            let (before, after) = (48000 * 2 / 5 * ch, 48000 * 7 / 10 * ch);
+            let (a, b) = (near(&sw[..before], &sg[..before]), near(&sw[after..], &sg[after..]));
+            notes.push(format!("lined up: SNR {a:.1} dB before the hole, {b:.1} dB after"));
+            assert!(a.min(b) >= 25.0, "{label}: lined up SNR {a:.1} and {b:.1}");
         } else {
             assert!(s >= 30.0, "{label}: SNR {s:.1}");
         }
@@ -389,6 +401,15 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             // A/V sync: the sound's first packet time equals ffmpeg's.
             let first = |f: &str| packets(ff, f, "0:a").first().map(|l| l.splitn(3, ',').take(2).collect::<Vec<_>>().join(",")).unwrap_or_default();
             assert_eq!(first(&want), first(&got), "{label}: first sound packet");
+        }
+        if ext != "wav" {
+            // Matroska's times are whole milliseconds: after a hole FFmpeg's and ours are the
+            // same to one.
+            let slack = if c.input.ends_with(".mkv") || c.input.ends_with(".webm") { if ext == "mp4" { 48 } else { 1 } } else { 0 };
+            let times = |f: &str| packets(ff, f, "0:a").iter().map(|l| l.split(',').nth(1).unwrap().trim().parse::<i64>().unwrap()).collect::<Vec<_>>();
+            let (w, g) = (times(&want), times(&got));
+            let other = w.iter().zip(&g).position(|(a, b)| (a - b).abs() > slack);
+            assert!(w.len() == g.len() && other.is_none(), "{label}: times of the sound: {} and {} packets, {:?}", w.len(), g.len(), other.map(|i| (i, w[i], g[i])));
         }
     }
     assert_eq!(dw, dg, "{label}: duration / start");
@@ -1085,5 +1106,154 @@ fn given_files() {
             (o.start, o.end) = (Some(0.5), Some(1.4));
         }
         ours(i, out, &o).unwrap();
+    }
+}
+
+/// Cuts of `f`, whose edit lists hide pictures: FFmpeg's `-c copy` and Captare's own trim, both
+/// on and off a key frame, at the end, at both; a trim of a trim; two trims joined; edits of
+/// several parts. (MOV and MP4; the files are beside `f`.)
+pub(crate) fn cuts(ff: &RefFfmpeg, f: &str) -> Vec<String> {
+    let (stem, ext) = f.rsplit_once('.').unwrap();
+    let mut all = vec![f.to_string()];
+    for (name, at) in [("start", &["-ss", "1.3"][..]), ("key", &["-ss", "1.2"]), ("end", &["-t", "1.7"]), ("both", &["-ss", "0.7", "-t", "1.5"])] {
+        let out = format!("{stem}-ff-{name}.{ext}");
+        ff.run(&[&["-v", "error"][..], at, &["-i", f, "-map", "0", "-c", "copy", &out]].concat());
+        all.push(out);
+    }
+    let stop = AtomicBool::new(false);
+    for (name, from, to) in [("start", 1.3, 3.0), ("key", 1.2, 3.0), ("end", 0.0, 1.7), ("both", 0.7, 2.2)] {
+        let out = format!("{stem}-trim-{name}.{ext}");
+        crate::remux::trim(Path::new(f), Path::new(&out), from, to, &stop).unwrap();
+        all.push(out);
+    }
+    let (first, second) = (format!("{stem}-ff-both.{ext}"), format!("{stem}-ff-start.{ext}"));
+    let out = format!("{stem}-retrim.{ext}");
+    crate::remux::trim(Path::new(&second), Path::new(&out), 0.3, 1.2, &stop).unwrap();
+    all.push(out);
+    let out = format!("{stem}-joined.{ext}");
+    crate::remux::join(&[first.into(), second.into()], Path::new(&out), &stop).unwrap();
+    all.push(out);
+    for (name, edits) in [("parts", &[(0.6, 1.4), (0.52, 2.2), (0.8, 0.3)][..]), ("late", &[(0.5, 1.32)])] {
+        let out = format!("{stem}-{name}.{ext}");
+        std::fs::copy(f, &out).unwrap();
+        edited(&out, edits);
+        all.push(out);
+    }
+    all
+}
+
+/// Three seconds at 25 pictures a second in MP4 or MOV, with and without B-frames and sound,
+/// one key frame or one every 12 pictures.
+pub(crate) fn edit_sources(ff: &RefFfmpeg) -> Vec<String> {
+    let mut all = Vec::new();
+    for (name, args, sound) in [
+        ("h264b.mp4", &["-c:v", "libx264", "-bf", "2", "-g", "250"][..], true),
+        ("silent-h264.mp4", &["-c:v", "libx264", "-bf", "0", "-g", "250"], false),
+        ("h264g12.mov", &["-c:v", "libx264", "-bf", "2", "-g", "12"], true),
+        ("hevc.mp4", &["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=none:keyint=250"], true),
+        ("hevcg12.mov", &["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=none:keyint=12:min-keyint=12"], true),
+        ("av1.mp4", &["-c:v", "libaom-av1", "-cpu-used", "8", "-g", "250"], true),
+        ("vp9.mp4", &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "250"], true),
+    ] {
+        let f = ff.path(name);
+        let mut a = vec!["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3"];
+        if sound {
+            a.extend(["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2800*t)|0.3*sin(4100*t*(1+t))':s=48000:d=3", "-c:a", "aac"]);
+        }
+        a.extend(["-pix_fmt", "yuv420p"]);
+        a.extend(args);
+        if args.contains(&"libx264") {
+            a.extend(crate::decode::for_openh264());
+        }
+        a.push(&f);
+        ff.run(&a);
+        all.push(f);
+    }
+    all
+}
+
+/// The source's pictures that two of the files of [`cuts`] show. FFmpeg loses some of them: HEVC
+/// pictures that count on from one clip or part to the next ("Duplicate POC in a sequence").
+pub(crate) fn wanted_of_open_gops(name: &str) -> Option<Vec<usize>> {
+    match name {
+        "hevcg12-joined.mov" => Some((12..57).chain(36..75).collect()),
+        "hevcg12-parts.mov" => Some((33..48).chain(53..66).chain(6..26).collect()),
+        _ => None,
+    }
+}
+
+/// The converted file has pictures of `wanted` only, in that order, and not fewer than FFmpeg's.
+fn compare_to_source(ff: &RefFfmpeg, c: &Case, input: &str, source: &str, wanted: &[usize]) {
+    let (got, want) = (ff.path("ours.mkv"), ff.path("theirs.mkv"));
+    let o = Options { quality: 12, ..c.o.clone() };
+    convert(Path::new(input), Path::new(&got), &o, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    let cut: Vec<String> = match (o.start, o.end) {
+        (Some(s), Some(e)) => vec!["-ss".into(), s.to_string(), "-to".into(), e.to_string()],
+        _ => Vec::new(),
+    };
+    ff.run(&[&["-v", "error"][..], &cut.iter().map(String::as_str).collect::<Vec<_>>(), &["-i", input, "-an", "-fps_mode", "passthrough", "-c:v", "ffv1", &want]].concat());
+    let all = |f: &str| ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    let (original, size) = (all(source), 160 * 96 * 3);
+    let shown = all(&got);
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>();
+    let mut left = wanted.iter();
+    for (n, p) in shown.chunks_exact(size).enumerate() {
+        let (which, off) = original.chunks_exact(size).map(|q| far(p, q)).enumerate().min_by_key(|(_, d)| *d).unwrap();
+        assert!(off < size as u64 * 8, "{}: picture {n} is damaged ({off})", c.input);
+        assert!(left.any(|w| *w == which), "{}: picture {n} is the source's {which}", c.input);
+    }
+    let (n, least) = (shown.len() / size, all(&want).len() / size);
+    assert!(n >= least, "{}: {n} pictures, FFmpeg's {least}", c.input);
+}
+
+/// What an edit list hides stays hidden in every conversion, and the sound stays with the
+/// pictures: a trimmed MP4 or MOV gives what FFmpeg makes of it, with and without a cut on top.
+#[test]
+fn trimmed_files_convert_as_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    let only = std::env::var("CAPTARE_CONVERT_CASE").unwrap_or_default();
+    let presets = [Preset::Mp4H264, Preset::WebmVp9, Preset::Gif, Preset::Mp4H265, Preset::WebmAv1, Preset::Webp, Preset::Apng, Preset::Wav, Preset::Mp3, Preset::Opus];
+    let (mut bad, mut n) = (Vec::new(), 0);
+    for source in edit_sources(&ff) {
+        for f in cuts(&ff, &source) {
+            let name: &'static str = Box::leak(Path::new(&f).file_name().unwrap().to_string_lossy().into_owned().into_boxed_str());
+            let silent = name.starts_with("silent");
+            // Every file as it is and cut again; every preset on one file of each kind.
+            let all = name.starts_with("h264b-") || name.ends_with("-ff-start.mov");
+            let mut cases = vec![case(name, Preset::Mp4H264, |_| {}), case(name, presets[1 + n % 2], |o| (o.start, o.end) = (Some(0.22), Some(0.9)))];
+            cases.extend(presets[1..].iter().filter(|p| all && (p.video() || !silent)).map(|p| case(name, *p, |o| o.end = (n % 2 == 1).then_some(0.8))));
+            for mut c in cases {
+                n += 1;
+                c.no_language = c.o.preset == Preset::Opus;
+                let what = format!("{name} {} {:?} {:?}", c.o.preset.name(), c.o.start, c.o.end);
+                if !what.contains(&only) {
+                    continue;
+                }
+                let test = || match wanted_of_open_gops(name) {
+                    Some(wanted) => compare_to_source(&ff, &c, &f, &source, &wanted),
+                    None => compare(&ff, &c, &f, 1000 + n),
+                };
+                if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)) {
+                    let e = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    bad.push(format!("{what}: {}", e.lines().take(4).collect::<Vec<_>>().join(" / ").chars().take(260).collect::<String>()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Sound that stops for a while goes on at its own time: it stays with the pictures.
+#[test]
+fn holes_in_the_sound_stay() {
+    let Some(ff) = ffmpeg() else { return };
+    for (name, codec) in [("hole.mp4", "aac"), ("hole.mkv", "aac"), ("hole_opus.webm", "libopus"), ("hole_flac.mkv", "flac"), ("hole_pcm.mkv", "pcm_s16le"), ("hole_vorbis.mkv", "libvorbis")] {
+        let f = ff.path(name);
+        let video: &[&str] = if name.ends_with(".webm") { &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"] } else { &["-c:v", "libx265", "-x265-params", "log-level=none"] };
+        ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2800*t)|0.3*sin(4100*t*(1+t))':s=48000:d=3", "-af", "aselect='not(between(t,1,1.6))'", "-pix_fmt", "yuv420p", "-c:a", codec], video, &[&f]].concat());
+        for (i, p) in [Preset::Mp4H264, Preset::WebmVp9].into_iter().enumerate() {
+            compare(&ff, &case(name, p, |_| {}), &f, 2000 + i);
+            compare(&ff, &case(name, p, |o| (o.start, o.end) = (Some(0.5), Some(2.4))), &f, 2010 + i);
+        }
     }
 }

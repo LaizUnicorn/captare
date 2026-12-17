@@ -168,8 +168,12 @@ impl<W: Write> OggOpusWriter<W> {
         if data.is_empty() {
             return Ok(());
         }
-        let pts = self.granule - self.pre_skip;
-        let granule = self.granule + duration as i64;
+        self.write_packet_at(self.granule - self.pre_skip, data, duration)
+    }
+
+    /// The same, at a time of its own (the sound may start late).
+    pub fn write_packet_at(&mut self, pts: i64, data: &[u8], duration: u32) -> Result<()> {
+        let granule = pts + self.pre_skip + duration as i64;
         if self.start_granule.is_none() {
             self.start_granule = Some(pts);
         }

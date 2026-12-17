@@ -661,7 +661,9 @@ mod tests {
                             };
                             let (a, b) = (times(&want), times(&got));
                             if a != b {
-                                bad.push(format!("{name}.{kind} to {ext}: {} pictures at {:?}, FFmpeg's {} at {:?}", b.len(), &b[..b.len().min(8)], a.len(), &a[..a.len().min(8)]));
+                                let at = a.iter().zip(&b).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len())).saturating_sub(2);
+                                let near = |t: &[i64]| t.iter().skip(at).take(8).copied().collect::<Vec<_>>();
+                                bad.push(format!("{name}.{kind} to {ext}: {} pictures, from {at} on at {:?}, FFmpeg's {} at {:?}", b.len(), near(&b), a.len(), near(&a)));
                             }
                         }
                         if a != b {

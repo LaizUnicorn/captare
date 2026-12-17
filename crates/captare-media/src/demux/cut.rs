@@ -1,15 +1,13 @@
 //! Cuts an H.264 stream into its pictures. A packet of a container may hold
 //! several of them or a part of one, and the decoders want one at a time; GStreamer's parsers,
-//! which do this too, are in a package many systems lack.
+//! which do this too, are in a package many systems lack. (So that each picture also gets its own
+//! time, or is known to have none.)
 
-#[cfg(any(target_os = "linux", test))]
 use std::collections::VecDeque;
 
 /// The most of a stream kept while no picture begins.
-#[cfg(any(target_os = "linux", test))]
 const MOST: usize = 64 << 20;
 
-#[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
 pub struct Cutter {
     buf: Vec<u8>,
@@ -24,7 +22,6 @@ pub struct Cutter {
     begun: bool,
 }
 
-#[cfg(any(target_os = "linux", test))]
 impl Cutter {
     /// After a seek.
     pub fn clear(&mut self) {

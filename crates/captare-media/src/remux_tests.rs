@@ -92,6 +92,24 @@ fn make(ff: &Path, dir: &Path, name: &str) -> PathBuf {
             tmp = src_file;
             a.extend(["-ss", "0.5", "-i", p(&tmp), "-c", "copy"]);
         }
+        "av1.mp4" | "vp9.mp4" => {
+            a.extend(["-f", "lavfi", "-i", src, "-f", "lavfi", "-i", sine, "-c:a", "aac", "-pix_fmt", "yuv420p"]);
+            a.extend(if name == "av1.mp4" { ["-c:v", "libaom-av1", "-cpu-used", "8", "-g", "30"] } else { ["-c:v", "libvpx-vp9", "-cpu-used", "8", "-g", "30"] });
+        }
+        // Already cut, by Captare and by FFmpeg; with edits of several parts; and cut parts joined.
+        "trimmed.mp4" => {
+            trim(&make(ff, dir, "h264.mp4"), &out, 0.7, 2.6, &cancel()).unwrap();
+            return out;
+        }
+        "parts.mp4" => {
+            std::fs::copy(make(ff, dir, "h264.mp4"), &out).unwrap();
+            crate::filter::reftool::edited(p(&out), &[(0.6, 1.4), (0.5, 2.2), (0.8, 0.3)]);
+            return out;
+        }
+        "joined.mp4" => {
+            join(&[make(ff, dir, "cut.mp4"), make(ff, dir, "trimmed.mp4")], &out, &cancel()).unwrap();
+            return out;
+        }
         "mpeg4.mp4" => {
             a.extend(["-f", "lavfi", "-i", src, "-f", "lavfi", "-i", sine, "-c:v", "mpeg4", "-bf", "1", "-c:a", "aac"]);
         }
@@ -313,6 +331,17 @@ fn ext(name: &str) -> String {
     name.rsplit('.').next().unwrap().to_string()
 }
 
+/// Trims of files that hide pictures already: nothing hidden comes back.
+#[test]
+fn remux_trim_of_cut_files_matches_ffmpeg() {
+    trims(&["cut.mp4", "trimmed.mp4", "parts.mp4", "joined.mp4"], ext);
+}
+
+#[test]
+fn remux_trim_av1_and_vp9_in_mp4_matches_ffmpeg() {
+    trims(&["av1.mp4", "vp9.mp4"], ext);
+}
+
 #[test]
 fn remux_trim_mp4_matches_ffmpeg() {
     trims(&["h264.mp4", "ntsc.mp4", "hevc.mp4", "audio.m4a", "video.mp4", "rot90.mp4", "rotphone.mp4", "cut.mp4", "clip.3gp", "clip.m4v"], ext);
@@ -389,6 +418,12 @@ fn remux_join_matches_ffmpeg() {
         ("m4a", vec!["audio.m4a", "audio.m4a"]),
         ("mp4", vec!["video.mp4", "video.mp4", "video.mp4"]),
         ("webm", vec!["video.webm", "video.webm"]),
+        // cut files: what they hide stays hidden, or comes back, as with FFmpeg
+        ("mp4", vec!["cut.mp4", "trimmed.mp4"]),
+        ("mp4", vec!["trimmed.mp4", "h264.mp4", "cut.mp4"]),
+        ("mp4", vec!["parts.mp4", "cut.mp4"]),
+        ("mp4", vec!["av1.mp4", "av1.mp4"]),
+        ("mp4", vec!["vp9.mp4", "vp9.mp4"]),
         ("mkv", vec!["audio.mka", "audio.mka"]),
         // parts without a duration in the header (written to a pipe)
         ("mkv", vec!["pipe-x264.mkv", "pipe-x264.mkv"]),

@@ -15,7 +15,8 @@ FFmpeg (https://ffmpeg.org)
   recording, the H.264/HEVC/AV1 parameter-set and colour readers, the notes on interlaced
   H.264 and HEVC pictures, libswscale (bicubic scaling and
   colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
-  GIF and APNG encoders, and the timestamp handling of ffmpeg's command-line tool. Each such file
+  GIF and APNG encoders, the working out of a video's frame rate and of when each of its
+  pictures is shown, and the timestamp handling of ffmpeg's command-line tool. Each such file
   says "Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE".
   FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later;
   the ported files are distributed as part of Captare under the GPL-3.0-or-later, as

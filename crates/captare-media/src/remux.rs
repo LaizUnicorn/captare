@@ -472,7 +472,7 @@ impl Input {
                 dts: None,
                 duration: p.duration,
                 key: p.keyframe,
-                mp4x: PacketExtra { discard_padding: (x.discard_padding > 0).then(|| x.discard_padding.min(u32::MAX as i64) as u32), disposable: false },
+                mp4x: PacketExtra { discard_padding: (x.discard_padding > 0).then(|| x.discard_padding.min(u32::MAX as i64) as u32), ..PacketExtra::default() },
                 mkv_discard: x.discard_padding,
                 data: p.data,
             }),
@@ -717,19 +717,20 @@ impl Concat {
         }
         c.total_us = total;
         // avformat_find_stream_info on the concat context: each stream's start time is its
-        // first packet's pts (no skip samples on these streams)
-        let mut first: Vec<Option<i64>> = vec![None; c.streams.len()];
+        // first packet's pts (no skip samples on these streams), unless that is a picture an
+        // edit list hides: then it has none (update_initial_timestamps)
+        let mut first: Vec<Option<Option<i64>>> = vec![None; c.streams.len()];
         let mut bytes = 0u64;
         while first.iter().any(|f| f.is_none()) && bytes <= PROBE_BYTES && c.pending.len() < 5000 {
             let Some(p) = c.read_one()? else { break };
             bytes += p.data.len() as u64;
             if first[p.stream].is_none() {
-                first[p.stream] = p.pts;
+                first[p.stream] = Some(p.pts.filter(|_| !p.mp4x.hidden || c.streams[p.stream].track.is_audio()));
             }
             c.pending.push_back(p);
         }
         for (s, f) in c.streams.iter_mut().zip(first) {
-            s.start_time = f;
+            s.start_time = f.flatten();
         }
         c.start_us = format_start(&c.streams);
         Ok(c)

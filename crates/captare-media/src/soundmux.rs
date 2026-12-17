@@ -1944,7 +1944,7 @@ impl Output {
     fn write(&mut self, p: OutPkt, skip_side: Option<u32>) -> Result<()> {
         match self {
             Output::Mp4(w) => {
-                let extra = if skip_side.is_some() { PacketExtra { discard_padding: skip_side, disposable: p.mp4x.disposable } } else { p.mp4x };
+                let extra = if skip_side.is_some() { PacketExtra { discard_padding: skip_side, ..p.mp4x } } else { p.mp4x };
                 w.write_packet_ext(Packet { track: p.stream, pts: p.pts, dts: p.dts, duration: p.duration, keyframe: p.key, data: p.data }, extra)
             }
             Output::Mkv { w, il, neg } => {

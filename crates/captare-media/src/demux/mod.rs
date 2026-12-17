@@ -8,6 +8,12 @@ pub mod mkv;
 pub mod any;
 pub mod es;
 pub mod cut;
+#[cfg(feature = "worker")]
+pub mod clips;
+#[cfg(feature = "platform")]
+pub mod shown;
+#[cfg(feature = "platform")]
+pub mod rate;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 pub mod mpeg_video;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]

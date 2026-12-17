@@ -2,6 +2,9 @@
 //! is read here and only decoded by Windows, whose own readers of such streams lose the last
 //! picture (Windows Server 2025), refuse short files without sound, and land anywhere after a
 //! seek, and whose reader of AVI gives the pictures the times they are stored at, not shown at.
+//!
+//! Many streams say the time of some pictures only (.mpg: one in three). The others' are worked
+//! out here: which ones Windows makes up depends on its version.
 
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
@@ -12,6 +15,7 @@ use windows::Win32::Media::MediaFoundation::*;
 
 use super::mf::{MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, startup, transforms};
 use crate::decode::VideoInfo;
+use crate::demux::cut::Cutter;
 use crate::demux::es::{Format, Frames};
 use crate::fields::{Pairs, Piece, sets_at_start};
 
@@ -101,6 +105,10 @@ impl Stored {
 pub struct StreamPictures {
     frames: Box<Frames>,
     stored: Option<Stored>,
+    /// For the others: one picture at a time.
+    cutter: Cutter,
+    /// The times given to the decoder and not come out yet, as it has them.
+    given: VecDeque<i64>,
     mft: IMFTransform,
     provides_samples: bool,
     out_size: u32,
@@ -180,7 +188,7 @@ impl StreamPictures {
                 .ok_or(last)?
         };
         let stored = rate.map(|_| Stored { times: VecDeque::new(), pairs: Pairs::of_stream(path), sets: sets_at_start(path, false), lead: false });
-        let mut p = StreamPictures { frames: Box::new(frames), stored, mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: Waiting::new(), ended: false, fresh: true, decoded: false, refused: None };
+        let mut p = StreamPictures { frames: Box::new(frames), stored, cutter: Cutter::default(), given: VecDeque::new(), mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: Waiting::new(), ended: false, fresh: true, decoded: false, refused: None };
         // (It may offer a format before it has seen the stream, and wants one set then.)
         let _ = p.choose_output();
         // SAFETY: valid decoder.
@@ -239,6 +247,8 @@ impl StreamPictures {
         }
         self.ready = Waiting::new();
         self.fresh = true;
+        self.cutter.clear();
+        self.given.clear();
         if let Some(s) = &mut self.stored {
             s.times.clear();
             s.pairs.clear();
@@ -253,7 +263,7 @@ impl StreamPictures {
         let Some((mut data, time)) = self.frames.next()? else {
             self.ended = true;
             // A mark between two pictures: nothing more belongs to the last.
-            let given = self.give(&[0, 0, 0, 1, 9, 0xF0], None);
+            let given = self.give_cut(true).and_then(|()| self.give(&[0, 0, 0, 1, 9, 0xF0], None));
             // SAFETY: valid decoder.
             unsafe {
                 self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
@@ -288,10 +298,20 @@ impl StreamPictures {
             data.drain(..key.unwrap_or(0));
             self.ready.from = time;
             if key.is_some() && other {
-                return self.give(&data, None).or_else(|e| self.pass_over(e));
+                self.cutter.push(&data, f64::NAN);
+                return self.give_cut(false);
             }
         }
-        self.give(&data, Some(time)).or_else(|e| self.pass_over(e))
+        self.cutter.push(&data, time);
+        self.give_cut(false)
+    }
+
+    /// Gives the decoder the pictures that are whole now. `ended`: the last one too.
+    fn give_cut(&mut self, ended: bool) -> Result<()> {
+        while let Some((data, time)) = self.cutter.next(ended) {
+            self.give(&data, time.filter(|t| !t.is_nan())).or_else(|e| self.pass_over(e))?;
+        }
+        Ok(())
     }
 
     /// A damaged piece: what follows may be good, as FFmpeg takes it.
@@ -316,7 +336,12 @@ impl StreamPictures {
             let s = MFCreateSample()?;
             s.AddBuffer(&buf)?;
             if let Some(t) = time {
-                s.SetSampleTime((t * 1e7).round() as i64 + EARLY)?;
+                let t = (t * 1e7).round() as i64 + EARLY;
+                s.SetSampleTime(t)?;
+                self.given.push_back(t);
+                if self.given.len() > 4 * UNTIMED {
+                    self.given.pop_front();
+                }
             }
             s
         };
@@ -384,10 +409,12 @@ impl StreamPictures {
                 }
                 let Some(sample) = sample else { return Ok(()) };
                 // (Without one it counts from 0.)
-                let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2).map(|t| (t - EARLY) as f64 / 1e7);
+                let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2);
+                let secs = told.map(|t| (t - EARLY) as f64 / 1e7);
                 let told = match &mut self.stored {
-                    Some(s) => s.shown(told, self.now.frame()),
-                    None => told,
+                    Some(s) => s.shown(secs, self.now.frame()),
+                    // (The others are Windows' guesses.)
+                    None => told.and_then(|t| self.given.iter().position(|g| *g == t)).and_then(|i| self.given.remove(i)).and(secs),
                 };
                 let mb = sample.ConvertToContiguousBuffer()?;
                 let (mut p, mut len) = (std::ptr::null_mut(), 0u32);

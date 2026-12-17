@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail};
 
 use super::mkv::MkvReader;
 use super::mp4::Mp4Reader;
+#[cfg(feature = "platform")]
+use crate::types::Rational;
 use crate::types::{Packet, Track};
 
 #[allow(clippy::large_enum_variant)] // one per open file
@@ -87,6 +89,72 @@ impl Demuxer {
         match self {
             Demuxer::Mp4(r) => r.last_packet(),
             Demuxer::Mkv(_) => (0, false),
+        }
+    }
+
+    /// Where FFmpeg says the track starts, in its time base, when its demuxer knows before
+    /// reading packets (MP4: not the pictures an edit list hides).
+    pub fn start_time(&self, track: usize) -> Option<i64> {
+        match self {
+            Demuxer::Mp4(r) => r.start_time(track),
+            Demuxer::Mkv(_) => None,
+        }
+    }
+
+    /// How many parts a track's edit list plays.
+    #[cfg(feature = "worker")]
+    pub fn parts(&self, track: usize) -> usize {
+        match self {
+            Demuxer::Mp4(r) => r.edited(track).len().max(1),
+            Demuxer::Mkv(_) => 1,
+        }
+    }
+
+    /// The start of a track's stored sample (MP4 only).
+    #[cfg(feature = "worker")]
+    pub fn start_of(&mut self, track: usize, sample: usize) -> Option<Vec<u8>> {
+        match self {
+            Demuxer::Mp4(r) => r.start_of(track, sample),
+            Demuxer::Mkv(_) => None,
+        }
+    }
+
+    /// Where a track with several edits plays on from after a seek, see
+    /// [`Mp4Reader::plays_on`].
+    #[cfg(windows)]
+    pub fn plays_on(&self, track: usize) -> Option<(usize, i64)> {
+        match self {
+            Demuxer::Mp4(r) => r.plays_on(track),
+            Demuxer::Mkv(_) => None,
+        }
+    }
+
+    /// The rate FFmpeg takes a track's pictures to be made in (MP4 only).
+    #[cfg(feature = "platform")]
+    pub fn guessed_rate(&self, track: usize) -> Option<Rational> {
+        match self {
+            Demuxer::Mp4(r) => r.guessed_rate(track),
+            Demuxer::Mkv(_) => None,
+        }
+    }
+
+    /// The pictures of a track in the order they are stored in (MP4 only: it has them in its
+    /// header).
+    #[cfg(feature = "platform")]
+    pub fn stored_pictures(&self, track: usize) -> Option<Vec<super::shown::Stored>> {
+        match self {
+            Demuxer::Mp4(r) => {
+                let mut all = r.stored_pictures(track);
+                // FFmpeg parses VP8 and VP9 in full, and then a packet lasts one picture
+                // (`compute_frame_duration`), however long the file says.
+                if matches!(r.tracks().get(track)?.codec, crate::Codec::Vp8 | crate::Codec::Vp9) {
+                    let (tb, rate) = (r.tracks()[track].time_base, r.made_rate(track)?);
+                    let one = (rate.den as i128 * tb.den as i128 / (rate.num as i128 * tb.num as i128).max(1)) as i64;
+                    all.iter_mut().for_each(|p| p.duration = one);
+                }
+                Some(all)
+            }
+            Demuxer::Mkv(_) => None,
         }
     }
 

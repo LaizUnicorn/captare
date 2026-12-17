@@ -1443,7 +1443,7 @@ fn parse_obu_header(buf: &[u8]) -> Option<(usize, usize, u8)> {
 
 /// `ff_av1_filter_obus`: drops temporal delimiters, redundant frame headers, tile lists and
 /// padding.
-fn av1_filter_obus(buf: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn av1_filter_obus(buf: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(buf.len());
     let mut p = 0;
     while p < buf.len() {
@@ -1458,7 +1458,7 @@ fn av1_filter_obus(buf: &[u8]) -> Option<Vec<u8>> {
 
 /// `ff_isom_write_av1c`: an av1C record from one (passed through as it is) or from OBUs with
 /// a sequence header.
-fn write_av1c(buf: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn write_av1c(buf: &[u8]) -> Result<Vec<u8>> {
     if buf.is_empty() {
         bail!("empty");
     }

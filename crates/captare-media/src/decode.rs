@@ -343,6 +343,17 @@ impl OwnSound {
         }
     }
 
+    /// How many channels the samples last given have.
+    #[cfg(target_os = "linux")]
+    pub fn channels(&self) -> usize {
+        match self {
+            OwnSound::Aac(d) => d.channels() as usize,
+            OwnSound::Ac3(d) => d.channels() as usize,
+            OwnSound::Flac(d) => d.channels() as usize,
+            OwnSound::Vorbis(d) => d.channels() as usize,
+        }
+    }
+
     /// Puts what the samples last given are into `info`: a broadcast may change from stereo
     /// to 5.1 and back. Says whether the rate or the channels changed.
     pub fn update(&self, info: &mut AudioInfo) -> bool {
@@ -374,23 +385,22 @@ pub fn aac_decoder(t: &crate::types::Track) -> anyhow::Result<crate::audio::aac:
 /// [`packet_samples`] of a track's packets, one after the other.
 pub struct PacketSamples {
     track: crate::types::Track,
-    matroska: bool,
     vorbis: Option<crate::audio::vorbis::Sizes>,
     flac: Option<crate::audio::flac::Info>,
 }
 
 impl PacketSamples {
-    pub fn new(track: &crate::types::Track, matroska: bool) -> PacketSamples {
+    pub fn new(track: &crate::types::Track) -> PacketSamples {
         let vorbis = if track.codec == crate::types::Codec::Vorbis { crate::audio::vorbis::headers(&track.extradata).and_then(crate::audio::vorbis::Sizes::new) } else { None };
         let flac = if track.codec == crate::types::Codec::Flac { crate::audio::flac::Info::new(&track.extradata) } else { None };
-        PacketSamples { track: track.clone(), matroska, vorbis, flac }
+        PacketSamples { track: track.clone(), vorbis, flac }
     }
 
     pub fn of(&mut self, pkt: &crate::types::Packet) -> u64 {
         match (&mut self.vorbis, &self.flac) {
             (Some(v), _) => v.packet(&pkt.data) as u64,
             (_, Some(f)) => crate::audio::flac::header(&pkt.data, f).map_or(0, |h| h.samples as u64),
-            _ => packet_samples(&self.track, pkt, self.matroska),
+            _ => packet_samples(&self.track, pkt),
         }
     }
 
@@ -413,7 +423,7 @@ pub fn is_mp2(t: &crate::types::Track) -> bool {
 }
 
 /// Samples per channel in one audio packet, as FFmpeg's decoders give them.
-fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matroska: bool) -> u64 {
+fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet) -> u64 {
     use crate::types::{Codec, TrackKind};
     let (rate, ch) = match track.kind {
         TrackKind::Audio { sample_rate, channels } => (sample_rate as i64, channels.max(1) as usize),
@@ -427,15 +437,11 @@ fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet, matro
         Codec::PcmF32le => (pkt.data.len() / 4 / ch) as u64,
         Codec::Other if is_mp2(track) => 1152,
         Codec::Other if is_ac3(track) => crate::audio::ac3::packet_samples(&pkt.data) as u64,
-        // Matroska times are in milliseconds: the frame length is exact, the duration not.
-        Codec::Aac if matroska || pkt.duration <= 0 => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
-        Codec::Mp3 if matroska || pkt.duration <= 0 => {
-            if rate >= 32000 {
-                1152
-            } else {
-                576
-            }
-        }
+        // A whole frame comes out, however long the packet is said to last: shorter (the last one,
+        // or those a joined file squeezes in), longer before a hole, or in whole milliseconds.
+        Codec::Aac => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
+        Codec::Mp3 if rate >= 32000 => 1152,
+        Codec::Mp3 => 576,
         _ => from_duration(),
     }
 }
@@ -461,6 +467,10 @@ pub struct AudioTrim {
     cap: Option<u64>,
     out: u64,
     initial: (Option<u64>, u32),
+    /// Where the next packet's sound belongs when it follows on, seconds.
+    next: Option<f64>,
+    /// What gaps and steps back in the packets' times add to the counted ones.
+    moved: f64,
 }
 
 impl AudioTrim {
@@ -468,13 +478,13 @@ impl AudioTrim {
     /// `None` to take the samples before time 0 from the first packet. `snap`: times are
     /// rounded to milliseconds (Matroska), so a start within 1.5 ms of 0 is 0.
     pub fn new(rate: u32, channels: u16, skip: Option<u64>, decoder_delay: u32, snap: bool) -> AudioTrim {
-        AudioTrim { rate: rate as f64, channels: channels.max(1) as usize, skip, delay: decoder_delay, snap, skip_total: None, base: None, pushed: 0, cap: None, out: 0, initial: (skip, decoder_delay) }
+        AudioTrim { rate: rate as f64, channels: channels.max(1) as usize, skip, delay: decoder_delay, snap, skip_total: None, base: None, pushed: 0, cap: None, out: 0, initial: (skip, decoder_delay), next: None, moved: 0.0 }
     }
 
     /// After seeking: from the start everything applies again; elsewhere no start delay, unless the first packet is before 0.
     pub fn restart(&mut self, at_start: bool) {
         let (skip, delay) = self.initial;
-        *self = AudioTrim { skip: if at_start { skip } else { None }, delay, skip_total: None, base: None, pushed: 0, cap: None, out: 0, ..self.clone() };
+        *self = AudioTrim { skip: if at_start { skip } else { None }, delay, skip_total: None, base: None, pushed: 0, cap: None, out: 0, next: None, moved: 0.0, ..self.clone() };
     }
 
     /// The samples are of another rate or channel count from here on.
@@ -509,6 +519,20 @@ impl AudioTrim {
         }
     }
 
+    /// The packet last put in, at `time`, gave `samples` by itself: where it does not follow on
+    /// from the one before (by more than 1.5 of its container's `tick`s), its sound is at the
+    /// packet's own time, as FFmpeg has it. Files joined without encoding again go back in time.
+    pub fn follow(&mut self, time: f64, samples: usize, tick: f64) {
+        let expected = self.next.unwrap_or(time);
+        let at = if (time - expected).abs() > 1.5 * tick.max(1.0 / self.rate) {
+            self.moved = time - self.base.unwrap_or(0.0) - self.out as f64 / self.rate;
+            time
+        } else {
+            expected
+        };
+        self.next = Some(at + samples as f64 / self.rate);
+    }
+
     /// Trim one decoded block (interleaved). `None` when nothing of it is played.
     pub fn apply(&mut self, mut s: Vec<f32>) -> Option<(Vec<f32>, f64)> {
         let ch = self.channels;
@@ -526,7 +550,7 @@ impl AudioTrim {
         if s.is_empty() {
             return None;
         }
-        let t = self.base.unwrap_or(0.0) + self.out as f64 / self.rate;
+        let t = self.base.unwrap_or(0.0) + self.out as f64 / self.rate + self.moved;
         self.out += (s.len() / ch) as u64;
         Some((s, t.max(0.0)))
     }
@@ -540,7 +564,7 @@ impl AudioTrim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::filter::reftool::ffmpeg;
+    use crate::filter::reftool::{edited, ffmpeg};
 
     /// The visible luma of a picture.
     fn luma(v: &VideoInfo, p: &Picture) -> Vec<u8> {
@@ -925,50 +949,6 @@ mod tests {
         assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
 
-    /// An MP4 whose video's edit list is `edits` (seconds it plays, seconds it starts at).
-    fn edited(path: &str, edits: &[(f64, f64)]) {
-        fn find(b: &[u8], from: usize, to: usize, kind: &[u8]) -> (usize, usize) {
-            let mut i = from;
-            while i < to {
-                let n = u32::from_be_bytes(b[i..i + 4].try_into().unwrap()) as usize;
-                if &b[i + 4..i + 8] == kind {
-                    return (i, i + n);
-                }
-                i += n;
-            }
-            panic!("no {}", String::from_utf8_lossy(kind));
-        }
-        let mut b = std::fs::read(path).unwrap();
-        let moov = find(&b, 0, b.len(), b"moov");
-        assert_eq!(moov.1, b.len(), "moov is not at the end");
-        let trak = find(&b, moov.0 + 8, moov.1, b"trak");
-        let edts = find(&b, trak.0 + 8, trak.1, b"edts");
-        let mdia = find(&b, trak.0 + 8, trak.1, b"mdia");
-        let scale = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as f64;
-        let movie = scale(find(&b, moov.0 + 8, moov.1, b"mvhd").0 + 20);
-        let media = scale(find(&b, mdia.0 + 8, mdia.1, b"mdhd").0 + 20);
-        let mut e = Vec::new();
-        for (secs, from) in edits {
-            e.extend(((secs * movie).round() as u32).to_be_bytes());
-            e.extend(((from * media).round() as i32).to_be_bytes());
-            e.extend([0, 1, 0, 0]);
-        }
-        let mut list = ((e.len() + 24) as u32).to_be_bytes().to_vec();
-        list.extend(b"edts");
-        list.extend(((e.len() + 16) as u32).to_be_bytes());
-        list.extend(b"elst");
-        list.extend([0; 4]);
-        list.extend((edits.len() as u32).to_be_bytes());
-        list.extend(e);
-        let more = list.len() as i64 - (edts.1 - edts.0) as i64;
-        b.splice(edts.0..edts.1, list);
-        for at in [moov.0, trak.0] {
-            let n = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as i64 + more;
-            b[at..at + 4].copy_from_slice(&(n as u32).to_be_bytes());
-        }
-        std::fs::write(path, b).unwrap();
-    }
-
     /// Clips of a picture or a few, and with key frames close together, give every picture.
     #[test]
     fn short_clips_give_every_picture() {
@@ -1026,6 +1006,85 @@ mod tests {
                 assert_eq!(n, times.iter().filter(|t| **t >= at - 1e-4).count(), "{name} from {at}: at {got:?}, FFmpeg's {times:?}");
             }
         }
+    }
+
+    /// Cut files (see [`crate::convert::tests::cuts`]) give FFmpeg's pictures at FFmpeg's times,
+    /// from the start and after seeks: none that the cut hides, and none less.
+    #[test]
+    fn cut_files_show_what_ffmpeg_shows() {
+        let Some(ff) = ffmpeg() else { return };
+        let (mut bad, size) = (Vec::new(), 160 * 96);
+        let mut open_gops = 0;
+        for source in crate::convert::tests::edit_sources(&ff) {
+            for f in crate::convert::tests::cuts(&ff, &source) {
+                let name = std::path::Path::new(&f).file_name().unwrap().to_string_lossy().into_owned();
+                let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+                let start = crate::convert::container_start(std::path::Path::new(&f)) as f64 / 1e6;
+                let mut whole: Vec<(f64, Vec<u8>)> = Vec::new();
+                for asked in [0.0, 1.1, 0.22, 0.3, 0.46, 0.5, 1.42] {
+                    // FFmpeg counts -ss from where the file starts.
+                    let at = if asked > 0.0 { asked + start } else { 0.0 };
+                    if at > 0.0 {
+                        r.seek(at).unwrap();
+                    }
+                    let (mut got, mut now) = (Vec::new(), 0.0f64);
+                    while let Some(p) = r.next_picture().unwrap() {
+                        if p.time < 0.0 {
+                            bad.push(format!("{name} from {at}: a picture at {}", p.time));
+                        }
+                        // Where an edit list goes back in time, FFmpeg's output stands still.
+                        now = now.max(p.time);
+                        if now >= at - 1e-4 {
+                            got.push((now, luma(r.video.as_ref().unwrap(), &p)));
+                        }
+                    }
+                    // Where pictures count on from one clip or part to the next, FFmpeg loses some:
+                    // these are the original's.
+                    if let Some(pictures) = crate::convert::tests::wanted_of_open_gops(&name) {
+                        let original = lumas(&ff, &source);
+                        if asked == 0.0 {
+                            open_gops += 1;
+                            let right = got.len() == pictures.len() && got.iter().zip(&pictures).all(|((_, l), n)| *l == original[n * size..][..size]);
+                            if !right {
+                                bad.push(format!("{name}: {} pictures, {} wanted, {:?}", got.len(), pictures.len(), got.iter().map(|(_, l)| which(&original, size, l)).collect::<Vec<_>>()));
+                            }
+                        } else if got.is_empty() || !got.iter().rev().zip(whole.iter().rev()).all(|(a, b)| a == b) {
+                            bad.push(format!("{name} from {at}: not the pictures of the whole"));
+                        }
+                        if asked == 0.0 {
+                            whole = got;
+                        }
+                        continue;
+                    }
+                    // The file's own times, not counted from where it starts.
+                    let from_at = asked.to_string();
+                    let theirs = |from: &[&str]| -> Vec<(f64, Vec<u8>)> {
+                        let read = |out: &[&str]| ff.run(&[&["-v", "error", "-copyts"][..], from, &["-i", &f, "-map", "0:v", "-fps_mode", "passthrough", "-enc_time_base:v", "1:10000"], out].concat());
+                        let pictures = read(&["-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]);
+                        let times: Vec<f64> = String::from_utf8_lossy(&read(&["-f", "framecrc", "-"])).lines().filter_map(|l| l.strip_prefix("0,")).map(|l| l.split(',').nth(1).unwrap().trim().parse::<f64>().unwrap() / 10000.0).collect();
+                        assert_eq!(pictures.len(), times.len() * size * 3 / 2, "{name}");
+                        times.into_iter().zip(pictures.chunks_exact(size * 3 / 2).map(|p| p[..size].to_vec())).collect()
+                    };
+                    let want = if asked > 0.0 { theirs(&["-ss", &from_at]) } else { theirs(&[]) };
+                    // FFmpeg's decoder sets the times of a joined H.264 file right once they went
+                    // back (see `demux::shown`, for what is made of them): by up to one picture here.
+                    let near = if name.contains("h264") && name.contains("joined") { 0.0405 } else { 0.0005 };
+                    let same = |want: &[(f64, Vec<u8>)]| got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a.0 - b.0).abs() < near && a.1 == b.1);
+                    if asked == 0.0 {
+                        whole = want.clone();
+                    }
+                    // After a seek FFmpeg may leave out HEVC pictures just after the asked time,
+                    // those before the key frame it lands on: they are there when read from the start.
+                    let all: Vec<_> = whole.iter().filter(|w| w.0 >= at - 1e-4).cloned().collect();
+                    if !same(&want) && !(name.starts_with("hevcg12") && same(&all)) {
+                        let first = got.iter().zip(&want).position(|(a, b)| (a.0 - b.0).abs() >= near || a.1 != b.1).unwrap_or(got.len().min(want.len()));
+                        bad.push(format!("{name} from {at}: {} pictures, FFmpeg's {}, from number {first} at {:?}, FFmpeg's at {:?}", got.len(), want.len(), got.get(first).map(|g| g.0), want.get(first).map(|g| g.0)));
+                    }
+                }
+            }
+        }
+        assert_eq!(open_gops, 2);
+        assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
     }
 
     #[test]

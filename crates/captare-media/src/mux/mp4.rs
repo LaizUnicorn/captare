@@ -85,6 +85,8 @@ pub struct Mp4TrackOptions {
     pub language: String,
     /// The hdlr name; "VideoHandler" / "SoundHandler" when empty.
     pub handler_name: String,
+    /// VP9 only, and needed there: the contents of the source's vpcC box.
+    pub vpcc: Vec<u8>,
 }
 
 /// Muxer settings.
@@ -119,6 +121,9 @@ pub struct PacketExtra {
     pub discard_padding: Option<u32>,
     /// `AV_PKT_FLAG_DISPOSABLE`: no other frame references this one (written as sdtp).
     pub disposable: bool,
+    /// `AV_PKT_FLAG_DISCARD`: the source's edit list hides this one. The edit list written
+    /// ends before it (when nothing shown follows), as with movenc.
+    pub hidden: bool,
 }
 
 /// One written sample (FFmpeg's `MOVIentry`).
@@ -361,6 +366,8 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
             let tag: [u8; 4] = match t.codec {
                 Codec::H264 => *b"avc1",
                 Codec::Hevc => options.hevc_tag,
+                Codec::Av1 => *b"av01",
+                Codec::Vp9 if !opts.vpcc.is_empty() => *b"vp09",
                 Codec::Aac | Codec::Mp3 => *b"mp4a",
                 Codec::Opus => *b"Opus",
                 c => bail!("mp4: codec {} not supported by this muxer (track {i})", c.name()),
@@ -646,6 +653,9 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
             }
         }
 
+        if self.tracks[ti].track.codec == Codec::Av1 {
+            pkt.data = crate::mux::mkv::av1_filter_obus(&pkt.data).context("mp4: invalid AV1 packet")?;
+        }
         let size = pkt.data.len();
         ensure!(size <= u32::MAX as usize, "mp4: packet too large");
         let pos = self.out.stream_position()?;
@@ -677,7 +687,9 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
             None => end,
             Some(e) => e.max(end),
         });
-        t.elst_end_pts = t.end_pts;
+        if !extra.hidden {
+            t.elst_end_pts = t.end_pts;
+        }
         if pkt.keyframe {
             entry.sync = true;
             t.has_keyframes += 1;
@@ -753,6 +765,9 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
         b.fourcc(major);
         if self.flavor != Mp4Flavor::Mp4 {
             b.fourcc(b"isom");
+        }
+        if self.tracks.iter().any(|t| t.track.codec == Codec::Av1) {
+            b.fourcc(b"av01");
         }
         b.fourcc(b"iso2");
         if has_h264 {
@@ -1104,6 +1119,16 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
                 let rec = write_hvcc(&t.track.extradata, &t.tag == b"hvc1")?;
                 b.0.extend_from_slice(&rec);
                 b.end(ph);
+            }
+            Codec::Av1 => {
+                let pa = b.start(b"av1C");
+                b.0.extend_from_slice(&crate::mux::mkv::write_av1c(&t.track.extradata).context("mp4: AV1 needs its configuration")?);
+                b.end(pa);
+            }
+            Codec::Vp9 => {
+                let pv = b.start(b"vpcC");
+                b.0.extend_from_slice(&t.opts.vpcc);
+                b.end(pv);
             }
             _ => unreachable!(),
         }

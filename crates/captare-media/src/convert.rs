@@ -46,6 +46,7 @@ use crate::audio::aac::AacEncoder;
 use crate::colour::ColourTags;
 use crate::audio::resample::Resampler;
 use crate::decode::{AudioInfo, Picture, Pixels, Reader, UndecodableSound, UndecodableVideo, VideoInfo};
+use crate::demux::shown::Pictures;
 use crate::filter::fps::Fps;
 use crate::filter::scale::{ChromaLoc, Filter, ScaleOptions, Scaler, scaled_size};
 use crate::mux::mkv::{BlockExtra, MkvOptions, MkvTrackOptions, MkvVideoProps, MkvWriter};
@@ -202,13 +203,17 @@ fn cancelled(cancel: &AtomicBool) -> Result<()> {
 /// `AVFormatContext.start_time`: the earliest first timestamp of the streams, in
 /// microseconds (0 when our demuxers don't read the file). Sound packets before 0 count as 0:
 /// FFmpeg's demuxers trim that priming (edit list, codec delay) and start the stream at 0.
-fn container_start(path: &Path) -> i64 {
+pub(crate) fn container_start(path: &Path) -> i64 {
     let Ok(Some(mut d)) = crate::demux::any::Demuxer::open(path) else { return 0 };
     let n = d.tracks().len();
-    let mut first: Vec<Option<i64>> = vec![None; n];
+    let mut first: Vec<Option<i64>> = d.tracks().iter().enumerate().map(|(i, t)| Some(rescale_q(d.start_time(i)?, t.time_base, Rational::new(1, 1_000_000)))).collect();
+    let known: Vec<bool> = first.iter().map(Option::is_some).collect();
     for _ in 0..256 {
+        if known.iter().all(|k| *k) {
+            break;
+        }
         match d.next() {
-            Ok(Some((p, _))) if p.track < n => {
+            Ok(Some((p, _))) if p.track < n && !known[p.track] => {
                 let t = &d.tracks()[p.track];
                 let mut us = rescale_q(p.pts, t.time_base, Rational::new(1, 1_000_000));
                 if t.is_audio() {
@@ -298,6 +303,8 @@ struct SystemSource {
     turn: u32,
     tb: Rational,
     offset: i64,
+    /// What the file says of each picture, when it has that (MP4, MOV).
+    stored: Option<Pictures>,
 }
 
 struct ImageSource {
@@ -504,12 +511,15 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
         return Ok(None);
     };
     let (tb, colour, turn) = stream_facts(path);
-    let track = crate::demux::any::Demuxer::open(path).ok().flatten().and_then(|d| d.tracks().iter().find(|t| t.is_video()).cloned());
-    let (size, rate) = match track.map(|t| t.kind) {
-        Some(TrackKind::Video { width, height, frame_rate }) => (Some((width, height)), frame_rate),
-        _ => (None, None),
+    let track = crate::demux::any::Demuxer::open(path).ok().flatten().and_then(|d| {
+        let i = d.tracks().iter().position(|t| t.is_video())?;
+        Some((d.tracks()[i].kind.clone(), d.guessed_rate(i)))
+    });
+    let (size, rate, guessed) = match track {
+        Some((TrackKind::Video { width, height, frame_rate }, guessed)) => (Some((width, height)), frame_rate, guessed),
+        _ => (None, None, None),
     };
-    let rate = snap_rate(rate.or(v.fps.map(|(a, b)| Rational::new(a as i64, b.max(1) as i64))).unwrap_or(Rational::new(25, 1)));
+    let rate = guessed.unwrap_or_else(|| snap_rate(rate.or(v.fps.map(|(a, b)| Rational::new(a as i64, b.max(1) as i64))).unwrap_or(Rational::new(25, 1))));
     if let Some(s) = t.seek {
         r.seek(s)?;
     }
@@ -517,11 +527,11 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
     let default_duration = rescale_q(1, rate.inv(), tb).max(1);
     let (sar, tags) = input_facts(path);
     let info = SourceInfo { tb, rate, colour: Some(colour), tags, default_duration, sar: turn_sar(sar, turn) };
-    Ok(Some((Source::System(SystemSource { path: path.to_path_buf(), r, v, size, turn, tb, offset }), info)))
+    Ok(Some((Source::System(SystemSource { path: path.to_path_buf(), r, v, size, turn, tb, offset, stored: Pictures::open(path) }), info)))
 }
 
 impl Source {
-    /// The next picture and, for animated images, its own duration.
+    /// The next picture and its own duration, when the file has one.
     fn next(&mut self) -> Result<Option<(InPicture, Option<i64>)>> {
         match self {
             Source::System(s) => {
@@ -529,10 +539,12 @@ impl Source {
                 if let Some(now) = s.r.video.as_ref().filter(|now| **now != s.v) {
                     s.v = now.clone();
                 }
-                let pts = to_pts(p.time, s.tb) + s.offset;
+                let pts = to_pts(p.time, s.tb);
+                let (pts, lasts) = s.stored.as_mut().map_or((pts, None), |k| k.next(pts));
+                let pts = pts + s.offset;
                 let (interlaced, time) = (p.interlaced, p.time);
                 let pic = autorotate(planar(&s.v, s.size, p, pts)?, s.turn);
-                Ok(Some((InPicture { pic, pts, interlaced, time }, None)))
+                Ok(Some((InPicture { pic, pts, interlaced, time }, lasts)))
             }
             Source::Image(s) => Ok(s.next()?.map(|(p, d)| (p, Some(d)))),
         }
@@ -593,6 +605,8 @@ struct OutPicture {
     duration: i64,
     /// Its sample aspect ratio, 0/1 = unknown.
     sar: Rational,
+    /// Left out of the file, its time being taken (only with [`VideoPipe::keep_left_out`]).
+    left_out: bool,
 }
 
 /// The colour values the encoder is opened with (`enc_ctx->chroma_sample_location`,
@@ -659,6 +673,8 @@ struct VideoPipe {
     ended: bool,
     fps_fed: bool,
     queue: VecDeque<OutPicture>,
+    /// FFmpeg leaves pictures out behind the filters: a GIF's palette and dithering see them.
+    keep_left_out: bool,
     /// End of the last picture out, seconds.
     time: f64,
     /// The first picture's sample aspect ratio (what the encoder is opened with).
@@ -697,6 +713,7 @@ impl VideoPipe {
             ended: false,
             fps_fed: false,
             queue: VecDeque::new(),
+            keep_left_out: false,
             time: 0.0,
             sar: Rational::new(0, 1),
             interlaced: None,
@@ -796,7 +813,13 @@ impl VideoPipe {
                 return Ok(());
             }
         }
-        let Some((out_pts, out_dur)) = self.sync.push(pts, duration, self.sink_tb) else { return Ok(()) };
+        let Some((out_pts, out_dur)) = self.sync.push(pts, duration, self.sink_tb) else {
+            if self.keep_left_out {
+                let pic = self.scale(pic)?;
+                self.queue.push_back(OutPicture { pic, duration: 0, sar: self.info.sar, left_out: true });
+            }
+            return Ok(());
+        };
         // ffmpeg_enc.c `check_recording_time`: the time rounded for the encoder may reach the end.
         let tb = self.sync.tb_out;
         if self.duration_us.is_some_and(|d| out_pts as i128 * tb.num as i128 * 1_000_000 >= d as i128 * tb.den as i128) {
@@ -813,7 +836,7 @@ impl VideoPipe {
             sar = Rational::new(n, d);
         }
         self.time = (out_pts + out_dur.max(1)) as f64 * self.sync.tb_out.as_f64();
-        self.queue.push_back(OutPicture { pic, duration: out_dur, sar });
+        self.queue.push_back(OutPicture { pic, duration: out_dur, sar, left_out: false });
         Ok(())
     }
 
@@ -920,8 +943,15 @@ struct AudioPipe {
     rs: Resampler,
     /// What `rs` takes.
     from: AudioInfo,
-    /// Output samples (per channel) still allowed by `-t`.
-    left: Option<u64>,
+    /// How long the output may be (`-t`), in samples.
+    len: Option<u64>,
+    /// How many samples the encoder takes at once (0: as they come).
+    frame: u64,
+    /// Where the input's sound goes next when it follows on, seconds.
+    expected: Option<f64>,
+    /// Output samples from which the sound is moved, and by how many: the input's times jump
+    /// there (a hole, or where clips were joined).
+    jumps: Vec<(u64, i64)>,
     /// Where the first sample kept sits (seconds, after the offset).
     first_time: Option<f64>,
     written: u64,
@@ -1006,7 +1036,13 @@ impl AudioPipe {
             Some(t) if t.codec == Codec::Opus && t.extradata.len() >= 12 => u16::from_le_bytes([t.extradata[10], t.extradata[11]]) as usize,
             _ => 0,
         };
-        let left = plan.duration_us.map(|d| rescale_q(d, Rational::new(1, 1_000_000), Rational::new(1, out_rate as i64)).max(0) as u64);
+        let frame = match plan.preset {
+            Preset::Mp4H264 | Preset::Mp4H265 => crate::audio::aac::FRAME_SIZE as u64,
+            Preset::WebmVp9 | Preset::WebmAv1 | Preset::Opus => out_rate as u64 / 50,
+            Preset::Mp3 => if out_rate >= 32000 { 1152 } else { 576 },
+            _ => 0,
+        };
+        let len = plan.duration_us.map(|d| rescale_q(d, Rational::new(1, 1_000_000), Rational::new(1, out_rate as i64)).max(0) as u64);
         let out_mask = if out_channels == in_channels && a.channel_mask.count_ones() as usize == in_channels { a.channel_mask } else { 0 };
         // libopusenc.c `libopus_check_vorbis_layout`: Opus takes only the Vorbis layout for
         // its channel count (FFmpeg then fails to open the encoder; ffmpeg had no layout to
@@ -1018,7 +1054,7 @@ impl AudioPipe {
         if matches!(plan.preset, Preset::Mp4H264 | Preset::Mp4H265) && out_mask != 0 && !crate::audio::aac::layout_supported(out_mask) {
             bail!("the sound's {out_channels} channels are in a layout AAC can't store ({}): pick WAV or MP3", crate::audio::resample::ch::describe(out_mask));
         }
-        Ok(Some(AudioPipe { r, ahead, int_out: plan.preset == Preset::Wav, in_rate: a.sample_rate, in_channels, out_rate, out_channels, out_mask, offset, trim_start: t.trim_start, rs, from: a, left, first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
+        Ok(Some(AudioPipe { r, ahead, int_out: plan.preset == Preset::Wav, in_rate: a.sample_rate, in_channels, out_rate, out_channels, out_mask, offset, trim_start: t.trim_start, rs, from: a, len, frame, expected: None, jumps: Vec::new(), first_time: None, written: 0, ended: false, tb, preskip, after_seek: t.seek.is_some(), next_time: None }))
     }
 
     /// The next samples at the output rate (empty while the resampler fills), `None` at the
@@ -1053,6 +1089,15 @@ impl AudioPipe {
                         continue;
                     }
                     self.first_time.get_or_insert(time.max(0.0));
+                    let lasts = (s.len() / ch) as f64 / self.in_rate as f64;
+                    let at = self.expected.unwrap_or(time);
+                    if (time - at).abs() > 1.5 * self.tb.max(1.0 / self.in_rate as f64) {
+                        let by = self.jumps.last().map_or(0, |j| j.1) + ((time - at) * self.out_rate as f64).round() as i64;
+                        self.jumps.push((self.written, by));
+                        self.expected = Some(time + lasts);
+                    } else {
+                        self.expected = Some(at + lasts);
+                    }
                     break self.rs.process(&s);
                 }
                 None => {
@@ -1112,11 +1157,22 @@ impl AudioPipe {
 
     fn limit(&mut self, mut s: Vec<f32>) -> Vec<f32> {
         let ch = self.out_channels;
-        if let Some(left) = &mut self.left {
-            let keep = (*left as usize).min(s.len() / ch);
+        if let Some(len) = self.len {
+            // (atrim counts by the times.)
+            let at = self.written as i64 + self.jumps.last().map_or(0, |j| j.1);
+            let keep = ((len as i64 - at).max(0) as usize).min(s.len() / ch);
             s.truncate(keep * ch);
-            *left -= keep as u64;
-            if *left == 0 {
+            if at + keep as i64 >= len as i64 {
+                self.ended = true;
+            }
+            // ffmpeg_enc.c `check_recording_time`: no frame of the encoder begins at the end or
+            // after it, which is sooner for sound that starts late.
+            let (from, to, offset) = (self.written, self.written + (s.len() / ch) as u64, self.offset_samples());
+            let begins = |at: &u64| at.is_multiple_of(self.frame);
+            let late = |at: &u64| *at as i64 + offset + self.jumps.iter().rev().find(|j| j.0 <= *at).map_or(0, |j| j.1) >= len as i64;
+            let end = if self.frame == 0 { (from < to && late(&from)).then_some(from) } else { (from..to).filter(begins).find(late) };
+            if let Some(end) = end {
+                s.truncate((end - from) as usize * ch);
                 self.ended = true;
             }
         }
@@ -1130,7 +1186,7 @@ impl AudioPipe {
     }
 
     fn time(&self) -> f64 {
-        self.first_time.unwrap_or(0.0) + self.written as f64 / self.out_rate as f64
+        self.first_time.unwrap_or(0.0) + (self.written as i64 + self.jumps.last().map_or(0, |j| j.1)) as f64 / self.out_rate as f64
     }
 }
 
@@ -1393,11 +1449,15 @@ impl Audio {
     }
 
     /// Encodes `s`; packets for the container ones, MP3 frames as packets without timing.
-    fn encode(&mut self, s: &[f32], out: &mut Vec<AudioPacket>) -> Result<()> {
+    /// `jumps`: see [`AudioPipe::jumps`].
+    fn encode(&mut self, s: &[f32], jumps: &[(u64, i64)], out: &mut Vec<AudioPacket>) -> Result<()> {
         let off = self.offset;
         match &mut self.enc {
-            AudioEncoder::Aac(e) => out.extend(e.encode(s)?.into_iter().map(|p| aac_packet(p, off))),
-            AudioEncoder::Opus(e) => out.extend(e.encode(s)?.into_iter().map(|p| opus_packet(p, off))),
+            AudioEncoder::Aac(e) => out.extend(e.encode(s)?.into_iter().map(|p| aac_packet(p, off, jumps))),
+            AudioEncoder::Opus(e) => {
+                let frame = e.frame_size() as i64;
+                out.extend(e.encode(s)?.into_iter().map(|p| (off + moved(p.pts, frame, jumps), p)).map(|(by, p)| opus_packet(p, by)));
+            }
             AudioEncoder::Mp3 { enc, bytes } => {
                 bytes.extend(enc.encode(s)?);
                 mp3_frames(bytes, out);
@@ -1407,11 +1467,14 @@ impl Audio {
         Ok(())
     }
 
-    fn finish(&mut self, out: &mut Vec<AudioPacket>) -> Result<()> {
+    fn finish(&mut self, jumps: &[(u64, i64)], out: &mut Vec<AudioPacket>) -> Result<()> {
         let off = self.offset;
         match &mut self.enc {
-            AudioEncoder::Aac(e) => out.extend(e.flush()?.into_iter().map(|p| aac_packet(p, off))),
-            AudioEncoder::Opus(e) => out.extend(e.flush()?.into_iter().map(|p| opus_packet(p, off))),
+            AudioEncoder::Aac(e) => out.extend(e.flush()?.into_iter().map(|p| aac_packet(p, off, jumps))),
+            AudioEncoder::Opus(e) => {
+                let frame = e.frame_size() as i64;
+                out.extend(e.flush()?.into_iter().map(|p| (off + moved(p.pts, frame, jumps), p)).map(|(by, p)| opus_packet(p, by)));
+            }
             AudioEncoder::Mp3 { enc, bytes } => {
                 bytes.extend(enc.flush()?);
                 mp3_frames(bytes, out);
@@ -1425,9 +1488,28 @@ impl Audio {
     }
 }
 
+/// Packets never go back in time in a file (ffmpeg_mux.c `mux_fixup_ts`); in an MP4 each is a
+/// tick later than the one before at least.
+fn forward<'a>(all: &'a mut Vec<AudioPacket>, last: &'a mut Option<i64>, strict: bool) -> impl Iterator<Item = AudioPacket> + 'a {
+    all.drain(..).map(move |mut p| {
+        let at = last.map_or(p.pkt.pts, |l| p.pkt.pts.max(l + strict as i64));
+        *last = Some(at);
+        (p.pkt.pts, p.pkt.dts) = (at, at);
+        p
+    })
+}
+
+/// How far the packet at `pts` is moved: as the first sample of the encoder's frame that is in it
+/// (libavcodec/audio_frame_queue.c).
+fn moved(pts: i64, frame: i64, jumps: &[(u64, i64)]) -> i64 {
+    let start = pts.max(0) / frame.max(1) * frame;
+    jumps.iter().rev().find(|j| j.0 as i64 <= start).map_or(0, |j| j.1)
+}
+
 /// AAC: pts from -1024 (the encoder delay); the last packet's missing samples become its
 /// discard padding (libavcodec/encode.c).
-fn aac_packet(mut p: Packet, offset: i64) -> AudioPacket {
+fn aac_packet(mut p: Packet, offset: i64, jumps: &[(u64, i64)]) -> AudioPacket {
+    let offset = offset + moved(p.pts, crate::audio::aac::FRAME_SIZE as i64, jumps);
     p.pts += offset;
     p.dts += offset;
     let discard = if p.duration > 0 && p.duration < crate::audio::aac::FRAME_SIZE as i64 { (crate::audio::aac::FRAME_SIZE as i64 - p.duration) as u32 } else { 0 };
@@ -1471,7 +1553,7 @@ impl Muxer {
         let mut pkt = p.pkt;
         pkt.track = track;
         match self {
-            Muxer::Mp4(m) => m.write_packet_ext(pkt, PacketExtra { discard_padding: None, disposable: p.disposable }),
+            Muxer::Mp4(m) => m.write_packet_ext(pkt, PacketExtra { disposable: p.disposable, ..PacketExtra::default() }),
             Muxer::Mkv(m) => m.write_packet(&pkt),
             _ => Ok(()),
         }
@@ -1481,9 +1563,12 @@ impl Muxer {
         let mut pkt = p.pkt;
         pkt.track = track;
         match self {
-            Muxer::Mp4(m) => m.write_packet_ext(pkt, PacketExtra { discard_padding: (p.discard > 0).then_some(p.discard), disposable: false }),
+            Muxer::Mp4(m) => m.write_packet_ext(pkt, PacketExtra { discard_padding: (p.discard > 0).then_some(p.discard), ..PacketExtra::default() }),
             Muxer::Mkv(m) => m.write_packet_with(&pkt, BlockExtra { discard_padding: p.discard as i64 }),
-            Muxer::Ogg(m, tb) => m.write_packet(&pkt.data, rescale_q(pkt.duration.max(0), *tb, Rational::new(1, 48000)) as u32),
+            Muxer::Ogg(m, tb) => {
+                let ticks = |t: i64| rescale_q(t, *tb, Rational::new(1, 48000));
+                m.write_packet_at(ticks(pkt.pts), &pkt.data, ticks(pkt.duration.max(0)) as u32)
+            }
             Muxer::Mp3(m) => m.write_frame(&pkt.data),
             Muxer::Wav(_) => Ok(()),
         }
@@ -1646,6 +1731,7 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
     let (mut vpk, mut apk) = (Vec::new(), Vec::new());
     let mut samples = 0u64;
     let mut audio_started = false;
+    let (mut last_sound, strict) = (None, matches!(mux, Muxer::Mp4(_)));
     loop {
         cancelled(cancel)?;
         let vt = video.as_ref().filter(|v| !v.done()).map(|v| v.time);
@@ -1680,8 +1766,8 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
             if let Muxer::Wav(w) = &mut mux {
                 w.write_samples_f32(&s)?;
             }
-            enc.encode(&s, &mut apk)?;
-            for p in apk.drain(..) {
+            enc.encode(&s, &a.jumps, &mut apk)?;
+            for p in forward(&mut apk, &mut last_sound, strict) {
                 mux.audio(atrack.unwrap_or(0), p)?;
             }
         }
@@ -1694,8 +1780,8 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         }
     }
     if let Some(a) = aenc.as_mut() {
-        a.finish(&mut apk)?;
-        for p in apk.drain(..) {
+        a.finish(audio.as_ref().map_or(&[], |p| &p.jumps), &mut apk)?;
+        for p in forward(&mut apk, &mut last_sound, strict) {
             mux.audio(atrack.unwrap_or(0), p)?;
         }
     }
@@ -1721,13 +1807,14 @@ fn picture_pipe(input: &Path, plan: &Plan, t: &Timing) -> Result<VideoPipe> {
 /// Runs every picture of a fresh pipe through `each`.
 fn each_picture(input: &Path, plan: &Plan, t: &Timing, cancel: &AtomicBool, each: &mut dyn FnMut(OutPicture, Rational) -> Result<()>) -> Result<u64> {
     let mut v = picture_pipe(input, plan, t)?;
+    v.keep_left_out = plan.preset == Preset::Gif;
     let tb = v.tb_out();
     let mut n = 0;
     while !v.done() {
         cancelled(cancel)?;
         v.pump()?;
         while let Some(p) = v.queue.pop_front() {
-            n += 1;
+            n += !p.left_out as u64;
             each(p, tb)?;
         }
     }
@@ -1758,6 +1845,9 @@ fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn 
     let mut out = Some(GifWriter::new(create(output)?, w, h, 0)?);
     let done = each_picture(input, plan, t, cancel, &mut |p, tb| {
         let indexed = user.map(&p.pic);
+        if p.left_out {
+            return Ok(());
+        }
         let g = out.as_mut().context("no GIF writer")?;
         g.write_frame(&indexed, user.palette(), p.pic.pts, p.duration, tb)?;
         progress((p.pic.pts + p.duration) as f64 * tb.as_f64());
@@ -1881,4 +1971,4 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
 
 #[cfg(test)]
 #[path = "convert_tests.rs"]
-mod tests;
+pub(crate) mod tests;

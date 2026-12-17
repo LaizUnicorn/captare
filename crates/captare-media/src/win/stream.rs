@@ -3,7 +3,9 @@
 //! Some Windows versions apply MP4 edit lists and some don't (with the same DLL version, and
 //! not even the same way for every track of a file), so the times they give can't be trusted.
 //! Captare applies the lists itself, as FFmpeg does; Windows gets the file with each `edts`
-//! box renamed to `free`, and then every version gives the times the track stores.
+//! box renamed to `free`, and then every version gives the times the track stores. The lengths
+//! in the headers, which are those of the edited tracks, become the stored tracks' ones:
+//! Windows refuses to seek past them.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -21,14 +23,16 @@ struct Hidden {
     file: File,
     len: u64,
     at: AtomicU64,
-    /// Where the 4 bytes `edts` stand.
-    boxes: Vec<u64>,
+    changes: Vec<Change>,
 }
 
-/// `buf`, read from `at`, with the boxes at `boxes` renamed.
-fn rename(buf: &mut [u8], at: u64, boxes: &[u64]) {
-    for b in boxes {
-        for (i, c) in b"free".iter().enumerate() {
+/// Bytes Windows sees in place of the file's, and where they stand.
+pub type Change = (u64, Vec<u8>);
+
+/// `buf`, read from `at`, with `changes` made.
+fn change(buf: &mut [u8], at: u64, changes: &[Change]) {
+    for (b, new) in changes {
+        for (i, c) in new.iter().enumerate() {
             if let Some(i) = (b + i as u64).checked_sub(at)
                 && let Some(d) = buf.get_mut(i as usize)
             {
@@ -49,7 +53,7 @@ impl Hidden {
                 Err(e) => return Err(e),
             }
         }
-        rename(&mut buf[..n], at, &self.boxes);
+        change(&mut buf[..n], at, &self.changes);
         Ok(n)
     }
 }
@@ -130,12 +134,11 @@ impl IStream_Impl for Hidden_Impl {
     }
 }
 
-/// The MP4/MOV file `path` for Media Foundation, the `edts` boxes whose names stand at
-/// `boxes` hidden.
-pub fn without_edit_lists(path: &Path, boxes: Vec<u64>) -> anyhow::Result<IMFByteStream> {
+/// The MP4/MOV file `path` for Media Foundation with `changes` (its edit lists hidden).
+pub fn without_edit_lists(path: &Path, changes: Vec<Change>) -> anyhow::Result<IMFByteStream> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
-    let stream: IStream = Hidden { file, len, at: AtomicU64::new(0), boxes }.into();
+    let stream: IStream = Hidden { file, len, at: AtomicU64::new(0), changes }.into();
     // SAFETY: a valid stream, which Media Foundation keeps; valid strings.
     unsafe {
         let bytes = super::mf::MFCreateMFByteStreamOnStream(&stream)?;
@@ -152,12 +155,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boxes_are_renamed_wherever_a_read_starts() {
+    fn bytes_are_changed_wherever_a_read_starts() {
         let file = *b"..edts....edts.";
         for start in 0..file.len() {
             for end in start..=file.len() {
                 let mut buf = file[start..end].to_vec();
-                rename(&mut buf, start as u64, &[2, 10]);
+                change(&mut buf, start as u64, &[(2, b"free".to_vec()), (10, b"free".to_vec())]);
                 assert_eq!(buf, b"..free....free."[start..end], "{start}..{end}");
             }
         }

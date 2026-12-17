@@ -515,8 +515,13 @@ pub(crate) fn h264_extradata_nals(ex: &[u8]) -> (Vec<&[u8]>, usize) {
     (nals, len_size)
 }
 
-/// The packet's NAL units: length-prefixed, or Annex B when it starts with a start code.
+/// The packet's NAL units: length-prefixed, or Annex B when it starts with a start code. (The
+/// length of a unit of 256 to 511 bytes looks like one too.)
 pub(crate) fn packet_nals(data: &[u8], len_size: usize) -> Vec<&[u8]> {
+    let by_length = length_nals(data, len_size);
+    if by_length.iter().map(|n| n.len() + len_size).sum::<usize>() == data.len() {
+        return by_length;
+    }
     if data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]) {
         annexb_nals(data)
     } else {
@@ -611,6 +616,10 @@ struct HevcSps {
     vui: Option<Vui>,
     /// frame_field_info_present_flag
     field_info: bool,
+    /// The bits of slice_pic_order_cnt_lsb.
+    poc_bits: u32,
+    /// separate_colour_plane_flag
+    planes: bool,
 }
 
 /// `parse_ptl` (with `decode_profile_tier_level`'s fixed 88 bits).
@@ -753,8 +762,9 @@ fn hevc_sps(nal: &[u8]) -> Option<HevcSps> {
     if chroma > 3 {
         return None;
     }
-    if chroma == 3 && g.flag() {
-        chroma = 0; // separate_colour_plane
+    let planes = chroma == 3 && g.flag();
+    if planes {
+        chroma = 0;
     }
     let w = g.ue()? as u64;
     let h = g.ue()? as u64;
@@ -845,13 +855,20 @@ fn hevc_sps(nal: &[u8]) -> Option<HevcSps> {
     if depth_inter > ctb - min_tb || depth_intra > ctb - min_tb || diff_tb + min_tb > ctb.min(5) {
         return None;
     }
-    Some(HevcSps { id, chroma_format_idc: chroma, vui, field_info })
+    Some(HevcSps { id, chroma_format_idc: chroma, vui, field_info, poc_bits: log2_poc as u32, planes })
 }
 
 /// An SPS's number and whether pictures come with what fields they are.
 #[cfg(feature = "platform")]
 pub(crate) fn hevc_field_info(nal: &[u8]) -> Option<(u32, bool)> {
     hevc_sps(nal).map(|s| (s.id, s.field_info))
+}
+
+/// An SPS's number, the bits a slice gives its picture's place with, and whether the colour
+/// planes are coded apart.
+#[cfg(feature = "worker")]
+pub(crate) fn hevc_poc_bits(nal: &[u8]) -> Option<(u32, u32, bool)> {
+    hevc_sps(nal).map(|s| (s.id, s.poc_bits, s.planes))
 }
 
 /// ff_hevc_decode_extradata: hvcC unless it looks like a start code.

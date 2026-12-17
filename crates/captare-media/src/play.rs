@@ -225,6 +225,12 @@ pub(crate) fn to_pts(secs: f64, tb: Rational) -> i64 {
     (secs * tb.den as f64 / tb.num as f64).round() as i64
 }
 
+/// Second `at` of what is played, in the file's own times: it plays from where its first stream
+/// starts, which a file cut between two pictures does a little after 0.
+fn in_file(path: &Path, at: f64) -> f64 {
+    at.max(0.0) + crate::convert::container_start(path) as f64 / 1e6
+}
+
 /// Opens `path` for pictures and seeks as `-ss from` does: to the keyframe at or before
 /// `from`; the pictures before `from` are then dropped by the caller.
 fn open_video(path: &Path, from: f64) -> Result<(Reader, VideoInfo)> {
@@ -242,9 +248,11 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
     if !(fps > 0.0 && fps <= 1000.0) || size.0 == 0 || size.1 == 0 {
         bail!("bad picture rate or size");
     }
+    let from = in_file(path, from);
     let (mut r, mut v) = open_video(path, from)?;
     let (tb, colour, turn) = stream_facts(path);
-    let start = to_pts(from.max(0.0), tb);
+    let start = to_pts(from, tb);
+    let mut stored = crate::demux::shown::Pictures::open(path);
     // `fps=F` as Captare writes it ({fps:.4}): FFmpeg reads it as a rational.
     let rate = Rational::new((fps * 10_000.0).round() as i64, 10_000);
     let mut filter: Fps<VideoFrame> = Fps::new(tb, rate);
@@ -275,7 +283,9 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
         if stop.load(Ordering::Relaxed) {
             return Ok(n);
         }
-        let pts = to_pts(p.time, tb) - start;
+        let pts = to_pts(p.time, tb);
+        let (pts, lasts) = stored.as_mut().map_or((pts, None), |s| s.next(pts));
+        let pts = pts - start;
         // Accurate seek: what comes before the asked time is decoded, then dropped.
         if pts < 0 {
             continue;
@@ -283,6 +293,7 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
         if let Some(l) = last {
             step = pts - l;
         }
+        step = lasts.unwrap_or(step);
         last = Some(pts);
         // The system decoder can change the format at any picture (the first, often:
         // its coded size).
@@ -306,16 +317,17 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
 /// less than 0.2 seconds before: Windows loses the last two of some MPEG-2 streams), `width`
 /// wide with an even height keeping the aspect ratio (`scale=W:-2`), as RGBA.
 pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, Vec<u8>)>> {
+    let at = in_file(path, at);
     let (mut r, v) = open_video(path, at)?;
     let (tb, colour, turn) = stream_facts(path);
-    let start = to_pts(at.max(0.0), tb);
+    let start = to_pts(at, tb);
     let mut next = r.next_picture()?;
     while let Some(p) = next {
         let pts = to_pts(p.time, tb) - start;
         if pts < 0 {
             next = r.next_picture()?;
             if next.is_none() && p.time > at - 0.2 {
-                next = Some(Picture { time: at.max(0.0), ..p });
+                next = Some(Picture { time: at, ..p });
             }
             continue;
         }
@@ -339,6 +351,7 @@ fn to_s16(x: f32) -> i16 {
 /// The sound of `path` from second `from` on, as 48 kHz stereo s16le, written to `out`.
 /// Gives the number of samples per channel written.
 pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> Result<u64> {
+    let from = in_file(path, from);
     let mut r = Reader::open(path, false, true)?;
     let mut a = r.audio.clone().with_context(|| format!("{} has no sound", path.display()))?;
     if from > 0.0 {
@@ -577,5 +590,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The player, thumbnails and probe on files whose edit list hides something, made by FFmpeg
+    /// and by Captare, against the FFmpeg commands Captare ran: nothing hidden is shown or heard.
+    #[test]
+    fn cut_files_play_as_ffmpeg_plays_them() {
+        use crate::convert::tests::{cuts, edit_sources, wanted_of_open_gops};
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let mut bad = Vec::new();
+        for source in edit_sources(&ff) {
+            for f in cuts(&ff, &source) {
+                let path = Path::new(&f);
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                for from in [0.0, 0.46, 1.1] {
+                    // FFmpeg loses pictures of HEVC that counts on from one clip or part to the
+                    // next, and right after a seek (`cut_files_show_what_ffmpeg_shows` has them).
+                    let whole = wanted_of_open_gops(&name).is_none() && !(name.starts_with("hevcg12") && from > 0.0);
+                    let ss = format!("{from:.3}");
+                    let seek = if from > 0.0 { vec!["-v", "error", "-ss", &ss, "-i", &f] } else { vec!["-v", "error", "-i", &f] };
+                    let theirs = |more: &[&str]| ff.run(&[&seek, more].concat());
+                    // (Without `-fps_mode` FFmpeg shows a file that has no sound up to a picture
+                    // too early after a seek: it leaves out the wait for the first one.)
+                    let want = theirs(&["-an", "-sn", "-vf", "fps=25.0000,scale=80:48:flags=bicubic", "-fps_mode", "cfr", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+                    let (got, frame) = (grab(path, from, (80, 48), 25.0), 80 * 48 * 4);
+                    if whole && got != want {
+                        let first = got.chunks(frame).zip(want.chunks(frame)).position(|(a, b)| a != b);
+                        bad.push(format!("{name} from {from}: {} pictures, FFmpeg's {}, first other {first:?}", got.len() / frame, want.len() / frame));
+                    }
+                    let want = theirs(&["-frames:v", "1", "-vf", "scale=80:-2:flags=bicubic", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+                    if whole && picture_at(path, from, 80).unwrap().map_or(Vec::new(), |p| p.2) != want {
+                        bad.push(format!("{name}: thumbnail at {from}"));
+                    }
+                    if name.starts_with("silent") {
+                        continue;
+                    }
+                    let want = theirs(&["-vn", "-sn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"]);
+                    let mut got = Vec::new();
+                    sound(path, from, &AtomicBool::new(false), &mut got).unwrap();
+                    let s16 = |b: &[u8]| b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as i32).collect::<Vec<_>>();
+                    let (g, w) = (s16(&got), s16(&want));
+                    // (After a seek the decoders start without the packets before.)
+                    let worst = g.iter().zip(&w).skip(if from > 0.0 { 9600 } else { 0 }).map(|(a, b)| (a - b).abs()).max().unwrap_or(0);
+                    if g.len() != w.len() || worst > 1 {
+                        bad.push(format!("{name} from {from}: {} samples, FFmpeg's {}, off by {worst}", g.len() / 2, w.len() / 2));
+                    }
+                }
+                let copy = ff.run_log(&["-i", &f, "-t", "0", "-f", "null", "-"]);
+                let line = copy.lines().find_map(|l| l.trim().strip_prefix("Duration: ")).unwrap().to_string();
+                let secs = line.split(',').next().unwrap().split(':').fold(0.0, |s, p| s * 60.0 + p.parse::<f64>().unwrap());
+                let info = crate::remux::probe(path).unwrap();
+                if (info.duration_secs - secs).abs() > 1e-6 || info.has_audio == name.starts_with("silent") {
+                    bad.push(format!("{name}: lasts {}, FFmpeg's {secs}", info.duration_secs));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
     }
 }
