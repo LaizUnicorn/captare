@@ -187,7 +187,10 @@ fn codec_name(caps_name: &str) -> String {
 /// # Safety
 /// `caps` is null or GstCaps.
 #[allow(clippy::type_complexity)]
-unsafe fn video_caps(g: &Gst, caps: Ptr) -> Option<(u32, u32, Option<(u32, u32)>, bool, bool)> {
+/// The width, height, rate, BT.709 or not and full range or not of pictures.
+type PictureFormat = (u32, u32, Option<(u32, u32)>, bool, bool);
+
+unsafe fn video_caps(g: &Gst, caps: Ptr) -> Option<PictureFormat> {
     if caps.is_null() {
         return None;
     }
@@ -492,8 +495,9 @@ enum What {
 #[allow(clippy::large_enum_variant)] // one per open file
 enum Source {
     File(Demuxer),
-    /// Cut into pictures where it is a stream of them.
-    Stream(Box<Frames>, Option<Cutter>),
+    /// Cut into pictures where it is a stream of them; the time of the first frame read from
+    /// where decoding began, stamped or not.
+    Stream(Box<Frames>, Option<Cutter>, Option<f64>),
 }
 
 impl Source {
@@ -502,7 +506,7 @@ impl Source {
             Source::File(d) => d.next()?,
             // No packet has this time: GStreamer finds it itself. The decoding time is always
             // left to it, the other one where the stream doesn't say it.
-            Source::Stream(f, cutter) => {
+            Source::Stream(f, cutter, from) => {
                 let next = match cutter {
                     None => f.next()?.map(|(data, t)| (data, Some(t))),
                     Some(c) => loop {
@@ -511,7 +515,10 @@ impl Source {
                         }
                         match f.next()? {
                             // (What comes before the first stamp has no time.)
-                            Some((data, t)) => c.push(&data, if f.stamped() { t } else { f64::NAN }),
+                            Some((data, t)) => {
+                                from.get_or_insert(t);
+                                c.push(&data, if f.stamped() { t } else { f64::NAN });
+                            }
                             None => break c.next(true),
                         }
                     },
@@ -524,10 +531,11 @@ impl Source {
     fn seek(&mut self, secs: f64) -> Result<()> {
         match self {
             Source::File(d) => d.seek(secs),
-            Source::Stream(f, cutter) => {
+            Source::Stream(f, cutter, from) => {
                 if let Some(c) = cutter {
                     c.clear();
                 }
+                *from = None;
                 f.seek(secs)
             }
         }
@@ -608,6 +616,14 @@ struct StreamDec {
     /// From the start and after a seek: waiting for the first packet (`Some(None)`), then the
     /// time of a key frame that isn't an IDR (an open GOP's), pictures before which are left out.
     leading: Option<Option<f64>>,
+    /// In an AVI, where that key frame is a picture of its own (I): how many B-pictures follow it
+    /// before any other, which are shown before it, and whether more may. Those are left out by
+    /// count, as on Windows: the times stored are not those shown.
+    lead_count: Option<(usize, bool)>,
+    /// Whether the decoder leaves out damaged pictures, and the file's first packet, by its time
+    /// and size.
+    damaged: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    first_packet: Option<(i64, usize)>,
     twice: bool,
     /// The file, the last seek (None: from the start) and the decoders made so far, to
     /// make the decoder again when it fails before giving anything.
@@ -765,7 +781,7 @@ impl StreamDec {
             };
             let mut d = StreamDec {
                 g,
-                demux: Source::Stream(Box::new(f), cutter),
+                demux: Source::Stream(Box::new(f), cutter, None),
                 what,
                 track: 0,
                 part: None,
@@ -800,6 +816,9 @@ impl StreamDec {
                 lead: None,
                 h264,
                 leading: h264.then_some(None),
+                lead_count: None,
+                damaged: Default::default(),
+                first_packet: None,
                 twice: false,
                 lengths,
                 path: path.to_path_buf(),
@@ -886,6 +905,9 @@ impl StreamDec {
             lead: None,
             h264: t.codec == Codec::H264,
             leading: (t.codec == Codec::H264).then_some(None),
+            lead_count: None,
+            damaged: Default::default(),
+            first_packet: None,
             twice: false,
             lengths: false,
             path: path.to_path_buf(),
@@ -900,6 +922,11 @@ impl StreamDec {
     fn own_time(&self, t: f64) -> f64 {
         let Some(f) = &self.forward else { return t };
         f.back((t / self.tb.as_f64()).round() as i64).map_or(t, |p| self.secs(p))
+    }
+
+    /// The time of the first frame read from where decoding began, in a stream.
+    fn began(&self) -> Option<f64> {
+        if let Source::Stream(_, _, from) = &self.demux { *from } else { None }
     }
 
     /// Whether this stream is decoded here, without a GStreamer pipeline.
@@ -930,6 +957,15 @@ impl StreamDec {
         }
         let desc = format!("appsrc name=src format=time ! {} ! {} ! appsink name=sink sync=false max-buffers=8", self.decoder.unwrap_or("decodebin"), self.convert);
         let p = Pipe::launch(g, &desc)?;
+        // Where decoding begins with the file's first packet, the pictures before a key frame of
+        // an open group are left out by FFmpeg's decoder itself: their times, which GStreamer gives
+        // out in order, are then right where the file's are not (one copied from an MPEG stream).
+        // (From a key frame further on it leaves out pictures FFmpeg shows; an AVI's stored times
+        // are given one a picture.)
+        self.damaged.store(false, std::sync::atomic::Ordering::SeqCst);
+        if self.h264 && self.stored.is_none() {
+            crate::linux::gst::leave_out_damaged(g, p.pipeline, self.damaged.clone());
+        }
         // SAFETY: valid pipeline; the caps and element references are released.
         unsafe {
             self.src = (g.gst_bin_get_by_name)(p.pipeline, c"src".as_ptr());
@@ -1062,7 +1098,7 @@ impl StreamDec {
                     each.push_back((time, samples as usize));
                 }
             }
-            if let (Some(trim), Source::Stream(f, _)) = (&mut self.trim, &self.demux) {
+            if let (Some(trim), Source::Stream(f, ..)) = (&mut self.trim, &self.demux) {
                 let time = pkt.pts as f64 * self.tb.num as f64 / self.tb.den as f64;
                 let (samples, over) = f.samples(&pkt.data, time);
                 trim.on_packet(time, samples, over);
@@ -1088,12 +1124,28 @@ impl StreamDec {
                 self.pending.push_back((f, t));
                 return Ok(true);
             }
+            let size = self.stream.as_ref().map_or(4, |s| s.0);
             if let Some(None) = self.leading {
                 // FFmpeg's decoder leaves out the pictures that come before such a key frame and
                 // need the one before it; NVIDIA's decoder shows them made up.
-                let size = self.stream.as_ref().map_or(4, |s| s.0);
-                let idr = crate::colour::packet_nals(&pkt.data, size).iter().any(|n| n.first().is_some_and(|b| b & 0x1F == 5));
+                let nals = crate::colour::packet_nals(&pkt.data, size);
+                let idr = nals.iter().any(|n| n.first().is_some_and(|b| b & 0x1F == 5));
                 self.leading = (pkt.keyframe && !idr).then(|| Some(self.secs(pkt.pts)));
+                let intra = nals.iter().find(|n| n.first().is_some_and(|b| b & 0x1F == 1)).is_some_and(|n| crate::avc::i_slice(n));
+                self.lead_count = (self.stored.is_some() && pkt.keyframe && !idr && intra).then_some((0, true));
+            } else if let Some((n, more @ true)) = &mut self.lead_count {
+                let first = crate::colour::packet_nals(&pkt.data, size).into_iter().find(|n| n.first().is_some_and(|b| matches!(b & 0x1F, 1 | 5)));
+                if first.is_some_and(crate::avc::b_slice) {
+                    *n += 1;
+                } else {
+                    *more = false;
+                }
+            }
+            if self.pushed == 0 {
+                // (Before the decoder is made, which it is once something comes.)
+                let at = (pkt.pts, pkt.data.len());
+                let start = *self.first_packet.get_or_insert(at) == at;
+                self.damaged.store(start, std::sync::atomic::Ordering::SeqCst);
             }
             let (mut pts, mut dts) = (pkt.pts, pkt.dts);
             if let Some(s) = &mut self.stored {
@@ -1213,6 +1265,24 @@ impl StreamDec {
                         Some(t) => self.secs(t),
                         None => pts.map_or(0.0, |p| p as f64 / 1e9 - OFFSET),
                     };
+                    // (They come out first, being shown first.)
+                    if let Some((n, _)) = &mut self.lead_count {
+                        if *n > 0 {
+                            *n -= 1;
+                            continue;
+                        }
+                        (self.lead_count, self.leading) = (None, None);
+                    }
+                    // An H.264 picture of a stream shown before the first one with a time has none
+                    // (GStreamer counts from 0): the reader works it out from that one, as FFmpeg
+                    // does. (Those before a key frame that needs the one before it are left out.)
+                    if self.h264 && self.stored.is_none() && matches!(self.demux, Source::Stream(..)) && t < -OFFSET / 2.0 {
+                        // (A first packet with no time leaves none out.)
+                        if matches!(self.leading, Some(Some(k)) if k > -OFFSET) {
+                            continue;
+                        }
+                        return Ok(Some((d, f64::NAN, Some(c))));
+                    }
                     if self.hidden.iter().any(|h| (self.secs(*h) - t).abs() < 1e-6) {
                         continue;
                     }
@@ -1263,11 +1333,12 @@ impl StreamDec {
         }
         // Some files have their parameter sets only at the very beginning.
         self.lead = match &self.demux {
-            Source::Stream(f, _) if secs > 0.0 && matches!(f.format, Format::Video("h264" | "hevc")) => crate::fields::sets_at_start(&self.path, matches!(f.format, Format::Video("hevc"))),
+            Source::Stream(f, ..) if secs > 0.0 && matches!(f.format, Format::Video("h264" | "hevc")) => crate::fields::sets_at_start(&self.path, matches!(f.format, Format::Video("hevc"))),
             _ => None,
         };
         self.origin = Some(secs);
         self.leading = self.h264.then_some(None);
+        self.lead_count = None;
         (self.half, self.read) = (None, None);
         if let Some(p) = &mut self.pairs {
             p.clear();
@@ -1319,6 +1390,59 @@ struct PacketReader {
     audio: Option<AudioInfo>,
     duration: Option<f64>,
     first_picture: Option<Picture>,
+    /// Pictures decoded and not given yet, and the time of the last one given.
+    waiting: Waiting,
+}
+
+/// Pictures with no time (NaN) wait for the next one with a time, and take the times before it,
+/// one picture apart.
+#[derive(Default)]
+struct Waiting {
+    list: std::collections::VecDeque<(Vec<u8>, f64)>,
+    last: Option<f64>,
+}
+
+/// The most pictures that wait for one with a time. H.264 moves no picture further than this.
+const UNTIMED: usize = 16;
+
+impl Waiting {
+    /// `began`: the time of the stream where decoding began.
+    fn push(&mut self, data: Vec<u8>, time: f64, frame: f64, began: Option<f64>) {
+        if !time.is_nan() {
+            self.list.iter_mut().rev().filter(|p| p.1.is_nan()).zip(1..).for_each(|(p, n)| p.1 = time - n as f64 * frame);
+        }
+        self.list.push_back((data, time));
+        if self.list.iter().filter(|p| p.1.is_nan()).count() > UNTIMED {
+            self.settle(frame, began);
+        }
+    }
+
+    /// Nothing will tell the times any more: on from the last one given, or from where decoding
+    /// began.
+    fn settle(&mut self, frame: f64, began: Option<f64>) {
+        let mut at = self.last.map(|l| l + frame).or(began).unwrap_or(0.0);
+        for p in &mut self.list {
+            if p.1.is_nan() {
+                p.1 = at;
+            }
+            at = p.1 + frame;
+        }
+    }
+
+    /// The next picture whose time is known.
+    fn pop(&mut self) -> Option<(Vec<u8>, f64)> {
+        if self.list.front().is_none_or(|p| p.1.is_nan()) {
+            return None;
+        }
+        let p = self.list.pop_front()?;
+        self.last = Some(p.1);
+        Some(p)
+    }
+
+    fn clear(&mut self) {
+        self.list.clear();
+        self.last = None;
+    }
 }
 
 impl PacketReader {
@@ -1348,6 +1472,7 @@ impl PacketReader {
             audio: None,
             duration,
             first_picture: None,
+            waiting: Waiting::default(),
         };
         if video && let Some(t) = vt {
             let rate = if let TrackKind::Video { frame_rate, .. } = tracks[t].kind { frame_rate } else { None };
@@ -1379,6 +1504,7 @@ impl PacketReader {
             audio: None,
             duration: None,
             first_picture: None,
+            waiting: Waiting::default(),
         };
         if audio {
             match Frames::open(path)?.map(|f| (f.format, f.duration)) {
@@ -1438,20 +1564,41 @@ impl PacketReader {
     /// The pictures by GStreamer, read up to the first one shown.
     fn open_video(&mut self, g: &'static Gst, path: &Path, what: What, rate: Option<Rational>, codec: &str) -> Result<()> {
         let mut d = StreamDec::new(g, path, what, PICTURES.1.into())?;
+        self.waiting.clear();
         // SAFETY: the caps belong to the sample being read.
         loop {
-            let Some((data, time, c)) = d.next(|c| unsafe { video_caps(g, c) })? else { break };
-            let Some(Some((w, h, fps, bt709, full))) = c else { bail!("no picture format") };
-            let rate = rate.map(|f| (f.num as u32, f.den as u32));
-            // FFmpeg's decoder in GStreamer says half the rate of pictures stored field by field.
-            let halved = codec == "h264" && fps.zip(rate).is_some_and(|(f, r)| f.0 as u64 * r.1 as u64 * 2 == r.0 as u64 * f.1 as u64);
-            let fps = if halved { rate } else { fps.or(rate) };
-            let (stride, rows) = ((w + 3) & !3, (h + 1) & !1);
-            if data.len() < stride as usize * rows as usize * 3 / 2 {
-                bail!("a picture of {} bytes for {w}x{h}", data.len());
+            let first = self.waiting.last.is_none();
+            let (data, time) = match self.waiting.pop() {
+                Some(p) => p,
+                None => {
+                    let Some((data, time, c)) = d.next(|c| unsafe { video_caps(g, c) })? else {
+                        let frame = self.video.as_ref().map_or(0.0, |v| v.frame());
+                        self.waiting.settle(frame, d.began());
+                        if self.waiting.list.is_empty() {
+                            break;
+                        }
+                        continue;
+                    };
+                    self.note_format(c, rate, codec)?;
+                    let frame = self.video.as_ref().map_or(0.0, |v| v.frame());
+                    self.waiting.push(data, time, frame, d.began());
+                    continue;
+                }
+            };
+            // Pictures with no time of their own before the first: the file begins with them,
+            // unless sound says when it does (as FFmpeg has it).
+            if time < -1e-6
+                && first
+                && let Source::Stream(f, ..) = &mut d.demux
+                && f.begin_before(path, -time)
+            {
+                d.seek(0.0)?;
+                self.waiting.clear();
+                continue;
             }
-            if self.video.is_none() {
-                self.video = Some(VideoInfo { width: w, height: h, coded_width: w, coded_height: rows, stride, offset_x: 0, offset_y: 0, fps, bt709, full_range: full, codec: codec.to_string() });
+            let need = self.video.as_ref().map_or(0, |v| v.stride as usize * v.coded_height as usize * 3 / 2);
+            if data.len() < need {
+                bail!("a picture of {} bytes, {need} expected", data.len());
             }
             // Pictures before the start (an edit list cutting into a GOP) are not shown.
             if time >= -1e-6 {
@@ -1463,6 +1610,21 @@ impl PacketReader {
             bail!("no picture came out");
         }
         self.vdec = Some(d);
+        Ok(())
+    }
+
+    /// The format of the pictures, from the caps `c` of the first.
+    fn note_format(&mut self, c: Option<Option<PictureFormat>>, rate: Option<Rational>, codec: &str) -> Result<()> {
+        if self.video.is_some() {
+            return Ok(());
+        }
+        let Some(Some((w, h, fps, bt709, full))) = c else { bail!("no picture format") };
+        let rate = rate.map(|f| (f.num as u32, f.den as u32));
+        // FFmpeg's decoder in GStreamer says half the rate of pictures stored field by field.
+        let halved = codec == "h264" && fps.zip(rate).is_some_and(|(f, r)| f.0 as u64 * r.1 as u64 * 2 == r.0 as u64 * f.1 as u64);
+        let fps = if halved { rate } else { fps.or(rate) };
+        let (stride, rows) = ((w + 3) & !3, (h + 1) & !1);
+        self.video = Some(VideoInfo { width: w, height: h, coded_width: w, coded_height: rows, stride, offset_x: 0, offset_y: 0, fps, bt709, full_range: full, codec: codec.to_string() });
         Ok(())
     }
 
@@ -1480,8 +1642,19 @@ impl PacketReader {
         }
         let Some(d) = &mut self.vdec else { return Ok(None) };
         let need = self.video.as_ref().map_or(0, |v| v.stride as usize * v.coded_height as usize * 3 / 2);
+        let frame = self.video.as_ref().map_or(0.0, |v| v.frame());
         loop {
-            let Some((data, time, _)) = d.next(|_| ())? else { return Ok(None) };
+            let (data, time) = match self.waiting.pop() {
+                Some(p) => p,
+                None => {
+                    match d.next(|_| ())? {
+                        Some((data, time, _)) => self.waiting.push(data, time, frame, d.began()),
+                        None if self.waiting.list.is_empty() => return Ok(None),
+                        None => self.waiting.settle(frame, d.began()),
+                    }
+                    continue;
+                }
+            };
             if time < -1e-6 {
                 continue;
             }
@@ -1513,6 +1686,7 @@ impl PacketReader {
 
     fn seek(&mut self, secs: f64) -> Result<()> {
         self.first_picture = None;
+        self.waiting.clear();
         #[cfg(feature = "worker")]
         if let Some(p) = &mut self.soft {
             p.seek(secs)?;

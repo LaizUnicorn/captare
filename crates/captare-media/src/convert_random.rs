@@ -155,13 +155,15 @@ fn encode(ff: &RefFfmpeg, s: &Source, how: &mut Vec<String>) -> Option<String> {
     // (With the least gap the same as the most, x265 hardly leaves a group open.)
     let x265 = format!("log-level=error:keyint={gap}:{}:bframes={back}", if open { "open-gop=1".into() } else { format!("min-keyint={gap}:open-gop=0") });
     let x264 = format!("open-gop={}{}{}", open as u8, if crate::decode::by_openh264() { ":partitions=none" } else { "" }, crate::x264_banner::asm(SIZE.0 as u32).map_or(String::new(), |a| format!(":asm={a}")));
+    // (Thread counts as fixed numbers: the encoders' files depend on them, and by default on how
+    // many cores the computer has. These give what a 12-core one does by default.)
     let mut args: Vec<&str> = match codec {
-        "h264" => vec!["-c:v", "libx264", "-preset", "veryfast", "-bf", back, "-g", gap, "-x264-params", &x264, "-pix_fmt", "yuv420p"],
-        "hevc" => vec!["-c:v", "libx265", "-preset", "veryfast", "-x265-params", &x265, "-pix_fmt", "yuv420p"],
-        "hevc10" => vec!["-c:v", "libx265", "-preset", "veryfast", "-x265-params", &x265, "-pix_fmt", "yuv420p10le"],
-        "mpeg2" => vec!["-c:v", "mpeg2video", "-b:v", "1500k", "-bf", back, "-g", gap],
-        "mpeg1" => vec!["-c:v", "mpeg1video", "-b:v", "1500k", "-bf", back, "-g", gap],
-        "mpeg4" => vec!["-c:v", "mpeg4", "-b:v", "1500k", "-bf", back, "-g", gap],
+        "h264" => vec!["-c:v", "libx264", "-threads", "3", "-preset", "veryfast", "-bf", back, "-g", gap, "-x264-params", &x264, "-pix_fmt", "yuv420p"],
+        "hevc" => vec!["-c:v", "libx265", "-threads", "4", "-preset", "veryfast", "-x265-params", &x265, "-pix_fmt", "yuv420p"],
+        "hevc10" => vec!["-c:v", "libx265", "-threads", "4", "-preset", "veryfast", "-x265-params", &x265, "-pix_fmt", "yuv420p10le"],
+        "mpeg2" => vec!["-c:v", "mpeg2video", "-threads", "16", "-b:v", "1500k", "-bf", back, "-g", gap],
+        "mpeg1" => vec!["-c:v", "mpeg1video", "-threads", "16", "-b:v", "1500k", "-bf", back, "-g", gap],
+        "mpeg4" => vec!["-c:v", "mpeg4", "-threads", "16", "-b:v", "1500k", "-bf", back, "-g", gap],
         "vp8" => vec!["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "800k", "-g", gap],
         "vp9" => vec!["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "800k", "-g", gap],
         _ => vec!["-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "35", "-g", gap],
@@ -1181,7 +1183,7 @@ const RECIPES: &[Recipe] = &[
     ("h264 48 0 - 15 4 mp3 avi", &[(0.0, 2.204, "avi")], Preset::WebmVp9, None, None, 0.0, ""),
     // Stored without the order to show them in, or with the same time twice.
     ("h264 250 1 open 50 3 ac3 avi", &[(0.859, 0.0, "mp4")], Preset::Mp4H264, None, Some(0.845), 1.088, "AVI's stored times copied on: pictures not shown late, as in the AVI"),
-    ("h264 60 1 open 15 6 ac3 mpg", &[(0.84, 0.0, "mov")], Preset::Mp4H264, None, None, 0.541, ""),
+    ("h264 60 1 open 15 6 ac3 mpg", &[(0.84, 0.0, "mov")], Preset::Mp4H264, None, None, 0.541, if cfg!(target_os = "linux") { "player: pictures stamped alike: FFmpeg keeps one of each, Captare both or the other" } else { "" }),
     // The key frame a recording begins with has no stamp.
     ("h264 6 4 - 24 4 - vob", &[(0.939, 2.643, "vob")], Preset::Mp4H264, None, None, 0.0, "FFmpeg leaves out pictures with broken stamps"),
     ("h264 24 1 - 25 4 mp2 vob", &[(2.482, 0.0, "vob"), (0.31, 0.0, "vob")], Preset::Mp4H264, None, None, 0.279, "sound cut within a frame: more of it"),
@@ -1225,13 +1227,13 @@ const RECIPES: &[Recipe] = &[
     // H.264 stamped one picture in three, cut twice: the stamps say it lasts 0.02 s, which doesn't
     // end it after a seek.
     ("h264 60 1 open 50 4 - mpg", &[(2.285, 0.0, "vob"), (0.411, 1.279, "mpg")], Preset::Mp4H264, Some(0.176), None, 0.0, ""),
-    ("h264 15 4 - 25 6 - mpg", &[(1.198, 0.0, "mpg"), (1.628, 0.0, "mpg")], Preset::Gif, None, None, 1.582, "H.264 stamped one picture in three: both guess the times between, a picture apart"),
+    ("h264 15 4 - 25 6 - mpg", &[(1.198, 0.0, "mpg"), (1.628, 0.0, "mpg")], Preset::Gif, None, None, 1.582, if cfg!(windows) { "H.264 stamped one picture in three: both guess the times between, a picture apart" } else { "" }),
     // MPEG-4 copied into a .vob through an AVI: its rate from 5 s of stamps, as FFmpeg's, not
     // from 20 steps.
     ("mpeg4 6 2 - 30000/1001 3 ac3 vob", &[(0.779, 0.0, "avi"), (0.584, 0.0, "vob")], Preset::Mp4H264, None, None, 0.516, ""),
     // AC-3 torn by a cut into an .mpg, then copied into an .mkv.
     ("mpeg2 15 4 - 30 6 ac3 mpg", &[(4.003, 0.0, "mpg"), (0.46, 0.0, "mkv")], Preset::Mp4H264, None, None, 0.0, "sound cut within a frame: more of it"),
-    ("h264 24 4 open 15 3 ac3 avi", &[(1.31, 1.51, "avi"), (0.165, 1.184, "mov")], Preset::Mp4H264, None, Some(0.635), 0.513, "AVI's stored times copied on: pictures not shown late, as in the AVI"),
+    ("h264 24 4 open 15 3 ac3 avi", &[(1.31, 1.51, "avi"), (0.165, 1.184, "mov")], Preset::Mp4H264, None, Some(0.635), 0.513, if cfg!(target_os = "linux") { "no times to show the pictures at: both guess, a picture apart" } else { "AVI's stored times copied on: pictures not shown late, as in the AVI" }),
     // MPEG-4 with B-pictures in a MOV: FFmpeg's seek goes by decoding time to the key frame after
     // the place and loses the B-pictures shown before it.
     ("mpeg4 12 4 - 24 6 mp3 mov", &[], Preset::WebmVp9, None, None, 5.093, "player: FFmpeg's seek lands on a later key frame; read from the start, the same"),

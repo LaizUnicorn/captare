@@ -3,7 +3,8 @@
 //! used: the public fields of GstBuffer, GstMapInfo and GError have not moved since 1.0.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Result, anyhow, bail};
 use libloading::Library;
@@ -106,12 +107,81 @@ api! {
     gst_discoverer_info_get_audio_streams: fn(Ptr) -> Ptr;
     gst_discoverer_stream_info_get_caps: fn(Ptr) -> Ptr;
     gst_discoverer_stream_info_list_free: fn(Ptr) -> ();
+    gst_element_get_factory: fn(Ptr) -> Ptr;
+    gst_object_get_name: fn(Ptr) -> *mut c_char;
+    g_signal_connect_data: fn(Ptr, *const c_char, Ptr, Ptr, Ptr, c_int) -> std::ffi::c_ulong;
+    g_value_init: fn(*mut GValue, usize) -> *mut GValue;
+    g_value_set_boolean: fn(*mut GValue, c_int) -> ();
+    g_value_unset: fn(*mut GValue) -> ();
+    g_object_set_property: fn(Ptr, *const c_char, *const GValue) -> ();
     g_object_unref: fn(Ptr) -> ();
     g_error_free: fn(Ptr) -> ();
     g_free: fn(Ptr) -> ();
 }
 
 /// GstMapInfo, with room to spare (it is 104 bytes on 64-bit).
+/// GLib's GValue.
+#[repr(C)]
+#[derive(Default)]
+pub struct GValue {
+    g_type: usize,
+    data: [u64; 2],
+}
+
+/// GLib's type number of booleans.
+const G_TYPE_BOOLEAN: usize = 5 << 2;
+
+/// What a pipeline's FFmpeg H.264 decoder is to do with damaged pictures.
+struct Damaged {
+    g: &'static Gst,
+    leave_out: Arc<AtomicBool>,
+}
+
+/// FFmpeg's H.264 decoder in the decoders `bin` makes (`avdec_h264`) leaves out damaged pictures
+/// when `leave_out` says so as it is made, as FFmpeg does: those shown before a key frame of an
+/// open group, which need the one before it. (GStreamer's has them shown by default.) `bin` is a
+/// live bin.
+pub(crate) fn leave_out_damaged(g: &'static Gst, bin: Ptr, leave_out: Arc<AtomicBool>) {
+    unsafe extern "C" fn added(_bin: Ptr, _sub: Ptr, element: Ptr, data: Ptr) {
+        // SAFETY: `data` is the Damaged given below, alive until `gone`; `element` a live element.
+        unsafe {
+            let d = &*(data as *const Damaged);
+            if !d.leave_out.load(Ordering::SeqCst) {
+                return;
+            }
+            let g = d.g;
+            let factory = (g.gst_element_get_factory)(element);
+            if factory.is_null() {
+                return;
+            }
+            let name = (g.gst_object_get_name)(factory);
+            if name.is_null() {
+                return;
+            }
+            let h264 = CStr::from_ptr(name).to_bytes() == b"avdec_h264";
+            (g.g_free)(name.cast());
+            if h264 {
+                let mut v = GValue::default();
+                (g.g_value_init)(&mut v, G_TYPE_BOOLEAN);
+                (g.g_value_set_boolean)(&mut v, 0);
+                (g.g_object_set_property)(element, c"output-corrupt".as_ptr(), &v);
+                (g.g_value_unset)(&mut v);
+            }
+        }
+    }
+    unsafe extern "C" fn gone(data: Ptr, _closure: Ptr) {
+        // SAFETY: the Box given below, dropped once, when the signal goes with the bin.
+        drop(unsafe { Box::from_raw(data as *mut Damaged) });
+    }
+    let callback: unsafe extern "C" fn(Ptr, Ptr, Ptr, Ptr) = added;
+    let notify: unsafe extern "C" fn(Ptr, Ptr) = gone;
+    let data = Box::into_raw(Box::new(Damaged { g, leave_out })) as Ptr;
+    // SAFETY: a bin, which has this signal; the data lives until GLib calls `gone`.
+    unsafe {
+        (g.g_signal_connect_data)(bin, c"deep-element-added".as_ptr(), callback as Ptr, data, notify as Ptr, 0);
+    }
+}
+
 #[repr(C, align(8))]
 pub struct MapInfo {
     pub memory: Ptr,

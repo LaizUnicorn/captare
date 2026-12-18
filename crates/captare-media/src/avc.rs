@@ -185,6 +185,13 @@ pub fn b_slice(unit: &[u8]) -> bool {
     bits.first() == Some(&true) && (bits[1..].starts_with(&[false, true, false]) || bits[1..].starts_with(&[false, false, true, true, true]))
 }
 
+/// Whether a NAL unit with the first piece of a picture is of an I-picture: kind 2 is 011, and 7
+/// is 0001000.
+pub fn i_slice(unit: &[u8]) -> bool {
+    let bits: Vec<bool> = unit.iter().skip(1).take(2).flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)).collect();
+    bits.first() == Some(&true) && (bits[1..].starts_with(&[false, true, true]) || bits[1..].starts_with(&[false, false, false, true, false, false, false]))
+}
+
 /// How MP4 and Matroska H.264 is written as a stream (Annex B): the size of the lengths in front
 /// of its units, and its parameter sets with start codes. `None` when it already is one.
 pub fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {

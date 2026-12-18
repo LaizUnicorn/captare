@@ -1002,7 +1002,7 @@ mod tests {
                 let streamed = [".ts", ".m2ts", ".mpg", ".vob"].iter().any(|e| f.ends_with(e));
                 let (seek, filter) = if streamed { (vec![], format!("trim=start={from},setpts=PTS-{from}/TB,{filter}")) } else { (vec!["-ss".to_string(), format!("{from:.3}")], filter) };
                 let seek: Vec<&str> = seek.iter().map(String::as_str).collect();
-                let want = ff.run(&[&["-v", "error"], &seek[..], &["-i", f, "-sn", "-map", "0:v", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1", "-map", "0:a?", "-f", "null", "-"]].concat());
+                let want = ff.run(&[&["-v", "error", "-cpuflags", "-avx512-avx512icl"], &seek[..], &["-i", f, "-sn", "-map", "0:v", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1", "-map", "0:a?", "-f", "null", "-"]].concat());
                 let mut got = Vec::new();
                 let mut take = |b: &[u8]| {
                     got.extend_from_slice(b);
