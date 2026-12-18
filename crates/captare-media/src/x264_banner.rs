@@ -6,6 +6,8 @@
 //! number, the options and every other NAL unit stay as they are, and anything shaped
 //! differently is left alone so that it still shows up as a difference.
 
+use crate::avc::escape;
+
 /// The `asm` level to compare x264 with a reference at `width`, for both sides; `None` is
 /// what the processor has. The reference's x264 isn't repeatable with AVX-512 at widths that
 /// aren't a multiple of 8 macroblocks: its mbtree_propagate_list takes in memory past the end
@@ -167,21 +169,6 @@ fn unescape(d: &[u8]) -> Vec<u8> {
         if zeros >= 2 && b == 3 {
             zeros = 0;
             continue;
-        }
-        zeros = if b == 0 { zeros + 1 } else { 0 };
-        out.push(b);
-    }
-    out
-}
-
-/// Emulation-prevention bytes put back in.
-fn escape(d: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(d.len() + 8);
-    let mut zeros = 0;
-    for &b in d {
-        if zeros >= 2 && b <= 3 {
-            out.push(3);
-            zeros = 0;
         }
         zeros = if b == 0 { zeros + 1 } else { 0 };
         out.push(b);

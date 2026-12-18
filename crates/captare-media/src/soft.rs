@@ -615,7 +615,9 @@ mod tests {
         for (kind, codec, size, pix, args) in kinds {
             let raw = ff.path("a.m2v");
             let source = format!("testsrc2=size={size}:rate=30000/1001:duration=3,noise=alls=6:allf=t");
-            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", &source, "-pix_fmt", pix, "-c:v", codec, "-g", "15", "-qscale:v", "4"][..], args, &["-f", if codec == "mpeg4" { "m4v" } else { codec }, &raw]].concat());
+            // (The file depends on the thread count, by default on how many cores there are. At 5
+            // "4-tools" has samples FFmpeg's faster decoding rounds differently.)
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", &source, "-pix_fmt", pix, "-c:v", codec, "-threads", "5", "-g", "15", "-qscale:v", "4"][..], args, &["-f", if codec == "mpeg4" { "m4v" } else { codec }, &raw]].concat());
             if kind == "2-film" {
                 // Every other picture shows its first field again: 2:3 pulldown.
                 let mut b = std::fs::read(&raw).unwrap();
@@ -999,10 +1001,12 @@ mod tests {
                 let filter = format!("fps={fps:.4},scale={}:{}:flags=bicubic", size.0, size.1);
                 // In MPEG streams FFmpeg's seeking lands on a later keyframe and misses pictures,
                 // even from 0: decoded from the beginning instead.
+                // (`bitexact`: without it FFmpeg's faster MPEG-4 decoding rounds a few samples of
+                // quarter-sample motion off by one from its own plain one.)
                 let streamed = [".ts", ".m2ts", ".mpg", ".vob"].iter().any(|e| f.ends_with(e));
                 let (seek, filter) = if streamed { (vec![], format!("trim=start={from},setpts=PTS-{from}/TB,{filter}")) } else { (vec!["-ss".to_string(), format!("{from:.3}")], filter) };
                 let seek: Vec<&str> = seek.iter().map(String::as_str).collect();
-                let want = ff.run(&[&["-v", "error", "-cpuflags", "-avx512-avx512icl"], &seek[..], &["-i", f, "-sn", "-map", "0:v", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1", "-map", "0:a?", "-f", "null", "-"]].concat());
+                let want = ff.run(&[&["-v", "error", "-cpuflags", "-avx512-avx512icl", "-flags", "+bitexact"], &seek[..], &["-i", f, "-sn", "-map", "0:v", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1", "-map", "0:a?", "-f", "null", "-"]].concat());
                 let mut got = Vec::new();
                 let mut take = |b: &[u8]| {
                     got.extend_from_slice(b);

@@ -12,7 +12,7 @@ use crate::demux::cut::Cutter;
 use crate::demux::es::{Format, Frames};
 use crate::demux::shown::Forward;
 use crate::stream_sound::StreamSound;
-use crate::fields::{Pairs, Piece};
+use crate::fields::{FromZero, Pairs, Piece};
 use crate::decode::{AudioTrim, OwnSound, PacketSamples};
 use crate::demux::any::Demuxer;
 use crate::types::{Codec, Packet, Rational, Track, TrackKind};
@@ -239,7 +239,10 @@ unsafe fn missing(g: &Gst, info: Ptr, kind: &str) -> Option<String> {
         while !list.is_null() && !(*list).is_null() {
             // gstreamer|1.0|program|description|decoder-video/x-vp9, profile=...
             let detail = text(*list).unwrap_or_default();
-            if let Some(caps) = detail.split("|decoder-").nth(1).filter(|c| c.starts_with(kind)) {
+            // (An MPEG program or transport stream itself, which GStreamer may have no demuxer for,
+            // is "video/..., systemstream=true" whatever it holds: no codec.)
+            let container = |c: &str| c.replace("(boolean)", "").contains("systemstream=true");
+            if let Some(caps) = detail.split("|decoder-").nth(1).filter(|c| c.starts_with(kind) && !container(c)) {
                 return Some(codec_name(caps.split([',', '(']).next().unwrap_or(caps).trim()));
             }
             list = list.add(1);
@@ -624,6 +627,8 @@ struct StreamDec {
     /// and size.
     damaged: std::sync::Arc<std::sync::atomic::AtomicBool>,
     first_packet: Option<(i64, usize)>,
+    /// For a GStreamer that loses key frames otherwise.
+    from_zero: Option<FromZero>,
     twice: bool,
     /// The file, the last seek (None: from the start) and the decoders made so far, to
     /// make the decoder again when it fails before giving anything.
@@ -787,6 +792,7 @@ impl StreamDec {
                 part: None,
                 next_part: None,
                 pairs: h264.then(|| Pairs::of_stream(path)),
+                from_zero: (h264 && !parts && loses_key_frames(g)).then(|| FromZero::new(&crate::fields::sets_at_start(path, false).unwrap_or_default())),
                 half: None,
                 read: None,
                 hidden: Vec::new(),
@@ -876,6 +882,7 @@ impl StreamDec {
             part: None,
             next_part: None,
             pairs: (t.codec == Codec::H264).then(|| Pairs::new(&t.extradata)),
+            from_zero: (t.codec == Codec::H264 && !parts && loses_key_frames(g)).then(|| FromZero::new(&t.extradata)),
             half: None,
             read: None,
             hidden: Vec::new(),
@@ -946,6 +953,9 @@ impl StreamDec {
         self.next_part = None;
         (self.only, self.twice, self.room) = (None, false, 16);
         self.hidden.clear();
+        if let Some(n) = &mut self.from_zero {
+            n.restart();
+        }
         if let Some(e) = &mut self.each {
             e.clear();
         }
@@ -1146,6 +1156,9 @@ impl StreamDec {
                 let at = (pkt.pts, pkt.data.len());
                 let start = *self.first_packet.get_or_insert(at) == at;
                 self.damaged.store(start, std::sync::atomic::Ordering::SeqCst);
+            }
+            if let Some(n) = &mut self.from_zero {
+                n.picture(&mut pkt.data);
             }
             let (mut pts, mut dts) = (pkt.pts, pkt.dts);
             if let Some(s) = &mut self.stored {

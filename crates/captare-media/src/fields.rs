@@ -160,6 +160,78 @@ impl Pairs {
     }
 }
 
+/// Numbers the pictures of H.264 (frame_num) from 0 where decoding begins at a key frame that
+/// isn't an IDR picture. FFmpeg's decoder makes up the pictures missing before such a one, by its
+/// number, and GStreamer's part around it (1.24) loses the key frame when one of those is let go.
+/// Only how far the numbers are apart says anything, so the pictures stay what they are.
+#[cfg(target_os = "linux")]
+pub struct FromZero {
+    stream: Stream,
+    /// The size of the units' lengths, where they have those.
+    size: usize,
+    /// What is taken off, once known, and the last number read.
+    by: Option<u32>,
+    last: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl FromZero {
+    /// `sets`: the parameter sets as the container has them.
+    pub fn new(sets: &[u8]) -> FromZero {
+        let Pairs { stream, size } = Pairs::new(sets);
+        FromZero { stream, size, by: None, last: 0 }
+    }
+
+    /// Decoding begins anew.
+    pub fn restart(&mut self) {
+        self.by = None;
+    }
+
+    pub fn picture(&mut self, data: &mut Vec<u8>) {
+        let start = data.as_ptr() as usize;
+        let mut changed = Vec::new();
+        for nal in packet_nals(data, self.size) {
+            match nal[0] & 31 {
+                7 | 8 => self.stream.nal(nal),
+                kind @ (1 | 2 | 5) => {
+                    let Some((at, bits, number)) = self.stream.frame_num(nal) else { continue };
+                    let all = (1u32 << bits) - 1;
+                    if self.by.is_none() {
+                        (self.by, self.last) = (Some(number), number);
+                    }
+                    // (From an IDR picture on they are right. So they are after a picture that has
+                    // the decoder forget all before it, which shows by their beginning again.)
+                    if kind == 5 || number <= 1 && number != self.last && number != (self.last + 1) & all {
+                        self.by = Some(0);
+                    }
+                    self.last = number;
+                    let Some(by @ 1..) = self.by else { continue };
+                    // Up to where what follows is written the same whatever comes before it.
+                    let cut = (24..nal.len()).find(|i| nal[i - 1] > 3).unwrap_or(nal.len());
+                    let mut head = rbsp(&nal[..cut]);
+                    if at + bits as usize > head.len() * 8 {
+                        continue;
+                    }
+                    let number = number.wrapping_sub(by) & all;
+                    for i in 0..bits as usize {
+                        let (byte, bit) = ((at + i) / 8, 7 - (at + i) % 8);
+                        head[byte] = head[byte] & !(1 << bit) | ((number >> (bits as usize - 1 - i) & 1) as u8) << bit;
+                    }
+                    changed.push((nal.as_ptr() as usize - start, cut, nal.len(), crate::avc::escape(&head)));
+                }
+                _ => {}
+            }
+        }
+        for (at, cut, len, head) in changed.into_iter().rev() {
+            if !data[..at].ends_with(&[0, 0, 1]) {
+                let len = (len - cut + head.len()).to_be_bytes();
+                data[at - self.size..at].copy_from_slice(&len[len.len() - self.size..]);
+            }
+            data.splice(at..at + cut, head);
+        }
+    }
+}
+
 /// Whether H.264 with these parameter sets may have pictures of two fields.
 #[cfg(target_os = "linux")]
 pub fn may_have_fields(sets: &[u8]) -> bool {
@@ -294,6 +366,22 @@ impl Stream {
             }
             _ => {}
         }
+    }
+
+    /// Where in a slice, emulation prevention removed, its picture's number is: the bit, how many
+    /// bits, and the number. (Not where the order of the pictures is counted from it in a cycle.)
+    #[cfg(target_os = "linux")]
+    fn frame_num(&self, nal: &[u8]) -> Option<(usize, u32, u32)> {
+        let r = rbsp(&nal[..nal.len().min(64)]);
+        let mut g = Br::new(&r[1..]);
+        g.ue()?; // first_mb_in_slice
+        g.ue()?; // slice_type
+        let sps = self.sps[(*self.pps.get(g.ue()? as usize)?)?.0 as usize]?;
+        if matches!(sps.order, Order::Cycle { .. }) {
+            return None;
+        }
+        let at = r.len() * 8 - g.left().max(0) as usize;
+        Some((at, sps.frame_num_bits, g.bits(sps.frame_num_bits)))
     }
 
     /// The start of the first slice of a picture or field.
@@ -679,5 +767,53 @@ mod tests {
         }
         assert!(bad.is_empty(), "{bad:#?}");
         assert!(seen.len() >= 3, "{seen:?}");
+    }
+
+    /// Pictures numbered from 0, from a key frame that isn't an IDR picture on: FFmpeg decodes
+    /// the same ones, up to an IDR picture and after it, as a stream and with lengths.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn numbered_from_zero_the_pictures_are_the_same() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        for (refs, more) in [("4", "slices=4"), ("1", "cabac=0"), ("3", "b-pyramid=strict:nal-hrd=vbr:vbv-maxrate=900:vbv-bufsize=900")] {
+            let f = ff.path("open.h264");
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-bf", "2", "-g", "17", "-refs", refs, "-force_key_frames", "expr:eq(n,51)", "-x264-params", &format!("open-gop=1:{more}"), &f]);
+            let all = std::fs::read(&f).unwrap();
+            let sets: Vec<u8> = annexb_nals(&all).into_iter().take_while(|n| n[0] & 31 != 5).filter(|n| matches!(n[0] & 31, 7 | 8)).flat_map(|n| [&[0, 0, 0, 1], n].concat()).collect();
+            // Its pictures, each with what comes before its slices.
+            let (mut pictures, mut slices): (Vec<Vec<u8>>, bool) = (vec![Vec::new()], false);
+            for n in annexb_nals(&all) {
+                let slice = matches!(n[0] & 31, 1 | 5);
+                // (The first one of a picture begins with a set bit: first_mb_in_slice is 0.)
+                if slices && (!slice || n[1] & 0x80 != 0) {
+                    pictures.push(Vec::new());
+                }
+                slices = slice;
+                pictures.last_mut().unwrap().extend([&[0, 0, 0, 1], n].concat());
+            }
+            let has = |p: &[u8], kind: u8| annexb_nals(p).iter().any(|n| n[0] & 31 == kind);
+            let keys: Vec<usize> = (1..pictures.len()).filter(|i| has(&pictures[*i], 7) && !has(&pictures[*i], 5)).collect();
+            assert!(keys.len() >= 2 && pictures.len() == 75, "{keys:?} of {}", pictures.len());
+            for k in keys {
+                let cut = &pictures[k..];
+                let decoded = |name: &str, data: &[u8]| ff.run(&["-v", "fatal", "-flags", "+bitexact", "-f", "h264", "-i", &ff.file(name, data), "-f", "rawvideo", "-fps_mode", "passthrough", "-"]);
+                let want = decoded("cut.h264", &cut.concat());
+                let mut n = FromZero::new(&sets);
+                let mut got = cut.to_vec();
+                got.iter_mut().for_each(|p| n.picture(p));
+                assert!(got != cut && got[0] != cut[0]);
+                let number = |p: &[u8]| annexb_nals(p).iter().filter(|x| matches!(x[0] & 31, 1 | 5)).map(|x| n.stream.frame_num(x).unwrap().2).collect::<Vec<_>>();
+                assert!(number(&got[0]).iter().all(|n| *n == 0), "{more}, from {k}: {:?}", number(&got[0]));
+                assert!(!want.is_empty() && decoded("new.h264", &got.concat()) == want, "{more}, from {k}: other pictures");
+                // The same with lengths in front of the units.
+                let avcc = crate::avc::avcc(&sets).unwrap();
+                let mut n = FromZero::new(&avcc);
+                for (p, want) in cut.iter().zip(&got) {
+                    let mut p = crate::types::annexb_to_lengths(p);
+                    n.picture(&mut p);
+                    assert!(p == crate::types::annexb_to_lengths(want), "{more}, from {k}: with lengths");
+                }
+            }
+        }
     }
 }

@@ -25,6 +25,21 @@ pub fn rbsp(nal: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Emulation-prevention bytes put back in.
+pub fn escape(d: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(d.len() + 8);
+    let mut zeros = 0;
+    for &b in d {
+        if zeros >= 2 && b <= 3 {
+            out.push(3);
+            zeros = 0;
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+        out.push(b);
+    }
+    out
+}
+
 /// A bit reader with exp-Golomb codes.
 struct Bits<'a> {
     b: &'a [u8],

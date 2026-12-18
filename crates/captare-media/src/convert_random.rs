@@ -479,7 +479,7 @@ fn meant(ff: &RefFfmpeg, m: &Made, what: &str, want: Option<&Seen>, got: Option<
             d > 0.0 && d < 6.5 / m.rate + 0.0101 && want.times[1..].iter().zip(&got.times[1..]).all(|(a, b)| (a - b - d).abs() < 0.0101)
                 && (0..got.times.len()).all(|i| got.which(i, &m.pictures).0 == want.which(i, &m.pictures).0)
                 && got.times[..got.times.len() - 1].windows(2).zip(1..).all(|(w, i)| {
-                    let step = (got.which(i, &m.pictures).0 - got.which(i - 1, &m.pictures).0) as f64 / m.rate;
+                    let step = (got.which(i, &m.pictures).0 as f64 - got.which(i - 1, &m.pictures).0 as f64) / m.rate;
                     (w[1] - w[0] - step).abs() < 0.0101 + 0.5 / m.rate
                 })
         } {
@@ -686,7 +686,7 @@ fn early_unstamped(m: &Made, w: &Seen, g: &Seen) -> bool {
     }
     let Ok(Some(mut f)) = crate::demux::es::Frames::open_video(Path::new(&m.file)) else { return false };
     let Some(first) = f.pes().ok().flatten() else { return false };
-    let even = (1..g.times.len()).all(|i| (g.times[i] - g.times[i - 1] - (g.which(i, &m.pictures).0 - g.which(i - 1, &m.pictures).0) as f64 / m.rate).abs() < 0.5 / m.rate + 0.003);
+    let even = (1..g.times.len()).all(|i| (g.times[i] - g.times[i - 1] - (g.which(i, &m.pictures).0 as f64 - g.which(i - 1, &m.pictures).0 as f64) / m.rate).abs() < 0.5 / m.rate + 0.003);
     first.pts.is_none() && even && (0..w.times.len()).all(|i| w.which(i, &m.pictures).0.abs_diff(g.which(i, &m.pictures).0) <= 8)
 }
 

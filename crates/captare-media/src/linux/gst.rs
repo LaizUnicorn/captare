@@ -64,6 +64,7 @@ macro_rules! api {
 
 api! {
     gst_init_check: fn(*mut c_int, *mut *mut *mut c_char, *mut Ptr) -> c_int;
+    gst_version: fn(*mut c_uint, *mut c_uint, *mut c_uint, *mut c_uint) -> ();
     gst_parse_launch: fn(*const c_char, *mut Ptr) -> Ptr;
     gst_bin_get_by_name: fn(Ptr, *const c_char) -> Ptr;
     gst_element_set_state: fn(Ptr, c_int) -> c_int;
@@ -342,4 +343,13 @@ pub unsafe fn bus_error(g: &Gst, pipeline: Ptr, wait: u64) -> Option<String> {
         (g.gst_mini_object_unref)(msg);
         Some(error_text(g, err))
     }
+}
+
+/// Whether GStreamer's H.264 decoder loses a key frame that FFmpeg's, inside it, makes up pictures
+/// before (seen in 1.24.1; 1.22 doesn't): see [`crate::fields::FromZero`].
+pub(crate) fn loses_key_frames(g: &Gst) -> bool {
+    let (mut major, mut minor, mut micro, mut nano) = (0, 0, 0, 0);
+    // SAFETY: four numbers to write to.
+    unsafe { (g.gst_version)(&mut major, &mut minor, &mut micro, &mut nano) };
+    (major, minor) >= (1, 23)
 }
