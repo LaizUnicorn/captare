@@ -597,7 +597,12 @@ mod tests {
     fn interlaced_sources_are_marked_as_ffmpeg_marks_them() {
         use crate::convert::{Options, Preset, convert};
         let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
-        let x264 = |p: &'static str| vec!["-c:v", "libx264", "-preset", "fast", "-bf", "2", "-g", "25", "-x264-params", p];
+        // (At this width x264's AVX-512 code takes in memory past a row, so its files would differ
+        // from run to run on such processors: see x264_banner::asm.)
+        let x264 = |p: &'static str| {
+            let p: &'static str = Box::leak(crate::x264_banner::asm(160).map_or(p.to_string(), |a| format!("{p}:asm={a}")).into_boxed_str());
+            vec!["-c:v", "libx264", "-preset", "fast", "-bf", "2", "-g", "25", "-x264-params", p]
+        };
         let x265 = |p: &'static str| vec!["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", p];
         let cases: Vec<(&str, Vec<&str>, &[&str])> = vec![
             ("tff", x264("tff=1"), &["mp4", "mkv", "ts", "flv", "avi", "mpg"]),

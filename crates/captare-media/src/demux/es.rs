@@ -534,8 +534,9 @@ pub(super) fn video(b: &[u8]) -> Option<&'static str> {
         (0xB3, _) if sequence(at(w)).is_some() => Some(if codes.any(|w| w[3] == 0xB5) { "mpeg2video" } else { "mpeg1video" }),
         // Parameter sets. (MPEG-2's slices have codes like H.264's, but come after 0 or B3.)
         (0x27 | 0x47 | 0x67, _) if sps(at(w)).is_some() => Some("h264"),
-        // (All of them: H.264 written as in MP4 has lengths that look like one.)
-        (0x40 | 0x42, 1) if codes.any(|w| (w[3], w[4]) == (0x44, 1)) => Some("hevc"),
+        // (All of them, and a VPS with its 16 bits that are always set: H.264 written as in MP4
+        // has lengths that look like the codes.)
+        (0x40 | 0x42, 1) if codes.clone().any(|w| (w[3], w[4]) == (0x44, 1)) && codes.any(|w| (w[3], w[4]) == (0x40, 1) && b.get(at(w) + 7..at(w) + 9) == Some(&[0xFF, 0xFF])) => Some("hevc"),
         (0, _) => Some(""),
         _ => None,
     }).filter(|c| !c.is_empty())
@@ -2709,4 +2710,22 @@ fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64, Option<Avi
         i = i.checked_add(8 + size as usize + (size & 1) as usize).ok_or_else(|| anyhow!("a broken AVI"))?;
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    /// H.264 written as in MP4 inside an MPEG stream: lengths of 0x140 and 0x144 bytes look like
+    /// HEVC's VPS and PPS codes. Without the VPS's fixed bits it isn't HEVC.
+    #[test]
+    fn lengths_like_hevc_codes_are_not_hevc() {
+        let mut b = vec![0, 0, 1, 0x40, 1, 0x0C, 1, 0x12, 0x34];
+        b.extend([0x55; 40]);
+        b.extend([0, 0, 1, 0x42, 1, 1, 1, 0x60]);
+        b.extend([0x55; 40]);
+        b.extend([0, 0, 1, 0x44, 1, 0xC1]);
+        assert_eq!(super::video(&b), None);
+        // A real VPS has them.
+        b[7..9].copy_from_slice(&[0xFF, 0xFF]);
+        assert_eq!(super::video(&b), Some("hevc"));
+    }
 }

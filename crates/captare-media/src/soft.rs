@@ -660,7 +660,7 @@ mod tests {
     /// The same for an AVI, whose pictures FFmpeg shows one too late when they were stored in
     /// another order: here they are where they were.
     fn avi_is_in_time(ff: &crate::filter::reftool::RefFfmpeg, f: &str, pix: &str) -> String {
-        let want = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]);
+        let want = ff.run(&["-v", "error", "-cpuflags", "0", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]);
         let mut bad = String::new();
         without(ALL, || {
             let mut r = Reader::open(Path::new(f), true, true).unwrap();
@@ -948,7 +948,7 @@ mod tests {
         let path = Path::new(f);
         let mut bad = String::new();
         let pix = if pix == "gbrp" { "bgra" } else { pix };
-        let want = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]);
+        let want = ff.run(&["-v", "error", "-cpuflags", "0", "-i", f, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]);
         let crc = ff.run(&["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a?", "-c:a", "copy", "-fps_mode", "passthrough", "-enc_time_base:v", "1:90000", "-f", "framecrc", "-"]);
         let times: Vec<f64> = String::from_utf8_lossy(&crc).lines().filter_map(|l| l.strip_prefix("0,")).map(|l| l.split(',').nth(1).unwrap().trim().parse::<f64>().unwrap() / 90000.0).collect();
         let size = want.len() / times.len();

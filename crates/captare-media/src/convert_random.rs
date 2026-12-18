@@ -154,7 +154,7 @@ fn encode(ff: &RefFfmpeg, s: &Source, how: &mut Vec<String>) -> Option<String> {
     let source = ["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=size={}x{}:rate={rate}:duration={secs},noise=alls=3:allf=t", SIZE.0, SIZE.1), "-f", "lavfi", "-i", &format!("aevalsrc='0.3*sin(4100*t*(1+t))':s=48000:d={secs}")].map(str::to_string);
     // (With the least gap the same as the most, x265 hardly leaves a group open.)
     let x265 = format!("log-level=error:keyint={gap}:{}:bframes={back}", if open { "open-gop=1".into() } else { format!("min-keyint={gap}:open-gop=0") });
-    let x264 = format!("open-gop={}{}", open as u8, if crate::decode::by_openh264() { ":partitions=none" } else { "" });
+    let x264 = format!("open-gop={}{}{}", open as u8, if crate::decode::by_openh264() { ":partitions=none" } else { "" }, crate::x264_banner::asm(SIZE.0 as u32).map_or(String::new(), |a| format!(":asm={a}")));
     let mut args: Vec<&str> = match codec {
         "h264" => vec!["-c:v", "libx264", "-preset", "veryfast", "-bf", back, "-g", gap, "-x264-params", &x264, "-pix_fmt", "yuv420p"],
         "hevc" => vec!["-c:v", "libx265", "-preset", "veryfast", "-x265-params", &x265, "-pix_fmt", "yuv420p"],
@@ -1287,7 +1287,7 @@ const RECIPES: &[Recipe] = &[
 /// none stored: said in plain words also without the system's decoders, which are not asked then.
 #[test]
 fn nothing_left_of_the_pictures_is_said_plainly() {
-    let Some(ff) = ffmpeg() else { return };
+    let Some(ff) = ffmpeg().map(RefFfmpeg::without_avx512) else { return };
     type Cuts<'a> = &'a [(f64, f64, &'a str)];
     let files: [(&str, Cuts); 2] = [("hevc10 250 2 open 24 6 ac3 ts", &[(0.945, 0.0, "ts"), (1.044, 0.0, "ts")]), ("h264 60 2 - 24 6 mp3 flv", &[(2.667, 2.089, "flv"), (0.063, 0.0, "flv")])];
     for (made, cuts) in files {
@@ -1311,7 +1311,7 @@ fn nothing_left_of_the_pictures_is_said_plainly() {
 /// A recording cut after its last key frame has nothing to show, which is said in plain words.
 #[test]
 fn no_key_frame_is_no_pictures() {
-    let Some(ff) = ffmpeg() else { return };
+    let Some(ff) = ffmpeg().map(RefFfmpeg::without_avx512) else { return };
     for (codec, end) in [("h264", "ts"), ("hevc", "ts"), ("hevc10", "ts"), ("mpeg2", "ts"), ("mpeg4", "ts"), ("h264", "vob"), ("mpeg2", "vob")] {
         for audio in ["", "ac3"] {
             let mut how = Vec::new();
@@ -1337,7 +1337,7 @@ fn no_key_frame_is_no_pictures() {
 
 #[test]
 fn cut_files_of_every_kind_are_as_meant() {
-    let Some(ff) = ffmpeg() else { return };
+    let Some(ff) = ffmpeg().map(RefFfmpeg::without_avx512) else { return };
     let only = std::env::var("CAPTARE_CONVERT_CASE").unwrap_or_default();
     let mut bad = Vec::new();
     for (n, (made, cuts, preset, from, to, play, known)) in RECIPES.iter().enumerate() {

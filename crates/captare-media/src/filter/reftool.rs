@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 pub(crate) struct RefFfmpeg {
     pub exe: PathBuf,
     pub dir: tempfile::TempDir,
+    /// Given before every command's own (see [`RefFfmpeg::without_avx512`]).
+    before: Vec<&'static str>,
 }
 
 pub(crate) fn ffmpeg() -> Option<RefFfmpeg> {
@@ -16,7 +18,7 @@ pub(crate) fn ffmpeg() -> Option<RefFfmpeg> {
         None => PathBuf::from("ffmpeg"),
     };
     match Command::new(&exe).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status() {
-        Ok(s) if s.success() => Some(RefFfmpeg { exe, dir: tempfile::tempdir().expect("temp dir") }),
+        Ok(s) if s.success() => Some(RefFfmpeg { exe, dir: tempfile::tempdir().expect("temp dir"), before: Vec::new() }),
         _ => {
             eprintln!("reference ffmpeg not found (set CAPTARE_REF_FFMPEG or put ffmpeg on PATH); skipping");
             None
@@ -25,6 +27,15 @@ pub(crate) fn ffmpeg() -> Option<RefFfmpeg> {
 }
 
 impl RefFfmpeg {
+    /// FFmpeg without its AVX-512 code, which encodes and decodes some things differently: the
+    /// same files and pictures on every processor (CI's have AVX-512), as with AVX2 at most.
+    /// x264 is told so by its own option ([`crate::x264_banner::asm`]).
+    #[cfg_attr(not(feature = "worker"), allow(dead_code))]
+    pub fn without_avx512(mut self) -> RefFfmpeg {
+        self.before = vec!["-cpuflags", "-avx512-avx512icl"];
+        self
+    }
+
     /// A path in the scratch directory.
     pub fn path(&self, name: &str) -> String {
         self.dir.path().join(name).to_string_lossy().into_owned()
@@ -52,6 +63,7 @@ impl RefFfmpeg {
             #[allow(clippy::zombie_processes)]
             let mut child = Command::new(&self.exe)
                 .args(["-hide_banner", "-nostdin", "-y"])
+                .args(&self.before)
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
