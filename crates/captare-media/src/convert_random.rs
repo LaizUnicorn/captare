@@ -1175,6 +1175,10 @@ const RECIPES: &[Recipe] = &[
     ("mpeg4 60 2 - 30 3 mp2 vob", &[(1.093, 0.0, "mov")], Preset::Wav, None, None, 0.258, ""),
     // A stream without a single stamp.
     ("mpeg1 15 0 - 24000/1001 6 - mpg", &[(1.008, 0.0, "avi"), (2.398, 0.0, "mpg")], Preset::Gif, None, None, 0.0, ""),
+    // An AVI cut where a picture is missing after the first, without B-pictures: the first stays
+    // at its time.
+    ("h264 250 0 - 30 4 mp3 avi", &[(0.237, 0.0, "avi")], Preset::Mp4H264, None, None, 0.0, ""),
+    ("h264 48 0 - 15 4 mp3 avi", &[(0.0, 2.204, "avi")], Preset::WebmVp9, None, None, 0.0, ""),
     // Stored without the order to show them in, or with the same time twice.
     ("h264 250 1 open 50 3 ac3 avi", &[(0.859, 0.0, "mp4")], Preset::Mp4H264, None, Some(0.845), 1.088, "AVI's stored times copied on: pictures not shown late, as in the AVI"),
     ("h264 60 1 open 15 6 ac3 mpg", &[(0.84, 0.0, "mov")], Preset::Mp4H264, None, None, 0.541, ""),

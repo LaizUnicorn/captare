@@ -704,20 +704,35 @@ impl Frames {
         if let Container::Avi { frame, .. } = self.container { Some(frame) } else { None }
     }
 
-    /// Whether the first picture of an AVI lasts much longer or shorter than the next: the AVI was
-    /// cut out of a file that has the times pictures are decoded at.
+    /// Whether the first picture of an AVI lasts much longer or shorter than the next, and it has
+    /// B-pictures: the AVI was cut out of a file that has the times pictures are decoded at.
+    /// (Without B-pictures a picture is missing there, and the first keeps its time, as in FFmpeg.)
     #[cfg(feature = "worker")]
     pub fn avi_hole(&mut self) -> Result<bool> {
-        let mut at = [0.0; 3];
-        for t in &mut at {
-            match self.next()? {
-                Some((_, secs)) => *t = secs,
-                None => break,
+        let size = self.more.avc.as_ref().map_or(4, |a| a.0);
+        let codec = if let Format::Video(c) = self.format { c } else { "" };
+        let is_b = |data: &[u8]| match codec {
+            "h264" => crate::colour::packet_nals(data, size).iter().any(|n| n.first().is_some_and(|h| matches!(h & 31, 1 | 5)) && crate::avc::b_slice(n)),
+            // A picture header: 10 bits of temporal reference, then the kind (3 is B).
+            "mpeg1video" | "mpeg2video" => data.windows(6).any(|w| w[..4] == [0, 0, 1, 0] && (w[5] >> 3) & 7 == 3),
+            // A VOP header: its first 2 bits are the kind (2 is B).
+            "mpeg4" => data.windows(5).any(|w| w[..4] == [0, 0, 1, 0xB6] && w[4] >> 6 == 2),
+            _ => true,
+        };
+        let (mut at, mut b) = ([0.0; 3], false);
+        for i in 0..64 {
+            let Some((data, secs)) = self.next()? else { break };
+            if let Some(t) = at.get_mut(i) {
+                *t = secs;
+            }
+            b |= is_b(&data);
+            if b && i >= 2 {
+                break;
             }
         }
         self.rewind()?;
         let (first, next) = (at[1] - at[0], at[2] - at[1]);
-        Ok(next > 0.0 && !(0.75 * next..1.5 * next).contains(&first))
+        Ok(b && next > 0.0 && !(0.75 * next..1.5 * next).contains(&first))
     }
 
     /// The pictures in a second, by when the first ones are shown: what was copied from an MKV has
