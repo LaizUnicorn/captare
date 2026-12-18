@@ -1815,6 +1815,9 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
             return name;
         }
     }
+    if let Some(name) = crate::audio::pcm::name(tag) {
+        return name;
+    }
     match tag {
         "mp4v" | "DIVX" | "XVID" | "FMP4" => "mpeg4",
         "mp4v.6A" | "m1v " | "m1v1" | "mpeg" | "mp1v" => "mpeg1video",

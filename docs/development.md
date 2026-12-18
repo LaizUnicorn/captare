@@ -192,6 +192,17 @@ cargo clippy -p captare-media --features worker --all-targets -- -D warnings
   CAPTARE_REF_FFMPEG=/usr/bin/ffmpeg cargo test --workspace
   ```
 
+- **Random conversions:** this one makes files of random codecs, containers and cuts, and
+  compares what `captare-media` converts and plays with what FFmpeg does. Run it after
+  changing how files are read. `SEED:CASES` says where to start and how many, and
+  `CAPTARE_RANDOM_KIND` picks some (`.avi`, `libx265`). A seed always makes the same file. What it
+  finds goes into `RECIPES` in `convert_random.rs`, which every test run checks:
+
+  ```sh
+  CAPTARE_RANDOM=1:500 cargo test --release -p captare-media --features worker --lib -- \
+    --ignored random_files --no-capture
+  ```
+
 - **Damaged video:** `damaged_video_is_harmless` in `captare-media` gives the linked
   decoders thousands of broken files; `CAPTARE_TEST_ROUNDS=100` runs more,
   `CAPTARE_TEST_SEED` starts elsewhere and `CAPTARE_TEST_KEEP=round.txt` writes down which

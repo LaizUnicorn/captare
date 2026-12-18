@@ -154,6 +154,37 @@ pub fn avcc(extradata: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The first piece of a picture in an MP4's or Matroska's packet.
+fn first_slice<'a>(avcc: &[u8], data: &'a [u8]) -> Option<&'a [u8]> {
+    let (size, _) = as_stream(avcc)?;
+    let mut b = data;
+    while let Some(len) = b.get(..size) {
+        let len = len.iter().fold(0usize, |l, x| l << 8 | *x as usize);
+        if matches!(b.get(size)? & 31, 1..=5) {
+            return Some(&b[size..]);
+        }
+        b = b.get(size.checked_add(len)?..)?;
+    }
+    None
+}
+
+/// Whether an MP4's or Matroska's packet has an IDR picture: one that needs nothing before it.
+pub fn is_idr(avcc: &[u8], data: &[u8]) -> bool {
+    first_slice(avcc, data).is_some_and(|s| s[0] & 31 == 5)
+}
+
+/// Whether it has a B-picture.
+pub fn is_b(avcc: &[u8], data: &[u8]) -> bool {
+    first_slice(avcc, data).is_some_and(b_slice)
+}
+
+/// Whether a NAL unit with the first piece of a picture is of a B-picture.
+pub fn b_slice(unit: &[u8]) -> bool {
+    let bits: Vec<bool> = unit.iter().skip(1).take(2).flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)).collect();
+    // `first_mb_in_slice` is 0, which is a single 1; then the kind: 1 is 010, and 6 is 00111.
+    bits.first() == Some(&true) && (bits[1..].starts_with(&[false, true, false]) || bits[1..].starts_with(&[false, false, true, true, true]))
+}
+
 /// How MP4 and Matroska H.264 is written as a stream (Annex B): the size of the lengths in front
 /// of its units, and its parameter sets with start codes. `None` when it already is one.
 pub fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {
@@ -175,15 +206,25 @@ pub fn as_stream(avcc: &[u8]) -> Option<(usize, Vec<u8>)> {
     Some((size, sets))
 }
 
-/// A packet so written.
+/// A packet so written. A key frame's get the parameter sets before its first picture's units,
+/// as FFmpeg's h264_mp4toannexb does: after an access unit delimiter, which must come first (a
+/// decoder may take what is before it for a picture of its own and lose the key frame), and not
+/// where the packet has its own.
 pub fn packet_as_stream(data: &[u8], size: usize, sets: &[u8], key: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + sets.len() + 16);
-    if key {
-        out.extend_from_slice(sets);
-    }
-    for nal in crate::types::length_nals(data, size) {
+    let nals = crate::types::length_nals(data, size);
+    let own = nals.iter().take_while(|n| !matches!(n.first().map(|b| b & 0x1F), Some(1..=5))).any(|n| n.first().is_some_and(|b| b & 0x1F == 7));
+    let mut put = !key || own;
+    for nal in nals {
+        if !put && !matches!(nal.first().map(|b| b & 0x1F), Some(9)) {
+            out.extend_from_slice(sets);
+            put = true;
+        }
         out.extend_from_slice(&[0, 0, 0, 1]);
         out.extend_from_slice(nal);
+    }
+    if !put {
+        out.extend_from_slice(sets);
     }
     out
 }

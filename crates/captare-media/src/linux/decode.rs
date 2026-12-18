@@ -510,12 +510,13 @@ impl Source {
                             break Some(p);
                         }
                         match f.next()? {
-                            Some((data, t)) => c.push(&data, t),
+                            // (What comes before the first stamp has no time.)
+                            Some((data, t)) => c.push(&data, if f.stamped() { t } else { f64::NAN }),
                             None => break c.next(true),
                         }
                     },
                 };
-                next.map(|(data, t)| (Packet { track: 0, pts: t.map_or(i64::MIN, |t| (t * STREAM_CLOCK as f64).round() as i64), dts: i64::MIN, duration: 0, keyframe: true, data }, 0))
+                next.map(|(data, t)| (Packet { track: 0, pts: t.filter(|t| !t.is_nan()).map_or(i64::MIN, |t| (t * STREAM_CLOCK as f64).round() as i64), dts: i64::MIN, duration: 0, keyframe: true, data }, 0))
             }
         })
     }
@@ -602,6 +603,11 @@ struct StreamDec {
     room: u64,
     /// What goes in front of the next picture.
     lead: Option<Vec<u8>>,
+    /// H.264.
+    h264: bool,
+    /// From the start and after a seek: waiting for the first packet (`Some(None)`), then the
+    /// time of a key frame that isn't an IDR (an open GOP's), pictures before which are left out.
+    leading: Option<Option<f64>>,
     twice: bool,
     /// The file, the last seek (None: from the start) and the decoders made so far, to
     /// make the decoder again when it fails before giving anything.
@@ -629,8 +635,8 @@ fn packet_caps(t: &Track) -> Option<String> {
         (Codec::Vp8, TrackKind::Video { width, height, .. }) => format!("video/x-vp8,width={width},height={height}"),
         (Codec::Vp9, TrackKind::Video { width, height, .. }) => format!("video/x-vp9,width={width},height={height}"),
         (Codec::Av1, TrackKind::Video { width, height, .. }) => format!("video/x-av1,stream-format=obu-stream,alignment=tu,width={width},height={height}{}", cd("codec_data")),
+        (_, TrackKind::Audio { sample_rate, channels }) if crate::decode::is_mp2(t) => format!("audio/mpeg,mpegversion=1,layer=2,rate={sample_rate},channels={channels}"),
         (Codec::Mp3, TrackKind::Audio { sample_rate, channels }) => format!("audio/mpeg,mpegversion=1,layer=3,rate={sample_rate},channels={channels}"),
-        (Codec::Other, TrackKind::Audio { sample_rate, channels }) if crate::decode::is_mp2(t) => format!("audio/mpeg,mpegversion=1,layer=2,rate={sample_rate},channels={channels}"),
         // Without a stream header opusdec applies no pre-skip: the samples before 0 are
         // dropped here, as FFmpeg does. Over two channels needs the mapping table.
         (Codec::Opus, TrackKind::Audio { channels, .. }) if *channels <= 2 => format!("audio/x-opus,channel-mapping-family=0,rate=48000,channels={channels}"),
@@ -685,6 +691,17 @@ fn h264_caps(sets: &[u8], rate: Option<(u32, u32)>) -> String {
     });
     let rate = rate.or_else(|| crate::colour::h264_rate(sets));
     format!("video/x-h264,stream-format=byte-stream,alignment=au{}{}", profile.map(|p| format!(",profile={p}")).unwrap_or_default(), rate.map(|(n, d)| format!(",framerate={n}/{d}")).unwrap_or_default())
+}
+
+/// [`Frames::stamped_rate`], for a stream that doesn't say its rate.
+fn stamped_rate(path: &Path) -> Option<(u32, u32)> {
+    #[cfg(feature = "worker")]
+    return Frames::stamped_rate(path);
+    #[cfg(not(feature = "worker"))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 impl StreamDec {
@@ -781,6 +798,8 @@ impl StreamDec {
                 only: None,
                 room: 16,
                 lead: None,
+                h264,
+                leading: h264.then_some(None),
                 twice: false,
                 lengths,
                 path: path.to_path_buf(),
@@ -828,6 +847,8 @@ impl StreamDec {
         };
         let samples = trim.is_some().then(|| PacketSamples::new(&t));
         let forward = if trim.is_none() { demux.stored_pictures(track).and_then(|s| Forward::new(&s)) } else { None };
+        // (Blocks of GStreamer's opusdec, one for every packet: libopus here takes it.)
+        let each = (t.codec == Codec::Opus && own.is_none()).then(Default::default);
         let mut d = StreamDec {
             g,
             demux: Source::File(demux),
@@ -855,7 +876,7 @@ impl StreamDec {
             samples,
             trim,
             forward,
-            each: (t.codec == Codec::Opus).then(Default::default),
+            each,
             stored: None,
             stream,
             parts,
@@ -863,6 +884,8 @@ impl StreamDec {
             only: None,
             room: 16,
             lead: None,
+            h264: t.codec == Codec::H264,
+            leading: (t.codec == Codec::H264).then_some(None),
             twice: false,
             lengths: false,
             path: path.to_path_buf(),
@@ -1065,6 +1088,13 @@ impl StreamDec {
                 self.pending.push_back((f, t));
                 return Ok(true);
             }
+            if let Some(None) = self.leading {
+                // FFmpeg's decoder leaves out the pictures that come before such a key frame and
+                // need the one before it; NVIDIA's decoder shows them made up.
+                let size = self.stream.as_ref().map_or(4, |s| s.0);
+                let idr = crate::colour::packet_nals(&pkt.data, size).iter().any(|n| n.first().is_some_and(|b| b & 0x1F == 5));
+                self.leading = (pkt.keyframe && !idr).then(|| Some(self.secs(pkt.pts)));
+            }
             let (mut pts, mut dts) = (pkt.pts, pkt.dts);
             if let Some(s) = &mut self.stored {
                 s.push_back(pts);
@@ -1186,6 +1216,12 @@ impl StreamDec {
                     if self.hidden.iter().any(|h| (self.secs(*h) - t).abs() < 1e-6) {
                         continue;
                     }
+                    if let Some(Some(k)) = self.leading {
+                        if t < k - 1e-6 {
+                            continue;
+                        }
+                        self.leading = None;
+                    }
                     if let (Some(trim), Some((time, samples))) = (&mut self.trim, self.each.as_mut().and_then(|e| e.pop_front())) {
                         trim.follow(time, samples, self.tb.as_f64());
                     }
@@ -1231,6 +1267,7 @@ impl StreamDec {
             _ => None,
         };
         self.origin = Some(secs);
+        self.leading = self.h264.then_some(None);
         (self.half, self.read) = (None, None);
         if let Some(p) = &mut self.pairs {
             p.clear();
@@ -1369,8 +1406,8 @@ impl PacketReader {
                 },
             };
             let Format::Video(codec) = f.format else { return Ok(None) };
-            let rate = rate.or_else(|| (codec == "h264").then(|| crate::demux::es::video_start(path).and_then(|s| crate::colour::h264_rate(&s.first))).flatten().map(|(n, d)| Rational::new(n as i64, d as i64)));
-            let ours = cfg!(feature = "worker") && matches!(codec, "mpeg1video" | "mpeg2video");
+            let rate = rate.or_else(|| (codec == "h264").then(|| crate::demux::es::video_start(path).and_then(|s| crate::colour::h264_rate(&s.first).or_else(|| crate::colour::h264_rate(&s.extradata))).or_else(|| stamped_rate(path))).flatten().map(|(n, d)| Rational::new(n as i64, d as i64)));
+            let ours = cfg!(feature = "worker") && matches!(codec, "mpeg1video" | "mpeg2video" | "mpeg4");
             let by_system = if ours { Err(anyhow!("always decoded here")) } else { r.open_video(g, path, What::Pictures, rate, codec) };
             if let Err(e) = by_system
                 && let Err(e) = r.open_soft(path, e)

@@ -10,7 +10,12 @@ FFmpeg (https://ffmpeg.org)
   the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
   float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
   tables), the AC-3 and E-AC-3 decoder, the Vorbis decoder and packet parser, the MPEG-1 and
-  MPEG-2 video decoder with its error concealment, the MPEG video parser and the working out
+  MPEG-2 video decoder with its error concealment, the MPEG-4 Part 2 video decoder (from
+  mpeg4videodec.c, mpeg4video.c, mpeg4data.h, h263.c, h263data.c, h263dec.c, ituh263dec.c,
+  the mpegvideo files, hpeldsp.c, qpeldsp.c, mpeg4videodsp.c, videodsp_template.c, xvididct.c,
+  error_resilience.c and mpeg_er.c) and its parser (mpeg4video_parser.c), the reading of Opus
+  in transport streams (opus/parser.c and mpegts.c), the decoders for uncompressed, A-law
+  and µ-law sound (pcm.c, pcm_tablegen.h and the numbering in utils.c), the MPEG video parser and the working out
   of missing timestamps and of those after a clock that starts again in the middle of a
   recording, the H.264/HEVC/AV1 parameter-set and colour readers, the notes on interlaced
   H.264 and HEVC pictures, libswscale (bicubic scaling and

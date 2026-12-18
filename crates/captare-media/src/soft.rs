@@ -1,6 +1,6 @@
 //! Pictures decoded by Captare itself, for what the computer's own decoders lack or don't show
-//! as FFmpeg does: VP8 and VP9 (libvpx), AV1 (dav1d), HEVC (libde265), and MPEG-1 and MPEG-2
-//! ([`crate::mpeg12`]). Captare records or converts to three of these, so it can always open
+//! as FFmpeg does: VP8 and VP9 (libvpx), AV1 (dav1d), HEVC (libde265), MPEG-1 and MPEG-2
+//! ([`crate::mpeg12`]), and MPEG-4 Part 2 ([`crate::mpeg4`]). Captare records or converts to three of these, so it can always open
 //! them. Packets and times come from our own demuxers (FFmpeg's times, edit lists included).
 
 use std::collections::{BTreeMap, VecDeque};
@@ -12,8 +12,8 @@ use captare_codecs::{dav1d, de265, vpx};
 use crate::decode::{Picture, Pixels, VideoInfo};
 use crate::demux::any::Demuxer;
 use crate::demux::es::{Format, Frames};
-use crate::demux::mpeg_video::{MpegVideo, Stamp};
-use crate::mpeg12;
+use crate::demux::mpeg_video::{Guess, MpegVideo, Stamp};
+use crate::{mpeg4, mpeg12};
 use crate::types::{Codec, PixelFormat, Rational, Track, TrackKind, VideoFrame, annexb_nals, length_nals};
 
 enum Dec {
@@ -25,17 +25,20 @@ enum Dec {
     Hevc(de265::Decoder, Vec<Vec<u8>>, Option<usize>),
     /// MPEG-1 and MPEG-2.
     Mpeg(Box<mpeg12::Decoder>),
+    /// MPEG-4 Part 2.
+    Mpeg4(Box<mpeg4::Decoder>),
 }
 
 impl Dec {
-    /// `codec` is FFmpeg's name.
-    fn new(codec: &str, header: &[u8]) -> Result<Option<Dec>> {
+    /// `codec` is FFmpeg's name, `tag` the file's own.
+    fn new(codec: &str, tag: &str, header: &[u8]) -> Result<Option<Dec>> {
         Ok(Some(match codec {
             "vp8" => Dec::Vpx(vpx::Decoder::new(vpx::Codec::Vp8)?),
             "vp9" => Dec::Vpx(vpx::Decoder::new(vpx::Codec::Vp9)?),
             // av1C: four bytes, then the headers.
             "av1" => Dec::Av1(dav1d::Decoder::new()?, header.get(4..).unwrap_or_default().to_vec()),
             "mpeg1video" | "mpeg2video" => Dec::Mpeg(Box::new(mpeg12::Decoder::new(codec == "mpeg2video", header))),
+            "mpeg4" => Dec::Mpeg4(Box::new(mpeg4::Decoder::new(tag.as_bytes().try_into().unwrap_or_default(), header))),
             "hevc" => {
                 let boxed = crate::colour::is_hvcc(header);
                 let (sets, len) = crate::colour::hevc_extradata_nals(header);
@@ -61,6 +64,10 @@ impl Dec {
                 d.flush();
                 Ok(())
             }
+            Dec::Mpeg4(d) => {
+                d.flush();
+                Ok(())
+            }
         };
         if let Err(e) = given {
             // The stream mostly has them too.
@@ -82,6 +89,7 @@ impl Dec {
                 d.decode(nals.into_iter().filter(|n| n.len() > 2 && (n[0] & 1) << 5 | n[1] >> 3 == 0), id, out)?;
             }
             Dec::Mpeg(d) => out.extend(d.decode(data, id)),
+            Dec::Mpeg4(d) => out.extend(d.decode(data, id)),
         }
         Ok(())
     }
@@ -95,6 +103,10 @@ impl Dec {
                 out.extend(d.finish());
                 Ok(())
             }
+            Dec::Mpeg4(d) => {
+                out.extend(d.finish());
+                Ok(())
+            }
         }
     }
 }
@@ -102,10 +114,10 @@ impl Dec {
 #[allow(clippy::large_enum_variant)] // one per open file
 enum Source {
     /// And where the clips after the first begin, see [`crate::demux::clips`].
-    File { demux: Demuxer, track: usize, tb: Rational, begins: Vec<i64> },
+    File { demux: Demuxer, track: usize, tb: Rational, begins: Vec<i64>, guess: Guess },
     /// The first pictures of an MPEG transport or program stream.
     Stream(Box<Frames>),
-    /// MPEG-1 or MPEG-2 in one of these or in an AVI.
+    /// MPEG-1, MPEG-2 or MPEG-4 Part 2 in one of these or in an AVI.
     Mpeg(Box<MpegVideo>),
 }
 
@@ -122,13 +134,13 @@ struct Given {
 impl Source {
     fn next(&mut self) -> Result<Option<Given>> {
         match self {
-            Source::File { demux, track, tb, begins } => {
+            Source::File { demux, track, tb, begins, .. } => {
                 while let Some((p, _)) = demux.next()? {
                     if p.track == *track {
                         let (part, hidden) = demux.last_packet();
                         // A clip joined on counts as another part.
                         let part = part + begins.partition_point(|b| *b <= p.dts) as u32;
-                        return Ok(Some(Given { time: p.pts as f64 * tb.num as f64 / tb.den as f64, data: p.data, part, hidden, stamp: Stamp::default() }));
+                        return Ok(Some(Given { time: p.pts as f64 * tb.num as f64 / tb.den as f64, data: p.data, part, hidden, stamp: Stamp { pts: Some(p.pts), dts: Some(p.dts), duration: p.duration } }));
                     }
                 }
                 Ok(None)
@@ -180,17 +192,19 @@ fn frame(p: captare_codecs::Picture) -> Result<VideoFrame> {
     Ok(VideoFrame { format, width: w, height: h, planes: p.planes, strides, pts: 0 })
 }
 
-/// Whether the first video track of `path` is in a format the computer's decoders only give
-/// converted to 8-bit 4:2:0, or not at all: those are always decoded here.
+/// Whether a track's pictures are always decoded here: those in a format the computer's decoders
+/// only give converted to 8-bit 4:2:0, or not at all.
 ///
 /// So is MPEG-1 and MPEG-2: Windows' decoder loses pictures at the end and after seeks, or is
-/// missing, and none gives FFmpeg's pictures.
+/// missing, and none gives FFmpeg's pictures. And HEVC, whole files too: in one that begins at a key
+/// frame whose pictures count on (an "open GOP", as x265 makes them; any cut without encoding again
+/// can), Windows' decoder leaves out pictures at every later one. Whether a file has such key frames
+/// shows only when all of it is read, and ours is the faster one besides.
 pub fn deeper(t: &Track, first: impl FnOnce() -> Option<Vec<u8>>) -> bool {
     let x = &t.extradata;
     match t.codec {
-        Codec::Other => matches!(crate::remux::codec_name(t), "mpeg1video" | "mpeg2video"),
-        // hvcC: the chroma format, then the depths of luma and chroma less 8.
-        Codec::Hevc if crate::colour::is_hvcc(x) && x.len() > 18 => x[16] & 3 != 1 || x[17] & 7 != 0 || x[18] & 7 != 0,
+        Codec::Other => matches!(crate::remux::codec_name(t), "mpeg1video" | "mpeg2video" | "mpeg4"),
+        Codec::Hevc => true,
         // av1C: more than 8 bits, 12 bits, gray, chroma halved across and down.
         Codec::Av1 if x.len() >= 4 && x[0] == 0x81 => x[2] & 0x7C != 0x0C,
         // The profile, in the first bits of each picture.
@@ -209,10 +223,6 @@ pub fn deeper_file(path: &Path) -> bool {
     };
     let Some(i) = d.tracks().iter().position(|t| t.is_video()) else { return false };
     let t = d.tracks()[i].clone();
-    // The computer's decoders go on where a joined file's next clip begins.
-    if !crate::demux::clips::begins(&mut d, i).is_empty() {
-        return true;
-    }
     deeper(&t, || {
         while let Ok(Some((p, _))) = d.next() {
             if p.track == i {
@@ -235,21 +245,21 @@ impl SoftPictures {
                 let t = &demux.tracks()[track];
                 let TrackKind::Video { width, height, frame_rate } = t.kind else { return Ok(None) };
                 let codec = crate::remux::codec_name(t);
-                let Some(dec) = Dec::new(codec, &t.extradata)? else { return Ok(None) };
+                let Some(dec) = Dec::new(codec, &t.codec_tag, &t.extradata)? else { return Ok(None) };
                 let tb = t.time_base;
                 let fps = frame_rate.filter(|f| f.num > 0 && f.den > 0).map(|f| (f.num as u32, f.den as u32));
-                (Source::File { demux, track, tb, begins }, dec, (width, height), fps, codec)
+                (Source::File { demux, track, tb, begins, guess: Guess::default() }, dec, (width, height), fps, codec)
             }
             None => match Frames::open_video(path)? {
                 Some(f) if matches!(f.format, Format::Video("hevc")) => {
-                    let Some(dec) = Dec::new("hevc", &[])? else { return Ok(None) };
-                    (Source::Stream(Box::new(f)), dec, (0, 0), None, "hevc")
+                    let Some(dec) = Dec::new("hevc", "", &[])? else { return Ok(None) };
+                    (Source::Stream(Box::new(f)), dec, (0, 0), Frames::stamped_rate(path), "hevc")
                 }
                 _ => {
                     let Some(v) = MpegVideo::open(path)? else { return Ok(None) };
-                    let codec = if v.mpeg2 { "mpeg2video" } else { "mpeg1video" };
-                    let Some(dec) = Dec::new(codec, &v.header)? else { return Ok(None) };
-                    let fps = Some((v.rate.0 as u32, v.rate.1 as u32)).filter(|f| f.0 > 0 && f.1 > 0);
+                    let codec = v.codec;
+                    let Some(dec) = Dec::new(codec, &v.tag, &v.header)? else { return Ok(None) };
+                    let fps = v.fps();
                     (Source::Mpeg(Box::new(v)), dec, (0, 0), fps, codec)
                 }
             },
@@ -272,6 +282,10 @@ impl SoftPictures {
         match p.next()? {
             Some(first) => p.ready.push_front(first),
             None => return Err(anyhow!("no picture came out")),
+        }
+        // (A cut recording says it at its first key frame.)
+        if let (None, Source::Mpeg(v)) = (p.info.fps, &p.source) {
+            p.info.fps = v.fps();
         }
         if p.info.fps.is_none()
             && let (Some(a), Some(b)) = (p.ready.front().map(|p| p.time), p.peek_time()?)
@@ -356,14 +370,20 @@ impl SoftPictures {
         for p in out {
             self.decoded = true;
             let Some((mut time, hidden, stamp)) = self.waiting.remove(&p.id) else { continue };
-            if let Source::Mpeg(v) = &mut self.source {
-                time = v.shown(stamp, self.stamp.filter(|_| !self.ended), before);
+            let by = self.stamp.filter(|_| !self.ended);
+            match &mut self.source {
+                Source::Mpeg(v) => time = v.shown(stamp, by, before),
+                // (An AVI's pictures, copied to such a file, may be timed in the order they are stored in.)
+                Source::File { tb, guess, .. } if !hidden && matches!(self.dec, Dec::Mpeg(_) | Dec::Mpeg4(_)) => time = guess.shown(stamp, by) as f64 * tb.num as f64 / tb.den as f64,
+                _ => {}
             }
-            // Pictures before the start (an edit list cutting into a GOP) are not shown.
-            if hidden || time < -1e-6 {
+            // Pictures before the start (an edit list cutting into a GOP) are not shown. (In an MPEG
+            // stream they are those stored before the first stamp.)
+            let early = matches!(self.source, Source::Mpeg(_));
+            if hidden || !early && time < -1e-6 {
                 continue;
             }
-            self.ready.push_back(Picture { interlaced: p.interlaced, pixels: Pixels::Planes(frame(p)?), time: time.max(0.0) });
+            self.ready.push_back(Picture { interlaced: p.interlaced, pixels: Pixels::Planes(frame(p)?), time: if early { time } else { time.max(0.0) } });
         }
         if !self.started {
             self.waiting.clear();
@@ -390,7 +410,10 @@ impl SoftPictures {
         self.stamp = None;
         (self.started, self.ended) = (false, false);
         match &mut self.source {
-            Source::File { demux, track, .. } => demux.seek_shown(secs, *track),
+            Source::File { demux, track, guess, .. } => {
+                *guess = Guess::default();
+                demux.seek_shown(secs, *track)
+            }
             Source::Stream(f) => f.seek(secs),
             Source::Mpeg(v) => v.seek(secs),
         }
@@ -407,7 +430,7 @@ mod tests {
     use crate::filter::reftool::ffmpeg;
 
     /// Everything decoded here.
-    const ALL: &str = "vp8,vp9,av1,hevc,mpeg1video,mpeg2video";
+    const ALL: &str = "vp8,vp9,av1,hevc,mpeg1video,mpeg2video,mpeg4";
 
     /// A picture's samples, planes one after the other.
     fn planar(p: &Picture) -> Vec<u8> {
@@ -574,9 +597,13 @@ mod tests {
         let Some(ff) = ffmpeg() else { return };
         let only = std::env::var("CAPTARE_TEST_ONLY").unwrap_or_default();
         let mut bad = Vec::new();
-        let kinds: [(&str, &str, &str, &str, &[&str]); 9] = [
+        let kinds: [(&str, &str, &str, &str, &[&str]); 12] = [
             ("1", "mpeg1video", "320x180", "yuv420p", &["-bf", "2"]),
             ("1-no-b", "mpeg1video", "322x182", "yuv420p", &[]),
+            ("4", "mpeg4", "320x180", "yuv420p", &["-bf", "2"]),
+            // (Not `-mpeg_quant`, which FFmpeg's faster ways round differently.)
+            ("4-no-b", "mpeg4", "322x182", "yuv420p", &[]),
+            ("4-tools", "mpeg4", "320x240", "yuv420p", &["-bf", "1", "-flags", "+qpel+mv4+aic"]),
             ("2", "mpeg2video", "320x180", "yuv420p", &["-bf", "2"]),
             ("2-no-b", "mpeg2video", "321x181", "yuv420p", &[]),
             ("2-low", "mpeg2video", "320x180", "yuv420p", &["-flags", "+low_delay"]),
@@ -588,7 +615,7 @@ mod tests {
         for (kind, codec, size, pix, args) in kinds {
             let raw = ff.path("a.m2v");
             let source = format!("testsrc2=size={size}:rate=30000/1001:duration=3,noise=alls=6:allf=t");
-            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", &source, "-pix_fmt", pix, "-c:v", codec, "-g", "15", "-qscale:v", "4"][..], args, &["-f", codec, &raw]].concat());
+            ff.run(&[&["-v", "error", "-f", "lavfi", "-i", &source, "-pix_fmt", pix, "-c:v", codec, "-g", "15", "-qscale:v", "4"][..], args, &["-f", if codec == "mpeg4" { "m4v" } else { codec }, &raw]].concat());
             if kind == "2-film" {
                 // Every other picture shows its first field again: 2:3 pulldown.
                 let mut b = std::fs::read(&raw).unwrap();
@@ -751,13 +778,16 @@ mod tests {
         let mpeg2 = ["-c:v", "mpeg2video", "-b:v", "600k", "-g", "8", "-bf", "2"];
         let fields = ["-c:v", "mpeg2video", "-b:v", "900k", "-g", "8", "-bf", "2", "-flags", "+ilme+ildct", "-alternate_scan", "1", "-non_linear_quant", "1", "-qmax", "28", "-intra_vlc", "1"];
         let mpeg1 = ["-c:v", "mpeg1video", "-b:v", "500k", "-g", "8", "-bf", "2"];
-        let files: [(&str, &str, &[&str]); 26] = [
+        let mpeg4 = ["-c:v", "mpeg4", "-b:v", "500k", "-g", "8", "-bf", "2", "-flags", "+qpel+mv4+aic", "-data_partitioning", "1", "-ps", "300"];
+        let fields4 = ["-c:v", "mpeg4", "-b:v", "500k", "-g", "8", "-bf", "2", "-flags", "+ilme+ildct", "-mpeg_quant", "1"];
+        let files: [(&str, &str, &[&str]); 28] = [
             ("160x96", "yuv420p", &x265), ("130x66", "yuv420p10le", &x265), ("96x96", "yuv422p10le", &x265), ("100x70", "yuv444p", &x265), ("160x96", "yuv444p12le", &x265), ("64x64", "gray", &x265),
             ("200x120", "yuv420p", &tools), ("160x96", "yuv420p10le", &tools), ("96x64", "yuv444p", &tools), ("96x64", "yuv420p", &pcm),
             ("160x96", "yuv420p", &aom), ("131x67", "yuv420p10le", &aom), ("96x96", "yuv444p", &aom), ("64x64", "gray", &aom), ("160x96", "yuv420p", &grain), ("160x96", "yuv420p10le", &grain), ("256x256", "yuv420p", &tiles),
             ("160x96", "yuv420p", &vp9), ("131x67", "yuv444p", &vp9), ("96x64", "yuv422p", &vp9),
             ("160x96", "yuv420p", &vp8), ("131x67", "yuv420p", &vp8),
             ("160x96", "yuv420p", &mpeg2), ("130x67", "yuv422p", &fields), ("160x96", "yuv420p", &fields), ("131x67", "yuv420p", &mpeg1),
+            ("131x67", "yuv420p", &mpeg4), ("160x96", "yuv420p", &fields4),
         ];
         type Clip = (&'static str, Vec<u8>, Vec<Vec<u8>>);
         let clips: Vec<Clip> = files
@@ -854,7 +884,7 @@ mod tests {
                 }
             }
             let began = std::time::Instant::now();
-            let mut d = Dec::new(codec, &header).unwrap().unwrap();
+            let mut d = Dec::new(codec, "", &header).unwrap().unwrap();
             d.start();
             let mut out = Vec::new();
             let again = rand(packets.len() * 3);
@@ -948,7 +978,8 @@ mod tests {
                 let (mut at, mut last) = (None, -1.0);
                 let mut n = 0;
                 while let Some(p) = r.next_picture().unwrap() {
-                    let i = all.iter().position(|a| (a.0 - p.time).abs() < 1e-3).unwrap_or(usize::MAX);
+                    let far = |i: &usize| (all[*i].0 - p.time).abs();
+                    let i = (0..all.len()).filter(|i| far(i) < 1e-3).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(usize::MAX);
                     // Pictures before the asked time are dropped: those may lack what they refer to.
                     if p.time >= to - 1e-3 && all.get(i).is_none_or(|a| a.1 != planar(&p)) {
                         bad += &format!("after seeking to {to}: {} differs; ", p.time);

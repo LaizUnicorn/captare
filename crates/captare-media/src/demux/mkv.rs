@@ -783,7 +783,7 @@ impl<R: Read> MkvReader<R> {
                 }
             }
 
-            let id = d.info.codec_id.clone();
+            let mut id = d.info.codec_id.clone();
             let mut codec = codec_from_id(&id);
             if d.time_scale < 0.01 || !d.time_scale.is_finite() {
                 log::warn!("Matroska: track TimestampScale too small {}, assuming 1.0", d.time_scale);
@@ -803,8 +803,16 @@ impl<R: Read> MkvReader<R> {
                 2 => {
                     // mka_parse_audio_codec
                     match codec {
-                        Codec::PcmS16le if matches!(d.info.bit_depth, 8 | 24 | 32) => codec = Codec::Other,
-                        Codec::PcmF32le if d.info.bit_depth == 64 => codec = Codec::Other,
+                        // (mka_parse_audio_codec and, for whole numbers stored the other way round, the same.)
+                        Codec::PcmS16le if matches!(d.info.bit_depth, 8 | 24 | 32) => (codec, id) = (Codec::Other, if d.info.bit_depth == 8 { "pcm_u8".into() } else { format!("pcm_s{}le", d.info.bit_depth) }),
+                        Codec::PcmF32le if d.info.bit_depth == 64 => (codec, id) = (Codec::Other, "pcm_f64le".into()),
+                        Codec::Other if id.starts_with("A_PCM/INT/BIG") && matches!(d.info.bit_depth, 8 | 24 | 32) => id = if d.info.bit_depth == 8 { "pcm_u8".into() } else { format!("pcm_s{}be", d.info.bit_depth) },
+                        // A WAVEFORMATEX in CodecPrivate (`ff_get_wav_header`): A-law and µ-law, which
+                        // are read here.
+                        Codec::Other if id == "A_MS/ACM" && extradata.len() >= 16 && matches!(extradata[..2], [6 | 7, 0]) => {
+                            id = if extradata[0] == 6 { "pcm_alaw".into() } else { "pcm_mulaw".into() };
+                            extradata.clear();
+                        }
                         Codec::Aac if extradata.is_empty() => {
                             const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
                             let profile = ["MAIN", "LC", "SSR"].iter().position(|p| id.contains(p)).unwrap_or(3) as u8 + 1;
@@ -1271,6 +1279,7 @@ impl<R: Read> MkvReader<R> {
         let pcm_frame_bytes = match codec {
             Codec::PcmS16le => Some(2 * channels),
             Codec::PcmF32le => Some(4 * channels),
+            Codec::Other => crate::audio::pcm::Pcm::new(crate::remux::codec_name(&self.tracks[ti]), sample_rate, channels as u16).map(|p| p.frame()),
             _ => None,
         }
         .filter(|&b| b > 0 && sample_rate > 0);
@@ -1447,6 +1456,27 @@ impl<R: Read> MkvReader<R> {
             None => self.reset_to(first).map_err(fail_to_anyhow)?,
         }
         Ok(())
+    }
+
+    /// A file copied from an MP4 may call MP2 MP3, as both have one number there. The first frame's
+    /// header tells them apart, as for FFmpeg's parser. (The codec stays, which is how both are
+    /// written; see [`crate::decode::is_mp2`].)
+    pub fn telling_mp2(mut self) -> Result<Self> {
+        let Some(track) = self.tracks.iter().position(|t| t.codec == Codec::Mp3).filter(|_| self.src.seek.is_some()) else { return Ok(self) };
+        for _ in 0..256 {
+            // (What is broken here is told when it is read.)
+            let Ok(Some(p)) = self.read_packet() else { break };
+            if p.track == track {
+                // (Those a cut left broken don't tell.)
+                let Some(two) = super::mp4::layer_two(&p.data) else { continue };
+                if two {
+                    self.tracks[track].codec_tag = "mp2 ".into();
+                }
+                break;
+            }
+        }
+        self.rewind()?;
+        Ok(self)
     }
 
     /// To the first packet of the file, also those before its first keyframe, which FFmpeg's

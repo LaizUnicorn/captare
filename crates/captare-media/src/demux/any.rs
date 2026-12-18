@@ -46,7 +46,7 @@ impl Demuxer {
     pub fn open(path: &Path) -> Result<Option<Demuxer>> {
         Ok(match sniff(path) {
             Kind::Mp4 => Some(Demuxer::Mp4(Mp4Reader::open(path).with_context(|| format!("reading {}", path.display()))?)),
-            Kind::Matroska => Some(Demuxer::Mkv(MkvReader::open(path).with_context(|| format!("reading {}", path.display()))?)),
+            Kind::Matroska => Some(Demuxer::Mkv(MkvReader::open(path).and_then(MkvReader::telling_mp2).with_context(|| format!("reading {}", path.display()))?)),
             Kind::Other => None,
         })
     }

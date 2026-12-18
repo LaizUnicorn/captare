@@ -254,8 +254,8 @@ pub fn audio_output_probed(path: &std::path::Path, track: usize) -> anyhow::Resu
     if !OwnSound::takes(&t) {
         return Ok(info);
     }
-    // Vorbis' headers say it all.
-    if t.codec == crate::types::Codec::Vorbis {
+    // Vorbis' and Opus' headers say it all.
+    if matches!(t.codec, crate::types::Codec::Vorbis | crate::types::Codec::Opus) {
         if let Some(d) = OwnSound::new(&t)? {
             d.update(&mut info);
         }
@@ -287,11 +287,16 @@ pub enum OwnSound {
     Ac3(Box<crate::audio::ac3::Ac3Decoder>),
     Flac(crate::audio::flac::Decoder),
     Vorbis(Box<crate::audio::vorbis::dec::Decoder>),
+    Pcm(crate::audio::pcm::Pcm),
+    /// libopus, as on Windows and as FFmpeg's `-c:a libopus`: GStreamer's opusdec ends the
+    /// last frame otherwise. (The pre-skip is left to [`AudioTrim`].)
+    #[cfg(all(target_os = "linux", feature = "worker"))]
+    Opus(captare_codecs::opus::Decoder),
 }
 
 impl OwnSound {
     pub fn takes(t: &crate::types::Track) -> bool {
-        matches!(t.codec, crate::types::Codec::Aac | crate::types::Codec::Flac | crate::types::Codec::Vorbis) || is_ac3(t)
+        matches!(t.codec, crate::types::Codec::Aac | crate::types::Codec::Flac | crate::types::Codec::Vorbis) || is_ac3(t) || pcm(t).is_some() || cfg!(all(target_os = "linux", feature = "worker")) && t.codec == crate::types::Codec::Opus
     }
 
     /// `None` for a track whose sound is not decoded here.
@@ -304,8 +309,13 @@ impl OwnSound {
             Some(OwnSound::Flac(crate::audio::flac::Decoder::new(&t.extradata)?))
         } else if t.codec == crate::types::Codec::Vorbis {
             Some(OwnSound::vorbis(&t.extradata)?)
-        } else {
+        } else if cfg!(all(target_os = "linux", feature = "worker")) && t.codec == crate::types::Codec::Opus {
+            #[cfg(all(target_os = "linux", feature = "worker"))]
+            return Ok(Some(OwnSound::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?)));
+            #[cfg(not(all(target_os = "linux", feature = "worker")))]
             None
+        } else {
+            pcm(t).map(OwnSound::Pcm)
         })
     }
 
@@ -330,6 +340,9 @@ impl OwnSound {
                 vec![0.0; d.samples(data) as usize * d.channels() as usize]
             })),
             OwnSound::Vorbis(d) => Ok(d.decode(data)),
+            OwnSound::Pcm(d) => Ok(d.decode(data)),
+            #[cfg(all(target_os = "linux", feature = "worker"))]
+            OwnSound::Opus(d) => d.decode(data),
         }
     }
 
@@ -338,8 +351,13 @@ impl OwnSound {
         match self {
             OwnSound::Aac(d) => d.flush(),
             OwnSound::Ac3(d) => d.flush(),
-            OwnSound::Flac(_) => {}
+            OwnSound::Flac(_) | OwnSound::Pcm(_) => {}
             OwnSound::Vorbis(d) => d.flush(),
+            #[cfg(all(target_os = "linux", feature = "worker"))]
+            OwnSound::Opus(d) => {
+                d.reset();
+                d.set_skip(0);
+            }
         }
     }
 
@@ -351,6 +369,9 @@ impl OwnSound {
             OwnSound::Ac3(d) => d.channels() as usize,
             OwnSound::Flac(d) => d.channels() as usize,
             OwnSound::Vorbis(d) => d.channels() as usize,
+            OwnSound::Pcm(d) => d.channels(),
+            #[cfg(feature = "worker")]
+            OwnSound::Opus(d) => d.channels() as usize,
         }
     }
 
@@ -362,11 +383,20 @@ impl OwnSound {
             OwnSound::Ac3(d) => (d.sample_rate(), d.channels(), d.channel_mask(), d.mix()),
             OwnSound::Flac(d) => (d.sample_rate(), d.channels(), d.channel_mask(), None),
             OwnSound::Vorbis(d) => (d.sample_rate(), d.channels(), d.channel_mask(), None),
+            OwnSound::Pcm(d) => return d.update(info),
+            #[cfg(all(target_os = "linux", feature = "worker"))]
+            OwnSound::Opus(d) => (48000, d.channels() as u16, crate::audio::resample::ch::vorbis_layout(d.channels() as usize), None),
         };
         let changed = (info.sample_rate, info.channels) != (rate, channels);
         (info.sample_rate, info.channels, info.channel_mask, info.mix) = (rate, channels, mask, mix);
         changed
     }
+}
+
+/// Plain samples, other than the two kinds that have a [`crate::types::Codec`] of their own.
+fn pcm(t: &crate::types::Track) -> Option<crate::audio::pcm::Pcm> {
+    let crate::types::TrackKind::Audio { sample_rate, channels } = t.kind else { return None };
+    (t.codec == crate::types::Codec::Other).then(|| crate::audio::pcm::Pcm::new(crate::remux::codec_name(t), sample_rate, channels))?
 }
 
 /// AC-3 or E-AC-3.
@@ -417,9 +447,9 @@ pub fn first_packets(track: &crate::types::Track) -> u32 {
     (track.codec == crate::types::Codec::Vorbis) as u32
 }
 
-/// MP2 in Matroska.
+/// MP2 in Matroska, or in an MP4 (which calls it MP3).
 pub fn is_mp2(t: &crate::types::Track) -> bool {
-    t.is_audio() && crate::remux::codec_name(t) == "mp2"
+    t.is_audio() && (crate::remux::codec_name(t) == "mp2" || t.codec == crate::types::Codec::Mp3 && t.codec_tag == "mp2 ")
 }
 
 /// Samples per channel in one audio packet, as FFmpeg's decoders give them.
@@ -433,16 +463,15 @@ fn packet_samples(track: &crate::types::Track, pkt: &crate::types::Packet) -> u6
     match track.codec {
         Codec::Opus => crate::mux::ogg::opus_packet_samples(&pkt.data).map_or_else(from_duration, |n| n as u64),
         Codec::PcmS16le => (pkt.data.len() / 2 / ch) as u64,
-        Codec::Other if crate::remux::codec_name(track) == "pcm_s16be" => (pkt.data.len() / 2 / ch) as u64,
         Codec::PcmF32le => (pkt.data.len() / 4 / ch) as u64,
-        Codec::Other if is_mp2(track) => 1152,
+        _ if is_mp2(track) => 1152,
         Codec::Other if is_ac3(track) => crate::audio::ac3::packet_samples(&pkt.data) as u64,
         // A whole frame comes out, however long the packet is said to last: shorter (the last one,
         // or those a joined file squeezes in), longer before a hole, or in whole milliseconds.
         Codec::Aac => crate::audio::asc::frame_size(&track.extradata).unwrap_or(1024) as u64,
         Codec::Mp3 if rate >= 32000 => 1152,
         Codec::Mp3 => 576,
-        _ => from_duration(),
+        _ => pcm(track).map_or_else(from_duration, |p| (pkt.data.len() / p.frame()) as u64),
     }
 }
 
@@ -525,7 +554,12 @@ impl AudioTrim {
     pub fn follow(&mut self, time: f64, samples: usize, tick: f64) {
         let expected = self.next.unwrap_or(time);
         let at = if (time - expected).abs() > 1.5 * tick.max(1.0 / self.rate) {
-            self.moved = time - self.base.unwrap_or(0.0) - self.out as f64 / self.rate;
+            // (Of sound an edit hides, what comes before 0 still is.)
+            if self.out == 0 && self.initial.0.is_none() && self.skip.is_some_and(|s| s > 0) {
+                self.skip = Some((-time * self.rate).round().max(0.0) as u64);
+            }
+            let left = if self.out == 0 { self.skip.unwrap_or(0) } else { 0 };
+            self.moved = time + left as f64 / self.rate - self.base.unwrap_or(0.0) - self.out as f64 / self.rate;
             time
         } else {
             expected
@@ -629,10 +663,8 @@ mod tests {
             ("k.avi", &["-c:v", "mpeg4", "-g", "15", "-c:a", "ac3"]),
             ("p.ts", &["-c:v", "libx264", "-g", "15", "-c:a", "aac"]),
             ("q.mpg", &["-c:v", "libx264", "-g", "15", "-c:a", "mp2", "-f", "vob"]),
+            ("o.flv", &["-c:v", "libx264", "-g", "15", "-c:a", "aac"]),
         ];
-        if cfg!(target_os = "linux") {
-            files.push(("o.flv", &["-c:v", "libx264", "-g", "15", "-c:a", "aac"]));
-        }
         if cfg!(windows) {
             files.push(("l.wmv", &["-c:v", "wmv2", "-g", "15", "-c:a", "wmav2"]));
         }
@@ -767,20 +799,12 @@ mod tests {
             ("e.avi", ["-c:v", "mjpeg", "-c:a", "libmp3lame"]),
             ("f.avi", ["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
             ("i.avi", ["-c:v", "mpeg4", "-c:a", "ac3"]),
-            #[cfg(target_os = "linux")] // Windows doesn't read FLV
             ("g.flv", ["-c:v", "libx264", "-c:a", "aac"]),
             #[cfg(windows)]
             ("h.wmv", ["-c:v", "wmv2", "-c:a", "wmav2"]),
         ] {
             let f = ff.path(name);
             ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=8", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8"], &codecs[..], &["-g", "25", "-pix_fmt", "yuv420p", &f]].concat());
-            // A computer with nothing but GStreamer's "good" plugins and OpenH264 has no decoder
-            // for MPEG-4, and says so.
-            if codecs[1] == "mpeg4" && by_openh264() {
-                let e = Reader::open(std::path::Path::new(&f), true, false).err().unwrap();
-                assert!(e.downcast_ref::<UndecodableVideo>().is_some_and(|e| e.codec == "mpeg4"), "{name}: {e:#}");
-                continue;
-            }
             let (want, times) = reference(&ff, &f);
             let size = 160 * 96;
             // (With the sound open too, as the player has it.)
@@ -881,7 +905,6 @@ mod tests {
             ("t.wma", "wmav2"),
             #[cfg(windows)]
             ("u.wmv", "wmav2"),
-            #[cfg(target_os = "linux")]
             ("v.flv", "libmp3lame"),
         ] {
             let f = ff.path(name);
@@ -970,6 +993,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// From every place of a file with open groups of pictures (the first ones of each need the
+    /// group before) the right pictures come, at the right times.
+    #[test]
+    fn every_place_in_an_open_group_is_found() {
+        let Some(ff) = ffmpeg() else { return };
+        let mut bad = Vec::new();
+        for kind in ["mkv", "mp4", "mov", "ts", "flv"] {
+            for (bf, gap) in [("1", "12"), ("3", "12"), ("3", "24")] {
+                let f = ff.path(&format!("open-{bf}-{gap}.{kind}"));
+                ff.run(&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-c:v", "libx264", "-preset", "veryfast", "-bf", bf, "-g", gap, "-x264-params", "open-gop=1", "-pix_fmt", "yuv420p", &f]);
+                let (want, size) = (lumas(&ff, &f), 160 * 96);
+                let mut r = Reader::open(std::path::Path::new(&f), true, false).unwrap();
+                for n in 0..75 {
+                    let at = n as f64 * 0.04;
+                    r.seek(at).unwrap();
+                    for k in n..(n + 4).min(75) {
+                        let p = loop {
+                            match r.next_picture().unwrap() {
+                                Some(p) if k == n && p.time < at - 0.0011 => {}
+                                p => break p,
+                            }
+                        };
+                        let got = p.map(|p| (p.time, which(&want, size, &luma(r.video.as_ref().unwrap(), &p))));
+                        if !got.as_ref().is_some_and(|g| (g.0 - k as f64 * 0.04).abs() < 0.0011 && format!("{:?}", g.1) == format!("{:?}", which(&want, size, &want[k * size..][..size]))) {
+                            bad.push(format!("{f} from {at:.2}: picture {k} is {got:?}"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
     /// Every part of an edit list is played, in order, as FFmpeg plays it.

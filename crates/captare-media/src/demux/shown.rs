@@ -20,6 +20,7 @@ pub struct Stored {
 
 struct Shown {
     pts: i64,
+    keyframe: bool,
     duration: i64,
     /// The decoding time of the packet FFmpeg's decoder takes in when it gives this picture;
     /// none at the end of the file.
@@ -41,25 +42,55 @@ pub struct Pictures {
     last: Option<i64>,
     /// Pictures the file's header does not have.
     unknown: u32,
+    /// A file that says no order to show its pictures in but the one they are stored in, though
+    /// the stream has another (copied from an AVI), or says the same time of several (copied from
+    /// an MPEG stream that lacks some): with the first picture since the start or a seek, which is
+    /// stored at `.0`, how many came.
+    unordered: Option<(usize, usize)>,
+    /// Its first pictures after the key frame it begins with that are shown before that, and can't
+    /// be decoded. Their places are taken all the same. (Then at its other key frames as many.)
+    lost: usize,
+    /// As stored, and how many the decoder holds back.
+    stored: Vec<Stored>,
+    delay: usize,
+    /// Where in that the packet stands with which the key frame after the start or a seek comes out.
+    out: usize,
 }
 
 impl Pictures {
     /// The file's first video track; none for other containers.
     pub fn open(path: &std::path::Path) -> Option<Pictures> {
-        let d = Demuxer::open(path).ok()??;
+        let mut d = Demuxer::open(path).ok()??;
         let (i, t) = d.tracks().iter().enumerate().find(|(_, t)| t.is_video())?;
         let stored = d.stored_pictures(i)?;
         let ms = t.time_base.den / (1000 * t.time_base.num.max(1));
         let delay = crate::remux::video_delay(t);
-        Some(Pictures::new(&stored, (t.codec == Codec::H264).then_some(delay), ms.max(1)))
+        let mut p = Pictures::new(&stored, (t.codec == Codec::H264).then_some(delay), ms.max(1));
+        if p.unordered.is_some() && stored.iter().any(|s| s.pts != s.dts) {
+            let (sets, mut begun) = (t.extradata.clone(), false);
+            while p.lost < 17
+                && let Ok(Some((b, _))) = d.next()
+            {
+                if b.track == i {
+                    let open = if begun { crate::avc::is_b(&sets, &b.data) } else { b.keyframe && !crate::avc::is_idr(&sets, &b.data) };
+                    if !open {
+                        break;
+                    }
+                    p.lost += begun as usize;
+                    begun = true;
+                }
+            }
+        }
+        Some(p)
     }
 
     /// `h264`: how many pictures an H.264 stream says its decoder holds back.
     fn new(stored: &[Stored], h264: Option<usize>, tick: i64) -> Pictures {
         let delay = h264.unwrap_or(0).max(held_back(stored));
         let order = in_order(stored);
-        let all = order.iter().enumerate().filter(|(_, s)| !s.hidden).map(|(n, s)| Shown { pts: s.pts, duration: s.duration, dts: stored.get(n + delay).map(|s| s.dts) }).collect();
-        Pictures { all, at: 0, guess: h264.is_some(), tick, last_pts: i64::MIN, last_dts: i64::MIN, faulty_pts: 0, faulty_dts: 0, last: None, unknown: 0 }
+        let unordered = h264.filter(|d| *d > 0 && stored.iter().all(|s| s.pts == s.dts) || order.windows(2).any(|w| w[0].pts == w[1].pts)).map(|_| (0, 0));
+        let all = order.iter().enumerate().filter(|(_, s)| !s.hidden).map(|(n, s)| Shown { pts: s.pts, keyframe: s.keyframe, duration: s.duration, dts: stored.get(n + delay).map(|s| s.dts) }).collect();
+        Pictures { all, at: 0, guess: h264.is_some(), tick, last_pts: i64::MIN, last_dts: i64::MIN, faulty_pts: 0, faulty_dts: 0, last: None, unknown: 0, unordered, lost: 0, stored: if unordered.is_some() { stored.to_vec() } else { Vec::new() }, delay, out: 0 }
     }
 
     /// The decoder's next picture, `pts` by its own time: the time FFmpeg gives it and how long
@@ -77,8 +108,27 @@ impl Pictures {
         self.at = i + 1;
         let s = &self.all[i];
         let mut now = s.pts;
+        let mut dts = s.dts;
+        // (What the system says of pictures that have the same time is not always theirs.)
+        let mut doubt = false;
+        if let Some((first, came)) = &mut self.unordered {
+            // Further from the last than they are ever moved: a seek.
+            if *came == 0 || i.abs_diff(*first + *came) > 2 * 16 {
+                // (When the key frame is hidden, as after a cut, it is the first one shown, which
+                // may be stored behind others.)
+                (*first, *came) = (if s.keyframe || i > 16 { i } else { 0 }, 0);
+                let key = self.stored.iter().position(|k| s.keyframe && k.keyframe && k.pts == s.pts).filter(|_| self.lost > 0);
+                self.out = key.map_or(0, |k| k + self.lost + self.delay);
+            }
+            *came += 1;
+            dts = self.all.get(*first + *came - 1).and_then(|s| s.dts);
+            if self.out > 0 {
+                dts = self.stored.get(self.out + *came - 1).map(|s| s.dts);
+                doubt = *came > 1 && dts.is_some_and(|d| d != s.pts);
+            }
+        }
         if self.guess {
-            if let Some(dts) = s.dts {
+            if let Some(dts) = dts {
                 self.faulty_dts += (dts <= self.last_dts) as u32;
                 self.last_dts = dts;
             } else {
@@ -86,8 +136,8 @@ impl Pictures {
             }
             self.faulty_pts += (s.pts <= self.last_pts) as u32;
             self.last_pts = s.pts;
-            if self.faulty_pts > self.faulty_dts
-                && let Some(dts) = s.dts
+            if (doubt || self.faulty_pts > self.faulty_dts)
+                && let Some(dts) = dts
             {
                 now = dts;
             }
@@ -194,6 +244,24 @@ mod tests {
         let got: Vec<_> = [0, 10, 20, 30, 60].map(|t| p.next(t)).to_vec();
         assert_eq!(got, [(0, Some(10)), (10, Some(10)), (20, Some(10)), (30, Some(10)), (60, Some(10))]);
         assert_eq!(p.next(500), (500, None));
+    }
+
+    /// Copied from an AVI, where only the stream itself says that the third comes second.
+    #[test]
+    fn pictures_stored_without_their_order_go_forward() {
+        let all = stored(&[(0, 0, true, false), (10, 10, false, false), (20, 20, false, false), (30, 30, false, false), (40, 40, false, false), (50, 50, false, false)]);
+        let mut p = Pictures::new(&all, Some(1), 1);
+        let got: Vec<_> = [0, 20, 10, 40, 30, 50].map(|t| p.next(t).0).to_vec();
+        assert_eq!(got, [0, 20, 30, 40, 50, 50]);
+    }
+
+    /// The same, cut after the first two: the first shown is stored behind the second.
+    #[test]
+    fn pictures_stored_without_their_order_go_forward_after_a_cut() {
+        let all = stored(&[(-20, -20, true, true), (-10, -10, false, true), (0, 0, false, false), (10, 10, false, false), (20, 20, false, false), (30, 30, false, false), (40, 40, false, false)]);
+        let mut p = Pictures::new(&all, Some(1), 1);
+        let got: Vec<_> = [10, 0, 30, 20].map(|t| p.next(t).0).to_vec();
+        assert_eq!(got, [10, 20, 30, 40]);
     }
 
     #[test]

@@ -58,6 +58,19 @@ pub struct Reader {
     stream_sound: Option<StreamSound>,
     /// Where an MPEG stream's or an FLV's times start (the shifts above take it off).
     start: Option<Start>,
+    /// The same file read by our demuxer, for what Windows' reader of MKV and MP4 files with H.264
+    /// doesn't say; opened when that is needed.
+    known: Option<Option<(crate::demux::any::Demuxer, usize)>>,
+    /// What is shown before this can't be decoded: the file begins at a key frame, and the
+    /// pictures stored after it and shown before it need others.
+    from: Option<Option<f64>>,
+    /// The time of the last picture.
+    last: Option<f64>,
+    /// An MP4 or MOV whose pictures, B-pictures among them, have only the times they are stored
+    /// at (copied out of an AVI): see [`StoredTimes`].
+    stored: Option<Option<StoredTimes>>,
+    /// Whether the next picture is the first since the file was opened or moved in.
+    fresh: bool,
     /// Read while looking for the start of the times, or the place to land on.
     first_picture: Option<Picture>,
     first_sound: Option<(Vec<f32>, f64)>,
@@ -101,13 +114,16 @@ fn plain_path(p: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
-/// Whether a file's sound is FLAC, or Vorbis in Matroska. When ours can't read it, it is damaged,
+/// Whether a file's sound is FLAC, or Vorbis in Matroska. (Both in AVI too.) When ours can't read it, it is damaged,
 /// and Windows' FLAC decoder goes on forever with some of those.
 fn never_by_windows(path: &std::path::Path) -> bool {
     use std::io::Read;
-    let mut head = [0; 4];
-    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"fLaC" {
+    let mut head = [0u8; 4];
+    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == *b"fLaC" {
         return true;
+    }
+    if head == *b"RIFF" {
+        return crate::demux::es::sound_codec(path).is_some_and(|c| c == "flac" || c == "vorbis");
     }
     let Ok(Some(d)) = crate::demux::any::Demuxer::open(path) else { return false };
     d.tracks().iter().find(|t| t.is_audio()).is_some_and(|t| matches!(t.codec, Codec::Flac | Codec::Vorbis))
@@ -159,7 +175,10 @@ impl Reader {
         // Only packet sound: no Media Foundation reader needed, but for the length.
         let (mut r, failed) = match Self::open_mf(path, video && !ours && !given_up && pictures.is_none(), mf_audio) {
             Ok(r) => (r, None),
-            Err(e) => (Reader::empty(None), Some(e)),
+            Err(e) => {
+                log::debug!("{}: {e:#}", path.display());
+                (Reader::empty(None), Some(e))
+            }
         };
         if let Some(p) = pictures {
             r.video = Some(p.info.clone());
@@ -245,6 +264,11 @@ impl Reader {
             doubled: false,
             stream_sound: None,
             start: None,
+            known: None,
+            stored: None,
+            fresh: true,
+            from: None,
+            last: None,
             pictures: None,
             first_picture: None,
             first_sound: None,
@@ -268,23 +292,35 @@ impl Reader {
         let abs = plain_path(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
-            match Self::open_with(path, &abs, video, audio, false) {
+            match Self::open_with(path, &abs, video, audio, false, false) {
                 Ok(r) if !video || r.video.is_some() => return Ok(r),
                 Ok(_) | Err(_) => {}
             }
             // The decoder gives no NV12 by itself: let the reader's video processor convert.
-            Self::open_with(path, &abs, video, audio, true)
+            let last = Self::open_with(path, &abs, video, audio, true, false);
+            // Windows opens no MOV with some kinds of sound in it, such as AC-3, whatever is wanted
+            // of it.
+            match last {
+                Err(e) if video && !audio => Self::open_with(path, &abs, video, audio, false, true).map_err(|_| e),
+                last => last,
+            }
         }
     }
 
-    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool) -> Result<Reader> {
+    unsafe fn open_with(path: &std::path::Path, abs: &std::path::Path, video: bool, audio: bool, processing: bool, silent: bool) -> Result<Reader> {
         // SAFETY: Media Foundation calls with valid arguments; every result is checked.
         unsafe {
             let attrs = MFCreateAttributes(2)?;
             if processing {
                 attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             }
-            let edits = mp4_edits(abs).unwrap_or_default();
+            let mut edits = mp4_edits(abs).unwrap_or_default();
+            if silent {
+                if edits.sounds.is_empty() {
+                    bail!("no sound to hide");
+                }
+                edits.changes.append(&mut edits.sounds);
+            }
             let hidden = !edits.changes.is_empty();
             let reader = if !hidden {
                 MFCreateSourceReaderFromURL(&HSTRING::from(abs.as_os_str()), &attrs)
@@ -578,6 +614,9 @@ impl Reader {
         self.audio_left = self.audio_len.map(|l| (l * rate).round() as u64);
         self.audio_landed = secs > 0.0;
         self.first_picture = None;
+        if video {
+            self.last = None;
+        }
         if !self.go_to(media, secs)? {
             return Ok(());
         }
@@ -586,15 +625,20 @@ impl Reader {
         // Windows goes by the decoding times: it can land on a key frame whose picture comes after
         // `secs`, with pictures before it that need the key frame before (HEVC's open GOPs).
         if video && media > 0.0 {
-            for earlier in [0.0, 0.2].into_iter().chain(crate::demux::start::EARLIER) {
+            // The pictures before such a key frame can't be decoded from it.
+            let key = self.key_for(secs);
+            for earlier in [0.0, 0.2].into_iter().chain(key.map(|k| media - shift - k)).chain(crate::demux::start::EARLIER) {
                 let from = (media - earlier).max(0.0);
                 if earlier > 0.0 && !self.go_to(from, secs)? {
                     return Ok(());
                 }
                 (self.video_done, self.audio_done) = (false, !audio);
                 let p = self.next_by_windows()?;
-                if from == 0.0 || p.as_ref().is_some_and(|p| p.time <= secs) || p.is_none() && self.duration.is_some_and(|d| secs >= d) {
+                if from == 0.0 || p.as_ref().is_some_and(|p| p.time <= key.map_or(secs, |k| k.min(secs) + 0.0015)) || p.is_none() && self.duration.is_some_and(|d| secs >= d) {
                     self.video_done = p.is_none();
+                    if from > 0.0 {
+                        self.last = p.as_ref().map(|p| p.time);
+                    }
                     self.first_picture = p;
                     break;
                 }
@@ -605,6 +649,10 @@ impl Reader {
 
     /// Move Windows' reader to `media`; false past the end.
     fn go_to(&mut self, media: f64, secs: f64) -> Result<bool> {
+        self.fresh = true;
+        if let Some(Some(s)) = &mut self.stored {
+            s.next = None;
+        }
         let pos = PROPVARIANT::from((media * 1e7) as i64);
         // SAFETY: valid reader and position.
         if let Err(e) = unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) } {
@@ -613,6 +661,14 @@ impl Reader {
                 self.video_done = true;
                 self.audio_done = true;
                 return Ok(false);
+            }
+            // It also refuses the last pictures of a file that plays from a later place on.
+            for earlier in crate::demux::start::EARLIER {
+                let pos = PROPVARIANT::from(((media - earlier).max(0.0) * 1e7) as i64);
+                // SAFETY: valid reader and position.
+                if unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) }.is_ok() {
+                    return Ok(true);
+                }
             }
             return Err(e).context("seeking");
         }
@@ -695,13 +751,166 @@ impl Reader {
                 Some(p) => Some(p),
                 None => self.next_by_windows()?,
             };
-            // Pictures before the start (an edit list cutting into a GOP) are not shown.
-            // Windows' times are rounded to 100 ns.
-            if p.as_ref().is_some_and(|p| p.time < -1e-5) {
+            let p = p.map(|p| Picture { time: self.as_stored(p.time), ..p });
+            let p = p.map(|p| Picture { time: self.first_time(p.time), ..p });
+            // Pictures before the start (an edit list cutting into a GOP) are not shown, which
+            // are a whole picture early. (Windows' times are rounded to 100 ns, and its reader of
+            // Matroska may give the first picture a millisecond early.)
+            if p.as_ref().is_some_and(|p| p.time < -0.0015) {
+                continue;
+            }
+            if p.is_some() && self.from.is_none() {
+                // (Windows makes something of those, which FFmpeg leaves out.)
+                self.from = Some(self.first_key());
+            }
+            self.last = p.as_ref().map(|p| p.time).or(self.last);
+            if let (Some(p), Some(Some(from))) = (&p, self.from) && p.time < from - 0.0015 {
                 continue;
             }
             return Ok(p.map(|p| Picture { time: p.time.max(0.0), ..p }));
         }
+    }
+
+    /// The file's pictures by our demuxer, where Windows' reader reads them by itself.
+    fn known(&mut self) -> Option<&mut (crate::demux::any::Demuxer, usize)> {
+        let file = &self.file;
+        self.known.get_or_insert_with(|| {
+            let d = crate::demux::any::Demuxer::open(file).ok()??;
+            let track = d.tracks().iter().position(|t| t.is_video()).filter(|t| d.tracks()[*t].codec == Codec::H264)?;
+            Some((d, track))
+        }).as_mut()
+    }
+
+    /// When the first picture stored in the file is shown, if it is a key frame others may come
+    /// before (an IDR picture has none of those).
+    fn first_key(&self) -> Option<f64> {
+        let mut d = crate::demux::any::Demuxer::open(&self.file).ok()??;
+        let track = d.tracks().iter().position(|t| t.is_video()).filter(|t| d.tracks()[*t].codec == Codec::H264)?;
+        while let Ok(Some((p, _))) = d.next() {
+            if p.track == track {
+                let t = &d.tracks()[track];
+                return (p.keyframe && !crate::avc::is_idr(&t.extradata, &p.data)).then_some(p.pts as f64 * t.time_base.as_f64());
+            }
+        }
+        None
+    }
+
+    /// When the key frame is shown from which the pictures from `secs` on can be decoded.
+    fn key_for(&mut self, secs: f64) -> Option<f64> {
+        let (d, track) = self.known()?;
+        d.seek_shown(secs, *track).ok()?;
+        while let Ok(Some((p, _))) = d.next() {
+            if p.track == *track {
+                return Some(p.pts as f64 * d.tracks()[*track].time_base.as_f64());
+            }
+        }
+        None
+    }
+
+    /// The time of a picture Windows says `time` of. After a seek in an MKV one may come with 0.
+    fn after_last(&mut self, time: f64) -> f64 {
+        let Some(last) = self.last.filter(|l| time <= 0.0 && *l > 0.0) else { return time };
+        let Some((d, track)) = self.known() else { return time };
+        if d.seek_shown(last, *track).is_err() {
+            return time;
+        }
+        let tb = d.tracks()[*track].time_base.as_f64();
+        let (mut next, mut seen) = (None, 0);
+        while let Ok(Some((p, _))) = d.next() {
+            if p.track == *track {
+                let t = p.pts as f64 * tb;
+                if t > last + 0.0015 {
+                    next = Some(next.map_or(t, |n: f64| n.min(t)));
+                    seen += 1;
+                    // (As many are ever stored before one shown earlier.)
+                    if seen > 17 {
+                        break;
+                    }
+                }
+            }
+        }
+        next.unwrap_or(time)
+    }
+
+    /// The time a picture Windows gives `time` of is shown at, in a file with only the times its
+    /// pictures are stored at: Windows gives each its own, out of order where B-pictures are, and
+    /// FFmpeg the next in order. (As in an AVI, the times stored, in order, one for each picture
+    /// in the order they are shown, from the key frame decoding began at, whose own is right; or
+    /// from the start of the file, before the pictures its edit list hides.)
+    fn as_stored(&mut self, time: f64) -> f64 {
+        if self.stored.is_none() {
+            self.stored = Some(self.stored_times());
+        }
+        let Some(Some(s)) = &mut self.stored else { return time };
+        let i = match s.next {
+            Some(i) => i,
+            None if time < s.all[0] - 1e-4 => -(s.hidden as isize),
+            None => s.all.partition_point(|t| *t < time - 1e-4).min(s.all.len() - 1) as isize,
+        };
+        s.next = Some(i + 1);
+        match usize::try_from(i) {
+            Ok(i) => s.all.get(i).copied().unwrap_or(time),
+            // (Hidden: only before the first.)
+            Err(_) => s.all[0] + i as f64 * (s.all[1] - s.all[0]),
+        }
+    }
+
+    /// The time of a picture, the first one given since the file was opened or moved in: Windows'
+    /// reader of Matroska gives that one a millisecond before the time the file has for it.
+    fn first_time(&mut self, time: f64) -> f64 {
+        if !std::mem::take(&mut self.fresh) || crate::demux::any::sniff(&self.file) != crate::demux::any::Kind::Matroska {
+            return time;
+        }
+        let Ok(Some(mut d)) = crate::demux::any::Demuxer::open(&self.file) else { return time };
+        let Some(track) = d.tracks().iter().position(|t| t.is_video()) else { return time };
+        let tb = d.tracks()[track].time_base.as_f64();
+        if d.seek((time - 1.0).max(0.0)).is_err() {
+            return time;
+        }
+        let mut seen = 0;
+        while let Ok(Some((p, _))) = d.next()
+            && seen < 200
+        {
+            if p.track == track {
+                let t = p.pts as f64 * tb;
+                if t > time && t <= time + 0.0015 {
+                    return t;
+                }
+                seen += 1;
+            }
+        }
+        time
+    }
+
+    /// The times of an MP4's pictures, in order, when they are only those they are stored at, with
+    /// B-pictures among them. (All it stores: Windows decodes those its edit list hides too.)
+    fn stored_times(&self) -> Option<StoredTimes> {
+        if crate::demux::any::sniff(&self.file) != crate::demux::any::Kind::Mp4 {
+            return None;
+        }
+        let mut d = crate::demux::any::Demuxer::open(&self.file).ok()??;
+        let track = d.tracks().iter().position(|t| t.is_video()).filter(|t| d.tracks()[*t].codec == Codec::H264)?;
+        let t = d.tracks()[track].clone();
+        let stored = d.stored_pictures(track)?;
+        let crate::demux::any::Demuxer::Mp4(r) = &d else { return None };
+        let hidden = (r.sample_count(track) as usize).checked_sub(stored.len())?;
+        if stored.iter().any(|s| s.pts != s.dts) {
+            return None;
+        }
+        // (Without B-pictures early on, nothing is out of order.)
+        let (mut seen, mut b) = (0, false);
+        while let Ok(Some((p, _))) = d.next()
+            && seen < 60
+            && !b
+        {
+            if p.track == track {
+                b = crate::avc::is_b(&t.extradata, &p.data);
+                seen += 1;
+            }
+        }
+        let mut all: Vec<f64> = stored.iter().map(|s| s.pts as f64 * t.time_base.as_f64()).collect();
+        all.sort_by(f64::total_cmp);
+        (b && all.len() > 2).then_some(StoredTimes { all, hidden, next: None })
     }
 
     fn next_by_windows(&mut self) -> Result<Option<Picture>> {
@@ -731,6 +940,7 @@ impl Reader {
                     return Ok(Some(Picture { pixels: Pixels::Nv12(data), time, interlaced: None }));
                 }
                 let time = time - self.video_shift;
+                let time = self.after_last(time);
                 if self.video_end.is_some_and(|end| time >= end - 1e-4) {
                     self.video_done = true;
                     return Ok(None);
@@ -861,7 +1071,6 @@ enum SoundDec {
     #[cfg(feature = "worker")]
     Opus(captare_codecs::opus::Decoder),
     PcmS16,
-    PcmS16Be,
     PcmF32,
 }
 
@@ -873,7 +1082,6 @@ impl SoundDec {
             #[cfg(feature = "worker")]
             SoundDec::Opus(d) => d.decode(data)?,
             SoundDec::PcmS16 => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect(),
-            SoundDec::PcmS16Be => data.as_chunks::<2>().0.iter().map(|c| i16::from_be_bytes(*c) as f32 / 32768.0).collect(),
             SoundDec::PcmF32 => data.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
         })
     }
@@ -900,6 +1108,16 @@ impl SoundDec {
     }
 }
 
+/// The times an MP4's pictures with only the times they are stored at are shown at.
+struct StoredTimes {
+    /// The times of those FFmpeg's demuxer gives, in order.
+    all: Vec<f64>,
+    /// How many are stored before those, hidden by the edit list (and left out by FFmpeg).
+    hidden: usize,
+    /// Which the next picture shown has (below 0: a hidden one).
+    next: Option<isize>,
+}
+
 /// Sound read by our demuxers (FFmpeg's packet times) and decoded packet by packet, trimmed
 /// by [`AudioTrim`] as FFmpeg trims it.
 struct PacketSound {
@@ -910,8 +1128,9 @@ struct PacketSound {
     samples: crate::decode::PacketSamples,
     pending: std::collections::VecDeque<Vec<f32>>,
     ended: bool,
-    /// Whether the decoder has given any sound yet.
+    /// Whether the decoder has given any sound yet, and the first packet it refused before that.
     given: bool,
+    refused: Option<anyhow::Error>,
     info: AudioInfo,
     duration: Option<f64>,
 }
@@ -928,9 +1147,8 @@ impl PacketSound {
         let info = crate::decode::audio_output_probed(path, track)?;
         let (sample_rate, channels) = (info.sample_rate, info.channels);
         let dec = match t.codec {
-            Codec::Other if crate::remux::codec_name(&t) == "pcm_s16be" => SoundDec::PcmS16Be,
+            _ if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(Codec::Other, sample_rate, channels, &[])?),
             Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
-            Codec::Other if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &[])?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
             Codec::PcmS16le => SoundDec::PcmS16,
@@ -943,7 +1161,7 @@ impl PacketSound {
         let trim = crate::decode::AudioTrim::new(sample_rate, channels, demux.start_padding(track), crate::decode::first_packets(&t), demux.is_matroska());
         let samples = crate::decode::PacketSamples::new(&t);
         let duration = demux.duration();
-        Ok(Some(PacketSound { demux, track, dec, trim, samples, pending: Default::default(), ended: false, given: false, info, duration }))
+        Ok(Some(PacketSound { demux, track, dec, trim, samples, pending: Default::default(), ended: false, given: false, refused: None, info, duration }))
     }
 
     fn next(&mut self) -> Result<Option<(Vec<f32>, f64)>> {
@@ -965,15 +1183,26 @@ impl PacketSound {
                     }
                     let tb = self.demux.tracks()[self.track].time_base;
                     let samples = self.samples.of(&pkt);
-                    self.trim.on_packet(pkt.pts as f64 * tb.num as f64 / tb.den as f64, samples, discard);
-                    let s = match self.dec.decode(&pkt.data) {
+                    // (mpegaudiodec_template.c: a frame without a header is an error. Windows takes it, and
+                    // then nothing more.)
+                    let mpeg = matches!(self.info.codec.as_str(), "mp2" | "mp3");
+                    let whole = !mpeg || crate::demux::mp4::layer_two(&pkt.data[pkt.data.iter().take_while(|b| **b == 0).count()..]).is_some();
+                    let decoded = if whole { self.dec.decode(&pkt.data) } else { Err(anyhow!("a frame without a header")) };
+                    let s = match decoded {
                         // FFmpeg goes on after a broken packet; what follows keeps its place.
-                        Err(e) if matches!(self.dec, SoundDec::Mf(_)) && self.given => {
+                        Err(e) if self.given => {
                             log::debug!("{}: {e:#}", self.info.codec);
                             vec![0.0; samples as usize * self.info.channels.max(1) as usize]
                         }
-                        s => s?,
+                        // (The first may be what a cut left of one.)
+                        Err(e) => {
+                            log::debug!("{}: {e:#}", self.info.codec);
+                            self.refused.get_or_insert(e);
+                            continue;
+                        }
+                        Ok(s) => s,
                     };
+                    self.trim.on_packet(pkt.pts as f64 * tb.num as f64 / tb.den as f64, samples, discard);
                     self.given |= !s.is_empty();
                     if !s.is_empty() {
                         if let SoundDec::Own(d) = &self.dec
@@ -981,7 +1210,10 @@ impl PacketSound {
                         {
                             self.trim.reformat(self.info.sample_rate, self.info.channels);
                         }
-                        if !matches!(self.dec, SoundDec::Mf(_)) {
+                        // (Windows' decoders don't give a block for each packet, but an MPEG sound
+                        // frame is all of a packet and of a known length: stamps that go back, from
+                        // pieces a cut left, are kept to as FFmpeg's output keeps them.)
+                        if !matches!(self.dec, SoundDec::Mf(_)) || mpeg && samples > 0 {
                             let gave = if matches!(self.dec, SoundDec::Own(_)) { s.len() / self.info.channels.max(1) as usize } else { samples as usize };
                             self.trim.follow(pkt.pts as f64 * tb.as_f64(), gave, tb.as_f64());
                         }
@@ -992,7 +1224,13 @@ impl PacketSound {
                     self.ended = true;
                     let s = self.dec.flush()?;
                     if !s.is_empty() {
+                        self.given = true;
                         self.pending.push_back(s);
+                    }
+                    if !self.given
+                        && let Some(e) = self.refused.take()
+                    {
+                        return Err(e);
                     }
                 }
             }
@@ -1040,6 +1278,8 @@ struct Edits {
     /// What hides the lists from Windows: its `edts` boxes renamed, and the lengths of the
     /// file and its tracks as without them. None when no list moves anything.
     changes: Vec<super::stream::Change>,
+    /// And what hides the sound.
+    sounds: Vec<super::stream::Change>,
 }
 
 /// Seconds to take off the picture times the file stores: FFmpeg starts with the first picture
@@ -1176,6 +1416,9 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
                 got_a = true;
             }
             _ => {}
+        }
+        if handler == b"soun" {
+            e.sounds.push((moov_at + (kind.as_ptr() as usize - moov.as_ptr() as usize) as u64, b"free".to_vec()));
         }
     }
     if moves {

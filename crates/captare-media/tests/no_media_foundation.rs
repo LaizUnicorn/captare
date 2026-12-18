@@ -94,6 +94,7 @@ fn it_opens_what_it_decodes_itself() {
         ("e.webm", &["-c:v", "libvpx", "-c:a", "libvorbis"]),
         ("f.webm", &["-c:v", "libvpx-vp9", "-c:a", "libopus"]),
         ("g.mkv", &["-c:v", "libaom-av1", "-cpu-used", "8", "-c:a", "flac"]),
+        ("j.avi", &["-c:v", "mpeg4", "-c:a", "pcm_s16le"]),
     ] {
         let f = make(name, args);
         for preset in ["mp4-h264", "gif", "wav"] {
@@ -108,7 +109,6 @@ fn it_opens_what_it_decodes_itself() {
     for (name, args) in [
         ("h.mp4", &["-c:v", "libx264", "-c:a", "aac"][..]),
         ("i.ts", &["-c:v", "libx264", "-c:a", "aac"]),
-        ("j.avi", &["-c:v", "mpeg4", "-c:a", "pcm_s16le"]),
         ("k.wmv", &["-c:v", "wmv2", "-c:a", "wmav2"]),
         ("l.mp3", &["-vn", "-c:a", "libmp3lame"]),
         ("m.wma", &["-vn", "-c:a", "wmav2"]),

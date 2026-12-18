@@ -1,7 +1,8 @@
-//! H.264 pictures of MPEG transport and program streams (.ts, .mpg, .vob) and of AVI: the file
+//! H.264 pictures of MPEG transport and program streams (.ts, .mpg, .vob), of AVI and of FLV: the file
 //! is read here and only decoded by Windows, whose own readers of such streams lose the last
 //! picture (Windows Server 2025), refuse short files without sound, and land anywhere after a
-//! seek, and whose reader of AVI gives the pictures the times they are stored at, not shown at.
+//! seek, whose reader of AVI gives the pictures the times they are stored at, not shown at, and
+//! which has none of FLV.
 //!
 //! Many streams say the time of some pictures only (.mpg: one in three). The others' are worked
 //! out here: which ones Windows makes up depends on its version.
@@ -81,6 +82,11 @@ struct Stored {
     /// The parameter sets at the start of the file, for the first picture after a seek.
     sets: Option<Vec<u8>>,
     lead: bool,
+    /// Decoding began at a key frame of an open group: where those stored after it and shown before
+    /// it stand, which can't be decoded; whether there may be more, and whether none came out yet.
+    before: Vec<f64>,
+    more: bool,
+    first: bool,
 }
 
 impl Stored {
@@ -89,17 +95,39 @@ impl Stored {
             // (FFmpeg gives the picture the place of its last piece then.)
             self.times.pop_back();
         }
+        // (The first that isn't a B-picture is shown after the key frame.)
+        self.more &= self.first && (self.times.is_empty() || b_picture(data));
+        if self.more && !self.times.is_empty() {
+            self.before.push(time);
+        }
         self.times.push_back(time);
+    }
+
+    /// Decoding begins somewhere else.
+    fn clear(&mut self) {
+        self.times.clear();
+        self.pairs.clear();
+        self.before.clear();
+        (self.more, self.first) = (true, true);
     }
 
     /// The time of the next picture, which is stored at `told`.
     fn shown(&mut self, told: Option<f64>, frame: f64) -> Option<f64> {
+        if std::mem::take(&mut self.first) {
+            // Theirs come first.
+            self.times.drain(..self.before.len().min(self.times.len().saturating_sub(1)));
+        }
         // Those the decoder gave no picture for, being damaged: H.264 moves none so far.
         while self.times.front().zip(told).is_some_and(|(t, told)| t + (2 * UNTIMED + 1) as f64 * frame < told) {
             self.times.pop_front();
         }
         self.times.pop_front()
     }
+}
+
+/// Whether a whole H.264 picture is a B-picture.
+fn b_picture(data: &[u8]) -> bool {
+    data.windows(4).position(|w| w[..3] == [0, 0, 1] && matches!(w[3] & 31, 1..=5)).is_some_and(|at| crate::avc::b_slice(&data[at + 3..]))
 }
 
 pub struct StreamPictures {
@@ -120,6 +148,10 @@ pub struct StreamPictures {
     ended: bool,
     /// Nothing was given to the decoder since the start or a seek.
     fresh: bool,
+    /// The time of the key frame decoding began with, as the decoder has it, until it comes out.
+    /// What comes before it is made from pictures that aren't there: FFmpeg shows none of it
+    /// (h264_slice.c `h264_select_output_picture`), Windows some.
+    key: Option<Option<i64>>,
     /// Whether a picture came since the start, and what Windows refused before.
     decoded: bool,
     refused: Option<anyhow::Error>,
@@ -135,16 +167,16 @@ impl StreamPictures {
             Some(f) => (f, None),
             None => match Frames::open_avi_video(path)? {
                 Some((f, rate)) => (f, Some(rate)),
-                None => return Ok(None),
+                None => match Frames::open_flv_video(path)? {
+                    Some(f) => (f, None),
+                    None => return Ok(None),
+                },
             },
         };
         if !matches!(frames.format, Format::Video("h264")) {
             return Ok(None);
         }
         let start = crate::demux::es::video_start(path);
-        if rate.is_some() && start.as_ref().is_some_and(|s| s.extradata.first() == Some(&1)) {
-            return Ok(None); // written as in MP4, which is for Windows' reader
-        }
         startup()?;
         crate::decode::check_system_has("h264")?;
         let colour = crate::play::stream_facts(path).1.0;
@@ -156,7 +188,7 @@ impl StreamPictures {
             stride: 0,
             offset_x: 0,
             offset_y: 0,
-            fps: rate.or_else(|| start.and_then(|s| crate::colour::h264_rate(&s.first))),
+            fps: rate.or_else(|| start.and_then(|s| crate::colour::h264_rate(&s.first).or_else(|| crate::colour::h264_rate(&s.extradata)))),
             bt709: colour.is_some_and(|c| c.matrix == 1),
             full_range: colour.and_then(|c| c.full_range).unwrap_or(false),
             codec: "h264".into(),
@@ -187,8 +219,8 @@ impl StreamPictures {
                 })
                 .ok_or(last)?
         };
-        let stored = rate.map(|_| Stored { times: VecDeque::new(), pairs: Pairs::of_stream(path), sets: sets_at_start(path, false), lead: false });
-        let mut p = StreamPictures { frames: Box::new(frames), stored, cutter: Cutter::default(), given: VecDeque::new(), mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: Waiting::new(), ended: false, fresh: true, decoded: false, refused: None };
+        let stored = rate.map(|_| Stored { times: VecDeque::new(), pairs: Pairs::of_stream(path), sets: sets_at_start(path, false), lead: false, before: Vec::new(), more: true, first: true });
+        let mut p = StreamPictures { frames: Box::new(frames), stored, cutter: Cutter::default(), given: VecDeque::new(), mft, provides_samples: false, out_size: 0, now: info.clone(), info, ready: Waiting::new(), ended: false, fresh: true, key: None, decoded: false, refused: None };
         // (It may offer a format before it has seen the stream, and wants one set then.)
         let _ = p.choose_output();
         // SAFETY: valid decoder.
@@ -196,7 +228,7 @@ impl StreamPictures {
             p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             p.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         }
-        while p.ready.list.len() < 2 && !p.ended {
+        while (p.ready.list.len() < 2 || !p.ready.ready()) && !p.ended {
             p.step()?;
         }
         let Some(first) = p.ready.list.front() else { return Err(p.refused.unwrap_or_else(|| anyhow!("no picture came out"))) };
@@ -207,7 +239,11 @@ impl StreamPictures {
             Some((r.num as u32, r.den as u32))
         });
         p.now.fps = p.info.fps;
+        let before = -first.1;
         p.info = VideoInfo { fps: p.info.fps, ..first_info };
+        if p.frames.begin_before(path, before) {
+            p.seek(0.0)?;
+        }
         Ok(Some(p))
     }
 
@@ -247,14 +283,16 @@ impl StreamPictures {
         }
         self.ready = Waiting::new();
         self.fresh = true;
+        self.key = None;
         self.cutter.clear();
         self.given.clear();
         if let Some(s) = &mut self.stored {
-            s.times.clear();
-            s.pairs.clear();
+            s.clear();
             s.lead = secs > 0.0;
         }
-        self.ended = self.duration().is_some_and(|d| secs >= d);
+        // (Not ended by the length the stamps say: where only some pictures have one, as H.264 in
+        // an MPEG stream that was cut, it can be far too short. The pictures say where they end.)
+        self.ended = false;
         self.frames.seek(secs)
     }
 
@@ -287,7 +325,7 @@ impl StreamPictures {
         }
         if std::mem::take(&mut self.fresh) {
             // From the key frame on. The time is that of the first picture beginning in the piece,
-            // which may be another.
+            // which may be another, or there is none.
             let mut other = false;
             let key = data.windows(5).position(|w| {
                 let kind = if w[..3] == [0, 0, 1] { w[3] & 31 } else { 0 };
@@ -297,7 +335,7 @@ impl StreamPictures {
             });
             data.drain(..key.unwrap_or(0));
             self.ready.from = time;
-            if key.is_some() && other {
+            if key.is_some() && (other || !self.frames.stamped()) {
                 self.cutter.push(&data, f64::NAN);
                 return self.give_cut(false);
             }
@@ -335,8 +373,9 @@ impl StreamPictures {
             buf.SetCurrentLength(data.len() as u32)?;
             let s = MFCreateSample()?;
             s.AddBuffer(&buf)?;
-            if let Some(t) = time {
-                let t = (t * 1e7).round() as i64 + EARLY;
+            let at = time.map(|t| (t * 1e7).round() as i64 + EARLY);
+            self.key.get_or_insert(at);
+            if let Some(t) = at {
                 s.SetSampleTime(t)?;
                 self.given.push_back(t);
                 if self.given.len() > 4 * UNTIMED {
@@ -410,7 +449,14 @@ impl StreamPictures {
                 let Some(sample) = sample else { return Ok(()) };
                 // (Without one it counts from 0.)
                 let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2);
+                let at = told;
                 let secs = told.map(|t| (t - EARLY) as f64 / 1e7);
+                if let (Some(s), Some(t)) = (&self.stored, secs)
+                    && s.before.iter().any(|b| (b - t).abs() < 1e-5)
+                {
+                    self.decoded = true;
+                    continue;
+                }
                 let told = match &mut self.stored {
                     Some(s) => s.shown(secs, self.now.frame()),
                     // (The others are Windows' guesses.)
@@ -426,6 +472,12 @@ impl StreamPictures {
                     bail!("a picture of {} bytes, {need} expected", data.len());
                 }
                 self.decoded = true;
+                if let (Some(Some(key)), Some(t)) = (self.key, at) {
+                    if t < key {
+                        continue;
+                    }
+                    self.key = Some(None);
+                }
                 self.ready.push(data, told, self.now.clone());
             }
         }

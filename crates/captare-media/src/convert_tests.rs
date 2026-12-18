@@ -6,6 +6,9 @@
 use super::*;
 use crate::filter::reftool::{RefFfmpeg, edited, ffmpeg};
 
+#[path = "convert_random.rs"]
+mod random;
+
 /// Captare's ffmpeg arguments for `o` (`build_convert_args` without the progress, protocol
 /// and logging options), input and output included.
 fn captare_args(input: &str, output: &str, o: &Options) -> Vec<String> {
@@ -861,6 +864,56 @@ fn ac3_sources_convert_as_ffmpeg() {
     }
 }
 
+/// The kinds of sound FFmpeg puts into each kind of file, sample by sample.
+#[test]
+fn every_sound_in_every_container_converts_as_ffmpeg() {
+    let Some(ff) = ffmpeg() else { return };
+    const PCM: [&str; 14] = ["pcm_u8", "pcm_s8", "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_s32be", "pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "pcm_alaw", "pcm_mulaw"];
+    let (mut n, mut bad) = (0, Vec::new());
+    for end in ["mp4", "mov", "mkv", "avi", "flv", "wav", "ts"] {
+        for codec in PCM.into_iter().chain(["ac3", "eac3", "libopus", "flac", "libmp3lame", "mp2", "aac"]) {
+            let f = ff.path(&format!("{codec}.{end}"));
+            let picture: &[&str] = if end == "wav" { &[] } else { &["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"] };
+            let sound = "aevalsrc='0.3*sin(2800*t)|0.3*sin(4100*t*(1+t))':s=48000:d=1";
+            let _ = std::fs::remove_file(&f);
+            let video = picture.get(4..).unwrap_or_default();
+            let made = std::process::Command::new(&ff.exe).args(["-v", "quiet", "-y"]).args(&picture[..picture.len().min(4)]).args(["-f", "lavfi", "-i", sound]).args(video).args(["-c:a", codec, &f]).status().unwrap();
+            let theirs = ff.path("theirs.wav");
+            // Captare decodes Opus with libopus, as FFmpeg does when asked: its own decoder ends
+            // differently where the container doesn't say how much of the last frame is padding.
+            let decoder: &[&str] = if codec == "libopus" { &["-c:a", "libopus"] } else { &[] };
+            // (FFmpeg can't write them all, nor read all it writes: such sound in .ts is nothing it knows.)
+            if !made.success() || !std::process::Command::new(&ff.exe).args(["-v", "quiet", "-y"]).args(decoder).args(["-i", &f, "-vn", "-c:a", "pcm_s16le", &theirs]).status().unwrap().success() {
+                continue;
+            }
+            n += 1;
+            let mine = ff.path("mine.wav");
+            if let Err(e) = ours(&f, &mine, &Options::new(Preset::Wav)) {
+                bad.push(format!("{end} {codec}: {e:#}"));
+                continue;
+            }
+            let samples = |p: &str| -> Vec<i16> {
+                let b = std::fs::read(p).unwrap();
+                let at = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+                b[at..].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s)).collect()
+            };
+            let (a, b) = (samples(&mine), samples(&theirs));
+            let worst = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(u16::MAX);
+            // MP3 is the system's decoder's, which differs from FFmpeg's in the first frame only, by
+            // up to 56 in 32768 (-55 dB): the encoder's padding, which an MP4 or Matroska file cuts.
+            let first = if codec == "libmp3lame" { 1152 * 2 } else { 0 };
+            let start = a.iter().zip(&b).take(first).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            let worst = if start <= 64 { a.iter().zip(&b).skip(first).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(u16::MAX) } else { worst };
+            if a.len() != b.len() || worst > 12 {
+                bad.push(format!("{end} {codec}: {} samples, FFmpeg {}, up to {worst} apart", a.len(), b.len()));
+            }
+        }
+    }
+    eprintln!("{n} files");
+    assert!(n >= 70, "only {n} files");
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// MPEG-1, MPEG-2 and Vorbis, which Captare decodes itself: what is made of them is the same as
 /// with FFmpeg, whole and trimmed, interlaced, 4:2:2 and in DVD and broadcast streams too.
 #[test]
@@ -966,9 +1019,6 @@ fn pixel_shapes_are_kept_as_ffmpeg_keeps_them() {
     ];
     let mut bad = Vec::new();
     for &(name, codec, more) in files {
-        if codec == "mpeg4" && crate::decode::by_openh264() {
-            continue;
-        }
         let f = ff.path(name);
         ff.run(&[&["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=25:duration=4", "-pix_fmt", "yuv420p", "-b:v", "3M", "-bf", "0", "-c:v", codec][..], if codec == "libx265" { &["-x265-params", "log-level=none"] } else { &[] }, more, &[&f]].concat());
         // What FFmpeg says of a file's pictures: colours and shape.
@@ -1004,7 +1054,6 @@ fn undecodable_video_is_an_error() {
     let clip = ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=1", "-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p"];
     for (name, codec, args) in [
         ("a.mp4", "h264", &["-c:v", "libx264", "-c:a", "aac"][..]),
-        ("a.mkv", "mpeg4", &["-c:v", "mpeg4", "-c:a", "libopus"]),
         ("a.avi", "h264", &["-c:v", "libx264", "-bf", "0", "-c:a", "pcm_s16le"]),
         ("a.ts", "h264", &["-c:v", "libx264", "-c:a", "aac"]),
         ("a.mpg", "h264", &["-c:v", "libx264", "-c:a", "mp2", "-f", "vob"]),
@@ -1054,9 +1103,6 @@ fn undecodable_sound_is_an_error() {
         ("b.avi", "mp3", &["-c:v", "mpeg4", "-c:a", "libmp3lame"]),
         ("d.mka", "dts", &["-vn", "-c:a", "dca"]),
     ] {
-        if args[1] == "mpeg4" && crate::decode::by_openh264() {
-            continue;
-        }
         let f = ff.path(name);
         ff.run(&[&clip[..], args, &[&f]].concat());
         crate::decode::lacking::without("dts,truehd,mp2,mp3", || {

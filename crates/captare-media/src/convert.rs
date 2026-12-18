@@ -139,6 +139,10 @@ pub fn convert(input: &Path, output: &Path, opts: &Options, progress: &mut dyn F
     if !input.is_file() {
         bail!("{} does not exist", input.display());
     }
+    // (What FFmpeg leaves of a recording cut after its last key frame.)
+    if input.metadata()?.len() == 0 {
+        bail!("no {} in the chosen part of {}: the file is empty", if opts.preset.video() { "pictures" } else { "sound" }, input.display());
+    }
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !parent.is_dir() {
         bail!("output directory {} does not exist", parent.display());
@@ -215,14 +219,17 @@ pub(crate) fn container_start(path: &Path) -> i64 {
         match d.next() {
             Ok(Some((p, _))) if p.track < n && !known[p.track] => {
                 let t = &d.tracks()[p.track];
-                let mut us = rescale_q(p.pts, t.time_base, Rational::new(1, 1_000_000));
-                if t.is_audio() {
+                let mut pts = p.pts;
+                if let TrackKind::Audio { sample_rate, .. } = t.kind {
                     // Encoder priming before 0 (an edit list's or Matroska's codec delay) is
                     // not where the stream starts for FFmpeg.
-                    us = us.max(0);
+                    let rate = if t.codec == Codec::Opus { 48000 } else { sample_rate.max(1) };
+                    pts = (pts + rescale_q(d.start_padding(p.track).unwrap_or(0) as i64, Rational::new(1, rate as i64), t.time_base)).max(0);
                 }
-                let f = &mut first[p.track];
-                *f = Some(f.map_or(us, |v: i64| v.min(us)));
+                let us = rescale_q(pts, t.time_base, Rational::new(1, 1_000_000));
+                // Of the first in the file, though one shown before it may follow, as in a cut
+                // (demux.c `update_initial_timestamps`).
+                first[p.track].get_or_insert(us);
             }
             Ok(Some(_)) => {}
             _ => break,
@@ -241,7 +248,17 @@ struct Timing {
 }
 
 fn timing(path: &Path, plan: &Plan) -> Timing {
-    let start_time = container_start(path);
+    let mut start_time = container_start(path);
+    // `start_time_effective` (ffmpeg_demux.c): in MPEG streams the times count from the first
+    // stream that is used. (With `-ss` too, but then the place asked for is another than the one
+    // the player shows, which counts from the first of all.)
+    if plan.start_us.is_none()
+        && plan.preset.video() != plan.preset.audio()
+        && let Some(s) = crate::demux::start::start(path)
+        && let Some(first) = if plan.preset.video() { s.video } else { s.audio }
+    {
+        start_time = (first * 1e6).round() as i64;
+    }
     let s = plan.start_us.unwrap_or(0);
     Timing { offset_us: -(s + start_time), seek: plan.start_us.map(|s| (s + start_time) as f64 / 1e6), trim_start: plan.start_us.is_some() }
 }
@@ -303,8 +320,12 @@ struct SystemSource {
     turn: u32,
     tb: Rational,
     offset: i64,
+    /// The first picture is not before the start, whatever its time.
+    first_is_start: bool,
     /// What the file says of each picture, when it has that (MP4, MOV).
     stored: Option<Pictures>,
+    /// How long a picture lasts in an AVI, in `tb`.
+    tick: Option<i64>,
 }
 
 struct ImageSource {
@@ -325,6 +346,10 @@ struct SourceInfo {
     tags: ColourTags,
     /// The duration of a picture whose length is not otherwise known.
     default_duration: i64,
+    /// The last picture lasts that long, not as long as the one before it: in an MPEG stream FFmpeg
+    /// gives each packet one picture's length (`compute_frame_duration`) and the decoder prefers
+    /// it (ffmpeg_dec.c `video_duration_estimate`).
+    last_is_one: bool,
     /// The decoded pictures' sample aspect ratio (after autorotate), 0/1 = unknown.
     sar: Rational,
 }
@@ -477,6 +502,20 @@ fn planar(v: &VideoInfo, size: Option<(u32, u32)>, p: Picture, pts: i64) -> Resu
     Ok(VideoFrame { format: PixelFormat::Yuv420p, width: w as u32, height: h as u32, planes: vec![y, u, vv], strides: vec![w, uw, uw], pts })
 }
 
+/// Whether an MP4's or Matroska's pictures are only announced, as after a cut behind the last one.
+fn empty(path: &Path) -> bool {
+    let Ok(Some(mut d)) = crate::demux::any::Demuxer::open(path) else { return false };
+    let Some(track) = d.tracks().iter().position(|t| t.is_video()) else { return false };
+    loop {
+        match d.next() {
+            Ok(Some((p, _))) if p.track == track => return false,
+            Ok(Some(_)) => {}
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
 /// Opens the picture stream of `path`; `None` when it has none.
 fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> {
     if let Some(img) = open_image(path, t.offset_us) {
@@ -488,14 +527,26 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
             _ => Rational::new(10, 1),
         };
         let default_duration = rescale_q(1, rate.inv(), tb).max(1);
-        return Ok(Some((Source::Image(src), SourceInfo { tb, rate, colour: None, tags: ColourTags::UNSPECIFIED, default_duration, sar: input_facts(path).0 })));
+        return Ok(Some((Source::Image(src), SourceInfo { tb, rate, colour: None, tags: ColourTags::UNSPECIFIED, default_duration, last_is_one: false, sar: input_facts(path).0 })));
     }
     let mut r = match Reader::open(path, true, false) {
         Ok(r) => r,
+        // FFmpeg writes a file with only the sound then.
+        Err(_) if crate::demux::es::keyless(path) || empty(path) => bail!("no pictures in the chosen part of {}", path.display()),
         Err(e) => {
-            // Pictures nothing here decodes are not left out without a word.
+            // Pictures nothing here decodes are not left out without a word. (Unless there are none
+            // at all, though the file says there is video: then no decoder was asked.)
             if e.is::<UndecodableVideo>() {
+                if crate::demux::es::pictureless(path) {
+                    bail!("no pictures in the chosen part of {}", path.display());
+                }
                 return Err(e);
+            }
+            // (GStreamer says it can't decode a stream that says it has pictures and has none,
+            // where Windows' reader finds their codec and none decodes them: the same as there.)
+            #[cfg(target_os = "linux")]
+            if crate::demux::es::pictureless(path) && crate::demux::es::declares_video(path) {
+                bail!("no pictures in the chosen part of {}", path.display());
             }
             // A sound-only file is fine for the formats with sound.
             log::debug!("{}: no pictures: {e:#}", path.display());
@@ -507,13 +558,22 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
         }
     };
     let Some(v) = r.video.clone() else {
+        if crate::demux::es::keyless(path) {
+            bail!("no pictures in the chosen part of {}", path.display());
+        }
         log::debug!("{}: the system decoder gives no pictures", path.display());
         return Ok(None);
     };
     let (tb, colour, turn) = stream_facts(path);
     let track = crate::demux::any::Demuxer::open(path).ok().flatten().and_then(|d| {
         let i = d.tracks().iter().position(|t| t.is_video())?;
-        Some((d.tracks()[i].kind.clone(), d.guessed_rate(i)))
+        // Matroska's DefaultDuration is the rate as it is (matroskadec sets `r_frame_rate`, and
+        // then nothing guesses another).
+        let kept = match d.tracks()[i].kind {
+            TrackKind::Video { frame_rate: Some(r), .. } if d.is_matroska() && r.num > 0 && r.den > 0 && r.num < r.den.saturating_mul(1000) => Some(r),
+            _ => None,
+        };
+        Some((d.tracks()[i].kind.clone(), d.guessed_rate(i).or(kept)))
     });
     let (size, rate, guessed) = match track {
         Some((TrackKind::Video { width, height, frame_rate }, guessed)) => (Some((width, height)), frame_rate, guessed),
@@ -523,11 +583,19 @@ fn open_source(path: &Path, t: &Timing) -> Result<Option<(Source, SourceInfo)>> 
     if let Some(s) = t.seek {
         r.seek(s)?;
     }
-    let offset = rescale_q(t.offset_us, Rational::new(1, 1_000_000), tb);
+    let offset = match t.seek {
+        // (`-ss` becomes a whole number of an AVI's ticks.)
+        Some(_) => to_pts(crate::demux::es::on_avi_tick(path, t.offset_us as f64 / 1e6), tb),
+        None => rescale_q(t.offset_us, Rational::new(1, 1_000_000), tb),
+    };
     let default_duration = rescale_q(1, rate.inv(), tb).max(1);
     let (sar, tags) = input_facts(path);
-    let info = SourceInfo { tb, rate, colour: Some(colour), tags, default_duration, sar: turn_sar(sar, turn) };
-    Ok(Some((Source::System(SystemSource { path: path.to_path_buf(), r, v, size, turn, tb, offset, stored: Pictures::open(path) }), info)))
+    let last_is_one = matches!(crate::demux::es::Frames::open_video(path), Ok(Some(f)) if f.mpeg_stream());
+    let info = SourceInfo { tb, rate, colour: Some(colour), tags, default_duration, last_is_one, sar: turn_sar(sar, turn) };
+    // A picture of an AVI lasts one tick for FFmpeg (demux.c `compute_frame_duration`), even where
+    // the next is further away.
+    let tick = crate::demux::es::avi_tick(path).map(|t| to_pts(crate::demux::mpeg_video::picture_lasts(t, rate.inv().as_f64()), tb).max(1));
+    Ok(Some((Source::System(SystemSource { path: path.to_path_buf(), r, v, size, turn, tb, offset, first_is_start: false, stored: Pictures::open(path), tick }), info)))
 }
 
 impl Source {
@@ -541,10 +609,13 @@ impl Source {
                 }
                 let pts = to_pts(p.time, s.tb);
                 let (pts, lasts) = s.stored.as_mut().map_or((pts, None), |k| k.next(pts));
+                if std::mem::take(&mut s.first_is_start) {
+                    s.offset = s.offset.max(-pts);
+                }
                 let pts = pts + s.offset;
                 let (interlaced, time) = (p.interlaced, p.time);
                 let pic = autorotate(planar(&s.v, s.size, p, pts)?, s.turn);
-                Ok(Some((InPicture { pic, pts, interlaced, time }, lasts)))
+                Ok(Some((InPicture { pic, pts, interlaced, time }, lasts.or(s.tick))))
             }
             Source::Image(s) => Ok(s.next()?.map(|(p, d)| (p, Some(d)))),
         }
@@ -692,7 +763,11 @@ impl VideoPipe {
             }
             None => (None, info.tb, info.rate),
         };
-        let trim_duration = plan.duration_us.map(|d| rescale_q(d, Rational::new(1, 1_000_000), sink_tb));
+        let trim_duration = plan.duration_us.map(|d| match &src {
+            // (`-t` becomes a whole number of an AVI's ticks, like `-ss`.)
+            Source::System(s) if plan.fps.is_none() => to_pts(crate::demux::es::on_avi_tick(&s.path, d as f64 / 1e6), sink_tb),
+            _ => rescale_q(d, Rational::new(1, 1_000_000), sink_tb),
+        });
         let filter = if target.width.is_some() { Filter::Lanczos } else { Filter::Bicubic };
         VideoPipe {
             src,
@@ -758,7 +833,7 @@ impl VideoPipe {
             }
             None => {
                 if let Some((p, own)) = self.pending.take() {
-                    let d = own.unwrap_or(if self.last_step > 0 { self.last_step } else { self.info.default_duration });
+                    let d = own.unwrap_or(if self.last_step > 0 && !self.info.last_is_one { self.last_step } else { self.info.default_duration });
                     let end = p.pts + d;
                     self.stage(p, d)?;
                     if self.fps_fed
@@ -1791,7 +1866,11 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
 /// The pictures of the GIF / WebP / APNG presets: BGRA, scaled to `W` (not made even).
 fn picture_pipe(input: &Path, plan: &Plan, t: &Timing) -> Result<VideoPipe> {
     // (FFmpeg doesn't read the sound then, nor let it say where a clock starts again.)
-    let (src, info) = crate::demux::clock::following([true, false], || open_source(input, t))?.with_context(|| format!("{} has no pictures", input.display()))?;
+    let (mut src, info) = crate::demux::clock::following([true, false], || open_source(input, t))?.with_context(|| format!("{} has no pictures", input.display()))?;
+    // Nor is one left out that is stored before the first with a time.
+    if let Source::System(s) = &mut src {
+        s.first_is_start = !t.trim_start;
+    }
     // libwebp_anim takes RGB32, yuv420p and yuva420p: the negotiation keeps a YUV input YUV
     // (decoded video: yuv420p, no alpha) and an RGB one RGB32. palettegen / paletteuse take
     // RGB32 only.

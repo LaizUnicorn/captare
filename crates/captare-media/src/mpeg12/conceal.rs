@@ -202,7 +202,7 @@ impl Decoder {
 }
 
 /// Whether the parts that are lost more likely were intra ones.
-fn intra_likely(p: &Planes, before: &Planes, intra: &[bool], bad: &[bool], kind: u8, l: &Layout) -> bool {
+pub fn intra_likely(p: &Planes, before: &Planes, intra: &[bool], bad: &[bool], kind: u8, l: &Layout) -> bool {
     let good = bad.iter().filter(|b| !**b).count();
     if good < 5 {
         return false;
@@ -224,7 +224,7 @@ fn intra_likely(p: &Planes, before: &Planes, intra: &[bool], bad: &[bool], kind:
 }
 
 /// Gives lost blocks the mean of the nearest good ones in the four directions, by distance.
-fn guess_dc(dc: &mut [i16], w: usize, h: usize, lost: impl Fn(usize, usize) -> bool) {
+pub fn guess_dc(dc: &mut [i16], w: usize, h: usize, lost: impl Fn(usize, usize) -> bool) {
     let mut near = vec![[(1024i16, 9999u32); 4]; w * h];
     let mut scan = |line: &mut dyn Iterator<Item = usize>, side: usize| {
         let (mut color, mut far) = (1024, None::<u32>);
@@ -257,7 +257,7 @@ fn guess_dc(dc: &mut [i16], w: usize, h: usize, lost: impl Fn(usize, usize) -> b
     }
 }
 
-fn smooth_dc(dc: &mut [i16], w: usize, h: usize) {
+pub fn smooth_dc(dc: &mut [i16], w: usize, h: usize) {
     let mut line = |start: usize, step: usize, n: usize| {
         let mut before = dc[start] as i32;
         for i in 1..n.max(1) - 1 {
@@ -276,7 +276,7 @@ fn smooth_dc(dc: &mut [i16], w: usize, h: usize) {
 }
 
 /// Smooths the edge between the block at the start of `p` and the next one `across`.
-fn smooth_edge(p: &mut [u8], across: usize, along: usize, first_bad: bool, second_bad: bool) {
+pub fn smooth_edge(p: &mut [u8], across: usize, along: usize, first_bad: bool, second_bad: bool) {
     for i in 0..8 {
         let at = |k: usize| i * along + k * across;
         let v = |k: usize| p[at(k)] as i32;

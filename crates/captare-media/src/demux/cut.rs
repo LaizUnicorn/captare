@@ -89,9 +89,35 @@ impl Cutter {
     }
 }
 
-/// Whether an H.264 stream's piece `b` starts a sequence that needs nothing before it.
+/// Whether an H.264 stream's piece `b` starts a sequence that needs nothing before it, or says
+/// that decoding can begin there (a recovery point, as an open group of pictures has).
 pub fn h264_key(b: &[u8]) -> bool {
-    b.windows(4).filter(|w| w[..3] == [0, 0, 1]).any(|w| matches!(w[3] & 31, 5 | 7))
+    b.windows(4).enumerate().filter(|(_, w)| w[..3] == [0, 0, 1]).any(|(at, w)| match w[3] & 31 {
+        5 | 7 => true,
+        6 => recovers(&b[at + 4..]),
+        _ => false,
+    })
+}
+
+/// Whether one of the messages of an SEI unit is a recovery point.
+fn recovers(b: &[u8]) -> bool {
+    let mut b = &b[..b.windows(3).position(|w| w == [0, 0, 1]).unwrap_or(b.len())];
+    let number = |b: &mut &[u8]| {
+        let more = b.iter().take_while(|b| **b == 0xFF).count();
+        let n = more * 255 + *b.get(more)? as usize;
+        *b = &b[more + 1..];
+        Some(n)
+    };
+    // (After the last one comes 0x80.)
+    while b.len() > 2
+        && let (Some(kind), Some(size)) = (number(&mut b), number(&mut b))
+    {
+        if kind == 6 {
+            return true;
+        }
+        b = b.get(size..).unwrap_or_default();
+    }
+    false
 }
 
 #[cfg(test)]

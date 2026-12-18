@@ -22,7 +22,7 @@ enum Packets {
     Own(OwnSound),
     #[cfg(windows)]
     Mf(crate::win::audio::MfAudioDecoder),
-    #[cfg(all(windows, feature = "worker"))]
+    #[cfg(feature = "worker")]
     Opus(captare_codecs::opus::Decoder),
 }
 
@@ -32,7 +32,7 @@ impl Packets {
             Packets::Own(d) => d.decode(data),
             #[cfg(windows)]
             Packets::Mf(d) => d.decode(data),
-            #[cfg(all(windows, feature = "worker"))]
+            #[cfg(feature = "worker")]
             Packets::Opus(d) => d.decode(data),
         }
     }
@@ -42,7 +42,7 @@ impl Packets {
             Packets::Own(_) => Ok(Vec::new()),
             #[cfg(windows)]
             Packets::Mf(d) => d.flush(),
-            #[cfg(all(windows, feature = "worker"))]
+            #[cfg(feature = "worker")]
             Packets::Opus(_) => Ok(Vec::new()),
         }
     }
@@ -56,7 +56,7 @@ impl Packets {
             #[cfg(windows)]
             Packets::Mf(d) => d.reset(),
             // The start is taken off by [`Counted::trim`].
-            #[cfg(all(windows, feature = "worker"))]
+            #[cfg(feature = "worker")]
             Packets::Opus(d) => {
                 d.reset();
                 d.set_skip(0);
@@ -99,9 +99,9 @@ pub(crate) fn mp3_header(b: &[u8]) -> Option<(u32, u16)> {
 }
 
 impl Counted {
-    fn new(mut dec: Packets, info: &AudioInfo, sizes: Option<crate::audio::vorbis::Sizes>, link: (usize, f64)) -> Result<Counted> {
+    fn new(mut dec: Packets, info: &AudioInfo, sizes: Option<crate::audio::vorbis::Sizes>, link: (usize, f64), lead: Option<u64>) -> Result<Counted> {
         dec.reset()?;
-        let trim = crate::decode::AudioTrim::new(info.sample_rate, info.channels, None, sizes.is_some() as u32, false);
+        let trim = crate::decode::AudioTrim::new(info.sample_rate, info.channels, lead, sizes.is_some() as u32, false);
         Ok(Counted { dec, trim, link, sizes, until: None, ended: false })
     }
 }
@@ -116,7 +116,7 @@ fn by_headers(format: &Format) -> Result<Option<(Packets, AudioInfo, Option<crat
             dec.update(&mut info);
             Some((Packets::Own(dec), info, crate::audio::vorbis::headers(h).and_then(crate::audio::vorbis::Sizes::new)))
         }
-        #[cfg(all(windows, feature = "worker"))]
+        #[cfg(feature = "worker")]
         Format::Opus(h) => {
             let channels = h.get(9).copied().unwrap_or(2) as u16;
             let info = AudioInfo { sample_rate: 48000, channels, channel_mask: crate::audio::resample::ch::vorbis_layout(channels as usize), codec: "opus".into(), mix: None };
@@ -156,13 +156,17 @@ impl StreamSound {
             _ => None,
         };
         if let Some((dec, info, sizes)) = counted {
-            let counted = Counted::new(dec, &info, sizes, (0, 0.0))?;
+            let counted = Counted::new(dec, &info, sizes, (0, 0.0), frames.lead())?;
             return Ok(Some(StreamSound { frames, dec: Dec::Counted(counted), info, duration, first: None }));
         }
         let (dec, codec) = match &frames.format {
             Format::Aac(asc) => (OwnSound::Aac(Box::new(AacDecoder::new(asc)?)), "aac".to_string()),
             Format::Ac3 => (OwnSound::Ac3(Box::default()), crate::demux::es::sound_codec(path).filter(|c| c == "eac3").unwrap_or_else(|| "ac3".into())),
             Format::Flac(info) => (OwnSound::Flac(crate::audio::flac::Decoder::new(info)?), "flac".to_string()),
+            Format::Pcm(name, rate, channels) => match crate::audio::pcm::Pcm::new(name, *rate, *channels) {
+                Some(p) => (OwnSound::Pcm(p), name.to_string()),
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         let mut s = StreamSound { frames, dec: Dec::Own(dec), info: AudioInfo { sample_rate: 0, channels: 0, channel_mask: 0, codec, mix: None }, duration, first: None };
@@ -188,7 +192,7 @@ impl StreamSound {
                                 // The next of several files, which may be of another kind.
                                 match by_headers(&format) {
                                     Ok(Some((dec, info, sizes))) => {
-                                        *m = Counted::new(dec, &info, sizes, (n, from))?;
+                                        *m = Counted::new(dec, &info, sizes, (n, from), None)?;
                                         self.info = info;
                                     }
                                     e => {
@@ -264,7 +268,7 @@ impl StreamSound {
             Dec::Own(d) => d.flush(),
             Dec::Counted(m) => {
                 m.dec.reset()?;
-                m.trim.restart(false);
+                m.trim.restart(secs <= 0.0);
                 if let Some(s) = &mut m.sizes {
                     s.reset();
                 }

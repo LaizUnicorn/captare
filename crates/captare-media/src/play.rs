@@ -231,6 +231,11 @@ fn in_file(path: &Path, at: f64) -> f64 {
     at.max(0.0) + crate::convert::container_start(path) as f64 / 1e6
 }
 
+/// Whether `path` is an MPEG program or transport stream with pictures and no sound.
+fn silent_stream(path: &Path) -> bool {
+    matches!(crate::demux::es::Frames::open_video(path), Ok(Some(f)) if f.mpeg_stream()) && crate::demux::start::start(path).is_some_and(|s| s.audio.is_none())
+}
+
 /// Opens `path` for pictures and seeks as `-ss from` does: to the keyframe at or before
 /// `from`; the pictures before `from` are then dropped by the caller.
 fn open_video(path: &Path, from: f64) -> Result<(Reader, VideoInfo)> {
@@ -248,7 +253,7 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
     if !(fps > 0.0 && fps <= 1000.0) || size.0 == 0 || size.1 == 0 {
         bail!("bad picture rate or size");
     }
-    let from = in_file(path, from);
+    let from = crate::demux::es::on_avi_tick(path, in_file(path, from));
     let (mut r, mut v) = open_video(path, from)?;
     let (tb, colour, turn) = stream_facts(path);
     let start = to_pts(from, tb);
@@ -258,6 +263,12 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
     let mut filter: Fps<VideoFrame> = Fps::new(tb, rate);
     let mut scaler: Option<Scaler> = None;
     let (mut n, mut last, mut step) = (0u64, None::<i64>, 0i64);
+    let mut before = None;
+    // An MPEG stream without sound, played from its start: its times count from the first
+    // picture, as FFmpeg's start time is its earliest. (The first stamp may be another's: one
+    // copied out of an AVI has decoding times, and the key frame before them none.) Elsewhere
+    // pictures before the start are hidden ones, as an edit list's.
+    let mut shift = (from <= in_file(path, 0.0) && silent_stream(path)).then_some(None::<i64>);
     let mut emit = |frames: Vec<VideoFrame>, scaler: &mut Option<Scaler>, v: &VideoInfo| -> Result<bool> {
         for f in frames {
             // Rebuilt when the stream changes size on the way.
@@ -285,9 +296,13 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
         }
         let pts = to_pts(p.time, tb);
         let (pts, lasts) = stored.as_mut().map_or((pts, None), |s| s.next(pts));
-        let pts = pts - start;
+        let mut pts = pts - start;
+        if let Some(s) = &mut shift {
+            pts -= *s.get_or_insert(pts.min(0));
+        }
         // Accurate seek: what comes before the asked time is decoded, then dropped.
         if pts < 0 {
+            before = Some(p);
             continue;
         }
         if let Some(l) = last {
@@ -305,6 +320,20 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
             return Ok(n);
         }
     }
+    // An AVI with nothing at or after the place asked for: FFmpeg shows its last picture, which
+    // its decoder gives only when emptied, without a time (and then at 0). Other files show nothing.
+    if last.is_none()
+        && let Some(p) = before.filter(|_| crate::demux::es::avi_tick(path).is_some())
+    {
+        if let Some(now) = r.video.as_ref().filter(|now| **now != v) {
+            v = now.clone();
+        }
+        let f = autorotate(visible(&v, p, 0)?, turn);
+        if !emit(filter.push_frame(f), &mut scaler, &v)? {
+            return Ok(n);
+        }
+        last = Some(0);
+    }
     if let Some(l) = last {
         // Where the stream ends: the last picture plus its duration.
         let dur = if step > 0 { step } else { to_pts(1.0 / v.fps.map(|(a, b)| a as f64 / b.max(1) as f64).unwrap_or(25.0), tb).max(1) };
@@ -314,10 +343,11 @@ pub fn pictures(path: &Path, from: f64, size: (u32, u32), fps: f64, stop: &Atomi
 }
 
 /// One picture at second `at` (the first at or after it, or the file's last one when that is
-/// less than 0.2 seconds before: Windows loses the last two of some MPEG-2 streams), `width`
+/// less than 0.2 seconds before: Windows loses the last two of some MPEG-2 streams; in an AVI
+/// however long before, as [`pictures`] shows it), `width`
 /// wide with an even height keeping the aspect ratio (`scale=W:-2`), as RGBA.
 pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, Vec<u8>)>> {
-    let at = in_file(path, at);
+    let at = crate::demux::es::on_avi_tick(path, in_file(path, at));
     let (mut r, v) = open_video(path, at)?;
     let (tb, colour, turn) = stream_facts(path);
     let start = to_pts(at, tb);
@@ -326,7 +356,7 @@ pub fn picture_at(path: &Path, at: f64, width: u32) -> Result<Option<(u32, u32, 
         let pts = to_pts(p.time, tb) - start;
         if pts < 0 {
             next = r.next_picture()?;
-            if next.is_none() && p.time > at - 0.2 {
+            if next.is_none() && (p.time > at - 0.2 || crate::demux::es::avi_tick(path).is_some()) {
                 next = Some(Picture { time: at, ..p });
             }
             continue;

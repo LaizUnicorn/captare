@@ -622,8 +622,7 @@ mod tests {
         let raw = std::fs::read(raw).unwrap();
         let (mut bad, mut seen) = (Vec::new(), std::collections::BTreeSet::new());
         for (name, args, kinds) in cases {
-            // (Windows doesn't read FLV.)
-            for kind in kinds.iter().filter(|k| cfg!(target_os = "linux") || **k != "flv") {
+            for kind in kinds {
                 let f = ff.path(&format!("{name}.{kind}"));
                 let muxer: &[&str] = if *kind == "mpg" { &["-f", "vob"] } else { &[] };
                 if let Some(order) = name.strip_prefix("fields-") {

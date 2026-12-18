@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub(crate) struct RefFfmpeg {
-    exe: PathBuf,
+    pub exe: PathBuf,
     pub dir: tempfile::TempDir,
 }
 
@@ -39,24 +39,56 @@ impl RefFfmpeg {
 
     /// Runs ffmpeg and returns stdout; panics with stderr on failure.
     pub fn run(&self, args: &[&str]) -> Vec<u8> {
-        let out = Command::new(&self.exe)
-            .args(["-hide_banner", "-nostdin", "-y"])
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run ffmpeg");
+        let out = self.output(args);
         assert!(out.status.success(), "ffmpeg {:?} failed:\n{}", args, String::from_utf8_lossy(&out.stderr));
         out.stdout
     }
 
+    /// Runs ffmpeg to its end. Now and then it stops for good as it starts, all its threads waiting
+    /// for each other: then again.
+    fn output(&self, args: &[&str]) -> std::process::Output {
+        for _ in 0..3 {
+            // (Reaped by try_wait, or by wait after kill.)
+            #[allow(clippy::zombie_processes)]
+            let mut child = Command::new(&self.exe)
+                .args(["-hide_banner", "-nostdin", "-y"])
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run ffmpeg");
+            fn all(mut r: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+                std::thread::spawn(move || {
+                    let mut b = Vec::new();
+                    r.read_to_end(&mut b).expect("read from ffmpeg");
+                    b
+                })
+            }
+            let (stdout, stderr) = (all(child.stdout.take().unwrap()), all(child.stderr.take().unwrap()));
+            let since = std::time::Instant::now();
+            let (mut status, mut wait) = (None, 1);
+            while status.is_none() && since.elapsed().as_secs() < 100 {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait = (wait * 2).min(20);
+                status = child.try_wait().expect("wait for ffmpeg");
+            }
+            if status.is_none() {
+                eprintln!("ffmpeg {args:?} goes on for too long");
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
+            if let Some(status) = status {
+                return std::process::Output { status, stdout, stderr };
+            }
+        }
+        panic!("ffmpeg {args:?} never ends");
+    }
+
     /// Runs ffmpeg and returns stderr (its log).
     pub fn run_log(&self, args: &[&str]) -> String {
-        let out = Command::new(&self.exe)
-            .args(["-hide_banner", "-nostdin", "-y"])
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run ffmpeg");
+        let out = self.output(args);
         assert!(out.status.success(), "ffmpeg {:?} failed:\n{}", args, String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stderr).into_owned()
     }

@@ -9,26 +9,26 @@ use super::{BOTTOM, Decoder, FRAME, TOP, tables};
 use crate::demux::any::Demuxer;
 use crate::filter::reftool::{self, RefFfmpeg};
 
-struct Rng(u64);
+pub(crate) struct Rng(pub u64);
 
 impl Rng {
-    fn next(&mut self) -> u32 {
+    pub fn next(&mut self) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0.wrapping_mul(0x2545F4914F6CDD1D) >> 32) as u32
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.next() as usize % n
     }
 
-    fn one_in(&mut self, n: usize) -> bool {
+    pub fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0
     }
 
     /// One of `a..=b`, often near 0.
-    fn within(&mut self, a: i32, b: i32) -> i32 {
+    pub fn within(&mut self, a: i32, b: i32) -> i32 {
         let v = if self.one_in(2) { self.below(17) as i32 - 8 } else { a + self.below((b - a + 1) as usize) as i32 };
         v.clamp(a, b)
     }
@@ -36,26 +36,26 @@ impl Rng {
 
 /// Writes bits, the highest first.
 #[derive(Default)]
-struct Writer(Vec<bool>);
+pub(crate) struct Writer(pub Vec<bool>);
 
 impl Writer {
-    fn put(&mut self, v: u32, n: u32) {
+    pub fn put(&mut self, v: u32, n: u32) {
         self.0.extend((0..n).rev().map(|i| v >> i & 1 == 1));
     }
 
-    fn code(&mut self, (code, n): (u16, u8)) {
+    pub fn code(&mut self, (code, n): (u16, u8)) {
         self.put(code as u32, n as u32);
     }
 
     /// A start code, after the bits that fill the byte.
-    fn unit(&mut self, code: u32) {
+    pub fn unit(&mut self, code: u32) {
         while !self.0.len().is_multiple_of(8) {
             self.0.push(false);
         }
         self.put(0x100 | code, 32);
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub fn bytes(&self) -> Vec<u8> {
         self.0.chunks(8).map(|c| c.iter().enumerate().fold(0, |b, (i, v)| b | (*v as u8) << (7 - i))).collect()
     }
 }
@@ -612,15 +612,19 @@ fn stream(r: &mut Rng, u: &mut Used) -> (Stream, Vec<Vec<u8>>) {
     (s, packets)
 }
 
-/// The packets in Matroska, as plain as it gets (our writer takes no MPEG).
 fn mkv(ff: &RefFfmpeg, name: &str, s: &Stream, header: &[u8], packets: &[Vec<u8>]) -> String {
+    matroska(ff, name, if s.mpeg2 { "V_MPEG2" } else { "V_MPEG1" }, [s.w, s.h], header, packets)
+}
+
+/// The packets in Matroska, as plain as it gets (our writer takes no MPEG).
+pub(crate) fn matroska(ff: &RefFfmpeg, name: &str, codec: &str, [w, h]: [usize; 2], header: &[u8], packets: &[Vec<u8>]) -> String {
     let el = |id: u32, data: &[u8]| {
         let id: Vec<u8> = id.to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
         [&id[..], &(data.len() as u32 | 0x10000000).to_be_bytes(), data].concat()
     };
     let n = |id, v: usize| el(id, &(v as u32).to_be_bytes());
-    let video = el(0xE0, &[n(0xB0, s.w), n(0xBA, s.h)].concat());
-    let id = el(0x86, if s.mpeg2 { b"V_MPEG2" } else { b"V_MPEG1" });
+    let video = el(0xE0, &[n(0xB0, w), n(0xBA, h)].concat());
+    let id = el(0x86, codec.as_bytes());
     let mut track = [n(0xD7, 1), n(0x73C5, 1), n(0x83, 1), id, video].concat();
     if !header.is_empty() {
         track.extend(el(0x63A2, header));
@@ -700,11 +704,11 @@ fn compare(path: &str, u: &mut Used) -> Result<(), String> {
     Ok(())
 }
 
-fn rounds() -> usize {
+pub(crate) fn rounds() -> usize {
     std::env::var("CAPTARE_TEST_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1)
 }
 
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     std::env::var("CAPTARE_TEST_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1u64).wrapping_mul(0x9E3779B97F4A7C15)
 }
 
@@ -776,7 +780,7 @@ fn encoded_like_ffmpeg() {
     assert!(u.unsure == 0 && u.same > 250, "{u:?}");
 }
 
-fn damage(r: &mut Rng, packets: &mut Vec<Vec<u8>>) {
+pub(crate) fn damage(r: &mut Rng, packets: &mut Vec<Vec<u8>>) {
     for p in packets.iter_mut() {
         if r.one_in(3) {
             for _ in 0..1 + r.below(3) {
@@ -848,7 +852,7 @@ fn compare_stream(ff: &RefFfmpeg, f: &str, codec: &str) -> Result<usize, String>
         std::fs::write(format!("{f}.ours"), &data).unwrap();
     }
     let mut v = crate::demux::mpeg_video::MpegVideo::open(f.as_ref()).unwrap().unwrap();
-    let unsure = decode_all(v.mpeg2, &[], || v.next().unwrap().map(|p| p.0));
+    let unsure = decode_all(v.codec == "mpeg2video", &[], || v.next().unwrap().map(|p| p.0));
     let size = (data.len() / at.len().max(1)).max(1);
     let wrong = data.chunks(size).zip(theirs.chunks(size)).zip(&unsure).position(|((a, b), u)| a != b && !u.1);
     // (Files made out of an odd order of pictures have times that go back; the program that writes

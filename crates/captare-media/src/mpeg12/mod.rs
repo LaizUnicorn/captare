@@ -4,11 +4,11 @@
 //! Where FFmpeg leaves whatever its memory held (a vector pointing outside the picture, slices
 //! missing from a field) this takes the nearest samples or the picture before instead.
 
-mod conceal;
-mod pixels;
-mod tables;
+pub(crate) mod conceal;
+pub(crate) mod pixels;
+pub(crate) mod tables;
 #[cfg(all(test, feature = "worker"))]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::OnceLock;
 
@@ -16,9 +16,9 @@ use pixels::Block;
 
 /// Something in the stream is wrong; what was being read is given up.
 #[derive(Debug)]
-struct Bad;
+pub(crate) struct Bad;
 
-type Res<T> = Result<T, Bad>;
+pub(crate) type Res<T> = Result<T, Bad>;
 
 const I: u8 = 1;
 const P: u8 = 2;
@@ -30,13 +30,13 @@ const FRAME: u8 = 3;
 
 /// Bits of a packet, high ones first. Beyond its end there are zeros.
 #[derive(Clone)]
-struct Bits<'a> {
-    d: &'a [u8],
-    pos: usize,
+pub(crate) struct Bits<'a> {
+    pub d: &'a [u8],
+    pub pos: usize,
 }
 
 impl<'a> Bits<'a> {
-    fn new(d: &'a [u8]) -> Bits<'a> {
+    pub fn new(d: &'a [u8]) -> Bits<'a> {
         Bits { d, pos: 0 }
     }
 
@@ -61,23 +61,23 @@ impl<'a> Bits<'a> {
 
     /// The next `n` bits (1 to 32), not taken.
     #[inline(always)]
-    fn show(&self, n: usize) -> u32 {
+    pub fn show(&self, n: usize) -> u32 {
         (self.word() >> (64 - n)) as u32
     }
 
     #[inline(always)]
-    fn get(&mut self, n: usize) -> u32 {
+    pub fn get(&mut self, n: usize) -> u32 {
         let v = self.show(n);
         self.pos += n;
         v
     }
 
     #[inline(always)]
-    fn bit(&mut self) -> bool {
+    pub fn bit(&mut self) -> bool {
         self.get(1) == 1
     }
 
-    fn left(&self) -> isize {
+    pub fn left(&self) -> isize {
         self.d.len() as isize * 8 - self.pos as isize
     }
 }
@@ -90,13 +90,13 @@ struct Entry {
     len: i8,
 }
 
-struct Vlc {
+pub(crate) struct Vlc {
     bits: usize,
     t: Vec<Entry>,
 }
 
 impl Vlc {
-    fn new(bits: usize, codes: &[(u16, u8)], sym: impl Fn(usize) -> i16) -> Vlc {
+    pub fn new(bits: usize, codes: &[(u16, u8)], sym: impl Fn(usize) -> i16) -> Vlc {
         let mut t = vec![Entry { sym: -1, len: 0 }; 1 << bits];
         for (i, &(code, len)) in codes.iter().enumerate() {
             let (code, len) = (code as usize, len as usize);
@@ -119,7 +119,7 @@ impl Vlc {
 
     /// Below 0 when there is no such code.
     #[inline(always)]
-    fn get(&self, g: &mut Bits) -> i32 {
+    pub fn get(&self, g: &mut Bits) -> i32 {
         let w = g.word();
         let mut e = self.t[(w >> (64 - self.bits)) as usize];
         if e.len < 0 {
@@ -227,7 +227,7 @@ fn codes() -> &'static Codes {
     })
 }
 
-type Planes = [Vec<u8>; 3];
+pub(crate) type Planes = [Vec<u8>; 3];
 
 #[derive(Default)]
 struct Pic {
@@ -244,17 +244,17 @@ struct Pic {
 
 /// The sizes everything is laid out by.
 #[derive(Clone, Copy, Default)]
-struct Layout {
-    width: usize,
-    height: usize,
+pub(crate) struct Layout {
+    pub width: usize,
+    pub height: usize,
     /// In macroblocks.
-    mbw: usize,
-    mbh: usize,
+    pub mbw: usize,
+    pub mbh: usize,
     /// How many times chroma is halved across and down.
-    hs: usize,
-    vs: usize,
-    stride: [usize; 3],
-    len: [usize; 3],
+    pub hs: usize,
+    pub vs: usize,
+    pub stride: [usize; 3],
+    pub len: [usize; 3],
 }
 
 /// What the headers say.
@@ -318,7 +318,7 @@ struct Mb {
 type Matrices = [[[u16; 64]; 2]; 2];
 
 /// Sign-extends the low `bits`.
-fn extend(v: i32, bits: u32) -> i32 {
+pub(crate) fn extend(v: i32, bits: u32) -> i32 {
     v.wrapping_shl(32 - bits) >> (32 - bits)
 }
 

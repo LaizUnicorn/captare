@@ -67,6 +67,9 @@ struct Stsd {
     colr: Option<ColorInfo>,
     fiel: Option<FieldOrder>,
     lpcm_flags: Option<u32>,
+    /// The box pcmC of `ipcm` and `fpcm`, and whether the box enda says little endian.
+    pcmc: Vec<u8>,
+    little: bool,
     /// The vpcC box's contents.
     vpcc: Vec<u8>,
 }
@@ -248,6 +251,12 @@ impl<R: Read + Seek> Mp4Reader<R> {
         self.traks.get(track).map_or(&[], |t| if t.edited.len() > 1 { &t.edited } else { &[] })
     }
 
+    /// How many samples the track stores, those its edit list leaves out included.
+    #[cfg(windows)]
+    pub fn sample_count(&self, track: usize) -> u32 {
+        self.traks.get(track).map_or(0, |t| t.sample_count)
+    }
+
     /// The track's samples in the order they are stored in, with the times of their packets.
     #[cfg(feature = "platform")]
     pub fn stored_pictures(&self, track: usize) -> Vec<super::shown::Stored> {
@@ -392,7 +401,22 @@ impl<R: Read + Seek> Mp4Reader<R> {
             }
         }
         self.finish_tracks();
+        self.tell_mp2();
         Ok(())
+    }
+
+    /// MP2 and MP3 have the same number here: the first frame's header tells them apart. (The codec
+    /// stays, which is how both are written; see [`crate::decode::is_mp2`].)
+    fn tell_mp2(&mut self) {
+        for i in 0..self.tracks.len() {
+            if self.tracks[i].codec != Codec::Mp3 {
+                continue;
+            }
+            let places: Vec<u64> = self.traks[i].index.iter().take(64).map(|s| s.pos).collect();
+            if places.into_iter().find_map(|at| layer_two(&self.read_body(at, 3).ok()?)) == Some(true) {
+                self.tracks[i].codec_tag = "mp2 ".into();
+            }
+        }
     }
 
     fn read_body(&mut self, pos: u64, len: u64) -> Result<Vec<u8>> {
@@ -847,6 +871,12 @@ fn make_track(t: &Trak) -> Track {
     {
         tag = format!("mp4a.{oti:02X}");
     }
+    if codec == Codec::Other
+        && t.handler == *b"soun"
+        && let Some(n) = pcm_name(&s)
+    {
+        tag = n.into();
+    }
     // MPEG-1 and MPEG-2 video.
     if let (b"mp4v", Some(oti @ (0x60..=0x65 | 0x6A))) = (&s.format, s.oti) {
         tag = format!("mp4v.{oti:02X}");
@@ -877,12 +907,46 @@ fn audio_codec(s: &Stsd) -> Codec {
         },
         b"Opus" => Codec::Opus,
         b"fLaC" => Codec::Flac,
-        b".mp3" | b"ms\0\x55" => Codec::Mp3,
-        b"sowt" if s.bits_per_coded_sample == 16 => Codec::PcmS16le,
-        // lpcm flags: 1 = float, 2 = big endian
-        b"lpcm" if s.lpcm_flags.is_some_and(|f| f & 3 == 1) && s.bits_per_coded_sample == 32 => Codec::PcmF32le,
-        b"lpcm" if s.lpcm_flags.is_some_and(|f| f & 3 == 0) && s.bits_per_coded_sample == 16 => Codec::PcmS16le,
-        _ => Codec::Other,
+        b".mp2" | b".mp3" | b"ms\0\x50" | b"ms\0\x55" => Codec::Mp3,
+        b"msVo" => Codec::Vorbis,
+        _ => match pcm_name(s) {
+            Some("pcm_s16le") => Codec::PcmS16le,
+            Some("pcm_f32le") => Codec::PcmF32le,
+            _ => Codec::Other,
+        },
+    }
+}
+
+/// FFmpeg's name for plain samples (mov_parse_stsd_audio, mov_read_pcmc, mov_read_enda).
+fn pcm_name(s: &Stsd) -> Option<&'static str> {
+    use crate::audio::pcm::name_of;
+    let bits = s.bits_per_coded_sample;
+    // (A width of nothing known leaves what the name says.)
+    let wide = |or: u32| if matches!(bits, 8 | 24 | 32) { bits } else { or };
+    match &s.format {
+        b"raw " if bits == 16 => Some("pcm_s16be"),
+        b"raw " => Some("pcm_u8"),
+        b"\0\0\0\0" if bits == 8 => Some("pcm_u8"),
+        b"\0\0\0\0" if bits == 16 => Some("pcm_s16be"),
+        b"twos" => name_of(wide(16), false, !s.little),
+        b"sowt" => name_of(wide(16), false, false),
+        b"lpcm" => match s.lpcm_flags {
+            Some(f) if f & 5 == 0 && bits <= 8 => Some("pcm_u8"),
+            Some(f) => name_of(bits, f & 1 != 0, f & 2 != 0 && !s.little),
+            None => name_of(wide(16), false, !s.little),
+        },
+        b"in24" => name_of(24, false, !s.little),
+        b"in32" => name_of(32, false, !s.little),
+        b"fl32" => name_of(32, true, !s.little),
+        b"fl64" => name_of(64, true, !s.little),
+        b"alaw" => Some("pcm_alaw"),
+        b"ulaw" => Some("pcm_mulaw"),
+        b"ipcm" | b"fpcm" => {
+            let [_, _, _, _, little, width, ..] = s.pcmc[..] else { return None };
+            let float = s.format == *b"fpcm";
+            (matches!(width, 16 | 24) && !float || width == 32 || width == 64 && float).then(|| name_of(width as u32, float, little & 1 == 0))?
+        }
+        _ => None,
     }
 }
 
@@ -1215,6 +1279,22 @@ fn fix_stsc(v: &mut Vec<(u32, u32, u32)>) {
     v.truncate(count);
 }
 
+/// Whether an MPEG sound frame is one of MP2 (or of MP3); `None` when it doesn't begin with a
+/// header, as what a cut leaves of the first ones.
+pub(crate) fn layer_two(b: &[u8]) -> Option<bool> {
+    match b {
+        [0xFF, h, r, ..] if matches!(h & 0xE6, 0xE2 | 0xE4) && h & 0x18 != 8 && !matches!(r >> 4, 0 | 15) && r & 12 != 12 => Some(h & 6 == 4),
+        _ => None,
+    }
+}
+
+/// FFmpeg takes a codec's name in other letters too (utils.c `ff_codec_get_id`): what it copies from
+/// a transport stream to a MOV is called "AC-3".
+fn usual_case(tag: [u8; 4]) -> [u8; 4] {
+    const NAMES: [&[u8; 4]; 13] = [b"ac-3", b"ec-3", b"mp4a", b"alac", b"fLaC", b"Opus", b"avc1", b"hvc1", b"hev1", b"mp4v", b"av01", b"vp09", b"jpeg"];
+    NAMES.into_iter().find(|n| n.eq_ignore_ascii_case(&tag)).copied().unwrap_or(tag)
+}
+
 /// The first sample entry (`ff_mov_read_stsd_entries`).
 fn parse_stsd_entry(d: &[u8], t: &mut Trak, brands: Brands) -> Result<Stsd> {
     let size = Rd::new(d).u32()? as usize;
@@ -1222,7 +1302,7 @@ fn parse_stsd_entry(d: &[u8], t: &mut Trak, brands: Brands) -> Result<Stsd> {
     let entry = &d[..size];
     let mut c = Rd::new(entry);
     c.skip(4)?;
-    let mut s = Stsd { format: c.fourcc()?, ..Default::default() };
+    let mut s = Stsd { format: usual_case(c.fourcc()?), ..Default::default() };
     if size >= 16 {
         c.skip(8)?;
     }
@@ -1270,11 +1350,8 @@ fn parse_stsd_entry(d: &[u8], t: &mut Trak, brands: Brands) -> Result<Stsd> {
                 }
             }
             // sc->sample_size for raw PCM (the chunk-based audio index)
-            if matches!(&s.format, b"sowt" | b"twos" | b"raw " | b"lpcm" | b"in24" | b"in32" | b"fl32" | b"fl64" | b"\0\0\0\0") {
-                let bps = if s.bytes_per_frame > 0 && s.samples_per_frame > 0 { s.bytes_per_frame / s.samples_per_frame } else { s.bits_per_coded_sample / 8 * s.channels };
-                if bps > 0 {
-                    t.sample_size = bps;
-                }
+            if let Some(p) = pcm_name(&s).and_then(|n| crate::audio::pcm::Pcm::new(n, s.sample_rate, s.channels.min(u16::MAX as u32) as u16)) {
+                t.sample_size = p.frame() as u32;
             }
             children_at = c.p;
         }
@@ -1302,7 +1379,10 @@ fn parse_entry_children(d: &[u8], s: &mut Stsd) -> Result<()> {
                     s.extradata = body.to_vec();
                 }
             }
+            b"glbl" if s.format == *b"msVo" => s.extradata = body.to_vec(),
             b"vpcC" => s.vpcc = body.to_vec(),
+            b"pcmC" => s.pcmc = body.to_vec(),
+            b"enda" => s.little = body.get(1).is_some_and(|b| *b == 1),
             b"esds" => read_esds(body, s)?,
             b"wave" => parse_entry_children(body, s)?,
             b"dOps" => {

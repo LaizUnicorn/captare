@@ -162,6 +162,24 @@ pub fn made(t: &Track) -> Rational {
     })
 }
 
+/// The same for a file without an index to look into: when its packets are decoded, and how long
+/// they last (in an AVI, one tick). `all`: an MPEG stream, which has no header to say what
+/// streams there are, so FFmpeg looks on (`AVFMTCTX_NOHEADER`) for as long as it analyzes, and
+/// the steps it counts don't end it: the caller gives what that is.
+#[cfg(feature = "worker")]
+pub fn of_stream(tb: Rational, at: impl Iterator<Item = (i64, i64)>, all: bool) -> Option<Rational> {
+    let (mut s, mut seen) = (Steps::new(tb, 0), 0);
+    let wanted = if all { i64::MAX } else if tb.as_f64() > 0.0005 { 40 } else { 20 };
+    for (n, (t, d)) in at.enumerate() {
+        if s.count >= wanted {
+            break;
+        }
+        seen += if n > 1 { d } else { 0 };
+        s.add(t);
+    }
+    s.rate(seen)
+}
+
 /// `av_guess_frame_rate` of a track.
 pub fn guess(t: &Track) -> Rational {
     let codec = t.codec.filter(|c| c.num > 0 && c.den > 0);

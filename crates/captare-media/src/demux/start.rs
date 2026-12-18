@@ -68,7 +68,12 @@ pub fn start(path: &Path) -> Option<Start> {
             firsts.push((id, kind, near(t)));
         }
     }
-    let base = firsts.iter().map(|f| f.2).min()?;
+    // MPEG-1 and MPEG-2 pictures before the first stamp are counted back from it.
+    #[cfg(feature = "worker")]
+    let counted = ts_layout(&head).is_none().then(|| super::mpeg_video::first_shown(&head).map(near)).flatten();
+    #[cfg(not(feature = "worker"))]
+    let counted = None;
+    let base = firsts.iter().map(|f| f.2).chain(counted).min()?;
     let secs = |t: i64| (t - base) as f64 / CLOCK;
     let of = |k: Kind| firsts.iter().find(|f| f.1 == k).map(|f| secs(f.2));
     // After the start, however long: the last stamps, unwrapped once.
@@ -92,15 +97,28 @@ pub(super) fn ts_layout(b: &[u8]) -> Option<(usize, usize)> {
 pub(super) fn ts(b: &[u8]) -> Stamps {
     // A part from the middle of the file starts inside a packet.
     let Some((size, at)) = (0..192).find_map(|i| ts_layout(b.get(i..)?).map(|(s, a)| (s, i + a))) else { return Vec::new() };
-    let mut out = Vec::new();
+    let (mut out, mut unsure) = (Vec::new(), Vec::new());
     for p in b[at..].chunks_exact(size).chain(Some(&b[at + (b.len() - at) / size * size..])) {
         // A packet that starts a PES packet, with a payload.
         if p.len() < 188 || p[0] != 0x47 || p[1] & 0x40 == 0 || p[3] & 0x10 == 0 {
             continue;
         }
         let payload = if p[3] & 0x20 != 0 { 5 + p[4] as usize } else { 4 };
-        if let Some((kind, t)) = p[..188].get(payload..).and_then(pes) {
-            out.push(((p[1] as u32 & 0x1F) << 8 | p[2] as u32, kind, t));
+        let (pid, d) = ((p[1] as u32 & 0x1F) << 8 | p[2] as u32, p[..188].get(payload..).unwrap_or_default());
+        // (The numbers of a DVD's streams mean nothing here: such data is of a kind nobody knows.)
+        let dvd = d.starts_with(&[0, 0, 1, 0xBD]) && private_id(d).is_some_and(|n| matches!(n, 0x80..=0x8F | 0xA0..=0xBF));
+        if let Some((kind, t)) = pes(d).filter(|_| !dvd) {
+            out.push((pid, kind, t));
+        } else if d.starts_with(&[0, 0, 1, 0xBD])
+            && let Some((_, Some(t))) = pes_header(d)
+        {
+            unsure.push((out.len(), pid, t));
+        }
+    }
+    // Private sound cut in the middle of a frame: what follows in the stream says what it is.
+    for (at, pid, t) in unsure.into_iter().rev() {
+        if out.iter().any(|o| o.0 == pid && o.1 == Kind::Audio) {
+            out.insert(at, (pid, Kind::Audio, t));
         }
     }
     out
@@ -185,6 +203,8 @@ fn pes(b: &[u8]) -> Option<(Kind, i64)> {
         // Private streams: AC-3, DTS or a DVD's sound, not subtitles.
         0xBD | 0xFD => match b.get(data..data + 2) {
             Some([0x0B, 0x77] | [0x7F, 0xFE] | [0x80..=0x8F | 0xA0..=0xBF, _]) => Kind::Audio,
+            // Opus
+            Some([0x7F, 0xE0..=0xFF]) => Kind::Audio,
             // VC-1 and others in an extended stream
             Some([0, 0]) if b[3] == 0xFD => Kind::Video,
             _ => return None,
@@ -212,8 +232,9 @@ fn flv(b: &[u8]) -> Option<Start> {
             (9, [_, _, ..]) => {
                 video.get_or_insert(ms);
             }
-            // AAC: after the decoder's setup.
+            // AAC, and what has its codec's name in letters: after the decoder's setup.
             (8, [f, 0, ..]) if f >> 4 == 10 => {}
+            (8, [f, _, ..]) if f >> 4 == 9 && f & 15 != 1 => {}
             (8, [_, _, ..]) => {
                 audio.get_or_insert(ms);
             }

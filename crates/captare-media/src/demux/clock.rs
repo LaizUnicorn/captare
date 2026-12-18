@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use anyhow::Result;
 
-use super::es::{CLOCK, WRAP, next_pes, read, sound_frame, video};
+use super::es::{CLOCK, WRAP, SoundKind, next_pes, read, video};
 use super::mpeg_video::{Parser, Times};
 use super::start::{Stamps, pes_dts, pes_header, private_id, ps, ts, ts_layout};
 
@@ -226,14 +226,23 @@ struct Mpeg {
     stamped: VecDeque<Waiting>,
 }
 
+/// How much of the sound tells what it is.
+const ENOUGH: usize = 1 << 14;
+
 #[derive(Default)]
 struct Sound {
+    /// Until it is known, all of it so far is in `buf`.
+    kind: Option<SoundKind>,
+    /// The rate it has, until the first frame with it: those before are what a cut left over.
+    rate: Option<u32>,
     buf: Vec<u8>,
     /// Where in `buf` which piece begins, and its time.
     marks: VecDeque<(usize, u64, i64)>,
     /// The time of the next frame, in ticks, and which one it is since the last mark.
     time: Option<f64>,
     began: (u64, usize),
+    /// The first frame's time, and how many came since.
+    run: Option<(f64, u32)>,
 }
 
 /// Where H.264 and H.265 pictures begin (`h264_find_frame_end`).
@@ -322,8 +331,7 @@ impl Scan {
                     return Ok(false);
                 }
             }
-            self.end();
-            return Ok(true);
+            return Ok(self.end());
         };
         let mut pieces = [Piece::default(), Piece::default()];
         let (mut counters, mut lasts) = ([None; 2], [[0u8; 188]; 2]);
@@ -350,7 +358,7 @@ impl Scan {
                     let kind = match data {
                         [0, 0, 1, 0xE0..=0xEF, ..] => 0,
                         [0, 0, 1, 0xC0..=0xDF, ..] => 1,
-                        [0, 0, 1, 0xBD | 0xFD, ..] if pes_header(data).is_some_and(|h| data.get(h.0..).is_some_and(|d| d.starts_with(&[0x0B, 0x77]))) => 1,
+                        [0, 0, 1, 0xBD | 0xFD, ..] if pes_header(data).is_some_and(|h| data.get(h.0..).is_some_and(|d| matches!(d, [0x0B, 0x77, ..] | [0x7F, 0xE0..=0xFF, ..]))) => 1,
                         _ => continue,
                     };
                     if !starts || self.ids[kind].is_some() {
@@ -399,8 +407,7 @@ impl Scan {
                 return Ok(false);
             }
         }
-        self.end();
-        Ok(true)
+        Ok(self.end())
     }
 
     fn deliver(&mut self, kind: usize, p: Piece) -> bool {
@@ -421,11 +428,10 @@ impl Scan {
             return true;
         }
         if kind == 1 {
-            self.sound(place, data, pts);
-            return true;
+            return self.sound(place, data, pts);
         }
-        if self.mpeg.is_none() && matches!(video(data), Some("mpeg1video" | "mpeg2video")) {
-            *self = Scan { mpeg: Some(Mpeg { parser: Parser::new(), times: Times::default(), rate: (0, 1), low_delay: None, stamped: VecDeque::new() }), streams: self.streams, ..Scan::default() };
+        if self.mpeg.is_none() && matches!(video(data), Some("mpeg1video" | "mpeg2video" | "mpeg4")) {
+            *self = Scan { mpeg: Some(Mpeg { parser: Parser::new(video(data) == Some("mpeg4")), times: Times::default(), rate: (0, 1), low_delay: None, stamped: VecDeque::new() }), sound: Sound { kind: self.sound.kind, rate: self.sound.rate, ..Sound::default() }, streams: self.streams, ..Scan::default() };
             return false;
         }
         if self.mpeg.is_some() {
@@ -507,20 +513,36 @@ impl Scan {
         }
     }
 
-    /// The frames that end in a piece of the sound.
-    fn sound(&mut self, place: u64, data: &[u8], pts: Option<i64>) {
+    /// The frames that end in a piece of the sound; false: again, now that it is known what it is.
+    fn sound(&mut self, place: u64, data: &[u8], pts: Option<i64>) -> bool {
         let s = &mut self.sound;
+        if s.kind.is_none() {
+            s.buf.extend_from_slice(data);
+            return s.buf.len() < ENOUGH || self.known();
+        }
         if let Some(t) = pts {
             s.marks.push_back((s.buf.len(), place, t));
         }
         s.buf.extend_from_slice(data);
         self.frames(false);
+        true
+    }
+
+    /// Begins anew, knowing what the sound is: a cut one starts in the middle of a frame, where
+    /// all kinds of things look like frames of another kind.
+    fn known(&mut self) -> bool {
+        let (kind, rate) = SoundKind::of(&self.sound.buf);
+        let sound = Sound { kind: Some(kind), rate: Some(rate).filter(|r| *r > 0), ..Sound::default() };
+        let mpeg = self.mpeg.take().map(|m| Mpeg { parser: Parser::new(m.parser.mpeg4), times: Times::default(), rate: (0, 1), low_delay: None, stamped: VecDeque::new() });
+        *self = Scan { mpeg, sound, streams: self.streams, ..Scan::default() };
+        false
     }
 
     fn frames(&mut self, ended: bool) {
+        let Some(kind) = self.sound.kind else { return };
         let mut at = 0;
         while let Some(b) = self.sound.buf.get(at..).filter(|b| b.len() >= 7) {
-            let Some(f) = sound_frame(b) else {
+            let Some(f) = kind.frame(b) else {
                 at += 1;
                 continue;
             };
@@ -529,17 +551,26 @@ impl Scan {
                 break;
             }
             let s = &mut self.sound;
+            let rate = s.rate.take_if(|r| *r == f.rate).or(s.rate).unwrap_or(f.rate);
             while let Some(m) = s.marks.pop_front_if(|m| m.0 <= at) {
                 (s.time, s.began) = (Some(m.2 as f64), (m.1, 0));
             }
             at += f.len;
             // (Part of the frame before.)
             let Some(time) = s.time.filter(|_| !f.dependent) else { continue };
-            s.time = Some(time + f.samples as f64 * CLOCK as f64 / f.rate as f64);
+            s.time = Some(time + f.samples as f64 * CLOCK as f64 / rate as f64);
+            // Cut in the middle of a frame, there seem to be others in the rest of it, after which
+            // the stamps go back to where the frames are.
+            let (first, n) = s.run.get_or_insert((time, 0));
+            *n += 1;
+            let now = micros(time.round() as i64) + self.add;
+            if *n < 64 && time > *first && (now..now + 500_000).contains(&self.times[1].dts) {
+                self.times[1].dts = now;
+            }
             let began = s.began;
             s.began.1 += 1;
             // (FFmpeg doesn't know how long AC-3's are here.)
-            let add = self.packet(1, Some(time.round() as i64), if f.ac3 { 0 } else { f.samples as i64 * 1_000_000 / f.rate as i64 });
+            let add = self.packet(1, Some(time.round() as i64), if f.ac3 { 0 } else { f.samples as i64 * 1_000_000 / rate as i64 });
             note(&mut self.out.sound, began, add);
             if began.1 == 0 {
                 self.seen(1, time.round() as i64 + add);
@@ -580,12 +611,17 @@ impl Scan {
         self.out.last[kind] = self.out.last[kind].max(Some(t));
     }
 
-    fn end(&mut self) {
+    /// False: again.
+    fn end(&mut self) -> bool {
+        if self.sound.kind.is_none() && !self.sound.buf.is_empty() {
+            return self.known();
+        }
         if self.mpeg.is_some() {
             self.mpeg(u64::MAX, None, None, None);
         }
         self.picture();
         self.frames(true);
+        true
     }
 }
 
