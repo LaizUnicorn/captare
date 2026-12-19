@@ -181,6 +181,7 @@ cargo build -p captare-media --features worker --bin captare-media   # the tests
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p captare-media --features worker --all-targets -- -D warnings
+sh scripts/clippy-release.sh    # as a release build sees the code
 ```
 
 - **Comparison with FFmpeg:** some tests check `captare-media` against FFmpeg's output.
