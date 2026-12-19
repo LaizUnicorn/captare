@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.21
+Version:        0.1.22
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -88,6 +88,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 19 2026 Captare contributors - 0.1.22-1
+- Recording outline and bar on full screens; KDE Plasma finds windows as Windows does
+
 * Sat Dec 19 2026 Captare contributors - 0.1.21-1
 - Sound button on the recording bar; file types on thumbnails; windows keep their place on KDE Plasma
 

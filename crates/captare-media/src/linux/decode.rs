@@ -982,12 +982,6 @@ impl StreamDec {
             if self.src.is_null() {
                 bail!("GStreamer made no appsrc");
             }
-            let caps = (g.gst_caps_from_string)(cstr(&self.caps).as_ptr());
-            if caps.is_null() {
-                bail!("GStreamer did not take the caps {}", self.caps);
-            }
-            (g.gst_app_src_set_caps)(self.src, caps);
-            (g.gst_mini_object_unref)(caps);
             if (g.gst_element_set_state)(p.pipeline, STATE_PLAYING) == STATE_CHANGE_FAILURE {
                 bail!("{}", bus_error(g, p.pipeline, 0).unwrap_or_else(|| "GStreamer cannot decode this".into()));
             }
@@ -1039,10 +1033,32 @@ impl StreamDec {
         }
     }
 
+    /// Tells GStreamer what the packets are, right before the first one. The decoder may be made
+    /// from this alone, on GStreamer's own thread, so `damaged` has to be known by now: told when
+    /// the pipeline was made, the decoder sometimes was made before it was.
+    fn give_caps(&self) -> Result<()> {
+        let g = self.g;
+        // SAFETY: valid appsrc, which takes its own reference to the caps.
+        unsafe {
+            let caps = (g.gst_caps_from_string)(cstr(&self.caps).as_ptr());
+            if caps.is_null() {
+                bail!("GStreamer did not take the caps {}", self.caps);
+            }
+            (g.gst_app_src_set_caps)(self.src, caps);
+            (g.gst_mini_object_unref)(caps);
+        }
+        Ok(())
+    }
+
     /// Tells the decoder that nothing more comes.
     fn end_stream(&mut self) {
         if self.src.is_null() {
             return;
+        }
+        if self.pushed == 0
+            && let Err(e) = self.give_caps()
+        {
+            log::debug!("{e:#}");
         }
         let g = self.g;
         // SAFETY: valid appsrc; a new buffer handed over to it.
@@ -1152,10 +1168,10 @@ impl StreamDec {
                 }
             }
             if self.pushed == 0 {
-                // (Before the decoder is made, which it is once something comes.)
                 let at = (pkt.pts, pkt.data.len());
                 let start = *self.first_packet.get_or_insert(at) == at;
                 self.damaged.store(start, std::sync::atomic::Ordering::SeqCst);
+                self.give_caps()?;
             }
             if let Some(n) = &mut self.from_zero {
                 n.picture(&mut pkt.data);
@@ -1948,6 +1964,33 @@ impl Drop for FileReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GStreamer may make the decoder as soon as it knows the format, before or after the first
+    /// packet comes: the first pictures are the same however long that takes.
+    #[test]
+    fn first_pictures_do_not_depend_on_when_the_decoder_is_made() {
+        let Some(ff) = crate::filter::reftool::ffmpeg() else { return };
+        let Ok(g) = gst() else { return };
+        if only_openh264(g) {
+            return;
+        }
+        // Cut within open groups: their first pictures need ones that are gone.
+        for (rate, back, name, from) in [("24000/1001", "2", "cut.mp4", "2.811"), ("60", "4", "cut.mpg", "2.207")] {
+            let (whole, cut) = (ff.path("whole.vob"), ff.path(name));
+            let source = format!("testsrc2=size=160x96:rate={rate}:duration=4,noise=alls=3:allf=t");
+            ff.run(&["-v", "error", "-f", "lavfi", "-i", &source, "-c:v", "libx264", "-threads", "3", "-preset", "veryfast", "-bf", back, "-g", "12", "-x264-params", "open-gop=1", "-pix_fmt", "yuv420p", &whole]);
+            ff.run(&["-v", "error", "-ss", from, "-i", &whole, "-c", "copy", &cut]);
+            let first = |wait: u64| {
+                let what = if name.ends_with("mp4") { What::Track(0) } else { What::Pictures };
+                let mut d = StreamDec::new(g, Path::new(&cut), what, PICTURES.1.into()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                (0..8).map_while(|_| d.next(|_| ()).unwrap().map(|(p, t, _)| (p, t.to_bits()))).collect::<Vec<_>>()
+            };
+            let at_once = first(0);
+            assert_eq!(at_once.len(), 8, "{name}");
+            assert!((0..3).all(|_| first(400) == at_once), "{name}: other pictures when the decoder had time to be made");
+        }
+    }
 
     /// Needs gst-launch-1.0's encoders to make the clips (they only make input here).
     fn make(dir: &Path, name: &str, pipeline: &str) -> Option<std::path::PathBuf> {

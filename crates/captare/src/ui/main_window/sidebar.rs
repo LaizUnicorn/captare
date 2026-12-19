@@ -6,7 +6,55 @@ use super::*;
 /// looked a size too small there.
 const NAV_ICON_EXTRA: f32 = if cfg!(windows) { 2.0 } else { 0.0 };
 
+/// Heights of the menu's parts.
+const LOGO_H: f32 = 56.0;
+const NO_LOGO_H: f32 = 8.0;
+const ROW_H: f32 = 34.0;
+const LIGHT_ROW_H: f32 = 28.0;
+const SEP_H: f32 = 9.0;
+/// Between two rows (`gap_0p5`) and below the last (`pb_2`).
+const GAP: f32 = 2.0;
+const BOTTOM: f32 = 8.0;
+
+/// How tall the window must be to show every entry, each on one line.
+pub(super) fn height(items: &[(Nav, &'static str, &'static str)], logo: bool) -> f32 {
+    let mut light = false;
+    let rows: f32 = items
+        .iter()
+        .map(|(n, ..)| {
+            if matches!(n, Nav::Sep) {
+                light = true;
+                SEP_H
+            } else if light {
+                LIGHT_ROW_H
+            } else {
+                ROW_H
+            }
+        })
+        .sum();
+    (if logo { LOGO_H } else { NO_LOGO_H }) + rows + GAP * items.len().saturating_sub(1) as f32 + BOTTOM
+}
+
 impl MainWindow {
+    /// The first time the window opens: taller if entries still are out of sight (long,
+    /// translated names take two lines), as far as the screen goes.
+    pub(super) fn fit_menu(&self, window: &mut Window, cx: &App) {
+        let hidden = self.nav_scroll.max_offset().y;
+        if hidden < px(1.0) || window.is_maximized() || window.is_fullscreen() {
+            return;
+        }
+        let now = window.viewport_size();
+        let Some(area) = usable_area(cx) else { return };
+        // (On Wayland a window doesn't know where it is, only how tall the screen is.)
+        let at = window.bounds().top();
+        let most = if at >= area.top() && at < area.bottom() && !cfg!(target_os = "linux") { area.bottom() - at } else { area.size.height };
+        let want = (now.height + hidden).ceil().min(most);
+        if want > now.height {
+            log::debug!("the main window gets {} px tall to show its whole menu", f32::from(want));
+            window.resize(gpui::size(now.width, want));
+        }
+    }
+
     pub(super) fn sidebar(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // Client-side decorations: the logo row moves the window, and window buttons the
         // desktop puts on the left go before the logo.
@@ -22,7 +70,7 @@ impl MainWindow {
         for (i, (n, ic, label)) in nav_items(cx).into_iter().enumerate() {
             if matches!(n, Nav::Sep) {
                 light = true;
-                nav = nav.child(div().h(px(9.0)).flex_none().flex().items_center().px_3().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))));
+                nav = nav.child(div().h(px(SEP_H)).flex_none().flex().items_center().px_3().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))));
                 continue;
             }
             let sel = match &n {
@@ -43,7 +91,7 @@ impl MainWindow {
                 .gap_3()
                 .px_3()
                 // Long (translated) names wrap to a second line instead of being cut.
-                .min_h(px(if light { 28.0 } else { 34.0 }))
+                .min_h(px(if light { LIGHT_ROW_H } else { ROW_H }))
                 .py(px(3.0))
                 .rounded(px(t.radius))
                 .cursor_pointer()
@@ -117,7 +165,7 @@ impl MainWindow {
                     .gap_2()
                     .when(left_controls.is_none(), |d| d.px_4())
                     .when(left_controls.is_some(), |d| d.pr_4())
-                    .h(px(56.0))
+                    .h(px(LOGO_H))
                     .children(left_controls)
                     .child(icon_image())
                     .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Captare"))
@@ -125,7 +173,7 @@ impl MainWindow {
                 // Logo off: window buttons on the left (client-side decorations) keep
                 // their row; otherwise only a little space above the first entry.
                 let has_controls = left_controls.is_some();
-                crate::ui::csd::drag_area("sidebar-logo", window).flex().flex_none().items_center().when(has_controls, |d| d.h(px(40.0))).when(!has_controls, |d| d.h(px(8.0))).children(left_controls)
+                crate::ui::csd::drag_area("sidebar-logo", window).flex().flex_none().items_center().when(has_controls, |d| d.h(px(40.0))).when(!has_controls, |d| d.h(px(NO_LOGO_H))).children(left_controls)
             })
             .child(nav.child(crate::ui::scroll::bar("nav", &self.nav_scroll)))
             .when(recording, |d| {

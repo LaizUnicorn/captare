@@ -240,6 +240,16 @@ pub fn which(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(program)).find(|p| executable(p))
 }
 
+/// Whether `r`, the inside of `window`, is worth offering next to the whole window: up to 8 px
+/// is a border (1 px at up to 400 %), not a title bar, and windows that draw their own title
+/// bar would otherwise always snap to the inside.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn is_content_area(r: captare_core::Rect, window: captare_core::Rect) -> bool {
+    const TOL: i32 = 8;
+    let same = r.x - window.x <= TOL && r.y - window.y <= TOL && window.right() - r.right() <= TOL && window.bottom() - r.bottom() <= TOL;
+    !r.is_empty() && !same
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -434,7 +434,7 @@ impl Editor {
 
     #[cfg(debug_assertions)]
     fn debug_sample(&mut self, cx: &mut Context<Self>) {
-        let (w, h) = self.base_size();
+        let (w, h) = (self.doc.base.width() as f32, self.doc.base.height() as f32);
         let p = |fx: f32, fy: f32| IPoint::new(w * fx, h * fy);
         let add = |e: &mut Editor, kind: ShapeKind, a: IPoint, b: IPoint| {
             let mut s = e.new_shape(kind, a);
@@ -457,10 +457,6 @@ impl Editor {
         self.sel = vec![0, 1];
         self.tool = Tool::Select;
         self.commit(cx);
-    }
-
-    fn base_size(&self) -> (f32, f32) {
-        (self.doc.base.width() as f32, self.doc.base.height() as f32)
     }
 
     /// The selected shape whose options are shown (the last selected).
