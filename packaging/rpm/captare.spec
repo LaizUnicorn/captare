@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.19
+Version:        0.1.20
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -88,6 +88,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Fri Dec 18 2026 Captare contributors - 0.1.20-1
+- FFmpeg replaced by Captare's own media helper; Clear History dialog
+
 * Mon Dec 14 2026 Captare contributors - 0.1.19-1
 - Shortcut fixes: Ctrl+Shift+1-8, hotkey recording, Escape in text fields, editor text
 

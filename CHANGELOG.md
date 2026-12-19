@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.20 - 2026-12-18
 
 ### Removed
 - FFmpeg is no longer needed or downloaded: recording, GIF/WebP/APNG, conversions,
@@ -15,11 +15,15 @@ About page and, when there is an update, in the update window.
 ### Improved
 - JPEG 2000 pictures (.jp2, .j2k, .j2c) open with Captare's own decoder, a Rust port of
   OpenJPEG, on Windows and Linux alike; raw .j2k and .j2c codestreams open too
-- HEVC (H.265), AV1, VP8 and VP9 videos and AC-3 and E-AC-3 (Dolby Digital) sound open
-  with Captare's own decoders, Captare's own recordings and conversions included. Nothing
-  from the system is needed, such as the Microsoft Store's video extensions on Windows
+- HEVC (H.265), AV1, VP8, VP9, MPEG-1, MPEG-2 and MPEG-4 Part 2 videos and AAC, Vorbis,
+  AC-3 and E-AC-3 (Dolby Digital) sound open with Captare's own decoders, Captare's own
+  recordings and conversions included. Nothing from the system is needed, such as the
+  Microsoft Store's video extensions on Windows
 - Converting a video this computer can't decode the pictures or the sound of fails with a
   message that says so, instead of leaving them out
+- Clear History: the dialog shows what is removed in red, fits its text, and opens where
+  and at the size it was left, as other confirmation dialogs now do too. The word to type
+  is in Captare's language
 
 ## 0.1.19 - 2026-12-14
 
