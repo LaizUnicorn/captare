@@ -114,8 +114,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         // (per user), with the icon its notifications show.
         #[cfg(windows)]
         cx.background_spawn(async {
-            let icon = captare_core::paths::data_dir().join("notification-icon.png");
-            let icon = (icon.exists() || std::fs::create_dir_all(captare_core::paths::data_dir()).is_ok() && crate::icon::draw(256, false).save(&icon).is_ok()).then_some(icon);
+            let icon = saved_icon(&captare_core::paths::data_dir().join("notification-icon.png"));
             if icon.is_none() {
                 log::warn!("Windows notifications have no icon: it can't be written to {}", captare_core::paths::data_dir().display());
             }
@@ -1282,12 +1281,35 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
     let _ = CaptureKind::Region;
 }
 
-/// Recursively list regular files (no symlinks) under the given folders, capped.
+/// Captare's icon as a file at `path`, written again when it isn't the current drawing (the
+/// one an earlier version left there stayed for good).
+#[cfg(any(windows, test))]
+fn saved_icon(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let png = captare_image::encode::encode_png(&crate::icon::draw(256, false)).ok()?;
+    if std::fs::read(path).is_ok_and(|old| old == png) {
+        return Some(path.to_path_buf());
+    }
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    captare_core::fsutil::atomic_write(path, &png, 0o644).ok()?;
+    Some(path.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{click_action, hotkey_bindings};
+    use super::{click_action, hotkey_bindings, saved_icon};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};
+
+    #[test]
+    fn an_icon_file_of_an_earlier_version_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data/icon.png");
+        assert_eq!(saved_icon(&path).as_deref(), Some(path.as_path()));
+        let current = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"an older drawing").unwrap();
+        saved_icon(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), current);
+    }
 
     #[test]
     fn clicking_the_tray_icon_stops_a_recording() {

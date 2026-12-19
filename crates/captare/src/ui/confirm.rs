@@ -1,7 +1,8 @@
 //! Small confirmation dialog: a heading, a warning in red, a message, an optional "don't
 //! ask again" checkbox, an optional word to type and two buttons. Closing the window
 //! counts as "cancel". It opens where the last one with its title was left, at the size it
-//! was left; the first time it takes the height its text needs.
+//! was left; the first time it takes the height its text needs, and it never opens with
+//! something out of sight.
 
 use futures::channel::oneshot;
 use gpui::{App, Context, FocusHandle, Focusable as _, HighlightStyle, KeyDownEvent, Pixels, ScrollHandle, SharedString, StyledText, Window, div, prelude::*, px};
@@ -96,16 +97,28 @@ impl ConfirmView {
         window.remove_window();
     }
 
-    /// Make the window as tall as its text, measured once it is drawn (the first time it
-    /// opens: after that it keeps the size it was left at). Never past the screen's bottom.
-    fn fit(&self, window: &mut Window, cx: &App) {
+    /// [`Self::fit`] after each of the next `frames` frames: the text isn't measured before it
+    /// is drawn, the field to type in comes with the first drawing, and an early resize can be
+    /// overridden by the size the desktop opens the window with.
+    fn fit_soon(view: gpui::WeakEntity<Self>, grow_only: bool, frames: u8, window: &mut Window) {
+        window.on_next_frame(move |window, cx| {
+            if view.update(cx, |v, cx| v.fit(grow_only, window, cx)).is_ok() && frames > 1 {
+                Self::fit_soon(view, grow_only, frames - 1, window);
+            }
+        });
+    }
+
+    /// Make the window as tall as its text. `grow_only`: it was left at this size, so it only
+    /// changes if something would be out of sight (a size left with a shorter text). Never
+    /// past the screen's bottom or behind the taskbar.
+    fn fit(&self, grow_only: bool, window: &mut Window, cx: &App) {
         let Some(content) = self.body.bounds_for_item(0) else { return };
         let extra = content.size.height - self.body.bounds().size.height;
-        if extra.abs() < px(1.0) {
+        if extra.abs() < px(1.0) || (grow_only && extra < px(0.0)) || window.is_maximized() || window.is_fullscreen() {
             return;
         }
         let now = window.viewport_size();
-        let room = window.display(cx).map(|d| d.bounds().bottom() - window.bounds().top());
+        let room = crate::ui::window::room_below(window, cx);
         let want = fitted_height(now.height, extra, MIN.1, room);
         if want != now.height {
             log::debug!("\"{}\" fits its text: {} px tall", self.spec.heading, f32::from(want));
@@ -338,13 +351,12 @@ pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
     log::debug!("{}asking: {}", crate::trail::current(), spec.heading);
     let res = crate::ui::window::open_remembered_dialog(cx, opts, move |window, cx, restored| {
         let unlocked = spec.type_to_confirm.is_none();
-        let fits = !restored && spec.changes.is_empty();
+        let fits = spec.changes.is_empty();
         let view = cx.new(|cx| ConfirmView { spec, checked: false, done: Some(tx), focus: cx.focus_handle(), typing: None, unlocked, body: ScrollHandle::new() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
         if fits {
-            let v = view.clone();
-            window.on_next_frame(move |window, cx| v.read(cx).fit(window, cx));
+            ConfirmView::fit_soon(view.downgrade(), restored, 3, window);
         }
         let v2 = view.clone();
         crate::ui::csd::on_close(window, cx, move |_, cx| {

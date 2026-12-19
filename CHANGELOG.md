@@ -3,6 +3,30 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Improved
+
+- The first time Captare opens, its window is tall enough to show the whole menu on the left
+- Questions such as "Clear the entire history?" always open tall enough to show the whole
+  text, the warning and the field to type in
+
+### Fixed
+
+- Windows: recording a whole screen shows the red outline, inside the screen's edges. It was
+  drawn past them, partly on the next monitor, and "Full Screen" recordings had none
+- Windows: the recording bar stays in sight when a whole screen is recorded. It was behind
+  the taskbar, so the recording could only be stopped from Captare's window or the tray
+- Windows: notifications show Captare's current icon. They kept the one of the version that was
+  installed first
+- KDE Plasma: selecting an area finds windows as on Windows: a window's content without its
+  title bar, menus, pop-ups and notifications, and edges exact to the pixel at scales like
+  125 %. Windows of another activity are no longer offered
+- KDE Plasma: pointing at the taskbar while selecting an area outlines just the taskbar. With a
+  floating panel the outline reached over the windows above it
+- Linux: the first pictures of a video that was cut in the middle of a scene no longer
+  change from one time to the next when it is played or converted
+
 ## 0.1.21 - 2026-12-19
 
 ### Added

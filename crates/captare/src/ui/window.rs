@@ -75,6 +75,20 @@ pub fn centered_bounds(w: f32, h: f32, fallback: (f32, f32), cx: &App) -> Bounds
     }
 }
 
+/// From the window's top to the bottom of its screen, or to the taskbar where that is known.
+pub fn room_below(window: &gpui::Window, cx: &App) -> Option<Pixels> {
+    let at = window.bounds();
+    #[cfg(windows)]
+    {
+        let middle = point(at.center().x, at.top());
+        let areas = captare_capture::work_areas().into_iter().map(|a| window_area(&a.monitor, a.area));
+        if let Some(area) = areas.into_iter().find(|a| a.contains(&middle)) {
+            return Some(area.bottom() - at.top());
+        }
+    }
+    window.display(cx).map(|d| d.bounds().bottom() - at.top())
+}
+
 /// Options for a normal decorated, focused window with the Captare app id and icon.
 pub fn app_window_options(title: impl Into<SharedString>, bounds: Bounds<Pixels>, min: (f32, f32)) -> WindowOptions {
     WindowOptions {
@@ -131,12 +145,14 @@ pub fn open_remembered_dialog<V: 'static + gpui::Render>(
 
 /// [`open`] for a window that merges the window buttons into its own top bar
 /// (`csd::bare`): no extra room for a title bar.
+/// `build` learns whether the window opens where it was left (`false` the first time: it may
+/// then fit itself to its content).
 pub fn open_bare<V: 'static + gpui::Render>(
     cx: &mut App,
     opts: WindowOptions,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+    build: impl FnOnce(&mut gpui::Window, &mut App, bool) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, false, Some(Remember::All), |w, cx, _| build(w, cx))
+    open_with(cx, opts, false, Some(Remember::All), build)
 }
 
 /// [`open_bare`] for a window that places itself (the editor has its own setting for it).

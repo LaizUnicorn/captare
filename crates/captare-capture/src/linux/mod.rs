@@ -91,7 +91,7 @@ pub(crate) fn active_window() -> Result<Option<WindowInfo>> {
     match crate::window_source() {
         WindowSource::Niri => compositor_ipc::niri_focused_window(),
         WindowSource::None => Ok(None),
-        _ => Ok(windows()?.into_iter().find(|w| w.active)),
+        _ => Ok(windows()?.into_iter().find(|w| w.active && !w.part)),
     }
 }
 
