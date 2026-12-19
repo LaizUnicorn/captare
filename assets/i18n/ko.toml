@@ -1721,6 +1721,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "즐겨찾기만"
+"Favorites" = "즐겨찾기"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "작게"

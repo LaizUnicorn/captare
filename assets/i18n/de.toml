@@ -1735,6 +1735,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "Nur Favoriten"
+"Favorites" = "Favoriten"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "Klein"

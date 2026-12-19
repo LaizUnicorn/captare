@@ -5,6 +5,11 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- **Favorites button on Home**, next to View, shows only your favorites. The Archive window has
+  one too, as History does, and marks the archived files that are favorites with a star.
+
 ### Fixed
 
 - Recordings and GIFs are named after the program in the recorded area. They were named after

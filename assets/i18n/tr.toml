@@ -1720,6 +1720,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "Yalnızca sık kullanılanlar"
+"Favorites" = "Sık kullanılanlar"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "Küçük"

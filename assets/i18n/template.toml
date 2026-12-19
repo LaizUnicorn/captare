@@ -950,6 +950,9 @@
 # crates/captare/src/ui/archive_window.rs
 "Forget This Archive" = "Forget This Archive"
 
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/history.rs
+"No entries match the search or filter." = "No entries match the search or filter."
+
 # crates/captare/src/ui/archive_window.rs
 "Search file and archive names" = "Search file and archive names"
 
@@ -973,6 +976,9 @@
 
 # crates/captare/src/ui/archive_window.rs
 "Archiving files older than the set age…" = "Archiving files older than the set age…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
+"Favorites Only" = "Favorites Only"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "List" = "List"
@@ -2580,9 +2586,6 @@
 # crates/captare/src/ui/history_window/views.rs
 "Stats" = "Stats"
 
-# crates/captare/src/ui/history_window/views.rs
-"Favorites Only" = "Favorites Only"
-
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs
 "Columns" = "Columns"
 
@@ -2744,10 +2747,10 @@
 "Location" = "Location"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Search file names, links and tags"
+"Favorites" = "Favorites"
 
 # crates/captare/src/ui/main_window/history.rs
-"No entries match the search or filter." = "No entries match the search or filter."
+"Search file names, links and tags" = "Search file names, links and tags"
 
 # crates/captare/src/ui/main_window/history.rs
 "Nothing here yet - your captures and uploads will appear here." = "Nothing here yet - your captures and uploads will appear here."
