@@ -32,10 +32,20 @@ env:
 # submodules in third_party/codecs: every build checks them out (submodules: recursive)
 # and needs a C/C++ compiler, CMake and NASM.
 
+# Caches: the test jobs and the Windows package reuse the compiled dependencies and codecs of
+# the last run on main (only main writes them, so a pull request can't change what others get).
+# The codecs are a crate of this workspace, which Cargo takes for changed when its files are
+# newer than the build: their files get an old date, and the cache's key has the hash of their
+# sources, so that other sources never meet an old build. The packages of a release are always
+# compiled from scratch: nothing from a cache is ever signed.
+
 jobs:
   test:
     name: Tests (Linux)
     runs-on: ubuntu-24.04
+    env:
+      # Enough for the line numbers of a panic; the full debug info makes the cache much larger.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       # GStreamer: what captare-media plays, decodes and records with on Linux.
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
@@ -45,6 +55,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
+      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
+      - name: Codec sources' version
+        id: codecs
+        shell: bash
+        run: |
+          echo "key=$(git rev-parse HEAD:crates/captare-codecs HEAD:third_party/codecs | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          find crates/captare-codecs third_party/codecs -type f -exec touch -d 2020-01-01T00:00:00Z {} +
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: codecs-${{ steps.codecs.outputs.key }}
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256. Text recognition tests need tesseract.
@@ -124,6 +147,11 @@ jobs:
       - run: cargo test -p captare-media --features worker --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
+      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
+      - name: Leave Captare's own crates out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: find target/debug/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
   arch:
     name: Package (Arch)
@@ -265,7 +293,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # The codecs' assembly. CMake and the C/C++ compiler (MSVC) are part of the runner's
       # image; NASM is a fixed release, checked by its SHA-256.
-      - name: NASM
+      - &nasm
+        name: NASM
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -289,6 +318,22 @@ jobs:
           & $nasm -v
           if ($LASTEXITCODE -ne 0) { throw "NASM doesn't run" }
           "NASM=$nasm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
+      - name: Codec sources' version
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        id: codecs
+        shell: bash
+        run: |
+          echo "key=$(git rev-parse HEAD:crates/captare-codecs HEAD:third_party/codecs | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          find crates/captare-codecs third_party/codecs -type f -exec touch -d 2020-01-01T00:00:00Z {} +
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Never for a release.
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          key: codecs-${{ steps.codecs.outputs.key }}
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # captare-console is the console launcher, installed as captare.com. captare-media is
       # built on its own: built together with captare, its codecs would end up in captare.exe.
       - run: cargo build --release --locked -p captare -p captare-console
@@ -309,6 +354,37 @@ jobs:
           path: |
             target/Captare-*-setup.exe
             target/Captare-*-x64.msi
+      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
+      - name: Leave Captare's own crates out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: find target/release/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
+
+  # Beside the package, not after it.
+  windows-tests:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - *nasm
+      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
+      - name: Codec sources' version
+        id: codecs
+        shell: bash
+        run: |
+          echo "key=$(git rev-parse HEAD:crates/captare-codecs HEAD:third_party/codecs | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          find crates/captare-codecs third_party/codecs -type f -exec touch -d 2020-01-01T00:00:00Z {} +
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: codecs-${{ steps.codecs.outputs.key }}
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256.
@@ -398,9 +474,8 @@ jobs:
             if ($got -ne $files[$f]) { throw "wrong checksum for ${f}: $got" }
           }
           "CAPTARE_FATE_AC3=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      # After the installers, so a packaging problem shows up without waiting for the
-      # tests. Report every failing test, not just the first crate's. The tests find the
-      # helper in the target folder: build it first.
+      # Report every failing test, not just the first crate's. The tests find the helper in
+      # the target folder: build it first.
       - name: Tests
         shell: pwsh
         run: |
@@ -411,6 +486,11 @@ jobs:
           # The encoder, converter, recorder and player comparisons need the worker feature.
           cargo test -p captare-media --features worker --locked --no-fail-fast
           if ($workspace -ne 0 -or $LASTEXITCODE -ne 0) { throw "tests failed" }
+      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
+      - name: Leave Captare's own crates out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: find target/debug/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
   # ---- Install each package on a clean system and start it ----
 
@@ -680,10 +760,10 @@ jobs:
     name: Publish release
     if: >-
       always() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.test.result == 'success' && needs.verify-linux.result == 'success' &&
+      needs.test.result == 'success' && needs.windows-tests.result == 'success' && needs.verify-linux.result == 'success' &&
       needs.verify-appimage.result == 'success' && needs.verify-flatpak.result == 'success' &&
       needs.verify-windows.result == 'success' && needs.verify-windows-msi.result == 'success'
-    needs: [test, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi]
+    needs: [test, windows-tests, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
