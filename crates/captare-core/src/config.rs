@@ -742,6 +742,9 @@ pub struct RecordingSettings {
     pub show_cursor: bool,
     pub record_system_audio: bool,
     pub record_microphone: bool,
+    /// The sound button on the recording bar was switched off: videos have no sound, whatever
+    /// the two sources above say (they are used again once it is on).
+    pub sound_off: bool,
     /// Seconds of countdown before recording starts.
     pub countdown: u32,
     /// Stop automatically after N seconds (0 = unlimited).
@@ -762,10 +765,41 @@ impl Default for RecordingSettings {
             show_cursor: true,
             record_system_audio: false,
             record_microphone: false,
+            sound_off: false,
             countdown: 0,
             max_duration: 0,
             output_dir: paths::default_recordings_dir(),
         }
+    }
+}
+
+impl RecordingSettings {
+    /// Whether videos are recorded with the system sound.
+    pub fn system_audio(&self) -> bool {
+        self.record_system_audio && !self.sound_off
+    }
+
+    /// Whether videos are recorded with the microphone.
+    pub fn microphone(&self) -> bool {
+        self.record_microphone && !self.sound_off
+    }
+
+    /// Whether videos are recorded with any sound.
+    pub fn sound(&self) -> bool {
+        self.system_audio() || self.microphone()
+    }
+
+    /// Switch the sound as a whole. On: the sources used before, or the system sound.
+    pub fn set_sound(&mut self, on: bool) {
+        self.sound_off = !on;
+        if on && !self.record_system_audio && !self.record_microphone {
+            self.record_system_audio = true;
+        }
+    }
+
+    /// Choose the sources one by one (the switches in Settings).
+    pub fn set_sources(&mut self, system: bool, microphone: bool) {
+        (self.record_system_audio, self.record_microphone, self.sound_off) = (system, microphone, false);
     }
 }
 
@@ -2211,6 +2245,24 @@ mod tests {
         let c: Config = toml::from_str("[general]\nshow_tray_icon = false\n").unwrap();
         assert!(!c.general.show_tray_icon);
         assert_eq!(c.region, RegionSettings::default());
+    }
+
+    #[test]
+    fn the_sound_button_remembers_the_sources() {
+        let mut r = RecordingSettings::default();
+        assert!(!r.sound());
+        r.set_sound(true);
+        assert!(r.system_audio() && !r.microphone(), "nothing chosen: the system sound");
+        r.set_sources(false, true);
+        r.set_sound(false);
+        assert!(!r.sound() && r.record_microphone);
+        let mut back: RecordingSettings = toml::from_str(&toml::to_string(&r).unwrap()).unwrap();
+        assert!(!back.sound());
+        back.set_sound(true);
+        assert_eq!((back.system_audio(), back.microphone()), (false, true));
+        // Settings from before the button keep their sound.
+        let old: RecordingSettings = toml::from_str("record_system_audio = true\n").unwrap();
+        assert!(old.system_audio());
     }
 
     #[test]

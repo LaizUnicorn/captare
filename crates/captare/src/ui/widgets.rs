@@ -253,6 +253,12 @@ fn search_scope(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The example text in every search box: `what` it searches, and that patterns work too.
+/// [`search_help`] beside the box has the details.
+pub fn search_hint(what: &str) -> SharedString {
+    trf!("{search} - also *wildcards* and /regex/", search = what).into()
+}
+
 /// Beside every search box: what it searches and what can be typed there, or what is
 /// wrong with the pattern.
 pub fn search_help(id: &'static str, typed: &str, theme: &Theme) -> Stateful<Div> {
@@ -349,6 +355,10 @@ pub fn stepper<V: 'static>(
 
 /// Single-line text field. State is keyed by `key` and lives as long as it is rendered.
 pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
+    hinted_field(key, initial, placeholder.into(), window, cx)
+}
+
+fn hinted_field(key: ElementId, initial: String, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
     let init = initial;
     let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(init));
     let t = Theme::get(cx).clone();
@@ -377,10 +387,10 @@ pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, wi
     (state, soft_edges(edges_key, el, t.surface))
 }
 
-/// A search box: [`text_field`] where Escape clears the text. With nothing typed, Escape goes
+/// A search box for `what` ("Search settings"): [`text_field`] where Escape clears the text. With nothing typed, Escape goes
 /// on to the window, which takes the focus back from the field.
-pub fn search_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
-    let (state, el) = text_field(key, initial, placeholder, window, cx);
+pub fn search_field(key: ElementId, initial: String, what: &str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
+    let (state, el) = hinted_field(key, initial, search_hint(what), window, cx);
     let s = state.clone();
     let el = div().w_full().min_w_0().child(el).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         if clear_on_escape(&s, ev, cx) {
@@ -461,9 +471,9 @@ impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftE
 /// The field also follows `current` when it changes elsewhere (a preset button, Reload
 /// Config, an import, `captare config set`): only text the user typed is reported, so an
 /// outside change is never overwritten by the field's stale text.
-pub fn edited_text_field(key: ElementId, current: &str, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
+pub fn edited_text_field(key: ElementId, current: &str, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
     let sync_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "sync".into());
-    let (state, el) = text_field(key, current.to_string(), placeholder, window, cx);
+    let (state, el) = hinted_field(key, current.to_string(), placeholder, window, cx);
     let version = state.read(cx).version();
     let initial = current.to_string();
     let sync = window.use_keyed_state(sync_key, cx, move |_, _| FieldSync { version, value: initial, wrote: false });

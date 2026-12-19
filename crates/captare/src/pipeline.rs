@@ -32,6 +32,28 @@ pub struct CaptureMeta {
     pub window: Option<WindowInfo>,
 }
 
+/// What file names say about the captured program (`%pn`, as in ShareX, and `%t`), for
+/// screenshots and recordings. `window` is the captured one; regions and screens don't
+/// target a window: then it is the one that was active (the foreground app).
+pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, cx: &mut AsyncApp) -> NameContext {
+    let t = trail::current();
+    let window = match window {
+        Some(w) => Some(w),
+        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
+            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
+            cx.background_spawn(async move {
+                AppState::with_capturer(&cap, backend, |c| c.active_window()).unwrap_or_else(|e| {
+                    log::warn!("{t}the file name can't have the window's name: {e:#}");
+                    None
+                })
+            })
+            .await
+        }
+        None => None,
+    };
+    NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), ..Default::default() }
+}
+
 pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
     if !AppState::get(cx).config.general.show_notifications {
         let summary: String = summary.into();
@@ -967,29 +989,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let image = Arc::new(image);
     // The workflow's own folder and image settings, where it has them.
     let config = cx.update(|cx| AppState::config(cx).with_task(&task));
-    // Name the file after the captured program (`%pn`, as in ShareX). Region and screen
-    // captures don't target a window: use the one that was active (the foreground app).
-    let window = match meta.window {
-        Some(w) => Some(w),
-        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
-            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
-            cx.background_spawn(async move {
-                AppState::with_capturer(&cap, backend, |c| c.active_window()).unwrap_or_else(|e| {
-                    log::warn!("{t}the file name can't have the window's name: {e:#}");
-                    None
-                })
-            })
-            .await
-        }
-        None => None,
-    };
-    let ctx = NameContext {
-        window_title: window.as_ref().map(|w| w.title.clone()),
-        process_name: window.as_ref().map(|w| w.app_id.clone()),
-        width: Some(image.width()),
-        height: Some(image.height()),
-        auto_increment: config.output.auto_increment + 1,
-    };
+    let named = window_names(&task, meta.window, cx).await;
+    let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 
     // Encode once in the background (PNG for clipboard is done separately and fast).

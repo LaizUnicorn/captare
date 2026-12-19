@@ -3865,6 +3865,15 @@
 "Pause" = "Пауза"
 
 # crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Вимкнути звук"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Увімкнути звук"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Лише відео: GIF, WebP і APNG не мають звуку"
+
+# crates/captare/src/ui/recording.rs
 "Stop and Save" = "Зупинити й зберегти"
 
 # crates/captare/src/ui/recording.rs
@@ -7310,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Введіть будь-який текст або шаблон:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - також *маски* та /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - символи підстановки: * - будь-який текст, ? - один символ"

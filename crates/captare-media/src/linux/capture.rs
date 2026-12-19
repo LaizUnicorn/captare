@@ -22,7 +22,7 @@
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
-use std::io::{Read as _, Write as _};
+use std::io::{Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -446,12 +446,15 @@ impl SoundTrack {
     /// Start `launch` (from [`sound_launch`]) writing `path`, in the background: several
     /// sources start together. Nothing is written before `start` is set (the first
     /// picture's time); the file is made once the source has started.
-    pub fn begin(sound: Sound, launch: String, path: &Path, start: Arc<OnceLock<Instant>>) -> Result<PendingSound> {
+    ///
+    /// While `on` is off the source is closed and the file has silence; it can be switched
+    /// at any time, and a source that begins switched off is opened once it is on.
+    pub fn begin(sound: Sound, launch: String, path: &Path, start: Arc<OnceLock<Instant>>, on: &'static AtomicBool) -> Result<PendingSound> {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let (p, s) = (path.to_path_buf(), stop.clone());
         let thread = std::thread::Builder::new().name(format!("sound-{}", sound.name())).spawn(move || {
-            let pipe = match Pipe::start(&launch) {
+            let pipe = match on.load(Ordering::SeqCst).then(|| Pipe::start(&launch)).transpose() {
                 Ok(pipe) => pipe,
                 Err(e) => {
                     let _ = tx.send(Err(e));
@@ -470,22 +473,34 @@ impl SoundTrack {
                 }
             };
             let _ = tx.send(Ok(()));
-            write_sound(&pipe, file, &s, &start)
+            write_sound(pipe, sound, &launch, file, &s, &start, on)
         })?;
         Ok(PendingSound { sound, path: path.to_path_buf(), stop, rx, thread })
     }
 
     /// [`SoundTrack::begin`] and [`PendingSound::ready`] in one.
-    pub fn start(sound: Sound, launch: String, path: &Path, start: Arc<OnceLock<Instant>>) -> Result<SoundTrack> {
-        SoundTrack::begin(sound, launch, path, start)?.ready(Instant::now() + SOUND_START)
+    pub fn start(sound: Sound, launch: String, path: &Path, start: Arc<OnceLock<Instant>>, on: &'static AtomicBool) -> Result<SoundTrack> {
+        SoundTrack::begin(sound, launch, path, start, on)?.ready(Instant::now() + SOUND_START)
     }
 
     /// Stop, then cut or pad the file to `frames` pictures at `fps`. An error that ended
     /// the source early is logged: what came before it is kept.
     pub fn finish(mut self, frames: u64, fps: u32) -> Result<()> {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(Ok(Err(e))) = self.thread.take().map(|t| t.join()) {
-            eprintln!("captare-media: the {} sound ended early: {e:#}", self.sound.name());
+        // A source switched on late may be waiting for a sound server that doesn't answer:
+        // it must not hold the video up.
+        let deadline = Instant::now() + SOUND_START;
+        while self.thread.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        match self.thread.take() {
+            Some(t) if t.is_finished() => {
+                if let Ok(Err(e)) = t.join() {
+                    eprintln!("captare-media: the {} sound ended early: {e:#}", self.sound.name());
+                }
+            }
+            Some(_) => eprintln!("captare-media: the {} sound did not stop; the file is finished without waiting for it", self.sound.name()),
+            None => {}
         }
         let len = sound_frames(frames, fps) * SOUND_FRAME_BYTES;
         let f = std::fs::OpenOptions::new().write(true).open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
@@ -516,10 +531,50 @@ pub fn block_offset(start: Instant, came: Instant, block: u64) -> i64 {
     end.round() as i64 - block as i64
 }
 
-fn write_sound(pipe: &Pipe, file: std::fs::File, stop: &AtomicBool, start: &OnceLock<Instant>) -> Result<()> {
+/// How often a source that could not be opened when it was switched on is tried again.
+const SOUND_RETRY: Duration = Duration::from_secs(1);
+
+fn write_sound(mut pipe: Option<Pipe>, sound: Sound, launch: &str, file: std::fs::File, stop: &AtomicBool, start: &OnceLock<Instant>, on: &AtomicBool) -> Result<()> {
     let mut out = std::io::BufWriter::with_capacity(1 << 16, file);
+    // The next block is the first since the source was opened: it goes where it was heard.
     let mut first = true;
+    // Sound frames in the file so far.
+    let mut written: u64 = 0;
+    let (mut try_at, mut told) = (Instant::now(), false);
     while !stop.load(Ordering::Relaxed) {
+        if !on.load(Ordering::Relaxed) {
+            // Closed: other programs see that nothing listens. The silence is filled in
+            // with the next block, or at the end.
+            if pipe.take().is_some() {
+                eprintln!("captare-media: {} sound off", sound.name());
+            }
+            (try_at, told) = (Instant::now(), false);
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let Some(pipe) = &pipe else {
+            if Instant::now() >= try_at {
+                match Pipe::start(launch) {
+                    Ok(p) => {
+                        eprintln!("captare-media: {} sound on", sound.name());
+                        pipe = Some(p);
+                        first = true;
+                    }
+                    Err(e) => {
+                        if !std::mem::replace(&mut told, true) {
+                            eprintln!("captare-media: no {} sound: {e:#}", sound.name());
+                            let mut o = std::io::stdout().lock();
+                            let _ = writeln!(o, "missing {}", sound.name());
+                            let _ = o.flush();
+                        }
+                        try_at = Instant::now() + SOUND_RETRY;
+                    }
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            continue;
+        };
         // Waits for sound; the timeout only lets a stop be seen.
         pipe.pull(200_000_000, |data, _| {
             // Before the first picture: not part of the recording.
@@ -527,14 +582,17 @@ fn write_sound(pipe: &Pipe, file: std::fs::File, stop: &AtomicBool, start: &Once
             let mut data = &data[..data.len() - data.len() % SOUND_FRAME_BYTES as usize];
             if first {
                 first = false;
-                let off = block_offset(t0, Instant::now(), data.len() as u64 / SOUND_FRAME_BYTES);
+                let off = block_offset(t0, Instant::now(), data.len() as u64 / SOUND_FRAME_BYTES) - written as i64;
                 if off > 0 {
-                    std::io::copy(&mut std::io::repeat(0).take(off as u64 * SOUND_FRAME_BYTES), &mut out)?;
+                    // A hole in the file reads as silence, however long it is.
+                    out.seek(std::io::SeekFrom::Current(off * SOUND_FRAME_BYTES as i64))?;
+                    written += off as u64;
                 } else {
                     data = &data[((-off) as usize * SOUND_FRAME_BYTES as usize).min(data.len())..];
                 }
             }
             out.write_all(data)?;
+            written += data.len() as u64 / SOUND_FRAME_BYTES;
             Ok(())
         })?;
     }
@@ -552,6 +610,8 @@ pub struct Cli {
     pub encoder: Option<Settings>,
     pub hevc: bool,
     pub sound: Vec<(Sound, PathBuf)>,
+    /// The sound begins switched off.
+    pub sound_off: bool,
 }
 
 fn numbers<const N: usize>(name: &str, v: &str) -> Result<[i64; N]> {
@@ -656,15 +716,16 @@ impl Cli {
                 sound.push((s, PathBuf::from(p)));
             }
         }
-        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound })
+        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1") })
     }
 }
 
 /// Record as `cli` says into `output` until `stop`. Standard output gets `missing system` /
 /// `missing mic` for a sound source that could not start (the video records without it, and
 /// its file is silence), then `recording` once the first picture is in. The source failing later ends the
-/// recording with an error, after its file is finished.
-pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool) -> Result<u64> {
+/// recording with an error, after its file is finished. `sound_on` switches the sound while
+/// it records; a source that can't be opened then is said as `missing` too.
+pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static AtomicBool) -> Result<u64> {
     ignore_sigterm();
     let mut grabber = Grabber::open(&cli.source, cli.cursor, cli.fps)?;
     let (w, h) = cli.source.size();
@@ -678,7 +739,7 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool) -> Result<u64> {
     let (mut tracks, mut silent) = (Vec::new(), Vec::new());
     let stdout = std::io::stdout();
     // The sources start together, each given at most SOUND_START.
-    let pending: Vec<_> = cli.sound.iter().map(|(s, path)| (s, path, SoundTrack::begin(*s, sound_launch(s.source()), path, start.clone()))).collect();
+    let pending: Vec<_> = cli.sound.iter().map(|(s, path)| (s, path, SoundTrack::begin(*s, sound_launch(s.source()), path, start.clone(), sound_on))).collect();
     let deadline = Instant::now() + SOUND_START;
     for (s, path, p) in pending {
         match p.and_then(|p| p.ready(deadline)) {
@@ -938,8 +999,9 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tone.raw");
+        static ON: AtomicBool = AtomicBool::new(true);
         let start = Arc::new(OnceLock::new());
-        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5"), &path, start.clone()).unwrap();
+        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5"), &path, start.clone(), &ON).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0, "sound before the first picture");
         start.set(Instant::now()).unwrap();
@@ -956,7 +1018,40 @@ mod tests {
         assert!(samples.as_chunks::<2>().0.iter().take(48000).all(|f| f[0] == f[1]));
         // A source that can't start is an error, and leaves no file.
         let bad = dir.path().join("bad.raw");
-        assert!(SoundTrack::start(Sound::Microphone, sound_launch("nosuchsrc"), &bad, start).is_err());
+        assert!(SoundTrack::start(Sound::Microphone, sound_launch("nosuchsrc"), &bad, start, &ON).is_err());
         assert!(!bad.exists());
+    }
+
+    /// Switched on late, off and on again: sound only while it is on, at its own time.
+    #[test]
+    fn sound_is_switched_while_it_records() {
+        let Ok(g) = gst() else {
+            eprintln!("no GStreamer: skipped");
+            return;
+        };
+        if !has_element(g, "audiotestsrc") {
+            eprintln!("no audiotestsrc: skipped");
+            return;
+        }
+        static ON: AtomicBool = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.raw");
+        let start = Arc::new(OnceLock::new());
+        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5"), &path, start.clone(), &ON).unwrap();
+        start.set(Instant::now()).unwrap();
+        for on in [true, false, true, false] {
+            std::thread::sleep(Duration::from_secs(1));
+            ON.store(on, Ordering::SeqCst);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        t.finish(150, 30).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(data.len() as u64, 5 * 48000 * SOUND_FRAME_BYTES);
+        let samples: Vec<f32> = data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        // The middle of each second: off, on, off, on, off.
+        let peak = |s: usize| samples[(s * 48000 + 24000) * 2..(s * 48000 + 38000) * 2].iter().fold(0f32, |m, v| m.max(v.abs()));
+        let heard: Vec<bool> = (0..5).map(|s| peak(s) > 0.4).collect();
+        assert_eq!(heard, [false, true, false, true, false]);
+        assert!([0, 2, 4].iter().all(|&s| peak(s) == 0.0));
     }
 }

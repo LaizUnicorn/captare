@@ -3865,6 +3865,15 @@
 "Pause" = "一時停止"
 
 # crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "音声をオフにする"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "音声をオンにする"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "動画のみ: GIF、WebP、APNG には音声がありません"
+
+# crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止して保存"
 
 # crates/captare/src/ui/recording.rs
@@ -7310,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "テキストまたはパターンを入力します:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - *ワイルドカード* と /正規表現/ も使えます"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - ワイルドカード: * は任意の文字列、? は 1 文字"

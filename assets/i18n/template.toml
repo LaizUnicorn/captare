@@ -4034,6 +4034,9 @@
 "System Audio" = "System Audio"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Videos only: GIF, WebP and APNG have no sound"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Microphone" = "Microphone"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4977,6 +4980,12 @@
 
 # crates/captare/src/ui/recording.rs
 "Starting in {n}" = "Starting in {n}"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Turn Sound Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Turn Sound On"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Resume"
@@ -6336,6 +6345,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Searches setting names, their sections and the choices they offer." = "Searches setting names, their sections and the choices they offer."
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - also *wildcards* and /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Type any text, or use a pattern:"

@@ -9,7 +9,7 @@ impl HistoryWindow {
         let stats = self.view == View::Stats;
         let search = text_input("history-search-field")
             .state(self.search.downgrade())
-            .placeholder(tr("Search names, links and tags (Ctrl+F)"))
+            .placeholder(crate::ui::widgets::search_hint(tr("Search names, links and tags (Ctrl+F)")))
             .placeholder_color(t.text_muted)
             .caret_color(hsla(t.accent))
             .w_full()

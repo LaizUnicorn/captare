@@ -6,16 +6,21 @@ About page and, when there is an update, in the update window.
 ## Unreleased
 
 ### Added
+- A sound button on the recording bar switches a video's sound on and off, also while it
+  records. The choice is kept for the next recordings
 - Thumbnails show their file type (PNG, MP4, GIF, ...) as a faint watermark in the
   bottom-right corner: on Home, in History and in the Archive window. "Show File Type" in
   Settings turns it off
 
 ### Fixed
+- Recordings have the program's name in front of their file name, as screenshots do: the
+  chosen window's, or that of the program that was active
 - Linux (Wayland) with display scaling such as 125%: windows forgot the size they were left
   at and opened too small, because the screen was taken for smaller than it is
 - KDE Plasma (Wayland): windows open where they were left, as on Windows and X11
 
-### Changed
+### Improved
+- The example text in every search box says that wildcards and regular expressions work
 - Captare's icon is the same drawing on every system. The Linux one had the corner lines
   closer to the dot and a margin around it
 

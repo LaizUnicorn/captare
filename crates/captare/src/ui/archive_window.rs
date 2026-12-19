@@ -1030,7 +1030,7 @@ impl ArchiveWindow {
         let ent = cx.entity();
         let search = text_input("archive-search-field")
             .state(self.search.downgrade())
-            .placeholder(tr("Search file and archive names"))
+            .placeholder(crate::ui::widgets::search_hint(tr("Search file and archive names")))
             .placeholder_color(t.text_muted)
             .caret_color(hsla(t.accent))
             .w_full()

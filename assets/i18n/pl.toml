@@ -3849,6 +3849,15 @@
 "Pause" = "Wstrzymaj"
 
 # crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Wyłącz dźwięk"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Włącz dźwięk"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Tylko filmy: GIF, WebP i APNG nie mają dźwięku"
+
+# crates/captare/src/ui/recording.rs
 "Stop and Save" = "Zatrzymaj i zapisz"
 
 # crates/captare/src/ui/recording.rs
@@ -7294,6 +7303,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Wpisz dowolny tekst lub użyj wzorca:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - także *symbole wieloznaczne* i /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - symbole wieloznaczne: * to dowolny tekst, ? to jeden znak"

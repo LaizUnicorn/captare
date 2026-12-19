@@ -586,11 +586,16 @@ impl MainWindow {
                 ))
                 .child(row(
                     tr("System Audio"),
-                    None,
-                    self.toggle("sysaudio", recording.record_system_audio, |c| c.recording.record_system_audio = !c.recording.record_system_audio, t),
+                    Some(tr("Videos only: GIF, WebP and APNG have no sound")),
+                    self.toggle("sysaudio", recording.system_audio(), |c| c.recording.set_sources(!c.recording.system_audio(), c.recording.microphone()), t),
                     t,
                 ))
-                .child(row(tr("Microphone"), None, self.toggle("mic", recording.record_microphone, |c| c.recording.record_microphone = !c.recording.record_microphone, t), t))
+                .child(row(
+                    tr("Microphone"),
+                    Some(tr("Videos only: GIF, WebP and APNG have no sound")),
+                    self.toggle("mic", recording.microphone(), |c| c.recording.set_sources(c.recording.system_audio(), !c.recording.microphone()), t),
+                    t,
+                ))
                 .child(row(tr("Show Cursor"), None, self.toggle("rcursor", recording.show_cursor, |c| c.recording.show_cursor = !c.recording.show_cursor, t), t))
                 .child(row(
                     tr("Save Recordings To"),

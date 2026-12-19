@@ -3849,6 +3849,15 @@
 "Pause" = "Duraklat"
 
 # crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Sesi Kapat"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Sesi Aç"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Yalnızca videolar: GIF, WebP ve APNG'de ses yoktur"
+
+# crates/captare/src/ui/recording.rs
 "Stop and Save" = "Durdur ve kaydet"
 
 # crates/captare/src/ui/recording.rs
@@ -7294,6 +7303,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Herhangi bir metin yazın veya desen kullanın:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - ayrıca *joker karakterler* ve /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - joker karakterler: * herhangi bir metin, ? tek karakter"

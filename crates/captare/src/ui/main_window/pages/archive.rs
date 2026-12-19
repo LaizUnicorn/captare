@@ -199,7 +199,7 @@ impl MainWindow {
         if keys_set.is_empty() {
             list = list.child(div().text_xs().text_color(t.warning).child(tr("No key yet: create a key pair or paste a public key")));
         }
-        let (edited, field) = edited_text_field(ElementId::Name("arch-key-paste".into()), &self.archive_key_draft, "age1pq1…", window, cx);
+        let (edited, field) = edited_text_field(ElementId::Name("arch-key-paste".into()), &self.archive_key_draft, "age1pq1…".into(), window, cx);
         if let Some(now) = edited {
             self.archive_key_draft = now;
             self.archive_key_error = None;

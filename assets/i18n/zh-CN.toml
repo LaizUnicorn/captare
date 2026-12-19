@@ -3865,6 +3865,15 @@
 "Pause" = "暂停"
 
 # crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "关闭声音"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "打开声音"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "仅限视频：GIF、WebP 和 APNG 没有声音"
+
+# crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止并保存"
 
 # crates/captare/src/ui/recording.rs
@@ -7310,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "输入任意文本，或使用模式："
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - 也支持 *通配符* 和 /正则表达式/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - 通配符：* 表示任意文本，? 表示一个字符"
