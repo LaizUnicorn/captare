@@ -1046,23 +1046,7 @@ impl Render for ArchiveWindow {
 impl ArchiveWindow {
     fn toolbar(&self, t: &Theme, shown: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let ent = cx.entity();
-        let search = text_input("archive-search-field")
-            .state(self.search.downgrade())
-            .placeholder(crate::ui::widgets::search_hint(tr("Search file and archive names")))
-            .placeholder_color(t.text_muted)
-            .caret_color(hsla(t.accent))
-            .w_full()
-            .whitespace_nowrap()
-            .min_w_0()
-            .overflow_x_scroll()
-            .px_3()
-            .py(px(6.0))
-            .rounded(px(t.radius))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_sm()
-            .text_color(t.text);
+        let search = search_input("archive-search-field", &self.search, tr("Search file and archive names"), cx);
         // Text files (shown in the window too) have a choice of their own, as in History.
         let kinds: [(Option<EntryKind>, &'static str); 5] =
             [(None, tr("All")), (Some(EntryKind::Image), tr("Images")), (Some(EntryKind::Video), tr("Videos")), (Some(EntryKind::File), tr("Files")), (Some(EntryKind::Text), tr("Text"))];

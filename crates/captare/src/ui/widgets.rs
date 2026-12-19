@@ -355,13 +355,14 @@ pub fn stepper<V: 'static>(
 
 /// Single-line text field. State is keyed by `key` and lives as long as it is rendered.
 pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
-    hinted_field(key, initial, placeholder.into(), window, cx)
+    let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(initial));
+    let el = field_of(key, &state, placeholder.into(), 0.0, cx);
+    (state, el)
 }
 
-fn hinted_field(key: ElementId, initial: String, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
-    let init = initial;
-    let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(init));
-    let t = Theme::get(cx).clone();
+/// The field that edits `state`, with `trail` pixels left free at its end.
+fn field_of(key: ElementId, state: &gpui::Entity<EditableTextState>, placeholder: SharedString, trail: f32, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::get(cx);
     let edges_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "edges".into());
     let el = text_input(key)
         .state(state.downgrade())
@@ -376,7 +377,8 @@ fn hinted_field(key: ElementId, initial: String, placeholder: SharedString, wind
         // Long text scrolls inside the field instead of running past it.
         .min_w_0()
         .overflow_x_scroll()
-        .px_3()
+        .pl_3()
+        .pr(px(12.0 + trail))
         .py(px(6.0))
         .rounded(px(t.radius))
         .border_1()
@@ -384,15 +386,40 @@ fn hinted_field(key: ElementId, initial: String, placeholder: SharedString, wind
         .bg(t.surface)
         .text_sm()
         .text_color(t.text);
-    (state, soft_edges(edges_key, el, t.surface))
+    SoftEdges { trail, ..soft_edges(edges_key, state, el, t.surface) }
+}
+
+/// The field of every search box, for a `state` kept elsewhere: what is typed, and at its
+/// right end a button that erases it.
+pub fn search_input(key: impl Into<ElementId>, state: &gpui::Entity<EditableTextState>, what: &str, cx: &App) -> Div {
+    /// Room for the button.
+    const ERASE: f32 = 24.0;
+    let key = key.into();
+    let erase_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "erase".into());
+    let typed = !state.read(cx).as_str().is_empty();
+    let t = Theme::get(cx);
+    let erase = typed.then(|| {
+        let state = state.clone();
+        bare_icon_button("close", erase_key, t).size(px(ERASE)).tooltip(tooltip_text(tr("Clear"))).occlude().on_click(move |_, window, cx| {
+            state.update(cx, |s, cx| s.emplace("", cx));
+            // Ready for the next search.
+            gpui::Focusable::focus_handle(state.read(cx), cx).focus(window, cx);
+        })
+    });
+    div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .child(field_of(key, state, search_hint(what), if typed { ERASE } else { 0.0 }, cx))
+        .children(erase.map(|b| div().absolute().top_0().bottom_0().right(px(5.0)).flex().items_center().child(b)))
 }
 
 /// A search box for `what` ("Search settings"): [`text_field`] where Escape clears the text. With nothing typed, Escape goes
 /// on to the window, which takes the focus back from the field.
 pub fn search_field(key: ElementId, initial: String, what: &str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
-    let (state, el) = hinted_field(key, initial, search_hint(what), window, cx);
+    let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(initial));
     let s = state.clone();
-    let el = div().w_full().min_w_0().child(el).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+    let el = search_input(key, &state, what, cx).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         if clear_on_escape(&s, ev, cx) {
             cx.stop_propagation();
         }
@@ -411,26 +438,32 @@ pub fn clear_on_escape(search: &gpui::Entity<EditableTextState>, ev: &gpui::KeyD
 }
 
 /// A single-line input whose text fades out at a side where it goes on, rather than
-/// stopping dead at the border as if it were cut off.
-pub fn soft_edges<E: StatefulInteractiveElement + IntoElement + 'static>(key: impl Into<ElementId>, input: E, bg: Rgba) -> SoftEdges<E> {
-    SoftEdges { key: key.into(), input, bg }
+/// stopping dead at the border as if it were cut off. `input` edits `state`.
+pub fn soft_edges<E: StatefulInteractiveElement + IntoElement + 'static>(key: impl Into<ElementId>, state: &gpui::Entity<EditableTextState>, input: E, bg: Rgba) -> SoftEdges<E> {
+    SoftEdges { key: key.into(), state: state.clone(), input, bg, trail: 0.0 }
 }
 
 #[derive(IntoElement)]
 pub struct SoftEdges<E: StatefulInteractiveElement + IntoElement + 'static> {
     key: ElementId,
+    state: gpui::Entity<EditableTextState>,
     input: E,
     bg: Rgba,
+    /// Kept free of text at the right end.
+    trail: f32,
 }
 
 impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftEdges<E> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let caret_key = ElementId::NamedChild(std::sync::Arc::new(self.key.clone()), "caret".into());
         let handle = window.use_keyed_state(self.key, cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
-        let bg = self.bg;
+        let caret = window.use_keyed_state(caret_key, cx, |_, _| None);
+        let (bg, trail, state) = (self.bg, self.trail, self.state);
         let input = self.input.track_scroll(&handle);
+        let scroll = handle.clone();
         div().relative().w_full().min_w_0().child(input).child(
             gpui::canvas(
-                |_, _, _| {},
+                move |_, window, cx| keep_caret_in_view(&state, &caret, &scroll, trail, window, cx),
                 move |_, _, window, _| {
                     const FADE: f32 = 26.0;
                     // Solid over the field's padding, inside its border.
@@ -442,18 +475,18 @@ impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftE
                     let before = -f32::from(handle.offset().x);
                     let after = f32::from(handle.max_offset().x) - before;
                     let (top, h) = (b.top() + px(2.0), b.size.height - px(4.0));
-                    let mut side = |solid_x: gpui::Pixels, fade_x: gpui::Pixels, angle: f32| {
+                    let mut side = |solid_x: gpui::Pixels, solid: f32, fade_x: gpui::Pixels, angle: f32| {
                         let at = |x, w: f32| gpui::Bounds::new(gpui::point(x, top), gpui::size(px(w), h));
-                        window.paint_quad(fill(at(solid_x, SOLID), bg));
+                        window.paint_quad(fill(at(solid_x, solid), bg));
                         window.paint_quad(fill(at(fade_x, FADE), gpui::linear_gradient(angle, gpui::linear_color_stop(with_alpha(bg, 0.0), 0.0), gpui::linear_color_stop(bg, 1.0))));
                     };
                     if after > 1.0 {
-                        let x = b.right() - px(1.0 + SOLID);
-                        side(x, x - px(FADE), 90.0);
+                        let x = b.right() - px(1.0 + SOLID + trail);
+                        side(x, SOLID + trail, x - px(FADE), 90.0);
                     }
                     if before > 1.0 {
                         let x = b.left() + px(1.0);
-                        side(x, x + px(SOLID), 270.0);
+                        side(x, SOLID, x + px(SOLID), 270.0);
                     }
                 },
             )
@@ -465,6 +498,46 @@ impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftE
     }
 }
 
+/// Scroll a single-line field to its caret when that moved out of sight. The field does so
+/// itself only while nothing tracks its scroll position, which the soft edges need.
+fn keep_caret_in_view(state: &gpui::Entity<EditableTextState>, last: &gpui::Entity<Option<(u16, usize)>>, scroll: &gpui::ScrollHandle, trail: f32, window: &mut Window, cx: &mut App) {
+    use gpui::EntityInputHandler as _;
+    let focused = gpui::Focusable::focus_handle(state.read(cx), cx).is_focused(window);
+    let found = state.update(cx, |s, cx| {
+        let sel = s.selected_text_range(true, window, cx)?;
+        let at = if sel.reversed { sel.range.start } else { sel.range.end };
+        Some(((s.version(), at), s.bounds_for_range(at..at, gpui::Bounds::default(), window, cx)?.left()))
+    });
+    let Some((now, x)) = found else { return };
+    let moved = last.update(cx, |l, _| l.replace(now) != Some(now));
+    // Only after typing or moving it: the mouse wheel may leave it out of sight.
+    if !moved || !focused {
+        return;
+    }
+    // Between the paddings, inside the border.
+    let width = f32::from(scroll.bounds().size.width) - 26.0 - trail;
+    let by = caret_scroll(f32::from(x), width);
+    if by != 0.0 {
+        let o = scroll.offset();
+        scroll.set_offset(gpui::point((o.x - px(by)).min(px(0.0)), o.y));
+        let state = state.clone();
+        cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
+    }
+}
+
+/// How far to scroll so a caret at `x` of the `width` in sight shows (0: it does).
+fn caret_scroll(x: f32, width: f32) -> f32 {
+    /// The caret's own width.
+    const CARET: f32 = 2.0;
+    if x < 0.0 {
+        x
+    } else if x + CARET > width {
+        x + CARET - width
+    } else {
+        0.0
+    }
+}
+
 /// A [`text_field`] showing `current`; returns the edited text when it differs from
 /// `current`, so callers can write it back.
 ///
@@ -472,8 +545,22 @@ impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftE
 /// Config, an import, `captare config set`): only text the user typed is reported, so an
 /// outside change is never overwritten by the field's stale text.
 pub fn edited_text_field(key: ElementId, current: &str, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
+    let initial = current.to_string();
+    let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(initial));
+    let edited = follow(&key, &state, current, window, cx);
+    (edited, field_of(key, &state, placeholder, 0.0, cx))
+}
+
+/// [`search_field`] that works like [`edited_text_field`].
+pub fn edited_search_field(key: ElementId, current: &str, what: &str, window: &mut Window, cx: &mut App) -> (Option<String>, Div) {
+    let (state, el) = search_field(key.clone(), current.to_string(), what, window, cx);
+    (follow(&key, &state, current, window, cx), el)
+}
+
+/// What was typed into the field `key`, when it differs from `current`; a `current` that
+/// changed elsewhere goes into the field.
+fn follow(key: &ElementId, state: &gpui::Entity<EditableTextState>, current: &str, window: &mut Window, cx: &mut App) -> Option<String> {
     let sync_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "sync".into());
-    let (state, el) = hinted_field(key, current.to_string(), placeholder, window, cx);
     let version = state.read(cx).version();
     let initial = current.to_string();
     let sync = window.use_keyed_state(sync_key, cx, move |_, _| FieldSync { version, value: initial, wrote: false });
@@ -491,7 +578,7 @@ pub fn edited_text_field(key: ElementId, current: &str, placeholder: SharedStrin
     // After `emplace` the field's version moved on: remember it so it isn't taken for typing.
     let version = state.read(cx).version();
     sync.update(cx, |s, _| *s = FieldSync { version, ..next });
-    (edited, el)
+    edited
 }
 
 /// What [`edited_text_field`] last saw: the field's text version and the outside value.
@@ -677,6 +764,14 @@ mod tests {
         for id in ids {
             assert!(super::search_scope(&id).is_some(), "the search box {id} doesn't say what it searches");
         }
+    }
+
+    #[test]
+    fn a_field_scrolls_only_as_far_as_its_caret_needs() {
+        assert_eq!(super::caret_scroll(0.0, 100.0), 0.0);
+        assert_eq!(super::caret_scroll(98.0, 100.0), 0.0);
+        assert_eq!(super::caret_scroll(130.0, 100.0), 32.0);
+        assert_eq!(super::caret_scroll(-15.0, 100.0), -15.0);
     }
 
     #[test]

@@ -923,9 +923,7 @@ impl MainWindow {
             .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
             .child(heading(tr("Settings"), t))
             .child(
-                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).child(search_help("settings-search-help", &search, t)).when(searching, |d| {
-                    d.child(icon_button("close", tr("Clear"), t).on_click(move |_, _, cx| state.update(cx, |s, cx| s.emplace("", cx))))
-                }),
+                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).child(search_help("settings-search-help", &search, t)),
             )
             .child(sections)
             .children(shown)

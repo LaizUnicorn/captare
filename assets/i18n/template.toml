@@ -3130,7 +3130,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Choose…" = "Choose…"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/widgets.rs
 "Clear" = "Clear"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
