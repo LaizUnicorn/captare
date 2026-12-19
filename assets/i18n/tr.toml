@@ -3114,6 +3114,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Yakalamaların küçük önizlemelerini kaydet. Bunu kapatmak kaydedilmiş olanları siler; Ana sayfa bu durumda görüntü dosyalarını gösterir"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Dosya Türünü Göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Küçük resimlerde PNG veya MP4 gibi dosya türünü soluk bir filigran olarak göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "En fazla kayıt"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

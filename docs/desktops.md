@@ -103,6 +103,10 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   The recording bar is a normal undecorated window (placed by Mutter). Mutter offers no
   server-side decorations, so Captare **draws its own title bars** there (see
   "Window decorations" below).
+- **Window places (Wayland)**: windows open at the size they were left at everywhere, but
+  a Wayland program can't choose or read where its windows are. On KDE Plasma a small KWin
+  script, loaded while Captare runs, puts them back where they were. On the other Wayland
+  desktops the compositor decides. X11 restores both.
 - **Window decorations**: every normal window (main window, history, editor, tools,
   dialogs, task windows, Image Effects…) asks for server-side decorations
   (`xdg-decoration`). KDE, wlroots compositors (Sway, labwc, Wayfire, Hyprland), niri,

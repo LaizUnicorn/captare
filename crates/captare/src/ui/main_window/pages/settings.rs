@@ -769,6 +769,12 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(
+                    tr("Show File Type"),
+                    Some(tr("Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark")),
+                    self.toggle("show-file-type", history.show_file_type, |c| c.history.show_file_type = !c.history.show_file_type, t),
+                    t,
+                ))
+                .child(row(
                     tr("Maximum Entries"),
                     Some(tr("The oldest entries are removed beyond this")),
                     segmented(

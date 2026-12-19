@@ -589,10 +589,62 @@ pub fn soft_wrap(s: &str) -> String {
 }
 
 
+/// What a thumbnail's badge says about the file called `name`: its type, as "PNG" or "MP4".
+/// `None` for names without a usual extension (links, "notes", "archive.2026-12-19 backup").
+pub fn file_type(name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
+    usual.then(|| ext.to_ascii_uppercase())
+}
+
+/// The file type in the bottom-right corner of a thumbnail, as a faint watermark: light
+/// letters with a soft dark edge, so they show on any picture without standing out. `None`
+/// when turned off in Settings. The thumbnail's box must be `relative`.
+pub fn type_badge(name: &str, small: bool, cx: &App) -> Option<Div> {
+    if !crate::state::AppState::config(cx).history.show_file_type {
+        return None;
+    }
+    let label = gpui::SharedString::from(file_type(name)?);
+    let (inset, font) = if small { (3.0, 9.0) } else { (6.0, 12.0) };
+    let letters = |offset: f32, color: u32, alpha: f32| {
+        div().absolute().bottom(px(inset - offset)).right(px(inset - offset)).text_color(with_alpha(gpui::rgb(color), alpha)).child(label.clone())
+    };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .text_size(px(font))
+            .line_height(px(font + 2.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(letters(1.0, 0x000000, 0.7))
+            .child(letters(0.0, 0xffffff, 0.6)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     /// Every search box says what it searches: each `search_help` id in the sources has a
     /// description.
+    #[test]
+    fn file_types_for_badges() {
+        use super::file_type;
+        for (name, want) in [
+            ("captare_2026-12-19.png", Some("PNG")),
+            ("clip.final.Mp4", Some("MP4")),
+            ("a.jpeg", Some("JPEG")),
+            ("backup.7z", Some("7Z")),
+            ("notes", None),
+            (".bashrc", None),
+            ("v1.2", None),
+            ("a.b c", None),
+            ("https://example.com/a.png", None),
+            ("a.verylong", None),
+            ("a.", None),
+        ] {
+            assert_eq!(file_type(name).as_deref(), want, "{name}");
+        }
+    }
+
     #[test]
     fn every_search_box_says_what_it_searches() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

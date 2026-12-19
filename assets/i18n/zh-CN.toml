@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "保存捕获的小预览图。关闭此项会删除已保存的预览图；“主页”将改为显示图像文件"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "显示文件类型"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "在缩略图上以淡淡的水印标出文件类型，例如 PNG 或 MP4"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "最大条目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

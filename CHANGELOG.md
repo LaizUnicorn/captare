@@ -3,6 +3,22 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+- Thumbnails show their file type (PNG, MP4, GIF, ...) as a faint watermark in the
+  bottom-right corner: on Home, in History and in the Archive window. "Show File Type" in
+  Settings turns it off
+
+### Fixed
+- Linux (Wayland) with display scaling such as 125%: windows forgot the size they were left
+  at and opened too small, because the screen was taken for smaller than it is
+- KDE Plasma (Wayland): windows open where they were left, as on Windows and X11
+
+### Changed
+- Captare's icon is the same drawing on every system. The Linux one had the corner lines
+  closer to the dot and a margin around it
+
 ## 0.1.20 - 2026-12-18
 
 ### Removed

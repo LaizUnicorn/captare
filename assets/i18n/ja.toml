@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "キャプチャの小さなプレビューを保存します。オフにすると保存済みのものは削除され、「ホーム」には画像ファイルが表示されます"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "ファイルの種類を表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "PNG や MP4 などのファイルの種類を、サムネイルに薄い透かしで表示します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "最大項目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

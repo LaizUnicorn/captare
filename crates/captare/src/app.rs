@@ -143,6 +143,9 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         set_tray_visible(show_tray, cx);
         let has_tray = cx.global::<TrayGlobal>().0.is_some();
 
+        // Early: the main window may open next.
+        #[cfg(target_os = "linux")]
+        std::thread::spawn(ui::placement_kwin::load);
         start_hotkeys(cx);
         start_watchers(cx);
         warm_up_capturer(cx);
@@ -1084,6 +1087,8 @@ pub(crate) fn quit_app(cx: &mut App) {
             crate::ipc::begin_shutdown();
             ui::main_window::flush_edits(cx);
             crate::crash::end();
+            #[cfg(target_os = "linux")]
+            ui::placement_kwin::unload();
             ui::placement::save();
             cx.quit();
         },

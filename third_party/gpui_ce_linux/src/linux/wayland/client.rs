@@ -61,6 +61,7 @@ use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols::{
     wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1},
     xdg::dialog::v1::client::xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -268,6 +269,7 @@ pub struct Globals {
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     pub icon_manager: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
+    pub output_manager: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     pub executor: ForegroundExecutor,
     pub frame_ping: Ping,
 }
@@ -319,6 +321,7 @@ impl Globals {
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
             system_bell: globals.bind(&qh, 1..=1, ()).ok(),
             icon_manager: globals.bind(&qh, 1..=1, ()).ok(),
+            output_manager: globals.bind(&qh, 1..=3, ()).ok(),
             executor,
             qh,
             frame_ping,
@@ -334,6 +337,8 @@ pub struct InProgressOutput {
     size: Option<Size<DevicePixels>>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
+    logical_position: Option<(i32, i32)>,
+    logical_size: Option<(i32, i32)>,
 }
 
 impl InProgressOutput {
@@ -344,6 +349,7 @@ impl InProgressOutput {
                 name: self.name.clone(),
                 scale,
                 bounds: Bounds::new(position, size),
+                logical: self.logical_position.zip(self.logical_size),
                 subpixel: self.subpixel,
                 refresh_interval: self.refresh_interval,
             })
@@ -358,8 +364,24 @@ pub struct Output {
     pub name: Option<String>,
     pub scale: i32,
     pub bounds: Bounds<DevicePixels>,
+    /// Position and size in the compositor's own units, from `xdg-output`.
+    pub logical: Option<((i32, i32), (i32, i32))>,
     pub subpixel: Option<wl_output::Subpixel>,
     pub refresh_interval: Option<Duration>,
+}
+
+impl Output {
+    /// The area windows can use. `wl_output` only knows whole scales: at 125 % it says 2,
+    /// which makes a 1920x1080 screen 960x540 instead of 1536x864.
+    pub fn logical_bounds(&self, fallback_scale: f32) -> Bounds<Pixels> {
+        match self.logical {
+            Some(((x, y), (w, h))) if w > 0 && h > 0 => Bounds::new(
+                point(px(x as f32), px(y as f32)),
+                size(px(w as f32), px(h as f32)),
+            ),
+            _ => self.bounds.to_pixels(fallback_scale),
+        }
+    }
 }
 
 pub(crate) struct WaylandClientState {
@@ -1081,6 +1103,13 @@ impl WaylandConnection {
         )
         .context("failed to bind required Wayland globals")?;
 
+        // Asked for before the first roundtrip, so the first window already knows them.
+        if let Some(manager) = &globals.output_manager {
+            for (id, output) in &wl_outputs {
+                manager.get_xdg_output(output, &qh, id.clone());
+            }
+        }
+
         let data_device = globals
             .data_device_manager
             .as_ref()
@@ -1289,7 +1318,7 @@ impl WaylandConnection {
                 Rc::new(WaylandDisplay {
                     id: id.clone(),
                     name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
+                    bounds: output.logical_bounds(output.scale as f32),
                     refresh_interval: output.refresh_interval,
                 }) as Rc<dyn PlatformDisplay>
             })
@@ -1676,6 +1705,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         .in_progress_outputs
                         .insert(output.id(), InProgressOutput::default());
                     state.output_globals.insert(name, output.id());
+                    if let Some(manager) = &state.globals.output_manager {
+                        manager.get_xdg_output(&output, qh, output.id());
+                    }
                     state.wl_outputs.insert(output.id(), output);
                 }
                 _ => {}
@@ -1716,6 +1748,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_fractional_scale_manager_v1::WpF
 delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_positioner::XdgPositioner);
+delegate_noop!(WaylandClientStatePtr: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKwinBlurManager);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
@@ -1875,6 +1908,40 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 this.report_displays_changed();
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        xdg_output: &zxdg_output_v1::ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let Some(in_progress) = state.in_progress_outputs.get_mut(id) else {
+            // The screen is gone.
+            xdg_output.destroy();
+            return;
+        };
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => {
+                in_progress.logical_position = Some((x, y));
+            }
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                in_progress.logical_size = Some((width, height));
+            }
+            _ => return,
+        }
+        // `wl_output.done` follows for the windows; whoever asks for the screens before it
+        // gets the new area already.
+        let logical = in_progress.logical_position.zip(in_progress.logical_size);
+        if let Some(output) = state.outputs.get_mut(id) {
+            output.logical = logical;
         }
     }
 }

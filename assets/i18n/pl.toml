@@ -3114,6 +3114,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Zapisuj małe podglądy przechwyceń. Wyłączenie usuwa zapisane podglądy; strona główna pokaże wtedy pliki obrazów"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Pokazuj typ pliku"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Oznaczaj miniatury typem pliku, np. PNG lub MP4, jako delikatny znak wodny"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Maksymalna liczba wpisów"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

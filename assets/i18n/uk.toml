@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Зберігати маленькі попередні перегляди знімків. Якщо вимкнути, збережені буде видалено; тоді на головній показуються самі файли зображень"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Показувати тип файлу"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Позначати мініатюри типом файлу, наприклад PNG або MP4, блідим водяним знаком"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Максимум записів"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

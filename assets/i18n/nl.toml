@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Kleine voorbeelden van opnamen opslaan. Als je dit uitschakelt, worden de opgeslagen voorbeelden verwijderd; Start toont dan de afbeeldingsbestanden"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Bestandstype tonen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Het bestandstype, zoals PNG of MP4, als een licht watermerk op miniaturen tonen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Maximaal aantal items"
 
 # crates/captare/src/ui/main_window/pages/settings.rs

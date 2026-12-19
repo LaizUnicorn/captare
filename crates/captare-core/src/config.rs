@@ -886,6 +886,8 @@ pub struct HistorySettings {
     pub home_view: HomeView,
     /// Clear History asks for the word "delete" to be typed (else a plain yes or no).
     pub type_to_clear: bool,
+    /// Thumbnails say their file type (PNG, MP4) in the corner, as a faint watermark.
+    pub show_file_type: bool,
 }
 
 impl Default for HistorySettings {
@@ -898,6 +900,7 @@ impl Default for HistorySettings {
             window: HistoryViewPrefs::default(),
             home_view: HomeView::default(),
             type_to_clear: true,
+            show_file_type: true,
         }
     }
 }
@@ -2219,14 +2222,17 @@ mod tests {
             let mut c = Config::default();
             c.history.home_view = v;
             c.history.type_to_clear = false;
+            c.history.show_file_type = false;
             let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
             assert_eq!(back.history.home_view, v);
             assert!(!back.history.type_to_clear);
+            assert!(!back.history.show_file_type);
             assert_eq!(HomeView::from_name(v.as_str()), Some(v));
         }
         // Older configs have neither; an unknown view falls back to the default.
         let c: Config = toml::from_str("[history]\nmax_entries = 5\n").unwrap();
         assert_eq!((c.history.home_view, c.history.type_to_clear), (HomeView::LargeIcons, true));
+        assert!(c.history.show_file_type, "on until turned off");
         let c: Config = toml::from_str("[history]\nhome_view = \"huge_icons\"\n").unwrap();
         assert_eq!(c.history.home_view, HomeView::LargeIcons);
     }

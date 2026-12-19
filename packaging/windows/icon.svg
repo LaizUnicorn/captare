@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Windows variant of assets/icons/captare.svg for captare.ico (scripts/make-ico.sh).
-       Taskbar, tray and Start/search icons are drawn edge to edge, so this one fills the
-       square: no margin, smaller corners and a larger mark than the Linux app icon. -->
+  <!-- assets/icons/captare.svg with the line widths left open, for captare.ico
+       (scripts/make-ico.sh): the icon is the same drawing on every system. It fills the
+       square, as taskbar, tray and Start/search icons are drawn edge to edge. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3daee9"/>
