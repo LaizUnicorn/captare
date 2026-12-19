@@ -3114,6 +3114,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Yakalamaların küçük önizlemelerini kaydet. Bunu kapatmak kaydedilmiş olanları siler; Ana sayfa bu durumda görüntü dosyalarını gösterir"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Dosya Türünü Göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Küçük resimlerde PNG veya MP4 gibi dosya türünü soluk bir filigran olarak göster"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "En fazla kayıt"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3841,6 +3847,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "Duraklat"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Sesi Kapat"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Sesi Aç"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Yalnızca videolar: GIF, WebP ve APNG'de ses yoktur"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Durdur ve kaydet"
@@ -7288,6 +7303,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Herhangi bir metin yazın veya desen kullanın:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - ayrıca *joker karakterler* ve /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - joker karakterler: * herhangi bir metin, ? tek karakter"

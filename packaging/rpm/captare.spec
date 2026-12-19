@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.20
+Version:        0.1.21
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -88,6 +88,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 19 2026 Captare contributors - 0.1.21-1
+- Sound button on the recording bar; file types on thumbnails; windows keep their place on KDE Plasma
+
 * Fri Dec 18 2026 Captare contributors - 0.1.20-1
 - FFmpeg replaced by Captare's own media helper; Clear History dialog
 

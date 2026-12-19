@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Сохранять маленькие превью снимков. При отключении сохранённые удаляются; на главной тогда показываются сами файлы изображений"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Показывать тип файла"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Отмечать миниатюры типом файла, например PNG или MP4, в виде бледного водяного знака"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Максимум записей"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3857,6 +3863,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "Пауза"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Выключить звук"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Включить звук"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Только видео: в GIF, WebP и APNG нет звука"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Остановить и сохранить"
@@ -7304,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Введите любой текст или шаблон:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - также *маски* и /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - подстановочные знаки: * - любой текст, ? - один символ"

@@ -253,6 +253,12 @@ fn search_scope(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The example text in every search box: `what` it searches, and that patterns work too.
+/// [`search_help`] beside the box has the details.
+pub fn search_hint(what: &str) -> SharedString {
+    trf!("{search} - also *wildcards* and /regex/", search = what).into()
+}
+
 /// Beside every search box: what it searches and what can be typed there, or what is
 /// wrong with the pattern.
 pub fn search_help(id: &'static str, typed: &str, theme: &Theme) -> Stateful<Div> {
@@ -349,6 +355,10 @@ pub fn stepper<V: 'static>(
 
 /// Single-line text field. State is keyed by `key` and lives as long as it is rendered.
 pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
+    hinted_field(key, initial, placeholder.into(), window, cx)
+}
+
+fn hinted_field(key: ElementId, initial: String, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, impl IntoElement + use<>) {
     let init = initial;
     let state = EditableTextState::use_keyed_init(key.clone(), window, cx, move |_, _| StringStorage::from(init));
     let t = Theme::get(cx).clone();
@@ -377,10 +387,10 @@ pub fn text_field(key: ElementId, initial: String, placeholder: &'static str, wi
     (state, soft_edges(edges_key, el, t.surface))
 }
 
-/// A search box: [`text_field`] where Escape clears the text. With nothing typed, Escape goes
+/// A search box for `what` ("Search settings"): [`text_field`] where Escape clears the text. With nothing typed, Escape goes
 /// on to the window, which takes the focus back from the field.
-pub fn search_field(key: ElementId, initial: String, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
-    let (state, el) = text_field(key, initial, placeholder, window, cx);
+pub fn search_field(key: ElementId, initial: String, what: &str, window: &mut Window, cx: &mut App) -> (gpui::Entity<EditableTextState>, gpui::Div) {
+    let (state, el) = hinted_field(key, initial, search_hint(what), window, cx);
     let s = state.clone();
     let el = div().w_full().min_w_0().child(el).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         if clear_on_escape(&s, ev, cx) {
@@ -461,9 +471,9 @@ impl<E: StatefulInteractiveElement + IntoElement + 'static> RenderOnce for SoftE
 /// The field also follows `current` when it changes elsewhere (a preset button, Reload
 /// Config, an import, `captare config set`): only text the user typed is reported, so an
 /// outside change is never overwritten by the field's stale text.
-pub fn edited_text_field(key: ElementId, current: &str, placeholder: &'static str, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
+pub fn edited_text_field(key: ElementId, current: &str, placeholder: SharedString, window: &mut Window, cx: &mut App) -> (Option<String>, impl IntoElement + use<>) {
     let sync_key = ElementId::NamedChild(std::sync::Arc::new(key.clone()), "sync".into());
-    let (state, el) = text_field(key, current.to_string(), placeholder, window, cx);
+    let (state, el) = hinted_field(key, current.to_string(), placeholder, window, cx);
     let version = state.read(cx).version();
     let initial = current.to_string();
     let sync = window.use_keyed_state(sync_key, cx, move |_, _| FieldSync { version, value: initial, wrote: false });
@@ -589,10 +599,62 @@ pub fn soft_wrap(s: &str) -> String {
 }
 
 
+/// What a thumbnail's badge says about the file called `name`: its type, as "PNG" or "MP4".
+/// `None` for names without a usual extension (links, "notes", "archive.2026-12-19 backup").
+pub fn file_type(name: &str) -> Option<String> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
+    usual.then(|| ext.to_ascii_uppercase())
+}
+
+/// The file type in the bottom-right corner of a thumbnail, as a faint watermark: light
+/// letters with a soft dark edge, so they show on any picture without standing out. `None`
+/// when turned off in Settings. The thumbnail's box must be `relative`.
+pub fn type_badge(name: &str, small: bool, cx: &App) -> Option<Div> {
+    if !crate::state::AppState::config(cx).history.show_file_type {
+        return None;
+    }
+    let label = gpui::SharedString::from(file_type(name)?);
+    let (inset, font) = if small { (3.0, 9.0) } else { (6.0, 12.0) };
+    let letters = |offset: f32, color: u32, alpha: f32| {
+        div().absolute().bottom(px(inset - offset)).right(px(inset - offset)).text_color(with_alpha(gpui::rgb(color), alpha)).child(label.clone())
+    };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .text_size(px(font))
+            .line_height(px(font + 2.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(letters(1.0, 0x000000, 0.7))
+            .child(letters(0.0, 0xffffff, 0.6)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     /// Every search box says what it searches: each `search_help` id in the sources has a
     /// description.
+    #[test]
+    fn file_types_for_badges() {
+        use super::file_type;
+        for (name, want) in [
+            ("captare_2026-12-19.png", Some("PNG")),
+            ("clip.final.Mp4", Some("MP4")),
+            ("a.jpeg", Some("JPEG")),
+            ("backup.7z", Some("7Z")),
+            ("notes", None),
+            (".bashrc", None),
+            ("v1.2", None),
+            ("a.b c", None),
+            ("https://example.com/a.png", None),
+            ("a.verylong", None),
+            ("a.", None),
+        ] {
+            assert_eq!(file_type(name).as_deref(), want, "{name}");
+        }
+    }
+
     #[test]
     fn every_search_box_says_what_it_searches() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

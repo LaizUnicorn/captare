@@ -3130,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "保存捕获的小预览图。关闭此项会删除已保存的预览图；“主页”将改为显示图像文件"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "显示文件类型"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "在缩略图上以淡淡的水印标出文件类型，例如 PNG 或 MP4"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "最大条目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3857,6 +3863,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "暂停"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "关闭声音"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "打开声音"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "仅限视频：GIF、WebP 和 APNG 没有声音"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止并保存"
@@ -7304,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "输入任意文本，或使用模式："
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - 也支持 *通配符* 和 /正则表达式/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - 通配符：* 表示任意文本，? 表示一个字符"

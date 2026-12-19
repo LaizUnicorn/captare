@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -64,6 +65,8 @@ pub struct RecordingOptions {
     pub show_cursor: bool,
     pub system_audio: bool,
     pub microphone: bool,
+    /// The sound begins switched off (it can be switched on while recording).
+    pub sound_off: bool,
     /// Stop automatically after this many seconds (0 = unlimited).
     pub max_duration_secs: u32,
     pub output: PathBuf,
@@ -83,9 +86,25 @@ impl Default for RecordingOptions {
             show_cursor: true,
             system_audio: false,
             microphone: false,
+            sound_off: false,
             max_duration_secs: 0,
             output: PathBuf::from("recording.mp4"),
         }
+    }
+}
+
+impl RecordingOptions {
+    /// The sources [`Recorder::set_sound`] switches, as (system, microphone): those asked
+    /// for, or the system sound when none is.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn sources(&self) -> (bool, bool) {
+        (self.system_audio || !self.microphone, self.microphone)
+    }
+
+    /// Whether the recording begins with sound.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn sound_on(&self) -> bool {
+        !self.sound_off && (self.system_audio || self.microphone)
     }
 }
 
@@ -134,6 +153,8 @@ pub struct Recorder {
     messages: Option<PathBuf>,
     /// Sound sources asked for that could not be started.
     missing_sound: Vec<SoundSource>,
+    /// The same for sound switched on while recording, until it is asked for.
+    late_missing: Arc<Mutex<Vec<SoundSource>>>,
     /// Keeps platform session state (portal session/connection) alive.
     #[allow(dead_code)]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
@@ -269,6 +290,7 @@ impl Recorder {
             failed: None,
             messages: None,
             missing_sound: Vec::new(),
+            late_missing: Arc::default(),
             keepalive,
             stop_mode,
             #[cfg(any(windows, target_os = "linux"))]
@@ -300,6 +322,42 @@ impl Recorder {
         &self.missing_sound
     }
 
+    /// Sources that could not be started when the sound was switched on, since last asked.
+    pub fn take_late_missing(&self) -> Vec<SoundSource> {
+        self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default()
+    }
+
+    /// Whether the sound is being recorded; `None` where it can't be switched (animations).
+    pub fn sound(&self) -> Option<bool> {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.audio.as_ref().map(|a| a.is_on())
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            None
+        }
+    }
+
+    /// Switch the sound on or off from here on; the video has silence where it is off.
+    pub fn set_sound(&mut self, on: bool) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(a) = self.audio.as_mut().filter(|a| a.is_on() != on) {
+            log::info!("recording sound switched {}", if on { "on" } else { "off" });
+            #[cfg(windows)]
+            {
+                let missing = a.set_on(on);
+                if let Ok(mut m) = self.late_missing.lock() {
+                    m.extend(missing);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            a.set_on(on, self.procs.last_mut().and_then(|c| c.stdin.as_mut()));
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = on;
+    }
+
     /// Whether [`Recorder::pause`] works here.
     pub fn can_pause(&self) -> bool {
         self.respawn.is_some()
@@ -318,7 +376,7 @@ impl Recorder {
             bail!("pausing is not supported here");
         }
         #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = &self.audio {
+        if let Some(a) = &mut self.audio {
             a.set_paused(true);
         }
         self.paused_at = Some(Instant::now());
@@ -356,13 +414,13 @@ impl Recorder {
         let mut child = respawn(&seg)?;
         // The sound resumes with the video.
         #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = &self.audio {
+        if let Some(a) = &mut self.audio {
             a.set_paused(false);
         }
         std::thread::sleep(Duration::from_millis(300));
         if !matches!(child.try_wait(), Ok(None)) {
             #[cfg(any(windows, target_os = "linux"))]
-            if let Some(a) = &self.audio {
+            if let Some(a) = &mut self.audio {
                 a.set_paused(true);
             }
             let _ = std::fs::remove_file(&seg);

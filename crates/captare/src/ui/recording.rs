@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use captare_capture::record::{self, Recorder, RecordingOptions, SoundSource};
 use captare_core::history::EntryKind;
-use captare_core::naming::{self, NameContext};
-use captare_core::{Rect, fsutil};
+use captare_core::naming::NameContext;
+use captare_core::{Rect, TaskSettings, fsutil};
 use gpui::{App, Bounds, Context, Global, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size};
 
 use crate::command::{Reply, Responder};
@@ -270,6 +270,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
         }
+        // The window chosen in the overlay, if one was: the file is named after its program.
+        let mut chosen = None;
         let (region, window) = match target {
             Target::Region => {
                 let res = match select_region(cx).await {
@@ -281,6 +283,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     Err(e) => return fail(&e, reply, cx),
                 };
                 cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
+                chosen = res.window;
                 (Some(res.region), false)
             }
             Target::CustomRegion | Target::LastRegion => {
@@ -300,6 +303,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                             Err(e) => return fail(&e, reply, cx),
                         };
                         cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
+                        chosen = res.window;
                         (Some(res.region), false)
                     }
                 }
@@ -307,8 +311,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Target::Fullscreen => (None, false),
             Target::ActiveWindow => (None, true),
         };
-        let opts = cx.update(|cx| options(gif, region, window, workflow.as_deref(), cx));
-        let (opts, reserved) = match opts {
+        let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+        let names = crate::pipeline::window_names(&task, chosen, cx).await;
+        let opts = cx.update(|cx| options(gif, region, window, &task, names, cx));
+        let (mut opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
         };
@@ -322,8 +328,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             opts.quality,
             opts.encoder,
             opts.show_cursor,
-            opts.system_audio,
-            opts.microphone,
+            opts.system_audio && !opts.sound_off,
+            opts.microphone && !opts.sound_off,
             if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
         );
         // Wayland: the portal's dialog (which screen or window to share) comes before the
@@ -357,6 +363,11 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             close(cx);
             return crate::command::reply(reply, Reply::cancelled());
         }
+        // The sound button works during the countdown too.
+        if !gif {
+            let r = cx.update(|cx| AppState::config(cx).recording.clone());
+            (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
+        }
         let watch_slot = slot.clone();
         let begun = Instant::now();
         let started = cx
@@ -375,13 +386,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         match started {
             Ok(Some(missing)) => cx.update(|cx| {
                 log::info!("{t}recording runs after {} ms", ms(begun));
-                for s in missing {
-                    log::warn!("{t}{s:?} sound is not recorded: no device works");
-                    let what = match s {
-                        SoundSource::System => tr("The system sound is not being recorded: no output device works."),
-                        SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
-                    };
-                    crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
+                tell_missing(missing, cx);
+                // The sound button may have been pressed while the recorder was starting.
+                if !gif {
+                    switch_sound(AppState::config(cx).recording.sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
                 crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx);
@@ -432,16 +440,51 @@ fn close_windows(bar: Option<WindowHandle<Bar>>, border: Option<WindowHandle<Bor
 
 /// Finish the recording when the recorder ends on its own: the maximum duration was
 /// reached, or the pipeline exited (the shared screen went away, an encoder failed).
+/// Say which sound sources are not recorded.
+fn tell_missing(missing: Vec<SoundSource>, cx: &App) {
+    for s in missing {
+        log::warn!("{s:?} sound is not recorded: no device works");
+        let what = match s {
+            SoundSource::System => tr("The system sound is not being recorded: no output device works."),
+            SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
+        };
+        crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
+    }
+}
+
+/// Switch the sound of the running recording.
+fn switch_sound(on: bool, cx: &App) {
+    /// The last wish: presses in a row end with it, in whatever order they get the lock.
+    static WANTED: AtomicBool = AtomicBool::new(false);
+    WANTED.store(on, Ordering::SeqCst);
+    let slot = AppState::get(cx).recorder.clone();
+    cx.background_spawn(async move {
+        if let Ok(mut g) = slot.lock()
+            && let Some(r) = g.as_mut()
+        {
+            r.set_sound(WANTED.load(Ordering::SeqCst));
+        }
+    })
+    .detach();
+}
+
 fn watch(slot: Slot, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             // Never wait for the lock here: a pause holds it while the recorder finishes.
+            let mut missing = Vec::new();
             let running = match slot.try_lock() {
-                Ok(mut s) => s.as_mut().map(|r| r.is_running()),
+                Ok(mut s) => s.as_mut().map(|r| {
+                    missing = r.take_late_missing();
+                    r.is_running()
+                }),
                 Err(std::sync::TryLockError::WouldBlock) => Some(true),
                 Err(_) => None,
             };
+            if !missing.is_empty() {
+                cx.update(|cx| tell_missing(missing, cx));
+            }
             match running {
                 Some(true) => {}
                 // Stopped by the user (the slot was emptied) or the lock is poisoned.
@@ -457,16 +500,12 @@ fn watch(slot: Slot, cx: &mut App) {
     .detach();
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = &c.recording;
-    let task = c.task_for(workflow);
     let format = if gif { r.gif_format } else { r.format };
-    let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..Default::default() };
-    let name = naming::file_name(&task.filename_template, &ctx);
-    let sub = naming::expand(&task.subfolder_template, &ctx);
-    let rel = if sub.trim().is_empty() { format!("{name}.{}", format.extension()) } else { format!("{sub}/{name}.{}", format.extension()) };
-    let output = fsutil::safe_join(&r.output_dir, &rel)?;
+    let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
+    let output = crate::headless::output_path(task, &ctx, format.extension(), &r.output_dir)?;
     if let Some(parent) = output.parent() {
         fsutil::ensure_dir(parent, 0o755)?;
     }
@@ -484,6 +523,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>
         show_cursor: r.show_cursor,
         system_audio: r.record_system_audio && !gif,
         microphone: r.record_microphone && !gif,
+        sound_off: r.sound_off,
         max_duration_secs: r.max_duration,
         output: output.0.clone(),
     };
@@ -635,8 +675,24 @@ struct Bar {
     /// Last values read from the recorder (it is locked while a pause finishes).
     elapsed: Duration,
     can_pause: bool,
+    /// Whether sound is recorded; `None` where there can't be any (animations).
+    sound: Option<bool>,
     /// For the blinking dot.
     born: Instant,
+}
+
+impl Bar {
+    /// The sound button: switches this recording, and the ones after it.
+    fn toggle_sound(&mut self, cx: &mut Context<Self>) {
+        let Some(on) = self.sound.map(|s| !s) else { return };
+        log::info!("sound switched {} on the recording bar", if on { "on" } else { "off" });
+        self.sound = Some(on);
+        AppState::update_config(cx, |c| c.recording.set_sound(on));
+        if self.phase == Phase::Recording {
+            switch_sound(on, cx);
+        }
+        cx.notify();
+    }
 }
 
 impl Render for Bar {
@@ -684,6 +740,10 @@ impl Render for Bar {
             .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
             .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
+            .when_some(self.sound, |d, on| {
+                let (icon, tip) = if on { ("sound", tr("Turn Sound Off")) } else { ("sound-off", tr("Turn Sound On")) };
+                d.child(icon_button(icon, tip, &t).on_click(cx.listener(|b, _, _, cx| b.toggle_sound(cx))))
+            })
             .when(self.phase == Phase::Countdown, |d| {
                 d.child(icon_button("close", tr("Cancel"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
             })
@@ -735,7 +795,8 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
 /// `recorded`: what the video shows (logical), when known.
 #[allow(clippy::too_many_arguments)]
 fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
-    let w = 260.0;
+    // Videos have the sound button too.
+    let w = if gif { 260.0 } else { 300.0 };
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -826,6 +887,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
+    let sound = (!gif && cfg!(any(windows, target_os = "linux"))).then(|| AppState::config(cx).recording.sound());
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
             // Repaint four times a second for the timer and the countdown (no continuous
@@ -839,7 +901,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, born: Instant::now() }
+            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, born: Instant::now() }
         })
     }) {
         Ok(h) => {

@@ -8,6 +8,6 @@
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="16" height="16" rx="3" fill="url(#g)"/>
-  <path fill="#fff" d="M3 3 7 3 7 5 5 5 5 7 3 7ZM3 13 7 13 7 11 5 11 5 9 3 9ZM13 3 9 3 9 5 11 5 11 7 13 7ZM13 13 9 13 9 11 11 11 11 9 13 9Z"/>
-  <circle cx="8" cy="8" r="2" fill="#fff"/>
+  <path fill="#fff" d="M2 2 7 2 7 4 4 4 4 7 2 7ZM2 14 7 14 7 12 4 12 4 9 2 9ZM14 2 9 2 9 4 12 4 12 7 14 7ZM14 14 9 14 9 12 12 12 12 9 14 9Z"/>
+  <circle cx="8" cy="8" r="2.125" fill="#fff"/>
 </svg>

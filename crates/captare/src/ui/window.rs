@@ -22,8 +22,8 @@ pub fn title(name: &str) -> String {
     format!("{name} - Captare")
 }
 
-/// Monitor layout from the capture backend (true logical sizes). gpui reports physical
-/// display sizes with fractional scaling, which made windows taller than the screen.
+/// Monitor layout from the capture backend (true logical sizes). gpui's
+/// own were wrong with fractional scaling, which made windows taller than the screen.
 static LAYOUT: std::sync::RwLock<Option<captare_core::geometry::Layout>> = std::sync::RwLock::new(None);
 
 /// Remember the monitor layout (fetched at startup and whenever a capture reads it).

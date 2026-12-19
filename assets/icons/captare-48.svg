@@ -7,7 +7,7 @@
       <stop offset="1" stop-color="#6366f1"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="44" height="44" rx="10" fill="url(#g)"/>
-  <path fill="#fff" d="M11 11 23 11 23 15 15 15 15 23 11 23ZM11 37 23 37 23 33 15 33 15 25 11 25ZM37 11 25 11 25 15 33 15 33 23 37 23ZM37 37 25 37 25 33 33 33 33 25 37 25Z"/>
-  <circle cx="24" cy="24" r="5.25" fill="#fff"/>
+  <rect x="0" y="0" width="48" height="48" rx="9" fill="url(#g)"/>
+  <path fill="#fff" d="M7 7 22 7 22 12 12 12 12 22 7 22ZM7 41 22 41 22 36 12 36 12 26 7 26ZM41 7 26 7 26 12 36 12 36 22 41 22ZM41 41 26 41 26 36 36 36 36 26 41 26Z"/>
+  <circle cx="24" cy="24" r="5.625" fill="#fff"/>
 </svg>

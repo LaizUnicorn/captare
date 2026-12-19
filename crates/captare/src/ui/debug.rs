@@ -157,7 +157,7 @@ impl LogWindow {
         let this = cx.entity().downgrade();
         let search = text_input("debug-log-search")
             .state(self.search.downgrade())
-            .placeholder(tr("Search the log"))
+            .placeholder(crate::ui::widgets::search_hint(tr("Search the log")))
             .placeholder_color(t.text_muted)
             .caret_color(hsla(t.accent))
             .w_full()

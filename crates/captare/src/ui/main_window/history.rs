@@ -364,6 +364,7 @@ impl MainWindow {
                         Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
                         None => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
                     })
+                    .children(type_badge(&e.file_name, small, cx))
                     .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
                     .child(if small {
                         self.more_button(id, 20.0, 13.0, &group, menu_open, t, cx).absolute().top(px(2.0)).right(px(2.0))
@@ -514,7 +515,7 @@ impl MainWindow {
                 row.gap_3()
                     .p_2()
                     .pr(px(32.0))
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
                     .child(
                         div()
                             .flex_1()
@@ -554,7 +555,7 @@ impl MainWindow {
                     .when(!place.is_empty(), |d| d.child(line(place)));
                 row.gap_4()
                     .px_3()
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
                     .child(info)
                     .when(side, |d| {
                         d.child(

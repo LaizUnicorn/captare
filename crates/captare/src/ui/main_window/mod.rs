@@ -788,7 +788,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder, window, cx);
+        let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             set(&mut AppState::get_mut(cx).config, now);
             self.schedule_save(cx);
@@ -802,7 +802,7 @@ impl MainWindow {
 
     fn bound_secret(&mut self, key: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
-        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder, window, cx);
+        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             AppState::get_mut(cx).secrets.set_typed(key, now);
             self.schedule_save(cx);

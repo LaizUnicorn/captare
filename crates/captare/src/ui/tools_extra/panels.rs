@@ -4,7 +4,7 @@ use super::*;
 
 impl ExtraView {
     pub(super) fn watermark_ui(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (edited, field) = edited_text_field(ElementId::Name("wm-text".into()), &self.wm_text, tr("Watermark Text"), window, cx);
+        let (edited, field) = edited_text_field(ElementId::Name("wm-text".into()), &self.wm_text, tr("Watermark Text").into(), window, cx);
         if let Some(now) = edited {
             self.wm_text = now;
             self.refresh_preview(cx);

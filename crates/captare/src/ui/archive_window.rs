@@ -1030,7 +1030,7 @@ impl ArchiveWindow {
         let ent = cx.entity();
         let search = text_input("archive-search-field")
             .state(self.search.downgrade())
-            .placeholder(tr("Search file and archive names"))
+            .placeholder(crate::ui::widgets::search_hint(tr("Search file and archive names")))
             .placeholder_color(t.text_muted)
             .caret_color(hsla(t.accent))
             .w_full()
@@ -1367,7 +1367,7 @@ impl ArchiveWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                    .child(div().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview))
+                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)))
                     .child(div().px_2().py_1p5().text_xs().truncate().child(f.file_name().to_string())),
             );
         }
