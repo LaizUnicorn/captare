@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.21 - 2026-12-19
 
 ### Added
 - A sound button on the recording bar switches a video's sound on and off, also while it
