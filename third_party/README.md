@@ -115,3 +115,62 @@ The wgpu renderer of gpui-ce, used by the Linux backend (Apache-2.0, see
 
 Drop these two copies (and their `[patch.crates-io]` entries) once upstream offers a
 software-rendering switch and software fallback on recovery.
+
+# x264 (git submodule, built with one change)
+
+`codecs/x264` is upstream's source (commit 0480cb0), unchanged. The build
+(`crates/captare-codecs/build/x264.rs`) compiles a copy of `common/x86/mc-c.c` without the
+line that sets `mbtree_propagate_list` to its AVX-512 version, so the AVX2 version is used;
+everything else keeps AVX-512. The AVX-512 one handles 8 macroblocks at a time and doesn't
+stop at the end of a row: at widths that aren't a multiple of 8 macroblocks (128 pixels) it
+takes in whatever memory follows, and the encoded stream depended on that.
+
+When updating x264, see whether upstream fixed it. The build stops if that line is no longer
+there exactly once.
+
+# libde265 (git submodule, built with changes)
+
+`codecs/libde265` is upstream's source (release 1.1.3), unchanged. The build
+(`crates/captare-codecs/build/de265.rs`) copies it, applies `codecs/libde265.patch` to the
+copies and compiles them with `crates/captare-codecs/shim/de265-*`. What is changed:
+
+1. `sao.cc`: the slice of a block is looked up by luma position, where upstream gave the
+   position in the plane. With 4:2:0 or 4:2:2 chroma and several slices a picture, some
+   chroma came out wrong.
+2. Several pictures are decoded at the same time, one thread each (`shim/de265-frames.cc`),
+   each waiting only for the lines it needs of the pictures it is predicted from. Upstream
+   decodes one after the other and uses more threads only for pictures made of tiles or
+   wavefronts, which most encoders don't make. Deblocking and SAO follow the decoding row by
+   row, and the memory of the pictures is used again instead of being cleared each time.
+   (`decctx`, `image`, `slice.h`, `motion.cc`, `slice.cc`)
+3. The arithmetic decoder takes in four bytes at once, and the coefficients are read in one
+   function around it (`cabac`, `slice.cc`).
+4. Prediction without fractions is a copy, and the deblocking looks at fewer tables
+   (`motion.cc`, `deblock.cc`, `image.cc`).
+5. AVX2 functions (`shim/de265-avx2.cc`): pictures of 9 to 12 bits, which upstream decodes in
+   plain C++, and SAO.
+
+All of it gives the same samples as before: `de265_acceleration_changes_nothing` compares the
+functions, `every_codec_gives_ffmpegs_pictures` whole files. (A stream whose picture size
+changes is better than before: upstream spoiled the last pictures before the change.)
+
+When updating libde265, see whether upstream fixed the first, and make the patch anew: the
+build stops if a line it names is not exactly where it says. The patch is
+`git diff --no-index` between the `libde265/libde265` folder as released and as changed, with
+the paths cut down to the file names (`--- a/slice.cc`).
+
+# dav1d (git submodule, unchanged)
+
+`codecs/dav1d` is upstream's source (release 1.5.5), built by
+`crates/captare-codecs/build/dav1d.rs`. `shim/dav1d.c` asks it for pictures only right after
+giving it data, or at the end of the stream, as FFmpeg does: asked without, after a broken
+frame, 1.5.5 can wait forever.
+
+# OpenJPEG (ported, not vendored)
+
+`crates/captare-media/src/jpeg2000` is a Rust port of the decoding part of
+[OpenJPEG](https://github.com/uclouvain/openjpeg) 2.5.3 (tag `v2.5.3`, commit 210a8a5),
+BSD-2-Clause: codestream and JP2 boxes, tier-2 packets, tier-1 (EBCOT/MQ), dequantisation,
+the inverse 5/3 and 9/7 wavelets and the colour transforms. No OpenJPEG C code is built or
+shipped; its licence text is kept beside the port (`LICENSE`) and installed with every
+package. HTJ2K (Part 15) and Part 2 extensions are refused with an error.

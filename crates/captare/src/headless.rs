@@ -161,12 +161,11 @@ pub fn is_video(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXT.iter().any(|x| x.eq_ignore_ascii_case(e))) && p.is_file()
 }
 
-/// One frame from the middle of a video (ffmpeg), or `None` without ffmpeg or a
-/// readable video stream.
+/// One frame from the middle of a video (Captare's media helper), or `None` without the
+/// helper or a readable video stream.
 pub fn video_frame(p: &Path) -> Option<RgbaImage> {
-    // A thumbnail alone is no reason to download ffmpeg.
-    if !captare_tools::video::ffmpeg_available() {
-        log::debug!("{}no thumbnail for {}: there is no ffmpeg", trail::current(), p.display());
+    if !captare_tools::video::media_available() {
+        log::debug!("{}no thumbnail for {}: Captare's media helper is missing", trail::current(), p.display());
         return None;
     }
     let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };

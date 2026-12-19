@@ -52,7 +52,8 @@ from monitor to monitor.
 
 Region, window or whole screen to **MP4, WebM or MKV**, or to **GIF, WebP or APNG**, with
 hardware encoding (VA-API on Linux; NVENC, AMF or Quick Sync on Windows), system audio and microphone, a countdown, a time limit, and a
-small floating bar to stop or discard. FFmpeg is included, so there is nothing to set up.
+small floating bar to stop or discard. Captare encodes with its own media helper, so there
+is nothing to set up.
 
 ### Annotation Editor
 
@@ -181,15 +182,18 @@ Download a package from the [Releases page](../../releases):
 | **Windows** | `Captare-*-setup.exe` | The installer. See [status](#status). |
 | **Windows** | `Captare-*-x64.msi` | The same, as a Windows Installer package. |
 
-**FFmpeg** (recording, video previews and the video tools) needs no setup: every package
-carries Captare's own copy, and Captare uses that one, whatever else is installed. It is
-updated only to the build a Captare release names in its signed checksums. Should the copy
-ever be missing, Captare downloads the build it was made with and checks it against the
-SHA-256 checksum built into it.
+**Recording and the video tools** (GIF, WebP and APNG, conversions, thumbnails and the
+player) need no setup and no FFmpeg: they use Captare's own media helper, `captare-media`,
+which every package installs beside Captare. It is built from source with the x264, x265,
+libvpx, SVT-AV1, Opus, LAME, libwebp, dav1d and libde265 codecs. On Linux it records and
+decodes through GStreamer, which the packages install or recommend; on Windows through Media
+Foundation. Neither needs a decoder for HEVC, AV1, VP8 and VP9 video or AC-3 and E-AC-3
+sound: Captare brings its own.
 
-**Optional Helpers**, used when installed: GStreamer with PipeWire (screen recording on
-Wayland), `tesseract` (text recognition on Linux; Windows has its own) and your desktop's
-`xdg-desktop-portal` backend. [docs/desktops.md](docs/desktops.md) lists the exact
+**Optional Helpers**, used when installed: GStreamer's PipeWire plugin (screen recording on
+Wayland) and `gst-libav` / `gstreamer1.0-libav` (H.264 and AAC in previews and
+conversions on Linux), `tesseract` (text recognition on Linux; Windows has its own) and
+your desktop's `xdg-desktop-portal` backend. [docs/desktops.md](docs/desktops.md) lists the exact
 packages for each desktop.
 
 ### Flatpak and AppImage
@@ -203,12 +207,13 @@ packages for each desktop.
 
 ### Build From Source
 
-You need Rust (stable) and the development files of fontconfig, freetype, libxkbcommon,
-libxcb, Wayland and Vulkan.
+You need Rust (stable), a C/C++ compiler, CMake, NASM and the development files of
+fontconfig, freetype, libxkbcommon, libxcb, Wayland and Vulkan. The codecs of the media
+helper are git submodules, so clone with them.
 
 ```sh
-git clone https://github.com/LaizUnicorn/captare.git && cd captare
-scripts/build-release.sh          # release build
+git clone --recurse-submodules https://github.com/LaizUnicorn/captare.git && cd captare
+scripts/build-release.sh          # release build of captare and captare-media
 scripts/install.sh                # installs to ~/.local (or: sudo scripts/install.sh /usr)
 ```
 
@@ -237,11 +242,8 @@ Captare doesn't collect anything, and has nothing to collect it with.
 - **No Account, Telemetry, Analytics or Crash Reporting.** The app makes one request on
   its own, the update check: once a day (at midnight by default) and when you open its
   window, at most every ten minutes, it asks GitHub for the latest release of Captare, sending nothing but Captare's
-  version in the User-Agent. When a release names a newer FFmpeg build in its signed
-  checksums, the same check installs that build for Captare's own copy, after checking it
-  against them and trying it out. (Only if its own copy is missing, as in a build without
-  it, does Captare download FFmpeg when you first need it.) Turn the check off in
-  Application Settings → Updates. Updates of Captare itself are downloaded and installed only when you
+  version in the User-Agent. Turn the check off in Application
+  Settings → Updates. Updates of Captare itself are downloaded and installed only when you
   agree, and only when the release's checksums carry both of Captare's signatures (Ed25519
   and post-quantum ML-DSA) and the download matches them.
 - **Post-Quantum Encryption:** every connection (uploads, AI, updates, FTPS, e-mail)
@@ -306,8 +308,11 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
   **[ksni](https://github.com/iovxw/ksni)** for the tray icon.
 - **SQLite** ([rusqlite](https://github.com/rusqlite/rusqlite)) for the history, and
   **[ureq](https://github.com/algesten/ureq)** with rustls for uploads.
-- **GStreamer** / **PipeWire** and **FFmpeg** for recording, **Tesseract** for text
-  recognition.
+- **GStreamer** / **PipeWire** (Linux) and **Media Foundation** (Windows) for recording and
+  decoding; **x264**, **x265**, **libvpx**, **SVT-AV1**, **Opus**, **LAME** and **libwebp**
+  for encoding, and **libvpx**, **dav1d** and **libde265** for decoding, with parts of
+  **FFmpeg** and **OpenJPEG** (JPEG 2000 decoding) ported to Rust ([NOTICE](NOTICE));
+  **Tesseract** for text recognition.
 - Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
   coding assistant.
 
@@ -317,7 +322,9 @@ crates/
   captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
   captare-image    annotation document and renderer, effects, encoders, image tools
   captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
-  captare-tools    OCR, QR, hashing, colors, FFmpeg tools, video playback, indexer, folder watcher
+  captare-tools    OCR, QR, hashing, colors, video tools, video playback, indexer, folder watcher
+  captare-media    media engine and the captare-media helper: recording, conversion, playback
+  captare-codecs   the codecs captare-media links, built from third_party/codecs
   captare          the app: tray, overlay, editor, windows, command line
 ```
 

@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 captare-core.workspace = true
+captare-media.workspace = true
 anyhow.workspace = true
 log.workspace = true
 image.workspace = true

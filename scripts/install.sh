@@ -11,18 +11,21 @@ BIN="${CAPTARE_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/release/captare}"
 [ -x "$BIN" ] || { echo "build first: scripts/build-release.sh" >&2; exit 1; }
 
 install -Dm755 "$BIN" "$DEST$PREFIX/bin/captare"
-# Captare's own ffmpeg, out of the way of the system's. A package always has it; an install
-# from source without it downloads it when it is first needed.
-FFMPEG="${CAPTARE_FFMPEG:-$ROOT/target/release/ffmpeg}"
-if [ -x "$FFMPEG/ffmpeg" ]; then
-  install -Dm755 "$FFMPEG/ffmpeg" "$DEST$PREFIX/lib/captare/ffmpeg"
-  install -Dm644 "$FFMPEG/FFmpeg-LICENSE.txt" "$DEST$PREFIX/lib/captare/FFmpeg-LICENSE.txt"
-  install -Dm644 "$FFMPEG/FFmpeg-README.txt" "$DEST$PREFIX/lib/captare/FFmpeg-README.txt"
-elif [ -n "$DEST" ]; then
-  echo "no ffmpeg in $FFMPEG: run scripts/fetch-ffmpeg.sh" >&2
-  exit 1
-fi
+# Captare's media helper (recording, conversions, previews), out of the way of the system's
+# programs: Captare looks for it only in lib/captare beside its bin folder (or beside itself).
+MEDIA="${CAPTARE_MEDIA_BIN:-$(dirname "$BIN")/captare-media}"
+[ -x "$MEDIA" ] || { echo "no captare-media beside $BIN: build it with scripts/build-release.sh" >&2; exit 1; }
+install -Dm755 "$MEDIA" "$DEST$PREFIX/lib/captare/captare-media"
+# The FFmpeg that versions before captare-media brought along.
+rm -f "$DEST$PREFIX/lib/captare/ffmpeg" "$DEST$PREFIX/lib/captare/FFmpeg-LICENSE.txt" "$DEST$PREFIX/lib/captare/FFmpeg-README.txt"
 install -Dm644 "$ROOT/LICENSE" "$DEST$PREFIX/share/licenses/captare/LICENSE"
+# What Captare contains from other projects, and the licences of the codecs captare-media
+# links (built from third_party/codecs).
+install -Dm644 "$ROOT/NOTICE" "$DEST$PREFIX/share/licenses/captare/NOTICE"
+for f in x264/COPYING x265/COPYING libvpx/LICENSE svt-av1/LICENSE.md opus/COPYING libwebp/COPYING dav1d/COPYING libde265/COPYING lame/COPYING; do
+  install -Dm644 "$ROOT/third_party/codecs/$f" "$DEST$PREFIX/share/licenses/captare/codecs/$f"
+done
+install -Dm644 "$ROOT/crates/captare-media/src/jpeg2000/LICENSE" "$DEST$PREFIX/share/licenses/captare/openjpeg/LICENSE"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.desktop" "$DEST$PREFIX/share/applications/io.github.captare.Captare.desktop"
 install -Dm644 "$ROOT/data/io.github.captare.Captare.metainfo.xml" "$DEST$PREFIX/share/metainfo/io.github.captare.Captare.metainfo.xml"
 install -Dm644 "$ROOT/assets/icons/captare.svg" "$DEST$PREFIX/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg"

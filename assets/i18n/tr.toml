@@ -9,8 +9,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare {version} sürümüne güncellendi"
-"FFmpeg was updated to {version}" = "FFmpeg {version} sürümüne güncellendi"
-"Cannot update FFmpeg" = "FFmpeg güncellenemiyor"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Penceresi, çalıştığınız pencerelerin arkasında açık."
@@ -2343,7 +2341,7 @@
 "Not Installed" = "Yüklü değil"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "Video araçları (FFmpeg)"
+"Video Tools" = "Video araçları"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Dosyalar ve klasörler"
@@ -7344,7 +7342,7 @@
 "Check for Updates Automatically" = "Güncellemeleri otomatik denetle"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Günde bir kez ve Captare açıldığında. Captare kendini güncellemeden önce sorar; kendi FFmpeg kopyası sorulmadan güncellenir"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "Günde bir kez ve Captare açıldığında. Captare kendini güncellemeden önce sorar"
 "Check At" = "Denetleme saati"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 saat biçimi, ör. gece yarısı için 00:00; bilgisayar o sırada kapalıysa Captare bir sonraki çalışmasında denetler"
 "Not a valid time; checking at 00:00 instead." = "Geçerli bir saat değil; bunun yerine 00:00'da denetlenecek."
@@ -7384,11 +7382,8 @@
 "Download" = "İndir"
 "Download failed" = "İndirme başarısız"
 "Downloaded" = "İndirildi"
-"Downloading FFmpeg…" = "FFmpeg indiriliyor…"
-"FFmpeg is ready" = "FFmpeg hazır"
 "File Name with Extension" = "Uzantılı dosya adı"
 "Image Dimensions" = "Görüntü boyutları"
-"Recording and the video tools need it. This happens only once." = "Kayıt ve video araçları için gereklidir. Bu yalnızca bir kez olur."
 "Resize Image" = "Görüntüyü yeniden boyutlandır"
 "Resize Images" = "Görüntüleri yeniden boyutlandır"
 "Run Action" = "Eylem çalıştır"

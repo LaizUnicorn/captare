@@ -1,0 +1,2763 @@
+--- a/cabac.cc
++++ b/cabac.cc
+@@ -29,7 +29,7 @@
+ #define INITIAL_CABAC_BUFFER_CAPACITY 4096
+ 
+ 
+-static const uint8_t LPS_table[64][4] =
++const uint8_t cabac_LPS_table[64][4] =
+   {
+     { 128, 176, 208, 240},
+     { 128, 167, 197, 227},
+@@ -97,6 +97,29 @@ static const uint8_t LPS_table[64][4] =
+     {   2,   2,   2,   2}
+   };
+ 
++// What follows a context byte (state*2 + most probable bit): after the most probable bit, and,
++// at the byte's complement, after the other one.
++const uint8_t cabac_transition[256] =
++  {
++      2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16, 17,
++     18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
++     34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
++     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
++     66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81,
++     82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97,
++     98, 99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,
++    114,115,116,117,118,119,120,121,122,123,124,125,124,125,126,127,
++    127,126, 77, 76, 77, 76, 75, 74, 75, 74, 75, 74, 73, 72, 73, 72,
++     73, 72, 71, 70, 71, 70, 71, 70, 69, 68, 69, 68, 67, 66, 67, 66,
++     67, 66, 65, 64, 65, 64, 63, 62, 61, 60, 61, 60, 61, 60, 59, 58,
++     59, 58, 57, 56, 55, 54, 55, 54, 53, 52, 53, 52, 51, 50, 49, 48,
++     49, 48, 47, 46, 45, 44, 45, 44, 43, 42, 43, 42, 39, 38, 39, 38,
++     37, 36, 37, 36, 33, 32, 33, 32, 31, 30, 31, 30, 27, 26, 27, 26,
++     25, 24, 23, 22, 23, 22, 19, 18, 19, 18, 17, 16, 15, 14, 13, 12,
++     11, 10,  9,  8,  9,  8,  5,  4,  5,  4,  3,  2,  1,  0,  0,  1,
++  };
++
++
+ static const uint8_t renorm_table[32] =
+   {
+     6,  5,  4,  4,
+@@ -125,10 +148,6 @@ static const uint8_t next_state_LPS[64] =
+     33,33,34,34,35,35,35,36,36,36,37,37,37,38,38,63
+   };
+ 
+-
+-
+-
+-
+ #ifdef DE265_LOG_TRACE
+ int logcnt=1;
+ #endif
+@@ -144,322 +163,35 @@ void CABAC_decoder::init(uint8_t* bitstream, int length)
+ 
+ void CABAC_decoder::init_CABAC()
+ {
+-  int length = bitstream_end - bitstream_curr;
+-
++  run_start = bitstream_curr;
+   range = 510;
+-  bits_needed = 8;
+-
+   value = 0;
+-
+-  if (length>0) { value  = (*bitstream_curr++) << 8;  bits_needed-=8; }
+-  if (length>1) { value |= (*bitstream_curr++);       bits_needed-=8; }
+-
+-  logtrace(LogCABAC,"[%3d] init_CABAC_decode_2 r:%x v:%x\n", logcnt, range, value);
++  bits = -9;
++  zeros = 0;
++  refill();
+ }
+ 
+-
+-#if defined(__x86_64__) && defined(__GNUC__) && !defined(DE265_LOG_TRACE)
+-#define DE265_CABAC_ASM_X86_64 1
+-// Combined state-transition table (folds the MPS-flip at state 0), indexed by
+-// the packed context byte (state*2+MPSbit) for MPS and (packed ^ 0xFF) for LPS.
+-static const uint8_t cabac_transition[256] =
+-  {
+-      2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16, 17,
+-     18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+-     34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+-     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
+-     66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81,
+-     82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97,
+-     98, 99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,
+-    114,115,116,117,118,119,120,121,122,123,124,125,124,125,126,127,
+-    127,126, 77, 76, 77, 76, 75, 74, 75, 74, 75, 74, 73, 72, 73, 72,
+-     73, 72, 71, 70, 71, 70, 71, 70, 69, 68, 69, 68, 67, 66, 67, 66,
+-     67, 66, 65, 64, 65, 64, 63, 62, 61, 60, 61, 60, 61, 60, 59, 58,
+-     59, 58, 57, 56, 55, 54, 55, 54, 53, 52, 53, 52, 51, 50, 49, 48,
+-     49, 48, 47, 46, 45, 44, 45, 44, 43, 42, 43, 42, 39, 38, 39, 38,
+-     37, 36, 37, 36, 33, 32, 33, 32, 31, 30, 31, 30, 27, 26, 27, 26,
+-     25, 24, 23, 22, 23, 22, 19, 18, 19, 18, 17, 16, 15, 14, 13, 12,
+-     11, 10,  9,  8,  9,  8,  5,  4,  5,  4,  3,  2,  1,  0,  0,  1,
+-  };
+-#endif
+-
+-int  CABAC_decoder::decode_bit(context_model* model)
++void CABAC_decoder::refill_at_end()
+ {
+-#ifdef DE265_CABAC_ASM_X86_64
+-  // x86-64 branchless arithmetic decoder. Bit-identical to the C fallback below.
+-  uint32_t range_l = range, value_l = value;
+-  int      bn_l    = bits_needed;
+-  uint8_t* curr_l = bitstream_curr;
+-  uint8_t* sp = reinterpret_cast<uint8_t*>(model);
+-  int bit_l;
+-
+-  __asm__ (
+-    "movzbl (%[sp]), %%eax            \n\t" // eax = b (state*2 + MPS)
+-    "mov    %[range], %%ecx           \n\t"
+-    "shr    $6, %%ecx                 \n\t"
+-    "sub    $4, %%ecx                 \n\t" // ecx = (range>>6)-4
+-    "mov    %%eax, %%edx              \n\t"
+-    "shr    $1, %%edx                 \n\t" // edx = state
+-    "lea    (%%rcx,%%rdx,4), %%rcx    \n\t" // rcx = state*4 + ridx
+-    "lea    %[lps], %%rdx             \n\t" // rdx = &LPS_table[0][0]
+-    "movzbl (%%rdx,%%rcx,1), %%edx    \n\t" // edx = RangeLPS
+-    "sub    %%edx, %[range]           \n\t" // range = range - RangeLPS (MPS range)
+-    "mov    %[range], %%r8d           \n\t"
+-    "shl    $7, %%r8d                 \n\t" // r8d = scaled_range
+-    "mov    %[value], %%r9d           \n\t"
+-    "sub    %%r8d, %%r9d              \n\t"
+-    "sar    $31, %%r9d                \n\t" // r9d = mps_mask (-1 if MPS)
+-    "not    %%r9d                     \n\t" // r9d = lps_mask (-1 if LPS)
+-    "mov    %%r8d, %%ecx              \n\t"
+-    "and    %%r9d, %%ecx              \n\t"
+-    "sub    %%ecx, %[value]           \n\t" // value -= scaled & lps_mask
+-    "mov    %%edx, %%ecx              \n\t" // RangeLPS
+-    "sub    %[range], %%ecx           \n\t"
+-    "and    %%r9d, %%ecx              \n\t"
+-    "add    %%ecx, %[range]           \n\t" // range = RangeLPS if LPS, else unchanged
+-    "and    $0xFF, %%r9d              \n\t"
+-    "xor    %%r9d, %%eax              \n\t" // eax = idx
+-    "mov    %%eax, %[bit]             \n\t"
+-    "and    $1, %[bit]                \n\t" // bit = idx & 1
+-    "lea    %[trans], %%rcx           \n\t" // rcx = &cabac_transition[0]
+-    "movzbl (%%rcx,%%rax,1), %%edx    \n\t"
+-    "mov    %%dl, (%[sp])             \n\t" // *sp = cabac_transition[idx]
+-    "bsr    %[range], %%ecx           \n\t" // ecx = MSB index
+-    "mov    $8, %%edx                 \n\t"
+-    "sub    %%ecx, %%edx              \n\t" // edx = renorm shift = 8 - bsr
+-    "mov    %%edx, %%ecx              \n\t"
+-    "shl    %%cl, %[value]            \n\t"
+-    "shl    %%cl, %[range]            \n\t"
+-    "add    %%edx, %[bn]              \n\t" // bits_needed += shift
+-    "test   %[bn], %[bn]              \n\t"
+-    "js     1f                        \n\t" // bits_needed < 0: no refill
+-    "cmp    %[end], %[curr]           \n\t"
+-    "jae    2f                        \n\t" // curr >= end: no read
+-    "movzbl (%[curr]), %%eax          \n\t"
+-    "mov    %[bn], %%ecx              \n\t"
+-    "shl    %%cl, %%eax              \n\t"
+-    "or     %%eax, %[value]           \n\t" // value |= (*curr) << bits_needed
+-    "inc    %[curr]                   \n\t"
+-    "2:                               \n\t"
+-    "sub    $8, %[bn]                 \n\t"
+-    "1:                               \n\t"
+-    : [range]"+r"(range_l), [value]"+r"(value_l), [bn]"+r"(bn_l),
+-      [curr]"+r"(curr_l), [bit]"=&r"(bit_l)
+-    : [sp]"r"(sp), [end]"r"(bitstream_end),
+-      [lps]"m"(LPS_table[0][0]), [trans]"m"(cabac_transition[0])
+-    : "rax","rcx","rdx","r8","r9","cc","memory"
+-  );
+-
+-  range = range_l; value = value_l; bits_needed = (int16_t)bn_l; bitstream_curr = curr_l;
+-  return bit_l;
+-#else
+-  logtrace(LogCABAC,"[%3d] decodeBin r:%x v:%x state:%d\n",logcnt,range, value, model->state);
+-
+-  int decoded_bit;
+-  int LPS = LPS_table[model->state][ ( range >> 6 ) - 4 ];
+-  range -= LPS;
+-
+-  uint32_t scaled_range = range << 7;
+-
+-  logtrace(LogCABAC,"[%3d] sr:%x v:%x\n",logcnt,scaled_range, value);
+-
+-  if (value < scaled_range)
+-    {
+-      logtrace(LogCABAC,"[%3d] MPS\n",logcnt);
+-
+-      // MPS path
+-
+-      decoded_bit = model->MPSbit;
+-      model->state = next_state_MPS[model->state];
+-
+-      if (scaled_range < ( 256 << 7 ) )
+-        {
+-          // scaled range, highest bit (15) not set
+-
+-          range = scaled_range >> 6; // shift range by one bit
+-          value <<= 1;               // shift value by one bit
+-          bits_needed++;
+-
+-          if (bits_needed == 0)
+-            {
+-              bits_needed = -8;
+-              if (bitstream_curr < bitstream_end)
+-                { value |= *bitstream_curr++; }
+-            }
+-        }
+-    }
+-  else
+-    {
+-      logtrace(LogCABAC,"[%3d] LPS\n",logcnt);
+-      //printf("%d %d\n", model->state, 0);
+-
+-      // LPS path
+-
+-      value = (value - scaled_range);
+-
+-      uint8_t num_bits = renorm_table[ LPS >> 3 ];
+-      value <<= num_bits;
+-      range   = LPS << num_bits;  /* this is always >= 0x100 except for state 63,
+-                                              but state 63 is never used */
+-
+-#ifndef NDEBUG
+-      int num_bitsTab = renorm_table[ LPS >> 3 ];
+-      assert(num_bits == num_bitsTab);
+-#endif
+-
+-      decoded_bit      = 1 - model->MPSbit;
+-
+-      if (model->state==0) { model->MPSbit = 1-model->MPSbit; }
+-      model->state = next_state_LPS[model->state];
+-
+-      bits_needed += num_bits;
+-
+-      if (bits_needed >= 0)
+-        {
+-          logtrace(LogCABAC,"bits_needed: %d\n", bits_needed);
+-          if (bitstream_curr < bitstream_end)
+-            { value |= (*bitstream_curr++) << bits_needed; }
+-
+-          bits_needed -= 8;
+-        }
+-    }
+-
+-  logtrace(LogCABAC,"[%3d] -> bit %d  r:%x v:%x\n", logcnt, decoded_bit, range, value);
+-#ifdef DE265_LOG_TRACE
+-  logcnt++;
+-#endif
+-
+-  return decoded_bit;
+-#endif
++  for (int i=0;i<4;i++) {
++    value <<= 8;
++    if (bitstream_curr < bitstream_end) { value |= *bitstream_curr++; }
++    else                                { zeros++; }
++  }
++  bits += 32;
+ }
+ 
+-int  CABAC_decoder::decode_term_bit()
++void CABAC_decoder::end_run()
+ {
+-  logtrace(LogCABAC,"CABAC term: range=%x\n", range);
+-
+-  range -= 2;
+-  uint32_t scaledRange = range << 7;
+-
+-  if (value >= scaledRange)
+-    {
+-      return 1;
+-    }
+-  else
+-    {
+-      // there is a while loop in the standard, but it will always be executed only once
+-
+-      if (scaledRange < (256<<7))
+-        {
+-          range = scaledRange >> 6;
+-          value *= 2;
+-
+-          bits_needed++;
+-          if (bits_needed==0)
+-            {
+-              bits_needed = -8;
+-
+-              if (bitstream_curr < bitstream_end) {
+-                value += (*bitstream_curr++);
+-              }
+-            }
+-        }
+-
+-      return 0;
+-    }
++  const ptrdiff_t ahead = bits/8 - static_cast<ptrdiff_t>(zeros);
++  if (ahead > 0) { bitstream_curr -= ahead; }
+ }
+ 
+-
+-// When we read past the end of the bitstream (which should only happen on faulty bitstreams),
+-// we will eventually only return zeros.
+-/* (9.3.4.3.6) Alignment process prior to aligned bypass decoding. Invoked before the
+-   bypass-coded coeff_sign_flag / coeff_abs_level_remaining of a sub-block carrying escape
+-   data when cabac_bypass_alignment_enabled_flag is set. Bypass decoding leaves
+-   ivlCurrRange untouched, so a single call covers the whole run of bypass bins after it.
+-*/
+-void CABAC_decoder::align_bypass()
++int  CABAC_decoder::decode_bit(context_model* model)
+ {
+-  range = 256;
++  return decode_bit_inline(model);
+ }
+ 
+-
+-int  CABAC_decoder::decode_bypass()
+-{
+-#ifdef DE265_CABAC_ASM_X86_64
+-  uint32_t value_l = value;
+-  int      bn_l    = bits_needed;
+-  uint8_t* curr_l  = bitstream_curr;
+-  int bit_l;
+-
+-  __asm__ (
+-    "add    %[value], %[value]        \n\t" // value <<= 1
+-    "addl   $1, %[bn]                 \n\t" // bits_needed++
+-    "js     1f                        \n\t" // bits_needed < 0: no refill
+-    "cmp    %[end], %[curr]           \n\t"
+-    "jae    2f                        \n\t" // curr >= end: no read
+-    "movzbl (%[curr]), %%eax          \n\t"
+-    "or     %%eax, %[value]           \n\t" // value |= *curr (bits_needed==0)
+-    "inc    %[curr]                   \n\t"
+-    "2:                               \n\t"
+-    "movl   $-8, %[bn]                \n\t" // bits_needed = -8
+-    "1:                               \n\t"
+-    "mov    %[range], %%ecx           \n\t"
+-    "shl    $7, %%ecx                 \n\t" // ecx = scaled_range
+-    "mov    %[value], %%edx           \n\t"
+-    "sub    %%ecx, %%edx              \n\t" // edx = value - scaled_range
+-    "mov    %%edx, %%eax              \n\t"
+-    "sar    $31, %%eax               \n\t"  // eax = mask (-1 if value<scaled -> bit 0)
+-    "mov    %%eax, %[bit]             \n\t"
+-    "add    $1, %[bit]                \n\t" // bit = mask + 1
+-    "not    %%eax                     \n\t" // eax = ~mask
+-    "and    %%eax, %%ecx              \n\t" // ecx = scaled & ~mask
+-    "sub    %%ecx, %[value]           \n\t" // value -= scaled when bit==1
+-    : [value]"+r"(value_l), [bn]"+r"(bn_l), [curr]"+r"(curr_l), [bit]"=&r"(bit_l)
+-    : [range]"r"(range), [end]"r"(bitstream_end)
+-    : "rax","rcx","rdx","cc","memory"
+-  );
+-
+-  value = value_l; bits_needed = (int16_t)bn_l; bitstream_curr = curr_l;
+-  return bit_l;
+-#else
+-  logtrace(LogCABAC,"[%3d] bypass r:%x v:%x\n",logcnt,range, value);
+-
+-  value <<= 1;
+-  bits_needed++;
+-
+-  if (bits_needed >= 0)
+-    {
+-      if (bitstream_end > bitstream_curr) {
+-        bits_needed = -8;
+-        value |= *bitstream_curr++;
+-      }
+-      else {
+-        // we read past the end of the bitstream, fill with 0
+-        bits_needed = -8;
+-      }
+-    }
+-
+-  int bit;
+-  uint32_t scaled_range = range << 7;
+-  if (value >= scaled_range)
+-    {
+-      value -= scaled_range;
+-      bit=1;
+-    }
+-  else
+-    {
+-      bit=0;
+-    }
+-
+-  logtrace(LogCABAC,"[%3d] -> bit %d  r:%x v:%x\n", logcnt, bit, range, value);
+-#ifdef DE265_LOG_TRACE
+-  logcnt++;
+-#endif
+-
+-  return bit;
+-#endif
+-}
+-
+-
+ int  CABAC_decoder::decode_TU_bypass(int cMax)
+ {
+   for (int i=0;i<cMax;i++)
+@@ -484,74 +216,6 @@ int  CABAC_decoder::decode_TU(int cMax, context_model* model)
+   return cMax;
+ }
+ 
+-
+-int  CABAC_decoder::decode_FL_bypass_parallel(int nBits)
+-{
+-  logtrace(LogCABAC,"[%3d] bypass group r:%x v:%x (nBits=%d)\n",logcnt,
+-           range, value, nBits);
+-
+-  value <<= nBits;
+-  bits_needed+=nBits;
+-
+-  if (bits_needed >= 0)
+-    {
+-      if (bitstream_end > bitstream_curr) {
+-        int input = *bitstream_curr++;
+-        input <<= bits_needed;
+-
+-        bits_needed -= 8;
+-        value |= input;
+-      }
+-    }
+-
+-  uint32_t scaled_range = range << 7;
+-  int v = value / scaled_range;
+-  if (unlikely(v>=(1<<nBits))) { v=(1<<nBits)-1; } // may happen with broken bitstreams
+-  value -= v * scaled_range;
+-
+-  logtrace(LogCABAC,"[%3d] -> value %d  r:%x v:%x\n", logcnt+nBits-1,
+-           v, range, value);
+-
+-#ifdef DE265_LOG_TRACE
+-  logcnt+=nBits;
+-#endif
+-
+-  return v;
+-}
+-
+-
+-uint32_t  CABAC_decoder::decode_FL_bypass(int nBits)
+-{
+-  uint32_t v=0;
+-
+-  if (likely(nBits<=8)) {
+-    if (nBits==0) {
+-      return 0;
+-    }
+-    // we could use decode_bypass() for a single bit, but this seems to be slower
+-#if 0
+-    else if (nBits==1) {
+-      v = decode_bypass();
+-    }
+-#endif
+-    else {
+-      v = decode_FL_bypass_parallel(nBits);
+-    }
+-  }
+-  else {
+-    v = decode_FL_bypass_parallel(8);
+-    nBits-=8;
+-
+-    while (nBits--) {
+-      v <<= 1;
+-      v |= decode_bypass();
+-    }
+-  }
+-  logtrace(LogCABAC,"      -> FL: %d\n", v);
+-
+-  return v;
+-}
+-
+ int  CABAC_decoder::decode_TR_bypass(int cRiceParam, int cTRMax)
+ {
+   int prefix = decode_TU_bypass(cTRMax>>cRiceParam);
+@@ -890,7 +554,7 @@ void CABAC_encoder_bitstream::write_CABAC_bit(int modelIdx, int bin)
+   encBinCnt++;
+ #endif
+ 
+-  uint32_t LPS = LPS_table[model->state][ ( range >> 6 ) - 4 ];
++  uint32_t LPS = cabac_LPS_table[model->state][ ( range >> 6 ) - 4 ];
+   range -= LPS;
+ 
+   if (bin != model->MPSbit)
+--- a/cabac.h
++++ b/cabac.h
+@@ -23,33 +23,141 @@
+ 
+ #include <stdint.h>
+ #include "contextmodel.h"
++#include <stddef.h>
++#include <stdint.h>
++#ifdef _MSC_VER
++#include <intrin.h>
++#endif
++
+ 
++extern const uint8_t cabac_LPS_table[64][4];
++extern const uint8_t cabac_transition[256];
+ 
++#ifdef _MSC_VER
++#define CABAC_INLINE __forceinline
++#else
++#define CABAC_INLINE inline __attribute__((always_inline))
++#endif
++
++// Captare's: the standard's 9 bits with more of the stream after them, so that a range is
++// compared where the value is instead of moving the value for every bit, and four bytes are
++// taken in at once.
+ class CABAC_decoder {
+ public:
+   void init(uint8_t* bitstream, int length);
+   void init_CABAC();
+   int  decode_bit(context_model* model);
+   int  decode_TU(int cMax, context_model* model);
+-  int  decode_term_bit();
+-
+-  int  decode_bypass();
+-  void align_bypass();
+   int  decode_TU_bypass(int cMax);
+-  uint32_t  decode_FL_bypass(int nBits);
+   int  decode_TR_bypass(int cRiceParam, int cTRMax);
+   uint32_t  decode_EGk_bypass(int k);
+ 
++  // After a terminating bit: bitstream_curr is put behind the last byte used.
++  void end_run();
++
++  CABAC_INLINE int decode_bit_inline(context_model* model)
++  {
++    uint8_t* m = reinterpret_cast<uint8_t*>(model);
++    const uint32_t packed = *m;
++    const uint32_t lps = cabac_LPS_table[packed >> 1][(range >> 6) & 3];
++    const uint32_t mps = range - lps;
++    const uint64_t scaled = static_cast<uint64_t>(mps) << bits;
++    const uint32_t other = value >= scaled ? 0xFF : 0;       // the less probable bit
++    value -= scaled & (0 - static_cast<uint64_t>(other & 1));
++    range = other ? lps : mps;
++    const uint32_t state = packed ^ other;
++    *m = cabac_transition[state];
++    const int shift = leading_zeros(range) - 23;
++    range <<= shift;
++    bits -= shift;
++    if (bits < 16) { refill(); }
++    return state & 1;
++  }
++
++  CABAC_INLINE int decode_bypass()
++  {
++    const int bit = bypass_bit();
++    if (bits < 16) { refill(); }
++    return bit;
++  }
++
++  CABAC_INLINE uint32_t decode_FL_bypass(int nBits)
++  {
++    uint32_t v = 0;
++    while (nBits > 16) {
++      for (int i=0;i<16;i++) { v = v*2 + bypass_bit(); }
++      if (bits < 16) { refill(); }
++      nBits -= 16;
++    }
++    for (int i=0;i<nBits;i++) { v = v*2 + bypass_bit(); }
++    if (bits < 16) { refill(); }
++    return v;
++  }
++
++  int decode_term_bit()
++  {
++    range -= 2;
++    if (value >= static_cast<uint64_t>(range) << bits) { return 1; }
++    if (range < 256) {
++      range <<= 1;
++      bits--;
++      if (bits < 16) { refill(); }
++    }
++    return 0;
++  }
++
++  /* (9.3.4.3.6) Alignment process prior to aligned bypass decoding. Invoked before the
++     bypass-coded coeff_sign_flag / coeff_abs_level_remaining of a sub-block carrying escape
++     data when cabac_bypass_alignment_enabled_flag is set. Bypass decoding leaves
++     ivlCurrRange untouched, so a single call covers the whole run of bypass bins after it.
++  */
++  void align_bypass() { range = 256; }
++
+   uint8_t* bitstream_start = nullptr;
+   uint8_t* bitstream_curr = nullptr;
+   uint8_t* bitstream_end = nullptr;
++  uint8_t* run_start = nullptr;   // where init_CABAC() began
+ 
+ private:
++  uint64_t value = 0;
+   uint32_t range = 0;
+-  uint32_t value = 0;
+-  int16_t  bits_needed = 0;
++  int      bits = 0;              // in value, after the standard's 9: at least 16 between calls
++  uint32_t zeros = 0;             // bytes taken from beyond the end
++
++  static CABAC_INLINE int leading_zeros(uint32_t v)
++  {
++#ifdef _MSC_VER
++    unsigned long i;
++    _BitScanReverse(&i, v);
++    return 31 - static_cast<int>(i);
++#else
++    return __builtin_clz(v);
++#endif
++  }
++
++  CABAC_INLINE uint32_t bypass_bit()
++  {
++    bits--;
++    const uint64_t scaled = static_cast<uint64_t>(range) << bits;
++    const uint32_t bit = value >= scaled;
++    value -= scaled & (0 - static_cast<uint64_t>(bit));
++    return bit;
++  }
++
++  CABAC_INLINE void refill()
++  {
++    if (bitstream_end - bitstream_curr >= 4) {
++      const uint8_t* p = bitstream_curr;
++      value = value << 32 | static_cast<uint32_t>(p[0]) << 24 | static_cast<uint32_t>(p[1]) << 16 | static_cast<uint32_t>(p[2]) << 8 | p[3];
++      bitstream_curr += 4;
++      bits += 32;
++    }
++    else {
++      refill_at_end();
++    }
++  }
+ 
+-  int  decode_FL_bypass_parallel(int nBits);
++  void refill_at_end();
+ };
+ 
+ 
+--- a/deblock.cc
++++ b/deblock.cc
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include "deblock.h"
++#include <string.h>
+ #include "util.h"
+ #include "transform.h"
+ #include "de265.h"
+@@ -258,16 +259,18 @@ void derive_boundaryStrength(de265_image* img, bool vertical, int yStart,int yEn
+   //int TUShift = img->get_sps().Log2MinTrafoSize;
+   //int TUStride= img->get_sps().PicWidthInTbsY;
+ 
+-  for (int y=yStart;y<yEnd;y+=yIncr)
++  const int ctbMask = img->get_sps().CtbSizeY-1;
++
++  for (int y=yStart;y<yEnd;y+=yIncr) {
++    uint8_t* const flags = img->get_deblk_row(y);
++
+     for (int x=xStart;x<xEnd;x+=xIncr) {
++      const uint8_t edgeFlags = flags[x];
++      if (!(edgeFlags & (edgeMask | DEBLOCK_BS_MASK))) continue;
++
+       int xDi = x<<2;
+       int yDi = y<<2;
+ 
+-      logtrace(LogDeblock,"%d %d %s = %s\n",xDi,yDi, vertical?"Vertical":"Horizontal",
+-               (img->get_deblk_flags(xDi,yDi) & edgeMask) ? "edge" : "...");
+-
+-      uint8_t edgeFlags = img->get_deblk_flags(xDi,yDi);
+-
+       if (edgeFlags & edgeMask) {
+         bool p_is_intra_pred = (img->get_pred_mode(xDi-xOffs, yDi-yOffs) == MODE_INTRA);
+         bool q_is_intra_pred = (img->get_pred_mode(xDi,       yDi      ) == MODE_INTRA);
+@@ -294,6 +297,12 @@ void derive_boundaryStrength(de265_image* img, bool vertical, int yStart,int yEn
+             const PBMotion& mviP = img->get_mv_info(xDiOpp,yDiOpp);
+             const PBMotion& mviQ = img->get_mv_info(xDi   ,yDi);
+ 
++            // The same motion in the same block, as at most transform edges, makes no edge.
++            if (memcmp(&mviP,&mviQ,sizeof(PBMotion))==0 && ((vertical ? xDi : yDi) & ctbMask)) {
++              flags[x] = edgeFlags & ~DEBLOCK_BS_MASK;
++              continue;
++            }
++
+             slice_segment_header* shdrP = img->get_SliceHeader(xDiOpp,yDiOpp);
+             slice_segment_header* shdrQ = img->get_SliceHeader(xDi   ,yDi);
+ 
+@@ -380,6 +389,7 @@ void derive_boundaryStrength(de265_image* img, bool vertical, int yStart,int yEn
+         img->set_deblk_bS(xDi,yDi, 0);
+       }
+     }
++  }
+ }
+ 
+ 
+@@ -427,49 +437,21 @@ void edge_filtering_luma_internal(de265_image* img, bool vertical,
+   xEnd = std::min(xEnd,img->get_deblk_width());
+   yEnd = std::min(yEnd,img->get_deblk_height());
+ 
+-  for (int y=yStart;y<yEnd;y+=yIncr)
++  // from one sample to the next across the edge, and along it
++  const ptrdiff_t across = vertical ? 1 : stride;
++  const ptrdiff_t along  = vertical ? stride : 1;
++
++  for (int y=yStart;y<yEnd;y+=yIncr) {
++    const uint8_t* const flags = img->get_deblk_row(y);
++
+     for (int x=xStart;x<xEnd;x+=xIncr) {
+       // x;y in deblocking units (4x4 pixels)
+ 
++      const int bS = flags[x] & DEBLOCK_BS_MASK;
++      if (bS==0) continue;
++
+       int xDi = x<<2; // *4 -> pixel resolution
+       int yDi = y<<2; // *4 -> pixel resolution
+-      int bS = img->get_deblk_bS(xDi,yDi);
+-
+-      //printf("x,y:%d,%d  xDi,yDi:%d,%d\n",x,y,xDi,yDi);
+-
+-      logtrace(LogDeblock,"deblock POC=%d %c --- x:%d y:%d bS:%d---\n",
+-               img->PicOrderCntVal,vertical ? 'V':'H',xDi,yDi,bS);
+-
+-#if 0
+-      {
+-        uint8_t* ptr = img->y + stride*yDi + xDi;
+-
+-        for (int dy=-4;dy<4;dy++) {
+-          for (int dx=-4;dx<4;dx++) {
+-            printf("%02x ", ptr[dy*stride + dx]);
+-            if (dx==-1) printf("| ");
+-          }
+-          printf("\n");
+-          if (dy==-1) printf("-------------------------\n");
+-        }
+-      }
+-#endif
+-
+-#if 0
+-      if (!vertical)
+-        {
+-          uint8_t* ptr = img->y + stride*yDi + xDi;
+-
+-          for (int dy=-4;dy<4;dy++) {
+-            for (int dx=0;dx<4;dx++) {
+-              printf("%02x ", ptr[dy*stride + dx]);
+-              if (dx==-1) printf("| ");
+-            }
+-            printf("\n");
+-            if (dy==-1) printf("-------------------------\n");
+-          }
+-        }
+-#endif
+ 
+       if (bS>0) {
+ 
+@@ -477,38 +459,13 @@ void edge_filtering_luma_internal(de265_image* img, bool vertical,
+ 
+         pixel_t* ptr = img->get_image_plane_at_pos_NEW<pixel_t>(0, xDi,yDi);
+ 
+-        pixel_t q[4][4], p[4][4];
+-        for (int k=0;k<4;k++)
+-          for (int i=0;i<4;i++)
+-            {
+-              if (vertical) {
+-                q[k][i] = ptr[ i  +k*stride];
+-                p[k][i] = ptr[-i-1+k*stride];
+-              }
+-              else {
+-                q[k][i] = ptr[k + i   *stride];
+-                p[k][i] = ptr[k -(i+1)*stride];
+-              }
+-            }
+-
+-#if 0
+-        for (int k=0;k<4;k++)
+-          {
+-            for (int i=0;i<4;i++)
+-              {
+-                printf("%02x ", p[k][3-i]);
+-              }
+-
+-            printf("| ");
+-
+-            for (int i=0;i<4;i++)
+-              {
+-                printf("%02x ", q[k][i]);
+-              }
+-            printf("\n");
++        // the first and the last line across the edge decide
++        int q[4][4], p[4][4];
++        for (int k=0;k<4;k+=3)
++          for (int i=0;i<4;i++) {
++            q[k][i] = ptr[k*along + i*across];
++            p[k][i] = ptr[k*along - (i+1)*across];
+           }
+-#endif
+-
+ 
+         int QP_Q = img->get_QPY(xDi,yDi);
+         int QP_P = (vertical ?
+@@ -602,6 +559,7 @@ void edge_filtering_luma_internal(de265_image* img, bool vertical,
+         }
+       }
+     }
++  }
+ }
+ 
+ 
+--- a/decctx.cc
++++ b/decctx.cc
+@@ -143,6 +143,8 @@ decoder_context::decoder_context()
+ 
+ decoder_context::~decoder_context()
+ {
++  abandon_pictures();
++
+   while (!image_units.empty()) {
+     delete image_units.back();
+     image_units.pop_back();
+@@ -178,6 +180,8 @@ de265_error decoder_context::start_thread_pool(int nThreads)
+ 
+ void decoder_context::stop_thread_pool()
+ {
++  abandon_pictures();
++
+   if (get_num_worker_threads()>0) {
+     //flush_thread_pool(&ctx->thread_pool);
+     thread_pool_.stop();
+@@ -187,6 +191,8 @@ void decoder_context::stop_thread_pool()
+ 
+ void decoder_context::reset()
+ {
++  abandon_pictures();
++
+   if (num_worker_threads>0) {
+     //flush_thread_pool(&ctx->thread_pool);
+     thread_pool_.stop();
+@@ -254,6 +260,8 @@ void base_context::set_acceleration_functions(enum de265_acceleration l)
+   // fill scalar functions first (so that function table is completely filled)
+ 
+   init_acceleration_functions_fallback(&acceleration);
++  void captare_de265_acceleration(acceleration_functions*);
++  captare_de265_acceleration(&acceleration);
+ 
+ 
+   // override functions with optimized variants
+@@ -325,38 +333,6 @@ void decoder_context::init_thread_context(thread_context* tctx)
+ }
+ 
+ 
+-void decoder_context::add_task_decode_CTB_row(thread_context* tctx,
+-                                              bool firstSliceSubstream,
+-                                              uint16_t ctbRow)
+-{
+-  thread_task_ctb_row* task = new thread_task_ctb_row;
+-  task->firstSliceSubstream = firstSliceSubstream;
+-  task->tctx = tctx;
+-  task->debug_startCtbRow = ctbRow;
+-  tctx->task = task;
+-
+-  thread_pool_.add_task(task);
+-
+-  tctx->imgunit->tasks.push_back(task);
+-}
+-
+-
+-void decoder_context::add_task_decode_slice_segment(thread_context* tctx, bool firstSliceSubstream,
+-                                                    uint16_t ctbx, uint16_t ctby)
+-{
+-  thread_task_slice_segment* task = new thread_task_slice_segment;
+-  task->firstSliceSubstream = firstSliceSubstream;
+-  task->tctx = tctx;
+-  task->debug_startCtbX = ctbx;
+-  task->debug_startCtbY = ctby;
+-  tctx->task = task;
+-
+-  thread_pool_.add_task(task);
+-
+-  tctx->imgunit->tasks.push_back(task);
+-}
+-
+-
+ de265_error decoder_context::read_vps_NAL(bitreader& reader)
+ {
+   logdebug(LogHeaders,"---> read VPS\n");
+@@ -618,95 +594,22 @@ template <class T> void pop_front(std::vector<T>& vec)
+ }
+ 
+ 
++// A picture is given to a thread once the next one begins, or the stream ends.
+ de265_error decoder_context::decode_some(bool* did_work)
+ {
+-  de265_error err = DE265_OK;
+-
+   *did_work = false;
+ 
+-  if (image_units.empty()) { return DE265_OK; }  // nothing to do
+-
+-
+-  // decode something if there is work to do
+-
+-  if ( ! image_units.empty() ) { // && ! image_units[0]->slice_units.empty() ) {
+-
+-    image_unit* imgunit = image_units[0];
+-    slice_unit* sliceunit = imgunit->get_next_unprocessed_slice_segment();
+-
+-    if (sliceunit != nullptr) {
+-
+-      //pop_front(imgunit->slice_units);
+-
+-      if (sliceunit->flush_reorder_buffer) {
+-        dpb.flush_reorder_buffer();
+-      }
+-
+-      *did_work = true;
+-
+-      //err = decode_slice_unit_sequential(imgunit, sliceunit);
+-      err = decode_slice_unit_parallel(imgunit, sliceunit);
+-      if (err) {
+-        return err;
+-      }
+-
+-      //delete sliceunit;
+-    }
+-  }
+-
+-
+-
+-  // if we decoded all slices of the current image and there will not
+-  // be added any more slices to the image, output the image
+-
+-  if ( ( image_units.size()>=2 && image_units[0]->all_slice_segments_processed()) ||
+-       ( image_units.size()>=1 && image_units[0]->all_slice_segments_processed() &&
+-         nal_parser.number_of_NAL_units_pending()==0 &&
+-         (nal_parser.is_end_of_stream() || nal_parser.is_end_of_frame()) )) {
+-
+-    image_unit* imgunit = image_units[0];
+-
+-    *did_work=true;
+-
+-
+-    // mark all CTBs as decoded even if they are not, because faulty input
+-    // streams could miss part of the picture
+-    // TODO: this will not work when slice decoding is parallel to post-filtering,
+-    // so we will have to replace this with keeping track of which CTB should have
+-    // been decoded (but aren't because of the input stream being faulty)
+-
+-    imgunit->img->mark_all_CTB_progress(CTB_PROGRESS_PREFILTER);
+-
+-
+-
+-    // run post-processing filters (deblocking & SAO)
+-
+-    if (img->decctx->num_worker_threads)
+-      run_postprocessing_filters_parallel(imgunit);
+-    else
+-      run_postprocessing_filters_sequential(imgunit->img);
+-
+-    // process suffix SEIs
+-
+-    for (size_t i=0;i<imgunit->suffix_SEIs.size();i++) {
+-      const sei_message& sei = imgunit->suffix_SEIs[i];
+-
+-      err = process_sei(&sei, imgunit->img);
+-      if (err != DE265_OK)
+-        break;
+-    }
+-
+-
+-    push_picture_to_output_queue(imgunit);
+-
+-    // remove just decoded image unit from queue
+-
+-    delete imgunit;
+-
++  if (image_units.size()>=2 ||
++      (image_units.size()==1 &&
++       nal_parser.number_of_NAL_units_pending()==0 &&
++       (nal_parser.is_end_of_stream() || nal_parser.is_end_of_frame()))) {
++    image_unit* unit = image_units[0];
+     pop_front(image_units);
++    give_picture(unit);
++    *did_work = true;
+   }
+ 
+-  return err;
++  return DE265_OK;
+ }
+ 
+ 
+@@ -722,8 +625,6 @@ de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
+          imgunit->img);
+   */
+ 
+-  remove_images_from_dpb(sliceunit->shdr->RemoveReferencesList);
+-
+   if (sliceunit->shdr->slice_segment_address >= imgunit->img->get_pps().scan->CtbAddrRStoTS.size()) {
+     return DE265_ERROR_CTB_OUTSIDE_IMAGE_AREA;
+   }
+@@ -752,8 +653,8 @@ de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
+ 
+   if (imgunit->img->get_pps().entropy_coding_sync_enabled_flag &&
+       sliceunit->shdr->first_slice_segment_in_pic_flag) {
+-    imgunit->ctx_models.resize( (img->get_sps().PicHeightInCtbsY-1) ); //* CONTEXT_MODEL_TABLE_LENGTH );
+-    imgunit->StatCoeff_models.assign( (img->get_sps().PicHeightInCtbsY-1), {{0,0,0,0}} );
++    imgunit->ctx_models.resize( (imgunit->img->get_sps().PicHeightInCtbsY-1) ); //* CONTEXT_MODEL_TABLE_LENGTH );
++    imgunit->StatCoeff_models.assign( (imgunit->img->get_sps().PicHeightInCtbsY-1), {{0,0,0,0}} );
+   }
+ 
+   sliceunit->nThreads=1;
+@@ -766,376 +667,6 @@ de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
+ }
+ 
+ 
+-void decoder_context::mark_whole_slice_as_processed(image_unit* imgunit,
+-                                                    slice_unit* sliceunit,
+-                                                    int progress)
+-{
+-  //printf("mark whole slice\n");
+-
+-
+-  // mark all CTBs upto the next slice segment as processed
+-
+-  slice_unit* nextSegment = imgunit->get_next_slice_segment(sliceunit);
+-  if (nextSegment) {
+-    /*
+-    printf("mark whole slice between %d and %d\n",
+-           sliceunit->shdr->slice_segment_address,
+-           nextSegment->shdr->slice_segment_address);
+-    */
+-
+-    for (uint32_t ctb=sliceunit->shdr->slice_segment_address;
+-         ctb < nextSegment->shdr->slice_segment_address;
+-         ctb++)
+-      {
+-        if (ctb >= imgunit->img->number_of_ctbs())
+-          break;
+-
+-        imgunit->img->ctb_progress[ctb].set_progress(progress);
+-      }
+-  }
+-}
+-
+-
+-de265_error decoder_context::decode_slice_unit_parallel(image_unit* imgunit,
+-                                                        slice_unit* sliceunit)
+-{
+-  de265_error err = DE265_OK;
+-
+-  remove_images_from_dpb(sliceunit->shdr->RemoveReferencesList);
+-
+-  /*
+-  printf("-------- decode --------\n");
+-  printf("IMAGE UNIT %p\n",imgunit);
+-  sliceunit->shdr->dump_slice_segment_header(sliceunit->ctx, 1);
+-  imgunit->dump_slices();
+-  */
+-
+-  de265_image* img = imgunit->img;
+-  const pic_parameter_set& pps = img->get_pps();
+-
+-  sliceunit->state = slice_unit::InProgress;
+-
+-  bool use_WPP = (img->decctx->num_worker_threads > 0 &&
+-                  pps.entropy_coding_sync_enabled_flag);
+-
+-  bool use_tiles = (img->decctx->num_worker_threads > 0 &&
+-                    pps.tiles_enabled_flag);
+-
+-
+-  // TODO: remove this warning later when we do frame-parallel decoding
+-  if (img->decctx->num_worker_threads > 0 &&
+-      pps.entropy_coding_sync_enabled_flag == false &&
+-      pps.tiles_enabled_flag == false) {
+-
+-    img->decctx->add_warning(DE265_WARNING_NO_WPP_CANNOT_USE_MULTITHREADING, true);
+-  }
+-
+-
+-  // If this is the first slice segment, mark all CTBs before this as processed
+-  // (the real first slice segment could be missing).
+-
+-  if (imgunit->is_first_slice_segment(sliceunit)) {
+-    slice_segment_header* shdr = sliceunit->shdr;
+-    int firstCTB = shdr->slice_segment_address;
+-
+-    for (int ctb=0;ctb<firstCTB;ctb++) {
+-      //printf("mark pre progress %d\n",ctb);
+-      img->ctb_progress[ctb].set_progress(CTB_PROGRESS_PREFILTER);
+-    }
+-  }
+-
+-
+-  // if there is a previous slice that has been completely decoded,
+-  // mark all CTBs until the start of this slice as completed
+-
+-  //printf("this slice: %p\n",sliceunit);
+-  slice_unit* prevSlice = imgunit->get_prev_slice_segment(sliceunit);
+-  //if (prevSlice) printf("prev slice state: %d\n",prevSlice->state);
+-  if (prevSlice && prevSlice->state == slice_unit::Decoded) {
+-    mark_whole_slice_as_processed(imgunit,prevSlice,CTB_PROGRESS_PREFILTER);
+-  }
+-
+-
+-  // TODO: even though we cannot split this into several tasks, we should run it
+-  // as a background thread
+-  if (!use_WPP && !use_tiles) {
+-    //printf("SEQ\n");
+-    err = decode_slice_unit_sequential(imgunit, sliceunit);
+-    sliceunit->state = slice_unit::Decoded;
+-    mark_whole_slice_as_processed(imgunit,sliceunit,CTB_PROGRESS_PREFILTER);
+-    return err;
+-  }
+-
+-
+-  if (use_WPP && use_tiles) {
+-    // TODO: this is not allowed ... output some warning or error
+-
+-    return DE265_WARNING_PPS_HEADER_INVALID;
+-  }
+-
+-
+-  if (use_WPP) {
+-    //printf("WPP\n");
+-    err = decode_slice_unit_WPP(imgunit, sliceunit);
+-    sliceunit->state = slice_unit::Decoded;
+-    mark_whole_slice_as_processed(imgunit,sliceunit,CTB_PROGRESS_PREFILTER);
+-    return err;
+-  }
+-  else if (use_tiles) {
+-    //printf("TILE\n");
+-    err = decode_slice_unit_tiles(imgunit, sliceunit);
+-    sliceunit->state = slice_unit::Decoded;
+-    mark_whole_slice_as_processed(imgunit,sliceunit,CTB_PROGRESS_PREFILTER);
+-    return err;
+-  }
+-
+-  assert(false);
+-  return err;
+-}
+-
+-
+-de265_error decoder_context::decode_slice_unit_WPP(image_unit* imgunit,
+-                                                   slice_unit* sliceunit)
+-{
+-  de265_error err = DE265_OK;
+-
+-  de265_image* img = imgunit->img;
+-  slice_segment_header* shdr = sliceunit->shdr;
+-  const pic_parameter_set& pps = img->get_pps();
+-
+-  uint16_t nRows = shdr->num_entry_point_offsets +1;
+-  uint16_t ctbsWidth = img->get_sps().PicWidthInCtbsY;
+-
+-
+-  assert(img->num_threads_active() == 0);
+-
+-
+-  // reserve space to store entropy coding context models for each CTB row
+-
+-  if (shdr->first_slice_segment_in_pic_flag) {
+-    // reserve space for nRows-1 because we don't need to save the CABAC model in the last CTB row
+-    imgunit->ctx_models.resize( (img->get_sps().PicHeightInCtbsY-1) ); //* CONTEXT_MODEL_TABLE_LENGTH );
+-    imgunit->StatCoeff_models.assign( (img->get_sps().PicHeightInCtbsY-1), {{0,0,0,0}} );
+-  }
+-
+-
+-  sliceunit->allocate_thread_contexts(nRows);
+-
+-
+-  // first CTB in this slice
+-  uint32_t ctbAddrRS = shdr->slice_segment_address;
+-  uint16_t ctbRow    = ctbAddrRS / ctbsWidth;
+-
+-  if (ctbRow + nRows > img->get_sps().PicHeightInCtbsY) {
+-    return DE265_WARNING_SLICEHEADER_INVALID;
+-  }
+-
+-  // Reset the decoding progress of all CTBs that the row tasks of this slice
+-  // segment are going to decode (from its first CTB to the end of its last
+-  // CTB row). Their progress may already be marked as finished, e.g. by a
+-  // preceding slice segment whose entry points claimed more rows than its
+-  // data covered, because a row task marks the rest of its row as finished
+-  // when it fails. Stale progress would let the row tasks of this slice
+-  // segment skip waiting for the row above and race with each other on the
+-  // CTB metadata and the reconstructed pixels. No task is running on the
+-  // image at this point (asserted above), so nobody can be waiting on the
+-  // CTBs that are reset here.
+-  {
+-    uint32_t endCtb = std::min<uint32_t>((uint32_t)(ctbRow + nRows) * ctbsWidth,
+-                                         img->number_of_ctbs());
+-    for (uint32_t ctb = ctbAddrRS; ctb < endCtb; ctb++) {
+-      img->ctb_progress[ctb].reset(CTB_PROGRESS_NONE);
+-    }
+-  }
+-
+-  for (uint16_t entryPt=0;entryPt<nRows;entryPt++) {
+-    // entry points other than the first start at CTB rows
+-    if (entryPt>0) {
+-      ctbRow++;
+-      ctbAddrRS = ctbRow * ctbsWidth;
+-    }
+-    else if (nRows>1 && (ctbAddrRS % ctbsWidth) != 0) {
+-      // If slice segment consists of several WPP rows, each of them
+-      // has to start at a row.
+-
+-      //printf("does not start at start\n");
+-
+-      err = DE265_WARNING_SLICEHEADER_INVALID;
+-      break;
+-    }
+-
+-
+-    // prepare thread context
+-
+-    thread_context* tctx = sliceunit->get_thread_context(entryPt);
+-
+-    tctx->shdr    = shdr;
+-    tctx->decctx  = img->decctx;
+-    tctx->img     = img;
+-    tctx->imgunit = imgunit;
+-    tctx->sliceunit= sliceunit;
+-
+-    if (ctbAddrRS >= pps.scan->CtbAddrRStoTS.size()) {
+-      err = DE265_WARNING_SLICEHEADER_INVALID;
+-      break;
+-    }
+-    tctx->CtbAddrInTS = pps.scan->CtbAddrRStoTS[ctbAddrRS];
+-
+-    init_thread_context(tctx);
+-
+-
+-    // init CABAC
+-
+-    int dataStartIndex;
+-    if (entryPt==0) { dataStartIndex=0; }
+-    else            { dataStartIndex=shdr->entry_point_offset[entryPt-1]; }
+-
+-    int dataEnd;
+-    if (entryPt==nRows-1) dataEnd = sliceunit->reader.bytes_remaining;
+-    else                  dataEnd = shdr->entry_point_offset[entryPt];
+-
+-    if (dataStartIndex<0 || dataEnd>sliceunit->reader.bytes_remaining ||
+-        dataEnd <= dataStartIndex) {
+-      //printf("WPP premature end\n");
+-      err = DE265_ERROR_PREMATURE_END_OF_SLICE;
+-      break;
+-    }
+-
+-    tctx->cabac_decoder.init(&sliceunit->reader.data[dataStartIndex],
+-                             dataEnd-dataStartIndex);
+-
+-    // add task
+-
+-    //printf("start task for ctb-row: %d\n",ctbRow);
+-    img->thread_start(1);
+-    sliceunit->nThreads++;
+-    add_task_decode_CTB_row(tctx, entryPt==0, ctbRow);
+-  }
+-
+-#if 0
+-  for (;;) {
+-    printf("q:%d r:%d b:%d f:%d\n",
+-           img->nThreadsQueued,
+-           img->nThreadsRunning,
+-           img->nThreadsBlocked,
+-           img->nThreadsFinished);
+-
+-    if (img->debug_is_completed()) break;
+-
+-    usleep(1000);
+-  }
+-#endif
+-
+-  img->wait_for_completion();
+-
+-  for (size_t i=0;i<imgunit->tasks.size();i++)
+-    delete imgunit->tasks[i];
+-  imgunit->tasks.clear();
+-
+-  return err;
+-}
+-
+-de265_error decoder_context::decode_slice_unit_tiles(image_unit* imgunit,
+-                                                     slice_unit* sliceunit)
+-{
+-  de265_error err = DE265_OK;
+-
+-  de265_image* img = imgunit->img;
+-  slice_segment_header* shdr = sliceunit->shdr;
+-  const pic_parameter_set& pps = img->get_pps();
+-
+-  uint16_t nTiles = shdr->num_entry_point_offsets +1;
+-  uint16_t ctbsWidth = img->get_sps().PicWidthInCtbsY;
+-
+-
+-  assert(img->num_threads_active() == 0);
+-
+-  sliceunit->allocate_thread_contexts(nTiles);
+-
+-
+-  // first CTB in this slice
+-  uint32_t ctbAddrRS = shdr->slice_segment_address;
+-
+-  // pps.scan->TileIdRS and pps.scan->CtbAddrRStoTS are both sized to PicSizeInCtbsY in
+-  // set_derived_values(), so one bound covers both accesses below.
+-  if (ctbAddrRS >= pps.scan->CtbAddrRStoTS.size()) {
+-    return DE265_WARNING_SLICEHEADER_INVALID;
+-  }
+-  int tileID = pps.scan->TileIdRS[ctbAddrRS];
+-
+-  for (uint16_t entryPt=0;entryPt<nTiles;entryPt++) {
+-    // entry points other than the first start at tile beginnings
+-    if (entryPt>0) {
+-      tileID++;
+-
+-      if (tileID >= pps.num_tile_columns * pps.num_tile_rows) {
+-        err = DE265_WARNING_SLICEHEADER_INVALID;
+-        break;
+-      }
+-
+-      uint16_t ctbX = pps.colBd[tileID % pps.num_tile_columns];
+-      uint16_t ctbY = pps.rowBd[tileID / pps.num_tile_columns];
+-      ctbAddrRS = ctbY * ctbsWidth + ctbX;
+-
+-      if (ctbAddrRS >= pps.scan->CtbAddrRStoTS.size()) {
+-        err = DE265_WARNING_SLICEHEADER_INVALID;
+-        break;
+-      }
+-    }
+-
+-    // set thread context
+-
+-    thread_context* tctx = sliceunit->get_thread_context(entryPt);
+-
+-    tctx->shdr   = shdr;
+-    tctx->decctx = img->decctx;
+-    tctx->img    = img;
+-    tctx->imgunit = imgunit;
+-    tctx->sliceunit= sliceunit;
+-    tctx->CtbAddrInTS = pps.scan->CtbAddrRStoTS[ctbAddrRS];
+-
+-    init_thread_context(tctx);
+-
+-
+-    // init CABAC
+-
+-    int dataStartIndex;
+-    if (entryPt==0) { dataStartIndex=0; }
+-    else            { dataStartIndex=shdr->entry_point_offset[entryPt-1]; }
+-
+-    int dataEnd;
+-    if (entryPt==nTiles-1) dataEnd = sliceunit->reader.bytes_remaining;
+-    else                   dataEnd = shdr->entry_point_offset[entryPt];
+-
+-    if (dataStartIndex<0 || dataEnd>sliceunit->reader.bytes_remaining ||
+-        dataEnd <= dataStartIndex) {
+-      err = DE265_ERROR_PREMATURE_END_OF_SLICE;
+-      break;
+-    }
+-
+-    tctx->cabac_decoder.init(&sliceunit->reader.data[dataStartIndex],
+-                             dataEnd-dataStartIndex);
+-
+-    // add task
+-
+-    //printf("add tiles thread\n");
+-    img->thread_start(1);
+-    sliceunit->nThreads++;
+-    add_task_decode_slice_segment(tctx, entryPt==0,
+-                                  static_cast<uint16_t>(ctbAddrRS % ctbsWidth),
+-                                  static_cast<uint16_t>(ctbAddrRS / ctbsWidth));
+-  }
+-
+-  img->wait_for_completion();
+-
+-  for (size_t i=0;i<imgunit->tasks.size();i++)
+-    delete imgunit->tasks[i];
+-  imgunit->tasks.clear();
+-
+-  return err;
+-}
+-
+-
+ // Ownership: decode_NAL() receives the NAL by moved-in unique_ptr and releases
+ // it on every return path. Parameter-set, SEI and discarded NALs are returned to
+ // the pool directly here; slice NALs are moved into read_slice_NAL(), which
+@@ -1265,6 +796,8 @@ de265_error decoder_context::decode(int* more)
+   // when there are no free image buffers in the DPB, pause decoding
+   // -> output stalled
+ 
++  while (!ctx->dpb.has_free_dpb_picture(false) && ctx->take_back_picture()) { }
++
+   if (!ctx->dpb.has_free_dpb_picture(false)) {
+     if (more) *more = 1;
+     return DE265_ERROR_IMAGE_BUFFER_FULL;
+@@ -1864,58 +1397,6 @@ bool decoder_context::construct_reference_picture_lists(slice_segment_header* hd
+ 
+ 
+ 
+-void decoder_context::run_postprocessing_filters_sequential(de265_image* img)
+-{
+-#if SAVE_INTERMEDIATE_IMAGES
+-    char buf[1000];
+-    sprintf(buf,"pre-lf-%05d.yuv", img->PicOrderCntVal);
+-    write_picture_to_file(img, buf);
+-#endif
+-
+-    if (!img->decctx->param_disable_deblocking) {
+-      apply_deblocking_filter(img);
+-    }
+-
+-#if SAVE_INTERMEDIATE_IMAGES
+-    sprintf(buf,"pre-sao-%05d.yuv", img->PicOrderCntVal);
+-    write_picture_to_file(img, buf);
+-#endif
+-
+-    if (!img->decctx->param_disable_sao) {
+-      apply_sample_adaptive_offset_sequential(img);
+-    }
+-
+-#if SAVE_INTERMEDIATE_IMAGES
+-    sprintf(buf,"sao-%05d.yuv", img->PicOrderCntVal);
+-    write_picture_to_file(img, buf);
+-#endif
+-}
+-
+-
+-void decoder_context::run_postprocessing_filters_parallel(image_unit* imgunit)
+-{
+-  de265_image* img = imgunit->img;
+-
+-  int saoWaitsForProgress = CTB_PROGRESS_PREFILTER;
+-  bool waitForCompletion = false;
+-
+-  if (!img->decctx->param_disable_deblocking) {
+-    add_deblocking_tasks(imgunit);
+-    saoWaitsForProgress = CTB_PROGRESS_DEBLK_H;
+-  }
+-
+-  if (!img->decctx->param_disable_sao) {
+-    waitForCompletion |= add_sao_tasks(imgunit, saoWaitsForProgress);
+-    //apply_sample_adaptive_offset(img);
+-  }
+-
+-  // The original intention was to skip wait_for_completion() if there is no SAO task,
+-  // but it does not work as intended. (TODO: check why)
+-  (void)waitForCompletion;
+-
+-  img->wait_for_completion();
+-}
+-
+ /*
+ void decoder_context::push_current_picture_to_output_queue()
+ {
+--- a/decctx.h
++++ b/decctx.h
+@@ -187,6 +187,8 @@ public:
+ };
+ 
+ 
++#include "de265-frames.h"
++
+ class image_unit
+ {
+ public:
+@@ -260,6 +262,11 @@ public:
+ 
+   std::vector<thread_task*> tasks; // we are the owner
+ 
++  // Captare (de265-frames.cc)
++  std::vector<de265_image*> references; // by their place in the decoded picture buffer; only those it uses
++  picture_rows* rows = nullptr;
++  bool decoded = false;                 // under given_mutex
++
+   /* Saved context models for WPP.
+      There is one saved model for the initialization of each CTB row.
+      The array is unused for non-WPP streams.
+@@ -339,11 +346,16 @@ class decoder_context : public base_context {
+   de265_error decode_some(bool* did_work);
+ 
+   de265_error decode_slice_unit_sequential(image_unit* imgunit, slice_unit* sliceunit);
+-  de265_error decode_slice_unit_parallel(image_unit* imgunit, slice_unit* sliceunit);
+-  de265_error decode_slice_unit_WPP(image_unit* imgunit, slice_unit* sliceunit);
+-  de265_error decode_slice_unit_tiles(image_unit* imgunit, slice_unit* sliceunit);
+ 
+ 
++  // Several pictures at the same time (Captare, de265-frames.cc).
++  void give_picture(image_unit*);
++  void decode_picture(image_unit*);
++  bool take_back_picture();
++  void abandon_pictures();
++  bool next_picture_is_decoded(bool wait);
++  std::atomic<bool> abandoned{false};
++
+   void process_nal_hdr(nal_header*);
+ 
+   bool process_slice_segment_header(slice_segment_header*,
+@@ -424,6 +436,10 @@ class decoder_context : public base_context {
+  private:
+   int num_worker_threads = 0;
+ 
++  std::deque<image_unit*> given;        // to the threads, in the order of the stream
++  std::mutex given_mutex;
++  std::condition_variable given_cond;
++
+ 
+  public:
+   // --- frame dropping ---
+@@ -553,8 +569,6 @@ class decoder_context : public base_context {
+ 
+ 
+   void remove_images_from_dpb(const std::vector<int>& removeImageList);
+-  void run_postprocessing_filters_sequential(struct de265_image* img);
+-  void run_postprocessing_filters_parallel(image_unit* img);
+ };
+ 
+ 
+--- a/image.cc
++++ b/image.cc
+@@ -44,7 +44,7 @@
+ #define MEMORY_PADDING  0
+ #endif
+ 
+-#define STANDARD_ALIGNMENT 16
++#define STANDARD_ALIGNMENT 64
+ 
+ #if defined(__MINGW32__)
+ #define ALLOC_ALIGNED(alignment, size)         __mingw_aligned_malloc((size), (alignment))
+@@ -135,12 +135,24 @@ static int  de265_image_get_buffer(de265_decoder_context* ctx,
+   // the allocation size to a small value while fill_image() later writes the
+   // real (size_t) size -> heap buffer overflow (GHSA-vv8h-932h-7r86).
+   uint8_t* p[3] = { nullptr,nullptr,nullptr };
+-  p[0] = static_cast<uint8_t*>(ALLOC_ALIGNED_16(static_cast<size_t>(luma_height) * luma_bpl + MEMORY_PADDING));
++  auto keep = [img](int c, size_t size) {
++    if (img->kept[c] && img->kept_size[c] != size) {
++      FREE_ALIGNED(img->kept[c]);
++      img->kept[c] = nullptr;
++    }
++    if (!img->kept[c]) {
++      img->kept[c] = static_cast<uint8_t*>(ALLOC_ALIGNED(STANDARD_ALIGNMENT, size));
++      if (img->kept[c]) { memset(img->kept[c], 0, size); }
++    }
++    img->kept_size[c] = size;
++    return img->kept[c];
++  };
++  p[0] = keep(0, static_cast<size_t>(luma_height) * luma_bpl + MEMORY_PADDING);
+   if (p[0]==nullptr) { alloc_failed=true; }
+ 
+   if (img->get_chroma_format() != de265_chroma_mono) {
+-    p[1] = static_cast<uint8_t*>(ALLOC_ALIGNED_16(static_cast<size_t>(chroma_height) * chroma_bpl + MEMORY_PADDING));
+-    p[2] = static_cast<uint8_t*>(ALLOC_ALIGNED_16(static_cast<size_t>(chroma_height) * chroma_bpl + MEMORY_PADDING));
++    p[1] = keep(1, static_cast<size_t>(chroma_height) * chroma_bpl + MEMORY_PADDING);
++    p[2] = keep(2, static_cast<size_t>(chroma_height) * chroma_bpl + MEMORY_PADDING);
+ 
+     if (p[1]==nullptr || p[2]==nullptr) { alloc_failed=true; }
+   }
+@@ -151,11 +163,6 @@ static int  de265_image_get_buffer(de265_decoder_context* ctx,
+   }
+ 
+   if (alloc_failed) {
+-    for (int i=0;i<3;i++)
+-      if (p[i]) {
+-        FREE_ALIGNED(p[i]);
+-      }
+-
+     return 0;
+   }
+ 
+@@ -163,20 +170,13 @@ static int  de265_image_get_buffer(de265_decoder_context* ctx,
+   img->set_image_plane(1, p[1], chroma_stride, nullptr);
+   img->set_image_plane(2, p[2], chroma_stride, nullptr);
+ 
+-  img->fill_image(0,0,0);
+-
+   return 1;
+ }
+ 
+ static void de265_image_release_buffer(de265_decoder_context* ctx,
+                                        de265_image* img, void* userdata)
+ {
+-  for (int i=0;i<3;i++) {
+-    uint8_t* p = img->get_image_plane(i);
+-    if (p) {
+-      FREE_ALIGNED(p);
+-    }
+-  }
++  // (kept: freed with the image)
+ }
+ 
+ 
+@@ -452,6 +452,10 @@ de265_image::~de265_image()
+ {
+   release();
+ 
++  for (int i=0;i<3;i++) {
++    if (kept[i]) { FREE_ALIGNED(kept[i]); }
++  }
++
+   // free progress locks
+ 
+   if (ctb_progress) {
+@@ -771,11 +775,14 @@ void de265_image::set_mv_info(int x,int y, int nPbW,int nPbH, const PBMotion& mv
+ 
+   int stride = pb_info.width_in_units;
+ 
+-  for (int pby=0;pby<hPu;pby++)
+-    for (int pbx=0;pbx<wPu;pbx++)
+-      {
+-        pb_info[ xPu+pbx + (yPu+pby)*stride ] = mv;
+-      }
++  // An own copy: writing the others cannot change it.
++  const PBMotion motion = mv;
++
++  PBMotion* row = &pb_info[ xPu + yPu*stride ];
++  for (int pby=0;pby<hPu;pby++) {
++    for (int pbx=0;pbx<wPu;pbx++) { row[pbx] = motion; }
++    row += stride;
++  }
+ }
+ 
+ 
+--- a/image.h
++++ b/image.h
+@@ -22,6 +22,7 @@
+ #define DE265_IMAGE_H
+ 
+ #ifdef HAVE_CONFIG_H
++#include <limits.h>
+ #include <config.h>
+ #endif
+ 
+@@ -301,7 +302,7 @@ struct de265_image {
+     return get_bit_depth(cIdx)>8;
+   }
+ 
+-  bool can_be_released() const { return PicOutputFlag==false && PicState==UnusedForReference; }
++  bool can_be_released() const { return PicOutputFlag==false && PicState==UnusedForReference && users==0; }
+ 
+ 
+   void add_slice_segment_header(slice_segment_header* shdr) {
+@@ -437,6 +438,20 @@ public:
+ 
+   nal_header nal_hdr;
+ 
++  // --- several pictures at the same time (Captare) ---
++
++  std::atomic<int> users{0};                  // threads that decode it or predict from it
++  std::atomic<int> lines_ready{INT_MAX};      // luma lines that do not change anymore
++  mutable std::mutex lines_mutex;
++  mutable std::condition_variable lines_cond;
++
++  void wait_for_lines(int lines) const;
++  void set_lines_ready(int lines);
++
++  // The memory of the planes stays for the next picture here.
++  uint8_t* kept[3] = { nullptr, nullptr, nullptr };
++  size_t   kept_size[3] = { 0, 0, 0 };
++
+   // --- multi core ---
+ 
+   de265_progress_lock* ctb_progress = nullptr; // ctb_info_size
+@@ -811,6 +826,7 @@ public:
+ 
+   int  get_deblk_width()  const { return deblk_info.width_in_units; }
+   int  get_deblk_height() const { return deblk_info.height_in_units; }
++  uint8_t* get_deblk_row(int y) { return &deblk_info[y*deblk_info.width_in_units]; }
+ 
+   void    set_deblk_flags(int x0,int y0, uint8_t flags)
+   {
+--- a/motion.cc
++++ b/motion.cc
+@@ -37,6 +37,12 @@
+ #endif
+ 
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++# define CAPTARE_SSE2
++# include <emmintrin.h>
++#endif
++
++
+ #define MAX_CU_SIZE 64
+ 
+ 
+@@ -283,6 +289,77 @@ void mc_chroma(const base_context* ctx,
+ 
+ 
+ 
++// Captare's: prediction without fractions and weights, straight from the pictures. Shifting the
++// samples up and, rounded, down again gives the same.
++
++template <class pixel_t>
++static void copy_samples(pixel_t* dst, ptrdiff_t stride,
++                         const pixel_t* a, ptrdiff_t a_stride, int w, int h)
++{
++  for (int y=0;y<h;y++) {
++    memmove(dst, a, w*sizeof(pixel_t));
++    dst += stride;
++    a += a_stride;
++  }
++}
++
++template <class pixel_t>
++static void average_samples(pixel_t* dst, ptrdiff_t stride,
++                            const pixel_t* a, ptrdiff_t a_stride,
++                            const pixel_t* b, ptrdiff_t b_stride, int w, int h)
++{
++  for (int y=0;y<h;y++) {
++    int x = 0;
++#ifdef CAPTARE_SSE2
++    const int step = 16/sizeof(pixel_t);
++    for (;x+step<=w;x+=step) {
++      const __m128i p = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a+x));
++      const __m128i q = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b+x));
++      _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+x), sizeof(pixel_t)==1 ? _mm_avg_epu8(p,q) : _mm_avg_epu16(p,q));
++    }
++#endif
++    for (;x<w;x++) { dst[x] = static_cast<pixel_t>((a[x]+b[x]+1)>>1); }
++    dst += stride;
++    a += a_stride;
++    b += b_stride;
++  }
++}
++
++// False when it is not such a prediction or it reaches beyond a picture.
++template <class pixel_t>
++static bool predict_directly(const seq_parameter_set* sps, int cIdx, int xP,int yP, int w,int h,
++                             const PBMotion* vi, const int predFlag[2], const de265_image* const refPic[2],
++                             pixel_t* dst, ptrdiff_t stride)
++{
++  // positions are in quarters of luma samples
++  const int fracX = (cIdx==0 ? 2 : sps->SubWidthC ==2 ? 3 : 2);
++  const int fracY = (cIdx==0 ? 2 : sps->SubHeightC==2 ? 3 : 2);
++
++  const pixel_t* from[2];
++  ptrdiff_t from_stride[2];
++  int n = 0;
++
++  for (int l=0;l<2;l++) {
++    if (!predFlag[l]) continue;
++    const de265_image* ref = refPic[l];
++    const int mx = vi->mv[l].x, my = vi->mv[l].y;
++    if (!ref || (mx & ((1<<fracX)-1)) || (my & ((1<<fracY)-1))) return false;
++
++    const int x = (xP >> (fracX-2)) + (mx >> fracX);
++    const int y = (yP >> (fracY-2)) + (my >> fracY);
++    if (x<0 || y<0 || x+w > ref->get_width(cIdx) || y+h > ref->get_height(cIdx)) return false;
++
++    from_stride[n] = ref->get_image_stride(cIdx);
++    from[n] = reinterpret_cast<const pixel_t*>(ref->get_image_plane(cIdx)) + x + y*from_stride[n];
++    n++;
++  }
++
++  if (n==2) { average_samples(dst,stride, from[0],from_stride[0], from[1],from_stride[1], w,h); }
++  else      { copy_samples(dst,stride, from[0],from_stride[0], w,h); }
++  return true;
++}
++
++
+ // Fractional sample interpolation (8.5.3.3.3) and weighted sample prediction
+ // (8.5.3.3.4) for one colour plane.
+ //
+@@ -322,6 +399,13 @@ static LIBDE265_ALWAYS_INLINE void generate_inter_prediction_samples_plane(base_
+   void* pixels = img->get_image_plane_at_pos_any_depth(cIdx, xP/SubWidthC, yP/SubHeightC);
+   const ptrdiff_t stride = img->get_image_stride(cIdx);
+ 
++  if (!(shdr->slice_type == SLICE_TYPE_P ? pps->weighted_pred_flag : pps->weighted_bipred_flag) &&
++      (img->high_bit_depth(cIdx) ?
++       predict_directly(sps,cIdx, xP,yP,w,h, vi,predFlag,refPic, static_cast<uint16_t*>(pixels), stride) :
++       predict_directly(sps,cIdx, xP,yP,w,h, vi,predFlag,refPic, static_cast<uint8_t*>(pixels), stride))) {
++    return;
++  }
++
+   // TODO: must predSamples stride really be nCS or can it be something smaller like nPbW?
+   ALIGNED_16(inter_t) predSamples[2 /* LX */][MAX_CU_SIZE* MAX_CU_SIZE];
+ 
+@@ -509,11 +593,11 @@ void generate_inter_prediction_samples(base_context* ctx,
+   for (int l=0;l<2;l++) {
+     if (!predFlag[l]) continue;
+ 
+-    const de265_image* ref = ctx->get_image(shdr->RefPicList[l][vi->refIdx[l]]);
++    const de265_image* ref = shdr->reference(shdr->RefPicList[l][vi->refIdx[l]]);
+ 
+     logtrace(LogMotion, "refIdx: %d -> dpb[%d]\n", vi->refIdx[l], shdr->RefPicList[l][vi->refIdx[l]]);
+ 
+-    if (!ref || ref->PicState == UnusedForReference) {
++    if (!ref || shdr->RefPicList_PicState[l][vi->refIdx[l]] == UnusedForReference) {
+       img->integrity = INTEGRITY_DECODING_ERRORS;
+       ctx->add_warning(DE265_WARNING_NONEXISTING_REFERENCE_PICTURE_ACCESSED, false);
+     }
+@@ -536,6 +620,11 @@ void generate_inter_prediction_samples(base_context* ctx,
+                l,vi->mv[l].x,vi->mv[l].y,ref->PicOrderCntVal);
+ 
+       refPic[l] = ref;
++
++      // Everything the filters reach: four lines more below.
++      if (ref != img) {
++        ref->wait_for_lines(std::min(std::max(yP + nPbH + (vi->mv[l].y >> 2) + 4, 1), ref->get_height(0)));
++      }
+     }
+   }
+ 
+@@ -985,8 +1074,8 @@ void derive_collocated_motion_vectors(base_context* ctx,
+ 
+   // get collocated image and the prediction mode at the collocated position
+ 
+-  assert(ctx->has_image(colPic));
+-  const de265_image* colImg = ctx->get_image(colPic);
++  assert(shdr->reference(colPic));
++  const de265_image* colImg = shdr->reference(colPic);
+ 
+   // check for access outside image area
+ 
+@@ -997,6 +1086,11 @@ void derive_collocated_motion_vectors(base_context* ctx,
+     return;
+   }
+ 
++  if (colImg != img) {
++    const int log2 = img->get_sps().Log2CtbSizeY;
++    colImg->wait_for_lines(std::min(((yColPb >> log2) + 1) << log2, colImg->get_height(0)));
++  }
++
+   enum PredMode predMode = colImg->get_pred_mode(xColPb,yColPb);
+ 
+ 
+@@ -1060,7 +1154,7 @@ void derive_collocated_motion_vectors(base_context* ctx,
+ 
+     for (int rIdx=0; rIdx<shdr->num_ref_idx_l1_active && allRefFramesBeforeCurrentFrame; rIdx++)
+       {
+-        const de265_image* refimg = ctx->get_image(shdr->RefPicList[1][rIdx]);
++        const de265_image* refimg = shdr->reference(shdr->RefPicList[1][rIdx]);
+         int refPOC = refimg->PicOrderCntVal;
+ 
+         if (refPOC > currentPOC) {
+@@ -1072,7 +1166,7 @@ void derive_collocated_motion_vectors(base_context* ctx,
+ 
+     for (int rIdx=0; rIdx<shdr->num_ref_idx_l0_active && allRefFramesBeforeCurrentFrame; rIdx++)
+       {
+-        const de265_image* refimg = ctx->get_image(shdr->RefPicList[0][rIdx]);
++        const de265_image* refimg = shdr->reference(shdr->RefPicList[0][rIdx]);
+         int refPOC = refimg->PicOrderCntVal;
+ 
+         if (refPOC > currentPOC) {
+@@ -1199,7 +1293,7 @@ void derive_temporal_luma_vector_prediction(base_context* ctx,
+ 
+   // check whether collocated reference picture exists
+ 
+-  if (!ctx->has_image(colPic)) {
++  if (!shdr->reference(colPic)) {
+     out_mvLXCol->x = 0;
+     out_mvLXCol->y = 0;
+     *out_availableFlagLXCol = 0;
+@@ -1291,8 +1385,8 @@ void derive_combined_bipredictive_merging_candidates(const base_context* ctx,
+       logtrace(LogMotion,"l0Cand:\n"); logmvcand(l0Cand);
+       logtrace(LogMotion,"l1Cand:\n"); logmvcand(l1Cand);
+ 
+-      const de265_image* img0 = l0Cand.predFlag[0] ? ctx->get_image(shdr->RefPicList[0][l0Cand.refIdx[0]]) : nullptr;
+-      const de265_image* img1 = l1Cand.predFlag[1] ? ctx->get_image(shdr->RefPicList[1][l1Cand.refIdx[1]]) : nullptr;
++      const de265_image* img0 = l0Cand.predFlag[0] ? shdr->reference(shdr->RefPicList[0][l0Cand.refIdx[0]]) : nullptr;
++      const de265_image* img1 = l1Cand.predFlag[1] ? shdr->reference(shdr->RefPicList[1][l1Cand.refIdx[1]]) : nullptr;
+ 
+       if (l0Cand.predFlag[0] && !img0) {
+         return; // TODO error
+@@ -1551,7 +1645,7 @@ void derive_spatial_luma_vector_prediction(base_context* ctx,
+   int refIdxA=-1;
+ 
+   // the POC we want to reference in this PB
+-  const de265_image* tmpimg = ctx->get_image(shdr->RefPicList[X][ refIdxLX ]);
++  const de265_image* tmpimg = shdr->reference(shdr->RefPicList[X][ refIdxLX ]);
+   if (tmpimg==nullptr) { return; }
+   const int referenced_POC = tmpimg->PicOrderCntVal;
+ 
+@@ -1569,12 +1663,12 @@ void derive_spatial_luma_vector_prediction(base_context* ctx,
+ 
+       const de265_image* imgX = nullptr;
+       if (vi.predFlag[X]) {
+-        imgX = ctx->get_image(shdr->RefPicList[X][ vi.refIdx[X] ]);
++        imgX = shdr->reference(shdr->RefPicList[X][ vi.refIdx[X] ]);
+       }
+ 
+       const de265_image* imgY = nullptr;
+       if (vi.predFlag[Y]) {
+-        imgY = ctx->get_image(shdr->RefPicList[Y][ vi.refIdx[Y] ]);
++        imgY = shdr->reference(shdr->RefPicList[Y][ vi.refIdx[Y] ]);
+       }
+ 
+       // check whether the predictor X is available and references the same POC
+@@ -1642,10 +1736,10 @@ void derive_spatial_luma_vector_prediction(base_context* ctx,
+       assert(refIdxA>=0);
+       assert(refPicList>=0);
+ 
+-      const de265_image* refPicA = ctx->get_image(shdr->RefPicList[refPicList][refIdxA ]);
++      const de265_image* refPicA = shdr->reference(shdr->RefPicList[refPicList][refIdxA ]);
+ 
+ #ifdef DE265_LOG_TRACE
+-      const de265_image* refPicX = ctx->get_image(shdr->RefPicList[X][refIdxLX]);
++      const de265_image* refPicX = shdr->reference(shdr->RefPicList[X][refIdxLX]);
+ #endif
+ 
+       //int picStateA = shdr->RefPicList_PicState[refPicList][refIdxA ];
+@@ -1710,12 +1804,12 @@ void derive_spatial_luma_vector_prediction(base_context* ctx,
+ 
+       const de265_image* imgX = nullptr;
+       if (vi.predFlag[X]) {
+-        imgX = ctx->get_image(shdr->RefPicList[X][ vi.refIdx[X] ]);
++        imgX = shdr->reference(shdr->RefPicList[X][ vi.refIdx[X] ]);
+       }
+ 
+       const de265_image* imgY = nullptr;
+       if (vi.predFlag[Y]) {
+-        imgY = ctx->get_image(shdr->RefPicList[Y][ vi.refIdx[Y] ]);
++        imgY = shdr->reference(shdr->RefPicList[Y][ vi.refIdx[Y] ]);
+       }
+ 
+       if (vi.predFlag[X] && imgX && imgX->PicOrderCntVal == referenced_POC) {
+@@ -1790,8 +1884,8 @@ void derive_spatial_luma_vector_prediction(base_context* ctx,
+         assert(refPicList>=0);
+         assert(refIdxB>=0);
+ 
+-        const de265_image* refPicB=ctx->get_image(shdr->RefPicList[refPicList][refIdxB ]);
+-        const de265_image* refPicX=ctx->get_image(shdr->RefPicList[X         ][refIdxLX]);
++        const de265_image* refPicB=shdr->reference(shdr->RefPicList[refPicList][refIdxB ]);
++        const de265_image* refPicX=shdr->reference(shdr->RefPicList[X         ][refIdxLX]);
+ 
+         int isLongTermB = shdr->LongTermRefPic[refPicList][refIdxB ];
+         int isLongTermX = shdr->LongTermRefPic[X         ][refIdxLX];
+--- a/sao.cc
++++ b/sao.cc
+@@ -53,7 +53,7 @@ void apply_sao_internal(de265_image* img, int xCtb,int yCtb,
+   const int width  = img->get_width(cIdx);
+   const int height = img->get_height(cIdx);
+ 
+-  const int ctbSliceAddrRS = img->get_SliceHeader(xC,yC)->SliceAddrRS;
++  const int ctbSliceAddrRS = img->get_SliceHeader(xCtb << sps->Log2CtbSizeY, yCtb << sps->Log2CtbSizeY)->SliceAddrRS;
+ 
+   const int picWidthInCtbs = sps->PicWidthInCtbsY;
+   const int chromashiftW = sps->get_chroma_shift_W(cIdx);
+--- a/slice.cc
++++ b/slice.cc
+@@ -1669,11 +1669,11 @@ static int decode_split_cu_flag(thread_context* tctx,
+ 
+   // decode bit
+ 
+-  logtrace(LogSlice, "# split_cu_flag context=%d R=%x\n", context, tctx->cabac_decoder.range);
++  logtrace(LogSlice, "# split_cu_flag context=%d R=%x\n", context, tctx->cabac_decoder.bitstream_curr);
+ 
+   int bit = tctx->cabac_decoder.decode_bit( &tctx->ctx_model[CONTEXT_MODEL_SPLIT_CU_FLAG + context]);
+ 
+-  logtrace(LogSlice, "> split_cu_flag R=%x, ctx=%d, bit=%d\n", tctx->cabac_decoder.range, context, bit);
++  logtrace(LogSlice, "> split_cu_flag R=%x, ctx=%d, bit=%d\n", tctx->cabac_decoder.bitstream_curr, context, bit);
+ 
+   logtrace(LogSymbols, "$1 split_cu_flag=%d\n", bit);
+ 
+@@ -1700,11 +1700,11 @@ static int decode_cu_skip_flag(thread_context* tctx,
+ 
+   // decode bit
+ 
+-  logtrace(LogSlice, "# cu_skip_flag context=%d R=%x\n", context, tctx->cabac_decoder.range);
++  logtrace(LogSlice, "# cu_skip_flag context=%d R=%x\n", context, tctx->cabac_decoder.bitstream_curr);
+ 
+   int bit = tctx->cabac_decoder.decode_bit( &tctx->ctx_model[CONTEXT_MODEL_CU_SKIP_FLAG + context]);
+ 
+-  logtrace(LogSlice, "> cu_skip_flag R=%x, ctx=%d, bit=%d\n", tctx->cabac_decoder.range, context, bit);
++  logtrace(LogSlice, "> cu_skip_flag R=%x, ctx=%d, bit=%d\n", tctx->cabac_decoder.bitstream_curr, context, bit);
+ 
+   logtrace(LogSymbols, "$1 cu_skip_flag=%d\n", bit);
+ 
+@@ -1887,29 +1887,6 @@ static int decode_cbf_luma(thread_context* tctx,
+ }
+ 
+ 
+-static inline int decode_coded_sub_block_flag(thread_context* tctx,
+-                                              int cIdx,
+-                                              uint8_t coded_sub_block_neighbors)
+-{
+-  logtrace(LogSlice, "# coded_sub_block_flag\n");
+-
+-  // tricky computation of csbfCtx
+-  int csbfCtx = ((coded_sub_block_neighbors & 1) | // right neighbor set  or
+-                 (coded_sub_block_neighbors >> 1)); // bottom neighbor set   -> csbfCtx=1
+-
+-  int ctxIdxInc = csbfCtx;
+-  if (cIdx != 0) {
+-    ctxIdxInc += 2;
+-  }
+-
+-  int bit = tctx->cabac_decoder.decode_bit(
+-                             &tctx->ctx_model[CONTEXT_MODEL_CODED_SUB_BLOCK_FLAG + ctxIdxInc]);
+-
+-  logtrace(LogSymbols, "$1 coded_sub_block_flag=%d\n", bit);
+-  return bit;
+-}
+-
+-
+ static const uint8_t CABAC_QP_DELTA_ABS_ERROR = 0xFF;
+ 
+ static uint8_t decode_cu_qp_delta_abs(thread_context* tctx)
+@@ -2370,111 +2347,6 @@ static int decode_significant_coeff_flag(thread_context* tctx,
+ #endif
+ 
+ 
+-static inline int decode_significant_coeff_flag_lookup(thread_context* tctx,
+-                                                       uint8_t ctxIdxInc)
+-{
+-  logtrace(LogSlice, "# significant_coeff_flag\n");
+-  logtrace(LogSlice, "context: %d\n", ctxIdxInc);
+-
+-  int bit = tctx->cabac_decoder.decode_bit(
+-                             &tctx->ctx_model[CONTEXT_MODEL_SIGNIFICANT_COEFF_FLAG + ctxIdxInc]);
+-
+-  logtrace(LogSymbols, "$1 significant_coeff_flag=%d\n", bit);
+-
+-  return bit;
+-}
+-
+-
+-static inline int decode_coeff_abs_level_greater1(thread_context* tctx,
+-                                                  int cIdx, int i,
+-                                                  bool firstCoeffInSubblock,
+-                                                  bool firstSubblock,
+-                                                  int lastSubblock_greater1Ctx,
+-                                                  int* lastInvocation_greater1Ctx,
+-                                                  int* lastInvocation_coeff_abs_level_greater1_flag,
+-                                                  int* lastInvocation_ctxSet, int c1)
+-{
+-  logtrace(LogSlice, "# coeff_abs_level_greater1\n");
+-
+-  logtrace(LogSlice, "  cIdx:%d i:%d firstCoeffInSB:%d firstSB:%d lastSB>1:%d last>1Ctx:%d lastLev>1:%d lastCtxSet:%d\n", cIdx, i, firstCoeffInSubblock, firstSubblock, lastSubblock_greater1Ctx,
+-           *lastInvocation_greater1Ctx,
+-           *lastInvocation_coeff_abs_level_greater1_flag,
+-           *lastInvocation_ctxSet);
+-
+-  int lastGreater1Ctx;
+-  int greater1Ctx;
+-  int ctxSet;
+-
+-  logtrace(LogSlice, "c1: %d\n", c1);
+-
+-  if (firstCoeffInSubblock) {
+-    // block with real DC -> ctx 0
+-    if (i == 0 || cIdx > 0) { ctxSet = 0; }
+-    else { ctxSet = 2; }
+-
+-    if (firstSubblock) { lastGreater1Ctx = 1; }
+-    else { lastGreater1Ctx = lastSubblock_greater1Ctx; }
+-
+-    if (lastGreater1Ctx == 0) { ctxSet++; }
+-
+-    logtrace(LogSlice, "ctxSet: %d\n", ctxSet);
+-
+-    greater1Ctx = 1;
+-  }
+-  else {
+-    // !firstCoeffInSubblock
+-    ctxSet = *lastInvocation_ctxSet;
+-    logtrace(LogSlice, "ctxSet (old): %d\n", ctxSet);
+-
+-    greater1Ctx = *lastInvocation_greater1Ctx;
+-    if (greater1Ctx > 0) {
+-      int lastGreater1Flag = *lastInvocation_coeff_abs_level_greater1_flag;
+-      if (lastGreater1Flag == 1) greater1Ctx = 0;
+-      else {
+-        /*if (greater1Ctx>0)*/
+-        greater1Ctx++;
+-      }
+-    }
+-  }
+-
+-  ctxSet = c1; // use HM algo
+-
+-  int ctxIdxInc = (ctxSet * 4) + (greater1Ctx >= 3 ? 3 : greater1Ctx);
+-
+-  if (cIdx > 0) { ctxIdxInc += 16; }
+-
+-  int bit = tctx->cabac_decoder.decode_bit(
+-                             &tctx->ctx_model[CONTEXT_MODEL_COEFF_ABS_LEVEL_GREATER1_FLAG + ctxIdxInc]);
+-
+-  *lastInvocation_greater1Ctx = greater1Ctx;
+-  *lastInvocation_coeff_abs_level_greater1_flag = bit;
+-  *lastInvocation_ctxSet = ctxSet;
+-
+-  //logtrace(LogSymbols,"$1 coeff_abs_level_greater1=%d\n",bit);
+-
+-  return bit;
+-}
+-
+-
+-static int decode_coeff_abs_level_greater2(thread_context* tctx,
+-                                           int cIdx, // int i,int n,
+-                                           int ctxSet)
+-{
+-  logtrace(LogSlice, "# coeff_abs_level_greater2\n");
+-
+-  int ctxIdxInc = ctxSet;
+-
+-  if (cIdx > 0) ctxIdxInc += 4;
+-
+-  int bit = tctx->cabac_decoder.decode_bit(
+-                             &tctx->ctx_model[CONTEXT_MODEL_COEFF_ABS_LEVEL_GREATER2_FLAG + ctxIdxInc]);
+-
+-  logtrace(LogSymbols, "$1 coeff_abs_level_greater2=%d\n", bit);
+-
+-  return bit;
+-}
+-
+-
+ #define MAX_PREFIX (15+3)
+ 
+ // Defensive bounds against non-conforming bitstreams. The spec (eq. 9-25 / 9-23) does
+@@ -2486,43 +2358,6 @@ static int decode_coeff_abs_level_greater2(thread_context* tctx,
+ #define MAX_RICE_PARAM 29
+ #define MAX_STAT_COEFF (4 * MAX_RICE_PARAM + 3)  // 119: largest value with /4 <= 29
+ 
+-static int32_t decode_coeff_abs_level_remaining(thread_context* tctx,
+-                                                int cRiceParam)
+-{
+-  logtrace(LogSlice, "# decode_coeff_abs_level_remaining\n");
+-
+-  uint32_t prefix = 0;
+-  while (tctx->cabac_decoder.decode_bypass()) {
+-    prefix++;
+-    if (prefix > MAX_PREFIX) {
+-      return 0; // TODO: error
+-    }
+-  }
+-
+-  // prefix = nb. 1 bits
+-
+-  int32_t value;
+-
+-  if (prefix <= 3) {
+-    // when code only TR part (level < TRMax)
+-
+-    int codeword = tctx->cabac_decoder.decode_FL_bypass( cRiceParam);
+-    value = (prefix << cRiceParam) + codeword;
+-  }
+-  else {
+-    // Suffix coded with EGk. Note that the unary part of EGk is already
+-    // included in the 'prefix' counter above.
+-
+-    int codeword = tctx->cabac_decoder.decode_FL_bypass( prefix - 3 + cRiceParam);
+-    value = (((UINT32_C(1) << (prefix - 3)) + 3 - 1) << cRiceParam) + codeword;
+-  }
+-
+-  logtrace(LogSymbols, "$1 coeff_abs_level_remaining=%d\n", value);
+-
+-  return value;
+-}
+-
+-
+ static int decode_merge_flag(thread_context* tctx)
+ {
+   logtrace(LogSlice, "# merge_flag\n");
+@@ -3068,416 +2903,223 @@ int residual_coding(thread_context* tctx,
+ 
+   // --- find last sub block and last scan pos ---
+ 
+-  int xC, yC;
+-
+   scan_position lastScanP = get_scan_position(LastSignificantCoeffX, LastSignificantCoeffY,
+                                               scanIdx, log2TrafoSize);
+ 
+   int lastScanPos = lastScanP.scanPos;
+   int lastSubBlock = lastScanP.subBlock;
+ 
+-
+-  int sbWidth = 1 << (log2TrafoSize - 2);
++  const int sbWidth = 1 << (log2TrafoSize - 2);
+ 
+   uint8_t coded_sub_block_neighbors[32 / 4 * 32 / 4];
+   memset(coded_sub_block_neighbors, 0, sbWidth * sbWidth);
+ 
+-  int c1 = 1;
+-  bool firstSubblock = true; // for coeff_abs_level_greater1_flag context model
+-  int lastSubblock_greater1Ctx = false; /* for coeff_abs_level_greater1_flag context model
+-                                          (initialization not strictly needed)
+-                                       */
++  int greater1Ctx = 1; // 0 once a coefficient of a sub-block is greater than 1
+ 
+-#ifdef DE265_LOG_TRACE
+-  int16_t TransCoeffLevel[32 * 32];
+-  memset(TransCoeffLevel, 0, sizeof(uint16_t) * 32 * 32);
+-#endif
++  const int CoeffStride = 1 << log2TrafoSize;
+ 
+-  int CoeffStride = 1 << log2TrafoSize;
++  const bool bypassed = tctx->cu_transquant_bypass_flag || tctx->transform_skip_flag[cIdx];
++  const bool persistentRice = sps.range_extension.persistent_rice_adaptation_enabled_flag;
++  const bool alignBypass = sps.range_extension.cabac_bypass_alignment_enabled_flag;
+ 
+-  int lastInvocation_greater1Ctx = 0;
+-  int lastInvocation_coeff_abs_level_greater1_flag = 0;
+-  int lastInvocation_ctxSet = 0;
++  bool mayHideSign = pps.sign_data_hiding_flag && !tctx->cu_transquant_bypass_flag && !tctx->explicit_rdpcm_flag;
++  if (mayHideSign && PredMode == MODE_INTRA && sps.range_extension.implicit_rdpcm_enabled_flag &&
++      tctx->transform_skip_flag[cIdx]) {
++    const int mode = (cIdx == 0 ? img->get_IntraPredMode(x0, y0) : img->get_IntraPredModeC(x0, y0));
++    if (mode == 10 || mode == 26) { mayHideSign = false; }
++  }
+ 
++  // Own copies: what is written through pointers below cannot change them.
+ 
+-  // ----- decode coefficients -----
++  CABAC_decoder cabac = tctx->cabac_decoder;
++  context_model* const models = &tctx->ctx_model[0];
++  context_model* const sigModels = models + CONTEXT_MODEL_SIGNIFICANT_COEFF_FLAG;
++  context_model* const greater1Models = models + CONTEXT_MODEL_COEFF_ABS_LEVEL_GREATER1_FLAG + (cIdx ? 16 : 0);
++  int16_t* const list = tctx->coeffList[cIdx];
++  int16_t* const places = tctx->coeffPos[cIdx];
++  int nCoeff = 0;
+ 
+-  tctx->nCoeff[cIdx] = 0;
++  const bool fixedSigCtx = sps.range_extension.transform_skip_context_enabled_flag && bypassed;
+ 
+ 
+-  // i - subblock index
+-  // n - coefficient index in subblock
++  // ----- decode coefficients -----
+ 
+   for (int i = lastSubBlock; i >= 0; i--) {
+-    position S = ScanOrderSub[i];
+-    int inferSbDcSigCoeffFlag = 0;
+-
+-    logtrace(LogSlice, "sub block scan idx: %d\n", i);
+-
++    const position S = ScanOrderSub[i];
++    const int prevCsbf = coded_sub_block_neighbors[S.x + S.y * sbWidth];
++    bool inferDC = false;
+ 
+-    // --- check whether this sub-block is coded ---
++    // --- check whether this sub-block is coded (first and last always are) ---
+ 
+-    int sub_block_is_coded = 0;
+-
+-    if ((i < lastSubBlock) && (i > 0)) {
+-      sub_block_is_coded = decode_coded_sub_block_flag(tctx, cIdx,
+-                                                       coded_sub_block_neighbors[S.x + S.y * sbWidth]);
+-      inferSbDcSigCoeffFlag = 1;
++    if (i < lastSubBlock && i > 0) {
++      context_model* m = &models[CONTEXT_MODEL_CODED_SUB_BLOCK_FLAG + (prevCsbf ? 1 : 0) + (cIdx ? 2 : 0)];
++      if (!cabac.decode_bit_inline(m)) { continue; }
++      inferDC = true;
+     }
+-    else if (i == 0 || i == lastSubBlock) {
+-      // first (DC) and last sub-block are always coded
+-      // - the first will most probably contain coefficients
+-      // - the last obviously contains the last coded coefficient
+ 
+-      sub_block_is_coded = 1;
+-    }
++    if (S.x > 0) coded_sub_block_neighbors[S.x - 1 + S.y * sbWidth] |= 1;
++    if (S.y > 0) coded_sub_block_neighbors[S.x + (S.y - 1) * sbWidth] |= 2;
+ 
+-    if (sub_block_is_coded) {
+-      if (S.x > 0) coded_sub_block_neighbors[S.x - 1 + S.y * sbWidth] |= 1;
+-      if (S.y > 0) coded_sub_block_neighbors[S.x + (S.y - 1) * sbWidth] |= 2;
+-    }
+ 
++    // --- find significant coefficients in this sub-block ---
+ 
+-    // ----- find significant coefficients in this sub-block -----
++    uint8_t scanPos[16];
++    int n = 0;
+ 
+-    int16_t coeff_value[16];
+-    int8_t coeff_scan_pos[16];
+-    int8_t coeff_sign[16];
+-    int8_t coeff_has_max_base_level[16];
+-    int nCoefficients = 0;
++    const int corner = (S.x << 2) + (S.y << (2 + log2TrafoSize));
++    const uint8_t* const ctxIdxMap = ctxIdxLookup[log2TrafoSize - 2][!!cIdx][!!scanIdx][prevCsbf] + corner;
+ 
++    int pos = 15;
++    if (i == lastSubBlock) {
++      scanPos[n++] = lastScanPos;
++      pos = lastScanPos - 1;
++    }
+ 
+-    if (sub_block_is_coded) {
+-      int x0 = S.x << 2;
+-      int y0 = S.y << 2;
+-
+-      int log2w = log2TrafoSize - 2;
+-      int prevCsbf = coded_sub_block_neighbors[S.x + S.y * sbWidth];
+-      uint8_t* ctxIdxMap = ctxIdxLookup[log2w][!!cIdx][!!scanIdx][prevCsbf];
+-
+-      logdebug(LogSlice, "log2w:%d cIdx:%d scanIdx:%d prevCsbf:%d\n",
+-               log2w, cIdx, scanIdx, prevCsbf);
+-
+-
+-      // set the last coded coefficient in the last subblock
+-
+-      int last_coeff = (i == lastSubBlock) ? lastScanPos - 1 : 15;
+-
+-      if (i == lastSubBlock) {
+-        coeff_value[nCoefficients] = 1;
+-        coeff_has_max_base_level[nCoefficients] = 1;
+-        coeff_scan_pos[nCoefficients] = lastScanPos;
+-        nCoefficients++;
++    if (fixedSigCtx) {
++      context_model* m = &sigModels[cIdx == 0 ? 42 : 16 + 27];
++      for (; pos > 0; pos--) {
++        scanPos[n] = pos;
++        n += cabac.decode_bit_inline(m);
+       }
++    }
++    else {
++      for (; pos > 0; pos--) {
++        scanPos[n] = pos;
++        n += cabac.decode_bit_inline(&sigModels[ctxIdxMap[ScanOrderPos[pos].x + (ScanOrderPos[pos].y << log2TrafoSize)]]);
++      }
++    }
+ 
++    // The first one is inferred when the sub-block is coded without any other.
+ 
+-      // --- decode all coefficients' significant_coeff flags except for the DC coefficient ---
+-
+-      for (int n = last_coeff; n > 0; n--) {
+-        int subX = ScanOrderPos[n].x;
+-        int subY = ScanOrderPos[n].y;
+-        xC = x0 + subX;
+-        yC = y0 + subY;
+-
+-
+-        // for all AC coefficients in sub-block, a significant_coeff flag is coded
+-
+-        int ctxInc;
+-        if (sps.range_extension.transform_skip_context_enabled_flag &&
+-            (tctx->cu_transquant_bypass_flag || tctx->transform_skip_flag[cIdx])) {
+-          ctxInc = (cIdx == 0) ? 42 : (16 + 27);
+-        }
+-        else {
+-          ctxInc = ctxIdxMap[xC + (yC << log2TrafoSize)];
+-        }
+-
+-        logtrace(LogSlice, "trafoSize: %d\n", 1 << log2TrafoSize);
+-
+-        int significant_coeff = decode_significant_coeff_flag_lookup(tctx, ctxInc);
+-
+-        if (significant_coeff) {
+-          coeff_value[nCoefficients] = 1;
+-          coeff_has_max_base_level[nCoefficients] = 1;
+-          coeff_scan_pos[nCoefficients] = n;
+-          nCoefficients++;
+-
+-          // since we have a coefficient in the sub-block,
+-          // we cannot infer the DC coefficient anymore
+-          inferSbDcSigCoeffFlag = 0;
+-        }
++    if (pos == 0) {
++      scanPos[n] = 0;
++      if (inferDC && n == 0) { n = 1; }
++      else {
++        n += cabac.decode_bit_inline(&sigModels[fixedSigCtx ? (cIdx == 0 ? 42 : 16 + 27) : ctxIdxMap[0]]);
+       }
++    }
+ 
++    if (n == 0) { continue; }
+ 
+-      // --- decode DC coefficient significance ---
+ 
+-      if (last_coeff >= 0) // last coded coefficient (always set to 1) is not the DC coefficient
+-      {
+-        if (inferSbDcSigCoeffFlag == 0) {
+-          // if we cannot infert the DC coefficient, it is coded
++    // --- greater-1 and greater-2 flags ---
+ 
+-          int ctxInc;
+-          if (sps.range_extension.transform_skip_context_enabled_flag &&
+-              (tctx->cu_transquant_bypass_flag || tctx->transform_skip_flag[cIdx])) {
+-            ctxInc = (cIdx == 0) ? 42 : (16 + 27);
+-          }
+-          else {
+-            ctxInc = ctxIdxMap[x0 + (y0 << log2TrafoSize)];
+-          }
++    int32_t level[16];
++    for (int c = 0; c < n; c++) { level[c] = 1; }
+ 
+-          int significant_coeff = decode_significant_coeff_flag_lookup(tctx, ctxInc);
++    int ctxSet = (i == 0 || cIdx > 0) ? 0 : 2;
++    if (greater1Ctx == 0) { ctxSet++; }
++    greater1Ctx = 1;
+ 
++    const int nFlags = std::min(8, n);
++    uint32_t escape = 0xFFFFu << nFlags; // those that may be greater than known so far
++    int firstGreater1 = -1;
+ 
+-          if (significant_coeff) {
+-            coeff_value[nCoefficients] = 1;
+-            coeff_has_max_base_level[nCoefficients] = 1;
+-            coeff_scan_pos[nCoefficients] = 0;
+-            nCoefficients++;
+-          }
+-        }
+-        else {
+-          // we can infer that the DC coefficient must be present
+-          coeff_value[nCoefficients] = 1;
+-          coeff_has_max_base_level[nCoefficients] = 1;
+-          coeff_scan_pos[nCoefficients] = 0;
+-          nCoefficients++;
+-        }
++    for (int c = 0; c < nFlags; c++) {
++      if (cabac.decode_bit_inline(&greater1Models[ctxSet * 4 + std::min(greater1Ctx, 3)])) {
++        level[c] = 2;
++        greater1Ctx = 0;
++        if (firstGreater1 < 0) { firstGreater1 = c; }
++        else { escape |= 1u << c; }
++      }
++      else if (greater1Ctx > 0) {
++        greater1Ctx++;
+       }
+     }
+ 
++    if (firstGreater1 >= 0 &&
++        cabac.decode_bit_inline(&models[CONTEXT_MODEL_COEFF_ABS_LEVEL_GREATER2_FLAG + ctxSet + (cIdx ? 4 : 0)])) {
++      level[firstGreater1] = 3;
++      escape |= 1u << firstGreater1;
++    }
+ 
+-    /*
+-      logtrace(LogSlice,"significant_coeff_flags:\n");
+-      for (int y=0;y<4;y++) {
+-      logtrace(LogSlice,"  ");
+-      for (int x=0;x<4;x++) {
+-      logtrace(LogSlice,"*%d ",significant_coeff_flag[y][x]);
+-      }
+-      logtrace(LogSlice,"*\n");
+-      }
+-    */
+-
++    escape &= (1u << n) - 1;
+ 
+-    if (nCoefficients) {
+-      int ctxSet;
+-      if (i == 0 || cIdx > 0) { ctxSet = 0; }
+-      else { ctxSet = 2; }
+ 
+-      if (c1 == 0) { ctxSet++; }
+-      c1 = 1;
++    // --- signs ---
+ 
++    /* (9.3.4.3.6) Align the CABAC engine before the bypass-coded sign flags and
++       remaining levels of a sub-block that carries escape data. No context-coded bin
++       follows until the end of the sub-block, so aligning once here covers both. */
+ 
+-      /* Whether this sub-block codes any escape data, i.e. any coeff_abs_level_remaining.
+-         Only used for cabac_bypass_alignment_enabled_flag (see below). */
++    if (alignBypass && escape) { cabac.align_bypass(); }
+ 
+-      bool escapeDataPresent = false;
++    const bool signHidden = mayHideSign && scanPos[0] - scanPos[n - 1] > 3;
++    const int nSigns = n - signHidden;
++    const uint32_t signs = cabac.decode_FL_bypass(nSigns) << (16 - nSigns);
+ 
+ 
+-      // --- decode greater-1 flags ---
++    // --- the rest of the levels ---
+ 
+-      int newLastGreater1ScanPos = -1;
++    if (escape) {
++      int rice = persistentRice ? tctx->StatCoeff[sbType] / 4 : 0;
++      bool first = true;
+ 
+-      int lastGreater1Coefficient = std::min(8, nCoefficients);
++      for (int c = 0; c < n; c++) {
++        if (!(escape >> c & 1)) { continue; }
+ 
+-      // significant coefficients past the first eight carry no greater-1 flag and are escape coded
+-      if (nCoefficients > 8) {
+-        escapeDataPresent = true;
+-      }
+-      for (int c = 0; c < lastGreater1Coefficient; c++) {
+-        int greater1_flag =
+-            decode_coeff_abs_level_greater1(tctx, cIdx, i,
+-                                            c == 0,
+-                                            firstSubblock,
+-                                            lastSubblock_greater1Ctx,
+-                                            &lastInvocation_greater1Ctx,
+-                                            &lastInvocation_coeff_abs_level_greater1_flag,
+-                                            &lastInvocation_ctxSet, ctxSet);
+-
+-        if (greater1_flag) {
+-          coeff_value[c]++;
+-
+-          c1 = 0;
+-
+-          if (newLastGreater1ScanPos == -1) {
+-            newLastGreater1ScanPos = c;
++        int32_t remaining = 0;
++        {
++          int prefix = 0;
++          while (prefix <= MAX_PREFIX && cabac.decode_bypass()) { prefix++; }
++          if (prefix <= 3) {
++            remaining = (prefix << rice) + cabac.decode_FL_bypass(rice);
+           }
+-          else {
+-            escapeDataPresent = true;
++          else if (prefix <= MAX_PREFIX) {
++            remaining = (((UINT32_C(1) << (prefix - 3)) + 3 - 1) << rice) + cabac.decode_FL_bypass(prefix - 3 + rice);
+           }
+         }
+-        else {
+-          coeff_has_max_base_level[c] = 0;
+-
+-          if (c1 < 3 && c1 > 0) {
+-            c1++;
+-          }
+-        }
+-      }
+-
+-      firstSubblock = false;
+-      lastSubblock_greater1Ctx = lastInvocation_greater1Ctx;
+-
+-
+-      // --- decode greater-2 flag ---
+ 
+-      if (newLastGreater1ScanPos != -1) {
+-        int flag = decode_coeff_abs_level_greater2(tctx, cIdx, lastInvocation_ctxSet);
+-        coeff_value[newLastGreater1ScanPos] += flag;
+-        coeff_has_max_base_level[newLastGreater1ScanPos] = flag;
++        level[c] = static_cast<int32_t>(static_cast<uint32_t>(level[c]) + static_cast<uint32_t>(remaining));
+ 
+-        if (flag) {
+-          escapeDataPresent = true;
+-        }
+-      }
+-
+-
+-      // --- decode coefficient signs ---
+-
+-      int signHidden;
+-
+-
+-      IntraPredMode predModeIntra;
+-      if (cIdx == 0) predModeIntra = img->get_IntraPredMode(x0, y0);
+-      else predModeIntra = img->get_IntraPredModeC(x0, y0);
+-
+-
+-      if (tctx->cu_transquant_bypass_flag ||
+-          (PredMode == MODE_INTRA &&
+-           sps.range_extension.implicit_rdpcm_enabled_flag &&
+-           tctx->transform_skip_flag[cIdx] &&
+-           (predModeIntra == 10 || predModeIntra == 26)) ||
+-          tctx->explicit_rdpcm_flag) {
+-        signHidden = 0;
+-      }
+-      else {
+-        signHidden = (coeff_scan_pos[0] - coeff_scan_pos[nCoefficients - 1] > 3);
+-      }
+-
+-
+-      /* (9.3.4.3.6) Align the CABAC engine before the bypass-coded sign flags and
+-         remaining levels of a sub-block that carries escape data. No context-coded bin
+-         follows until the end of the sub-block, so aligning once here covers both. */
+-
+-      if (sps.range_extension.cabac_bypass_alignment_enabled_flag && escapeDataPresent) {
+-        tctx->cabac_decoder.align_bypass();
+-      }
+-
+-      for (int n = 0; n < nCoefficients - 1; n++) {
+-        coeff_sign[n] = tctx->cabac_decoder.decode_bypass();
+-        logtrace(LogSlice, "sign[%d] = %d\n", n, coeff_sign[n]);
+-      }
+-
+-      // n==nCoefficients-1
+-      if (!pps.sign_data_hiding_flag || !signHidden) {
+-        coeff_sign[nCoefficients - 1] = tctx->cabac_decoder.decode_bypass();
+-        logtrace(LogSlice, "sign[%d] = %d\n", nCoefficients - 1, coeff_sign[nCoefficients - 1]);
+-      }
+-      else {
+-        coeff_sign[nCoefficients - 1] = 0;
+-      }
+-
+-
+-      // --- decode coefficient value ---
+-
+-      int sumAbsLevel = 0;
+-      int uiGoRiceParam;
+-
+-      if (sps.range_extension.persistent_rice_adaptation_enabled_flag == 0) {
+-        uiGoRiceParam = 0;
+-      }
+-      else {
+-        uiGoRiceParam = tctx->StatCoeff[sbType] / 4;
+-      }
+-
+-      // printf("initial uiGoRiceParam=%d\n",uiGoRiceParam);
+-      bool firstCoeffWithAbsLevelRemaining = true;
+-
+-      for (int n = 0; n < nCoefficients; n++) {
+-        int16_t baseLevel = coeff_value[n];
+-
+-        int32_t coeff_abs_level_remaining;
+-
+-        // printf("coeff %d/%d, uiRiceParam: %d\n",n,nCoefficients,uiGoRiceParam);
+-
+-        if (coeff_has_max_base_level[n]) {
+-          coeff_abs_level_remaining =
+-              decode_coeff_abs_level_remaining(tctx, uiGoRiceParam);
+-
+-          if (sps.range_extension.persistent_rice_adaptation_enabled_flag == 0) {
+-            // (2014.10 / 9-20)
+-            if (baseLevel + coeff_abs_level_remaining > 3 * (1 << uiGoRiceParam)) {
+-              uiGoRiceParam++;
+-              if (uiGoRiceParam > 4) uiGoRiceParam = 4;
+-            }
++        if (level[c] > 3 * (1 << rice)) {
++          rice++;
++          if (!persistentRice) {
++            if (rice > 4) rice = 4;
+           }
+-          else {
+-            if (baseLevel + coeff_abs_level_remaining > 3 * (1 << uiGoRiceParam)) {
+-              uiGoRiceParam++;
+-              if (uiGoRiceParam > MAX_RICE_PARAM) {
+-                uiGoRiceParam = MAX_RICE_PARAM;
+-                tctx->decctx->add_warning(DE265_WARNING_RICE_PARAMETER_OUT_OF_RANGE, true);
+-              }
+-            }
++          else if (rice > MAX_RICE_PARAM) {
++            rice = MAX_RICE_PARAM;
++            tctx->decctx->add_warning(DE265_WARNING_RICE_PARAMETER_OUT_OF_RANGE, true);
+           }
++        }
+ 
+-          // persistent_rice_adaptation_enabled_flag
+-          if (sps.range_extension.persistent_rice_adaptation_enabled_flag &&
+-              firstCoeffWithAbsLevelRemaining) {
+-            if (coeff_abs_level_remaining >= (3 << (tctx->StatCoeff[sbType] / 4))) {
+-              if (tctx->StatCoeff[sbType] < MAX_STAT_COEFF) {
+-                tctx->StatCoeff[sbType]++;
+-              } else {
+-                tctx->decctx->add_warning(DE265_WARNING_RICE_PARAMETER_OUT_OF_RANGE, true);
+-              }
+-            }
+-            else if (2 * coeff_abs_level_remaining < (1 << (tctx->StatCoeff[sbType] / 4)) &&
+-                     tctx->StatCoeff[sbType] > 0) {
+-              tctx->StatCoeff[sbType]--;
++        if (persistentRice && first) {
++          uint8_t& stat = tctx->StatCoeff[sbType];
++          if (remaining >= (3 << (stat / 4))) {
++            if (stat < MAX_STAT_COEFF) {
++              stat++;
++            } else {
++              tctx->decctx->add_warning(DE265_WARNING_RICE_PARAMETER_OUT_OF_RANGE, true);
+             }
+           }
+-
+-          firstCoeffWithAbsLevelRemaining = false;
+-        }
+-        else {
+-          coeff_abs_level_remaining = 0;
+-        }
+-
+-        logtrace(LogSlice, "coeff_abs_level_remaining=%d\n", coeff_abs_level_remaining);
+-
+-
+-        int32_t currCoeff = baseLevel + coeff_abs_level_remaining;
+-        if (coeff_sign[n]) {
+-          currCoeff = -currCoeff;
+-        }
+-
+-        if (pps.sign_data_hiding_flag && signHidden) {
+-          sumAbsLevel += currCoeff;
+-
+-          if (n == nCoefficients - 1 && (sumAbsLevel & 1)) {
+-            currCoeff = -currCoeff;
++          else if (2 * static_cast<int64_t>(remaining) < (1 << (stat / 4)) && stat > 0) {
++            stat--;
+           }
+         }
++        first = false;
++      }
++    }
+ 
+-        logtrace(LogSlice, "quantized coefficient=%d\n", currCoeff);
+-
+-#ifdef DE265_LOG_TRACE
+-        //TransCoeffLevel[yC*CoeffStride + xC] = currCoeff;
+-#endif
+ 
+-        // put coefficient in list
+-        int p = coeff_scan_pos[n];
+-        xC = (S.x << 2) + ScanOrderPos[p].x;
+-        yC = (S.y << 2) + ScanOrderPos[p].y;
++    // --- put the coefficients in the list ---
+ 
+-        tctx->coeffList[cIdx][tctx->nCoeff[cIdx]] = Clip3(-32768, 32767, currCoeff);
+-        tctx->coeffPos[cIdx][tctx->nCoeff[cIdx]] = xC + yC * CoeffStride;
+-        tctx->nCoeff[cIdx]++;
++    const int base = (S.x << 2) + (S.y << 2) * CoeffStride;
++    uint32_t sum = 0;
+ 
+-        //printf("%d ",currCoeff);
+-      } // iterate through coefficients in sub-block
++    for (int c = 0; c < n; c++) {
++      int32_t v = level[c];
++      sum += v;
++      if (signs >> (15 - c) & 1) { v = -v; }
++      if (signHidden && c == n - 1 && (sum & 1)) { v = -v; }
++      const position P = ScanOrderPos[scanPos[c]];
++      list[nCoeff] = Clip3(-32768, 32767, v);
++      places[nCoeff] = base + P.x + P.y * CoeffStride;
++      nCoeff++;
++    }
++  }
+ 
+-      //printf(" (%d;%d)\n",x0,y0);
+-    } // if nonZero
+-  } // next sub-block
++  tctx->nCoeff[cIdx] = nCoeff;
++  tctx->cabac_decoder = cabac;
+ 
+   return DE265_OK;
+ }
+@@ -4283,6 +3925,7 @@ void read_pcm_samples_internal(thread_context* tctx, int x0, int y0, int log2CbS
+ 
+ static void read_pcm_samples(thread_context* tctx, int x0, int y0, int log2CbSize)
+ {
++  tctx->cabac_decoder.end_run();
+   bitreader br(tctx->cabac_decoder.bitstream_curr,
+                tctx->cabac_decoder.bitstream_end - tctx->cabac_decoder.bitstream_curr);
+ 
+@@ -4830,6 +4473,10 @@ enum DecodeResult decode_substream(thread_context* tctx,
+     //printf("%p: decode %d;%d\n", tctx, tctx->CtbX,tctx->CtbY);
+ 
+ 
++    if (!tctx->imgunit->rows->block(ctbx, ctby)) {
++      return Decode_Error;
++    }
++
+     // read and decode CTB
+ 
+     if (tctx->ctx_model.empty() == false) {
+@@ -4887,8 +4534,6 @@ enum DecodeResult decode_substream(thread_context* tctx,
+       }
+     }
+ 
+-    tctx->img->ctb_progress[ctbx + ctby * ctbW].set_progress(CTB_PROGRESS_PREFILTER);
+-
+     //printf("%p: decoded %d|%d\n",tctx, ctby,ctbx);
+ 
+ 
+@@ -4938,6 +4583,7 @@ enum DecodeResult decode_substream(thread_context* tctx,
+           return Decode_Error;
+         }
+ 
++        tctx->cabac_decoder.end_run();
+         tctx->cabac_decoder.init_CABAC(); // byte alignment
+         return Decode_EndOfSubstream;
+       }
+@@ -5159,7 +4805,7 @@ de265_error read_slice_segment_data(thread_context* tctx)
+ 
+     if (substream > 0) {
+       if (substream - 1 >= tctx->shdr->entry_point_offset.size() ||
+-          tctx->cabac_decoder.bitstream_curr - tctx->cabac_decoder.bitstream_start - 2 /* -2 because of CABAC init */
++          tctx->cabac_decoder.run_start - tctx->cabac_decoder.bitstream_start
+           != tctx->shdr->entry_point_offset[substream - 1]) {
+         tctx->decctx->add_warning(DE265_WARNING_INCORRECT_ENTRY_POINT_OFFSET, true);
+       }
+--- a/slice.h
++++ b/slice.h
+@@ -243,6 +243,11 @@ public:
+   int NumPocTotalCurr;
+ 
+   // number of entries: num_ref_idx_l0_active / num_ref_idx_l1_active
++  // The pictures of the decoded picture buffer this one refers to, as they were when it was given
++  // to its thread (Captare).
++  const std::vector<de265_image*>* references = nullptr;
++  const de265_image* reference(int id) const { return static_cast<size_t>(id) < references->size() ? (*references)[id] : nullptr; }
++
+   int RefPicList[2][MAX_NUM_REF_PICS]; // contains buffer IDs (D:indices into DPB/E:frame number)
+   int RefPicList_POC[2][MAX_NUM_REF_PICS];
+   int RefPicList_PicState[2][MAX_NUM_REF_PICS]; /* We have to save the PicState because the decoding

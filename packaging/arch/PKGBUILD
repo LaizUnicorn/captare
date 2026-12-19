@@ -6,29 +6,34 @@ pkgdesc="Screenshot, screen recording, annotation and upload tool (ShareX-style)
 arch=('x86_64' 'aarch64')
 url="https://github.com/LaizUnicorn/captare"
 license=('GPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal')
-makedepends=('cargo' 'clang' 'curl')
-# Captare's own ffmpeg comes stripped.
+# GStreamer: captare-media (lib/captare) loads it at run time to record (pipewiresrc on
+# Wayland, ximagesrc on X11, pulsesrc for sound) and to decode for previews and conversions.
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-desktop-portal'
+         'gstreamer' 'gst-plugins-base-libs' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugin-pipewire')
+# cmake, nasm and a C/C++ compiler (base-devel) build the codecs captare-media links.
+makedepends=('cargo' 'clang' 'cmake' 'nasm')
+# The release profile strips the binaries itself.
 options=('!strip' '!debug')
 optdepends=(
   'xdg-desktop-portal-kde: screenshots/recording/shortcuts on KDE Plasma'
   'xdg-desktop-portal-gnome: screenshots/recording/shortcuts on GNOME'
   'xdg-desktop-portal-wlr: screen recording on wlroots compositors'
-  'gst-plugins-base: screen recording on Wayland'
-  'gst-plugin-pipewire: screen recording on Wayland'
-  'gst-plugin-va: hardware-accelerated recording'
+  'gst-libav: H.264 and AAC in video previews, thumbnails and conversions'
+  'gst-plugins-bad: more decoders for previews and conversions (AV1 among them)'
+  'gst-plugin-va: hardware-accelerated video'
   'tesseract: text recognition (OCR)'
   'tesseract-data-eng: English OCR language data'
   'pipewire-pulse: system audio recording'
 )
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+# The release's source tarball: it has the codec sources (git submodules in
+# third_party/codecs), which GitHub's own tag archives leave out.
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver-src.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-  scripts/fetch-ffmpeg.sh
 }
 
 build() {

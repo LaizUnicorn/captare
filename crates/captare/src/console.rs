@@ -60,7 +60,7 @@ fn parse_launcher(value: &str) -> Option<usize> {
 }
 
 /// The launcher's event, if `captare.com` started this process. The variable goes, so that
-/// programs Captare starts (FFmpeg, a restarted Captare) don't take it for theirs.
+/// programs Captare starts (its media helper, a restarted Captare) don't take it for theirs.
 fn take_launcher() -> Option<HANDLE> {
     let value = std::env::var(LAUNCHER_ENV).ok();
     // SAFETY: called first thing in main, before any other thread exists.

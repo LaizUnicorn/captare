@@ -18,8 +18,16 @@ Captare, use a package from the [Releases page](../../../releases) instead.
 ## 1. Get the Code
 
 ```sh
-git clone https://github.com/LaizUnicorn/captare.git
+git clone --recurse-submodules https://github.com/LaizUnicorn/captare.git
 cd captare
+```
+
+The codecs that Captare's media helper links (x264, x265, libvpx, SVT-AV1, Opus,
+libwebp, dav1d and libde265) are git submodules in `third_party/codecs`; LAME is kept in the repository
+itself. In a clone made without `--recurse-submodules`, fetch them with:
+
+```sh
+git submodule update --init --recursive
 ```
 
 ## 2. Install the Tools
@@ -32,29 +40,34 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 rustup component add clippy
 ```
 
-On Linux you also need a C compiler, `pkg-config` and the development files of a few
-system libraries. These are the exact lists CI uses:
+On Linux you also need a C and C++ compiler, CMake, NASM, `pkg-config` and the
+development files of a few system libraries. CMake and NASM build the codecs of the media
+helper, `captare-media` (crate `crates/captare-codecs`); without NASM the x86_64 build
+stops, and `CAPTARE_CODECS_NO_ASM=1` builds the codecs without assembly, several times
+slower (for experiments only). These are the exact lists CI uses:
 
 **Arch, CachyOS, Manjaro**
 
 ```sh
-sudo pacman -S --needed base-devel clang libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2
+sudo pacman -S --needed base-devel clang cmake nasm libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2
 ```
 
 **Debian, Ubuntu, Mint** (Ubuntu 22.04 or newer, Debian 12 or newer)
 
 ```sh
-sudo apt install build-essential clang pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
+sudo apt install build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
 ```
 
 **Fedora**
 
 ```sh
-sudo dnf install gcc clang pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
+sudo dnf install gcc gcc-c++ clang cmake nasm pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
 ```
 
 **Windows:** install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-with the "Desktop development with C++" workload, then rustup. To build the `.exe`
+with the "Desktop development with C++" workload (it includes CMake), then rustup, and
+[NASM](https://nasm.us) (its installer puts it in `C:\Program Files\NASM`, where the build
+finds it; elsewhere, set `NASM` to the path of `nasm.exe`). To build the `.exe`
 installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php); for the `.msi`, the
 [.NET SDK](https://dotnet.microsoft.com/download) and the WiX Toolset (see
 [Building packages](#9-building-packages)).
@@ -69,12 +82,22 @@ work on:
 
 | Feature | Programs |
 |---|---|
-| Screen recording on Wayland | GStreamer with its PipeWire plugin (`gst-plugin-pipewire` / `gstreamer1.0-pipewire`), plus `gst-plugins-base` |
-| Screen recording, GIF export, video previews, video tools | FFmpeg. Captare uses its own copy, which every package carries. A build without one downloads it the first time it is needed; the system's `ffmpeg` is only used when that fails |
+| Screen recording on Linux | GStreamer with `gst-plugins-base` and `gst-plugins-good` (`ximagesrc` on X11, `pulsesrc` for sound), plus its PipeWire plugin on Wayland (`gst-plugin-pipewire` / `gstreamer1.0-pipewire` / `pipewire-gstreamer`) |
+| Video previews, thumbnails and conversions from other programs' files on Linux | GStreamer's decoders: `gst-libav` / `gstreamer1.0-libav` / `gstreamer1-plugin-libav` for H.264 and AAC, `gst-plugins-bad` for more; VP8, VP9, AV1 and HEVC video and AC-3 and E-AC-3 sound need none (Captare has its own decoders) |
 | Text recognition (OCR) | `tesseract` and at least one language, such as `tesseract-data-eng` / `tesseract-ocr-eng` |
 | Screenshots and shortcuts through portals | your desktop's `xdg-desktop-portal` backend (`-kde`, `-gnome`, `-wlr`, …) |
 
 [desktops.md](desktops.md) lists what each desktop needs.
+
+Recording, GIF/WebP/APNG, conversions, thumbnails and the player all go through Captare's
+media helper, `captare-media`, never FFmpeg. Captare finds it only beside its own program
+(`lib/captare/` next to the `bin` folder of an install, the program's own folder, or a
+development build's target folder) or where `CAPTARE_MEDIA` points. Build it next to a
+debug build with:
+
+```sh
+cargo build -p captare-media --features worker --bin captare-media
+```
 
 ## 3. Build and Run
 
@@ -92,7 +115,7 @@ Captare stays responsive enough to use.
 For a fast, optimised build:
 
 ```sh
-scripts/build-release.sh             # writes target/release/captare
+scripts/build-release.sh             # writes target/release/captare and target/release/captare-media
 scripts/install.sh                   # installs it to ~/.local (or: sudo scripts/install.sh /usr)
 ```
 
@@ -131,13 +154,16 @@ crates/
   captare-capture  capture backends, recording, shortcuts, clipboard, portals, notifications
   captare-image    annotation document and renderer, effects, encoders, image tools
   captare-upload   HTTP client, uploaders, URL shorteners, .sxcu engine
-  captare-tools    OCR, QR, hashing, colors, FFmpeg tools, video playback, indexer, folder watcher
+  captare-tools    OCR, QR, hashing, colors, video tools, video playback, indexer, folder watcher
+  captare-media    media engine and the captare-media helper: recording, conversion, playback
+  captare-codecs   the codecs captare-media links, built from third_party/codecs
   captare          the app: tray, overlay, editor, windows, command line
 assets/            icons, sounds, fonts and translations (assets/i18n/)
 data/              desktop file, AppStream metadata, KDE service menu
 packaging/         package recipes: Arch, RPM, Flatpak, Windows, macOS
 scripts/           build, install, packaging and translation helpers
-third_party/       a vendored copy of gpui's Linux backend with a few fixes (see its README)
+third_party/       vendored copies of gpui's backends with a few fixes (see its README), and
+                   the codec sources in third_party/codecs (git submodules, LAME vendored)
 docs/              this guide, the command line reference and desktop notes
 ```
 
@@ -151,10 +177,49 @@ what happens after a capture.
 Run these before sending a change. CI runs the same and fails on any clippy warning.
 
 ```sh
+cargo build -p captare-media --features worker --bin captare-media   # the tests run it
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p captare-media --features worker --all-targets -- -D warnings
 ```
 
+- **Comparison with FFmpeg:** some tests check `captare-media` against FFmpeg's output.
+  They need a reference `ffmpeg` and skip without one: point `CAPTARE_REF_FFMPEG` at its
+  program (some of the codec tests also take `ffmpeg` from the `PATH`). CI downloads a
+  fixed FFmpeg build for them; it is only used by the tests and never shipped.
+
+  ```sh
+  CAPTARE_REF_FFMPEG=/usr/bin/ffmpeg cargo test --workspace
+  ```
+
+- **Random conversions:** this one makes files of random codecs, containers and cuts, and
+  compares what `captare-media` converts and plays with what FFmpeg does. Run it after
+  changing how files are read. `SEED:CASES` says where to start and how many, and
+  `CAPTARE_RANDOM_KIND` picks some (`.avi`, `libx265`). A seed always makes the same file. What it
+  finds goes into `RECIPES` in `convert_random.rs`, which every test run checks:
+
+  ```sh
+  CAPTARE_RANDOM=1:500 cargo test --release -p captare-media --features worker --lib -- \
+    --ignored random_files --no-capture
+  ```
+
+- **Damaged video:** `damaged_video_is_harmless` in `captare-media` gives the linked
+  decoders thousands of broken files; `CAPTARE_TEST_ROUNDS=100` runs more,
+  `CAPTARE_TEST_SEED` starts elsewhere and `CAPTARE_TEST_KEEP=round.txt` writes down which
+  round a crash was in. With AddressSanitizer in the C code (GCC, on Linux) it also sees
+  what doesn't crash by itself:
+
+  ```sh
+  export CAPTARE_REF_FFMPEG=/path/to/ffmpeg   # a script that unsets LD_PRELOAD and runs it
+  CFLAGS="-fsanitize=address -g" CXXFLAGS="-fsanitize=address -g" \
+  RUSTFLAGS="-Clinker=gcc -Clink-arg=-Wl,--no-as-needed -Clink-arg=-lasan" \
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="setarch -R env LD_PRELOAD=$(gcc -print-file-name=libasan.so)" \
+  ASAN_OPTIONS=detect_leaks=0 CARGO_TARGET_DIR=target/asan \
+  cargo test --target x86_64-unknown-linux-gnu -p captare-media --features worker --lib damaged_video
+  ```
+
+  `CAPTARE_CODECS_NO_ASM=1` (another target folder) puts the parts that are otherwise
+  assembly under it too.
 - **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
   the whole project: it would rewrite thousands of unrelated lines. Match the style of
   the code around your change.
@@ -233,16 +298,22 @@ folder, out of the binary, and refuses a binary that still contains them.
 
 | Package | Command | Notes |
 |---|---|---|
-| Arch | `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && cd packaging/arch/local && makepkg -f` | `packaging/arch/PKGBUILD` builds from a release tarball instead |
-| Debian / Ubuntu | `cargo install cargo-deb`, then `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build` | Writes `target/debian/*.deb` |
-| Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs a source tarball in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
-| AppImage | `scripts/build-release.sh && scripts/fetch-ffmpeg.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
+| Arch | `scripts/build-release.sh && cd packaging/arch/local && makepkg -f` | `packaging/arch/PKGBUILD` builds from the release's source tarball instead |
+| Debian / Ubuntu | `cargo install cargo-deb`, then `scripts/build-release.sh && scripts/gen-shell-files.sh && cargo deb -p captare --no-build` | Writes `target/debian/*.deb` |
+| Fedora / RPM | `rpmbuild -bb packaging/rpm/captare.spec` | Needs the source tarball, with the submodules, in `~/rpmbuild/SOURCES`; see the `rpm` job in CI |
+| AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
-| Windows | `cargo build --release -p captare -p captare-console` (the console launcher, installed as `captare.com`), `pwsh packaging\windows\fetch-ffmpeg.ps1 target\release`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe`. The script above is for Linux: a build made this way names your folders, so leave published builds to CI |
-| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download), a release build and `fetch-ffmpeg.ps1` as above |
+| Windows | `cargo build --release -p captare -p captare-console` (the console launcher, installed as `captare.com`), then on its own `cargo build --release -p captare-media --features worker --bin captare-media`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe`. The script above is for Linux: a build made this way names your folders, so leave published builds to CI |
+| Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download) and the release builds above |
 
-Every package carries Captare's own FFmpeg: `scripts/fetch-ffmpeg.sh` (Linux) and
-`packaging/windows/fetch-ffmpeg.ps1` download a fixed version and check its SHA-256.
+Every package carries Captare's media helper, `captare-media`, built from source:
+`lib/captare/captare-media` on Linux (`/usr/lib/captare`, `/app/lib/captare` in the
+Flatpak, `usr/lib/captare` in the AppImage) and `captare-media.exe` beside `captare.exe`
+on Windows. Build it on its own, not in the same `cargo build` as `captare`: built
+together, its codecs would end up in `captare` too. The packages also carry `NOTICE` and
+the licences of the codecs it links. Every package build needs the codec submodules:
+GitHub's own tag archives leave them out, so CI publishes `captare-<version>-src.tar.gz`
+with each release, which the RPM spec and the Arch PKGBUILD build from.
 
 An AppImage only runs on systems whose glibc is at least as new as the one it was built
 on. Release AppImages are built on Ubuntu 22.04 (glibc 2.35), so one built on a newer

@@ -1,0 +1,58 @@
+[package]
+name = "captare-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Captare's media engine: recording, conversion and playback without FFmpeg"
+
+[features]
+default = []
+# The `captare-media` program: codecs, screen capture, Media Foundation / GStreamer.
+# Captare itself uses only the pure-Rust part (default-features = false).
+worker = ["platform", "dep:captare-codecs", "dep:image"]
+# Screen capture, Media Foundation (Windows), GStreamer (Linux).
+platform = ["dep:windows", "dep:windows-core", "dep:libloading", "dep:zstd"]
+
+[[bin]]
+name = "captare-media"
+path = "src/bin/captare-media.rs"
+required-features = ["worker"]
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+crc32fast.workspace = true
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+captare-codecs = { path = "../captare-codecs", optional = true }
+zstd = { version = "0.13", optional = true }
+# The converter's animated GIF / WebP / APNG inputs (FFmpeg decoded those).
+image = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libloading = { version = "0.8", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# What `#[windows::core::implement]` names in its code; part of `windows`.
+windows-core = { version = "0.61", optional = true }
+windows = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

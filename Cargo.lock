@@ -1213,6 +1213,7 @@ dependencies = [
  "captare-capture",
  "captare-core",
  "captare-image",
+ "captare-media",
  "captare-tools",
  "captare-upload",
  "chrono",
@@ -1262,6 +1263,7 @@ dependencies = [
  "arboard",
  "ashpd",
  "captare-core",
+ "captare-media",
  "core-foundation 0.10.0",
  "core-graphics 0.24.0",
  "futures",
@@ -1283,6 +1285,16 @@ dependencies = [
  "wl-clipboard-rs",
  "x11rb",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "captare-codecs"
+version = "0.1.19"
+dependencies = [
+ "anyhow",
+ "cc",
+ "cmake",
+ "log",
 ]
 
 [[package]]
@@ -1333,6 +1345,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "captare-media"
+version = "0.1.19"
+dependencies = [
+ "anyhow",
+ "captare-codecs",
+ "crc32fast",
+ "flate2",
+ "image",
+ "libloading 0.8.9",
+ "log",
+ "tempfile",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "zstd",
+]
+
+[[package]]
 name = "captare-tools"
 version = "0.1.19"
 dependencies = [
@@ -1342,6 +1371,7 @@ dependencies = [
  "brotli",
  "bzip2",
  "captare-core",
+ "captare-media",
  "chrono",
  "crc32fast",
  "flate2",

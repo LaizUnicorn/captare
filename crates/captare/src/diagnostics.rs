@@ -108,13 +108,11 @@ fn folder(dir: &Path) -> String {
 /// What the programs and folders Captare uses are like. Touches the disk.
 pub fn surroundings(c: &Config) -> String {
     let mut s = String::new();
-    // Another program's copy works too, but isn't kept up to date by Captare.
-    let ffmpeg = match (captare_core::programs::own_ffmpeg(), captare_core::programs::find("ffmpeg")) {
-        (Some(p), _) => p.display().to_string(),
-        (None, Some(p)) => format!("{} (another program's)", p.display()),
-        (None, None) => "not found (downloaded when needed)".into(),
+    let media = match captare_core::programs::media() {
+        Ok(p) => p.display().to_string(),
+        Err(_) => "not found".into(),
     };
-    let _ = writeln!(s, "FFmpeg: {ffmpeg}");
+    let _ = writeln!(s, "Media helper: {media}");
     let _ = writeln!(s, "Tesseract: {}", if captare_tools::ocr::is_available() { "found" } else { "not found" });
     for (name, dir) in [
         ("Screenshots", c.output.screenshots_dir.clone()),

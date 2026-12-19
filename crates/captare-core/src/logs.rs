@@ -141,7 +141,6 @@ pub fn area(target: &str) -> &str {
         ("captare_core::history", "History"),
         ("captare_core", "Captare"),
         ("captare::updater", "Update"),
-        ("captare::ffmpeg", "FFmpeg"),
         ("captare::archiving", "Archive"),
         ("captare::tray", "Tray"),
         ("captare::ipc", "Commands"),

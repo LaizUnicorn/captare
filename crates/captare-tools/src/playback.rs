@@ -1,8 +1,9 @@
 //! Playing videos and animated images inside Captare: pictures as a stream (never the whole
 //! file in memory) and the sound of a video.
 //!
-//! Videos are decoded by ffmpeg, one process for the pictures and one for the sound. GIF,
-//! animated WebP and animated PNG are decoded here, with their own timing and transparency.
+//! Videos are decoded by Captare's media helper (`captare-media`), one process for the
+//! pictures and one for the sound, as ffmpeg did. GIF, animated WebP and animated PNG are
+//! decoded here, with their own timing and transparency.
 
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -58,14 +59,14 @@ impl Helper {
             return Ok(None);
         }
         let mut child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
-        let out = child.stdout.take().context("no output from ffmpeg")?;
+        let out = child.stdout.take().context("no output from captare-media")?;
         if let Some(err) = child.stderr.take() {
             let helper = self.clone();
             std::thread::spawn(move || {
                 let mut err = BufReader::new(err);
                 let mut text = Vec::new();
                 let _ = err.by_ref().take(4096).read_to_end(&mut text);
-                // Read on, or ffmpeg would wait for room in the pipe.
+                // Read on, or the helper would wait for room in the pipe.
                 let _ = std::io::copy(&mut err, &mut std::io::sink());
                 let text = String::from_utf8_lossy(&text);
                 if !text.trim().is_empty() && !helper.stopped() {
@@ -78,23 +79,20 @@ impl Helper {
     }
 }
 
+/// The helper's arguments for `input` from second `from`, after the command and its own
+/// options. `--` first, so a name starting with `-` is never an option.
 fn input_args(input: &Path, from: f64) -> Result<Vec<String>> {
     proc::require_file(input)?;
     let abs = std::path::absolute(input)?;
     let abs = abs.to_str().context("path is not valid UTF-8")?;
-    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe"].map(String::from).into();
-    if from > 0.0 {
-        a.extend(["-ss".into(), format!("{from:.3}")]);
-    }
-    // `file:` so names starting with `-` or containing `:` are never options or protocols.
-    a.extend(["-i".into(), format!("file:{abs}")]);
-    Ok(a)
+    Ok(vec!["--from".into(), format!("{:.3}", from.max(0.0)), "--".into(), abs.to_string()])
 }
 
+/// `captare-media pictures`: the pictures as BGRA at `fps` and `w`x`h`, as ffmpeg gave them
+/// with `-ss FROM -an -sn -vf fps=F,scale=W:H:flags=bicubic -f rawvideo -pix_fmt bgra`.
 fn video_args(input: &Path, from: f64, (w, h): (u32, u32), fps: f64) -> Result<Vec<String>> {
-    let mut a = input_args(input, from)?;
-    a.extend(["-an".into(), "-sn".into(), "-vf".into(), format!("fps={fps:.4},scale={w}:{h}:flags=bicubic")]);
-    a.extend(["-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"].map(String::from));
+    let mut a: Vec<String> = ["pictures".into(), "--size".into(), format!("{w}x{h}"), "--fps".into(), format!("{fps:.4}")].into();
+    a.extend(input_args(input, from)?);
     Ok(a)
 }
 
@@ -107,8 +105,8 @@ pub struct Pictures {
 
 impl Pictures {
     /// The pictures of video `input` from second `from` on, scaled to `size`, `fps` a second.
-    pub fn video(ffmpeg: &Path, input: &Path, from: f64, size: (u32, u32), fps: f64) -> Result<Pictures> {
-        let mut cmd = proc::tool_command(ffmpeg);
+    pub fn video(helper: &Path, input: &Path, from: f64, size: (u32, u32), fps: f64) -> Result<Pictures> {
+        let mut cmd = proc::tool_command(helper);
         cmd.args(video_args(input, from, size, fps)?);
         let helper = Helper::default();
         let (tx, rx) = sync_channel(AHEAD);
@@ -131,7 +129,7 @@ impl Pictures {
                     break;
                 }
             }
-            // At the end of the file ffmpeg has ended too: this only collects it.
+            // At the end of the file the helper has ended too: this only collects it.
             h.stop();
         })?;
         Ok(Pictures { helper, rx })
@@ -183,11 +181,11 @@ impl Pictures {
 }
 
 /// The last picture of video `input` before second `before`, from where on it has none.
-pub fn last_picture(ffmpeg: &Path, input: &Path, before: f64, size: (u32, u32), fps: f64) -> Result<Option<RgbaImage>> {
+pub fn last_picture(helper: &Path, input: &Path, before: f64, size: (u32, u32), fps: f64) -> Result<Option<RgbaImage>> {
     let mut back = 1.0;
     loop {
         let from = (before - back).max(0.0);
-        if let Some(p) = Pictures::video(ffmpeg, input, from, size, fps)?.rx.iter().last() {
+        if let Some(p) = Pictures::video(helper, input, from, size, fps)?.rx.iter().last() {
             return Ok(Some(p.pixels));
         }
         if from <= 0.0 {
@@ -259,12 +257,31 @@ pub struct Sound {
 pub const KNOWS_HEARD: bool = cfg!(windows);
 
 impl Sound {
-    pub fn start(ffmpeg: &Path, input: &Path, from: f64) -> Result<Sound> {
+    pub fn start(program: &Path, input: &Path, from: f64) -> Result<Sound> {
         let (helper, heard) = (Helper::default(), Arc::new(AtomicU64::new(0)));
         let args = input_args(input, from)?;
-        let (h, n, ffmpeg) = (helper.clone(), heard.clone(), ffmpeg.to_path_buf());
+        let (h, n, program) = (helper.clone(), heard.clone(), program.to_path_buf());
         std::thread::Builder::new().name("captare-video-sound".into()).spawn(move || {
-            if let Err(e) = output::play(&h, &n, ffmpeg, args) {
+            // Debug builds only: the sound the output would play, written to a file (checks of
+            // the player that make no noise).
+            #[cfg(debug_assertions)]
+            if let Some(file) = std::env::var_os("CAPTARE_TEST_SOUND_FILE") {
+                let mut cmd = proc::tool_command(program);
+                cmd.arg("sound").args(args);
+                let r = (|| -> Result<()> {
+                    let mut f = std::fs::File::create(&file)?;
+                    if let Some(mut out) = h.run(cmd, "writing a video's sound")? {
+                        std::io::copy(&mut out, &mut f)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = r {
+                    log::warn!("the video's sound was not written: {e:#}");
+                }
+                h.stop();
+                return;
+            }
+            if let Err(e) = output::play(&h, &n, program, args) {
                 log::warn!("the video plays without sound: {e:#}");
             }
             h.stop();
@@ -289,30 +306,24 @@ impl Drop for Sound {
     }
 }
 
-/// ffmpeg plays the sound itself.
+/// The helper plays the sound itself (GStreamer's sound output: PulseAudio, or PipeWire in
+/// its place).
 #[cfg(not(windows))]
 mod output {
     use super::*;
 
-    pub fn play(helper: &Helper, _heard: &AtomicU64, ffmpeg: PathBuf, mut args: Vec<String>) -> Result<()> {
-        args.extend(["-vn", "-sn"].map(String::from));
-        if cfg!(target_os = "macos") {
-            args.extend(["-f", "audiotoolbox", "-"].map(String::from));
-        } else {
-            // PulseAudio, or PipeWire in its place.
-            args.extend(["-f", "pulse", "-name", "Captare", "-buffer_duration", "150", "default"].map(String::from));
-        }
-        let mut cmd = proc::tool_command(ffmpeg);
-        cmd.args(args);
+    pub fn play(helper: &Helper, _heard: &AtomicU64, program: PathBuf, args: Vec<String>) -> Result<()> {
+        let mut cmd = proc::tool_command(program);
+        cmd.args(["sound", "--play", "1"]).args(args);
         if let Some(mut out) = helper.run(cmd, "playing a video's sound")? {
-            // Ends when ffmpeg does.
+            // Ends when the helper does.
             let _ = std::io::copy(&mut out, &mut std::io::sink());
         }
         Ok(())
     }
 }
 
-/// ffmpeg decodes, Windows' wave output plays.
+/// The helper decodes (48 kHz stereo s16le), Windows' wave output plays.
 #[cfg(windows)]
 mod output {
     use super::*;
@@ -420,10 +431,9 @@ mod output {
         n - n % ALIGN as usize
     }
 
-    pub fn play(helper: &Helper, heard: &AtomicU64, ffmpeg: PathBuf, mut args: Vec<String>) -> Result<()> {
-        args.extend(["-vn", "-sn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"].map(String::from));
-        let mut cmd = proc::tool_command(ffmpeg);
-        cmd.args(args);
+    pub fn play(helper: &Helper, heard: &AtomicU64, program: PathBuf, args: Vec<String>) -> Result<()> {
+        let mut cmd = proc::tool_command(program);
+        cmd.arg("sound").args(args);
         let Some(mut out) = helper.run(cmd, "decoding a video's sound")? else { return Ok(()) };
         let mut buf = vec![0u8; CHUNK];
         let mut n = fill(&mut out, &mut buf);
@@ -515,17 +525,19 @@ mod tests {
         assert!(video_args(&p, 0.0, (2, 2), 1.0).is_err(), "not there");
         std::fs::write(&p, b"x").unwrap();
         let a = video_args(&p, 1.5, (320, 180), 25.0).unwrap();
-        assert!(a.contains(&format!("file:{}", p.display())) && a.contains(&"1.500".to_string()), "{a:?}");
+        let abs = std::path::absolute(&p).unwrap().display().to_string();
+        assert_eq!(a, ["pictures", "--size", "320x180", "--fps", "25.0000", "--from", "1.500", "--", abs.as_str()]);
     }
 
     #[test]
     fn videos_come_as_pictures_from_any_second() {
-        let Some(ffmpeg) = proc::find_executable("ffmpeg") else { return };
+        // The clip is made by a reference ffmpeg, the pictures come from Captare's helper.
+        let (Some(ffmpeg), Ok(helper)) = (std::env::var_os("CAPTARE_REF_FFMPEG").map(PathBuf::from), captare_core::programs::media()) else { return };
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("clip.mp4");
         let st = Command::new(&ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", "-pix_fmt", "yuv420p"]).arg(&p).status().unwrap();
         assert!(st.success());
-        let v = Pictures::video(&ffmpeg, &p, 1.0, (80, 60), 10.0).unwrap();
+        let v = Pictures::video(&helper, &p, 1.0, (80, 60), 10.0).unwrap();
         let mut n = 0;
         while let Ok(f) = v.rx.recv_timeout(Duration::from_secs(20)) {
             assert_eq!(f.pixels.dimensions(), (80, 60));
@@ -534,13 +546,13 @@ mod tests {
         }
         assert!((8..=12).contains(&n), "{n} pictures");
         // Behind the last picture there is none; the one before is found, also from far behind.
-        assert!(Pictures::video(&ffmpeg, &p, 3.0, (80, 60), 10.0).unwrap().rx.iter().next().is_none());
-        let all: Vec<_> = Pictures::video(&ffmpeg, &p, 0.0, (80, 60), 10.0).unwrap().rx.iter().collect();
+        assert!(Pictures::video(&helper, &p, 3.0, (80, 60), 10.0).unwrap().rx.iter().next().is_none());
+        let all: Vec<_> = Pictures::video(&helper, &p, 0.0, (80, 60), 10.0).unwrap().rx.iter().collect();
         for before in [2.0, 9.0] {
-            assert_eq!(last_picture(&ffmpeg, &p, before, (80, 60), 10.0).unwrap().as_ref(), all.last().map(|l| &l.pixels), "{before}");
+            assert_eq!(last_picture(&helper, &p, before, (80, 60), 10.0).unwrap().as_ref(), all.last().map(|l| &l.pixels), "{before}");
         }
         // Dropped in the middle: the process is gone, nothing hangs.
-        let v = Pictures::video(&ffmpeg, &p, 0.0, (80, 60), 10.0).unwrap();
+        let v = Pictures::video(&helper, &p, 0.0, (80, 60), 10.0).unwrap();
         v.rx.recv_timeout(Duration::from_secs(20)).unwrap();
         let helper = v.helper.clone();
         drop(v);

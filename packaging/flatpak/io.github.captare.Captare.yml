@@ -8,6 +8,11 @@
 #
 # Crates are downloaded during the build (`--share=network` below), which is fine for
 # a self-published bundle; a Flathub submission needs generated cargo sources instead.
+#
+# The checkout must have its git submodules (the codec sources in third_party/codecs):
+# `git submodule update --init --recursive`. Captare's media helper, captare-media, links
+# those codecs and loads GStreamer at run time; the runtime brings GStreamer with its base
+# and good plugins and PipeWire's GStreamer plugin.
 app-id: io.github.captare.Captare
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
@@ -39,11 +44,20 @@ build-options:
   env:
     CARGO_HOME: /run/build/captare/cargo
 modules:
+  # The assembler for the codecs' assembly, needed only while building.
+  - name: nasm
+    buildsystem: autotools
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
+        sha256: 1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148
   - name: captare
     buildsystem: simple
     build-commands:
+      # captare and captare-media (CMake and the C/C++ compilers come with the SDK).
       - scripts/build-release.sh --locked
-      - scripts/fetch-ffmpeg.sh
       # DESTDIR=/ : a packaging install (keeps Exec=captare, skips cache updates).
       - DESTDIR=/ scripts/install.sh /app
       # Desktop integration that only makes sense outside the sandbox.

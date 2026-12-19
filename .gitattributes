@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.png binary
 *.svg text eol=lf
+*.jp2 binary
+*.j2k binary

@@ -1,14 +1,14 @@
-//! Windows and macOS recording through ffmpeg.
+//! Windows recording through Captare's media helper (`captare-media record`).
 //!
-//! * Windows: Desktop Duplication (`ddagrab`, on the graphics card) for a region inside
-//!   one monitor, GDI (`gdigrab`) for the rest or when Desktop Duplication fails. The
-//!   video goes to a hardware encoder (NVIDIA NVENC, AMD AMF, Intel Quick Sync) when
-//!   one works on this computer (found once by a short test encode), else to x264/x265.
-//!   The sound (system and microphone) is recorded with WASAPI beside the video and
-//!   muxed in when the recording stops (see [`super::wasapi`]).
-//! * macOS: `avfoundation` with VideoToolbox.
+//! * Windows: Desktop Duplication for a region inside one monitor, GDI for the rest or
+//!   when Desktop Duplication fails. The video goes to a hardware encoder (NVIDIA, AMD,
+//!   Intel, through Media Foundation) when one works on this computer (found once by a
+//!   short test encode), else to x264/x265. The sound (system and microphone) is recorded
+//!   with WASAPI beside the video and muxed in when the recording stops (see
+//!   [`super::wasapi`]).
+//! * macOS: recording is not available.
 //!
-//! Each way of recording is tried in turn: one whose ffmpeg exits at once (a driver
+//! Each way of recording is tried in turn: one whose helper exits at once (a driver
 //! without the encoder, a rotated or protected screen) falls through to the next.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
 use super::area::{monitor_of, on_screen};
-use super::{even, ffmpeg, is_animated_image, no_window, path_arg, Recorder, RecordingOptions, StopMode};
+use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, StopMode};
 use crate::Backend;
 
 /// A hardware video encoder.
@@ -38,6 +38,7 @@ enum Hw {
 }
 
 impl Hw {
+    /// The name the test results are kept under.
     fn encoder(self, codec: VideoCodec) -> &'static str {
         let hevc = codec == VideoCodec::Hevc;
         match self {
@@ -45,6 +46,16 @@ impl Hw {
             Hw::Amf => if hevc { "hevc_amf" } else { "h264_amf" },
             Hw::Qsv => if hevc { "hevc_qsv" } else { "h264_qsv" },
             Hw::VideoToolbox => if hevc { "hevc_videotoolbox" } else { "h264_videotoolbox" },
+        }
+    }
+
+    /// The helper's `--encoder` name.
+    fn helper_name(self) -> &'static str {
+        match self {
+            Hw::Nvenc => "nvidia",
+            Hw::Amf => "amd",
+            Hw::Qsv => "intel",
+            Hw::VideoToolbox => "videotoolbox",
         }
     }
 
@@ -62,10 +73,9 @@ impl Hw {
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     /// Desktop Duplication of one output of the first graphics adapter. `rect` is in the
-    /// output's physical pixels; `gpu`: the frames stay on the graphics card and go to
-    /// the encoder as they are.
+    /// output's physical pixels.
     #[cfg(windows)]
-    Dda { output: usize, rect: Rect, gpu: bool },
+    Dda { output: usize, rect: Rect },
     /// GDI; `rect` in physical virtual-screen pixels.
     #[cfg(windows)]
     Gdi { rect: Rect },
@@ -74,7 +84,7 @@ enum Source {
     Avf { screen: usize, crop: Rect },
 }
 
-/// Everything needed to start ffmpeg (again, after a pause).
+/// Everything needed to start the helper (again, after a pause).
 #[derive(Debug, Clone)]
 struct Plan {
     source: Source,
@@ -84,13 +94,11 @@ struct Plan {
     fps: u32,
     quality: u32,
     cursor: bool,
-    /// macOS: the microphone through avfoundation.
-    audio: bool,
-    /// Animated formats: a near-lossless MPEG-TS intermediate.
+    /// Animated formats: a lossless intermediate.
     intermediate: bool,
-    /// The recording's own file (other files ffmpeg writes are temporary).
+    /// The recording's own file (other files the helper writes are temporary).
     output: PathBuf,
-    /// ffmpeg's messages, read when it fails.
+    /// The helper's messages, read when it fails.
     log: PathBuf,
 }
 
@@ -127,12 +135,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let animated = is_animated_image(opts.format);
     let dir = crate::util::runtime_dir()?;
     let id = super::temp_id();
-    let intermediate = animated.then(|| dir.join(format!("rec-{id}.ts")));
-    // macOS: the microphone through avfoundation (system sound needs a loopback driver).
-    #[cfg(target_os = "macos")]
-    let audio = !animated && opts.microphone;
-    #[cfg(windows)]
-    let audio = false;
+    let intermediate = animated.then(|| dir.join(format!("rec-{id}.cap")));
     // Windows: WASAPI tracks beside the video, which then goes to a temporary file.
     #[cfg(windows)]
     let win_audio = (!animated && (opts.system_audio || opts.microphone)).then(|| {
@@ -167,10 +170,9 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         fps: opts.fps,
         quality: opts.quality.min(51),
         cursor: opts.show_cursor,
-        audio,
         intermediate: animated,
         output: opts.output.clone(),
-        log: dir.join(format!("rec-{id}-ffmpeg.log")),
+        log: dir.join(format!("rec-{id}-media.log")),
     };
 
     let mut last_err = anyhow!("nothing to record");
@@ -194,12 +196,12 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             #[cfg(windows)]
             drop(tracks);
             let _ = std::fs::remove_file(&video_out);
-            last_err = anyhow!("ffmpeg: {}", last_line(&plan.log));
+            last_err = anyhow!("{}", last_line(&plan.log));
             log::info!("recording with {:?} failed ({last_err:#}); trying the next way", (&plan.source, plan.hw));
             continue;
         }
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
-        let mut rec = Recorder::from_parts(vec![child], opts.clone(), intermediate.clone(), None, StopMode::FfmpegQ);
+        let mut rec = Recorder::from_parts(vec![child], opts.clone(), intermediate.clone(), None, StopMode::Quit);
         rec.id = id;
         rec.messages = Some(plan.log.clone());
         #[cfg(windows)]
@@ -230,20 +232,16 @@ fn attempts(enc: VideoEncoder, hw: Option<Hw>, sources: impl Fn(Option<Hw>) -> V
     v
 }
 
-/// The ways to grab `p` (physical virtual-screen pixels, as gdigrab and ddagrab take
-/// them), best first. `outputs`: the first graphics adapter's.
+/// The ways to grab `p` (physical virtual-screen pixels), best first. `outputs`: the first
+/// graphics adapter's.
 #[cfg(windows)]
-fn sources(p: Rect, outputs: &[Rect], hw: Option<Hw>) -> Vec<Source> {
+fn sources(p: Rect, outputs: &[Rect], _hw: Option<Hw>) -> Vec<Source> {
     let p = Rect::new(p.x, p.y, even(p.w).max(2), even(p.h).max(2));
     let mut v = Vec::new();
     let inside = |o: &Rect| o.w > 0 && p.x >= o.x && p.y >= o.y && p.x + p.w <= o.x + o.w && p.y + p.h <= o.y + o.h;
     if let Some((i, o)) = outputs.iter().enumerate().find(|(_, o)| inside(o)) {
         let rect = Rect::new(p.x - o.x, p.y - o.y, p.w, p.h);
-        // NVENC takes the graphics card's frames directly (no copy to memory and back).
-        if hw == Some(Hw::Nvenc) {
-            v.push(Source::Dda { output: i, rect, gpu: true });
-        }
-        v.push(Source::Dda { output: i, rect, gpu: false });
+        v.push(Source::Dda { output: i, rect });
     }
     v.push(Source::Gdi { rect: p });
     v
@@ -297,8 +295,7 @@ fn resolve_hw(enc: VideoEncoder, codec: VideoCodec) -> Result<Option<Hw>> {
 
 /// Test the hardware encoders in the background, so the first recording starts at once.
 pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
-    // A test alone is no reason to download ffmpeg.
-    if enc == VideoEncoder::Software || captare_core::programs::own_ffmpeg().is_none() {
+    if enc == VideoEncoder::Software || captare_core::programs::media().is_err() {
         return;
     }
     let _ = std::thread::Builder::new().name("captare-encoder-probe".into()).spawn(move || {
@@ -311,37 +308,43 @@ pub(super) fn warm_up(enc: VideoEncoder, codec: VideoCodec) {
 
 type Seen = Mutex<Vec<(&'static str, bool)>>;
 
+/// What the helper exits with when Windows has no Media Foundation.
+const NO_MEDIA_FOUNDATION: i32 = 3;
+
 /// Whether `hw` encodes `codec` here: a three-frame test encode, remembered (between
-/// starts too, while ffmpeg and the graphics driver stay the same). An error when ffmpeg
-/// itself could not run.
+/// starts too, while the helper and the graphics driver stay the same). An error when the
+/// helper itself could not run.
 fn works(hw: Hw, codec: VideoCodec) -> Result<bool> {
     static SEEN: Seen = Mutex::new(Vec::new());
     let name = hw.encoder(codec);
     remembered(&SEEN, name, || {
-        let ffmpeg = ffmpeg()?;
-        let key = saved::identity(&ffmpeg);
+        let helper = media()?;
+        let key = saved::identity(&helper);
         if let Some(ok) = key.as_deref().and_then(|k| saved::get(k, name)) {
-            log::debug!("{name} was tested on an earlier start with this ffmpeg and graphics driver");
-            return Ok(ok);
+            log::debug!("{name} was tested on an earlier start with this helper and graphics driver");
+            return Ok(Some(ok));
         }
-        let mut c = Command::new(&ffmpeg);
-        c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=256x256:r=30", "-frames:v", "3"]);
-        c.args(video_args(Some(hw), codec, 23, 30, false));
-        c.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut c = Command::new(&helper);
+        c.args(["test-encoder", "--encoder", hw.helper_name(), "--codec", if codec == VideoCodec::Hevc { "hevc" } else { "h264" }]);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         no_window(&mut c);
         let t = std::time::Instant::now();
-        let out = c.output().context("starting ffmpeg")?;
+        let out = c.output().context("starting captare-media")?;
         log::debug!("test of {}: {} ({} ms) {}", hw.encoder(codec), out.status, t.elapsed().as_millis(), crate::util::last_lines(&String::from_utf8_lossy(&out.stderr)));
+        // That says nothing of the encoder, and the user may add it.
+        if out.status.code() == Some(NO_MEDIA_FOUNDATION) {
+            return Ok(None);
+        }
         let ok = out.status.success();
         if let Some(k) = key {
             saved::put(&k, name, ok);
         }
-        Ok(ok)
+        Ok(Some(ok))
     })
 }
 
 /// Encoder test results kept in the cache folder, so that a start doesn't run the test
-/// encodes again. They hold while ffmpeg (path, size, date) and the graphics adapters
+/// encodes again. They hold while the helper (path, size, date) and the graphics adapters
 /// and their driver versions are the same; anything else tests again.
 mod saved {
     use std::path::{Path, PathBuf};
@@ -351,10 +354,10 @@ mod saved {
     }
 
     /// What the results depend on, or `None` when it can't be told (then nothing is kept).
-    pub(super) fn identity(ffmpeg: &Path) -> Option<String> {
-        let m = std::fs::metadata(ffmpeg).ok()?;
+    pub(super) fn identity(helper: &Path) -> Option<String> {
+        let m = std::fs::metadata(helper).ok()?;
         let modified = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-        Some(format!("{} {} {modified} {}", ffmpeg.display(), m.len(), gpu_identity()?))
+        Some(format!("{} {} {modified} {}", helper.display(), m.len(), gpu_identity()?))
     }
 
     /// Every graphics adapter with its driver version.
@@ -418,13 +421,13 @@ mod saved {
     }
 }
 
-/// `probe`'s answer for `name`, asked once. An error is not remembered: ffmpeg may be
-/// installed while Captare runs.
-fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<bool>) -> Result<bool> {
+/// `probe`'s answer for `name`, asked once. An error is not remembered: the helper may be
+/// put back while Captare runs. Nor is `None`, not to be found out now.
+fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<Option<bool>>) -> Result<bool> {
     if let Some(ok) = seen.lock().ok().and_then(|s| s.iter().find(|(n, _)| *n == name).map(|(_, ok)| *ok)) {
         return Ok(ok);
     }
-    let ok = probe()?;
+    let Some(ok) = probe()? else { return Ok(false) };
     log::info!("video encoder {name}: {}", if ok { "works" } else { "not available" });
     if let Ok(mut s) = seen.lock() {
         s.push((name, ok));
@@ -432,112 +435,62 @@ fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<bo
     Ok(ok)
 }
 
-/// The video encoder's arguments. `gpu_frames`: the input is the graphics card's frames
-/// (no pixel format conversion on the way).
-fn video_args(hw: Option<Hw>, codec: VideoCodec, quality: u32, fps: u32, gpu_frames: bool) -> Vec<String> {
-    let q = quality.min(51);
-    let hevc = codec == VideoCodec::Hevc;
-    let mut a: Vec<String> = Vec::new();
-    let mut push = |v: &[&str]| a.extend(v.iter().map(|s| s.to_string()));
-    match hw {
-        None if hevc => push(&["-c:v", "libx265", "-crf", &q.to_string(), "-preset", "veryfast", "-x265-params", "log-level=error"]),
-        None => push(&["-c:v", "libx264", "-crf", &q.to_string(), "-preset", "veryfast"]),
-        Some(h @ Hw::Nvenc) => push(&["-c:v", h.encoder(codec), "-preset", "p4", "-tune", "ll", "-rc", "vbr", "-cq", &q.max(1).to_string(), "-b:v", "0"]),
-        Some(h @ Hw::Amf) => {
-            push(&["-c:v", h.encoder(codec), "-usage", "transcoding", "-quality", "balanced", "-rc", "cqp", "-qp_i", &q.to_string(), "-qp_p", &q.to_string()]);
-            if !hevc {
-                push(&["-qp_b", &q.to_string()]);
-            }
-        }
-        Some(h @ Hw::Qsv) => push(&["-c:v", h.encoder(codec), "-preset", "veryfast", "-global_quality", &q.max(1).to_string()]),
-        // VideoToolbox quality runs 1-100, higher is better.
-        Some(h @ Hw::VideoToolbox) => push(&["-c:v", h.encoder(codec), "-q:v", &(100 - q * 99 / 51).clamp(1, 100).to_string()]),
-    }
-    push(&["-g", &(fps * 2).max(2).to_string()]);
-    if !gpu_frames {
-        push(&["-pix_fmt", if matches!(hw, Some(Hw::Amf | Hw::Qsv)) { "nv12" } else { "yuv420p" }]);
-    }
-    a
-}
-
-/// ffmpeg's command line for `p`, writing `out`.
+/// The helper's command line for `p`, writing `out`. The settings are those Captare gave
+/// ffmpeg: x264/x265 at the quality as CRF with the `veryfast` preset, VP9 realtime at
+/// cpu-used 8 for WebM, a hardware encoder at the quality as its constant QP; a keyframe
+/// every two seconds.
 fn command(p: &Plan, out: &Path) -> Result<Command> {
-    let mut c = Command::new(ffmpeg()?);
-    c.args(["-hide_banner", "-loglevel", "error", "-y"]);
-    let fps = p.fps.to_string();
-    #[allow(unused_mut)]
-    let mut gpu_frames = false;
+    let mut c = Command::new(media()?);
+    c.arg("record");
+    let rect = |r: &Rect| format!("{},{},{},{}", r.x, r.y, r.w, r.h);
     match &p.source {
         #[cfg(windows)]
-        Source::Dda { output, rect, gpu } => {
-            let mut graph = format!(
-                "ddagrab=output_idx={output}:framerate={fps}:draw_mouse={}:offset_x={}:offset_y={}:video_size={}x{}",
-                u8::from(p.cursor),
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h
-            );
-            if *gpu {
-                gpu_frames = true;
-            } else {
-                graph.push_str(",hwdownload,format=bgra");
-            }
-            c.args(["-f", "lavfi", "-i", &graph]);
+        Source::Dda { output, rect: r } => {
+            c.args(["--source", "dda", "--output-index", &output.to_string(), "--rect", &rect(r)]);
         }
         #[cfg(windows)]
-        Source::Gdi { rect } => {
-            c.args(["-f", "gdigrab", "-framerate", &fps, "-draw_mouse", if p.cursor { "1" } else { "0" }]);
-            c.args(["-offset_x", &rect.x.to_string(), "-offset_y", &rect.y.to_string()]);
-            c.args(["-video_size", &format!("{}x{}", rect.w, rect.h), "-i", "desktop"]);
+        Source::Gdi { rect: r } => {
+            c.args(["--source", "gdi", "--rect", &rect(r)]);
         }
         #[cfg(target_os = "macos")]
-        Source::Avf { screen, crop } => {
-            let input = if p.audio { format!("Capture screen {screen}:0") } else { format!("Capture screen {screen}:none") };
-            c.args(["-f", "avfoundation", "-capture_cursor", if p.cursor { "1" } else { "0" }, "-framerate", &fps, "-i", &input]);
-            c.args(["-vf", &format!("crop={}:{}:{}:{}", crop.w, crop.h, crop.x, crop.y)]);
-        }
+        Source::Avf { .. } => bail!("recording is not available on macOS"),
     }
-    if p.intermediate {
-        c.args(["-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-f", "mpegts"]);
+    c.args(["--fps", &p.fps.to_string(), "--cursor", if p.cursor { "1" } else { "0" }]);
+    let format = if p.intermediate {
+        "lossless"
     } else {
-        if p.format == VideoFormat::Webm {
-            let q = p.quality.to_string();
-            c.args(["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", &q, "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-pix_fmt", "yuv420p"]);
-            if p.audio {
-                c.args(["-c:a", "libopus"]);
-            }
-        } else {
-            c.args(video_args(p.hw, p.codec, p.quality, p.fps, gpu_frames));
-            if p.codec == VideoCodec::Hevc && p.format == VideoFormat::Mp4 {
-                // The tag Apple's and most other players look for.
-                c.args(["-tag:v", "hvc1"]);
-            }
-            if p.audio {
-                c.args(["-c:a", "aac", "-b:a", "160k"]);
-            }
-        }
+        let codec = if p.codec == VideoCodec::Hevc { "hevc" } else { "h264" };
+        let encoder = match (p.format, p.hw) {
+            (VideoFormat::Webm, _) => "vp9",
+            (_, Some(h)) => h.helper_name(),
+            (_, None) if p.codec == VideoCodec::Hevc => "x265",
+            (_, None) => "x264",
+        };
+        let quality = match p.hw {
+            Some(_) => p.quality.max(1),
+            None => p.quality,
+        };
+        c.args(["--encoder", encoder, "--codec", codec, "--quality", &quality.to_string()]);
         match p.format {
             // The index goes to the front of the finished file only: that rewrites it.
-            VideoFormat::Mp4 if out == p.output => c.args(["-movflags", "+faststart", "-f", "mp4"]),
-            VideoFormat::Mp4 => c.args(["-f", "mp4"]),
-            VideoFormat::Mkv => c.args(["-f", "matroska"]),
-            VideoFormat::Webm => c.args(["-f", "webm"]),
-            _ => &mut c,
-        };
-    }
-    c.arg(path_arg(out));
+            VideoFormat::Mp4 if out == p.output => "mp4-faststart",
+            VideoFormat::Mkv => "mkv",
+            VideoFormat::Webm => "webm",
+            _ => "mp4",
+        }
+    };
+    c.args(["--format", format, "--"]).arg(path_arg(out));
     Ok(c)
 }
 
-/// Start ffmpeg for `p`, writing `out`.
+/// Start the helper for `p`, writing `out`.
 fn spawn(p: &Plan, out: &Path) -> Result<Child> {
     let mut c = command(p, out)?;
     let log = std::fs::File::create(&p.log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log);
     no_window(&mut c);
     log::debug!("running {}", crate::util::command_text(&c));
-    let child = c.spawn().context("starting ffmpeg")?;
+    let child = c.spawn().context("starting captare-media")?;
     #[cfg(windows)]
     super::end_with_us(&child);
     Ok(child)
@@ -555,20 +508,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saved_encoder_results_hold_only_for_the_same_ffmpeg_and_driver() {
+    fn saved_encoder_results_hold_only_for_the_same_helper_and_driver() {
         let all = vec![("h264_nvenc".to_string(), true), ("h264_amf".to_string(), false)];
-        let text = saved::format("ffmpeg 1 2 10de:2204", &all);
-        assert_eq!(saved::parse(&text, "ffmpeg 1 2 10de:2204"), all);
-        // Another ffmpeg or a driver update: tested again.
-        assert!(saved::parse(&text, "ffmpeg 1 3 10de:2204").is_empty());
+        let text = saved::format("captare-media 1 2 10de:2204", &all);
+        assert_eq!(saved::parse(&text, "captare-media 1 2 10de:2204"), all);
+        // Another helper or a driver update: tested again.
+        assert!(saved::parse(&text, "captare-media 1 3 10de:2204").is_empty());
         assert!(saved::parse("", "k").is_empty());
     }
 
     #[test]
-    fn a_missing_ffmpeg_is_not_remembered() {
+    fn a_missing_helper_is_not_remembered() {
         let seen = Seen::default();
-        assert!(remembered(&seen, "h264_nvenc", || bail!("ffmpeg not found")).is_err());
-        assert!(remembered(&seen, "h264_nvenc", || Ok(true)).unwrap());
+        assert!(remembered(&seen, "h264_nvenc", || bail!("captare-media not found")).is_err());
+        // Nor is a Windows without Media Foundation.
+        assert!(!remembered(&seen, "h264_nvenc", || Ok(None)).unwrap());
+        assert!(remembered(&seen, "h264_nvenc", || Ok(Some(true))).unwrap());
         // Now it is known.
         assert!(remembered(&seen, "h264_nvenc", || unreachable!()).unwrap());
     }
@@ -583,21 +538,42 @@ mod tests {
         // An encoder chosen by name is not replaced, and software is tried once.
         assert_eq!(attempts(VideoEncoder::Nvenc, Some(Hw::Nvenc), both), [(gdi.clone(), Some(Hw::Nvenc))]);
         assert_eq!(attempts(VideoEncoder::Auto, None, both), [(gdi, None)]);
-        // Software never gets frames that stay on the graphics card.
+        // Inside one monitor: Desktop Duplication first, GDI after, each with the hardware
+        // encoder and then in software.
         let one = attempts(VideoEncoder::Auto, Some(Hw::Nvenc), |hw| sources(Rect::new(2600, 10, 64, 64), &screens, hw));
-        assert_eq!(one.len(), 5);
-        assert!(one.iter().all(|(s, hw)| hw.is_some() || !matches!(s, Source::Dda { gpu: true, .. })));
+        let dda = Source::Dda { output: 1, rect: Rect::new(40, 10, 64, 64) };
+        let gdi = Source::Gdi { rect: Rect::new(2600, 10, 64, 64) };
+        assert_eq!(one, [(dda.clone(), Some(Hw::Nvenc)), (gdi.clone(), Some(Hw::Nvenc)), (dda, None), (gdi, None)]);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn encoder_arguments() {
-        let a = video_args(Some(Hw::Nvenc), VideoCodec::Hevc, 0, 30, true);
-        assert!(a.contains(&"hevc_nvenc".to_string()) && a.contains(&"1".to_string()) && !a.contains(&"-pix_fmt".to_string()));
-        let a = video_args(Some(Hw::Qsv), VideoCodec::H264, 23, 60, false);
-        assert!(a.contains(&"h264_qsv".to_string()) && a.contains(&"nv12".to_string()) && a.contains(&"120".to_string()));
-        let a = video_args(None, VideoCodec::Hevc, 28, 30, false);
-        assert!(a.contains(&"libx265".to_string()) && a.contains(&"yuv420p".to_string()));
-        let a = video_args(Some(Hw::VideoToolbox), VideoCodec::H264, 0, 30, false);
-        assert!(a.contains(&"100".to_string()));
+    fn helper_arguments() {
+        let plan = |hw, codec, format, intermediate| Plan {
+            source: Source::Gdi { rect: Rect::new(-10, 20, 640, 360) },
+            hw,
+            codec,
+            format,
+            fps: 30,
+            quality: 0,
+            cursor: true,
+            intermediate,
+            output: PathBuf::from("C:/v/out.mp4"),
+            log: PathBuf::from("C:/v/log"),
+        };
+        let args = |p: &Plan, out: &str| -> Vec<String> {
+            let c = command(p, Path::new(out)).unwrap();
+            c.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let a = args(&plan(Some(Hw::Nvenc), VideoCodec::Hevc, VideoFormat::Mp4, false), "C:/v/out.mp4");
+        let out = path_arg(Path::new("C:/v/out.mp4")).to_string_lossy().into_owned();
+        assert_eq!(a.join(" "), format!("record --source gdi --rect -10,20,640,360 --fps 30 --cursor 1 --encoder nvidia --codec hevc --quality 1 --format mp4-faststart -- {out}"));
+        // A part of a paused recording, or one that gets its sound later: no faststart.
+        let a = args(&plan(None, VideoCodec::H264, VideoFormat::Mp4, false), "C:/v/part2.mp4");
+        assert!(a.join(" ").contains("--encoder x264 --codec h264 --quality 0 --format mp4 --"));
+        let a = args(&plan(Some(Hw::Qsv), VideoCodec::H264, VideoFormat::Webm, false), "C:/v/out.webm");
+        assert!(a.join(" ").contains("--encoder vp9"));
+        let a = args(&plan(None, VideoCodec::H264, VideoFormat::Gif, true), "C:/v/rec.cap");
+        assert!(a.join(" ").contains("--cursor 1 --format lossless -- "), "{a:?}");
     }
 }

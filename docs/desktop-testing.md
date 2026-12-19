@@ -17,7 +17,7 @@ Install only what you want to test.
 | GNOME | `gnome-shell`, `mutter`, `xdg-desktop-portal-gnome` (GNOME ≥ 49 nests with `--devkit`, which needs `mutter`'s `mutter-devkit` viewer) |
 | portals for wlroots | `xdg-desktop-portal-wlr` |
 | X11 | `xorg-server-xephyr` (nested X server, or use the rootful `Xwayland` you already have), `xorg-xrdb`, `xterm`, and the window managers: `i3-wm`, `openbox`, `bspwm` (+ `sxhkd`), `xfwm4` (+ `xfconf`), `marco`, `muffin` (Cinnamon), `picom` (to test compositing on/off) |
-| recording | `gst-plugin-pipewire`, `gst-plugins-ugly` or `gst-plugin-va`, `ffmpeg` |
+| recording | `gst-plugin-pipewire`, `gst-plugins-base`, `gst-plugins-good` (`ximagesrc`, `pulsesrc`), `gst-libav` (previews of H.264 files); `ffmpeg` only as the tests' reference (`CAPTARE_REF_FFMPEG`) |
 
 Already used by the KDE-only checks below and present on a Plasma install: `kwin_wayland`,
 `Xwayland`, `xrdb`, `dbus-run-session`.
@@ -133,7 +133,6 @@ split with RandR monitors: `Xephyr :2 -screen 2304x800`, then
 `xrandr --setmonitor A 1280/339x800/212+0+0 default` and
 `xrandr --setmonitor B 1024/271x768/203+1280+0 none`. Qtile needs a short IPC socket path
 (`qtile start -b x11 -s /run/user/$UID/ctN/qtile.sock`) when `XDG_CACHE_HOME` is long.
-FFmpeg ≥ 9 rejects `-thread_queue_size` on inputs; Captare no longer passes it.
 
 ## What Was Verified on the Development Machine (KDE Plasma 6 Wayland)
 

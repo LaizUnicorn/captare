@@ -11,7 +11,7 @@
 # - Keep {placeholders} exactly (you may move them): {n} is a number, {name} a name…
 # - Plurals are tables of CLDR forms: `one`/`other` for most languages; `one`, `few`,
 #   `many` for pl, ru, uk; only `other` for tr, zh-CN, ja, ko.
-# - Keep brand and service names (Captare, Imgur, KWin, GNOME, FFmpeg…), file name
+# - Keep brand and service names (Captare, Imgur, KWin, GNOME…), file name
 #   tokens (%y, $hex…), keyboard keys and units as they are. Keep a trailing … and
 #   the shortcut hints.
 # - Check: cargo test -p captare i18n
@@ -24,8 +24,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare が {version} に更新されました"
-"FFmpeg was updated to {version}" = "FFmpeg が {version} に更新されました"
-"Cannot update FFmpeg" = "FFmpeg を更新できません"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "ウィンドウは作業中の画面の後ろに開いています。"
@@ -2359,7 +2357,7 @@
 "Not Installed" = "未インストール"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "ビデオツール (FFmpeg)"
+"Video Tools" = "ビデオツール"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "ファイルとフォルダー"
@@ -7360,7 +7358,7 @@
 "Check for Updates Automatically" = "アップデートを自動確認"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "1 日 1 回と Captare を開いたとき。Captare 自体の更新前には確認します。Captare 専用の FFmpeg は確認なしで更新されます"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "1 日 1 回と Captare を開いたとき。Captare 自体の更新前には確認します"
 "Check At" = "確認する時刻"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "24 時間表記（例: 深夜 0 時は 00:00）。その時刻にコンピューターがオフなら、次回起動時に確認します"
 "Not a valid time; checking at 00:00 instead." = "時刻が正しくありません。代わりに 00:00 に確認します。"
@@ -7400,11 +7398,8 @@
 "Download" = "ダウンロード"
 "Download failed" = "ダウンロードに失敗しました"
 "Downloaded" = "ダウンロードしました"
-"Downloading FFmpeg…" = "FFmpeg をダウンロード中…"
-"FFmpeg is ready" = "FFmpeg の準備ができました"
 "File Name with Extension" = "拡張子付きのファイル名"
 "Image Dimensions" = "画像のサイズ"
-"Recording and the video tools need it. This happens only once." = "録画と動画ツールに必要です。ダウンロードは一度だけです。"
 "Resize Image" = "画像のサイズを変更"
 "Resize Images" = "画像のサイズを変更"
 "Run Action" = "アクションを実行"

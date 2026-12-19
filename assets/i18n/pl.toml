@@ -9,8 +9,6 @@
 
 # crates/captare/src/app.rs
 "Captare was updated to {version}" = "Captare zaktualizowano do wersji {version}"
-"FFmpeg was updated to {version}" = "FFmpeg zaktualizowano do wersji {version}"
-"Cannot update FFmpeg" = "Nie można zaktualizować FFmpeg"
 
 # crates/captare/src/app.rs
 "Its window is open behind your work." = "Jego okno jest otwarte w tle, za oknami, w których pracujesz."
@@ -2343,7 +2341,7 @@
 "Not Installed" = "Nie zainstalowano"
 
 # crates/captare/src/ui/main_window/pages/about.rs
-"Video Tools (FFmpeg)" = "Narzędzia wideo (FFmpeg)"
+"Video Tools" = "Narzędzia wideo"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Pliki i foldery"
@@ -7344,7 +7342,7 @@
 "Check for Updates Automatically" = "Automatycznie sprawdzaj aktualizacje"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Once a day and when you open Captare. Captare asks before it updates itself; its own copy of FFmpeg is updated without asking" = "Raz dziennie i przy otwieraniu Captare. Captare pyta przed aktualizacją samego siebie; własna kopia FFmpeg jest aktualizowana bez pytania"
+"Once a day and when you open Captare. Captare asks before it updates itself" = "Raz dziennie i przy otwieraniu Captare. Captare pyta przed aktualizacją samego siebie"
 "Check At" = "Sprawdzaj o"
 "24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs" = "Format 24-godzinny, np. 00:00 to północ; jeśli komputer jest wtedy wyłączony, Captare sprawdzi przy następnym uruchomieniu"
 "Not a valid time; checking at 00:00 instead." = "Nieprawidłowa godzina; sprawdzanie o 00:00."
@@ -7384,11 +7382,8 @@
 "Download" = "Pobierz"
 "Download failed" = "Pobieranie nie powiodło się"
 "Downloaded" = "Pobrano"
-"Downloading FFmpeg…" = "Pobieranie FFmpeg…"
-"FFmpeg is ready" = "FFmpeg jest gotowy"
 "File Name with Extension" = "Nazwa pliku z rozszerzeniem"
 "Image Dimensions" = "Wymiary obrazu"
-"Recording and the video tools need it. This happens only once." = "Jest potrzebny do nagrywania i narzędzi wideo. Dzieje się to tylko raz."
 "Resize Image" = "Zmień rozmiar obrazu"
 "Resize Images" = "Zmień rozmiar obrazów"
 "Run Action" = "Uruchom akcję"

@@ -1,0 +1,56 @@
+Captare
+Copyright the Captare contributors. Licensed under the GNU General Public License,
+version 3 or later (see LICENSE).
+
+This product contains code from other projects:
+
+FFmpeg (https://ffmpeg.org)
+  Parts of crates/captare-media are Rust ports of FFmpeg's C code: the MP4/QuickTime and
+  Matroska/WebM demuxers, the MP4, Matroska/WebM, Ogg and MP3 muxers, the AAC encoder,
+  the AAC decoder (AAC-LC, Main and LTP, 1024- and 960-sample frames, with libavutil's
+  float MDCTs, SBR (HE-AAC) and parametric stereo (HE-AAC v2) with their QMF banks and
+  tables), the AC-3 and E-AC-3 decoder, the Vorbis decoder and packet parser, the MPEG-1 and
+  MPEG-2 video decoder with its error concealment, the MPEG-4 Part 2 video decoder (from
+  mpeg4videodec.c, mpeg4video.c, mpeg4data.h, h263.c, h263data.c, h263dec.c, ituh263dec.c,
+  the mpegvideo files, hpeldsp.c, qpeldsp.c, mpeg4videodsp.c, videodsp_template.c, xvididct.c,
+  error_resilience.c and mpeg_er.c) and its parser (mpeg4video_parser.c), the reading of Opus
+  in transport streams (opus/parser.c and mpegts.c), the decoders for uncompressed, A-law
+  and µ-law sound (pcm.c, pcm_tablegen.h and the numbering in utils.c), the MPEG video parser and the working out
+  of missing timestamps and of those after a clock that starts again in the middle of a
+  recording, the H.264/HEVC/AV1 parameter-set and colour readers, the notes on interlaced
+  H.264 and HEVC pictures, libswscale (bicubic scaling and
+  colour conversion), libswresample, the fps, palettegen, paletteuse and amix filters, the
+  GIF and APNG encoders, the working out of a video's frame rate and of when each of its
+  pictures is shown, and the timestamp handling of ffmpeg's command-line tool. Each such file
+  says "Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE".
+  FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later;
+  the ported files are distributed as part of Captare under the GPL-3.0-or-later, as
+  that licence allows.
+
+OpenJPEG (https://www.openjpeg.org)
+  crates/captare-media/src/jpeg2000 is a Rust port of the decoding part of OpenJPEG
+  2.5.3. Each such file says "Rust port of OpenJPEG 2.5.3 (BSD-2-Clause ...), see NOTICE".
+  OpenJPEG is licensed under the BSD 2-Clause License; its copyright notice and licence
+  text are in crates/captare-media/src/jpeg2000/LICENSE.
+
+The captare-media helper links these libraries, built from the sources in
+third_party/codecs (each with its licence text there):
+
+  x264      GNU GPL version 2 or later          third_party/codecs/x264/COPYING
+  x265      GNU GPL version 2 or later          third_party/codecs/x265/COPYING
+  libvpx    BSD 3-Clause                        third_party/codecs/libvpx/LICENSE
+  SVT-AV1   BSD 3-Clause Clear                  third_party/codecs/svt-av1/LICENSE.md
+  Opus      BSD 3-Clause                        third_party/codecs/opus/COPYING
+  libwebp   BSD 3-Clause                        third_party/codecs/libwebp/COPYING
+  dav1d     BSD 2-Clause                        third_party/codecs/dav1d/COPYING
+  libde265  GNU LGPL version 3 or later         third_party/codecs/libde265/COPYING
+  LAME      GNU LGPL version 2 or later         third_party/codecs/lame/COPYING
+
+libde265 is built with corrections and AVX2 code of Captare's own (build/de265.rs and
+shim/de265-*.cc in crates/captare-codecs, under libde265's licence).
+
+The libraries the helper loads from the system at run time (Media Foundation on
+Windows; GStreamer, PipeWire and PulseAudio on Linux) are not part of Captare.
+
+The vendored gpui-ce crates in third_party/gpui_ce_* are Apache-2.0; see
+third_party/README.md and their LICENSE-APACHE files.

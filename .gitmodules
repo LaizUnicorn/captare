@@ -1,0 +1,32 @@
+[submodule "third_party/codecs/x264"]
+	path = third_party/codecs/x264
+	url = https://code.videolan.org/videolan/x264.git
+	shallow = true
+[submodule "third_party/codecs/x265"]
+	path = third_party/codecs/x265
+	url = https://bitbucket.org/multicoreware/x265_git.git
+	shallow = true
+[submodule "third_party/codecs/libvpx"]
+	path = third_party/codecs/libvpx
+	url = https://chromium.googlesource.com/webm/libvpx
+	shallow = true
+[submodule "third_party/codecs/svt-av1"]
+	path = third_party/codecs/svt-av1
+	url = https://gitlab.com/AOMediaCodec/SVT-AV1.git
+	shallow = true
+[submodule "third_party/codecs/opus"]
+	path = third_party/codecs/opus
+	url = https://github.com/xiph/opus.git
+	shallow = true
+[submodule "third_party/codecs/libwebp"]
+	path = third_party/codecs/libwebp
+	url = https://chromium.googlesource.com/webm/libwebp
+	shallow = true
+[submodule "third_party/codecs/dav1d"]
+	path = third_party/codecs/dav1d
+	url = https://code.videolan.org/videolan/dav1d.git
+	shallow = true
+[submodule "third_party/codecs/libde265"]
+	path = third_party/codecs/libde265
+	url = https://github.com/strukturag/libde265.git
+	shallow = true

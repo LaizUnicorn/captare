@@ -18,7 +18,7 @@ fn external_tools() -> (bool, bool) {
     match *c {
         Some((at, v)) if at.elapsed() < Duration::from_secs(10) => v,
         _ => {
-            let v = (captare_tools::ocr::is_available(), captare_tools::video::ffmpeg_available());
+            let v = (captare_tools::ocr::is_available(), captare_tools::video::media_available());
             *c = Some((Instant::now(), v));
             v
         }
@@ -68,7 +68,7 @@ impl MainWindow {
         let hk = st.hotkeys.as_ref().map(|h| pretty_backend(h.backend_name())).unwrap_or_else(|| tr("Not Active").into());
         // The desktop environment is a Linux matter.
         let session = if cfg!(target_os = "linux") { format!("{:?} ({})", captare_capture::session_kind(), captare_capture::services::current().name()) } else { format!("{:?}", captare_capture::session_kind()) };
-        let (ocr, ffmpeg) = external_tools();
+        let (ocr, media) = external_tools();
         // The adapter gpui draws this window with: the graphics card, or the processor
         // (CPU Only, or a machine without a usable graphics card).
         let renderer = crate::render::renderer_label(window);
@@ -161,7 +161,7 @@ impl MainWindow {
                     .child(row(tr("Capture Backend"), None, text(backend), t))
                     .child(row(tr("Global Shortcuts"), None, text(hk), t))
                     .child(row(tr("OCR (Tesseract)"), None, text(if ocr { tr("Available") } else { tr("Not Installed") }.into()), t))
-                    .child(row(tr("Video Tools (FFmpeg)"), None, text(if ffmpeg { tr("Available") } else { tr("Not Installed") }.into()), t)),
+                    .child(row(tr("Video Tools"), None, text(if media { tr("Available") } else { tr("Not Installed") }.into()), t)),
             )
             .child(
                 card(Some(tr("Files and Folders")), t)

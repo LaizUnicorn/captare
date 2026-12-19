@@ -1,5 +1,7 @@
 #!/bin/sh
-# Release build for packages: `scripts/build-release.sh [cargo args…]`.
+# Release build for packages: `scripts/build-release.sh [cargo args…]`. Builds captare and
+# its media helper captare-media (which needs the codec submodules, CMake, NASM and a C/C++
+# compiler: see docs/development.md).
 #
 # Rust keeps source file paths in the binary (panic locations, gpui element ids). This
 # rewrites them, so a package never records where it was built: the checkout becomes
@@ -16,17 +18,22 @@ case "$HOME$CARGO_DIR$RUSTUP_DIR$ROOT" in
 esac
 REMAP="--remap-path-prefix=$HOME=~ --remap-path-prefix=$CARGO_DIR=cargo --remap-path-prefix=$RUSTUP_DIR=rustup --remap-path-prefix=$ROOT=captare"
 export RUSTFLAGS="${RUSTFLAGS:-} $REMAP"
-# The same for C code built by crates (bundled SQLite and friends): __FILE__ and
-# debug paths.
+# The same for C code built by crates (bundled SQLite, the codecs of captare-media and
+# friends): __FILE__ and debug paths.
 CMAP="-ffile-prefix-map=$HOME=~ -ffile-prefix-map=$CARGO_DIR=cargo -ffile-prefix-map=$ROOT=captare"
 export CFLAGS="${CFLAGS:-} $CMAP" CXXFLAGS="${CXXFLAGS:-} $CMAP"
 cd "$ROOT"
 cargo build --release -p captare "$@"
-# Refuse a binary that still names the home folder.
-BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/captare"
-[ -f "$BIN" ] || { echo "error: no $BIN after the build" >&2; exit 1; }
-if grep -a -q -F "$HOME/" "$BIN"; then
-  echo "error: $BIN still contains the home folder path, for example:" >&2
-  LC_ALL=C grep -a -o "$HOME/[[:graph:]]\{0,80\}" "$BIN" | sort -u | head -5 >&2
-  exit 1
-fi
+# Captare's media helper, which every package puts beside it (see install.sh). Built on its
+# own: built together with captare, the codecs it links would end up in captare too.
+cargo build --release -p captare-media --features worker --bin captare-media "$@"
+# Refuse binaries that still name the home folder.
+for name in captare captare-media; do
+  BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/$name"
+  [ -f "$BIN" ] || { echo "error: no $BIN after the build" >&2; exit 1; }
+  if grep -a -q -F "$HOME/" "$BIN"; then
+    echo "error: $BIN still contains the home folder path, for example:" >&2
+    LC_ALL=C grep -a -o "$HOME/[[:graph:]]\{0,80\}" "$BIN" | sort -u | head -5 >&2
+    exit 1
+  fi
+done

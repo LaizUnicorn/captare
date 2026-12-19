@@ -868,7 +868,7 @@ fn duplicable(r: Rect, attached: bool, rotation: DXGI_MODE_ROTATION) -> Rect {
 }
 
 /// The desktop rectangles (physical virtual-screen pixels) of the outputs of the first
-/// graphics adapter, in DXGI order: ffmpeg's `ddagrab` numbers its `output_idx` this
+/// graphics adapter, in DXGI order: captare-media's `--output-index` (as ffmpeg's `ddagrab` `output_idx`) numbers them this
 /// way on the default device.
 pub(crate) fn dxgi_outputs() -> Vec<Rect> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
