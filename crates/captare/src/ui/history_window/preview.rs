@@ -185,7 +185,7 @@ impl HistoryWindow {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(soft_edges("hw-tags-edges", input, t.surface)))
+                    .child(div().flex_1().min_w_0().child(soft_edges("hw-tags-edges", &self.tags, input, t.surface)))
                     .child(button("hw-tags-save", if renaming { tr("Rename") } else { tr("Save") }, ButtonKind::Primary, t).on_click(cx.listener(move |hw, _, _, cx| {
                         if renaming {
                             hw.save_rename(cx)

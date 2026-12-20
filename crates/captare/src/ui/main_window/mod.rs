@@ -46,6 +46,8 @@ pub struct MainWindow {
     /// freed when the window closes.
     pub(super) images: gpui::Entity<crate::ui::bounded_images::BoundedImageCache>,
     history_kind: Option<EntryKind>,
+    /// Home shows only the favorites.
+    history_favorites: bool,
     history_dirty: bool,
     /// The search the shown entries match (for the empty-state message).
     history_search: String,
@@ -213,6 +215,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,
+                history_favorites: false,
                 history_dirty: true,
                 history_search: String::new(),
                 history_loading: true,
@@ -730,7 +733,7 @@ impl MainWindow {
         let load = self.history_load;
         let hist = AppState::get(cx).history.clone();
         let kind = self.history_kind;
-        let q = HistoryQuery { search: Some(search.clone()), kind, limit: HOME_LIMIT, ..Default::default() };
+        let q = HistoryQuery { search: Some(search.clone()), kind, favorites_only: self.history_favorites, limit: HOME_LIMIT, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?) })

@@ -3,6 +3,21 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.23 - 2026-12-19
+
+### Added
+
+- **Favorites button on Home**, next to View, shows only your favorites. The Archive window has
+  one too, as History does, and marks the archived files that are favorites with a star
+- Every search box has a button at its right end that erases what you typed
+
+### Fixed
+
+- Recordings and GIFs are named after the program in the recorded area. They were named after
+  Captare itself when the area was drawn or the recording was started from its window
+- Text fields follow the cursor when the text is longer than the field; what you typed ran out
+  of sight in most of them
+
 ## 0.1.22 - 2026-12-19
 
 ### Improved

@@ -9,7 +9,7 @@ use captare_core::search::Search;
 use captare_core::logs::{self, Entry};
 use captare_upload::{DataKind, UploadData};
 use gpui::{App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Subscription, Window, WindowHandle, div, prelude::*, px};
-use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
+use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, TextChanged};
 use log::Level;
 
 use crate::command::Command;
@@ -155,23 +155,7 @@ impl LogWindow {
 
     fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let this = cx.entity().downgrade();
-        let search = text_input("debug-log-search")
-            .state(self.search.downgrade())
-            .placeholder(crate::ui::widgets::search_hint(tr("Search the log")))
-            .placeholder_color(t.text_muted)
-            .caret_color(hsla(t.accent))
-            .w_full()
-            .whitespace_nowrap()
-            .min_w_0()
-            .overflow_x_scroll()
-            .px_3()
-            .py(px(6.0))
-            .rounded(px(t.radius))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_sm()
-            .text_color(t.text);
+        let search = search_input("debug-log-search", &self.search, tr("Search the log"), cx);
         let levels = [(Level::Error, tr("Errors")), (Level::Warn, tr("Warnings")), (Level::Info, tr("Information")), (Level::Trace, tr("Everything"))];
         let b = |id: &'static str, ic: &'static str, label: &'static str| icon_text_button(id, ic, label, ButtonKind::Normal, t);
         let filter = div()

@@ -1736,6 +1736,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "仅收藏"
+"Favorites" = "收藏"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "小"

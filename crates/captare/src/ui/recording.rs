@@ -93,7 +93,16 @@ async fn select_region(cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::
     // From here the overlay is open (`run_overlay` says so before it yields), and the
     // hotkey is ignored for that reason.
     drop(selecting);
-    Ok(crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await)
+    let shown = windows.clone();
+    let mut res = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await;
+    // A drawn region has no window: the one it shows most of, from before the overlay opened
+    // (after it, Captare itself is the active one, and every recording was named after that).
+    if let Some(r) = &mut res
+        && r.window.is_none()
+    {
+        r.window = crate::pipeline::window_in(&shown, r.region, None);
+    }
+    Ok(res)
 }
 
 /// Clears [`STARTING`] however the start-up task ends.
@@ -270,7 +279,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
         }
-        // The window chosen in the overlay, if one was: the file is named after its program.
+        // The window chosen in the overlay, or the one the video mostly shows: the file is named
+        // after its program.
         let mut chosen = None;
         let (region, window) = match target {
             Target::Region => {
@@ -292,7 +302,11 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     if target == Target::CustomRegion { c.custom_region } else { c.last_region_in(captare_capture::logical_unit()) }
                 });
                 match r {
-                    Some(r) => (Some(Rect::from_array(r)), false),
+                    Some(r) => {
+                        let r = Rect::from_array(r);
+                        chosen = crate::pipeline::recorded_window(Some(r), cx).await;
+                        (Some(r), false)
+                    }
                     None => {
                         let res = match select_region(cx).await {
                             Ok(Some(res)) => res,
@@ -308,7 +322,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     }
                 }
             }
-            Target::Fullscreen => (None, false),
+            Target::Fullscreen => {
+                chosen = crate::pipeline::recorded_window(None, cx).await;
+                (None, false)
+            }
             Target::ActiveWindow => (None, true),
         };
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));

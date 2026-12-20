@@ -7,24 +7,7 @@ impl HistoryWindow {
     pub(super) fn toolbar(&self, t: &Theme, narrow: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let ent = cx.entity();
         let stats = self.view == View::Stats;
-        let search = text_input("history-search-field")
-            .state(self.search.downgrade())
-            .placeholder(crate::ui::widgets::search_hint(tr("Search names, links and tags (Ctrl+F)")))
-            .placeholder_color(t.text_muted)
-            .caret_color(hsla(t.accent))
-            .w_full()
-            .whitespace_nowrap()
-            // Long text scrolls inside the field instead of running past it.
-            .min_w_0()
-            .overflow_x_scroll()
-            .px_3()
-            .py(px(6.0))
-            .rounded(px(t.radius))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_sm()
-            .text_color(t.text);
+        let search = search_input("history-search-field", &self.search, tr("Search names, links and tags (Ctrl+F)"), cx);
         let kinds: [(Option<EntryKind>, &'static str); 6] = [
             (None, tr("All")),
             (Some(EntryKind::Image), tr("Images")),
