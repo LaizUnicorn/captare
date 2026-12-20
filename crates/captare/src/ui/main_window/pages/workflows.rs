@@ -6,12 +6,10 @@ use crate::ui::main_window::*;
 use crate::ui::motion;
 use gpui::{Div, Rgba, Stateful};
 
-/// The page's own state: the selected row, the row whose task settings are open and the
-/// row whose hotkey is being recorded.
+/// The page's own state: the selected row and the row whose hotkey is being recorded.
 #[derive(Default)]
 pub(in crate::ui::main_window) struct HotkeyUi {
     pub selected: Option<usize>,
-    pub editing: Option<usize>,
     pub recording: Option<usize>,
     /// "Reset…" was clicked once and asks for a second click.
     pub reset_confirm: bool,
@@ -145,7 +143,7 @@ pub(crate) fn is_tool(a: &HotkeyAction) -> bool {
 
 /// Every action, grouped as in ShareX's task menu, then `workflows` by name; `pick` gets the
 /// chosen one.
-pub(in crate::ui::main_window) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>, pick: impl Fn(HotkeyAction, &mut App) + Clone + 'static) -> Vec<MenuItem> {
+pub(crate) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>, pick: impl Fn(HotkeyAction, &mut App) + Clone + 'static) -> Vec<MenuItem> {
     let all = HotkeyAction::all();
     let mut menu: Vec<MenuItem> = Group::ALL
         .into_iter()
@@ -201,7 +199,7 @@ enum Status {
 /// Apply the workflows' shortcuts after an edit, as ShareX does. Through the desktop's
 /// portal (Wayland) every registration can show a dialog, so there the page keeps its
 /// Apply button instead.
-fn shortcuts_changed(cx: &mut App) {
+pub(crate) fn shortcuts_changed(cx: &mut App) {
     crate::app::report_save(&AppState::config(cx).save(), cx);
     let portal = AppState::get(cx).hotkeys.as_ref().map(|h| h.backend_name()) == Some("portal");
     if !portal {
@@ -235,9 +233,6 @@ impl MainWindow {
         let n = workflows.len();
         if self.hk.selected.is_some_and(|i| i >= n) {
             self.hk.selected = n.checked_sub(1);
-        }
-        if self.hk.editing.is_some_and(|i| i >= n) {
-            self.hk.editing = None;
         }
         let sel = self.hk.selected;
         // Renamed rows change the registered ids: re-apply as soon as the page sees it
@@ -282,7 +277,6 @@ impl MainWindow {
                 Status::Active
             };
             let selected = sel == Some(i);
-            let editing = self.hk.editing == Some(i);
             let row = div()
                 .id(ElementId::Name(format!("hk-row-{i}").into()))
                 .flex()
@@ -300,20 +294,19 @@ impl MainWindow {
                 .child(self.task_button(i, w, t, cx))
                 .child(
                     bare_icon_button("edit", ElementId::Name(format!("hk-edit-{i}").into()), t)
-                        .when(editing, |b| b.bg(t.selection_bg()))
                         .tooltip(tooltip_text(tr("Edit Task…")))
                         .on_click(cx.listener(move |mw, _, _, cx| {
                             mw.hk.selected = Some(i);
-                            mw.hk.editing = if mw.hk.editing == Some(i) { None } else { Some(i) };
                             cx.notify();
+                            cx.defer(move |cx| crate::ui::task_settings::open_workflow(i, cx));
                         })),
                 )
                 .child(self.hotkey_button(i, shortcut, t, cx))
                 .child(status_icon(i, &status, t));
             list = list.child(row);
-            let fold = motion::fold(ElementId::Name(format!("hk-fold-{i}").into()), editing, window, cx);
-            if fold.visible() {
-                list = list.child(fold.wrap(4.0, self.task_editor(i, w, n, duplicate, problem, kept_note, t, window, cx)));
+            // The desktop kept another key than the one set here.
+            if let Some(note) = kept_note.filter(|_| w.enabled) {
+                list = list.child(div().pl_3().pb_1().text_xs().text_color(t.warning).child(note));
             }
         }
         if workflows.is_empty() {
@@ -435,15 +428,14 @@ impl MainWindow {
                             c.workflows.remove(i);
                         }
                     });
-                    mw.hk.editing = None;
                     mw.hk.selected = if n > 1 { Some(i.min(n - 2)) } else { None };
                     shortcuts_changed(cx);
                 }))
             }))
             .child(tool("hk-edit", "settings", tr("Edit Task…"), has).when(has, |b| {
                 b.on_click(cx.listener(|mw, _, _, cx| {
-                    mw.hk.editing = if mw.hk.editing == mw.hk.selected { None } else { mw.hk.selected };
-                    cx.notify();
+                    let Some(i) = mw.hk.selected else { return };
+                    cx.defer(move |cx| crate::ui::task_settings::open_workflow(i, cx));
                 }))
             }))
             .child(tool("hk-duplicate", "copy", tr("Duplicate"), has).when(has, |b| {
@@ -460,7 +452,6 @@ impl MainWindow {
                         }
                     });
                     mw.hk.selected = Some(i + 1);
-                    mw.hk.editing = None;
                     shortcuts_changed(cx);
                 }))
             }))
@@ -474,7 +465,6 @@ impl MainWindow {
                         }
                     });
                     mw.hk.selected = Some(i - 1);
-                    mw.hk.editing = mw.hk.editing.map(|e| if e == i { i - 1 } else if e == i - 1 { i } else { e });
                     shortcuts_changed(cx);
                 }))
             }))
@@ -488,7 +478,6 @@ impl MainWindow {
                         }
                     });
                     mw.hk.selected = Some(i + 1);
-                    mw.hk.editing = mw.hk.editing.map(|e| if e == i { i + 1 } else if e == i + 1 { i } else { e });
                     shortcuts_changed(cx);
                 }))
             }))
@@ -691,59 +680,6 @@ impl MainWindow {
         true
     }
 
-    /// The row's details under it (Edit Task…): name, on/off and its own task settings.
-    #[allow(clippy::too_many_arguments)]
-    fn task_editor(&mut self, i: usize, w: &Workflow, n: usize, duplicate: bool, problem: Option<String>, kept_note: Option<String>, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let global_task = AppState::config(cx).task.clone();
-        // Field state is keyed by position: include the count so removing a workflow
-        // can't leave its text in the next one's fields (and write it back).
-        let name = self.bound_text(
-            &format!("wf-name-{n}-{i}"),
-            w.name.clone(),
-            tr("Name"),
-            move |c, v| {
-                if let Some(w) = c.workflows.get_mut(i) {
-                    w.name = v;
-                }
-            },
-            window,
-            cx,
-        );
-        let overrides = self.workflow_overrides(i, n, w, &global_task, t, window, cx);
-        div()
-            .ml(px(12.0))
-            .mb_2()
-            .pl_3()
-            .border_l_2()
-            .border_color(t.accent)
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .child(div().text_sm().child(tr("Name")))
-                    .child(div().w(px(260.0)).child(name))
-                    .child(div().flex_1())
-                    .child(div().text_sm().child(tr("Enabled")))
-                    .child(switch(ElementId::Name(format!("wf-en-{i}").into()), w.enabled, t).on_click(move |_, _, cx| {
-                        AppState::update_config(cx, |c| {
-                            if let Some(w) = c.workflows.get_mut(i) {
-                                w.enabled = !w.enabled;
-                            }
-                        });
-                        shortcuts_changed(cx);
-                    })),
-            )
-            .when(duplicate, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Another workflow has this name: shortcuts and `workflow:<name>` run the first one."))))
-            .children(problem.map(|p| div().min_w_0().text_xs().text_color(t.danger).child(p)))
-            .children(kept_note.map(|n| div().min_w_0().text_xs().text_color(t.warning).child(n)))
-            .child(overrides)
-    }
-
     /// "Set up shortcuts in your desktop": the lines that bind the workflows' keys to
     /// `captare …` commands in the desktop's own config, for desktops where Captare
     /// can't register shortcuts (wlroots compositors, niri, COSMIC, keys taken on X11)
@@ -828,426 +764,11 @@ impl MainWindow {
             .child(div().text_xs().text_color(t.text_muted).child(SharedString::from(target.apply_hint())));
         card.child(fold.wrap(4.0, lines))
     }
-
-    /// "Custom task settings" for one workflow: off uses the global After Capture /
-    /// After Upload settings; on gives the workflow its own copy to edit.
-    #[allow(clippy::too_many_arguments)]
-    fn workflow_overrides(&mut self, i: usize, n: usize, w: &Workflow, global: &captare_core::TaskSettings, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let custom = w.task.is_some();
-        let seed = global.clone();
-        let d = div().flex().flex_col().gap_2().pt_2().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().flex_1().min_w_0().text_sm().child(tr("Custom Task Settings")))
-                .child(div().flex_1().min_w_0().text_xs().text_color(t.text_muted).child(if custom { tr("This workflow's own tasks") } else { tr("Uses After Capture / After Upload settings") }))
-                .child(self.toggle(
-                    &format!("wf-custom-{i}"),
-                    custom,
-                    move |c| {
-                        if let Some(w) = c.workflows.get_mut(i) {
-                            w.task = if w.task.is_some() { None } else { Some(seed.clone()) };
-                        }
-                    },
-                    t,
-                )),
-        );
-        let fold = motion::fold(ElementId::Name(format!("wf-custom-fold-{i}").into()), custom, window, cx);
-        if !fold.visible() {
-            return d;
-        }
-        // While it folds away after being turned off, it shows the global settings.
-        let task = w.task.as_ref().unwrap_or(global);
-        let chip = |id: String, label: &'static str, on: bool, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
-            button(ElementId::Name(id.into()), label, if on { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(move |_, _, cx| {
-                AppState::update_config(cx, |c| {
-                    if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                        f(ts);
-                    }
-                });
-                cx.refresh_windows();
-            })
-        };
-        let mut ac = div().flex().flex_wrap().gap_1();
-        for &task_kind in AfterCaptureTask::all() {
-            ac = ac.child(chip(
-                format!("wf-{i}-ac-{task_kind:?}"),
-                tr(task_kind.label()),
-                task.after_capture.contains(&task_kind),
-                Box::new(move |ts| crate::tray::toggle_task(&mut ts.after_capture, task_kind)),
-            ));
-        }
-        let mut au = div().flex().flex_wrap().gap_1();
-        for &task_kind in AfterUploadTask::all() {
-            au = au.child(chip(
-                format!("wf-{i}-au-{task_kind:?}"),
-                tr(task_kind.label()),
-                task.after_upload.contains(&task_kind),
-                Box::new(move |ts| {
-                    if let Some(p) = ts.after_upload.iter().position(|x| *x == task_kind) {
-                        ts.after_upload.remove(p);
-                    } else {
-                        ts.after_upload.push(task_kind);
-                    }
-                }),
-            ));
-        }
-        let delay = task.capture_delay;
-        let mut delays = div().flex().flex_wrap().gap_1();
-        for (secs, label) in [(0.0f32, tr("No delay")), (1.0, tr("1 s")), (3.0, tr("3 s")), (5.0, tr("5 s")), (10.0, tr("10 s"))] {
-            delays = delays.child(chip(format!("wf-{i}-delay-{secs}"), label, (delay - secs).abs() < 0.01, Box::new(move |ts| ts.capture_delay = secs)));
-        }
-        let cursor = task.show_cursor;
-        delays = delays.child(chip(format!("wf-{i}-cursor"), tr("Show Cursor"), cursor, Box::new(|ts| ts.show_cursor = !ts.show_cursor)));
-        let own = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_xs().text_color(t.text_muted).child(tr("After capture")))
-            .child(ac)
-            .child(div().text_xs().text_color(t.text_muted).child(tr("After upload")))
-            .child(au)
-            .child(div().text_xs().text_color(t.text_muted).child(tr("Capture")))
-            .child(delays);
-        let task = task.clone();
-        d.child(fold.wrap(8.0, own.child(self.workflow_more(i, n, &task, t, window, cx))))
-    }
-
-    /// The rest of a workflow's own settings: destinations, file names, folder, effects,
-    /// link format, and the groups that follow the global settings until switched on
-    /// (image, capture, upload, notifications), as ShareX's per-workflow overrides.
-    #[allow(clippy::too_many_arguments)]
-    fn workflow_more(&mut self, i: usize, n: usize, task: &captare_core::TaskSettings, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        use captare_core::task::{CaptureOverride, GeneralOverride, ImageOverride, UploadOverride};
-        let wi = i as u16;
-        let label = |s: &'static str| div().text_xs().text_color(t.text_muted).child(s);
-        let line = |name: &'static str, control: gpui::AnyElement| div().flex().items_center().gap_3().min_h(px(30.0)).child(div().w(px(170.0)).flex_none().text_sm().child(name)).child(div().flex_1().min_w_0().child(control));
-        let set = move |f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
-            move |cx: &mut App| {
-                AppState::update_config(cx, |c| {
-                    if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                        f(ts);
-                    }
-                });
-                cx.refresh_windows();
-            }
-        };
-        let sw = |id: String, on: bool, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
-            let go = set(f);
-            switch(ElementId::Name(id.into()), on, t).on_click(move |_, _, cx| go(cx)).into_any_element()
-        };
-        let registry = AppState::get(cx).registry.clone();
-        let dest_name = |id: &str| registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string());
-        let mut d = div().flex().flex_col().gap_1().pt_2();
-
-        // Destinations.
-        d = d.child(label(tr("Destinations")));
-        for (k, name, id) in [
-            (0u8, tr("Images"), &task.image_destination),
-            (1, tr("Text"), &task.text_destination),
-            (2, tr("Files"), &task.file_destination),
-            (3, tr("URL Shortener"), &task.url_shortener),
-        ] {
-            d = d.child(line(name, self.choice_picker(ChoiceMenu::WorkflowDest(wi, k), dest_name(id), t, cx).into_any_element()));
-        }
-        let effects = preset_in_use(AppState::config(cx), task).unwrap_or_else(|| tr("None").to_string());
-        d = d.child(line(tr("Image Effects"), self.choice_picker(ChoiceMenu::WorkflowEffects(wi), effects, t, cx).into_any_element()));
-        // Fallbacks: tried in order when the upload to the destination above fails.
-        d = d.child(label(tr("Fallbacks When an Upload Fails")));
-        for (k, name, list) in [
-            (0u8, tr("Images"), &task.fallbacks.image),
-            (1, tr("Text"), &task.fallbacks.text),
-            (2, tr("Files"), &task.fallbacks.file),
-            (3, tr("URL Shortener"), &task.fallbacks.url),
-        ] {
-            let shown = if list.is_empty() { tr("None").to_string() } else { list.iter().map(|f| dest_name(f)).collect::<Vec<_>>().join(", ") };
-            d = d.child(line(name, self.choice_picker(ChoiceMenu::WorkflowFallback(wi, k), shown, t, cx).into_any_element()));
-        }
-
-        // File names and folder.
-        d = d.child(label(tr("Files")));
-        let sub = self.bound_text(&format!("wf-sub-{n}-{i}"), task.subfolder_template.clone(), "%y-%mo", move |c, v| {
-            if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                ts.subfolder_template = v;
-            }
-        }, window, cx);
-        let file = self.bound_text(&format!("wf-file-{n}-{i}"), task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, move |c, v| {
-            if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                ts.filename_template = v;
-            }
-        }, window, cx);
-        d = d.child(line(tr("Subfolder"), sub)).child(line(tr("File Name"), file));
-        let own_dir = task.screenshots_dir.is_some();
-        let global_dir = AppState::config(cx).output.screenshots_dir.clone();
-        d = d.child(line(
-            tr("Own Screenshots Folder"),
-            sw(format!("wf-{i}-dir"), own_dir, Box::new(move |ts| ts.screenshots_dir = if ts.screenshots_dir.is_some() { None } else { Some(global_dir.clone()) })),
-        ));
-        if let Some(dir) = &task.screenshots_dir {
-            let f = self.bound_text(&format!("wf-dir-{n}-{i}"), dir.display().to_string(), "", move |c, v| {
-                if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                    ts.screenshots_dir = Some(captare_core::fsutil::expand_home(v.trim()));
-                }
-            }, window, cx);
-            d = d.child(line(tr("Folder"), f));
-        }
-
-        // Link format.
-        d = d.child(label(tr("After upload")));
-        let copy = self.bound_text(&format!("wf-copyfmt-{n}-{i}"), task.output.clipboard_format.clone(), "$result", move |c, v| {
-            if let Some(ts) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
-                ts.output.clipboard_format = v;
-            }
-        }, window, cx);
-        d = d.child(line(tr("Copied to the Clipboard"), copy)).child(line(
-            tr("Force HTTPS"),
-            sw(format!("wf-{i}-https"), task.output.force_https, Box::new(|ts| ts.output.force_https = !ts.output.force_https)),
-        ));
-
-        // Groups that follow the global settings until switched on.
-        // What each group starts from when switched on: the global settings, read here rather
-        // than cloning the whole Config for every card on every render.
-        let (img_seed, cap_seed, up_seed, gen_seed) = {
-            let c = AppState::config(cx);
-            (
-                ImageOverride::from(&c.output),
-                CaptureOverride::from(&c.capture),
-                UploadOverride::from(&c.upload),
-                GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds },
-            )
-        };
-        let group = |id: String, title: &'static str, on: bool, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .pt_2()
-                .child(div().flex_1().min_w_0().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                .child(div().text_xs().text_color(t.text_muted).child(if on { tr("Own settings") } else { tr("Same as the global settings") }))
-                .child(sw(id, on, f))
-        };
-        let img = task.image.clone();
-        d = d.child(group(format!("wf-{i}-img"), tr("Image File"), img.is_some(), Box::new(move |ts| ts.image = if ts.image.is_some() { None } else { Some(img_seed.clone()) })));
-        if let Some(im) = img {
-            let fmt = segmented(
-                &format!("wf-{i}-fmt"),
-                &[(ImageFormat::Png, "PNG"), (ImageFormat::Jpeg, "JPEG"), (ImageFormat::Webp, "WebP"), (ImageFormat::Bmp, "BMP"), (ImageFormat::Tiff, "TIFF"), (ImageFormat::Gif, "GIF")],
-                &im.format,
-                move |v, cx| set(Box::new(move |ts| {
-                    if let Some(x) = ts.image.as_mut() {
-                        x.format = v;
-                    }
-                }))(cx),
-                t,
-            );
-            d = d.child(line(tr("Format"), fmt.into_any_element()));
-            if im.format == ImageFormat::Jpeg || im.large_image_format == ImageFormat::Jpeg {
-                let q = stepper(&format!("wf-{i}-q"), format!("{}", im.jpeg_quality), 44.0, false, t, cx, move |_, dir, shift, cx| {
-                    AppState::update_config(cx, |c| {
-                        if let Some(x) = c.workflows.get_mut(i).and_then(|w| w.task.as_mut()).and_then(|ts| ts.image.as_mut()) {
-                            x.jpeg_quality = (x.jpeg_quality as i64 + dir * if shift { 10 } else { 5 }).clamp(1, 100) as u8;
-                        }
-                    });
-                    cx.notify();
-                });
-                d = d.child(line(tr("JPEG Quality"), q.into_any_element()));
-            }
-            d = d.child(line(
-                tr("Remove Private Metadata"),
-                sw(format!("wf-{i}-meta"), im.strip_metadata, Box::new(|ts| {
-                    if let Some(x) = ts.image.as_mut() {
-                        x.strip_metadata = !x.strip_metadata;
-                    }
-                })),
-            ));
-        }
-
-        let cap = task.capture.clone();
-        d = d.child(group(format!("wf-{i}-cap"), tr("Capture"), cap.is_some(), Box::new(move |ts| ts.capture = if ts.capture.is_some() { None } else { Some(cap_seed.clone()) })));
-        if let Some(k) = cap {
-            type F = fn(&mut CaptureOverride) -> &mut bool;
-            let rows: [(&'static str, bool, F); 4] = [
-                (tr("Window Borders"), k.window_decorations, |x| &mut x.window_decorations),
-                (tr("Window Shadow"), k.window_shadow, |x| &mut x.window_shadow),
-                (tr("Shutter Sound"), k.play_shutter_sound, |x| &mut x.play_shutter_sound),
-                (tr("Capture Animation"), k.capture_animation, |x| &mut x.capture_animation),
-            ];
-            for (j, (name, on, field)) in rows.into_iter().enumerate() {
-                d = d.child(line(
-                    name,
-                    sw(format!("wf-{i}-cap-{j}"), on, Box::new(move |ts| {
-                        if let Some(x) = ts.capture.as_mut() {
-                            let b = field(x);
-                            *b = !*b;
-                        }
-                    })),
-                ));
-            }
-        }
-
-        let up = task.upload.clone();
-        d = d.child(group(format!("wf-{i}-up"), tr("Upload"), up.is_some(), Box::new(move |ts| ts.upload = if ts.upload.is_some() { None } else { Some(up_seed.clone()) })));
-        if let Some(u) = up {
-            type F = fn(&mut UploadOverride) -> &mut bool;
-            let rows: [(&'static str, bool, F); 3] = [
-                (tr("Random File Names"), u.random_file_name, |x| &mut x.random_file_name),
-                (tr("Clipboard Text as a File"), u.clipboard_text_as_file, |x| &mut x.clipboard_text_as_file),
-                (tr("Shorten Copied Links"), u.shorten_clipboard_urls, |x| &mut x.shorten_clipboard_urls),
-            ];
-            for (j, (name, on, field)) in rows.into_iter().enumerate() {
-                d = d.child(line(
-                    name,
-                    sw(format!("wf-{i}-up-{j}"), on, Box::new(move |ts| {
-                        if let Some(x) = ts.upload.as_mut() {
-                            let b = field(x);
-                            *b = !*b;
-                        }
-                    })),
-                ));
-            }
-        }
-
-        let gs = task.general.clone();
-        d = d.child(group(format!("wf-{i}-gen"), tr("Notifications and Sounds"), gs.is_some(), Box::new(move |ts| ts.general = if ts.general.is_some() { None } else { Some(gen_seed.clone()) })));
-        if let Some(g) = gs {
-            d = d
-                .child(line(
-                    tr("Notifications"),
-                    sw(format!("wf-{i}-gen-0"), g.show_notifications, Box::new(|ts| {
-                        if let Some(x) = ts.general.as_mut() {
-                            x.show_notifications = !x.show_notifications;
-                        }
-                    })),
-                ))
-                .child(line(
-                    tr("Sounds"),
-                    sw(format!("wf-{i}-gen-1"), g.play_sounds, Box::new(|ts| {
-                        if let Some(x) = ts.general.as_mut() {
-                            x.play_sounds = !x.play_sounds;
-                        }
-                    })),
-                ));
-        }
-        d
-    }
-
-    /// Items of a workflow's destination and effects drop-downs.
-    pub(in crate::ui::main_window) fn workflow_choice_menu(&self, which: ChoiceMenu, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let c = AppState::config(cx);
-        let edit = move |i: u16, f: Box<dyn Fn(&mut captare_core::TaskSettings)>| {
-            move |_: &mut Window, cx: &mut App| {
-                AppState::update_config(cx, |c| {
-                    if let Some(ts) = c.workflows.get_mut(i as usize).and_then(|w| w.task.as_mut()) {
-                        f(ts);
-                    }
-                });
-                cx.refresh_windows();
-            }
-        };
-        match which {
-            ChoiceMenu::WorkflowDest(i, k) => {
-                let Some(ts) = c.workflows.get(i as usize).and_then(|w| w.task.as_ref()) else { return vec![] };
-                let kind = [DataKind::Image, DataKind::Text, DataKind::File, DataKind::Url][k.min(3) as usize];
-                let current = match k {
-                    0 => &ts.image_destination,
-                    1 => &ts.text_destination,
-                    2 => &ts.file_destination,
-                    _ => &ts.url_shortener,
-                }
-                .clone();
-                let secrets = AppState::get(cx).secrets.clone();
-                AppState::get(cx)
-                    .registry
-                    .list(kind)
-                    .into_iter()
-                    .map(|u| {
-                        let id = u.id();
-                        let ready = u.is_configured(&c.uploader_options(&id), &secrets);
-                        let name = if ready { u.name() } else { trf!("{name} (not set up)", name = u.name()) };
-                        let checked = current == id;
-                        MenuItem::action(name, edit(i, Box::new(move |ts| {
-                            let v = id.clone();
-                            match k {
-                                0 => ts.image_destination = v,
-                                1 => ts.text_destination = v,
-                                2 => ts.file_destination = v,
-                                _ => ts.url_shortener = v,
-                            }
-                        })))
-                        .checked(checked)
-                    })
-                    .collect()
-            }
-            ChoiceMenu::WorkflowFallback(i, k) => {
-                let Some(ts) = c.workflows.get(i as usize).and_then(|w| w.task.as_ref()) else { return vec![] };
-                let kind = [DataKind::Image, DataKind::Text, DataKind::File, DataKind::Url][k.min(3) as usize];
-                let main = crate::headless::destination(ts, kind);
-                let list = crate::headless::fallbacks(ts, kind).to_vec();
-                let secrets = AppState::get(cx).secrets.clone();
-                let mut items: Vec<MenuItem> = AppState::get(cx)
-                    .registry
-                    .list(kind)
-                    .into_iter()
-                    .filter(|u| {
-                        let id = u.id();
-                        // Only set-up destinations can stand in; ones already chosen stay listed to untick.
-                        id != main && (list.contains(&id) || u.is_configured(&c.uploader_options(&id), &secrets))
-                    })
-                    .map(|u| {
-                        let id = u.id();
-                        let pos = list.iter().position(|f| *f == id);
-                        let name = match pos {
-                            Some(p) => trf!("{name} (fallback {n})", name = u.name(), n = p + 1),
-                            None => u.name(),
-                        };
-                        MenuItem::action(name, edit(i, Box::new(move |ts| {
-                            let l = match k {
-                                0 => &mut ts.fallbacks.image,
-                                1 => &mut ts.fallbacks.text,
-                                2 => &mut ts.fallbacks.file,
-                                _ => &mut ts.fallbacks.url,
-                            };
-                            if l.contains(&id) {
-                                l.retain(|d| *d != id);
-                            } else {
-                                l.push(id.clone());
-                            }
-                        })))
-                        .checked(pos.is_some())
-                    })
-                    .collect();
-                if !list.is_empty() {
-                    items.insert(0, MenuItem::action(tr("No Fallbacks"), edit(i, Box::new(move |ts| {
-                        match k {
-                            0 => ts.fallbacks.image.clear(),
-                            1 => ts.fallbacks.text.clear(),
-                            2 => ts.fallbacks.file.clear(),
-                            _ => ts.fallbacks.url.clear(),
-                        }
-                    }))));
-                }
-                items
-            }
-            ChoiceMenu::WorkflowEffects(i) => {
-                let current = c.workflows.get(i as usize).and_then(|w| w.task.as_ref()).and_then(|ts| preset_in_use(c, ts));
-                c.effect_presets
-                    .iter()
-                    .map(|p| {
-                        let name = p.name.clone();
-                        let checked = current.as_deref() == Some(name.as_str());
-                        MenuItem::action(name.clone(), edit(i, Box::new(move |ts| ts.effects_preset = Some(name.clone())))).checked(checked)
-                    })
-                    .collect()
-            }
-            _ => vec![],
-        }
-    }
 }
 
 /// Give row `target` the task `action`; a new row when there is none (any more). Returns
 /// the new row's position.
-fn set_row_task(workflows: &mut Vec<Workflow>, target: Option<usize>, action: HotkeyAction) -> Option<usize> {
+pub(crate) fn set_row_task(workflows: &mut Vec<Workflow>, target: Option<usize>, action: HotkeyAction) -> Option<usize> {
     let Some((i, w)) = target.and_then(|i| Some((i, workflows.get_mut(i)?))) else {
         let mut w = Workflow::new(action, None);
         w.name = unique_name(&w.name, workflows.iter().map(|w| w.name.as_str()));
@@ -1270,7 +791,7 @@ fn set_row_task(workflows: &mut Vec<Workflow>, target: Option<usize>, action: Ho
 
 /// The image effects preset that "Add Image Effects" uses for `task` (the first one unless
 /// another is chosen, as in the pipeline).
-fn preset_in_use(c: &Config, task: &captare_core::TaskSettings) -> Option<String> {
+pub(crate) fn preset_in_use(c: &Config, task: &captare_core::TaskSettings) -> Option<String> {
     task.effects_preset.as_deref().and_then(|n| c.effect_preset(n)).or(c.effect_presets.first()).map(|p| p.name.clone())
 }
 

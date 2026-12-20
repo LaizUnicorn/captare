@@ -9,6 +9,7 @@ use captare_upload::DataKind;
 use gpui::{App, AppContext as _};
 
 use crate::command::{Command, Page, Setting};
+use crate::ui::task_settings::TaskPage;
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::ui::entry_menu::{self, Key};
@@ -126,6 +127,10 @@ fn run(label: impl Into<String>, a: HotkeyAction, cx: &App) -> Entry {
 
 fn page(label: &str, p: Page, icon: &'static str) -> Entry {
     Item::new(label, icon).cmd(Command::ShowMain { page: Some(p) }).into()
+}
+
+fn task_page(label: &str, page: Option<TaskPage>, icon: &'static str) -> Entry {
+    Item::new(label, icon).cmd(Command::ShowTaskSettings { page }).into()
 }
 
 pub fn capture(cx: &App) -> Vec<Entry> {
@@ -404,7 +409,7 @@ pub fn after_capture(cx: &App) -> Vec<Entry> {
         })
         .collect();
     v.push(Entry::Separator);
-    v.push(page(tr("After Capture Settings…"), Page::Tasks, "settings"));
+    v.push(task_page(tr("After Capture Settings…"), Some(TaskPage::AfterCapture), "settings"));
     v
 }
 
@@ -413,7 +418,7 @@ pub fn after_upload(cx: &App) -> Vec<Entry> {
     let mut v: Vec<Entry> =
         AfterUploadTask::all().iter().map(|&t| Item::new(tr(t.label()), after_upload_icon(t)).set(Setting::AfterUpload(t)).checked(on.contains(&t)).into()).collect();
     v.push(Entry::Separator);
-    v.push(page(tr("After Upload Settings…"), Page::AfterUpload, "settings"));
+    v.push(task_page(tr("After Upload Settings…"), Some(TaskPage::AfterUpload), "settings"));
     v
 }
 
@@ -496,7 +501,7 @@ pub fn tray(cx: &App) -> Vec<Entry> {
         sub(tr("Destinations"), "cloud", destinations(cx)),
         Entry::Separator,
         page(tr("Application Settings…"), Page::Settings, "settings"),
-        page(tr("Task Settings…"), Page::Tasks, "tasks"),
+        task_page(tr("Task Settings…"), None, "tasks"),
         page(tr("Hotkey Settings…"), Page::Workflows, "keyboard"),
         run(if hotkeys { tr("Disable Hotkeys") } else { tr("Enable Hotkeys") }, A::ToggleHotkeys, cx),
         page(tr("Destination Settings…"), Page::Destinations, "cloud"),

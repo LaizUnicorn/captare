@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::effects::{EffectPreset, ImageEffect, Rgba};
-use crate::task::{CaptureKind, HotkeyAction, TaskSettings, Workflow};
+use crate::task::{CaptureKind, CaptureOverride, GeneralOverride, HotkeyAction, ImageOverride, TaskGroup, TaskSettings, UploadOverride, Workflow};
 use crate::{fsutil, paths, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +55,44 @@ pub struct Config {
     /// them never replaces that file.
     #[serde(skip)]
     pub load_error: Option<Unreadable>,
+}
+
+/// Put `group` of `c` into a workflow's own settings.
+fn store(t: &mut TaskSettings, c: &Config, group: TaskGroup) {
+    use TaskGroup as G;
+    match group {
+        G::AfterCapture => t.after_capture = c.task.after_capture.clone(),
+        G::AfterUpload => {
+            t.after_upload = c.task.after_upload.clone();
+            t.output = c.task.output.clone();
+        }
+        G::Destinations => {
+            let d = &c.task;
+            (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
+            (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
+            t.fallbacks = d.fallbacks.clone();
+        }
+        G::Files => {
+            (t.subfolder_template, t.filename_template) = (c.task.subfolder_template.clone(), c.task.filename_template.clone());
+            t.screenshots_dir = Some(c.output.screenshots_dir.clone());
+        }
+        G::Notifications => {
+            t.general = Some(GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds });
+            t.notifications = Some(c.notifications.clone());
+        }
+        G::Image => t.image = Some(ImageOverride::from(&c.output)),
+        G::Effects => t.effects_preset = c.task.effects_preset.clone(),
+        G::Capture => {
+            (t.capture_delay, t.show_cursor) = (c.task.capture_delay, c.capture.show_cursor);
+            t.capture = Some(CaptureOverride::from(&c.capture));
+        }
+        G::Region => t.region = Some(c.region.clone()),
+        G::Recording => t.recording = Some(c.recording.clone()),
+        G::Scrolling => t.scrolling = Some(c.scrolling.clone()),
+        G::Ocr => t.ocr = Some(c.ocr.clone()),
+        G::Upload => t.upload = Some(UploadOverride::from(&c.upload)),
+        G::Actions => t.actions = Some(c.actions.clone()),
+    }
 }
 
 /// A settings or secrets file that is there but couldn't be read.
@@ -1673,6 +1711,24 @@ impl Config {
             c.general.show_notifications = g.show_notifications;
             c.general.play_sounds = g.play_sounds;
         }
+        if let Some(n) = &task.notifications {
+            c.notifications = n.clone();
+        }
+        if let Some(r) = &task.region {
+            c.region = r.clone();
+        }
+        if let Some(r) = &task.recording {
+            c.recording = r.clone();
+        }
+        if let Some(s) = &task.scrolling {
+            c.scrolling = s.clone();
+        }
+        if let Some(o) = &task.ocr {
+            c.ocr = o.clone();
+        }
+        if let Some(a) = &task.actions {
+            c.actions = a.clone();
+        }
         c
     }
 
@@ -1680,8 +1736,112 @@ impl Config {
     pub fn task_for(&self, workflow: Option<&str>) -> TaskSettings {
         workflow
             .and_then(|n| self.workflows.iter().find(|w| w.name == n))
-            .and_then(|w| w.task.clone())
+            .and_then(|w| w.task.as_ref())
+            .map(|t| self.resolve(t))
             .unwrap_or_else(|| self.task.clone())
+    }
+
+    /// The settings an action of `workflow` runs with: these, with the workflow's own ones
+    /// in their place (its task settings in `task`, its cursor in `capture`).
+    pub fn for_workflow(&self, workflow: Option<&str>) -> Config {
+        match workflow.and_then(|n| self.workflows.iter().position(|w| w.name == n)) {
+            Some(i) => self.for_workflow_at(i),
+            None => self.clone(),
+        }
+    }
+
+    /// [`Config::for_workflow`] by position.
+    pub fn for_workflow_at(&self, i: usize) -> Config {
+        let Some(own) = self.workflows.get(i).and_then(|w| w.task.as_ref()) else { return self.clone() };
+        let task = self.resolve(own);
+        let mut c = self.with_task(&task);
+        if own.has_own(TaskGroup::Capture) {
+            c.capture.show_cursor = task.show_cursor;
+        }
+        c.task = task;
+        c
+    }
+
+    /// A workflow's task settings with the defaults filled in for the groups that use them.
+    fn resolve(&self, own: &TaskSettings) -> TaskSettings {
+        use TaskGroup as G;
+        let mut t = own.clone();
+        t.kept.clear();
+        for g in std::mem::take(&mut t.use_defaults) {
+            match g {
+                G::AfterCapture => t.after_capture = self.task.after_capture.clone(),
+                G::AfterUpload => {
+                    t.after_upload = self.task.after_upload.clone();
+                    t.output = self.task.output.clone();
+                }
+                G::Destinations => {
+                    let d = &self.task;
+                    (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
+                    (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
+                    t.fallbacks = d.fallbacks.clone();
+                }
+                G::Files => {
+                    (t.subfolder_template, t.filename_template) = (self.task.subfolder_template.clone(), self.task.filename_template.clone());
+                    t.screenshots_dir = None;
+                }
+                G::Notifications => (t.general, t.notifications) = (None, None),
+                G::Image => t.image = None,
+                G::Effects => t.effects_preset = self.task.effects_preset.clone(),
+                G::Capture => {
+                    (t.capture_delay, t.show_cursor) = (self.task.capture_delay, self.capture.show_cursor);
+                    t.capture = None;
+                }
+                G::Region => t.region = None,
+                G::Recording => t.recording = None,
+                G::Scrolling => t.scrolling = None,
+                G::Ocr => t.ocr = None,
+                G::Upload => t.upload = None,
+                G::Actions => t.actions = None,
+            }
+        }
+        t
+    }
+
+    /// Whether the workflow at `i` has its own `group`.
+    pub fn workflow_has_own(&self, i: usize, group: TaskGroup) -> bool {
+        self.workflows.get(i).and_then(|w| w.task.as_ref()).is_some_and(|t| t.has_own(group))
+    }
+
+    /// Give the workflow at `i` its own `group`, or let it use the defaults. Its own values
+    /// are kept meanwhile; the first time they start as the defaults.
+    pub fn set_workflow_own(&mut self, i: usize, group: TaskGroup, own: bool) {
+        if i >= self.workflows.len() || self.workflow_has_own(i, group) == own {
+            return;
+        }
+        if !own {
+            if let Some(t) = self.workflows[i].task.as_mut() {
+                t.use_defaults.push(group);
+                t.kept.push(group);
+            }
+            return;
+        }
+        let defaults = self.clone();
+        let t = self.workflows[i].task.get_or_insert_with(|| TaskSettings { use_defaults: TaskGroup::ALL.to_vec(), ..defaults.task.clone() });
+        t.use_defaults.retain(|g| *g != group);
+        if t.kept.contains(&group) {
+            t.kept.retain(|g| *g != group);
+        } else {
+            store(t, &defaults, group);
+        }
+    }
+
+    /// Change `group` of the workflow at `i`: `f` gets the settings that workflow runs with
+    /// (see [`Config::for_workflow_at`]), and what it changes there becomes the workflow's own.
+    pub fn edit_workflow(&mut self, i: usize, group: TaskGroup, f: impl FnOnce(&mut Config)) {
+        self.set_workflow_own(i, group, true);
+        let mut c = self.for_workflow_at(i);
+        f(&mut c);
+        let folder = self.output.screenshots_dir.clone();
+        if let Some(t) = self.workflows.get_mut(i).and_then(|w| w.task.as_mut()) {
+            store(t, &c, group);
+            // Not a folder of its own: it goes on following the default one.
+            t.screenshots_dir = t.screenshots_dir.take().filter(|d| *d != folder);
+        }
     }
 
     pub fn effect_preset(&self, name: &str) -> Option<&EffectPreset> {
@@ -1701,8 +1861,8 @@ impl Config {
     /// the insecure-HTTP switch.
     pub fn sanitize_import(&mut self, current: &Config, has_secret: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut notes = Vec::new();
-        for a in &mut self.actions {
-            let known = current.actions.iter().any(|c| c.program == a.program && c.args == a.args && c.enabled);
+        for a in self.actions.iter_mut().chain(self.workflows.iter_mut().filter_map(|w| w.task.as_mut()?.actions.as_mut()).flatten()) {
+            let known = current.actions.iter().chain(current.workflows.iter().filter_map(|w| w.task.as_ref()?.actions.as_ref()).flatten()).any(|c| c.program == a.program && c.args == a.args && c.enabled);
             if a.enabled && !known {
                 a.enabled = false;
                 notes.push(format!("action \"{}\" was imported disabled", a.name));
@@ -2064,6 +2224,98 @@ mod tests {
         assert!(!e.upload.allow_insecure_http);
         // A task without overrides changes nothing.
         assert_eq!(c.with_task(&c.task), c);
+    }
+
+    /// Change every group of `c`, each to something that isn't the default.
+    fn change(c: &mut Config, group: TaskGroup) {
+        use TaskGroup as G;
+        match group {
+            G::AfterCapture => c.task.after_capture = vec![crate::AfterCaptureTask::PinToScreen],
+            G::AfterUpload => c.task.output.force_https = !c.task.output.force_https,
+            G::Destinations => c.task.image_destination = "own".into(),
+            G::Files => c.task.filename_template = "own".into(),
+            G::Notifications => c.notifications.width = 500,
+            G::Image => c.output.jpeg_quality = 33,
+            G::Effects => c.task.effects_preset = Some("own".into()),
+            G::Capture => c.capture.show_cursor = !c.capture.show_cursor,
+            G::Region => c.region.magnifier_zoom = 20,
+            G::Recording => c.recording.fps = 7,
+            G::Scrolling => c.scrolling.max_frames = 9,
+            G::Ocr => c.ocr.single_line = !c.ocr.single_line,
+            G::Upload => c.upload.random_file_name = !c.upload.random_file_name,
+            G::Actions => c.actions.push(CustomAction { name: "own".into(), program: "own".into(), args: vec![], output_extension: None, extensions: vec![], enabled: true, hidden_window: false }),
+        }
+    }
+
+    #[test]
+    fn every_group_of_a_workflow_is_its_own_or_the_defaults() {
+        for g in TaskGroup::ALL {
+            let mut c = Config { workflows: vec![Workflow::new(HotkeyAction::Ocr, None)], ..Config::default() };
+            let name = c.workflows[0].name.clone();
+            assert_eq!(c.for_workflow(Some(&name)), c, "nothing of its own");
+            c.edit_workflow(0, g, |c| change(c, g));
+            let differs = |c: &Config| {
+                let e = c.for_workflow_at(0);
+                let mut plain = c.clone();
+                change(&mut plain, g);
+                let part = |c: &Config| {
+                    let mut t = TaskSettings::default();
+                    store(&mut t, c, g);
+                    t
+                };
+                assert!(part(c) == part(&e) || part(&plain) == part(&e), "{g:?}");
+                part(c) != part(&e)
+            };
+            assert!(differs(&c), "{g:?} is its own");
+            // Only this group.
+            assert!(TaskGroup::ALL.iter().all(|o| c.workflow_has_own(0, *o) == (*o == g)), "{g:?}");
+            // Off: the defaults, also after a restart. On again: its own values are back.
+            c.set_workflow_own(0, g, false);
+            assert!(!differs(&c), "{g:?} follows the defaults");
+            c = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert!(!differs(&c) && !c.workflow_has_own(0, g), "{g:?} after a restart");
+            c.set_workflow_own(0, g, true);
+            assert!(differs(&c), "{g:?} came back");
+        }
+    }
+
+    #[test]
+    fn a_workflow_group_switched_on_starts_as_the_current_defaults() {
+        let mut c = Config { workflows: vec![Workflow::new(HotkeyAction::Ocr, None)], ..Config::default() };
+        c.set_workflow_own(0, TaskGroup::Image, true);
+        // Changed after the workflow got settings of its own.
+        c.task.after_capture = vec![crate::AfterCaptureTask::PinToScreen];
+        c.capture.show_cursor = true;
+        assert_eq!(c.for_workflow_at(0).task.after_capture, c.task.after_capture);
+        c.set_workflow_own(0, TaskGroup::AfterCapture, true);
+        c.set_workflow_own(0, TaskGroup::Capture, true);
+        assert_eq!(c.for_workflow_at(0).task.after_capture, c.task.after_capture);
+        assert!(c.for_workflow_at(0).capture.show_cursor, "giving a workflow its own settings never turns the cursor off");
+        // The folder goes on following the default one until it gets its own.
+        c.edit_workflow(0, TaskGroup::Files, |c| c.task.filename_template = "x".into());
+        c.output.screenshots_dir = "/tmp/new".into();
+        assert_eq!(c.for_workflow_at(0).output.screenshots_dir, PathBuf::from("/tmp/new"));
+        c.edit_workflow(0, TaskGroup::Files, |c| c.output.screenshots_dir = "/tmp/own".into());
+        c.output.screenshots_dir = "/tmp/other".into();
+        assert_eq!(c.for_workflow_at(0).output.screenshots_dir, PathBuf::from("/tmp/own"));
+    }
+
+    #[test]
+    fn workflow_settings_of_earlier_versions_mean_the_same() {
+        let c = Config::parse("[[workflows]]\nname = \"W\"\naction = { action = \"capture\", arg = \"region\" }\n[workflows.task]\nshow_cursor = false\nfilename_template = \"x\"\n").unwrap();
+        let own: Vec<_> = TaskGroup::ALL.into_iter().filter(|g| c.workflow_has_own(0, *g)).collect();
+        use TaskGroup as G;
+        assert_eq!(own, [G::AfterCapture, G::AfterUpload, G::Destinations, G::Files, G::Effects, G::Capture]);
+        assert_eq!(c.task_for(Some("W")), c.workflows[0].task.clone().unwrap());
+    }
+
+    #[test]
+    fn imported_actions_of_a_workflow_are_turned_off_too() {
+        let mut c = Config { workflows: vec![Workflow::new(HotkeyAction::Ocr, None)], ..Config::default() };
+        c.edit_workflow(0, TaskGroup::Actions, |c| change(c, TaskGroup::Actions));
+        let notes = c.sanitize_import(&Config::default(), &|_| false);
+        assert_eq!(notes.len(), 1);
+        assert!(!c.for_workflow_at(0).actions[0].enabled);
     }
 
     #[test]

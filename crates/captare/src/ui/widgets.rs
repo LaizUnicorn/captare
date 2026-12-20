@@ -248,7 +248,7 @@ fn search_scope(id: &str) -> Option<&'static str> {
         "archive-search-help" => tr("Searches the names of archived files and of the archives that hold them."),
         "debug-log-search-help" => tr("Searches each message's text, its level and the part of Captare that wrote it."),
         "fx-add-search-help" => tr("Searches effect names, in your language and in English, and what each effect does."),
-        "settings-search-help" => tr("Searches setting names, their sections and the choices they offer."),
+        "settings-search-help" | "ts-search-help" => tr("Searches setting names, their sections and the choices they offer."),
         _ => return None,
     })
 }

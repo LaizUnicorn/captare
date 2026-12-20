@@ -288,9 +288,6 @@
 "No custom actions enabled" = "有効なカスタムアクションがありません"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "「アクション」で追加するか有効にしてください。"
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "カスタムアクションに失敗しました"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "システム ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "キャプチャのたびに順番に実行される処理です。ワークフローで上書きできます。"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "ファイル名の付け方"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "ファイルのアップロード後に順番に実行される処理です。"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "「URL を短縮」タスクで使用"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "変更…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "URL を共有"
@@ -3638,34 +3626,10 @@
 "Reset…" = "リセット…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "カスタムタスク設定"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "このワークフロー独自のタスク"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "「キャプチャ後」/「アップロード後」の設定を使用"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "遅延なし"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "キャプチャ後"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "アップロード後"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "アップロード失敗時の代替"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "専用のスクリーンショットフォルダー"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "独自の設定"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "全体の設定と同じ"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "有効なショートカットではありません: {error}。Ctrl+Shift+4、Alt+Print、Meta+F12 のように入力してください。"
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "個人的なメタデータを削除"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "ウィンドウの枠"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "クリップボードのテキストをファイルとして"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "通知とサウンド"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (未設定)"
@@ -7505,3 +7460,125 @@
 "Type {word} to Clear History" = "履歴を消去する前に{word}と入力する"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "ホームの「履歴を消去」で、先にこの単語の入力を求めます。うっかり消去するのを防ぎます。オフ: はい・いいえだけで確認します"
+
+"Add or turn one on in Task Settings, under Actions." = "「タスクの設定」の「アクション」で追加するか、オンにしてください。"
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "自動ではグラフィックカードがあればそれを使います。「CPU のみ」ではすべてプロセッサで描画します。見た目は同じですが、プロセッサの負荷が増えます。Captare の再起動後に適用されます。"
+
+"CPU Only" = "CPU のみ"
+
+"The {variable} environment variable chooses the rendering while it is set." = "環境変数 {variable} が設定されている間は、それが描画方法を決めます。"
+
+"Restart Captare to use the new rendering setting." = "新しい描画設定を使うには Captare を再起動してください。"
+
+"Restart Now" = "今すぐ再起動"
+
+"Task Settings" = "タスクの設定"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "キャプチャ、録画、アップロード、通知の動作。すべてに共通、または 1 つのホットキーごとに設定できます"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "「カスタムアクションを実行」タスクが、キャプチャごとにこの順番で実行するプログラムです。"
+
+"Unnamed Action" = "名前のないアクション"
+
+"Add Action" = "アクションを追加"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "これらのアクションはまだ実行されません。「キャプチャ後」ページで「カスタムアクションを実行」をオンにしてください。"
+
+"Program or full path" = "プログラム名またはフルパス"
+
+"Choose a Program" = "プログラムを選択"
+
+"Program" = "プログラム"
+
+"This program was not found." = "このプログラムは見つかりませんでした。"
+
+"Arguments" = "引数"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input はファイルです。$output、$dir、$name、$stem、$ext、$url も使えます。空白を含む部分は引用符で囲んでください。"
+
+"Only for These Files" = "対象のファイル"
+
+"File types such as png, jpg; empty for all" = "png, jpg などのファイルの種類。空欄ですべて"
+
+"Output File Type" = "出力ファイルの種類"
+
+"The type of the new file named by $output, if the program writes one" = "プログラムが新しいファイルを書き出す場合の、$output が指すファイルの種類"
+
+"Include Subfolders" = "サブフォルダーを含める"
+
+"Task" = "タスク"
+
+"Hotkey" = "ホットキー"
+
+"Region Selection" = "範囲の選択"
+
+"Next Counter Number" = "次の連番"
+
+"PNG Compression" = "PNG の圧縮"
+
+"Use Another Format for Large Images" = "大きな画像には別の形式を使う"
+
+"Effect Presets" = "効果のプリセット"
+
+"Dim the Screen" = "画面を暗くする"
+
+"Magnifier Grid" = "拡大鏡のグリッド"
+
+"Task Settings for {hotkey}" = "{hotkey} のタスクの設定"
+
+"Use Own Settings for This Hotkey" = "このホットキー独自の設定を使う"
+
+"Changes here apply to this hotkey only" = "ここでの変更はこのホットキーにのみ適用されます"
+
+"Uses the default task settings" = "既定のタスクの設定を使用します"
+
+"This hotkey was removed." = "このホットキーは削除されました。"
+
+"Search Results" = "検索結果"
+
+"What this hotkey does" = "このホットキーの動作"
+
+"Shortcut" = "ショートカット"
+
+"Change it in Hotkey Settings" = "「ホットキーの設定」で変更できます"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "点の付いたページには、このホットキー独自の設定があります。それ以外は既定のタスクの設定を使用します。"
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "このホットキーは既定のタスクの設定を使用します。いずれかのページで「このホットキー独自の設定を使う」をオンにすると、このホットキーだけ変更できます。"
+
+"What happens after each capture, in order." = "キャプチャのたびに、この順番で行われます。"
+
+"No custom action is turned on. Add one on the Actions page." = "オンになっているカスタムアクションがありません。「アクション」ページで追加してください。"
+
+"Service" = "サービス"
+
+"Accounts and Servers" = "アカウントとサーバー"
+
+"Sign in and set up destinations in Destination Settings" = "「アップロード先の設定」でサインインとアップロード先の準備ができます"
+
+"What %i stands for in the next file name" = "次のファイル名で %i が表す番号"
+
+"Best makes smaller files but takes longer; the picture is the same" = "「最高」はファイルが小さくなりますが時間がかかります。画像は同じです"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "大きいほど高画質でファイルも大きくなります (1-100、既定は 90)"
+
+"When the file would be bigger than this" = "ファイルがこのサイズを超える場合"
+
+"Format for Large Images" = "大きな画像の形式"
+
+"Save images without details such as place, camera and program" = "場所、カメラ、プログラムなどの情報を含めずに画像を保存します"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "「サムネイルをファイルに保存」タスクで保存される小さい画像のサイズです。"
+
+"Automatic keeps the picture's shape" = "自動では画像の縦横比を保ちます"
+
+"Create and change presets on the Image Effects page" = "「画像効果」ページでプリセットを作成・変更できます"
+
+"How dark the area outside the selection gets" = "選択範囲の外側の暗さ"
+
+"Magnifier" = "拡大鏡"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "ShareX と同じく、拡大したピクセルの間に細い線を引きます。オフでは、丸い拡大鏡の外縁のようにピクセルが隣り合います"
+
+"Animations" = "アニメーション"

@@ -24,7 +24,8 @@ pub fn region_then(u: RegionUse, workflow: Option<String>, cx: &mut App) {
             Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
         };
         let mode = if matches!(u, RegionUse::Ruler) { OverlayMode::Ruler } else { OverlayMode::Select };
-        let Some(res) = pipeline::run_overlay(mode, shots, windows, cx).await else {
+        let settings = cx.update(|cx| AppState::config(cx).for_workflow(workflow.as_deref()).region);
+        let Some(res) = pipeline::run_overlay_with(mode, shots, windows, settings, cx).await else {
             return;
         };
         let region = res.region;

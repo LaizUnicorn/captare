@@ -3,6 +3,27 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- Task Settings is a window of its own, laid out like ShareX's: a list of pages and a search
+  for everything that decides what a capture, recording or upload does. It has what was spread
+  over the After Capture, After Upload and Application Settings pages
+- A hotkey can have its own settings on every one of those pages, also for region selection,
+  recording, scrolling capture, text recognition, notifications and custom actions. "Edit
+  Task…" in Hotkey Settings opens them; a dot marks the pages that differ from the defaults
+- An editor for custom actions: programs run on each capture by "Run Custom Actions". They
+  could only be set in the configuration file
+- Settings that only the configuration file had: JPEG quality, PNG compression, another format
+  for large images, the thumbnail's size, how dark the screen gets around a selection, and the
+  next counter number
+
+### Fixed
+
+- Switching a hotkey's own settings off and on again keeps them. They were lost
+- Turning on a hotkey's own settings no longer hides the mouse cursor in its captures
+
 ## 0.1.25 - 2026-12-20
 
 ### Improved

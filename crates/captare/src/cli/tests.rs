@@ -357,6 +357,8 @@ fn open_targets_map_to_commands() {
     assert_eq!(OpenTarget::Home.command(), Command::ShowMain { page: None });
     assert_eq!(OpenTarget::Settings.command(), Command::ShowMain { page: Some(Page::Settings) });
     assert_eq!(OpenTarget::Stats.command(), Command::ShowStats);
+    assert_eq!(OpenTarget::Tasks.command(), Command::ShowTaskSettings { page: None });
+    assert_eq!(OpenTarget::AfterUpload.command(), Command::ShowTaskSettings { page: Some(TaskPage::AfterUpload) });
     assert_eq!(OpenTarget::ScreenshotsFolder.command(), Command::run(HotkeyAction::OpenScreenshotsFolder));
     assert_eq!(OpenTarget::ActionsToolbar.command(), Command::run(HotkeyAction::ActionsToolbar));
 }

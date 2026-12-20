@@ -101,17 +101,28 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option
         let summary: String = summary.into();
         return log::debug!("{}notification \"{summary}\" not shown: they are turned off", trail::current());
     }
-    show_notification(summary, body, image, None, actions, false, cx);
+    show_notification(summary, body, image, None, actions, false, None, cx);
 }
 
 /// Show a notification regardless of the "show notifications" setting (errors: with
 /// notifications off a failure would otherwise be invisible). `must_show`: when no
 /// notification server runs, show it in a window instead.
 /// `file`: what it is about, when none of its buttons say so (for the click actions).
-fn show_notification(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, cx: &App) {
+/// `own`: a workflow's own pop-up settings.
+#[allow(clippy::too_many_arguments)]
+fn show_notification(
+    summary: impl Into<String>,
+    body: impl Into<String>,
+    image: Option<PathBuf>,
+    file: Option<PathBuf>,
+    actions: Vec<(Command, &str)>,
+    must_show: bool,
+    own: Option<&captare_core::config::NotificationSettings>,
+    cx: &App,
+) {
     let (summary, body) = (summary.into(), body.into());
     let st = AppState::get(cx);
-    let ns = &st.config.notifications;
+    let ns = own.unwrap_or(&st.config.notifications);
     // Nothing during a full-screen game, video or presentation, when asked (errors still
     // show).
     if !must_show && ns.quiet_when_fullscreen && crate::ui::toast::fullscreen_in_front() {
@@ -129,7 +140,7 @@ fn show_notification(summary: impl Into<String>, body: impl Into<String>, image:
             _ => None,
         });
         let buttons = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
-        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show };
+        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned() };
         st.commands.send(Command::Toast { spec: Box::new(spec) });
         return;
     }
@@ -187,7 +198,7 @@ pub fn error(title: &str, err: &anyhow::Error, cx: &App) {
 /// Show an error that is in the log already.
 pub fn show_error(title: &str, err: &anyhow::Error, cx: &App) {
     play(captare_tools::sound::Sound::Error, cx);
-    show_notification(title.to_string(), format!("{err:#}"), None, None, vec![], true, cx);
+    show_notification(title.to_string(), format!("{err:#}"), None, None, vec![], true, None, cx);
 }
 
 fn play(sound: captare_tools::sound::Sound, cx: &App) {
@@ -199,7 +210,7 @@ fn play(sound: captare_tools::sound::Sound, cx: &App) {
 /// [`notify`] with a workflow's own notification switch.
 pub fn notify_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
     if task.general.as_ref().map_or(AppState::config(cx).general.show_notifications, |g| g.show_notifications) {
-        show_notification(summary, body, image, file, actions, false, cx);
+        show_notification(summary, body, image, file, actions, false, task.notifications.as_ref(), cx);
     }
 }
 
@@ -380,7 +391,7 @@ pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOver
             if ov.delay.is_none() {
                 cx.update(|cx| {
                     let c = AppState::config(cx);
-                    let own = c.workflows.iter().any(|w| Some(&w.name) == workflow.as_ref() && w.task.is_some());
+                    let own = c.workflows.iter().position(|w| Some(&w.name) == workflow.as_ref()).is_some_and(|i| c.workflow_has_own(i, captare_core::task::TaskGroup::Capture));
                     if c.capture.delay_once && !own {
                         AppState::update_config(cx, |c| c.task.capture_delay = 0.0);
                         cx.refresh_windows();
@@ -422,7 +433,8 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         let c = own.unwrap_or_else(|| (&st.config.capture).into());
         (st.capturer.clone(), st.config.capture.backend, c.window_decorations, c.window_shadow)
     });
-    let snap = cx.update(|cx| AppState::config(cx).region.snap_to_windows) || kind == CaptureKind::WindowPick;
+    let region = cx.update(|cx| task.and_then(|t| t.region.clone()).unwrap_or_else(|| AppState::config(cx).region.clone()));
+    let snap = region.snap_to_windows || kind == CaptureKind::WindowPick;
     // Without a compositing manager (plain i3, Openbox, bspwm on X11) a see-through overlay
     // renders black: freeze the screen like a normal region capture instead.
     let transparent = kind == CaptureKind::RegionTransparent && captare_capture::supports_transparent_overlay();
@@ -494,7 +506,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         CaptureKind::RegionTransparent if transparent => OverlayMode::Transparent,
         _ => OverlayMode::Region,
     };
-    let Some(res) = run_overlay(mode, shots, windows, cx).await else {
+    let Some(res) = run_overlay_with(mode, shots, windows, region, cx).await else {
         return Ok(None);
     };
     // Transparent overlay: let the surfaces go away (they are removed ~50 ms after
@@ -561,14 +573,12 @@ async fn stored_region(kind: CaptureKind, cursor_on: bool, cx: &mut AsyncApp) ->
     Ok(Some((cx.background_spawn(async move { captare_capture::stitch(&shots, rect) }).await, rect)))
 }
 
-/// Whether a capture for `workflow` shows the mouse cursor: a workflow with its own task
+/// Whether a capture for `workflow` shows the mouse cursor: a workflow with its own capture
 /// settings uses its own "Show Cursor" (so turning it off there works), any other capture
 /// the global "Show Cursor".
 pub fn shows_cursor(config: &Config, workflow: Option<&str>) -> bool {
-    match workflow.and_then(|n| config.workflows.iter().find(|w| w.name == n)).and_then(|w| w.task.as_ref()) {
-        Some(task) => task.show_cursor,
-        None => config.capture.show_cursor,
-    }
+    let own = workflow.and_then(|n| config.workflows.iter().find(|w| w.name == n)).and_then(|w| w.task.as_ref());
+    own.filter(|t| t.has_own(captare_core::task::TaskGroup::Capture)).map_or(config.capture.show_cursor, |t| t.show_cursor)
 }
 
 async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSettings, cursor: Option<bool>, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
@@ -839,6 +849,18 @@ mod capture_tests {
 
 /// Open the overlay and wait for the user.
 pub async fn run_overlay(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, cx: &mut AsyncApp) -> Option<overlay::OverlayResult> {
+    let settings = cx.update(|cx| AppState::config(cx).region.clone());
+    run_overlay_with(mode, shots, windows, settings, cx).await
+}
+
+/// [`run_overlay`] with a workflow's own region settings.
+pub async fn run_overlay_with(
+    mode: OverlayMode,
+    shots: Arc<Vec<MonitorShot>>,
+    windows: Vec<WindowInfo>,
+    settings: captare_core::config::RegionSettings,
+    cx: &mut AsyncApp,
+) -> Option<overlay::OverlayResult> {
     let rx = cx.update(|cx| {
         // One overlay at a time (e.g. a delayed capture finishing while another is open).
         if AppState::get(cx).overlay_open {
@@ -846,7 +868,6 @@ pub async fn run_overlay(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, window
             return None;
         }
         AppState::get_mut(cx).overlay_open = true;
-        let settings = AppState::config(cx).region.clone();
         Some(overlay::open(mode, shots, windows, settings, cx))
     })?;
     let opened = std::time::Instant::now();
@@ -1474,7 +1495,7 @@ async fn run_actions(config: &Config, path: &Path, cx: &mut AsyncApp) {
     let t = trail::current();
     if actions.is_empty() {
         log::warn!("{t}no custom action is turned on");
-        cx.update(|cx| notify_text(tr("No custom actions enabled"), tr("Add or enable one under Actions."), cx));
+        cx.update(|cx| notify_text(tr("No custom actions enabled"), tr("Add or turn one on in Task Settings, under Actions."), cx));
         return;
     }
     let p = path.to_path_buf();
@@ -2125,7 +2146,7 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
         }
     }
     if has(T::RunActions) {
-        let config = cx.update(|cx| AppState::config(cx).clone());
+        let config = cx.update(|cx| AppState::config(cx).with_task(&task));
         run_actions(&config, &path, cx).await;
     }
     if has(T::UploadImage) {

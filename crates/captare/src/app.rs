@@ -826,6 +826,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_text(text), cx);
         }
         Command::ShowMain { page } => ui::main_window::show(page, cx),
+        Command::ShowTaskSettings { page } => ui::task_settings::open(page, cx),
         Command::ShowStats => ui::history_window::open_stats(cx),
         Command::ShowArchive => ui::archive_window::open(cx),
         Command::ShowDebugLog => ui::debug::open_log(cx),

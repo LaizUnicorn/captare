@@ -563,6 +563,79 @@ pub struct TaskSettings {
     /// A workflow's own notification and sound switches (`None`: the global ones).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub general: Option<GeneralOverride>,
+    /// A workflow's own notification pop-up (`None`: the global one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<crate::config::NotificationSettings>,
+    /// A workflow's own region selection (`None`: the global one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<crate::config::RegionSettings>,
+    /// A workflow's own recording settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<crate::config::RecordingSettings>,
+    /// A workflow's own scrolling capture settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scrolling: Option<crate::config::ScrollingSettings>,
+    /// A workflow's own text recognition settings (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<crate::config::OcrSettings>,
+    /// A workflow's own custom actions (`None`: the global ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<crate::config::CustomAction>>,
+    /// Groups of a workflow that use the default settings, whatever is stored above.
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Vec::is_empty")]
+    pub use_defaults: Vec<TaskGroup>,
+    /// Those of them that were switched off: the workflow's own values are still stored
+    /// above, and switching the group on again brings them back.
+    #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<TaskGroup>,
+}
+
+/// The parts of the task settings a workflow can have for itself, each on its own switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskGroup {
+    AfterCapture,
+    AfterUpload,
+    Destinations,
+    /// File names and folders.
+    Files,
+    Notifications,
+    Image,
+    Effects,
+    Capture,
+    Region,
+    Recording,
+    Scrolling,
+    Ocr,
+    Upload,
+    Actions,
+}
+
+impl TaskGroup {
+    pub const ALL: [TaskGroup; 14] = {
+        use TaskGroup::*;
+        [AfterCapture, AfterUpload, Destinations, Files, Notifications, Image, Effects, Capture, Region, Recording, Scrolling, Ocr, Upload, Actions]
+    };
+}
+
+impl TaskSettings {
+    /// Whether a workflow with these settings has its own `group` rather than the defaults.
+    pub fn has_own(&self, group: TaskGroup) -> bool {
+        use TaskGroup as G;
+        !self.use_defaults.contains(&group)
+            && match group {
+                // Always stored with a workflow's own settings.
+                G::AfterCapture | G::AfterUpload | G::Destinations | G::Files | G::Effects | G::Capture => true,
+                G::Notifications => self.general.is_some() || self.notifications.is_some(),
+                G::Image => self.image.is_some(),
+                G::Region => self.region.is_some(),
+                G::Recording => self.recording.is_some(),
+                G::Scrolling => self.scrolling.is_some(),
+                G::Ocr => self.ocr.is_some(),
+                G::Upload => self.upload.is_some(),
+                G::Actions => self.actions.is_some(),
+            }
+    }
 }
 
 /// Image file settings a workflow can set for itself (ShareX's per-workflow "Image"
@@ -679,6 +752,14 @@ impl Default for TaskSettings {
             capture: None,
             upload: None,
             general: None,
+            notifications: None,
+            region: None,
+            recording: None,
+            scrolling: None,
+            ocr: None,
+            actions: None,
+            use_defaults: Vec::new(),
+            kept: Vec::new(),
         }
     }
 }

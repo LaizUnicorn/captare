@@ -288,9 +288,6 @@
 "No custom actions enabled" = "Nenhuma ação personalizada ativada"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Adicione ou ative uma em Ações."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Falha na ação personalizada"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "Sistema ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "O que acontece após cada captura, em ordem. Fluxos de trabalho podem substituir isso."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Nomes de arquivo"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "O que acontece após o envio de um arquivo, em ordem."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Usado pela tarefa \"Encurtar URL\""
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Alterar…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Compartilhar URL"
@@ -3638,34 +3626,10 @@
 "Reset…" = "Redefinir…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Configurações de tarefas personalizadas"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Tarefas próprias deste fluxo de trabalho"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Usa as configurações de Após a captura / Após o envio"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Sem atraso"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Após a captura"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Após o envio"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Alternativos quando um envio falhar"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Pasta de capturas própria"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Configurações próprias"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Iguais às configurações globais"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Atalho inválido: {error}. Escreva como Ctrl+Shift+4, Alt+Print ou Meta+F12."
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Remover metadados privados"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Bordas da janela"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Texto da área de transferência como arquivo"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Notificações e sons"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (não configurado)"
@@ -7505,3 +7460,125 @@
 "Type {word} to Clear History" = "Digitar {word} para limpar o histórico"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Limpar histórico no Início pede que a palavra seja digitada primeiro, para que um descuido não o esvazie. Desativado: um simples sim ou não"
+
+"Add or turn one on in Task Settings, under Actions." = "Adicione ou ative uma em Configurações de tarefas, em Ações."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "Automático usa a placa de vídeo quando há uma. Somente CPU desenha tudo no processador: a aparência é a mesma, mas usa mais tempo de processador. Aplica-se após reiniciar o Captare."
+
+"CPU Only" = "Somente CPU"
+
+"The {variable} environment variable chooses the rendering while it is set." = "A variável de ambiente {variable} escolhe a renderização enquanto estiver definida."
+
+"Restart Captare to use the new rendering setting." = "Reinicie o Captare para usar a nova configuração de renderização."
+
+"Restart Now" = "Reiniciar agora"
+
+"Task Settings" = "Configurações de tarefas"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Como funcionam capturas, gravações, envios e notificações, para todos ou para um só atalho"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programas executados em cada captura pela tarefa \"Executar ações personalizadas\", nesta ordem."
+
+"Unnamed Action" = "Ação sem nome"
+
+"Add Action" = "Adicionar ação"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Estas ações ainda não são executadas: ative \"Executar ações personalizadas\" na página Após a captura."
+
+"Program or full path" = "Programa ou caminho completo"
+
+"Choose a Program" = "Escolher um programa"
+
+"Program" = "Programa"
+
+"This program was not found." = "Este programa não foi encontrado."
+
+"Arguments" = "Argumentos"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input é o arquivo. Também $output, $dir, $name, $stem, $ext e $url. Coloque entre aspas as partes com espaços."
+
+"Only for These Files" = "Somente para estes arquivos"
+
+"File types such as png, jpg; empty for all" = "Tipos de arquivo como png, jpg; vazio para todos"
+
+"Output File Type" = "Tipo do arquivo de saída"
+
+"The type of the new file named by $output, if the program writes one" = "O tipo do novo arquivo indicado por $output, se o programa gravar um"
+
+"Include Subfolders" = "Incluir subpastas"
+
+"Task" = "Tarefa"
+
+"Hotkey" = "Atalho"
+
+"Region Selection" = "Seleção de região"
+
+"Next Counter Number" = "Próximo número do contador"
+
+"PNG Compression" = "Compressão PNG"
+
+"Use Another Format for Large Images" = "Usar outro formato para imagens grandes"
+
+"Effect Presets" = "Predefinições de efeitos"
+
+"Dim the Screen" = "Escurecer a tela"
+
+"Magnifier Grid" = "Grade da lupa"
+
+"Task Settings for {hotkey}" = "Configurações de tarefas de {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Usar configurações próprias para este atalho"
+
+"Changes here apply to this hotkey only" = "As alterações aqui se aplicam somente a este atalho"
+
+"Uses the default task settings" = "Usa as configurações de tarefas padrão"
+
+"This hotkey was removed." = "Este atalho foi removido."
+
+"Search Results" = "Resultados da pesquisa"
+
+"What this hotkey does" = "O que este atalho faz"
+
+"Shortcut" = "Combinação de teclas"
+
+"Change it in Hotkey Settings" = "Altere em Configurações de atalhos"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "As páginas com um ponto têm configurações próprias para este atalho. As demais usam as configurações de tarefas padrão."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Este atalho usa as configurações de tarefas padrão. Ative \"Usar configurações próprias para este atalho\" em qualquer página para alterá-las somente para este atalho."
+
+"What happens after each capture, in order." = "O que acontece após cada captura, em ordem."
+
+"No custom action is turned on. Add one on the Actions page." = "Nenhuma ação personalizada está ativada. Adicione uma na página Ações."
+
+"Service" = "Serviço"
+
+"Accounts and Servers" = "Contas e servidores"
+
+"Sign in and set up destinations in Destination Settings" = "Entre e configure os destinos em Configurações de destinos"
+
+"What %i stands for in the next file name" = "O valor de %i no próximo nome de arquivo"
+
+"Best makes smaller files but takes longer; the picture is the same" = "Melhor cria arquivos menores, mas demora mais; a imagem é a mesma"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Quanto maior, melhor a qualidade e maiores os arquivos (1-100, padrão 90)"
+
+"When the file would be bigger than this" = "Quando o arquivo fosse maior que isto"
+
+"Format for Large Images" = "Formato para imagens grandes"
+
+"Save images without details such as place, camera and program" = "Salvar imagens sem dados como local, câmera e programa"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Tamanho da imagem pequena salva pela tarefa \"Salvar miniatura em arquivo\"."
+
+"Automatic keeps the picture's shape" = "Automático mantém a proporção da imagem"
+
+"Create and change presets on the Image Effects page" = "Crie e altere predefinições na página Efeitos de imagem"
+
+"How dark the area outside the selection gets" = "Quanto a área fora da seleção escurece"
+
+"Magnifier" = "Lupa"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Linhas finas entre os pixels ampliados, como no ShareX. Desativado: os pixels se tocam, como na borda externa da lupa redonda"
+
+"Animations" = "Animações"

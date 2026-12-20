@@ -34,6 +34,8 @@ pub struct Spec {
     pub buttons: Vec<(Command, String)>,
     /// An error: shown longer, with the error colour, even when notifications are off.
     pub error: bool,
+    /// A workflow's own look and click actions (`None`: the global ones).
+    pub settings: Option<captare_core::config::NotificationSettings>,
 }
 
 /// Whether Captare's pop-up can be shown here.
@@ -94,7 +96,7 @@ pub fn show(spec: Spec, cx: &mut App) {
     // Linux learns where the pointer is from the desktop, which can take a moment (a KWin
     // script on KDE): ask off the UI thread, then place the pop-up on that screen.
     #[cfg(target_os = "linux")]
-    if AppState::config(cx).notifications.screen == ToastScreen::Pointer {
+    if spec.settings.as_ref().unwrap_or(&AppState::config(cx).notifications).screen == ToastScreen::Pointer {
         cx.spawn(async move |cx| {
             let pointer = cx.background_spawn(async { captare_capture::cursor_logical() }).await;
             cx.update(|cx| place(spec, pointer, cx));
@@ -107,7 +109,7 @@ pub fn show(spec: Spec, cx: &mut App) {
 
 /// Open the pop-up; `pointer` (global logical) picks the screen on Linux.
 fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
-    let s = AppState::config(cx).notifications.clone();
+    let s = spec.settings.clone().unwrap_or_else(|| AppState::config(cx).notifications.clone());
     let w = s.width.clamp(260, 720) as f32;
     // The picture keeps its shape inside at most 60 % of the width in height.
     let inner = w - 2.0 * PAD;
