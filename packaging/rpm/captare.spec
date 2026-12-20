@@ -67,6 +67,9 @@ cargo test --release --locked --workspace
 %install
 DESTDIR=%{buildroot} CAPTARE_BIN=target/release/captare scripts/install.sh %{_prefix}
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Captare.desktop
+# Executable (KDE asks for that) only in the package: rpm's shebang check reads every file that
+# is executable here as a script and warns about this one.
+chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 
 %files
 %license %{_datadir}/licenses/captare/LICENSE
@@ -81,7 +84,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/*x*/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg
-%{_datadir}/kio/servicemenus/captare.desktop
+%attr(755,root,root) %{_datadir}/kio/servicemenus/captare.desktop
 %{_datadir}/bash-completion/completions/captare
 %{_datadir}/zsh/site-functions/_captare
 %{_datadir}/fish/vendor_completions.d/captare.fish
