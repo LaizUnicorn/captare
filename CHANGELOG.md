@@ -12,6 +12,10 @@ About page and, when there is an update, in the update window.
   than a window clicked
 - Large GIFs and other images over 8 MB show a picture in Home and History instead of an icon.
   Their thumbnail is made once, from the first frame, also for those already in the history
+- Linux: the pop-ups after a recording close by themselves again. Stopping it with the
+  recording bar's button left the mouse "over" them, so they waited for it to leave
+- "Finishing recording…" closes once the recording is saved, instead of staying under the
+  pop-up that says so
 
 ## 0.1.25 - 2026-12-20
 

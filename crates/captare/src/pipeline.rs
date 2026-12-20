@@ -102,8 +102,20 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option
 /// notifications off a failure would otherwise be invisible). `must_show`: when no
 /// notification server runs, show it in a window instead.
 /// `file`: what it is about, when none of its buttons say so (for the click actions).
+/// A notification that something is under way, until [`crate::ui::toast::done`] with `id`
+/// (Captare's pop-up; the system's close on their own).
+pub fn notify_busy(summary: impl Into<String>, id: u64, cx: &App) {
+    if AppState::get(cx).config.general.show_notifications {
+        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, Some(id), cx);
+    }
+}
+
 fn show_notification(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, cx: &App) {
-    let (summary, body) = (summary.into(), body.into());
+    show_notification_busy(summary.into(), body.into(), image, file, actions, must_show, None, cx);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_notification_busy(summary: String, body: String, image: Option<PathBuf>, file: Option<PathBuf>, actions: Vec<(Command, &str)>, must_show: bool, while_busy: Option<u64>, cx: &App) {
     let st = AppState::get(cx);
     let ns = &st.config.notifications;
     // Nothing during a full-screen game, video or presentation, when asked (errors still
@@ -123,7 +135,7 @@ fn show_notification(summary: impl Into<String>, body: impl Into<String>, image:
             _ => None,
         });
         let buttons = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
-        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show };
+        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, while_busy };
         st.commands.send(Command::Toast { spec: Box::new(spec) });
         return;
     }

@@ -615,9 +615,12 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
             cx.update(|cx| crate::pipeline::notify_text(tr("Recording discarded"), "", cx));
             return crate::command::reply(reply, Reply::ok());
         }
-        cx.update(|cx| crate::pipeline::notify_text(tr("Finishing recording…"), "", cx));
+        // Shown until the file is done (it took its full time, under the next pop-up).
+        let busy = crate::ui::toast::busy_id();
+        cx.update(|cx| crate::pipeline::notify_busy(tr("Finishing recording…"), busy, cx));
         let begun = Instant::now();
         let res = cx.background_spawn(t.follow(async move { rec.stop() })).await;
+        cx.update(|cx| crate::ui::toast::done(busy, cx));
         let _processing = Counted::new(&PROCESSING);
         drop(writing);
         cx.update(|cx| crate::pipeline::play_for(&task, captare_tools::sound::Sound::RecordStop, cx));
