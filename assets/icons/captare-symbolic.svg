@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 64 64">
+  <!-- The mark of captare-22.svg alone, as filled shapes: desktops tint those. -->
   <defs>
     <style type="text/css" id="current-color-scheme">.ColorScheme-Text { color: #fcfcfc; }</style>
   </defs>
-  <path class="ColorScheme-Text" style="fill:currentColor" d="M2.64 2.64 L9.86 2.64 L9.86 4.92 L4.92 4.92 L4.92 9.86 L2.64 9.86ZM2.64 19.36 L9.86 19.36 L9.86 17.08 L4.92 17.08 L4.92 12.14 L2.64 12.14ZM19.36 2.64 L12.14 2.64 L12.14 4.92 L17.08 4.92 L17.08 9.86 L19.36 9.86ZM19.36 19.36 L12.14 19.36 L12.14 17.08 L17.08 17.08 L17.08 12.14 L19.36 12.14Z"/>
-  <circle class="ColorScheme-Text" style="fill:currentColor" cx="11" cy="11" r="2.85"/>
+  <path class="ColorScheme-Text" style="fill:currentColor" d="M9.25 9.25H29.75V16.75H16.75V29.75H9.25ZM54.75 9.25H34.25V16.75H47.25V29.75H54.75ZM9.25 54.75H29.75V47.25H16.75V34.25H9.25ZM54.75 54.75H34.25V47.25H47.25V34.25H54.75Z"/>
+  <circle class="ColorScheme-Text" style="fill:currentColor" cx="32" cy="32" r="8.5"/>
 </svg>

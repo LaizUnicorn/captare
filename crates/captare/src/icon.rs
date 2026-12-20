@@ -17,13 +17,28 @@ fn geometry(size: u32) -> (f32, f32, f32, f32) {
     (13.0 - w / 2.0, 13.0 + w, w, dot)
 }
 
+/// How much of the pixel at (`x`, `y`) the mark covers (0-1) in an icon of `size` pixels: the
+/// viewfinder's corners and the aperture dot, for both icon styles.
+fn mark(size: u32, x: u32, y: u32) -> f32 {
+    let s = size as f32;
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (edge, len, w, dot) = geometry(size);
+    // Every corner folded onto the top-left one, measured from its outer edge.
+    let (hx, hy) = (fx.min(s - fx) - s * edge / 64.0, fy.min(s - fy) - s * edge / 64.0);
+    let (len, w) = (s * len / 64.0, (s * w / 64.0).max(1.0));
+    // Whole pixels, so the thin lines stay sharp.
+    if (hx >= 0.0 && hx <= len && hy >= 0.0 && hy <= w) || (hy >= 0.0 && hy <= len && hx >= 0.0 && hx <= w) {
+        return 1.0;
+    }
+    (0.5 - (((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - s * dot / 64.0)).clamp(0.0, 1.0)
+}
+
 /// Draw the Captare mark: an accent rounded square, edge to edge so it is as large as the
 /// other tray and taskbar icons, with a white viewfinder and aperture dot.
 pub fn draw(size: u32, recording: bool) -> RgbaImage {
     let mut img = RgbaImage::new(size, size);
     let s = size as f32;
     let (c1, c2) = if recording { ([0xef, 0x44, 0x44], [0xb9, 0x1c, 0x1c]) } else { ([0x3d, 0xae, 0xe9], [0x63, 0x66, 0xf1]) };
-    let (edge64, len64, w64, dot64) = geometry(size);
     let r = s * 12.0 / 64.0;
     for y in 0..size {
         for x in 0..size {
@@ -42,20 +57,7 @@ pub fn draw(size: u32, recording: bool) -> RgbaImage {
             for i in 0..3 {
                 col[i] = c1[i] as f32 * (1.0 - t) + c2[i] as f32 * t;
             }
-            // Viewfinder corners, measured from their outer edge.
-            let m = s * edge64 / 64.0;
-            let len = s * len64 / 64.0;
-            let w = (s * w64 / 64.0).max(1.0);
-            let in_corner = |cx: f32, cy: f32, dx: f32, dy: f32| {
-                let hx = (fx - cx) * dx;
-                let hy = (fy - cy) * dy;
-                (hx >= 0.0 && hx <= len && hy >= 0.0 && hy <= w) || (hy >= 0.0 && hy <= len && hx >= 0.0 && hx <= w)
-            };
-            let dot_d = ((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - s * dot64 / 64.0;
-            let dot = (0.5 - dot_d).clamp(0.0, 1.0);
-            // Whole pixels, so the thin lines stay sharp.
-            let white = in_corner(m, m, 1.0, 1.0) || in_corner(s - m, m, -1.0, 1.0) || in_corner(m, s - m, 1.0, -1.0) || in_corner(s - m, s - m, -1.0, -1.0);
-            let wmix = if white { 1.0 } else { dot };
+            let wmix = mark(size, x, y);
             for c in &mut col {
                 *c = *c * (1.0 - wmix) + 255.0 * wmix;
             }
@@ -76,12 +78,16 @@ pub fn badge_on() -> bool {
     BADGE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The tray icon image: the colored mark, the monochrome glyph, or the recording icon,
-/// with the update badge when it is on.
+/// The monochrome icon's color while recording, the red of the colored one: readable on
+/// light and dark panels.
+const MONO_RECORDING: [u8; 3] = [0xef, 0x44, 0x44];
+
+/// The tray icon image, in the style set in the settings (`mono` is the monochrome one's
+/// color): red while recording, and with the update badge when it is on.
 pub fn tray_image(size: u32, recording: bool, mono: Option<[u8; 3]>) -> RgbaImage {
     let mut img = match mono {
-        Some(c) if !recording => draw_mono(size, c),
-        _ => draw(size, recording),
+        Some(c) => draw_mono(size, if recording { MONO_RECORDING } else { c }),
+        None => draw(size, recording),
     };
     if badge_on() {
         draw_badge(&mut img);
@@ -180,33 +186,14 @@ pub fn window_icon() -> Option<std::sync::Arc<RgbaImage>> {
     Some(ICON.get_or_init(|| std::sync::Arc::new(draw(256, false))).clone())
 }
 
-/// The monochrome tray glyph: viewfinder corners and aperture dot in `color` on a
-/// transparent background (matches `assets/icons/captare-symbolic.svg`).
+/// The monochrome tray icon: the colored icon's mark alone, in `color` on a transparent
+/// background (`assets/icons/captare-symbolic.svg` is the same).
 pub fn draw_mono(size: u32, color: [u8; 3]) -> RgbaImage {
-    let mut img = RgbaImage::new(size, size);
-    let s = size as f32;
-    // The colored icon's mark (assets/icons/captare.svg: a 44-unit viewfinder with 19-unit
-    // arms, 6-unit strokes and a 7.5-unit dot), scaled to fill 76% of the icon, so both
-    // styles have the same proportions.
-    let u = s * 0.76 / 44.0;
-    let (m, len, w) = (s * 0.12, 19.0 * u, (6.0 * u).max(1.5));
-    for y in 0..size {
-        for x in 0..size {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let in_corner = |cx: f32, cy: f32, dx: f32, dy: f32| {
-                let hx = (fx - cx) * dx;
-                let hy = (fy - cy) * dy;
-                (hx >= 0.0 && hx <= len && hy >= 0.0 && hy <= w) || (hy >= 0.0 && hy <= len && hx >= 0.0 && hx <= w)
-            };
-            let corner = in_corner(m, m, 1.0, 1.0) || in_corner(s - m, m, -1.0, 1.0) || in_corner(m, s - m, 1.0, -1.0) || in_corner(s - m, s - m, -1.0, -1.0);
-            let dot_d = ((fx - s / 2.0).powi(2) + (fy - s / 2.0).powi(2)).sqrt() - 7.5 * u;
-            let a = if corner { 1.0 } else { (0.5 - dot_d).clamp(0.0, 1.0) };
-            if a > 0.0 {
-                img.put_pixel(x, y, Rgba([color[0], color[1], color[2], (a * 255.0) as u8]));
-            }
-        }
-    }
-    img
+    let [r, g, b] = color;
+    RgbaImage::from_fn(size, size, |x, y| match mark(size, x, y) {
+        a if a > 0.0 => Rgba([r, g, b, (a * 255.0) as u8]),
+        _ => Rgba([0; 4]),
+    })
 }
 
 #[cfg(test)]
@@ -244,6 +231,30 @@ mod tests {
         let logo = lines("assets/icons/captare-logo.svg");
         assert_eq!(lines("assets/icons/captare.svg"), logo);
         assert_eq!(lines("packaging/windows/icon.svg"), logo);
+    }
+
+    /// The monochrome icon is the white mark of the colored one, pixel for pixel, and turns
+    /// red while recording instead of changing into the colored icon.
+    #[test]
+    fn the_monochrome_icon_is_the_colored_icons_mark() {
+        for size in [16u32, 20, 22, 24, 28, 32, 44, 64] {
+            let (color, mono) = (super::draw(size, false), super::draw_mono(size, [1, 2, 3]));
+            for (x, y, p) in mono.enumerate_pixels() {
+                let white = color.get_pixel(x, y).0 == [255; 4];
+                assert_eq!(p[3] == 255, white, "{size} px at {x},{y}");
+            }
+            let recording = super::draw_mono(size, super::MONO_RECORDING);
+            assert_eq!(super::tray_image(size, true, Some([1, 2, 3])), recording);
+            assert_ne!(super::tray_image(size, true, None), recording);
+            assert!(recording.pixels().zip(mono.pixels()).all(|(a, b)| a[3] == b[3]), "{size} px: another shape");
+        }
+        // The file desktops tint themselves: the mark at its smallest size, filled.
+        let (edge, len, w, dot) = super::geometry(22);
+        let (a, b, c) = (edge + w, edge + len, 64.0 - edge);
+        let svg = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/icons/captare-symbolic.svg")).unwrap();
+        assert!(svg.contains(&format!("M{edge} {edge}H{b}V{a}H{a}V{b}H{edge}Z")), "{svg}");
+        assert!(svg.contains(&format!("M{c} {c}H{}V{}H{}V{}H{c}Z", 64.0 - b, 64.0 - a, 64.0 - a, 64.0 - b)), "{svg}");
+        assert!(svg.contains(&format!("r=\"{dot}\"")), "{svg}");
     }
 
     #[test]
