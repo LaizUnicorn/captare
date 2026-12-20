@@ -586,11 +586,16 @@ impl MainWindow {
                 ))
                 .child(row(
                     tr("System Audio"),
-                    None,
-                    self.toggle("sysaudio", recording.record_system_audio, |c| c.recording.record_system_audio = !c.recording.record_system_audio, t),
+                    Some(tr("Videos only: GIF, WebP and APNG have no sound")),
+                    self.toggle("sysaudio", recording.system_audio(), |c| c.recording.set_sources(!c.recording.system_audio(), c.recording.microphone()), t),
                     t,
                 ))
-                .child(row(tr("Microphone"), None, self.toggle("mic", recording.record_microphone, |c| c.recording.record_microphone = !c.recording.record_microphone, t), t))
+                .child(row(
+                    tr("Microphone"),
+                    Some(tr("Videos only: GIF, WebP and APNG have no sound")),
+                    self.toggle("mic", recording.microphone(), |c| c.recording.set_sources(c.recording.system_audio(), !c.recording.microphone()), t),
+                    t,
+                ))
                 .child(row(tr("Show Cursor"), None, self.toggle("rcursor", recording.show_cursor, |c| c.recording.show_cursor = !c.recording.show_cursor, t), t))
                 .child(row(
                     tr("Save Recordings To"),
@@ -769,6 +774,12 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(
+                    tr("Show File Type"),
+                    Some(tr("Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark")),
+                    self.toggle("show-file-type", history.show_file_type, |c| c.history.show_file_type = !c.history.show_file_type, t),
+                    t,
+                ))
+                .child(row(
                     tr("Maximum Entries"),
                     Some(tr("The oldest entries are removed beyond this")),
                     segmented(
@@ -912,9 +923,7 @@ impl MainWindow {
             .when_some(crate::debug_hooks::parse::<f32>(crate::debug_hooks::PAGE_OFFSET), |d, y| d.mt(px(-y)))
             .child(heading(tr("Settings"), t))
             .child(
-                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).child(search_help("settings-search-help", &search, t)).when(searching, |d| {
-                    d.child(icon_button("close", tr("Clear"), t).on_click(move |_, _, cx| state.update(cx, |s, cx| s.emplace("", cx))))
-                }),
+                div().flex().items_center().gap_2().child(icon("search", t.text_muted, 16.0)).child(div().flex_1().min_w_0().child(field)).child(search_help("settings-search-help", &search, t)),
             )
             .child(sections)
             .children(shown)

@@ -193,7 +193,7 @@ impl PixelEditor {
     }
 
     pub(super) fn side_panel(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let (typed, field) = edited_text_field(ElementId::Name("hex".into()), &hex(self.primary), "#RRGGBB", window, cx);
+        let (typed, field) = edited_text_field(ElementId::Name("hex".into()), &hex(self.primary), "#RRGGBB".into(), window, cx);
         if let Some(c) = typed.and_then(|s| parse_hex(&s)) {
             self.primary = c;
         }

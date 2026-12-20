@@ -1721,6 +1721,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "즐겨찾기만"
+"Favorites" = "즐겨찾기"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "작게"
@@ -3115,6 +3116,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "캡처의 작은 미리 보기를 저장합니다. 끄면 저장된 미리 보기가 삭제되고 홈에 이미지 파일이 표시됩니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "파일 유형 표시"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "PNG, MP4 같은 파일 유형을 섬네일에 옅은 워터마크로 표시합니다"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "최대 항목 수"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3842,6 +3849,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "일시 중지"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "소리 끄기"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "소리 켜기"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "동영상만 해당: GIF, WebP, APNG에는 소리가 없습니다"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "중지 및 저장"
@@ -7289,6 +7305,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "텍스트를 입력하거나 패턴을 사용하세요:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - *와일드카드*와 /정규식/도 가능"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - 와일드카드: *는 임의의 텍스트, ?는 한 글자"

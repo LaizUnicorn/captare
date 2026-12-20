@@ -175,6 +175,21 @@ pub(crate) fn replace_file(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The recorded `video` was written straight to `output`, and the sound is to be added:
+/// move it aside, so `output` can be written. Elsewhere it stays where it is.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn set_aside(video: &mut PathBuf, output: &Path) -> Result<()> {
+    if video.as_path() == output {
+        let to = name_beside(output, "-video", &output.extension().unwrap_or_default().to_string_lossy())?;
+        if let Err(e) = std::fs::rename(&*video, &to) {
+            let _ = std::fs::remove_file(&to);
+            return Err(e).with_context(|| format!("moving {} aside", output.display()));
+        }
+        *video = to;
+    }
+    Ok(())
+}
+
 /// A new file beside `output`, named after it: `<name><suffix>.<ext>`.
 pub(crate) fn name_beside(output: &Path, suffix: &str, ext: &str) -> Result<PathBuf> {
     let stem = output.file_stem().unwrap_or_default().to_string_lossy();

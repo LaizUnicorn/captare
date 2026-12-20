@@ -434,7 +434,7 @@ impl Editor {
 
     #[cfg(debug_assertions)]
     fn debug_sample(&mut self, cx: &mut Context<Self>) {
-        let (w, h) = self.base_size();
+        let (w, h) = (self.doc.base.width() as f32, self.doc.base.height() as f32);
         let p = |fx: f32, fy: f32| IPoint::new(w * fx, h * fy);
         let add = |e: &mut Editor, kind: ShapeKind, a: IPoint, b: IPoint| {
             let mut s = e.new_shape(kind, a);
@@ -457,10 +457,6 @@ impl Editor {
         self.sel = vec![0, 1];
         self.tool = Tool::Select;
         self.commit(cx);
-    }
-
-    fn base_size(&self) -> (f32, f32) {
-        (self.doc.base.width() as f32, self.doc.base.height() as f32)
     }
 
     /// The selected shape whose options are shown (the last selected).
@@ -617,7 +613,9 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         EditorMode::Untitled => "a new image".into(),
     };
     log::info!("{}editor opens {what} ({}×{})", crate::trail::current(), image.width(), image.height());
-    let opts = window_options(image.width(), image.height(), &Prefs::load(), cx);
+    let prefs = Prefs::load();
+    crate::ui::placement::follow(&crate::ui::window::title(tr("Editor")), prefs.start_mode == StartMode::PreviousState);
+    let opts = window_options(image.width(), image.height(), &prefs, cx);
     let res = crate::ui::window::open_bare_unremembered(cx, opts, move |window, cx| {
         crate::ui::window::trace_first_frame("Editor", window);
         let view = cx.new(|cx| Editor::new(image, mode, Some(tx), cx));

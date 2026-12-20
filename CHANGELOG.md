@@ -3,6 +3,94 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.24 - 2026-12-20
+
+### Added
+
+- Linux: the outline around what is being recorded, as on Windows: gold during the countdown and
+  while paused, red while recording, for videos and GIFs. Full-screen recordings have it and
+  the recording bar too on KDE Plasma 6.6 and later, which leaves both out of the video. Other
+  desktops can't do that, so there the outline only goes around regions
+
+### Improved
+
+- The capture overlay's fades and the capture flash move with every frame of the display. The
+  flash was held to 30 frames a second, and the fades skipped frames
+
+### Fixed
+
+- KDE Plasma: the capture overlay appears at once, as on Windows. Plasma zoomed it in and out
+  like an ordinary window
+- Linux: the capture overlay starts at the mouse. It first marked the window in the middle of
+  the main screen and then jumped to the one under the mouse
+- KDE Plasma: after an update the taskbar shows Captare's current icon. The panel kept the old
+  drawing in memory, and a copy in your own icon folder went before the new one
+- Tray menu: "Quit Captare" has its X icon, and on Linux "Archive…" has an icon too
+- Linux: the small icons, for panels and menus, are the Windows ones. They had been redrawn with
+  slightly different lines
+- Linux: the tray icon is the one Windows shows, also while recording. The panel took it from
+  the installed icon files and could go on showing an old one
+
+## 0.1.23 - 2026-12-19
+
+### Added
+
+- **Favorites button on Home**, next to View, shows only your favorites. The Archive window has
+  one too, as History does, and marks the archived files that are favorites with a star
+- Every search box has a button at its right end that erases what you typed
+
+### Fixed
+
+- Recordings and GIFs are named after the program in the recorded area. They were named after
+  Captare itself when the area was drawn or the recording was started from its window
+- Text fields follow the cursor when the text is longer than the field; what you typed ran out
+  of sight in most of them
+
+## 0.1.22 - 2026-12-19
+
+### Improved
+
+- The first time Captare opens, its window is tall enough to show the whole menu on the left
+- Questions such as "Clear the entire history?" always open tall enough to show the whole
+  text, the warning and the field to type in
+
+### Fixed
+
+- Windows: recording a whole screen shows the red outline, inside the screen's edges. It was
+  drawn past them, partly on the next monitor, and "Full Screen" recordings had none
+- Windows: the recording bar stays in sight when a whole screen is recorded. It was behind
+  the taskbar, so the recording could only be stopped from Captare's window or the tray
+- Windows: notifications show Captare's current icon. They kept the one of the version that was
+  installed first
+- KDE Plasma: selecting an area finds windows as on Windows: a window's content without its
+  title bar, menus, pop-ups and notifications, and edges exact to the pixel at scales like
+  125 %. Windows of another activity are no longer offered
+- KDE Plasma: pointing at the taskbar while selecting an area outlines just the taskbar. With a
+  floating panel the outline reached over the windows above it
+- Linux: the first pictures of a video that was cut in the middle of a scene no longer
+  change from one time to the next when it is played or converted
+
+## 0.1.21 - 2026-12-19
+
+### Added
+- A sound button on the recording bar switches a video's sound on and off, also while it
+  records. The choice is kept for the next recordings
+- Thumbnails show their file type (PNG, MP4, GIF, ...) as a faint watermark in the
+  bottom-right corner: on Home, in History and in the Archive window. "Show File Type" in
+  Settings turns it off
+
+### Fixed
+- Recordings have the program's name in front of their file name, as screenshots do: the
+  chosen window's, or that of the program that was active
+- Linux (Wayland) with display scaling such as 125%: windows forgot the size they were left
+  at and opened too small, because the screen was taken for smaller than it is
+- KDE Plasma (Wayland): windows open where they were left, as on Windows and X11
+
+### Improved
+- The example text in every search box says that wildcards and regular expressions work
+- Captare's icon is the same drawing on every system. The Linux one had the corner lines
+  closer to the dot and a margin around it
+
 ## 0.1.20 - 2026-12-18
 
 ### Removed

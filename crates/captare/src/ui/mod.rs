@@ -21,6 +21,8 @@ pub mod scroll;
 pub mod overlay;
 pub mod pin;
 pub mod placement;
+#[cfg(target_os = "linux")]
+pub mod placement_kwin;
 pub mod player;
 pub mod progress;
 pub mod recording;

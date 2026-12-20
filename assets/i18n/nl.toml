@@ -1736,6 +1736,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "Alleen favorieten"
+"Favorites" = "Favorieten"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "Klein"
@@ -3130,6 +3131,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Kleine voorbeelden van opnamen opslaan. Als je dit uitschakelt, worden de opgeslagen voorbeelden verwijderd; Start toont dan de afbeeldingsbestanden"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Bestandstype tonen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Het bestandstype, zoals PNG of MP4, als een licht watermerk op miniaturen tonen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Maximaal aantal items"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3857,6 +3864,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "Pauzeren"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Geluid uitzetten"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Geluid aanzetten"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Alleen video's: GIF, WebP en APNG hebben geen geluid"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Stoppen en opslaan"
@@ -7304,6 +7320,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Typ tekst of gebruik een patroon:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - ook *jokertekens* en /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - jokertekens: * is willekeurige tekst, ? is één teken"

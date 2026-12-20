@@ -32,6 +32,70 @@ pub struct CaptureMeta {
     pub window: Option<WindowInfo>,
 }
 
+/// What file names say about the captured program (`%pn`, as in ShareX, and `%t`), for
+/// screenshots and recordings. `window` is the captured one; regions and screens don't
+/// target a window: then it is the one that was active (the foreground app).
+pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, cx: &mut AsyncApp) -> NameContext {
+    let t = trail::current();
+    let window = match window {
+        Some(w) => Some(w),
+        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
+            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
+            cx.background_spawn(async move {
+                AppState::with_capturer(&cap, backend, |c| c.active_window()).unwrap_or_else(|e| {
+                    log::warn!("{t}the file name can't have the window's name: {e:#}");
+                    None
+                })
+            })
+            .await
+        }
+        None => None,
+    };
+    NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), ..Default::default() }
+}
+
+/// The window that shows most of `area`: what a window above another covers doesn't count for
+/// the lower one. `windows` is topmost first. `skip` leaves out a program's windows, as if
+/// they weren't there.
+pub fn window_in(windows: &[WindowInfo], area: Rect, skip: Option<u32>) -> Option<WindowInfo> {
+    // Looked at in the middle of each square of a grid, which is exact enough for a name.
+    const N: i32 = 32;
+    let shown: Vec<&WindowInfo> = windows.iter().filter(|w| !w.part && (skip.is_none() || w.pid != skip)).collect();
+    let mut seen = vec![0u32; shown.len()];
+    let at = |from: i32, len: i32, i: i32| from + (i64::from(len) * i64::from(2 * i + 1) / i64::from(2 * N)) as i32;
+    for (i, j) in (0..N).flat_map(|i| (0..N).map(move |j| (i, j))) {
+        let (x, y) = (at(area.x, area.w, i), at(area.y, area.h, j));
+        if let Some(k) = shown.iter().position(|w| w.logical.contains(x, y)) {
+            seen[k] += 1;
+        }
+    }
+    // The upper one where two show as much.
+    let (k, _) = seen.iter().enumerate().filter(|(_, n)| **n > 0).max_by_key(|(k, n)| (**n, std::cmp::Reverse(*k)))?;
+    Some(shown[k].clone())
+}
+
+/// The window a recording without one of its own is named after: the one that shows most of
+/// `area`, or for the whole screen (`None`) the active one. That can be Captare, when the
+/// recording was started from its menu: then the one that shows most of the screen beside it.
+pub async fn recorded_window(area: Option<Rect>, cx: &mut AsyncApp) -> Option<WindowInfo> {
+    let t = trail::current();
+    let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
+    let windows = cx
+        .background_spawn(async move {
+            AppState::with_capturer(&cap, backend, |c| c.windows()).unwrap_or_else(|e| {
+                log::warn!("{t}the file name can't have the window's name: {e:#}");
+                Vec::new()
+            })
+        })
+        .await;
+    if let Some(area) = area {
+        return window_in(&windows, area, None);
+    }
+    let own = std::process::id();
+    let active = windows.iter().find(|w| w.active && w.pid != Some(own));
+    active.cloned().or_else(|| window_in(&windows, crate::ui::window::known_layout()?.bounds(), Some(own)))
+}
+
 pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option<PathBuf>, actions: Vec<(Command, &str)>, cx: &App) {
     if !AppState::get(cx).config.general.show_notifications {
         let summary: String = summary.into();
@@ -715,6 +779,25 @@ mod capture_tests {
     use super::*;
 
     #[test]
+    fn a_region_is_named_after_the_program_it_shows_most_of() {
+        let win = |app: &str, pid: u32, r: Rect| WindowInfo { id: app.into(), title: app.into(), app_id: app.into(), logical: r, pid: Some(pid), active: false, part: false };
+        let name = |list: &[WindowInfo], area, skip| window_in(list, area, skip).map(|w| w.app_id);
+        let list = [win("captare", 1, Rect::new(0, 0, 300, 300)), win("editor", 2, Rect::new(200, 0, 600, 600)), win("browser", 3, Rect::new(0, 0, 1600, 900))];
+        assert_eq!(name(&list, Rect::new(400, 100, 200, 200), None).as_deref(), Some("editor"));
+        // Mostly beside the editor, although that is above.
+        assert_eq!(name(&list, Rect::new(700, 100, 800, 300), None).as_deref(), Some("browser"));
+        // What another window covers isn't shown.
+        assert_eq!(name(&list, Rect::new(0, 0, 300, 300), None).as_deref(), Some("captare"));
+        assert_eq!(name(&list, Rect::new(0, 0, 300, 300), Some(1)).as_deref(), Some("browser"));
+        // On a monitor left of the main one, and nothing there.
+        assert_eq!(name(&[win("player", 4, Rect::new(-1920, 0, 1920, 1080))], Rect::new(-500, 10, 50, 50), None).as_deref(), Some("player"));
+        assert_eq!(name(&list, Rect::new(3000, 0, 100, 100), None), None);
+        // The content area listed before its window isn't a window of its own.
+        let part = WindowInfo { part: true, app_id: "part".into(), ..list[2].clone() };
+        assert_eq!(name(&[part, list[2].clone()], Rect::new(0, 0, 100, 100), None).as_deref(), Some("browser"));
+    }
+
+    #[test]
     fn a_workflow_with_its_own_settings_decides_about_the_cursor() {
         let mut config = Config::default();
         config.capture.show_cursor = true;
@@ -967,29 +1050,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let image = Arc::new(image);
     // The workflow's own folder and image settings, where it has them.
     let config = cx.update(|cx| AppState::config(cx).with_task(&task));
-    // Name the file after the captured program (`%pn`, as in ShareX). Region and screen
-    // captures don't target a window: use the one that was active (the foreground app).
-    let window = match meta.window {
-        Some(w) => Some(w),
-        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
-            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
-            cx.background_spawn(async move {
-                AppState::with_capturer(&cap, backend, |c| c.active_window()).unwrap_or_else(|e| {
-                    log::warn!("{t}the file name can't have the window's name: {e:#}");
-                    None
-                })
-            })
-            .await
-        }
-        None => None,
-    };
-    let ctx = NameContext {
-        window_title: window.as_ref().map(|w| w.title.clone()),
-        process_name: window.as_ref().map(|w| w.app_id.clone()),
-        width: Some(image.width()),
-        height: Some(image.height()),
-        auto_increment: config.output.auto_increment + 1,
-    };
+    let named = window_names(&task, meta.window, cx).await;
+    let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 
     // Encode once in the background (PNG for clipboard is done separately and fast).

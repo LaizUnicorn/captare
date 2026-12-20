@@ -1736,6 +1736,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "お気に入りのみ"
+"Favorites" = "お気に入り"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "小"
@@ -3130,6 +3131,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "キャプチャの小さなプレビューを保存します。オフにすると保存済みのものは削除され、「ホーム」には画像ファイルが表示されます"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "ファイルの種類を表示"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "PNG や MP4 などのファイルの種類を、サムネイルに薄い透かしで表示します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "最大項目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3857,6 +3864,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "一時停止"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "音声をオフにする"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "音声をオンにする"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "動画のみ: GIF、WebP、APNG には音声がありません"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "停止して保存"
@@ -7304,6 +7320,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "テキストまたはパターンを入力します:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - *ワイルドカード* と /正規表現/ も使えます"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - ワイルドカード: * は任意の文字列、? は 1 文字"

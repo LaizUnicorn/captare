@@ -46,6 +46,8 @@ pub struct MainWindow {
     /// freed when the window closes.
     pub(super) images: gpui::Entity<crate::ui::bounded_images::BoundedImageCache>,
     history_kind: Option<EntryKind>,
+    /// Home shows only the favorites.
+    history_favorites: bool,
     history_dirty: bool,
     /// The search the shown entries match (for the empty-state message).
     history_search: String,
@@ -190,15 +192,18 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         }
     }
     // Debug builds: CAPTARE_TEST_WINDOW=760x480 opens the window at that size.
-    let (w, h) = crate::debug_hooks::window_size().unwrap_or((1020.0, 700.0));
-    let bounds = crate::ui::window::centered_bounds(w, h, (100.0, 100.0), cx);
+    let test_size = crate::debug_hooks::window_size();
+    let bounds = match test_size {
+        Some((w, h)) => crate::ui::window::centered_bounds(w, h, (100.0, 100.0), cx),
+        None => first_bounds(sidebar::height(&nav_items(cx), AppState::config(cx).general.sidebar_logo), cx),
+    };
     let mut opts = crate::ui::window::app_window_options("Captare", bounds, (760.0, 480.0));
     if OPEN_BEHIND.swap(false, std::sync::atomic::Ordering::SeqCst) {
         opts.focus = false;
     }
     // Opening Captare is a good moment to say a new version is out.
     crate::updater::check_on_open(cx);
-    match crate::ui::window::open_bare(cx, opts, |window, cx| {
+    match crate::ui::window::open_bare(cx, opts, |window, cx, restored| {
         crate::ui::window::trace_first_frame("Main window", window);
         cx.new(|cx| {
             #[cfg_attr(not(debug_assertions), allow(unused_mut))]
@@ -210,6 +215,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,
+                history_favorites: false,
                 history_dirty: true,
                 history_search: String::new(),
                 history_loading: true,
@@ -245,6 +251,16 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 focus: cx.focus_handle(),
             };
             mw.focus.focus(window, cx);
+            if !restored && test_size.is_none() {
+                // After the second frame: an earlier resize is overridden by the first
+                // configure on Wayland.
+                let this = cx.weak_entity();
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |window, cx| {
+                        let _ = this.update(cx, |mw: &mut MainWindow, cx| mw.fit_menu(window, cx));
+                    });
+                });
+            }
             // Keys pressed in another program are not meant for a hotkey being recorded.
             cx.observe_window_activation(window, |mw: &mut MainWindow, window, cx| {
                 if !window.is_window_active() {
@@ -291,6 +307,30 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         }
         Err(e) => log::error!("cannot open main window: {e:#}"),
     }
+}
+
+/// Where the main window opens the first time: as tall as the whole menu on its left needs, in
+/// the middle of the part of the primary screen it can use.
+fn first_bounds(menu: f32, cx: &App) -> gpui::Bounds<gpui::Pixels> {
+    let Some(area) = usable_area(cx) else { return crate::ui::window::centered_bounds(FIRST_SIZE.0, menu.max(FIRST_SIZE.1), (100.0, 100.0), cx) };
+    let size = gpui::size(px(FIRST_SIZE.0).min(area.size.width * 0.94), px(menu.max(FIRST_SIZE.1)).min(area.size.height));
+    gpui::Bounds::centered_at(area.center(), size)
+}
+
+/// The main window's first size (it gets taller when the menu needs more).
+const FIRST_SIZE: (f32, f32) = (1020.0, 700.0);
+
+/// The primary screen without its taskbar (where that isn't known, without room for one).
+fn usable_area(cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let screen = crate::ui::window::primary_area(cx)?;
+    #[cfg(windows)]
+    {
+        let free = captare_capture::work_areas().into_iter().find(|a| a.monitor.primary).map(|a| crate::ui::window::window_area(&a.monitor, a.area));
+        if let Some(free) = free {
+            return Some(free);
+        }
+    }
+    Some(gpui::Bounds::new(screen.origin, gpui::size(screen.size.width, (screen.size.height - px(56.0)).max(px(480.0)))))
 }
 
 /// Open Settings with `search` in its search box, so only what it finds is shown.
@@ -693,7 +733,7 @@ impl MainWindow {
         let load = self.history_load;
         let hist = AppState::get(cx).history.clone();
         let kind = self.history_kind;
-        let q = HistoryQuery { search: Some(search.clone()), kind, limit: HOME_LIMIT, ..Default::default() };
+        let q = HistoryQuery { search: Some(search.clone()), kind, favorites_only: self.history_favorites, limit: HOME_LIMIT, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?) })
@@ -788,7 +828,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder, window, cx);
+        let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             set(&mut AppState::get_mut(cx).config, now);
             self.schedule_save(cx);
@@ -802,7 +842,7 @@ impl MainWindow {
 
     fn bound_secret(&mut self, key: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
-        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder, window, cx);
+        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             AppState::get_mut(cx).secrets.set_typed(key, now);
             self.schedule_save(cx);

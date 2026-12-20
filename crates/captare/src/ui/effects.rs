@@ -878,7 +878,7 @@ impl EffectsView {
     /// The list of effects to add: a search box, the categories as tabs and the effects as
     /// even cards with what each does.
     fn effect_picker(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (edited, field) = edited_text_field(ElementId::Name("fx-add-search".into()), &self.add_query, tr("Search Effects"), window, cx);
+        let (edited, field) = edited_search_field(ElementId::Name("fx-add-search".into()), &self.add_query, tr("Search Effects"), window, cx);
         if let Some(q) = edited {
             self.add_query = q;
         }

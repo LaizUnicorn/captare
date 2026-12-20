@@ -413,11 +413,7 @@ fn client_area(hwnd: HWND, window: Rect) -> Option<Rect> {
         Rect::new(p.x, p.y, rc.right - rc.left, rc.bottom - rc.top)
     };
     let r = r.intersect(&window)?;
-    // Up to 8 px is a border (1 px at up to 400 %), not a title bar: windows that draw
-    // their own title bar would otherwise always snap to the client area.
-    const TOL: i32 = 8;
-    let same = r.x - window.x <= TOL && r.y - window.y <= TOL && (window.x + window.w) - (r.x + r.w) <= TOL && (window.y + window.h) - (r.y + r.h) <= TOL;
-    (!r.is_empty() && !same).then_some(r)
+    crate::util::is_content_area(r, window).then_some(r)
 }
 
 unsafe extern "system" fn enum_cb(hwnd: HWND, data: LPARAM) -> BOOL {
@@ -925,7 +921,8 @@ pub fn passive_overlay(hwnd: isize, hide_from_capture: bool) {
 }
 
 /// Make a window (`hwnd`, a raw window handle) the frame around `region` (logical),
-/// `border` window pixels wide and outside it: passive as in [`passive_overlay`], and left
+/// `border` window pixels wide and outside it (inside where it ends at the edge of the screen):
+/// passive as in [`passive_overlay`], and left
 /// out of captures.
 pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
     let hwnd = HWND(hwnd as *mut _);
@@ -934,11 +931,21 @@ pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
 }
 
 /// The physical rectangle of a frame around logical `region`, `border` pixels wide as a
-/// window on its monitor draws them.
+/// window on its monitor draws them. It stays on the monitors the region is on: past their edge
+/// it would be out of sight or on the next one. (One pixel short of the edge: the taskbar leaves
+/// its place for a window that covers a whole monitor.)
 fn frame_around(mons: &[Mon], region: Rect, border: f32) -> Rect {
     let p = to_physical(mons, region);
     let b = (border as f64 * monitor_for(mons, p).map(|m| m.monitor.scale).unwrap_or(1.0)).round() as i32;
-    Rect::new(p.x - b, p.y - b, p.w + 2 * b, p.h + 2 * b)
+    let around = Rect::new(p.x - b, p.y - b, p.w + 2 * b, p.h + 2 * b);
+    let on = mons.iter().filter(|m| m.physical.intersect(&p).is_some()).fold(Rect::default(), |a, m| a.union(&m.physical));
+    if on.is_empty() {
+        return around;
+    }
+    let low = |at: i32, edge: i32| if at < edge { edge + 1 } else { at };
+    let high = |at: i32, edge: i32| if at > edge { edge - 1 } else { at };
+    let (x, y) = (low(around.x, on.x), low(around.y, on.y));
+    Rect::new(x, y, high(around.right(), on.right()) - x, high(around.bottom(), on.bottom()) - y)
 }
 
 fn make_passive(hwnd: HWND, hide_from_capture: bool) {
@@ -1148,6 +1155,13 @@ mod tests {
         let mons = desktop([mon("A", Rect::new(0, 0, 3840, 2160), 1.5), mon("B", Rect::new(3840, 0, 1920, 1080), 1.0)]);
         assert_eq!(frame_around(&mons, Rect::new(300, 150, 1500, 900), 2.0), Rect::new(297, 147, 1506, 906));
         assert_eq!(frame_around(&mons, Rect::new(4000, 100, 800, 600), 3.0), Rect::new(3997, 97, 806, 606));
+        // A whole monitor: inside it, and not on the one beside it. The same for one edge, and for a
+        // region over both.
+        assert_eq!(frame_around(&mons, Rect::new(3840, 0, 1920, 1080), 3.0), Rect::new(3841, 1, 1918, 1078));
+        let side = desktop([mon("A", Rect::new(0, 0, 1920, 1080), 1.0), mon("B", Rect::new(1920, 0, 1920, 1080), 1.0)]);
+        assert_eq!(frame_around(&side, Rect::new(0, 0, 1920, 1080), 3.0), Rect::new(1, 1, 1918, 1078));
+        assert_eq!(frame_around(&side, Rect::new(1000, 200, 920, 500), 3.0), Rect::new(997, 197, 922, 506));
+        assert_eq!(frame_around(&side, Rect::new(1000, 0, 1500, 500), 3.0), Rect::new(997, 1, 1506, 502));
         // A pop-up whose drawing area starts 4 px above and is as large as the window, and
         // one with a frame all around.
         let target = Rect::new(297, 147, 1506, 906);

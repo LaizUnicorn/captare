@@ -364,6 +364,7 @@ impl MainWindow {
                         Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
                         None => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
                     })
+                    .children(type_badge(&e.file_name, small, cx))
                     .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
                     .child(if small {
                         self.more_button(id, 20.0, 13.0, &group, menu_open, t, cx).absolute().top(px(2.0)).right(px(2.0))
@@ -514,7 +515,7 @@ impl MainWindow {
                 row.gap_3()
                     .p_2()
                     .pr(px(32.0))
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
                     .child(
                         div()
                             .flex_1()
@@ -554,7 +555,7 @@ impl MainWindow {
                     .when(!place.is_empty(), |d| d.child(line(place)));
                 row.gap_4()
                     .px_3()
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
                     .child(info)
                     .when(side, |d| {
                         d.child(
@@ -636,6 +637,21 @@ impl MainWindow {
             }))
     }
 
+    /// The Favorites button next to View: only the favorites, or everything again.
+    fn favorites_button(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let on = self.history_favorites;
+        button("home-favorites", "", if on { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .child(icon("star", if on { t.accent_text } else { t.warning }, 16.0))
+            .child(tr("Favorites"))
+            .tooltip(text_tooltip(tr("Favorites Only")))
+            .on_click(cx.listener(move |mw, _, _, cx| {
+                mw.history_favorites = !on;
+                mw.history_dirty = true;
+                mw.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                cx.notify();
+            }))
+    }
+
     pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let (search_state, search_el) = crate::ui::widgets::search_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
         let search = search_state.read(cx).as_str().to_string();
@@ -707,7 +723,7 @@ impl MainWindow {
         .track_scroll(&self.history_scroll)
         .flex_1()
         .min_h_0();
-        let filtered = !self.history_search.trim().is_empty() || self.history_kind.is_some();
+        let filtered = !self.history_search.trim().is_empty() || self.history_kind.is_some() || self.history_favorites;
         let empty = (self.history.is_empty() && !self.history_loading).then(|| match &self.history_error {
             Some(err) => div().py_12().flex().justify_center().child(div().max_w(px(560.0)).text_sm().text_color(t.danger).child(trf!("Cannot read the history: {error}", error = err))),
             None => div().py_12().flex().justify_center().child(muted(
@@ -726,6 +742,7 @@ impl MainWindow {
         });
         let header = (view == HomeView::Details && !self.history.is_empty()).then(|| self.details_header(&lay, details, t));
         let view_button = self.view_button(view, t, cx);
+        let favorites_button = self.favorites_button(t, cx);
         let type_to_clear = AppState::config(cx).history.type_to_clear;
         div()
             .size_full()
@@ -735,7 +752,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(view_button).child(
+            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(favorites_button).child(view_button).child(
                 button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| clear_history(type_to_clear, cx))),
             ))
             .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(

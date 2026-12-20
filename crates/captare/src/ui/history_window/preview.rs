@@ -185,7 +185,7 @@ impl HistoryWindow {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(soft_edges("hw-tags-edges", input, t.surface)))
+                    .child(div().flex_1().min_w_0().child(soft_edges("hw-tags-edges", &self.tags, input, t.surface)))
                     .child(button("hw-tags-save", if renaming { tr("Rename") } else { tr("Save") }, ButtonKind::Primary, t).on_click(cx.listener(move |hw, _, _, cx| {
                         if renaming {
                             hw.save_rename(cx)
@@ -262,11 +262,11 @@ impl HistoryWindow {
         let n = entries.len();
         let mut thumbs = div().flex().flex_wrap().gap_1();
         for e in entries.iter().take(9) {
-            let cell = div().size(px(84.0)).flex().items_center().justify_center().rounded(px(t.radius)).bg(t.surface).overflow_hidden();
+            let cell = div().relative().size(px(84.0)).flex().items_center().justify_center().rounded(px(t.radius)).bg(t.surface).overflow_hidden();
             thumbs = thumbs.child(match self.grid_images.get(&e.id) {
                 Some(p) => cell.child(img(p.clone()).max_w_full().max_h_full()),
                 None => cell.child(icon(kind_icon(e.kind), t.text_muted, 24.0)),
-            });
+            }.children(type_badge(&e.file_name, true, cx)));
         }
         let total: u64 = entries.iter().filter_map(|e| e.size).sum();
         let mut panel = div()

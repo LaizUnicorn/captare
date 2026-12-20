@@ -1735,6 +1735,7 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Favorites Only" = "Nur Favoriten"
+"Favorites" = "Favoriten"
 
 # crates/captare/src/ui/history_window/views.rs
 "Small" = "Klein"
@@ -3129,6 +3130,12 @@
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Kleine Vorschauen der Aufnahmen speichern. Beim Ausschalten werden die gespeicherten gelöscht; Start zeigt dann die Bilddateien"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Dateityp anzeigen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Vorschaubilder mit ihrem Dateityp, etwa PNG oder MP4, als dezentes Wasserzeichen kennzeichnen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Maximale Einträge"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3856,6 +3863,15 @@
 
 # crates/captare/src/ui/recording.rs
 "Pause" = "Pause"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Ton ausschalten"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Ton einschalten"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Nur Videos: GIF, WebP und APNG haben keinen Ton"
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Beenden und speichern"
@@ -7303,6 +7319,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Beliebigen Text eingeben oder ein Muster verwenden:"
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - auch *Platzhalter* und /Regex/"
 
 # crates/captare/src/ui/widgets.rs
 "*.png - wildcards: * is any text, ? is one character" = "*.png - Platzhalter: * steht für beliebigen Text, ? für ein Zeichen"

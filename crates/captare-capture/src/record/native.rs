@@ -136,9 +136,10 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let dir = crate::util::runtime_dir()?;
     let id = super::temp_id();
     let intermediate = animated.then(|| dir.join(format!("rec-{id}.cap")));
-    // Windows: WASAPI tracks beside the video, which then goes to a temporary file.
+    // Windows: WASAPI tracks beside the video, which then goes to a temporary file. A
+    // recording that begins without sound goes straight to the output.
     #[cfg(windows)]
-    let win_audio = (!animated && (opts.system_audio || opts.microphone)).then(|| {
+    let win_audio = (!animated && opts.sound_on()).then(|| {
         let ext = match opts.format {
             VideoFormat::Mkv => "mkv",
             VideoFormat::Webm => "webm",
@@ -188,13 +189,13 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         };
         // The sound starts with the video, so the two stay in step.
         #[cfg(windows)]
-        let (tracks, missing) = if win_audio.is_some() { super::wasapi::start_tracks(opts.system_audio, opts.microphone, &id) } else { Default::default() };
+        let sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), &id, opts.sound_on()));
         std::thread::sleep(Duration::from_millis(500));
         if !matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
             let _ = child.wait();
             #[cfg(windows)]
-            drop(tracks);
+            drop(sound);
             let _ = std::fs::remove_file(&video_out);
             last_err = anyhow!("{}", last_line(&plan.log));
             log::info!("recording with {:?} failed ({last_err:#}); trying the next way", (&plan.source, plan.hw));
@@ -205,12 +206,9 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         rec.id = id;
         rec.messages = Some(plan.log.clone());
         #[cfg(windows)]
-        {
+        if let Some((audio, missing)) = sound {
             rec.missing_sound = missing;
-        }
-        #[cfg(windows)]
-        if let Some(video) = win_audio.clone() {
-            rec.audio = Some(super::wasapi::AudioMux { video, tracks });
+            rec.audio = Some(audio);
         }
         let again = plan.clone();
         rec.set_respawn(video_out.clone(), Box::new(move |out: &Path| spawn(&again, out)));

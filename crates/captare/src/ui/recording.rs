@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use captare_capture::record::{self, Recorder, RecordingOptions, SoundSource};
 use captare_core::history::EntryKind;
-use captare_core::naming::{self, NameContext};
-use captare_core::{Rect, fsutil};
+use captare_core::naming::NameContext;
+use captare_core::{Rect, TaskSettings, fsutil};
 use gpui::{App, Bounds, Context, Global, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size};
 
 use crate::command::{Reply, Responder};
@@ -37,7 +37,7 @@ type Slot = Arc<Mutex<Option<Recorder>>>;
 struct RecordingGlobal {
     active: bool,
     bar: Option<WindowHandle<Bar>>,
-    border: Option<WindowHandle<Border>>,
+    borders: Vec<WindowHandle<Border>>,
     workflow: Option<String>,
     /// For the log.
     task: Option<Task>,
@@ -93,7 +93,16 @@ async fn select_region(cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::
     // From here the overlay is open (`run_overlay` says so before it yields), and the
     // hotkey is ignored for that reason.
     drop(selecting);
-    Ok(crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await)
+    let shown = windows.clone();
+    let mut res = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await;
+    // A drawn region has no window: the one it shows most of, from before the overlay opened
+    // (after it, Captare itself is the active one, and every recording was named after that).
+    if let Some(r) = &mut res
+        && r.window.is_none()
+    {
+        r.window = crate::pipeline::window_in(&shown, r.region, None);
+    }
+    Ok(res)
 }
 
 /// Clears [`STARTING`] however the start-up task ends.
@@ -270,6 +279,9 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
         }
+        // The window chosen in the overlay, or the one the video mostly shows: the file is named
+        // after its program.
+        let mut chosen = None;
         let (region, window) = match target {
             Target::Region => {
                 let res = match select_region(cx).await {
@@ -281,6 +293,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     Err(e) => return fail(&e, reply, cx),
                 };
                 cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
+                chosen = res.window;
                 (Some(res.region), false)
             }
             Target::CustomRegion | Target::LastRegion => {
@@ -289,7 +302,11 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                     if target == Target::CustomRegion { c.custom_region } else { c.last_region_in(captare_capture::logical_unit()) }
                 });
                 match r {
-                    Some(r) => (Some(Rect::from_array(r)), false),
+                    Some(r) => {
+                        let r = Rect::from_array(r);
+                        chosen = crate::pipeline::recorded_window(Some(r), cx).await;
+                        (Some(r), false)
+                    }
                     None => {
                         let res = match select_region(cx).await {
                             Ok(Some(res)) => res,
@@ -300,15 +317,21 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                             Err(e) => return fail(&e, reply, cx),
                         };
                         cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
+                        chosen = res.window;
                         (Some(res.region), false)
                     }
                 }
             }
-            Target::Fullscreen => (None, false),
+            Target::Fullscreen => {
+                chosen = crate::pipeline::recorded_window(None, cx).await;
+                (None, false)
+            }
             Target::ActiveWindow => (None, true),
         };
-        let opts = cx.update(|cx| options(gif, region, window, workflow.as_deref(), cx));
-        let (opts, reserved) = match opts {
+        let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+        let names = crate::pipeline::window_names(&task, chosen, cx).await;
+        let opts = cx.update(|cx| options(gif, region, window, &task, names, cx));
+        let (mut opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
         };
@@ -322,8 +345,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             opts.quality,
             opts.encoder,
             opts.show_cursor,
-            opts.system_audio,
-            opts.microphone,
+            opts.system_audio && !opts.sound_off,
+            opts.microphone && !opts.sound_off,
             if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
         );
         // Wayland: the portal's dialog (which screen or window to share) comes before the
@@ -337,6 +360,9 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before the countdown");
             return crate::command::reply(reply, Reply::cancelled());
         }
+        // The window picked in the portal's dialog (Wayland): where it is isn't known.
+        #[cfg(target_os = "linux")]
+        let window = window || (region.is_none() && prepared.area().is_none() && captare_capture::session_kind() == captare_capture::SessionKind::Wayland);
         // What the video shows (for keeping the bar out of it where it can't be hidden):
         // the region, the shared screen, or (X11) every screen. Unknown for a window.
         let recorded = region.or_else(|| prepared.area()).or_else(|| if window { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
@@ -345,10 +371,36 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             (r.countdown.min(30), r.max_duration)
         });
         let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
-        // The bar (with the countdown and Cancel) and the region's border show at once.
+        // Whether windows can be left out of the video: always on Windows, on Linux the desktop
+        // says (KDE Plasma 6.6 and later).
+        #[cfg(target_os = "linux")]
+        let hidden = cx.background_spawn(async { captare_capture::can_hide_from_recording() }).await;
+        #[cfg(not(target_os = "linux"))]
+        let hidden = cfg!(windows);
+        // The bar (with the countdown and Cancel) and the border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
-        let (bar, border) = cx.update(|cx| (open_bar(region, recorded, slot.clone(), gif, max, starts_at, cx), open_border(region, cx)));
-        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, border, cx));
+        #[allow(unused_mut)]
+        let (mut bar, mut borders) = cx.update(|cx| (open_bar(region, recorded, hidden, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, hidden, cx)));
+        // Before anything is recorded: a window that can't be left out after all is put where
+        // it isn't in the video, or closed.
+        #[cfg(target_os = "linux")]
+        if hidden {
+            let sizes = cx.update(|cx| {
+                let windows = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.iter().copied().map(Into::into));
+                windows.filter_map(|h| h.update(cx, |_, w, _| w.bounds().size).ok()).map(|s| (f32::from(s.width).round() as i32, f32::from(s.height).round() as i32)).collect::<Vec<_>>()
+            });
+            if cx.background_spawn(async move { captare_capture::hide_from_recording(&sizes) }).await {
+                log::debug!("{t}the recording bar and outline are left out of the video");
+            } else {
+                log::warn!("{t}the desktop didn't leave the recording bar and outline out of the video; they are kept outside what is recorded");
+                (bar, borders) = cx.update(|cx| {
+                    close_windows(bar, std::mem::take(&mut borders), cx);
+                    (open_bar(region, recorded, false, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, false, cx))
+                });
+            }
+        }
+        let shown = borders.clone();
+        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, shown.clone(), cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
@@ -356,6 +408,11 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled during the countdown");
             close(cx);
             return crate::command::reply(reply, Reply::cancelled());
+        }
+        // The sound button works during the countdown too.
+        if !gif {
+            let r = cx.update(|cx| AppState::config(cx).recording.clone());
+            (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
         }
         let watch_slot = slot.clone();
         let begun = Instant::now();
@@ -375,13 +432,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         match started {
             Ok(Some(missing)) => cx.update(|cx| {
                 log::info!("{t}recording runs after {} ms", ms(begun));
-                for s in missing {
-                    log::warn!("{t}{s:?} sound is not recorded: no device works");
-                    let what = match s {
-                        SoundSource::System => tr("The system sound is not being recorded: no output device works."),
-                        SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
-                    };
-                    crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
+                tell_missing(missing, cx);
+                // The sound button may have been pressed while the recorder was starting.
+                if !gif {
+                    switch_sound(AppState::config(cx).recording.sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
                 crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx);
@@ -391,13 +445,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                         cx.notify();
                     });
                 }
-                if let Some(h) = border {
+                for h in &borders {
                     let _ = h.update(cx, |b, _, cx| {
                         b.waiting = false;
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, border, workflow, task: Some(t), output: Some(reserved) });
+                cx.set_global(RecordingGlobal { active: true, bar, borders, workflow, task: Some(t), output: Some(reserved) });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
@@ -416,13 +470,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
     .detach();
 }
 
-/// Close the bar and the region's border once the current update ends: Stop and Discard are
+/// Close the bar and the borders once the current update ends: Stop and Discard are
 /// clicks on the bar, and a window can't be reached while it handles its own click (the bar
 /// then stayed on the screen until Captare was closed).
-fn close_windows(bar: Option<WindowHandle<Bar>>, border: Option<WindowHandle<Border>>, cx: &mut App) {
+fn close_windows(bar: Option<WindowHandle<Bar>>, borders: Vec<WindowHandle<Border>>, cx: &mut App) {
     cx.defer(move |cx| {
-        let handles = [bar.map(gpui::AnyWindowHandle::from), border.map(Into::into)];
-        for h in handles.into_iter().flatten() {
+        let handles = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.into_iter().map(Into::into));
+        for h in handles {
             if let Err(e) = h.update(cx, |_, w, _| w.remove_window()) {
                 log::debug!("a recording window was already closed: {e:#}");
             }
@@ -432,16 +486,51 @@ fn close_windows(bar: Option<WindowHandle<Bar>>, border: Option<WindowHandle<Bor
 
 /// Finish the recording when the recorder ends on its own: the maximum duration was
 /// reached, or the pipeline exited (the shared screen went away, an encoder failed).
+/// Say which sound sources are not recorded.
+fn tell_missing(missing: Vec<SoundSource>, cx: &App) {
+    for s in missing {
+        log::warn!("{s:?} sound is not recorded: no device works");
+        let what = match s {
+            SoundSource::System => tr("The system sound is not being recorded: no output device works."),
+            SoundSource::Microphone => tr("The microphone is not being recorded: none was found or it can't be used."),
+        };
+        crate::pipeline::notify_text(tr("Sound not recorded"), what, cx);
+    }
+}
+
+/// Switch the sound of the running recording.
+fn switch_sound(on: bool, cx: &App) {
+    /// The last wish: presses in a row end with it, in whatever order they get the lock.
+    static WANTED: AtomicBool = AtomicBool::new(false);
+    WANTED.store(on, Ordering::SeqCst);
+    let slot = AppState::get(cx).recorder.clone();
+    cx.background_spawn(async move {
+        if let Ok(mut g) = slot.lock()
+            && let Some(r) = g.as_mut()
+        {
+            r.set_sound(WANTED.load(Ordering::SeqCst));
+        }
+    })
+    .detach();
+}
+
 fn watch(slot: Slot, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             // Never wait for the lock here: a pause holds it while the recorder finishes.
+            let mut missing = Vec::new();
             let running = match slot.try_lock() {
-                Ok(mut s) => s.as_mut().map(|r| r.is_running()),
+                Ok(mut s) => s.as_mut().map(|r| {
+                    missing = r.take_late_missing();
+                    r.is_running()
+                }),
                 Err(std::sync::TryLockError::WouldBlock) => Some(true),
                 Err(_) => None,
             };
+            if !missing.is_empty() {
+                cx.update(|cx| tell_missing(missing, cx));
+            }
             match running {
                 Some(true) => {}
                 // Stopped by the user (the slot was emptied) or the lock is poisoned.
@@ -457,16 +546,12 @@ fn watch(slot: Slot, cx: &mut App) {
     .detach();
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = &c.recording;
-    let task = c.task_for(workflow);
     let format = if gif { r.gif_format } else { r.format };
-    let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..Default::default() };
-    let name = naming::file_name(&task.filename_template, &ctx);
-    let sub = naming::expand(&task.subfolder_template, &ctx);
-    let rel = if sub.trim().is_empty() { format!("{name}.{}", format.extension()) } else { format!("{sub}/{name}.{}", format.extension()) };
-    let output = fsutil::safe_join(&r.output_dir, &rel)?;
+    let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
+    let output = crate::headless::output_path(task, &ctx, format.extension(), &r.output_dir)?;
     if let Some(parent) = output.parent() {
         fsutil::ensure_dir(parent, 0o755)?;
     }
@@ -484,6 +569,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, workflow: Option<&str>
         show_cursor: r.show_cursor,
         system_audio: r.record_system_audio && !gif,
         microphone: r.record_microphone && !gif,
+        sound_off: r.sound_off,
         max_duration_secs: r.max_duration,
         output: output.0.clone(),
     };
@@ -506,11 +592,11 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
-    let none = RecordingGlobal { active: false, bar: None, border: None, workflow: None, task: None, output: None };
-    let RecordingGlobal { bar, border, workflow, task, output, .. } = std::mem::replace(cx.global_mut::<RecordingGlobal>(), none);
+    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), workflow: None, task: None, output: None };
+    let RecordingGlobal { bar, borders, workflow, task, output, .. } = std::mem::replace(cx.global_mut::<RecordingGlobal>(), none);
     let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
-    close_windows(bar, border, cx);
+    close_windows(bar, borders, cx);
     crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
@@ -592,14 +678,14 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
             Ok(paused) => {
                 log::info!("{t}recording {}", if paused { "paused" } else { "goes on" });
                 if let Some(g) = cx.try_global::<RecordingGlobal>() {
-                    let (bar, border) = (g.bar, g.border);
+                    let (bar, borders) = (g.bar, g.borders.clone());
                     if let Some(h) = bar {
                         let _ = h.update(cx, |b, _, cx| {
                             b.paused = paused;
                             cx.notify();
                         });
                     }
-                    if let Some(h) = border {
+                    for h in borders {
                         let _ = h.update(cx, |b, _, cx| {
                             b.paused = paused;
                             cx.notify();
@@ -635,8 +721,24 @@ struct Bar {
     /// Last values read from the recorder (it is locked while a pause finishes).
     elapsed: Duration,
     can_pause: bool,
+    /// Whether sound is recorded; `None` where there can't be any (animations).
+    sound: Option<bool>,
     /// For the blinking dot.
     born: Instant,
+}
+
+impl Bar {
+    /// The sound button: switches this recording, and the ones after it.
+    fn toggle_sound(&mut self, cx: &mut Context<Self>) {
+        let Some(on) = self.sound.map(|s| !s) else { return };
+        log::info!("sound switched {} on the recording bar", if on { "on" } else { "off" });
+        self.sound = Some(on);
+        AppState::update_config(cx, |c| c.recording.set_sound(on));
+        if self.phase == Phase::Recording {
+            switch_sound(on, cx);
+        }
+        cx.notify();
+    }
 }
 
 impl Render for Bar {
@@ -684,6 +786,10 @@ impl Render for Bar {
             .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
             .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
+            .when_some(self.sound, |d, on| {
+                let (icon, tip) = if on { ("sound", tr("Turn Sound Off")) } else { ("sound-off", tr("Turn Sound On")) };
+                d.child(icon_button(icon, tip, &t).on_click(cx.listener(|b, _, _, cx| b.toggle_sound(cx))))
+            })
             .when(self.phase == Phase::Countdown, |d| {
                 d.child(icon_button("close", tr("Cancel"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
             })
@@ -704,6 +810,17 @@ pub(crate) fn bar_position(m: Option<&captare_core::Monitor>, r: Rect, (w, h): (
     let k = m.map(|m| m.units_per_window_px()).unwrap_or(1.0) as f32;
     let (left, top, width, bottom) = (r.x as f32 / k, r.y as f32 / k, r.w as f32 / k, r.bottom() as f32 / k);
     (left + (width - w) / 2.0, if top > 60.0 { top - h - 12.0 } else { bottom + 12.0 })
+}
+
+/// The place of a `w`×`h` bar for a recording of region `r`, all in the bar's own units: just
+/// above it, or below it, where `free` (the monitor without its taskbar) has room, and otherwise
+/// at the top inside it. (`Bounds`, as the monitor's scale makes parts of units.)
+fn bar_place(r: Bounds<gpui::Pixels>, free: Bounds<gpui::Pixels>, (w, h): (f32, f32)) -> (f32, f32) {
+    let f = |p: gpui::Pixels| f32::from(p);
+    let (top, bottom) = (f(free.top()) + 4.0, f(free.bottom()) - h - 4.0);
+    let y = [f(r.top()) - h - 12.0, f(r.bottom()) + 12.0].into_iter().find(|y| (top..=bottom).contains(y)).unwrap_or(f(r.top()).max(f(free.top())) + 12.0);
+    let left = f(free.left()) + 4.0;
+    (f(r.center().x - px(w / 2.0)).clamp(left, (f(free.right()) - w - 4.0).max(left)), y.clamp(top, bottom.max(top)))
 }
 
 /// Where the bar goes when the video would show it (Linux, where it can't be left out).
@@ -732,10 +849,12 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
     }
 }
 
-/// `recorded`: what the video shows (logical), when known.
+/// `recorded`: what the video shows (logical), when known. `hidden`: the bar is left out of the
+/// video wherever it is.
 #[allow(clippy::too_many_arguments)]
-fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
-    let w = 260.0;
+fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
+    // Videos have the sound button too.
+    let w = if gif { 260.0 } else { 300.0 };
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -746,29 +865,36 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
     };
     #[allow(unused_mut)]
     let mut display_id = region_monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
-    let (x, y) = match (region, disp) {
-        (Some(r), _) => bar_position(region_monitor.as_ref(), r, (w, h)),
+    // The taskbar covers what is behind it, and so would the bar be.
+    #[cfg(windows)]
+    let free = {
+        let of = |a: &captare_capture::WorkArea| region_monitor.as_ref().map_or(a.monitor.primary, |m| a.monitor.name == m.name);
+        let f = |n: i32| px(n as f32);
+        captare_capture::work_areas().iter().find(|a| of(a)).map(|a| Bounds::new(point(f(a.area.x), f(a.area.y)), size(f(a.area.w), f(a.area.h)))).or(disp)
+    };
+    #[cfg(not(windows))]
+    let free = disp;
+    // A region as high as the monitor has no room above or below it: the bar then sits inside
+    // it, which is fine on Windows, where it is left out of the video.
+    #[allow(unused_mut)]
+    let (mut x, mut y) = match (region, free) {
+        (Some(r), Some(free)) => {
+            let r = match &region_monitor {
+                Some(m) => crate::ui::window::window_area(m, r),
+                None => Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32))),
+            };
+            bar_place(r, free, (w, h))
+        }
+        (Some(r), None) => bar_position(region_monitor.as_ref(), r, (w, h)),
         (None, Some(b)) => (f32::from(b.center().x) - w / 2.0, f32::from(b.origin.y) + 12.0),
         _ => (100.0, 12.0),
     };
-    // Keep the bar on the monitor: a region filling the monitor's height has no room
-    // above or below it (the bar then sits inside it, which is fine on Windows: it is left
-    // out of capture), and one at a side edge would push it off.
-    #[allow(unused_mut)]
-    let (mut x, mut y) = match disp {
-        Some(b) => {
-            let (bx, by) = (f32::from(b.origin.x), f32::from(b.origin.y));
-            let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
-            (x.clamp(bx + 4.0, (bx + bw - w - 4.0).max(bx + 4.0)), y.clamp(by + 4.0, (by + bh - h - 4.0).max(by + 4.0)))
-        }
-        None => (x, y),
-    };
     #[cfg(target_os = "linux")]
     let mut disp = disp;
-    // Linux can't leave the bar out of the video: put it on a monitor that isn't recorded,
-    // or show none. (Window units are logical units on Linux.)
+    // Where the desktop can't leave the bar out of the video: put it on a monitor that isn't
+    // recorded, or show none. (Window units are logical units on Linux.)
     #[cfg(target_os = "linux")]
-    if let (Some(area), Some(layout)) = (recorded, crate::ui::window::known_layout()) {
+    if !hidden && let (Some(area), Some(layout)) = (recorded, crate::ui::window::known_layout()) {
         let bar = Rect::new(x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32);
         match bar_spot(&layout.monitors, area, bar) {
             Spot::Keep => {}
@@ -787,7 +913,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = recorded;
+    let _ = (recorded, hidden);
     // On Wayland compositors without layer-shell (GNOME) the bar is a plain undecorated
     // window placed by the compositor; on X11 an override-redirect popup at (x, y).
     #[allow(unused_mut)]
@@ -798,7 +924,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         let ox = disp.map(|b| f32::from(b.origin.x)).unwrap_or(0.0);
         let oy = disp.map(|b| f32::from(b.origin.y)).unwrap_or(0.0);
         kind = WindowKind::LayerShell(LayerShellOptions {
-            namespace: "captare-recording".into(),
+            namespace: captare_capture::layer_namespace("captare-recording"),
             layer: Layer::Overlay,
             anchor: Anchor::TOP | Anchor::LEFT,
             exclusive_zone: None,
@@ -826,6 +952,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
+    let sound = (!gif && cfg!(any(windows, target_os = "linux"))).then(|| AppState::config(cx).recording.sound());
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
             // Repaint four times a second for the timer and the countdown (no continuous
@@ -839,7 +966,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, born: Instant::now() }
+            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, born: Instant::now() }
         })
     }) {
         Ok(h) => {
@@ -861,32 +988,126 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
     }
 }
 
-/// The frame around the recorded region: gold during the countdown and while paused,
+/// The frame around what is recorded: gold during the countdown and while paused,
 /// red while recording. Click-through and left out of the video.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Border {
     waiting: bool,
     paused: bool,
+    /// The sides it has: left, top, right, bottom.
+    sides: [bool; 4],
 }
 
-/// Width of the frame, drawn just outside the region.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Width of the frame, drawn just outside the region (inside at the edge of the screen).
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const BORDER: f32 = 3.0;
 
 impl Render for Border {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
         let c = if self.waiting || self.paused { t.warning } else { t.danger };
-        div().size_full().border(px(BORDER)).border_color(c)
+        let [l, t, r, b] = self.sides.map(|on| px(if on { BORDER } else { 0.0 }));
+        div().size_full().border_l(l).border_t(t).border_r(r).border_b(b).border_color(c)
     }
 }
 
-/// Windows only: elsewhere the windows could not be made click-through and kept out of
-/// the recording.
-fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border>> {
+/// The frame around the region, or with none one on every monitor (the whole screen is
+/// recorded). A `window` has none: it can move.
+///
+/// Linux: only the recorded monitors have one, and where the desktop can't leave it out of the
+/// video (`hidden` is false) only what is outside the recorded area is drawn.
+#[cfg(target_os = "linux")]
+fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+    // Only these surfaces let the mouse through to the programs under them.
+    if window || !captare_capture::has_layer_shell() {
+        return Vec::new();
+    }
+    let (Some(area), Some(layout)) = (region.or(recorded), crate::ui::window::known_layout()) else { return Vec::new() };
+    let opened: Vec<_> = layout
+        .monitors
+        .iter()
+        .filter_map(|m| {
+            let (part, sides) = outline(area, m.logical, hidden)?;
+            open_border(part, sides, m, cx)
+        })
+        .collect();
+    log::debug!("recording outline on {} screen(s)", opened.len());
+    opened
+}
+
+/// The part of the frame around `area` on a monitor, and which of its sides (left, top, right,
+/// bottom) are there. Outside `area`, a pixel away from it: with a fractional scale the video's
+/// edge lies within a pixel. Along an edge of the monitor with no room outside, the side goes
+/// inside, which only a frame that is left out of the video (`hidden`) can do.
+#[cfg(any(target_os = "linux", test))]
+fn outline(area: Rect, monitor: Rect, hidden: bool) -> Option<(Rect, [bool; 4])> {
+    area.intersect(&monitor)?;
+    let width = BORDER as i32;
+    let room = width + 1;
+    let part = Rect::new(area.x - room, area.y - room, area.w + 2 * room, area.h + 2 * room).intersect(&monitor)?;
+    // `gap`: from the monitor's edge to the area's, negative when the area goes on past it.
+    let side = |gap: i32| gap >= width || (hidden && gap >= 0);
+    let sides = [side(area.x - monitor.x), side(area.y - monitor.y), side(monitor.right() - area.right()), side(monitor.bottom() - area.bottom())];
+    sides.contains(&true).then_some((part, sides))
+}
+
+#[cfg(target_os = "linux")]
+fn open_border(r: Rect, sides: [bool; 4], m: &captare_core::Monitor, cx: &mut App) -> Option<WindowHandle<Border>> {
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    let f = |n: i32| px(n as f32);
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(crate::ui::window::window_area(m, r))),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::LayerShell(LayerShellOptions {
+            namespace: captare_capture::layer_namespace("captare-outline"),
+            layer: Layer::Overlay,
+            anchor: Anchor::TOP | Anchor::LEFT,
+            // -1: measured from the monitor's edge, not from a panel's.
+            exclusive_zone: Some(px(-1.0)),
+            exclusive_edge: None,
+            margin: Some((f(r.y - m.logical.y), px(0.0), px(0.0), f(r.x - m.logical.x))),
+            keyboard_interactivity: KeyboardInteractivity::None,
+        }),
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        app_id: Some(captare_core::APP_ID.to_string()),
+        display_id: crate::ui::overlay::match_display(&cx.displays(), m),
+        linux_window_background: gpui::LinuxWindowBackground::Transparent,
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..Default::default()
+    };
+    match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides })) {
+        Ok(h) => {
+            // The mouse goes through to the programs under it.
+            let _ = h.update(cx, |_, window, _| window.set_input_region(Some(&[])));
+            Some(h)
+        }
+        Err(e) => {
+            log::debug!("no recording outline on {}: {e:#}", m.name);
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_borders(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+    let areas = match region {
+        Some(r) => vec![r],
+        None if window => Vec::new(),
+        None => crate::ui::window::known_layout().map(|l| l.monitors.iter().map(|m| m.logical).collect()).unwrap_or_default(),
+    };
+    areas.into_iter().filter_map(|r| open_border(r, cx)).collect()
+}
+
+/// Not on macOS, where the windows could not be made click-through and kept out of the
+/// recording.
+#[cfg(not(target_os = "linux"))]
+fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
     #[cfg(windows)]
     {
-        let r = region?;
         let b = BORDER;
         // Opened on its monitor, so it has that monitor's scaling from the start.
         let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned());
@@ -895,6 +1116,11 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
             None => Bounds::new(point(px(r.x as f32), px(r.y as f32)), size(px(r.w as f32), px(r.h as f32))),
         }
         .dilate(px(b));
+        // (Not on the next monitor, not even until `passive_frame` has placed it.)
+        let bounds = match &monitor {
+            Some(m) if m.logical.intersect(&r) == Some(r) => bounds.intersect(&crate::ui::window::monitor_area(m)),
+            _ => bounds,
+        };
         let display_id = monitor.as_ref().and_then(|m| crate::ui::overlay::match_display(&cx.displays(), m));
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -911,7 +1137,7 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
-        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false })) {
+        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides: [true; 4] })) {
             Ok(h) => {
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                     cx.spawn(async move |_| captare_capture::passive_frame(hwnd, r, BORDER)).detach();
@@ -926,7 +1152,7 @@ fn open_border(region: Option<Rect>, cx: &mut App) -> Option<WindowHandle<Border
     }
     #[cfg(not(windows))]
     {
-        let _ = (region, cx);
+        let _ = (r, cx);
         None
     }
 }
@@ -972,6 +1198,25 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_is_always_in_sight() {
+        let area = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let place = |r, free| bar_place(r, free, (300.0, 44.0));
+        // A second monitor with a taskbar at its bottom.
+        let free = area(1920.0, 0.0, 1920.0, 1032.0);
+        // The whole monitor: at the top, not behind the taskbar.
+        assert_eq!(place(area(1920.0, 0.0, 1920.0, 1080.0), free), (2730.0, 12.0));
+        // Room above, only below, and only behind the taskbar.
+        assert_eq!(place(area(2000.0, 200.0, 800.0, 600.0), free), (2250.0, 144.0));
+        assert_eq!(place(area(2000.0, 20.0, 800.0, 600.0), free), (2250.0, 632.0));
+        assert_eq!(place(area(2000.0, 20.0, 800.0, 980.0), free), (2250.0, 32.0));
+        // At the edge of the monitor: not on the one beside it.
+        assert_eq!(place(area(1920.0, 200.0, 100.0, 100.0), free), (1924.0, 144.0));
+        // A taskbar at the top, and a monitor below another one.
+        assert_eq!(place(area(0.0, 0.0, 1920.0, 1080.0), area(0.0, 48.0, 1920.0, 1032.0)), (810.0, 60.0));
+        assert_eq!(place(area(0.0, 1080.0, 1920.0, 1080.0), area(0.0, 1080.0, 1920.0, 1032.0)), (810.0, 1092.0));
+    }
+
+    #[test]
     fn the_bar_stays_out_of_the_video() {
         let left = monitor("DP-1", Rect::new(0, 0, 1920, 1080), false);
         let right = monitor("DP-2", Rect::new(1920, 0, 1920, 1080), true);
@@ -989,6 +1234,34 @@ mod tests {
         // A free primary screen comes first.
         let third = monitor("HDMI-1", Rect::new(-1920, 0, 1920, 1080), false);
         assert_eq!(bar_spot(&[third, left.clone(), right], left.logical, bar), Spot::Move(2));
+    }
+
+    #[test]
+    fn the_outline_stays_out_of_the_video() {
+        let (left, right) = (Rect::new(0, 0, 1536, 864), Rect::new(1536, 0, 1536, 864));
+        let all = [true; 4];
+        // A region in the middle: around it, on its monitor only.
+        let r = Rect::new(100, 200, 800, 600);
+        for hidden in [false, true] {
+            assert_eq!(outline(r, left, hidden), Some((Rect::new(96, 196, 808, 608), all)));
+            assert_eq!(outline(r, right, hidden), None);
+        }
+        // Against the left and top edges: those sides only where the video doesn't show them,
+        // and never on the monitor beside it.
+        let r = Rect::new(1536, 0, 400, 300);
+        assert_eq!(outline(r, right, true), Some((Rect::new(1536, 0, 404, 304), all)));
+        assert_eq!(outline(r, right, false), Some((Rect::new(1536, 0, 404, 304), [false, false, true, true])));
+        assert_eq!(outline(r, left, true), None);
+        // Just enough room for a side.
+        assert_eq!(outline(Rect::new(3, 2, 400, 300), left, false).map(|o| o.1), Some([true, false, true, true]));
+        // Over both monitors: no line where they meet.
+        let r = Rect::new(1400, 100, 400, 300);
+        assert_eq!(outline(r, left, true), Some((Rect::new(1396, 96, 140, 308), [true, true, false, true])));
+        assert_eq!(outline(r, right, true), Some((Rect::new(1536, 96, 268, 308), [false, true, true, true])));
+        // A whole screen: along its edges, or not at all.
+        assert_eq!(outline(left, left, true), Some((left, all)));
+        assert_eq!(outline(left, left, false), None);
+        assert_eq!(outline(left, right, true), None);
     }
 
     #[test]

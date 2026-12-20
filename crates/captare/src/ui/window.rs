@@ -22,8 +22,8 @@ pub fn title(name: &str) -> String {
     format!("{name} - Captare")
 }
 
-/// Monitor layout from the capture backend (true logical sizes). gpui reports physical
-/// display sizes with fractional scaling, which made windows taller than the screen.
+/// Monitor layout from the capture backend (true logical sizes). gpui's
+/// own were wrong with fractional scaling, which made windows taller than the screen.
 static LAYOUT: std::sync::RwLock<Option<captare_core::geometry::Layout>> = std::sync::RwLock::new(None);
 
 /// Remember the monitor layout (fetched at startup and whenever a capture reads it).
@@ -73,6 +73,20 @@ pub fn centered_bounds(w: f32, h: f32, fallback: (f32, f32), cx: &App) -> Bounds
         }
         None => Bounds::new(point(px(fallback.0), px(fallback.1)), size(px(w), px(h))),
     }
+}
+
+/// From the window's top to the bottom of its screen, or to the taskbar where that is known.
+pub fn room_below(window: &gpui::Window, cx: &App) -> Option<Pixels> {
+    let at = window.bounds();
+    #[cfg(windows)]
+    {
+        let middle = point(at.center().x, at.top());
+        let areas = captare_capture::work_areas().into_iter().map(|a| window_area(&a.monitor, a.area));
+        if let Some(area) = areas.into_iter().find(|a| a.contains(&middle)) {
+            return Some(area.bottom() - at.top());
+        }
+    }
+    window.display(cx).map(|d| d.bounds().bottom() - at.top())
 }
 
 /// Options for a normal decorated, focused window with the Captare app id and icon.
@@ -131,12 +145,14 @@ pub fn open_remembered_dialog<V: 'static + gpui::Render>(
 
 /// [`open`] for a window that merges the window buttons into its own top bar
 /// (`csd::bare`): no extra room for a title bar.
+/// `build` learns whether the window opens where it was left (`false` the first time: it may
+/// then fit itself to its content).
 pub fn open_bare<V: 'static + gpui::Render>(
     cx: &mut App,
     opts: WindowOptions,
-    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V>,
+    build: impl FnOnce(&mut gpui::Window, &mut App, bool) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
-    open_with(cx, opts, false, Some(Remember::All), |w, cx, _| build(w, cx))
+    open_with(cx, opts, false, Some(Remember::All), build)
 }
 
 /// [`open_bare`] for a window that places itself (the editor has its own setting for it).

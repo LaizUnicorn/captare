@@ -950,6 +950,9 @@
 # crates/captare/src/ui/archive_window.rs
 "Forget This Archive" = "Forget This Archive"
 
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/history.rs
+"No entries match the search or filter." = "No entries match the search or filter."
+
 # crates/captare/src/ui/archive_window.rs
 "Search file and archive names" = "Search file and archive names"
 
@@ -973,6 +976,9 @@
 
 # crates/captare/src/ui/archive_window.rs
 "Archiving files older than the set age…" = "Archiving files older than the set age…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
+"Favorites Only" = "Favorites Only"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "List" = "List"
@@ -2580,9 +2586,6 @@
 # crates/captare/src/ui/history_window/views.rs
 "Stats" = "Stats"
 
-# crates/captare/src/ui/history_window/views.rs
-"Favorites Only" = "Favorites Only"
-
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs
 "Columns" = "Columns"
 
@@ -2744,10 +2747,10 @@
 "Location" = "Location"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Search file names, links and tags"
+"Favorites" = "Favorites"
 
 # crates/captare/src/ui/main_window/history.rs
-"No entries match the search or filter." = "No entries match the search or filter."
+"Search file names, links and tags" = "Search file names, links and tags"
 
 # crates/captare/src/ui/main_window/history.rs
 "Nothing here yet - your captures and uploads will appear here." = "Nothing here yet - your captures and uploads will appear here."
@@ -3127,7 +3130,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Choose…" = "Choose…"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/widgets.rs
 "Clear" = "Clear"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -4034,6 +4037,9 @@
 "System Audio" = "System Audio"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Videos only: GIF, WebP and APNG have no sound"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Microphone" = "Microphone"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4134,6 +4140,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files" = "Save small previews of captures. Turning this off deletes the saved ones; Home then shows the image files"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Show File Type" = "Show File Type"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark" = "Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Maximum Entries" = "Maximum Entries"
@@ -4971,6 +4983,12 @@
 
 # crates/captare/src/ui/recording.rs
 "Starting in {n}" = "Starting in {n}"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off" = "Turn Sound Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound On" = "Turn Sound On"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Resume"
@@ -6330,6 +6348,9 @@
 
 # crates/captare/src/ui/widgets.rs
 "Searches setting names, their sections and the choices they offer." = "Searches setting names, their sections and the choices they offer."
+
+# crates/captare/src/ui/widgets.rs
+"{search} - also *wildcards* and /regex/" = "{search} - also *wildcards* and /regex/"
 
 # crates/captare/src/ui/widgets.rs
 "Type any text, or use a pattern:" = "Type any text, or use a pattern:"

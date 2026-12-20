@@ -1,13 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <!-- assets/icons/captare.svg redrawn for 16x16 px: whole-pixel edges and bolder lines,
-       so the mark stays sharp where panels and menus show it this small. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 64 64">
+  <!-- packaging/windows/icon.svg with captare.ico's line widths for 16 px. -->
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3daee9"/>
       <stop offset="1" stop-color="#6366f1"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="16" height="16" rx="3" fill="url(#g)"/>
-  <path fill="#fff" d="M3 3 7 3 7 5 5 5 5 7 3 7ZM3 13 7 13 7 11 5 11 5 9 3 9ZM13 3 9 3 9 5 11 5 11 7 13 7ZM13 13 9 13 9 11 11 11 11 9 13 9Z"/>
-  <circle cx="8" cy="8" r="2" fill="#fff"/>
+  <rect x="0" y="0" width="64" height="64" rx="12" fill="url(#g)"/>
+  <g fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="square">
+    <path d="M13 26V13H26M38 13h13V26M51 38v13H38M26 51H13V38"/>
+  </g>
+  <circle cx="32" cy="32" r="8.5" fill="#fff"/>
 </svg>

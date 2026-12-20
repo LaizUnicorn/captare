@@ -147,6 +147,7 @@ jobs:
       - run: cargo test -p captare-media --features worker --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
+      - run: sh scripts/clippy-release.sh
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - name: Leave Captare's own crates out of the cache
         if: github.ref == 'refs/heads/main'
@@ -171,7 +172,7 @@ jobs:
           chown -R builder:builder .
           sed -i 's/^pkgrel=.*/pkgrel=1/' packaging/arch/local/PKGBUILD
           cd packaging/arch/local && sudo -u builder makepkg -f --nodeps
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-arch
           path: packaging/arch/local/*.pkg.tar.zst
@@ -189,7 +190,7 @@ jobs:
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
       - run: cargo install cargo-deb --version 3.8.0 --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-deb
           path: target/debian/*.deb
@@ -222,11 +223,11 @@ jobs:
           # The toolchain comes from rustup, not from Fedora's packages; tests ran above.
           rpmbuild -bb --nodeps --nocheck packaging/rpm/captare.spec
           cp ~/rpmbuild/RPMS/x86_64/captare-*.rpm .
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-rpm
           path: captare-*.rpm
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-source
           path: captare-*-src.tar.gz
@@ -255,7 +256,7 @@ jobs:
           SUMS
           cd ../../..
           scripts/build-appimage.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-appimage
           path: target/Captare-x86_64.AppImage
@@ -278,7 +279,7 @@ jobs:
         with:
           submodules: recursive
       - run: scripts/build-flatpak.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-flatpak
           path: target/Captare.flatpak
@@ -348,7 +349,7 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           dotnet tool install --global wix --version 5.0.2
           wix build packaging\windows\captare.wxs -arch x64 -d Version=$version -d BinDir=target\release -o "target\Captare-$version-x64.msi"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-windows
           path: |
@@ -524,7 +525,7 @@ jobs:
             install: pacman -Syu --noconfirm && pacman -U --noconfirm ./*.pkg.tar.zst
             files: tar -tf ./*.pkg.tar.zst
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ matrix.artifact }}
       - run: ${{ matrix.install }}
@@ -564,7 +565,7 @@ jobs:
     needs: [appimage]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: package-appimage
       # The libraries every desktop already has.
@@ -594,7 +595,7 @@ jobs:
     needs: [flatpak]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: package-flatpak
       - run: sudo apt-get update && sudo apt-get install -y flatpak
@@ -617,7 +618,7 @@ jobs:
     needs: [windows]
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: package-windows
       - name: Silent install, then start
@@ -689,7 +690,7 @@ jobs:
     needs: [windows]
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: package-windows
       - name: Silent install without admin rights, start, uninstall
@@ -768,7 +769,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: package-*
           path: dist
@@ -842,7 +843,7 @@ jobs:
           if ! grep -q '^- ' notes.md; then echo "::error::CHANGELOG.md has nothing about $version"; exit 1; fi
           printf '\n**Full changelog**: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           cat notes.md
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           files: dist/*
           body_path: notes.md

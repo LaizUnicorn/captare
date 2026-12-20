@@ -164,7 +164,7 @@ fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
         };
         let (v, hm) = (px(v.max(0.0)), px(hm));
         kind = WindowKind::LayerShell(LayerShellOptions {
-            namespace: "captare-notification".into(),
+            namespace: captare_capture::layer_namespace("captare-notification"),
             layer: Layer::Overlay,
             anchor: vertical | horizontal,
             exclusive_zone: None,

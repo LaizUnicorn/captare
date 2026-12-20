@@ -9,7 +9,7 @@ use crate::ui::clicks::Click;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use captare_core::history::{ArchivedFile, EntryKind, RemoteArchive};
+use captare_core::history::{ArchivedFile, EntryKind, HistoryQuery, RemoteArchive};
 use captare_tools::archive::{self, Locked, SecretString, Unlock};
 use gpui::AppContext as _;
 use gpui::Focusable as _;
@@ -97,6 +97,9 @@ pub struct ArchiveWindow {
     thumbs: HashMap<i64, PathBuf>,
     filter: Option<PathBuf>,
     kind: Option<EntryKind>,
+    /// The files whose History entry is a favorite, and whether only they are shown.
+    favorites: HashSet<i64>,
+    favorites_only: bool,
     view: View,
     grid_limit: usize,
     selected: Option<i64>,
@@ -165,6 +168,7 @@ pub fn open_history_entry(history_id: i64, cx: &mut App) {
         let _ = h.update(cx, |w, _, cx| {
             w.open_after_load = Some(history_id);
             w.filter = None;
+            w.favorites_only = false;
             // A search left in the window could hide the file.
             w.search.update(cx, |s, cx| s.emplace("", cx));
             w.reload(cx);
@@ -242,6 +246,12 @@ fn one_per_file(files: Vec<ArchivedFile>) -> (Vec<ArchivedFile>, HashMap<i64, i6
     (out, instead)
 }
 
+/// The files that belong to a favorite, also where another entry's row stands for it.
+fn favorite_files(files: &[ArchivedFile], instead: &HashMap<i64, i64>, favorites: &HashSet<i64>) -> HashSet<i64> {
+    let own = files.iter().filter(|f| f.history_id.is_some_and(|h| favorites.contains(&h))).map(|f| f.id);
+    own.chain(instead.iter().filter(|(h, _)| favorites.contains(h)).map(|(_, id)| *id)).collect()
+}
+
 pub fn open(cx: &mut App) {
     if let Some(h) = cx.try_global::<ArchiveHandle>().and_then(|g| g.0) {
         let ok = h
@@ -270,6 +280,8 @@ pub fn open(cx: &mut App) {
                 thumbs: HashMap::new(),
                 filter: None,
                 kind: None,
+                favorites: HashSet::new(),
+                favorites_only: false,
                 view: View::List,
                 grid_limit: GRID_PAGE,
                 selected: None,
@@ -351,10 +363,12 @@ impl ArchiveWindow {
                     let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
                     let all = h.archived_files(None)?;
                     let files = if search.is_empty() { all.clone() } else { h.archived_files(Some(&search))? };
+                    let favorites = h.query(&HistoryQuery { favorites_only: true, limit: u32::MAX, ..Default::default() })?;
                     drop(h);
                     set_archived_ids(&all);
                     let (all, _) = one_per_file(all);
                     let (files, instead) = one_per_file(files);
+                    let favorites = favorite_files(&files, &instead, &favorites.iter().map(|e| e.id).collect());
                     let mut by: Vec<ArchiveInfo> = Vec::new();
                     let mut index: HashMap<PathBuf, usize> = HashMap::new();
                     for f in &all {
@@ -375,7 +389,7 @@ impl ArchiveWindow {
                             from_history.or_else(|| own.is_file().then_some(own)).map(|p| (f.id, p))
                         })
                         .collect();
-                    anyhow::Ok((files, by, thumbs, instead))
+                    anyhow::Ok((files, by, thumbs, instead, favorites))
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
@@ -383,8 +397,9 @@ impl ArchiveWindow {
                     return;
                 }
                 match res {
-                    Ok((files, archives, thumbs, instead)) => {
+                    Ok((files, archives, thumbs, instead, favorites)) => {
                         w.error = None;
+                        w.favorites = favorites;
                         w.files = files;
                         w.archives = archives;
                         w.thumbs = thumbs;
@@ -414,6 +429,7 @@ impl ArchiveWindow {
             .iter()
             .filter(|f| self.filter.as_ref().is_none_or(|a| &f.archive == a))
             .filter(|f| self.kind.is_none_or(|k| f.kind == k))
+            .filter(|f| !self.favorites_only || self.favorites.contains(&f.id))
             .collect()
     }
 
@@ -969,6 +985,8 @@ impl Render for ArchiveWindow {
         let shown = self.shown().len();
         let body = if self.files.is_empty() && self.error.is_none() {
             self.empty(&t, cx).into_any_element()
+        } else if shown == 0 && self.favorites_only {
+            div().size_full().flex().items_center().justify_center().child(muted(tr("No entries match the search or filter."), &t)).into_any_element()
         } else if self.view == View::List {
             self.list(&t, width, cx)
         } else {
@@ -1028,23 +1046,7 @@ impl Render for ArchiveWindow {
 impl ArchiveWindow {
     fn toolbar(&self, t: &Theme, shown: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let ent = cx.entity();
-        let search = text_input("archive-search-field")
-            .state(self.search.downgrade())
-            .placeholder(tr("Search file and archive names"))
-            .placeholder_color(t.text_muted)
-            .caret_color(hsla(t.accent))
-            .w_full()
-            .whitespace_nowrap()
-            .min_w_0()
-            .overflow_x_scroll()
-            .px_3()
-            .py(px(6.0))
-            .rounded(px(t.radius))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_sm()
-            .text_color(t.text);
+        let search = search_input("archive-search-field", &self.search, tr("Search file and archive names"), cx);
         // Text files (shown in the window too) have a choice of their own, as in History.
         let kinds: [(Option<EntryKind>, &'static str); 5] =
             [(None, tr("All")), (Some(EntryKind::Image), tr("Images")), (Some(EntryKind::Video), tr("Videos")), (Some(EntryKind::File), tr("Files")), (Some(EntryKind::Text), tr("Text"))];
@@ -1095,6 +1097,13 @@ impl ArchiveWindow {
                         },
                         t,
                     ))
+                    .child(tool_button("star", tr("Favorites Only"), self.favorites_only, t).on_click(cx.listener(|w, _, _, cx| {
+                        w.favorites_only = !w.favorites_only;
+                        w.grid_limit = GRID_PAGE;
+                        // They may have changed in Home or History since.
+                        w.reload(cx);
+                        cx.notify();
+                    })))
                     .child(segmented(
                         "arch-view",
                         &[(View::List, tr("List")), (View::Grid, tr("Grid"))],
@@ -1313,6 +1322,7 @@ impl ArchiveWindow {
                     .map(|f| {
                         let id = f.id;
                         let sel = w.selected == Some(id);
+                        let starred = w.favorites.contains(&id);
                         div()
                             .id(ElementId::Name(format!("arch-row-{id}").into()))
                             .w_full()
@@ -1329,6 +1339,7 @@ impl ArchiveWindow {
                             .child(icon(kind_icon(f.kind), t.text_muted, 16.0))
                             .child(div().w(px(124.0)).flex_none().text_xs().text_color(t.text_muted).child(f.modified.format("%Y-%m-%d %H:%M").to_string()))
                             .child(div().flex_1().min_w_0().truncate().text_sm().child(f.member.clone()))
+                            .when(starred, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
                             .child(div().w(px(72.0)).flex_none().text_xs().text_color(t.text_muted).child(human_size(f.size)))
                             .when(show_archive, |d| d.child(div().w(px(200.0)).flex_none().truncate().text_xs().text_color(t.text_muted).child(label_of(&f.archive, f.remote.as_ref(), cx))))
                             .into_any_element()
@@ -1367,8 +1378,18 @@ impl ArchiveWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                    .child(div().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview))
-                    .child(div().px_2().py_1p5().text_xs().truncate().child(f.file_name().to_string())),
+                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1p5()
+                            .text_xs()
+                            .child(div().min_w_0().truncate().child(f.file_name().to_string()))
+                            .when(self.favorites.contains(&id), |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0)))),
+                    ),
             );
         }
         if more {
@@ -1666,6 +1687,24 @@ mod tests {
         let (rows, instead) = one_per_file(vec![f(1, "x.png", Some(10)), f(2, "x.png", Some(11)), f(3, "y.png", None), f(4, "x.png", None)]);
         assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(instead, HashMap::from([(11, 1)]));
+    }
+
+    #[test]
+    fn a_file_of_several_entries_is_a_favorite_when_one_of_them_is() {
+        let f = |id, member: &str, history_id| ArchivedFile {
+            id,
+            archive: PathBuf::from("a.zip"),
+            member: member.into(),
+            kind: EntryKind::Image,
+            size: 1,
+            modified: chrono::Local::now(),
+            history_id,
+            remote: None,
+        };
+        let (files, instead) = one_per_file(vec![f(1, "x.png", Some(10)), f(2, "x.png", Some(11)), f(3, "y.png", Some(12)), f(4, "z.png", None)]);
+        assert_eq!(favorite_files(&files, &instead, &HashSet::from([11])), HashSet::from([1]));
+        assert_eq!(favorite_files(&files, &instead, &HashSet::from([12, 99])), HashSet::from([3]));
+        assert!(favorite_files(&files, &instead, &HashSet::new()).is_empty());
     }
 
     #[test]

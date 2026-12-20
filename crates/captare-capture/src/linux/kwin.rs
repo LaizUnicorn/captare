@@ -338,6 +338,37 @@ struct RawWindow {
     w: f64,
     h: f64,
     active: bool,
+    /// Without the title bar and borders KWin draws: `[x, y, w, h]`.
+    inner: Option<[f64; 4]>,
+}
+
+/// Edge by edge: with a fractional scale a window sits between whole units, and a rounded
+/// width on top of a rounded left edge would miss the right one.
+fn rounded([x, y, w, h]: [f64; 4]) -> Rect {
+    let (l, t) = (x.round() as i32, y.round() as i32);
+    Rect::new(l, t, (x + w).round() as i32 - l, (y + h).round() as i32 - t)
+}
+
+/// KWin's windows, topmost first, each preceded by its content (`part`) where that differs, so
+/// the overlay snaps to the content first and to the whole window over the title bar, as on
+/// Windows. Content hidden whole by a window above it is left out.
+fn targets(raw: Vec<RawWindow>) -> Vec<WindowInfo> {
+    let mut out: Vec<WindowInfo> = Vec::with_capacity(raw.len() * 2);
+    for w in raw {
+        let logical = rounded([w.x, w.y, w.w, w.h]);
+        if logical.is_empty() {
+            continue;
+        }
+        let info = WindowInfo { id: w.id, title: w.title, app_id: w.app, logical, pid: w.pid.and_then(|p| u32::try_from(p).ok()), active: w.active, part: false };
+        if let Some(c) = w.inner.and_then(|c| rounded(c).intersect(&logical))
+            && crate::util::is_content_area(c, logical)
+            && !out.iter().any(|o| !o.part && o.logical.intersect(&c) == Some(c))
+        {
+            out.push(WindowInfo { logical: c, part: true, ..info.clone() });
+        }
+        out.push(info);
+    }
+    out
 }
 
 struct Receiver {
@@ -357,25 +388,56 @@ impl Receiver {
     }
 }
 
+/// (`seen`: the window of a floating Plasma panel is thicker than the panel, see-through and over
+/// the windows beside it. The panel itself is as thick as the room maximized windows leave it. It
+/// touches the screen's edge while a window is at it, and otherwise floats in the middle of its
+/// own window; the gap to the edge then belongs to it.)
 const SCRIPT: &str = r#"
 (function () {
+  function seen(w, list) {
+    var g = w.frameGeometry, f = { x: g.x, y: g.y, width: g.width, height: g.height };
+    try {
+      var s = workspace.clientArea(KWin.ScreenArea, w), a = workspace.clientArea(KWin.MaximizeArea, w);
+      var tall = g.height > g.width, thick = tall ? g.width : g.height;
+      var from = tall ? g.x : g.y, to = from + thick;
+      var low = tall ? s.x : s.y, high = low + (tall ? s.width : s.height);
+      var free = tall ? a.x : a.y, end = free + (tall ? a.width : a.height);
+      var first = Math.abs(from - low) < 1.5, last = Math.abs(to - high) < 1.5;
+      if (first === last) return f;
+      var room = first ? free - low : high - end;
+      if (!(room >= 8 && room < thick)) return f;
+      var floats = true;
+      for (var i = 0; i < list.length; i++) {
+        var o = list[i], b = o.frameGeometry;
+        if (o === w || o.minimized || o.deleted === true || o.hidden === true || !(o.normalWindow || o.dialog || o.utility)) continue;
+        if (!o.onAllDesktops && o.desktops && desk && o.desktops.indexOf(desk) < 0) continue;
+        if (b.x < g.x + g.width && b.x + b.width > g.x && b.y < g.y + g.height && b.y + b.height > g.y) floats = false;
+      }
+      var t = floats ? room + (thick - room) / 2 : room;
+      if (tall) { if (last) f.x = to - t; f.width = t; } else { if (last) f.y = to - t; f.height = t; }
+    } catch (e) {}
+    return f;
+  }
   var out = [];
   var list = workspace.stackingOrder;
   var active = workspace.activeWindow;
   var desk = workspace.currentDesktop;
   for (var i = list.length - 1; i >= 0; i--) {
     var w = list[i];
-    if (!(w.normalWindow || w.dialog || w.utility || w.dock || w.splash)) continue;
-    if (w.minimized || w.deleted === true || w.hidden === true) continue;
+    if (!(w.normalWindow || w.dialog || w.utility || w.dock || w.splash || w.popupWindow || w.popupMenu || w.dropdownMenu || w.comboBox ||
+      w.notification || w.criticalNotification || w.appletPopup)) continue;
+    if (w.minimized || w.deleted === true || w.hidden === true || w.opacity === 0) continue;
+    if (w.activities && w.activities.length && workspace.currentActivity && w.activities.indexOf(workspace.currentActivity) < 0) continue;
     if (!w.onAllDesktops && w.desktops && desk && w.desktops.indexOf(desk) < 0) continue;
-    var g = w.frameGeometry;
+    var g = w.dock ? seen(w, list) : w.frameGeometry, c = w.clientGeometry;
     out.push({ id: String(w.internalId), title: String(w.caption || ""),
       app: String(w.resourceClass || w.desktopFileName || ""), pid: w.pid || null,
-      x: g.x, y: g.y, w: g.width, h: g.height, active: w === active });
+      x: g.x, y: g.y, w: g.width, h: g.height, active: w === active,
+      inner: w.dock || !c ? null : [c.x, c.y, c.width, c.height] });
   }
-  var c = workspace.cursorPos;
+  var p = workspace.cursorPos;
   callDBus("@SERVICE@", "@PATH@", "io.github.captare.Capture", "Report",
-    JSON.stringify({ windows: out, cursor: c ? [c.x, c.y] : null }));
+    JSON.stringify({ windows: out, cursor: p ? [p.x, p.y] : null }));
 })();
 "#;
 
@@ -385,10 +447,83 @@ pub(crate) fn script_report() -> Result<ScriptReport> {
     run_kwin_script(&conn)
 }
 
+/// Leaves this process's windows of the sizes in `@WANT@` out of every recording of the screen
+/// (KWin 6.6 and later), and answers whether KWin can do that and how many it did.
+const HIDE_SCRIPT: &str = r#"
+(function () {
+  var want = @WANT@, can = false, hidden = 0;
+  var list = workspace.stackingOrder;
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i], g = w.frameGeometry;
+    if (typeof w.excludeFromCapture !== "boolean") continue;
+    can = true;
+    if (w.pid !== @PID@ || w.deleted === true) continue;
+    for (var n = 0; n < want.length; n++) {
+      if (Math.abs(g.width - want[n][0]) >= 2 || Math.abs(g.height - want[n][1]) >= 2) continue;
+      w.excludeFromCapture = true;
+      if (w.excludeFromCapture === true) hidden++;
+      want.splice(n, 1);
+      break;
+    }
+  }
+  callDBus("@SERVICE@", "@PATH@", "io.github.captare.Capture", "Report", JSON.stringify({ can: can, hidden: hidden }));
+})();
+"#;
+
+#[derive(Deserialize)]
+struct HideReport {
+    can: bool,
+    hidden: usize,
+}
+
+fn hide_windows(sizes: &[(i32, i32)]) -> Result<HideReport> {
+    let want: Vec<[i32; 2]> = sizes.iter().map(|s| [s.0, s.1]).collect();
+    let script = HIDE_SCRIPT.replace("@WANT@", &serde_json::to_string(&want)?).replace("@PID@", &std::process::id().to_string());
+    serde_json::from_str(&run_script(&session_bus(CALL_TIMEOUT)?, &script)?).context("parsing KWin's answer")
+}
+
+/// Whether KWin can leave windows out of recordings of the screen.
+pub(crate) fn can_hide_windows() -> Result<bool> {
+    Ok(hide_windows(&[])?.can)
+}
+
+/// Leave this process's windows of these (logical) sizes out of recordings of the screen.
+/// Windows just opened may not be on the screen yet: asked again for a moment.
+pub(crate) fn hide_from_capture(sizes: &[(i32, i32)]) -> Result<bool> {
+    for _ in 0..10 {
+        let r = hide_windows(sizes)?;
+        if !r.can {
+            return Ok(false);
+        }
+        if r.hidden == sizes.len() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(false)
+}
+
 static SCRIPT_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
     let t = std::time::Instant::now();
+    let result = run_script(conn, SCRIPT).and_then(|json| {
+        let raw: RawReport = serde_json::from_str(&json).context("parsing KWin window list")?;
+        Ok(ScriptReport {
+            windows: targets(raw.windows),
+            // Not rounded: at a monitor's far edge that would be the next one.
+            cursor: raw.cursor.map(|c| (c[0].floor() as i32, c[1].floor() as i32)),
+        })
+    });
+    match &result {
+        Ok(r) => log::debug!("KWin script: {} window(s), cursor {} ({} ms)", r.windows.len(), if r.cursor.is_some() { "known" } else { "unknown" }, t.elapsed().as_millis()),
+        Err(_) => log::debug!("KWin script failed after {} ms", t.elapsed().as_millis()),
+    }
+    result
+}
+
+/// Run `script` once in KWin and return what it reports.
+fn run_script(conn: &Connection, script: &str) -> Result<String> {
     let n = SCRIPT_COUNTER.fetch_add(1, Ordering::Relaxed);
     let obj_path = format!("/io/github/captare/Capture{n}");
     let service = conn.unique_name().ok_or_else(|| anyhow!("no unique bus name"))?.to_string();
@@ -397,11 +532,11 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
 
     let dir = crate::util::runtime_dir()?;
     let script_path = dir.join(format!("kwin-windows-{}-{n}.js", std::process::id()));
-    let body = SCRIPT.replace("@SERVICE@", &service).replace("@PATH@", &obj_path);
+    let body = script.replace("@SERVICE@", &service).replace("@PATH@", &obj_path);
     captare_core::fsutil::atomic_write(&script_path, body.as_bytes(), 0o600)?;
     let plugin = format!("captare-windows-{}-{n}", std::process::id());
 
-    let result = (|| -> Result<ScriptReport> {
+    let result = (|| -> Result<String> {
         let reply =
             conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(script_path.to_string_lossy().as_ref(), plugin.as_str()))?;
         let id: i32 = reply.body().deserialize()?;
@@ -414,33 +549,10 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
             log::debug!("running the KWin script the Plasma 6 way failed ({e}); trying Plasma 5's");
             conn.call_method(Some("org.kde.KWin"), format!("/{id}").as_str(), Some("org.kde.kwin.Script"), "run", &())?;
         }
-        let json = rx.recv_timeout(Duration::from_secs(3)).context("KWin script did not report")?;
-        let raw: RawReport = serde_json::from_str(&json).context("parsing KWin window list")?;
-        Ok(ScriptReport {
-            windows: raw
-                .windows
-                .into_iter()
-                .filter(|w| w.w > 0.0 && w.h > 0.0)
-                .map(|w| WindowInfo {
-                    id: w.id,
-                    title: w.title,
-                    app_id: w.app,
-                    logical: Rect::new(w.x.round() as i32, w.y.round() as i32, w.w.round() as i32, w.h.round() as i32),
-                    pid: w.pid.and_then(|p| u32::try_from(p).ok()),
-                    active: w.active,
-                    part: false,
-                })
-                .collect(),
-            // Not rounded: at a monitor's far edge that would be the next one.
-            cursor: raw.cursor.map(|c| (c[0].floor() as i32, c[1].floor() as i32)),
-        })
+        rx.recv_timeout(Duration::from_secs(3)).context("KWin script did not report")
     })();
 
     let _ = conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "unloadScript", &(plugin.as_str(),));
-    match &result {
-        Ok(r) => log::debug!("KWin script: {} window(s), cursor {} ({} ms)", r.windows.len(), if r.cursor.is_some() { "known" } else { "unknown" }, t.elapsed().as_millis()),
-        Err(_) => log::debug!("KWin script failed after {} ms", t.elapsed().as_millis()),
-    }
     let _ = std::fs::remove_file(&script_path);
     let _ = conn.object_server().remove::<Receiver, _>(obj_path.as_str());
     result
@@ -449,6 +561,38 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn raw(id: &str, at: [f64; 4], inner: Option<[f64; 4]>) -> RawWindow {
+        RawWindow { id: id.into(), title: id.into(), app: "app".into(), pid: Some(7), x: at[0], y: at[1], w: at[2], h: at[3], active: false, inner }
+    }
+
+    #[test]
+    fn the_content_comes_before_its_window() {
+        let list = targets(vec![
+            raw("dialog", [300.0, 300.0, 200.0, 100.0], Some([300.0, 300.0, 200.0, 100.0])),
+            raw("titled", [100.0, 100.0, 600.0, 430.0], Some([100.0, 130.0, 600.0, 400.0])),
+            raw("covered", [110.0, 110.0, 300.0, 200.0], Some([110.0, 140.0, 300.0, 170.0])),
+            raw("gone", [0.0, 0.0, 0.0, 0.0], None),
+        ]);
+        let seen: Vec<_> = list.iter().map(|w| (w.id.as_str(), w.part, w.logical)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("dialog", false, Rect::new(300, 300, 200, 100)),
+                ("titled", true, Rect::new(100, 130, 600, 400)),
+                ("titled", false, Rect::new(100, 100, 600, 430)),
+                ("covered", false, Rect::new(110, 110, 300, 200)),
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_side_by_side_stay_side_by_side_when_rounded() {
+        // 125 %: half a screen each.
+        let list = targets(vec![raw("l", [0.0, 0.0, 819.6, 864.0], None), raw("r", [819.6, 0.0, 716.4, 864.0], None)]);
+        assert_eq!(list[0].logical.right(), list[1].logical.x);
+        assert_eq!(list[1].logical.right(), 1536);
+    }
 
     #[test]
     fn qimage_formats() {
