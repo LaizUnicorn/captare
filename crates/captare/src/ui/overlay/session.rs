@@ -323,6 +323,22 @@ impl Session {
         cx.notify();
     }
 
+    /// Whether it is known where the mouse is (on Linux it isn't in the first frames).
+    pub(super) fn pointer_known(&self) -> bool {
+        self.cursor.0 > -1.0e6
+    }
+
+    /// A key was pressed before the mouse's place is known: go on from the centre of the
+    /// primary monitor.
+    fn settle_pointer(&mut self) {
+        if !self.pointer_known()
+            && let Some(m) = self.layout.primary().map(|m| m.logical)
+        {
+            self.cursor = (m.x as f32 + m.w as f32 / 2.0, m.y as f32 + m.h as f32 / 2.0);
+            self.refresh_hover();
+        }
+    }
+
     /// Pick the window under the cursor again, when windows are being picked (no area
     /// selected, not annotating).
     pub(super) fn refresh_hover(&mut self) {
@@ -404,6 +420,7 @@ impl Session {
     }
 
     pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.settle_pointer();
         let k = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
         let step = if m.shift { 10.0 } else { 1.0 };

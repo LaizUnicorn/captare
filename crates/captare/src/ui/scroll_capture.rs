@@ -384,7 +384,7 @@ fn open_bar(region: Rect, cx: &mut App) -> Option<WindowHandle<Bar>> {
         let ox = disp.map(|b| f32::from(b.origin.x)).unwrap_or(0.0);
         let oy = disp.map(|b| f32::from(b.origin.y)).unwrap_or(0.0);
         kind = WindowKind::LayerShell(LayerShellOptions {
-            namespace: "captare-scrolling".into(),
+            namespace: captare_capture::layer_namespace("captare-scrolling"),
             layer: Layer::Overlay,
             anchor: Anchor::TOP | Anchor::LEFT,
             exclusive_zone: None,

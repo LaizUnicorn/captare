@@ -147,7 +147,7 @@ impl Render for OverlayView {
         };
         let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
         let cursor_monitor = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| m.name == self.monitor.name);
-        let hint_here = cursor_monitor.unwrap_or(first_monitor);
+        let hint_here = s.pointer_known() && cursor_monitor.unwrap_or(first_monitor);
         let image = (mode != OverlayMode::Transparent).then(|| s.layers.get(self.index).map(|l| l.composite.clone().unwrap_or_else(|| l.original.clone()))).flatten();
         let mon = self.monitor.clone();
         // This surface's size, in its own pixels.
@@ -178,7 +178,7 @@ impl Render for OverlayView {
             && !s.closing
             && match s.toolbar_pos {
                 Some((x, y)) => s.layout.monitor_at(x as i32 + 20, y as i32 + 10).map(|m| m.name == self.monitor.name).unwrap_or(self.index == s.toolbar_monitor.unwrap_or(0)),
-                None => self.index == s.toolbar_monitor.or_else(|| s.shots.iter().position(|sh| sh.monitor.primary)).unwrap_or(0),
+                None => s.pointer_known() && self.index == s.toolbar_monitor.or_else(|| s.shots.iter().position(|sh| sh.monitor.primary)).unwrap_or(0),
             };
         let toolbar_local = s.toolbar_pos.map(|(x, y)| self.local(x, y));
         let grabbing = s.toolbar_grab.is_some();

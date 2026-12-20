@@ -127,7 +127,7 @@ fn options(bounds: Bounds<Pixels>, display_id: Option<gpui::DisplayId>) -> Windo
     let kind = {
         use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
         WindowKind::LayerShell(LayerShellOptions {
-            namespace: "captare-flash".into(),
+            namespace: captare_capture::layer_namespace("captare-flash"),
             layer: Layer::Overlay,
             anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
             exclusive_zone: Some(px(-1.0)),

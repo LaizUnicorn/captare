@@ -145,6 +145,37 @@ pub fn has_layer_shell() -> bool {
     overlay_surface() == OverlaySurface::LayerShell
 }
 
+/// The layer-shell namespace for one of Captare's own surfaces. KWin reads a window type out of
+/// it, and plays its opening and closing animation (the window grows and shrinks) on every type
+/// it doesn't know: "utility" is the one that just appears.
+#[cfg(target_os = "linux")]
+pub fn layer_namespace(name: &str) -> String {
+    if desktop() == Desktop::Kde { "utility".into() } else { name.into() }
+}
+
+/// Whether the desktop can leave Captare's own windows out of recordings of the screen (KDE
+/// Plasma 6.6 and later, on Wayland). Asks KWin: not for the UI thread.
+#[cfg(target_os = "linux")]
+pub fn can_hide_from_recording() -> bool {
+    if session_kind() != SessionKind::Wayland || desktop() != Desktop::Kde {
+        return false;
+    }
+    linux::kwin::can_hide_windows().unwrap_or_else(|e| {
+        log::warn!("KWin didn't say whether it can leave windows out of recordings: {e:#}");
+        false
+    })
+}
+
+/// Leave Captare's windows of these (logical) sizes out of recordings of the screen. False when
+/// not all of them are. Not for the UI thread.
+#[cfg(target_os = "linux")]
+pub fn hide_from_recording(sizes: &[(i32, i32)]) -> bool {
+    linux::kwin::hide_from_capture(sizes).unwrap_or_else(|e| {
+        log::warn!("KWin can't leave the recording windows out of the video: {e:#}");
+        false
+    })
+}
+
 /// Whether a see-through overlay over the live desktop can be shown. False on X11
 /// without a compositing manager, where transparent windows render black.
 pub fn supports_transparent_overlay() -> bool {

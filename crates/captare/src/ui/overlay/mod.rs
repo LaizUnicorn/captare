@@ -408,19 +408,26 @@ struct ToolbarState {
     has_selected: bool,
 }
 
+/// [`Session::cursor`] until the desktop has said where the mouse is: on no monitor.
+#[cfg(target_os = "linux")]
+const POINTER_UNKNOWN: (f32, f32) = (-1.0e7, -1.0e7);
+
 /// Open an overlay on every monitor. Resolves to `None` when cancelled.
 pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, settings: RegionSettings, cx: &mut App) -> oneshot::Receiver<Option<OverlayResult>> {
     let (tx, rx) = oneshot::channel();
     let layout = Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
     // Start at the real pointer, so the hovered window, magnifier and hints show on the
     // monitor the mouse is on before it first moves (ShareX does the same); the primary
-    // monitor's centre where the position isn't known yet (on Linux it is asked for below,
-    // off the UI thread: on KDE that runs a KWin script).
-    let centre = || layout.primary().map(|m| (m.logical.x as f32 + m.logical.w as f32 / 2.0, m.logical.y as f32 + m.logical.h as f32 / 2.0)).unwrap_or_default();
+    // monitor's centre where the desktop doesn't tell. On Linux it is asked for below, off the
+    // UI thread (on KDE that runs a KWin script); until then none of them shows, or they would
+    // appear in the centre and jump to the mouse.
+    let centre = layout.primary().map(|m| (m.logical.x as f32 + m.logical.w as f32 / 2.0, m.logical.y as f32 + m.logical.h as f32 / 2.0)).unwrap_or_default();
     #[cfg(windows)]
-    let cursor = captare_capture::cursor_logical().map(|(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).unwrap_or_else(centre);
-    #[cfg(not(windows))]
-    let cursor = centre();
+    let cursor = captare_capture::cursor_logical().map(|(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).unwrap_or(centre);
+    #[cfg(target_os = "linux")]
+    let cursor = POINTER_UNKNOWN;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let cursor = centre;
     let placeholder = image::RgbaImage::new(1, 1);
     let layers = shots
         .iter()
@@ -490,22 +497,22 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
     session.update(cx, |s, _| s.refresh_hover());
     #[cfg(target_os = "linux")]
     {
-        let start = cursor;
         let weak = session.downgrade();
         cx.spawn(async move |cx| {
-            let Some((x, y)) = cx.background_spawn(async { captare_capture::cursor_logical() }).await else { return };
+            let at = cx.background_spawn(async { captare_capture::cursor_logical() }).await;
             let _ = weak.update(cx, |s, cx| {
                 // Once the pointer has moved or a button is down, the overlay's own
                 // events know better.
-                if s.cursor != start || s.closing || s.dragging() {
+                if s.pointer_known() || s.closing || s.dragging() {
                     return;
                 }
-                let p = (x as f32 + 0.5, y as f32 + 0.5);
-                if s.layout.monitor_at(x, y).is_none() {
-                    return;
+                match at.filter(|&(x, y)| s.layout.monitor_at(x, y).is_some()) {
+                    Some((x, y)) => {
+                        s.cursor = (x as f32 + 0.5, y as f32 + 0.5);
+                        s.toolbar_monitor = s.shots.iter().position(|m| m.monitor.logical.contains(x, y));
+                    }
+                    None => s.cursor = centre,
                 }
-                s.cursor = p;
-                s.toolbar_monitor = s.shots.iter().position(|m| m.monitor.logical.contains(x, y));
                 s.refresh_hover();
                 cx.notify();
             });
@@ -757,7 +764,7 @@ pub fn overlay_options_for(surface: captare_capture::OverlaySurface, bounds: Bou
         OverlaySurface::LayerShell => {
             use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
             kind = WindowKind::LayerShell(LayerShellOptions {
-                namespace: "captare-overlay".into(),
+                namespace: captare_capture::layer_namespace("captare-overlay"),
                 layer: Layer::Overlay,
                 anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
                 // -1: extend under panels instead of being pushed aside by them.

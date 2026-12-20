@@ -447,10 +447,83 @@ pub(crate) fn script_report() -> Result<ScriptReport> {
     run_kwin_script(&conn)
 }
 
+/// Leaves this process's windows of the sizes in `@WANT@` out of every recording of the screen
+/// (KWin 6.6 and later), and answers whether KWin can do that and how many it did.
+const HIDE_SCRIPT: &str = r#"
+(function () {
+  var want = @WANT@, can = false, hidden = 0;
+  var list = workspace.stackingOrder;
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i], g = w.frameGeometry;
+    if (typeof w.excludeFromCapture !== "boolean") continue;
+    can = true;
+    if (w.pid !== @PID@ || w.deleted === true) continue;
+    for (var n = 0; n < want.length; n++) {
+      if (Math.abs(g.width - want[n][0]) >= 2 || Math.abs(g.height - want[n][1]) >= 2) continue;
+      w.excludeFromCapture = true;
+      if (w.excludeFromCapture === true) hidden++;
+      want.splice(n, 1);
+      break;
+    }
+  }
+  callDBus("@SERVICE@", "@PATH@", "io.github.captare.Capture", "Report", JSON.stringify({ can: can, hidden: hidden }));
+})();
+"#;
+
+#[derive(Deserialize)]
+struct HideReport {
+    can: bool,
+    hidden: usize,
+}
+
+fn hide_windows(sizes: &[(i32, i32)]) -> Result<HideReport> {
+    let want: Vec<[i32; 2]> = sizes.iter().map(|s| [s.0, s.1]).collect();
+    let script = HIDE_SCRIPT.replace("@WANT@", &serde_json::to_string(&want)?).replace("@PID@", &std::process::id().to_string());
+    serde_json::from_str(&run_script(&session_bus(CALL_TIMEOUT)?, &script)?).context("parsing KWin's answer")
+}
+
+/// Whether KWin can leave windows out of recordings of the screen.
+pub(crate) fn can_hide_windows() -> Result<bool> {
+    Ok(hide_windows(&[])?.can)
+}
+
+/// Leave this process's windows of these (logical) sizes out of recordings of the screen.
+/// Windows just opened may not be on the screen yet: asked again for a moment.
+pub(crate) fn hide_from_capture(sizes: &[(i32, i32)]) -> Result<bool> {
+    for _ in 0..10 {
+        let r = hide_windows(sizes)?;
+        if !r.can {
+            return Ok(false);
+        }
+        if r.hidden == sizes.len() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(false)
+}
+
 static SCRIPT_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
     let t = std::time::Instant::now();
+    let result = run_script(conn, SCRIPT).and_then(|json| {
+        let raw: RawReport = serde_json::from_str(&json).context("parsing KWin window list")?;
+        Ok(ScriptReport {
+            windows: targets(raw.windows),
+            // Not rounded: at a monitor's far edge that would be the next one.
+            cursor: raw.cursor.map(|c| (c[0].floor() as i32, c[1].floor() as i32)),
+        })
+    });
+    match &result {
+        Ok(r) => log::debug!("KWin script: {} window(s), cursor {} ({} ms)", r.windows.len(), if r.cursor.is_some() { "known" } else { "unknown" }, t.elapsed().as_millis()),
+        Err(_) => log::debug!("KWin script failed after {} ms", t.elapsed().as_millis()),
+    }
+    result
+}
+
+/// Run `script` once in KWin and return what it reports.
+fn run_script(conn: &Connection, script: &str) -> Result<String> {
     let n = SCRIPT_COUNTER.fetch_add(1, Ordering::Relaxed);
     let obj_path = format!("/io/github/captare/Capture{n}");
     let service = conn.unique_name().ok_or_else(|| anyhow!("no unique bus name"))?.to_string();
@@ -459,11 +532,11 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
 
     let dir = crate::util::runtime_dir()?;
     let script_path = dir.join(format!("kwin-windows-{}-{n}.js", std::process::id()));
-    let body = SCRIPT.replace("@SERVICE@", &service).replace("@PATH@", &obj_path);
+    let body = script.replace("@SERVICE@", &service).replace("@PATH@", &obj_path);
     captare_core::fsutil::atomic_write(&script_path, body.as_bytes(), 0o600)?;
     let plugin = format!("captare-windows-{}-{n}", std::process::id());
 
-    let result = (|| -> Result<ScriptReport> {
+    let result = (|| -> Result<String> {
         let reply =
             conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(script_path.to_string_lossy().as_ref(), plugin.as_str()))?;
         let id: i32 = reply.body().deserialize()?;
@@ -476,20 +549,10 @@ fn run_kwin_script(conn: &Connection) -> Result<ScriptReport> {
             log::debug!("running the KWin script the Plasma 6 way failed ({e}); trying Plasma 5's");
             conn.call_method(Some("org.kde.KWin"), format!("/{id}").as_str(), Some("org.kde.kwin.Script"), "run", &())?;
         }
-        let json = rx.recv_timeout(Duration::from_secs(3)).context("KWin script did not report")?;
-        let raw: RawReport = serde_json::from_str(&json).context("parsing KWin window list")?;
-        Ok(ScriptReport {
-            windows: targets(raw.windows),
-            // Not rounded: at a monitor's far edge that would be the next one.
-            cursor: raw.cursor.map(|c| (c[0].floor() as i32, c[1].floor() as i32)),
-        })
+        rx.recv_timeout(Duration::from_secs(3)).context("KWin script did not report")
     })();
 
     let _ = conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "unloadScript", &(plugin.as_str(),));
-    match &result {
-        Ok(r) => log::debug!("KWin script: {} window(s), cursor {} ({} ms)", r.windows.len(), if r.cursor.is_some() { "known" } else { "unknown" }, t.elapsed().as_millis()),
-        Err(_) => log::debug!("KWin script failed after {} ms", t.elapsed().as_millis()),
-    }
     let _ = std::fs::remove_file(&script_path);
     let _ = conn.object_server().remove::<Receiver, _>(obj_path.as_str());
     result
