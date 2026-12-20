@@ -7582,3 +7582,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "ShareX と同じく、拡大したピクセルの間に細い線を引きます。オフでは、丸い拡大鏡の外縁のようにピクセルが隣り合います"
 
 "Animations" = "アニメーション"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "現在のモニター"
+
+"Current Monitor ({n} Hz)" = "現在のモニター ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "録画中のモニター"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "1 秒あたりのフレーム数。画面のリフレッシュレートを超えると、フレームが繰り返されファイルが大きくなります"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF の再生は最大 50 フレーム/秒です: このアニメーションは 50 で作成されます。WebP と APNG はすべてのレートに対応します"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF の再生は最大 50 フレーム/秒です。WebP と APNG はすべてのレートに対応します"

@@ -19,6 +19,13 @@ About page and, when there is an update, in the update window.
   for large images, the thumbnail's size, how dark the screen gets around a selection, and the
   next counter number
 
+- Recording frame rates of 60, 120, 144, 165 and 240 for videos and animations, chosen from a
+  list. "Current Monitor" records at the refresh rate of the screen being recorded, and when
+  the screens differ, the list offers each one's rate. GIF plays at most 50 frames per second,
+  so GIFs are made at 50 at the most. New animations default to 30 frames per second instead
+  of 15; a rate already saved is kept
+- Windows and X11: Captare knows each monitor's refresh rate (Wayland did already)
+
 ### Fixed
 
 - Switching a hotkey's own settings off and on again keeps them. They were lost

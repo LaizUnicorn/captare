@@ -7582,3 +7582,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Тонкі лінії між збільшеними пікселями, як у ShareX. Вимкнено: пікселі торкаються, як на зовнішньому краї круглої лупи"
 
 "Animations" = "Анімації"
+
+"{n} fps" = "{n} кадр/с"
+
+"Current Monitor" = "Поточний монітор"
+
+"Current Monitor ({n} Hz)" = "Поточний монітор ({n} Гц)"
+
+"{n} Hz" = "{n} Гц"
+
+"The one being recorded" = "Той, що записується"
+
+"{name}: {n} fps" = "{name}: {n} кадр/с"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Кадрів на секунду. Вище за частоту оновлення екрана кадри повторюються, а файли збільшуються"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду: цю анімацію буде створено з 50. WebP і APNG підтримують будь-яку частоту"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду; WebP і APNG підтримують будь-яку частоту"

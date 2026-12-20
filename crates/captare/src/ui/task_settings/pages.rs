@@ -36,6 +36,26 @@ fn tesseract_installed() -> bool {
     }
 }
 
+/// The frame rates offered for videos and for animations.
+pub(super) const FRAME_RATES: &[u32] = &[15, 24, 30, 60, 120, 144, 165, 240];
+pub(super) const ANIMATED_FRAME_RATES: &[u32] = &[10, 15, 20, 25, 30, 60, 120, 144, 165, 240];
+
+/// What a frame-rate list shows: "30 fps", or "Current Monitor" with its rate when all
+/// monitors have the same one.
+fn frame_rate_label(fixed: u32, monitor: bool) -> String {
+    if !monitor {
+        return trf!("{n} fps", n = fixed);
+    }
+    match crate::ui::window::known_layout().map(|l| l.refresh_rates().into_iter().map(|(hz, _)| hz).collect::<Vec<_>>()).as_deref() {
+        Some([hz]) => trf!("Current Monitor ({n} Hz)", n = hz),
+        _ => tr("Current Monitor").to_string(),
+    }
+}
+
+/// GIF's fastest: delays are counted in hundredths of a second, and players slow down
+/// anything under two.
+const GIF_MAX_FPS: u32 = captare_capture::record::GIF_MAX_FPS;
+
 /// Windows OCR languages (tag, name), read once: they change only when language packs do.
 fn windows_ocr_languages() -> &'static [(String, String)] {
     static L: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
@@ -637,7 +657,12 @@ impl TaskWindow {
                     self.step("rq", r.quality.to_string(), 36.0, G, |c, dir, shift| c.recording.quality = stepped(c.recording.quality, dir, if shift { 5 } else { 1 }, 0, 51), t, cx),
                     t,
                 ))
-                .child(row(tr("Frame Rate"), None, self.choose("fps", &[(15u32, "15"), (24, "24"), (30, "30"), (60, "60")], &r.fps, G, |c, v| c.recording.fps = v, t), t))
+                .child(row(
+                    tr("Frame Rate"),
+                    Some(tr("Frames per second. Above your screen's refresh rate, frames repeat and files grow")),
+                    self.pick(Pick::Fps(false), frame_rate_label(r.fps, r.fps_monitor), t, cx),
+                    t,
+                ))
                 .child(row(
                     tr("System Audio"),
                     Some(tr("Videos only: GIF, WebP and APNG have no sound")),
@@ -654,8 +679,13 @@ impl TaskWindow {
                 .child(row(tr("Animated Format"), None, self.choose("gf", &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")], &r.gif_format, G, |c, v| c.recording.gif_format = v, t), t))
                 .child(row(
                     tr("Animated Frame Rate"),
-                    None,
-                    self.choose("gfps", &[(10u32, "10"), (15, "15"), (20, "20"), (25, "25"), (30, "30")], &r.gif_fps, G, |c, v| c.recording.gif_fps = v, t),
+                    // GIF counts time in hundredths of a second, and players slow down faster ones.
+                    Some(if r.gif_format == VideoFormat::Gif && (r.gif_fps > GIF_MAX_FPS || r.gif_fps_monitor) {
+                        tr("GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate")
+                    } else {
+                        tr("GIF plays at most 50 frames per second; WebP and APNG have every rate")
+                    }),
+                    self.pick(Pick::Fps(true), frame_rate_label(r.gif_fps, r.gif_fps_monitor), t, cx),
                     t,
                 )),
         ]

@@ -117,6 +117,11 @@ impl Monitor {
         if (k - 1.0).abs() < 0.01 { 1.0 } else { k }
     }
 
+    /// The refresh rate in whole frames per second (59.94 Hz is 60), when the system says it.
+    pub fn refresh_hz(&self) -> Option<u32> {
+        (self.refresh_mhz >= 1000).then(|| (self.refresh_mhz + 500) / 1000)
+    }
+
     /// Map a logical rectangle (global) to physical pixels within this monitor's image,
     /// clipped to the monitor. Returns `None` when they do not overlap.
     pub fn logical_to_physical(&self, r: &Rect) -> Option<Rect> {
@@ -140,6 +145,28 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The refresh rate of the monitor showing most of `area` (the primary one without an
+    /// area or when `area` is off every screen), when the system says it.
+    pub fn refresh_at(&self, area: Option<Rect>) -> Option<u32> {
+        let known = || self.monitors.iter().filter(|m| m.refresh_hz().is_some());
+        let shown = |m: &Monitor| area.and_then(|a| a.intersect(&m.logical)).map_or(0, |r| r.w as i64 * r.h as i64);
+        let best = known().filter(|m| shown(m) > 0).max_by_key(|m| shown(m));
+        best.or_else(|| known().find(|m| m.primary)).or_else(|| known().next()).and_then(Monitor::refresh_hz)
+    }
+
+    /// The monitors' different refresh rates, each with the first monitor that has it.
+    pub fn refresh_rates(&self) -> Vec<(u32, &Monitor)> {
+        let mut out: Vec<(u32, &Monitor)> = Vec::new();
+        for m in &self.monitors {
+            if let Some(hz) = m.refresh_hz()
+                && !out.iter().any(|(r, _)| *r == hz)
+            {
+                out.push((hz, m));
+            }
+        }
+        out
+    }
+
     /// Bounding box of all monitors in logical space.
     pub fn bounds(&self) -> Rect {
         self.monitors.iter().fold(Rect::default(), |acc, m| acc.union(&m.logical))
@@ -199,6 +226,24 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn refresh_rate_of_the_recorded_monitor() {
+        let mut l = layout();
+        // Most of the area decides; no area or off screen: the primary monitor.
+        assert_eq!(l.refresh_at(Some(Rect::new(1200, 100, 400, 100))), Some(144));
+        assert_eq!(l.refresh_at(Some(Rect::new(1000, 100, 400, 100))), Some(60));
+        assert_eq!(l.refresh_at(None), Some(60));
+        assert_eq!(l.refresh_at(Some(Rect::new(-500, -500, 10, 10))), Some(60));
+        assert_eq!(l.refresh_rates().iter().map(|(hz, m)| (*hz, m.name.as_str())).collect::<Vec<_>>(), vec![(60, "eDP-1"), (144, "DP-1")]);
+        // 59.94 Hz records at 60; a monitor whose rate is unknown is passed over.
+        l.monitors[0].refresh_mhz = 59940;
+        l.monitors[1].refresh_mhz = 0;
+        assert_eq!(l.refresh_at(Some(Rect::new(1300, 0, 100, 100))), Some(60));
+        assert_eq!(l.refresh_rates().len(), 1);
+        l.monitors[0].refresh_mhz = 0;
+        assert_eq!(l.refresh_at(None), None);
     }
 
     #[test]

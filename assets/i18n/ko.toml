@@ -7567,3 +7567,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "ShareX처럼 확대된 픽셀 사이에 가는 선을 표시합니다. 끄면 둥근 돋보기의 바깥 가장자리처럼 픽셀이 맞닿습니다"
 
 "Animations" = "애니메이션"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "현재 모니터"
+
+"Current Monitor ({n} Hz)" = "현재 모니터 ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "녹화 중인 모니터"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "초당 프레임 수. 화면 주사율보다 높으면 프레임이 반복되고 파일이 커집니다"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다: 이 애니메이션은 50으로 만들어집니다. WebP와 APNG는 모든 속도를 지원합니다"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다. WebP와 APNG는 모든 속도를 지원합니다"

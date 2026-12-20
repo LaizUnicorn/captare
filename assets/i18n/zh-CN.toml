@@ -7582,3 +7582,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "放大像素之间的细线，与 ShareX 相同。关闭：像素相接，如圆形放大镜的外缘"
 
 "Animations" = "动画"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "当前显示器"
+
+"Current Monitor ({n} Hz)" = "当前显示器 ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "正在录制的显示器"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "每秒帧数。超过屏幕刷新率时，帧会重复，文件会变大"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧：此动画将以 50 帧创建。WebP 和 APNG 支持任何帧率"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧；WebP 和 APNG 支持任何帧率"

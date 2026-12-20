@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits,
     ClientToScreen, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
-    HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
+    EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -186,6 +186,9 @@ fn physical_monitors() -> Vec<Mon> {
             let scale = if dx == 0 { 1.0 } else { dx as f64 / 96.0 };
             let name_len = info.szDevice.iter().position(|c| *c == 0).unwrap_or(info.szDevice.len());
             let name = String::from_utf16_lossy(&info.szDevice[..name_len]);
+            let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+            // SAFETY: szDevice is NUL-terminated within its array; mode is a sized DEVMODEW.
+            let hz = if unsafe { EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() { mode.dmDisplayFrequency } else { 0 };
             let monitor = Monitor {
                 description: name.trim_start_matches(r"\\.\").to_string(),
                 name,
@@ -193,7 +196,8 @@ fn physical_monitors() -> Vec<Mon> {
                 physical_width: r.w.max(0) as u32,
                 physical_height: r.h.max(0) as u32,
                 scale,
-                refresh_mhz: 0,
+                // 0 and 1 stand for the hardware's default rate, which Windows doesn't say.
+                refresh_mhz: if hz > 1 { hz * 1000 } else { 0 },
                 primary: info.monitorInfo.dwFlags & 1 != 0,
             };
             Some(Mon { monitor, physical: r, unit: scale, work: to_rect(&info.monitorInfo.rcWork) })

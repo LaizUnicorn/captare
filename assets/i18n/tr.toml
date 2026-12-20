@@ -7566,3 +7566,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Büyütülen pikseller arasında ShareX'teki gibi ince çizgiler. Kapalı: pikseller, yuvarlak büyütecin dış kenarındaki gibi birbirine değer"
 
 "Animations" = "Animasyonlar"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "Geçerli Monitör"
+
+"Current Monitor ({n} Hz)" = "Geçerli Monitör ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "Kaydedilen monitör"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Saniyedeki kare sayısı. Ekranın yenileme hızının üstünde kareler tekrarlanır ve dosyalar büyür"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır: bu animasyon 50 ile oluşturulur. WebP ve APNG her hızı destekler"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır; WebP ve APNG her hızı destekler"

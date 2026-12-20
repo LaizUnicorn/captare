@@ -330,8 +330,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Target::ActiveWindow => (None, true),
         };
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+        // Where the video is, for the frame rate of its monitor.
+        let shown = region.or_else(|| chosen.as_ref().map(|w| w.logical).filter(|r| !r.is_empty()));
         let names = crate::pipeline::window_names(&task, chosen, cx).await;
-        let opts = cx.update(|cx| options(gif, region, window, &task, names, cx));
+        let opts = cx.update(|cx| options(gif, region, window, shown, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
@@ -563,7 +565,14 @@ fn save_sound(c: &mut captare_core::Config, workflow: Option<&str>, on: bool) {
     }
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+/// The frame rate of a recording showing `shown`: the one set, or its monitor's refresh rate.
+fn frame_rate(r: &captare_core::config::RecordingSettings, gif: bool, shown: Option<Rect>) -> u32 {
+    let (fixed, monitor) = if gif { (r.gif_fps, r.gif_fps_monitor) } else { (r.fps, r.fps_monitor) };
+    let rate = if monitor { crate::ui::window::known_layout().and_then(|l| l.refresh_at(shown)).unwrap_or(fixed) } else { fixed };
+    rate.clamp(1, 240)
+}
+
+fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = task.recording.as_ref().unwrap_or(&c.recording);
     let format = if gif { r.gif_format } else { r.format };
@@ -581,7 +590,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, n
         format,
         encoder: r.encoder,
         codec: r.codec,
-        fps: if gif { r.gif_fps } else { r.fps }.clamp(1, 120),
+        fps: frame_rate(r, gif, shown),
         quality: r.quality.min(51),
         show_cursor: r.show_cursor,
         system_audio: r.record_system_audio && !gif,

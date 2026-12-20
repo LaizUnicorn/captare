@@ -4615,6 +4615,21 @@
 # crates/captare/src/ui/task_settings/menus.rs
 "No Fallbacks" = "No Fallbacks"
 
+# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"{n} fps" = "{n} fps"
+
+# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Current Monitor" = "Current Monitor"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{n} Hz" = "{n} Hz"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"The one being recorded" = "The one being recorded"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{name}: {n} fps" = "{name}: {n} fps"
+
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Task" = "Task"
 
@@ -4851,6 +4866,9 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Software" = "Software"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Current Monitor ({n} Hz)" = "Current Monitor ({n} Hz)"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Week" = "Week"
@@ -5090,10 +5108,19 @@
 "Lower is better and makes bigger files (0-51, 23 by default)" = "Lower is better and makes bigger files (0-51, 23 by default)"
 
 # crates/captare/src/ui/task_settings/pages.rs
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Frames per second. Above your screen's refresh rate, frames repeat and files grow"
+
+# crates/captare/src/ui/task_settings/pages.rs
 "Videos only: GIF, WebP and APNG have no sound" = "Videos only: GIF, WebP and APNG have no sound"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Animations" = "Animations"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF plays at most 50 frames per second; WebP and APNG have every rate"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Captare scrolls the area; off: you scroll it and the capture follows" = "Captare scrolls the area; off: you scroll it and the capture follows"

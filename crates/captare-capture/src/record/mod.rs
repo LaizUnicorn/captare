@@ -781,10 +781,14 @@ fn encode_lossless(input: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The fastest GIF: its delays are counted in hundredths of a second, and players slow down
+/// anything under two. WebP and APNG take every frame rate recordings have.
+pub const GIF_MAX_FPS: u32 = 50;
+
 /// GIF (two-pass palette) / APNG / animated WebP from the lossless intermediate, as
 /// ffmpeg made them (`captare-media animate`).
 pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat, fps: u32) -> Result<()> {
-    let fps = fps.clamp(1, 50);
+    let fps = fps.clamp(1, if format == VideoFormat::Gif { GIF_MAX_FPS } else { 240 });
     let kind = match format {
         VideoFormat::Gif => "gif",
         VideoFormat::Apng => "apng",

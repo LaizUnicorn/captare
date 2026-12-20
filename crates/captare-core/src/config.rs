@@ -775,6 +775,11 @@ pub struct RecordingSettings {
     pub codec: VideoCodec,
     pub fps: u32,
     pub gif_fps: u32,
+    /// Videos are recorded at the refresh rate of the monitor they show (most of), `fps`
+    /// when the system doesn't say it.
+    pub fps_monitor: bool,
+    /// The same for animations (`gif_fps` when unknown; GIF at most 50).
+    pub gif_fps_monitor: bool,
     /// x264/x265 CRF-like quality, lower is better (0-51).
     pub quality: u32,
     pub show_cursor: bool,
@@ -798,7 +803,9 @@ impl Default for RecordingSettings {
             encoder: VideoEncoder::Auto,
             codec: VideoCodec::H264,
             fps: 30,
-            gif_fps: 15,
+            gif_fps: 30,
+            fps_monitor: false,
+            gif_fps_monitor: false,
             quality: 23,
             show_cursor: true,
             record_system_audio: false,

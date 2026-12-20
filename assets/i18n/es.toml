@@ -7582,3 +7582,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Líneas finas entre los píxeles ampliados, como en ShareX. Desactivado: los píxeles se tocan, como en el borde exterior de la lupa redonda"
 
 "Animations" = "Animaciones"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "Monitor actual"
+
+"Current Monitor ({n} Hz)" = "Monitor actual ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "El que se graba"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Fotogramas por segundo. Por encima de la frecuencia de actualización de la pantalla, los fotogramas se repiten y los archivos crecen"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF reproduce como máximo 50 fotogramas por segundo: esta se crea a 50. WebP y APNG admiten cualquier frecuencia"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF reproduce como máximo 50 fotogramas por segundo; WebP y APNG admiten cualquier frecuencia"

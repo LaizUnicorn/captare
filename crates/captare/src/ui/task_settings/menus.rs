@@ -25,6 +25,8 @@ pub(super) enum Pick {
     Beautify,
     /// The service of "Share URL".
     Share,
+    /// The frame rate of videos (false) or animations (true).
+    Fps(bool),
 }
 
 fn kind_of(k: u8) -> DataKind {
@@ -158,6 +160,46 @@ impl TaskWindow {
                     self.choice(name.clone(), c.beautify_preset == name, TaskGroup::Effects, move |c| c.beautify_preset = name.clone())
                 })
                 .collect(),
+            Pick::Fps(gif) => {
+                let r = &c.recording;
+                let (fixed, monitor) = if gif { (r.gif_fps, r.gif_fps_monitor) } else { (r.fps, r.fps_monitor) };
+                let set = move |c: &mut Config, hz: u32, follow: bool| {
+                    if gif {
+                        (c.recording.gif_fps, c.recording.gif_fps_monitor) = (hz, follow);
+                    } else {
+                        (c.recording.fps, c.recording.fps_monitor) = (hz, follow);
+                    }
+                };
+                let rates = if gif { super::pages::ANIMATED_FRAME_RATES } else { super::pages::FRAME_RATES };
+                let mut items: Vec<MenuItem> = rates
+                    .iter()
+                    .map(|&hz| self.choice(trf!("{n} fps", n = hz), !monitor && fixed == hz, TaskGroup::Recording, move |c| set(c, hz, false)))
+                    .collect();
+                let layout = crate::ui::window::known_layout().unwrap_or_default();
+                let known = layout.refresh_rates();
+                if !known.is_empty() {
+                    items.push(MenuItem::Separator);
+                    // The monitor the recording shows (most of), whichever that is.
+                    let current = self.choice(tr("Current Monitor"), monitor, TaskGroup::Recording, move |c| set(c, fixed, true));
+                    items.push(match known.as_slice() {
+                        [(hz, _)] => current.detail(trf!("{n} Hz", n = hz)),
+                        _ => current.detail(tr("The one being recorded")),
+                    });
+                    // Monitors with different rates: each one's rate, kept whatever is recorded.
+                    if known.len() > 1 {
+                        for (hz, m) in known {
+                            let name = if m.description.is_empty() { m.name.clone() } else { m.description.clone() };
+                            let on = !monitor && fixed == hz && !rates.contains(&hz);
+                            items.push(self.choice(trf!("{name}: {n} fps", name = name, n = hz), on, TaskGroup::Recording, move |c| set(c, hz, false)));
+                        }
+                    }
+                }
+                if !monitor && !rates.contains(&fixed) && !items.iter().any(|i| matches!(i, MenuItem::Action(a) if a.checked == Some(true))) {
+                    // A rate set in the configuration file.
+                    items.insert(0, self.choice(trf!("{n} fps", n = fixed), true, TaskGroup::Recording, move |c| set(c, fixed, false)));
+                }
+                items
+            }
             Pick::Share => AppState::get(cx)
                 .registry
                 .share_targets()
