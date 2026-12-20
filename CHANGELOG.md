@@ -3,6 +3,18 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.25 - 2026-12-20
+
+### Improved
+
+- Monochrome tray icon: it turns red while recording and keeps its shape, instead of changing
+  into the colored recording icon
+
+### Fixed
+
+- The monochrome tray icon is exactly the symbol inside the colored one. Its lines were thinner
+  and it was a little larger
+
 ## 0.1.24 - 2026-12-20
 
 ### Added
