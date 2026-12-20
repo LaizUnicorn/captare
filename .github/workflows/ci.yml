@@ -67,7 +67,7 @@ jobs:
           key: codecs-${{ steps.codecs.outputs.key }}
           cache-workspace-crates: true
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256. Text recognition tests need tesseract.
@@ -149,7 +149,7 @@ jobs:
       - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - name: Leave Captare's own crates out of the cache
-        if: github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching'
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: find target/debug/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
@@ -333,7 +333,7 @@ jobs:
           key: codecs-${{ steps.codecs.outputs.key }}
           cache-workspace-crates: true
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # captare-console is the console launcher, installed as captare.com. captare-media is
       # built on its own: built together with captare, its codecs would end up in captare.exe.
       - run: cargo build --release --locked -p captare -p captare-console
@@ -356,7 +356,7 @@ jobs:
             target/Captare-*-x64.msi
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - name: Leave Captare's own crates out of the cache
-        if: github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching'
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: find target/release/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
@@ -384,7 +384,7 @@ jobs:
           key: codecs-${{ steps.codecs.outputs.key }}
           cache-workspace-crates: true
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256.
@@ -488,7 +488,7 @@ jobs:
           if ($workspace -ne 0 -or $LASTEXITCODE -ne 0) { throw "tests failed" }
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - name: Leave Captare's own crates out of the cache
-        if: github.ref == 'refs/heads/main' || github.head_ref == 'ci-caching'
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: find target/debug/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
