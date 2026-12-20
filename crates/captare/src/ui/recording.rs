@@ -329,7 +329,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Target::ActiveWindow => (None, true),
         };
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
-        let names = crate::pipeline::window_names(&task, chosen, cx).await;
+        let names = crate::pipeline::window_names(&task, chosen, None, cx).await;
         let opts = cx.update(|cx| options(gif, region, window, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,

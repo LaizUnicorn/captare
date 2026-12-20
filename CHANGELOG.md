@@ -3,6 +3,16 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- Screenshots of a region, a screen or a monitor are named after the program they show. They
+  were named "captare", after the selection on the screen, when the region was drawn rather
+  than a window clicked
+- Large GIFs and other images over 8 MB show a picture in Home and History instead of an icon.
+  Their thumbnail is made once, from the first frame, also for those already in the history
+
 ## 0.1.25 - 2026-12-20
 
 ### Improved
