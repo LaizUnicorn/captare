@@ -14,6 +14,9 @@ About page and, when there is an update, in the update window.
   Their thumbnail is made once, from the first frame, also for those already in the history
 - Linux: the pop-ups after a recording close by themselves again. Stopping it with the
   recording bar's button left the mouse "over" them, so they waited for it to leave
+- A password-protected archive could say the right password was wrong when the computer was
+  busy, since the time it allows for checking a password was measured right then. It now
+  has a fixed, generous limit
 - "Finishing recording…" closes once the recording is saved, instead of staying under the
   pop-up that says so
 
