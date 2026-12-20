@@ -847,3 +847,95 @@ jobs:
         with:
           files: dist/*
           body_path: notes.md
+
+  # After a release is published: every package is scanned by VirusTotal, one at a time (the
+  # free API allows 4 requests a minute). Each scan is a deployment of the VirusTotal
+  # environment that links to its report, shown on the repository's front page. Needs the
+  # VT_API_KEY repository secret; without it nothing is scanned. A file VirusTotal already
+  # knows (same SHA-256) isn't sent again. Detections don't fail the job: the report shows them.
+  virustotal-key:
+    name: VirusTotal key
+    if: always() && needs.release.result == 'success'
+    needs: [release]
+    runs-on: ubuntu-latest
+    outputs:
+      set: ${{ steps.key.outputs.set }}
+    steps:
+      - id: key
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if [ -n "$VT_API_KEY" ]; then echo set=true >> "$GITHUB_OUTPUT"; else echo "::warning::no VT_API_KEY secret: the packages are not scanned by VirusTotal"; fi
+
+  virustotal:
+    name: VirusTotal (${{ matrix.package }})
+    if: always() && needs.virustotal-key.outputs.set == 'true'
+    needs: [virustotal-key]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { package: Windows installer, file: "Captare-VERSION-setup.exe" }
+          - { package: Windows .msi, file: "Captare-VERSION-x64.msi" }
+          - { package: AppImage, file: "Captare-x86_64.AppImage" }
+          - { package: Flatpak, file: "Captare.flatpak" }
+          - { package: Debian / Ubuntu, file: "captare_VERSION-1_amd64.deb" }
+          - { package: Fedora, file: "captare-VERSION-1.*.x86_64.rpm" }
+          - { package: Arch, file: "captare-VERSION-1-x86_64.pkg.tar.zst" }
+    environment:
+      name: VirusTotal
+      url: ${{ steps.scan.outputs.url }}
+    steps:
+      - name: Download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -eu
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D dist -p "${FILE//VERSION/${GITHUB_REF_NAME#v}}"
+          ls -la dist
+          test "$(ls dist | wc -l)" = 1
+      - name: Scan
+        id: scan
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          set -eu
+          file=$(ls dist/*); name=$(basename "$file")
+          sha=$(sha256sum "$file" | cut -d' ' -f1)
+          # One request to the API; waits a minute and tries again when over the limit.
+          vt() {
+            for try in 1 2 3 4 5; do
+              code=$(curl -sS -o "$RUNNER_TEMP/vt.json" -w '%{http_code}' -H "x-apikey: $VT_API_KEY" "$@") || code=000
+              case $code in 429|000|5??) sleep 60;; *) echo "$code"; return;; esac
+            done
+            echo "$code"
+          }
+          url="https://www.virustotal.com/gui/file/$sha/detection"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          if [ "$(vt "https://www.virustotal.com/api/v3/files/$sha")" = 200 ] && [ "$(jq -r '.data.attributes.last_analysis_date // empty' "$RUNNER_TEMP/vt.json")" != "" ]; then
+            echo "VirusTotal knows $name already"
+          else
+            # Files over 32 MB go to an upload address of their own.
+            upload=https://www.virustotal.com/api/v3/files
+            if [ "$(stat -c %s "$file")" -gt 33554432 ]; then
+              test "$(vt https://www.virustotal.com/api/v3/files/upload_url)" = 200
+              upload=$(jq -r .data "$RUNNER_TEMP/vt.json")
+            fi
+            code=$(vt -F "file=@$file" "$upload")
+            if [ "$code" != 200 ]; then echo "::error::VirusTotal didn't take $name (HTTP $code)"; cat "$RUNNER_TEMP/vt.json"; exit 1; fi
+            analysis=$(jq -r .data.id "$RUNNER_TEMP/vt.json")
+            # The scan takes a few minutes; asked every 30 s, at most 20 minutes.
+            for i in $(seq 1 40); do
+              sleep 30
+              if [ "$(vt "https://www.virustotal.com/api/v3/analyses/$analysis")" = 200 ] && [ "$(jq -r .data.attributes.status "$RUNNER_TEMP/vt.json")" = completed ]; then break; fi
+              if [ "$i" = 40 ]; then echo "::warning::the scan of $name hasn't finished yet; the report will show it: $url"; fi
+            done
+            vt "https://www.virustotal.com/api/v3/files/$sha" > /dev/null
+          fi
+          stats=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious) malicious, \(.suspicious) suspicious, \(.undetected) undetected, \(.harmless) harmless"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
+          echo "$name: ${stats:-scan still running} - $url"
+          printf '### %s\n\n%s\n\n[VirusTotal report](%s)\n' "$name" "${stats:-The scan is still running.}" "$url" >> "$GITHUB_STEP_SUMMARY"
