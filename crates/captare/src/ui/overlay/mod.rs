@@ -389,7 +389,9 @@ pub struct OverlayView {
     focus: FocusHandle,
     /// Last measured bounds of the annotation toolbar (local).
     tb_bounds: Option<Bounds<Pixels>>,
-    /// First frame on screen (drives the fade-in and the marching-ants border).
+    /// Its first frame was drawn.
+    drawn: bool,
+    /// Second frame (drives the fade-in and the marching-ants border).
     shown_at: Option<std::time::Instant>,
     /// A redraw timer is pending (one at a time, only while something animates).
     tick_pending: bool,
@@ -595,7 +597,7 @@ fn open_surfaces(session: &Entity<Session>, cx: &mut App) -> Vec<AnyWindowHandle
             let (session2, mon) = (session2.clone(), mon.clone());
             cx.new(|cx| {
                 cx.observe(&session2, |_, _, cx| cx.notify()).detach();
-                OverlayView { session: session2.clone(), monitor: mon, index, focus, tb_bounds: None, shown_at: None, tick_pending: false }
+                OverlayView { session: session2.clone(), monitor: mon, index, focus, tb_bounds: None, drawn: false, shown_at: None, tick_pending: false }
             })
         }) {
             Ok(h) => {

@@ -148,6 +148,8 @@ fn options(bounds: Bounds<Pixels>, display_id: Option<gpui::DisplayId>) -> Windo
         is_minimizable: false,
         display_id,
         app_id: Some(captare_core::APP_ID.to_string()),
+        // It never has the focus, and gpui draws such windows at 30 frames a second.
+        inactive_frame_interval: None,
         #[cfg(windows)]
         windows_window_background: gpui::WindowsWindowBackground::Transparent,
         window_decorations: Some(gpui::WindowDecorations::Client),

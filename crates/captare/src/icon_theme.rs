@@ -189,6 +189,7 @@ pub fn names(name: &str) -> &'static [&'static str] {
         "qr" => &["view-barcode-qr", "view-barcode"],
         "check" => &["dialog-ok-apply", "dialog-ok", "checkmark"],
         "close" => &["window-close", "dialog-close"],
+        "archive" => &["application-x-archive", "package-x-generic"],
         "color" => &["color-picker", "color-picker-white"],
         "palette" => &["color-management", "preferences-desktop-color"],
         "ruler" => &["measure", "kruler"],

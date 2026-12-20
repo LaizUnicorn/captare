@@ -12,6 +12,11 @@ About page and, when there is an update, in the update window.
   the recording bar too on KDE Plasma 6.6 and later, which leaves both out of the video. Other
   desktops can't do that, so there the outline only goes around regions
 
+### Improved
+
+- The capture overlay's fades and the capture flash move with every frame of the display. The
+  flash was held to 30 frames a second, and the fades skipped frames
+
 ### Fixed
 
 - KDE Plasma: the capture overlay appears at once, as on Windows. Plasma zoomed it in and out
@@ -20,6 +25,11 @@ About page and, when there is an update, in the update window.
   the main screen and then jumped to the one under the mouse
 - KDE Plasma: after an update the taskbar shows Captare's current icon. The panel kept the old
   drawing in memory, and a copy in your own icon folder went before the new one
+- Tray menu: "Quit Captare" has its X icon, and on Linux "Archive…" has an icon too
+- Linux: the small icons, for panels and menus, are the Windows ones. They had been redrawn with
+  slightly different lines
+- Linux: the tray icon is the one Windows shows, also while recording. The panel took it from
+  the installed icon files and could go on showing an old one
 
 ## 0.1.23 - 2026-12-19
 

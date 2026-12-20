@@ -48,7 +48,9 @@ impl Render for OverlayView {
             let _ = window.drop_image(img);
         }
         let theme = Theme::get(cx).clone();
-        let shown_at = *self.shown_at.get_or_insert_with(std::time::Instant::now);
+        // The fade starts with the second frame: the first one brings the screenshot to the
+        // graphics card, which can take longer than the whole fade.
+        let shown_at = if std::mem::replace(&mut self.drawn, true) { *self.shown_at.get_or_insert_with(std::time::Instant::now) } else { std::time::Instant::now() };
         let s = self.session.read(cx);
         if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_FRAMES) {
             static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -213,7 +215,6 @@ impl Render for OverlayView {
         // draw once and wait for the next change.
         let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
-        let animating = fading || ants;
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
 
@@ -560,14 +561,15 @@ impl Render for OverlayView {
         if grabbing {
             root = root.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand));
         }
-        // Keep redrawing while something moves: ~60 fps for the fades, fewer frames for the
-        // slow crawl of the dashes alone (same speed, pattern and direction); idle overlays
-        // draw nothing.
-        if animating && !self.tick_pending {
+        // Keep redrawing while something moves: with every frame of the display for the fades
+        // (a timer beside the display's own pace skips some), fewer frames for the slow crawl
+        // of the dashes alone (same speed, pattern and direction); idle overlays draw nothing.
+        if fading {
+            window.request_animation_frame();
+        } else if ants && !self.tick_pending {
             self.tick_pending = true;
-            let every = if fading { 16 } else { ANTS_FRAME_MS };
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(every)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(ANTS_FRAME_MS)).await;
                 let _ = this.update(cx, |v, cx| {
                     v.tick_pending = false;
                     cx.notify();

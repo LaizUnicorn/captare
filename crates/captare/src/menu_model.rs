@@ -720,6 +720,8 @@ mod tests {
         icons.extend(HotkeyAction::all().iter().map(action_icon));
         for i in icons {
             assert!(dir.join(format!("{i}.svg")).is_file(), "no icon {i}");
+            // The tray menu on Linux asks the desktop for it by name.
+            assert!(!crate::icon_theme::names(i).is_empty(), "no desktop icon for {i}");
         }
     }
 
