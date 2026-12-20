@@ -1,7 +1,7 @@
 //! Procedurally drawn application/tray icon (so the binary works before the icon theme
 //! files are installed). One design on every system, `assets/icons/captare.svg`: captare.ico
-//! is made from the same drawing, and 16-48 px have whole-pixel versions of it
-//! (`assets/icons/captare-N.svg`).
+//! is made from the same drawing, and Linux has its 16-48 px versions, with their bolder lines,
+//! as files (`assets/icons/captare-N.svg`).
 
 use image::{Rgba, RgbaImage};
 
@@ -211,25 +211,24 @@ pub fn draw_mono(size: u32, color: [u8; 3]) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    /// The per-size SVGs installed on Linux show exactly what Captare draws at that size (and
-    /// puts in the Windows tray), and the arms of neighbouring corners don't touch.
+    /// The icons installed on Linux are the Windows icon (packaging/windows/icon.svg with the
+    /// line widths captare.ico has at that size), and Captare draws the same mark: the arms of
+    /// neighbouring corners never touch.
     #[test]
-    fn installed_icons_are_the_drawn_one() {
+    fn linux_icons_are_the_windows_icon() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let drawing = |svg: &str| svg.lines().filter(|l| ["<path", "<rect", "<circle", "<stop", "stroke-width"].iter().any(|t| l.contains(t))).map(String::from).collect::<Vec<_>>();
+        let windows = std::fs::read_to_string(format!("{root}packaging/windows/icon.svg")).unwrap();
         for size in [16u32, 22, 24, 32, 48] {
+            let (_, _, stroke, radius) = super::geometry(size);
+            let svg = std::fs::read_to_string(format!("{root}assets/icons/captare-{size}.svg")).unwrap();
+            assert_eq!(drawing(&svg), drawing(&windows.replace("STROKE", &stroke.to_string()).replace("RADIUS", &radius.to_string())), "{size} px");
+            assert!(svg.contains(&format!("width=\"{size}\" height=\"{size}\" viewBox=\"0 0 64 64\"")), "{size} px");
             let img = super::draw(size, false);
             let white = |x: u32, y: u32| img.get_pixel(x, y).0 == [255, 255, 255, 255];
-            // Along the top-left corner: where the arm starts, its thickness and its end.
             let a = (0..size).find(|&x| white(x, x)).unwrap();
-            let t = (a..size).find(|&x| !white(x, x)).unwrap();
             let e = (a..size).find(|&x| !white(x, a)).unwrap();
-            let (fa, ft, fe) = (size - a, size - t, size - e);
-            assert!(e < fe, "{size} px: the arms touch");
-            let path = format!(
-                "M{a} {a} {e} {a} {e} {t} {t} {t} {t} {e} {a} {e}ZM{a} {fa} {e} {fa} {e} {ft} {t} {ft} {t} {fe} {a} {fe}ZM{fa} {a} {fe} {a} {fe} {t} {ft} {t} {ft} {e} {fa} {e}ZM{fa} {fa} {fe} {fa} {fe} {ft} {ft} {ft} {ft} {fe} {fa} {fe}Z"
-            );
-            let svg = std::fs::read_to_string(format!("{root}assets/icons/captare-{size}.svg")).unwrap();
-            assert!(svg.contains(&path), "captare-{size}.svg should have {path}");
+            assert!(e < size - e, "{size} px: the arms touch");
             if let Some(dir) = std::env::var_os("CAPTARE_ICON_PNG_DIR") {
                 img.save(std::path::Path::new(&dir).join(format!("icon-{size}.png"))).unwrap();
             }

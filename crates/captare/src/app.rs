@@ -164,6 +164,8 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         // The first start after installing or updating opens the window, whatever
         // "Start Minimized to Tray" says, so a new install doesn't seem to do nothing.
         let first_run = crate::updater::first_run_of_this_version();
+        #[cfg(target_os = "linux")]
+        crate::icon_refresh::start(cx);
         crate::updater::start(cx);
         crate::media::remove_old_ffmpeg();
         ui::recording::warm_up(cx);

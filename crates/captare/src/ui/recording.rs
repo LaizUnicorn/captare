@@ -360,6 +360,9 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before the countdown");
             return crate::command::reply(reply, Reply::cancelled());
         }
+        // The window picked in the portal's dialog (Wayland): where it is isn't known.
+        #[cfg(target_os = "linux")]
+        let window = window || (region.is_none() && prepared.area().is_none() && captare_capture::session_kind() == captare_capture::SessionKind::Wayland);
         // What the video shows (for keeping the bar out of it where it can't be hidden):
         // the region, the shared screen, or (X11) every screen. Unknown for a window.
         let recorded = region.or_else(|| prepared.area()).or_else(|| if window { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
@@ -368,9 +371,34 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             (r.countdown.min(30), r.max_duration)
         });
         let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
+        // Whether windows can be left out of the video: always on Windows, on Linux the desktop
+        // says (KDE Plasma 6.6 and later).
+        #[cfg(target_os = "linux")]
+        let hidden = cx.background_spawn(async { captare_capture::can_hide_from_recording() }).await;
+        #[cfg(not(target_os = "linux"))]
+        let hidden = cfg!(windows);
         // The bar (with the countdown and Cancel) and the border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
-        let (bar, borders) = cx.update(|cx| (open_bar(region, recorded, slot.clone(), gif, max, starts_at, cx), open_borders(region, window, cx)));
+        #[allow(unused_mut)]
+        let (mut bar, mut borders) = cx.update(|cx| (open_bar(region, recorded, hidden, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, hidden, cx)));
+        // Before anything is recorded: a window that can't be left out after all is put where
+        // it isn't in the video, or closed.
+        #[cfg(target_os = "linux")]
+        if hidden {
+            let sizes = cx.update(|cx| {
+                let windows = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.iter().copied().map(Into::into));
+                windows.filter_map(|h| h.update(cx, |_, w, _| w.bounds().size).ok()).map(|s| (f32::from(s.width).round() as i32, f32::from(s.height).round() as i32)).collect::<Vec<_>>()
+            });
+            if cx.background_spawn(async move { captare_capture::hide_from_recording(&sizes) }).await {
+                log::debug!("{t}the recording bar and outline are left out of the video");
+            } else {
+                log::warn!("{t}the desktop didn't leave the recording bar and outline out of the video; they are kept outside what is recorded");
+                (bar, borders) = cx.update(|cx| {
+                    close_windows(bar, std::mem::take(&mut borders), cx);
+                    (open_bar(region, recorded, false, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, false, cx))
+                });
+            }
+        }
         let shown = borders.clone();
         let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, shown.clone(), cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
@@ -821,9 +849,10 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
     }
 }
 
-/// `recorded`: what the video shows (logical), when known.
+/// `recorded`: what the video shows (logical), when known. `hidden`: the bar is left out of the
+/// video wherever it is.
 #[allow(clippy::too_many_arguments)]
-fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
+fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
     // Videos have the sound button too.
     let w = if gif { 260.0 } else { 300.0 };
     let h = 44.0;
@@ -862,10 +891,10 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
     };
     #[cfg(target_os = "linux")]
     let mut disp = disp;
-    // Linux can't leave the bar out of the video: put it on a monitor that isn't recorded,
-    // or show none. (Window units are logical units on Linux.)
+    // Where the desktop can't leave the bar out of the video: put it on a monitor that isn't
+    // recorded, or show none. (Window units are logical units on Linux.)
     #[cfg(target_os = "linux")]
-    if let (Some(area), Some(layout)) = (recorded, crate::ui::window::known_layout()) {
+    if !hidden && let (Some(area), Some(layout)) = (recorded, crate::ui::window::known_layout()) {
         let bar = Rect::new(x.floor() as i32, y.floor() as i32, w.ceil() as i32, h.ceil() as i32);
         match bar_spot(&layout.monitors, area, bar) {
             Spot::Keep => {}
@@ -884,7 +913,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = recorded;
+    let _ = (recorded, hidden);
     // On Wayland compositors without layer-shell (GNOME) the bar is a plain undecorated
     // window placed by the compositor; on X11 an override-redirect popup at (x, y).
     #[allow(unused_mut)]
@@ -895,7 +924,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
         let ox = disp.map(|b| f32::from(b.origin.x)).unwrap_or(0.0);
         let oy = disp.map(|b| f32::from(b.origin.y)).unwrap_or(0.0);
         kind = WindowKind::LayerShell(LayerShellOptions {
-            namespace: "captare-recording".into(),
+            namespace: captare_capture::layer_namespace("captare-recording"),
             layer: Layer::Overlay,
             anchor: Anchor::TOP | Anchor::LEFT,
             exclusive_zone: None,
@@ -961,27 +990,110 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, slot: Slot, gif: bool,
 
 /// The frame around what is recorded: gold during the countdown and while paused,
 /// red while recording. Click-through and left out of the video.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Border {
     waiting: bool,
     paused: bool,
+    /// The sides it has: left, top, right, bottom.
+    sides: [bool; 4],
 }
 
 /// Width of the frame, drawn just outside the region (inside at the edge of the screen).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const BORDER: f32 = 3.0;
 
 impl Render for Border {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
         let c = if self.waiting || self.paused { t.warning } else { t.danger };
-        div().size_full().border(px(BORDER)).border_color(c)
+        let [l, t, r, b] = self.sides.map(|on| px(if on { BORDER } else { 0.0 }));
+        div().size_full().border_l(l).border_t(t).border_r(r).border_b(b).border_color(c)
     }
 }
 
 /// The frame around the region, or with none one on every monitor (the whole screen is
 /// recorded). A `window` has none: it can move.
-fn open_borders(region: Option<Rect>, window: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+///
+/// Linux: only the recorded monitors have one, and where the desktop can't leave it out of the
+/// video (`hidden` is false) only what is outside the recorded area is drawn.
+#[cfg(target_os = "linux")]
+fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+    // Only these surfaces let the mouse through to the programs under them.
+    if window || !captare_capture::has_layer_shell() {
+        return Vec::new();
+    }
+    let (Some(area), Some(layout)) = (region.or(recorded), crate::ui::window::known_layout()) else { return Vec::new() };
+    let opened: Vec<_> = layout
+        .monitors
+        .iter()
+        .filter_map(|m| {
+            let (part, sides) = outline(area, m.logical, hidden)?;
+            open_border(part, sides, m, cx)
+        })
+        .collect();
+    log::debug!("recording outline on {} screen(s)", opened.len());
+    opened
+}
+
+/// The part of the frame around `area` on a monitor, and which of its sides (left, top, right,
+/// bottom) are there. Outside `area`, a pixel away from it: with a fractional scale the video's
+/// edge lies within a pixel. Along an edge of the monitor with no room outside, the side goes
+/// inside, which only a frame that is left out of the video (`hidden`) can do.
+#[cfg(any(target_os = "linux", test))]
+fn outline(area: Rect, monitor: Rect, hidden: bool) -> Option<(Rect, [bool; 4])> {
+    area.intersect(&monitor)?;
+    let width = BORDER as i32;
+    let room = width + 1;
+    let part = Rect::new(area.x - room, area.y - room, area.w + 2 * room, area.h + 2 * room).intersect(&monitor)?;
+    // `gap`: from the monitor's edge to the area's, negative when the area goes on past it.
+    let side = |gap: i32| gap >= width || (hidden && gap >= 0);
+    let sides = [side(area.x - monitor.x), side(area.y - monitor.y), side(monitor.right() - area.right()), side(monitor.bottom() - area.bottom())];
+    sides.contains(&true).then_some((part, sides))
+}
+
+#[cfg(target_os = "linux")]
+fn open_border(r: Rect, sides: [bool; 4], m: &captare_core::Monitor, cx: &mut App) -> Option<WindowHandle<Border>> {
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    let f = |n: i32| px(n as f32);
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(crate::ui::window::window_area(m, r))),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::LayerShell(LayerShellOptions {
+            namespace: captare_capture::layer_namespace("captare-outline"),
+            layer: Layer::Overlay,
+            anchor: Anchor::TOP | Anchor::LEFT,
+            // -1: measured from the monitor's edge, not from a panel's.
+            exclusive_zone: Some(px(-1.0)),
+            exclusive_edge: None,
+            margin: Some((f(r.y - m.logical.y), px(0.0), px(0.0), f(r.x - m.logical.x))),
+            keyboard_interactivity: KeyboardInteractivity::None,
+        }),
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        app_id: Some(captare_core::APP_ID.to_string()),
+        display_id: crate::ui::overlay::match_display(&cx.displays(), m),
+        linux_window_background: gpui::LinuxWindowBackground::Transparent,
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..Default::default()
+    };
+    match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides })) {
+        Ok(h) => {
+            // The mouse goes through to the programs under it.
+            let _ = h.update(cx, |_, window, _| window.set_input_region(Some(&[])));
+            Some(h)
+        }
+        Err(e) => {
+            log::debug!("no recording outline on {}: {e:#}", m.name);
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_borders(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
     let areas = match region {
         Some(r) => vec![r],
         None if window => Vec::new(),
@@ -990,8 +1102,9 @@ fn open_borders(region: Option<Rect>, window: bool, cx: &mut App) -> Vec<WindowH
     areas.into_iter().filter_map(|r| open_border(r, cx)).collect()
 }
 
-/// Windows only: elsewhere the windows could not be made click-through and kept out of
-/// the recording.
+/// Not on macOS, where the windows could not be made click-through and kept out of the
+/// recording.
+#[cfg(not(target_os = "linux"))]
 fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
     #[cfg(windows)]
     {
@@ -1024,7 +1137,7 @@ fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
-        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false })) {
+        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides: [true; 4] })) {
             Ok(h) => {
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                     cx.spawn(async move |_| captare_capture::passive_frame(hwnd, r, BORDER)).detach();
@@ -1121,6 +1234,34 @@ mod tests {
         // A free primary screen comes first.
         let third = monitor("HDMI-1", Rect::new(-1920, 0, 1920, 1080), false);
         assert_eq!(bar_spot(&[third, left.clone(), right], left.logical, bar), Spot::Move(2));
+    }
+
+    #[test]
+    fn the_outline_stays_out_of_the_video() {
+        let (left, right) = (Rect::new(0, 0, 1536, 864), Rect::new(1536, 0, 1536, 864));
+        let all = [true; 4];
+        // A region in the middle: around it, on its monitor only.
+        let r = Rect::new(100, 200, 800, 600);
+        for hidden in [false, true] {
+            assert_eq!(outline(r, left, hidden), Some((Rect::new(96, 196, 808, 608), all)));
+            assert_eq!(outline(r, right, hidden), None);
+        }
+        // Against the left and top edges: those sides only where the video doesn't show them,
+        // and never on the monitor beside it.
+        let r = Rect::new(1536, 0, 400, 300);
+        assert_eq!(outline(r, right, true), Some((Rect::new(1536, 0, 404, 304), all)));
+        assert_eq!(outline(r, right, false), Some((Rect::new(1536, 0, 404, 304), [false, false, true, true])));
+        assert_eq!(outline(r, left, true), None);
+        // Just enough room for a side.
+        assert_eq!(outline(Rect::new(3, 2, 400, 300), left, false).map(|o| o.1), Some([true, false, true, true]));
+        // Over both monitors: no line where they meet.
+        let r = Rect::new(1400, 100, 400, 300);
+        assert_eq!(outline(r, left, true), Some((Rect::new(1396, 96, 140, 308), [true, true, false, true])));
+        assert_eq!(outline(r, right, true), Some((Rect::new(1536, 96, 268, 308), [false, true, true, true])));
+        // A whole screen: along its edges, or not at all.
+        assert_eq!(outline(left, left, true), Some((left, all)));
+        assert_eq!(outline(left, left, false), None);
+        assert_eq!(outline(left, right, true), None);
     }
 
     #[test]

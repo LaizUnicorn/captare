@@ -103,6 +103,15 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   The recording bar is a normal undecorated window (placed by Mutter). Mutter offers no
   server-side decorations, so Captare **draws its own title bars** there (see
   "Window decorations" below).
+- **Recording bar and outline**: both must stay out of the video. KDE Plasma 6.6 and later
+  (Wayland) can leave windows out of a recording (KWin's `excludeFromCapture`, set by a short
+  script), so they show as on Windows. On the other Wayland desktops with layer-shell the
+  outline goes around a region, one pixel away from it, and full-screen recordings have none;
+  the bar goes to a monitor that isn't recorded, or is left out. GNOME (Wayland) and X11 have no
+  outline: Captare can't make a window there that lets the mouse through.
+- **Opening animations (KDE)**: KWin zooms in every window whose type it doesn't know. Captare's
+  layer-shell surfaces therefore use the namespace `utility` on KDE, the type that just
+  appears; elsewhere their names start with `captare-`.
 - **Window places (Wayland)**: windows open at the size they were left at everywhere, but
   a Wayland program can't choose or read where its windows are. On KDE Plasma a small KWin
   script, loaded while Captare runs, puts them back where they were. On the other Wayland

@@ -23,6 +23,8 @@ mod debug_hooks;
 mod diagnostics;
 mod headless;
 mod icon;
+#[cfg(target_os = "linux")]
+mod icon_refresh;
 mod icon_theme;
 mod images;
 mod import;

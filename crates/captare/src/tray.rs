@@ -292,20 +292,12 @@ fn remember_activation_token() {
             "Captare".into()
         }
         fn icon_name(&self) -> String {
-            // The monochrome icon is sent only as pixmaps drawn in the panel's text color:
-            // a running Plasma caches icon-theme lookups, so a newly installed
-            // `…-symbolic` name resolves to the colored icon until the next login.
-            match (self.recording, self.mono) {
-                (true, _) => "media-record".into(),
-                // The badge is drawn into the pixmaps, which panels use without a name.
-                (false, _) if crate::icon::badge_on() => String::new(),
-                (false, Some(_)) => String::new(),
-                (false, None) => captare_core::APP_ID.into(),
-            }
+            // No name, so panels use the pixmaps: the very icons Captare draws on Windows. A
+            // name is looked up in the icon theme, and a running Plasma goes on showing the
+            // file it found there before an update.
+            String::new()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            // The monochrome icon itself, or a fallback for the colored one when the icon
-            // theme lacks it (not installed yet).
             crate::icon::tray_pixmaps(self.recording, self.mono)
         }
         fn tool_tip(&self) -> ksni::ToolTip {

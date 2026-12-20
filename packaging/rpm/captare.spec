@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.23
+Version:        0.1.24
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -67,6 +67,9 @@ cargo test --release --locked --workspace
 %install
 DESTDIR=%{buildroot} CAPTARE_BIN=target/release/captare scripts/install.sh %{_prefix}
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Captare.desktop
+# Executable (KDE asks for that) only in the package: rpm's shebang check reads every file that
+# is executable here as a script and warns about this one.
+chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 
 %files
 %license %{_datadir}/licenses/captare/LICENSE
@@ -81,13 +84,16 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.captare.Cap
 %{_datadir}/icons/hicolor/scalable/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/*x*/apps/io.github.captare.Captare.svg
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.captare.Captare-symbolic.svg
-%{_datadir}/kio/servicemenus/captare.desktop
+%attr(755,root,root) %{_datadir}/kio/servicemenus/captare.desktop
 %{_datadir}/bash-completion/completions/captare
 %{_datadir}/zsh/site-functions/_captare
 %{_datadir}/fish/vendor_completions.d/captare.fish
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sun Dec 20 2026 Captare contributors - 0.1.24-1
+- KDE Plasma and other Linux desktops: recording outline and bar, steady capture overlay, current icon
+
 * Sat Dec 19 2026 Captare contributors - 0.1.23-1
 - Favorites on Home and in the Archive window; erase button in every search box
 

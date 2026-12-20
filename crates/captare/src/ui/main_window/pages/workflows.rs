@@ -132,7 +132,7 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::ToggleHotkeys => "keyboard",
         A::ActionsToolbar => "toolbar",
         A::RunWorkflow(_) => "workflow",
-        A::Exit => "window-close",
+        A::Exit => "close",
         _ => "image",
     }
 }
