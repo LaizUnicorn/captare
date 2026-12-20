@@ -331,6 +331,10 @@ request:
    Flatpak, AppImage and both Windows installers) and started. The `.msi` is also
    uninstalled again, to check it leaves nothing behind.
 
+The tests and the Windows package reuse the dependencies and codecs compiled by the last run
+on `main`, so only what changed is compiled again. The packages of a release are always
+compiled from scratch.
+
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.
 
