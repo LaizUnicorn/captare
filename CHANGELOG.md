@@ -5,6 +5,14 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- Single keys on the recording bar, like the capture overlay's: click the bar, then P or
+  Space pauses and resumes, S or Enter stops and saves, Esc discards (or cancels the
+  countdown), M switches the sound and F opens the frame rates. The bar's tooltips show
+  them. The bar only takes the keys once clicked, so typing in the recorded program is
+  never caught
+
 ### Removed
 
 - The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools

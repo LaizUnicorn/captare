@@ -80,6 +80,19 @@ pub fn tool_button(name: &'static str, tooltip: &'static str, selected: bool, th
     if selected { b.bg(theme.selection_bg()).border_1().border_color(with_alpha(theme.accent, 0.7)) } else { b }
 }
 
+/// `tip` with the key that does the same, as "Pause (P)". Each pair is made once and
+/// kept: tooltips need text that lives on, and there are only a few such pairs.
+pub fn with_key(tip: &'static str, key: &'static str) -> &'static str {
+    static MADE: std::sync::Mutex<Vec<(&'static str, &'static str, &'static str)>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut made) = MADE.lock() else { return tip };
+    if let Some(&(.., s)) = made.iter().find(|(t, k, _)| std::ptr::eq(*t, tip) && *k == key) {
+        return s;
+    }
+    let s: &'static str = Box::leak(format!("{tip} ({key})").into_boxed_str());
+    made.push((tip, key, s));
+    s
+}
+
 pub fn tooltip_text(text: &'static str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     move |_, cx| cx.new(|_| Tooltip(text)).into()
 }
