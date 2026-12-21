@@ -1238,3 +1238,279 @@ fn custom_uploaders_follow_to_the_result_page() {
         }
     }
 }
+
+// ------------------------------------------------------------------------------ managing uploads
+
+use crate::remote::{self, Done, Remote, RemoteAction};
+
+/// An upload as History keeps it: its link and handle.
+fn kept(url: &str, pairs: &[(&str, &str)]) -> Remote {
+    Remote { url: Some(url.into()), handle: remote::handle(pairs.iter().map(|(k, v)| (*k, Some(v.to_string())))), ..Remote::default() }
+}
+
+fn act(id: &str, env: &Env, r: &Remote, a: RemoteAction) -> anyhow::Result<Done> {
+    let reg = Registry::new(vec![]);
+    assert!(remote::actions(&reg, id, r).contains(&a), "{id} does not offer {a:?} for {r:?}");
+    remote::run(&reg, id, &env.ctx(), r, a)
+}
+
+#[test]
+fn imgur_keeps_its_delete_hash_and_deletes_with_it() {
+    let (base, rx) = serve(2, |r| match r.method.as_str() {
+        "DELETE" => Reply::ok(r#"{"success":true,"status":200,"data":true}"#),
+        _ => Reply::ok(r#"{"success":true,"data":{"id":"abc","link":"https://i.imgur.com/abc.png","deletehash":"DH"}}"#),
+    });
+    let env = env_with(&base, &[], &[("imgur.client_id", "CID")]);
+    let up = run("imgur", &env, &png()).unwrap();
+    assert_eq!((up.uploader.as_str(), up.handle.get("deletehash").and_then(|v| v.as_str())), ("imgur", Some("DH")));
+    rx.recv().unwrap();
+    let r = Remote { url: up.url, handle: up.handle, ..Remote::default() };
+    assert_eq!(act("imgur", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("DELETE", "/3/image/DH"));
+    assert_eq!(req.header("authorization"), Some("Client-ID CID"));
+}
+
+#[test]
+fn older_imgur_and_0x0_entries_delete_from_their_links() {
+    // Already gone counts as deleted.
+    let (base, rx) = serve(1, |_| Reply { status: 404, headers: vec![], body: "{}".into() });
+    let env = env_with(&base, &[], &[("imgur.client_id", "CID")]);
+    let r = Remote { url: Some("https://i.imgur.com/a.png".into()), deletion_url: Some("https://imgur.com/delete/OLD1".into()), ..Remote::default() };
+    assert_eq!(act("imgur", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().path, "/3/image/OLD1");
+    // 0x0.st: the token goes only to the file's own link.
+    let (base, rx) = serve(1, |_| Reply::ok(""));
+    let r = Remote { url: Some(format!("{base}/x.png")), deletion_url: Some(format!("{base}/x.png#token=T%2B1")), ..Remote::default() };
+    assert_eq!(act("0x0", &Env::new(), &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("POST", "/x.png"));
+    let f = form(&req);
+    assert_eq!((get(&f, "token").as_deref(), get(&f, "delete").as_deref()), (Some("T+1"), Some("")));
+}
+
+#[test]
+fn catbox_deletes_only_what_the_account_uploaded() {
+    let (base, rx) = serve(2, |_| Reply::ok("Files successfully deleted."));
+    let env = env_with(&base, &[], &[("catbox.userhash", "UH")]);
+    // Anonymous uploads can't be deleted.
+    assert!(remote::actions(&Registry::new(vec![]), "catbox", &kept("https://files.catbox.moe/a.png", &[("file", "a.png")])).is_empty());
+    let r = kept("https://files.catbox.moe/a.png", &[("file", "a.png"), ("account", "1")]);
+    assert_eq!(act("catbox", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!(req.path, "/user/api.php");
+    let p = parts(&req);
+    assert_eq!((text_part(&p, "reqtype"), text_part(&p, "userhash"), text_part(&p, "files")), ("deletefiles".into(), "UH".into(), "a.png".into()));
+    drop(rx);
+    let (base, _rx) = serve(1, |_| Reply::ok("File doesn't belong to you."));
+    let env = env_with(&base, &[], &[("catbox.userhash", "UH")]);
+    let e = act("catbox", &env, &r, RemoteAction::Delete).unwrap_err().to_string();
+    assert!(e.contains("belong"), "{e}");
+}
+
+#[test]
+fn pastes_delete_with_their_ids() {
+    // Gist
+    let (base, rx) = serve(1, |_| Reply { status: 204, headers: vec![], body: String::new() });
+    let env = env_with(&base, &[("api_url", base.as_str())], &[("gist.access_token", "GT")]);
+    let r = kept("https://gist.github.com/someone/abc123", &[]);
+    assert_eq!(act("gist", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str(), req.header("authorization")), ("DELETE", "/gists/abc123", Some("Bearer GT")));
+    // paste.rs: the id is the link's last part, without the extension.
+    let (base, rx) = serve(1, |_| Reply::ok(""));
+    let env = env_with(&base, &[], &[]);
+    assert_eq!(act("paste_rs", &env, &kept("https://paste.rs/Xy7.txt", &[]), RemoteAction::Delete).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().path, "/Xy7");
+    // Paste.ee
+    let (base, rx) = serve(1, |_| Reply::ok(r#"{"success":true}"#));
+    let env = env_with(&base, &[], &[("paste_ee.api_key", "PK")]);
+    assert_eq!(act("paste_ee", &env, &kept("https://paste.ee/p/q1", &[("id", "q1")]), RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.path.as_str(), req.header("x-auth-token")), ("/v1/pastes/q1", Some("PK")));
+    // Pastebin: only pastes made signed in.
+    let (base, rx) = serve(2, |_| Reply::ok("Paste Removed"));
+    let env = env_with(&base, &[], &[("pastebin.dev_key", "DK"), ("pastebin.user_key", "UK")]);
+    assert!(remote::actions(&Registry::new(vec![]), "pastebin", &kept("https://pastebin.com/K1", &[("key", "K1")])).is_empty());
+    assert_eq!(act("pastebin", &env, &kept("https://pastebin.com/K1", &[("key", "K1"), ("account", "1")]), RemoteAction::Delete).unwrap(), Done::Done);
+    let f = form(&rx.recv().unwrap());
+    assert_eq!((get(&f, "api_option").as_deref(), get(&f, "api_paste_key").as_deref(), get(&f, "api_user_key").as_deref()), (Some("delete"), Some("K1"), Some("UK")));
+}
+
+#[test]
+fn privatebin_deletes_on_the_pastes_own_server_and_keeps_the_password_home() {
+    let (base, rx) = serve(2, |_| Reply::ok(r#"{"status":0,"id":"P1"}"#));
+    // An older entry: the id and token come from its deletion link.
+    let r = Remote { url: Some(format!("{base}/?P1#key")), deletion_url: Some(format!("{base}/?pasteid=P1&deletetoken=DT")), ..Remote::default() };
+    let env = env_with(&base, &[("url", &format!("{base}/")), ("username", "me")], &[("privatebin.password", "pw")]);
+    assert_eq!(act("privatebin", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!(json(&req), serde_json::json!({"pasteid": "P1", "deletetoken": "DT"}));
+    assert_eq!(req.header("x-requested-with"), Some("JSONHttpRequest"));
+    assert!(req.header("authorization").is_some(), "the configured server gets its password");
+    // A paste on another server never gets the configured server's password.
+    let env = env_with(&base, &[("url", "https://other.example/"), ("username", "me")], &[("privatebin.password", "pw")]);
+    act("privatebin", &env, &r, RemoteAction::Delete).unwrap();
+    assert_eq!(rx.recv().unwrap().header("authorization"), None);
+}
+
+#[test]
+fn short_links_delete_and_count_clicks() {
+    // Kutt
+    let (base, rx) = serve(2, |r| if r.method == "DELETE" { Reply::ok(r#"{"message":"Deleted"}"#) } else { Reply::ok(r#"{"total":42}"#) });
+    let env = env_with(&base, &[("instance", base.as_str())], &[("kutt.api_key", "KK")]);
+    let r = kept("https://kutt.it/ab", &[("id", "u-1")]);
+    assert_eq!(act("kutt", &env, &r, RemoteAction::Clicks).unwrap(), Done::Clicks(42));
+    let req = rx.recv().unwrap();
+    assert_eq!((req.path.as_str(), req.header("x-api-key")), ("/api/v2/links/u-1/stats", Some("KK")));
+    assert_eq!(act("kutt", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().method, "DELETE");
+    // Bitly: edited links can't be deleted.
+    let (base, rx) = serve(2, |r| if r.method == "DELETE" { Reply { status: 403, headers: vec![], body: r#"{"message":"FORBIDDEN"}"#.into() } } else { Reply::ok(r#"{"total_clicks":7}"#) });
+    let env = env_with(&base, &[], &[("bitly.access_token", "BT")]);
+    let r = kept("https://bit.ly/abc", &[("id", "bit.ly/abc")]);
+    assert_eq!(act("bitly", &env, &r, RemoteAction::Clicks).unwrap(), Done::Clicks(7));
+    assert!(rx.recv().unwrap().path.starts_with("/v4/bitlinks/bit.ly/abc/clicks/summary"));
+    let e = act("bitly", &env, &r, RemoteAction::Delete).unwrap_err().to_string();
+    assert!(e.contains("never edited"), "{e}");
+    rx.recv().unwrap();
+    // Shlink
+    let (base, rx) = serve(2, |r| if r.method == "DELETE" { Reply { status: 422, headers: vec![], body: "{}".into() } } else { Reply::ok(r#"{"visitsSummary":{"total":3}}"#) });
+    let env = env_with(&base, &[("instance", base.as_str())], &[("shlink.api_key", "SK")]);
+    let r = kept("https://s.example/c1", &[("code", "c1"), ("domain", "s.example")]);
+    assert_eq!(act("shlink", &env, &r, RemoteAction::Clicks).unwrap(), Done::Clicks(3));
+    assert_eq!(rx.recv().unwrap().path, "/rest/v3/short-urls/c1?domain=s.example");
+    assert!(act("shlink", &env, &r, RemoteAction::Delete).unwrap_err().to_string().contains("keeps this link"));
+    rx.recv().unwrap();
+    // YOURLS: clicks only, from an older entry's short link.
+    let (base, rx) = serve(1, |_| Reply::ok(r#"{"link":{"clicks":"12"}}"#));
+    let env = env_with(&base, &[("instance", base.as_str())], &[("yourls.signature", "SIG")]);
+    let r = Remote { short_url: Some("https://sho.rt/kw".into()), ..Remote::default() };
+    assert_eq!(remote::actions(&Registry::new(vec![]), "yourls", &r), vec![RemoteAction::Clicks]);
+    assert_eq!(act("yourls", &env, &r, RemoteAction::Clicks).unwrap(), Done::Clicks(12));
+    let f = form(&rx.recv().unwrap());
+    assert_eq!((get(&f, "action").as_deref(), get(&f, "shorturl").as_deref()), (Some("url-stats"), Some("kw")));
+}
+
+#[test]
+fn cloud_drives_stop_sharing_and_delete() {
+    // Dropbox: a link already ended counts as done.
+    let (base, rx) = serve(1, |_| Reply { status: 409, headers: vec![], body: r#"{"error_summary":"shared_link_not_found/"}"#.into() });
+    let env = env_with(&base, &[], &[("dropbox.client_id", "c"), ("dropbox.access_token", "T")]);
+    let r = kept("https://www.dropbox.com/s/x", &[("path", "Captare/a.png"), ("link", "https://www.dropbox.com/s/x")]);
+    assert_eq!(act("dropbox", &env, &r, RemoteAction::StopSharing).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.path.as_str(), json(&req)["url"].as_str()), ("/2/sharing/revoke_shared_link", Some("https://www.dropbox.com/s/x")));
+    // OneDrive
+    let (base, rx) = serve(1, |_| Reply { status: 204, headers: vec![], body: String::new() });
+    let env = env_with(&base, &[], &[("onedrive.client_id", "c"), ("onedrive.access_token", "T")]);
+    let r = kept("https://1drv.ms/x", &[("path", "Shots/a.png"), ("item_id", "I1"), ("permission_id", "P1")]);
+    assert_eq!(act("onedrive", &env, &r, RemoteAction::StopSharing).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("DELETE", "/v1.0/me/drive/items/I1/permissions/P1"));
+    // Google Drive
+    let (base, rx) = serve(1, |_| Reply { status: 204, headers: vec![], body: String::new() });
+    let env = env_with(&base, &[], &[("google_drive.client_id", "c"), ("google_drive.access_token", "T")]);
+    let r = kept("https://drive.google.com/file/d/F1/view", &[("path", "F1"), ("public", "1")]);
+    assert_eq!(act("google_drive", &env, &r, RemoteAction::StopSharing).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().path, "/drive/v3/files/F1/permissions/anyoneWithLink?supportsAllDrives=true");
+    // Box: deleting goes to its trash; ending the link clears it.
+    let (base, rx) = serve(2, |_| Reply { status: 204, headers: vec![], body: String::new() });
+    let env = env_with(&base, &[], &[("box.client_id", "c"), ("box.access_token", "T")]);
+    let r = kept("https://app.box.com/s/x", &[("file_id", "123"), ("shared", "1")]);
+    assert_eq!(act("box", &env, &r, RemoteAction::StopSharing).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("PUT", "/2.0/files/123?fields=shared_link"));
+    assert_eq!(json(&req), serde_json::json!({"shared_link": null}));
+    assert_eq!(act("box", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().method, "DELETE");
+    // YouTube: an upload-only sign-in is asked to sign in again.
+    let (base, rx) = serve(1, |_| Reply { status: 403, headers: vec![], body: r#"{"error":{"message":"Request had insufficient authentication scopes."}}"#.into() });
+    let env = env_with(&base, &[], &[("youtube.client_id", "c"), ("youtube.access_token", "T")]);
+    let e = act("youtube", &env, &kept("https://www.youtube.com/watch?v=V1", &[("video_id", "V1")]), RemoteAction::Delete).unwrap_err().to_string();
+    assert!(e.contains("sign in again"), "{e}");
+    assert_eq!(rx.recv().unwrap().path, "/youtube/v3/videos?id=V1");
+}
+
+#[test]
+fn more_hosts_delete() {
+    // puush
+    let (base, rx) = serve(1, |_| Reply::ok("0,1,2"));
+    let env = env_with(&base, &[], &[("puush.api_key", "PK")]);
+    assert_eq!(act("puush", &env, &kept("https://puu.sh/a/b.png", &[("id", "77")]), RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!(req.path, "/api/del");
+    assert_eq!(text_part(&parts(&req), "i"), "77");
+    // transfer.sh: DELETE on the upload's own deletion link.
+    let (base, rx) = serve(1, |_| Reply::ok(""));
+    let r = Remote { url: Some(format!("{base}/t/a.png")), deletion_url: Some(format!("{base}/t/a.png/DTOKEN")), ..Remote::default() };
+    assert_eq!(act("transfersh", &Env::new(), &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("DELETE", "/t/a.png/DTOKEN"));
+    // s-ul deletes on its page, with the key from the settings (no longer kept in History).
+    let env = env_with("http://127.0.0.1:9", &[], &[("sul.api_key", "SK")]);
+    match act("sul", &env, &kept("https://s-ul.eu/abc.png", &[("file", "abc.png")]), RemoteAction::Delete).unwrap() {
+        Done::Open(u) => assert_eq!(u, "https://s-ul.eu/delete.php?key=SK&file=abc.png"),
+        d => panic!("{d:?}"),
+    }
+    // OneTimeSecret burns secrets made with the account.
+    let (base, rx) = serve(1, |_| Reply::ok(r#"{"state":"burned"}"#));
+    let env = env_with(&base, &[("username", "me")], &[("onetimesecret.api_key", "OK")]);
+    assert_eq!(act("onetimesecret", &env, &kept("https://onetimesecret.com/secret/s1", &[("metadata_key", "M1"), ("account", "1")]), RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!(req.path, "/api/v1/private/M1/burn");
+    assert!(req.header("authorization").is_some_and(|a| a.starts_with("Basic ")));
+}
+
+#[test]
+fn shortening_keeps_what_manages_the_link() {
+    let (base, _rx) = serve(1, |_| Reply::ok(r#"{"id":"u-9","link":"https://kutt.it/zz","address":"zz"}"#));
+    let env = env_with(&base, &[("instance", base.as_str())], &[("kutt.api_key", "KK")]);
+    let s = crate::shorten_link(&Registry::new(vec![]), "kutt", &env.ctx(), "https://long.example/a").unwrap();
+    assert_eq!((s.url.as_str(), s.uploader.as_str()), ("https://kutt.it/zz", "kutt"));
+    assert_eq!(s.handle.get("id").and_then(|v| v.as_str()), Some("u-9"));
+}
+
+#[test]
+fn self_hosted_servers_delete_and_stop_sharing() {
+    // Immich: to its trash; a key without the permission is told which one it needs.
+    let (base, rx) = serve(2, |r| if r.path.starts_with("/api/shared-links/") { Reply { status: 403, headers: vec![], body: "{}".into() } } else { Reply { status: 204, headers: vec![], body: String::new() } });
+    let env = env_with(&base, &[("url", base.as_str())], &[("immich.api_key", "IK")]);
+    let r = kept(&format!("{base}/share/abc"), &[("asset_id", "0a-1b"), ("link_id", "L1")]);
+    assert_eq!(act("immich", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str(), req.header("x-api-key")), ("DELETE", "/api/assets", Some("IK")));
+    assert_eq!(json(&req), serde_json::json!({"ids": ["0a-1b"], "force": false}));
+    let e = act("immich", &env, &r, RemoteAction::StopSharing).unwrap_err().to_string();
+    assert!(e.contains("sharedLink.delete"), "{e}");
+    rx.recv().unwrap();
+    // Seafile: with the remembered token.
+    let (base, rx) = serve(2, |_| Reply::ok(r#"{"success":true}"#));
+    let env = env_with(&base, &[("url", base.as_str())], &[("seafile.token", "ST")]);
+    let r = kept(&format!("{base}/f/t1/"), &[("repo", "ab-12"), ("path", "/Captare/a b.png"), ("share_token", "t1")]);
+    assert_eq!(act("seafile", &env, &r, RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.path.as_str(), req.header("authorization")), ("/api2/repos/ab-12/file/?p=%2FCaptare%2Fa%20b.png", Some("Token ST")));
+    assert_eq!(act("seafile", &env, &r, RemoteAction::StopSharing).unwrap(), Done::Done);
+    assert_eq!(rx.recv().unwrap().path, "/api/v2.1/share-links/t1/");
+    // Plik: with the upload's own token.
+    let (base, rx) = serve(1, |_| Reply::ok("ok"));
+    let env = env_with(&base, &[("url", base.as_str())], &[]);
+    assert_eq!(act("plik", &env, &kept(&format!("{base}/file/U1/F1/a.png"), &[("upload_id", "U1"), ("upload_token", "UT")]), RemoteAction::Delete).unwrap(), Done::Done);
+    let req = rx.recv().unwrap();
+    assert_eq!((req.path.as_str(), req.header("x-uploadtoken")), ("/upload/U1", Some("UT")));
+}
+
+#[test]
+fn flickr_asks_older_sign_ins_to_sign_in_again() {
+    let (base, rx) = serve(2, |r| {
+        if String::from_utf8_lossy(&r.body).contains("photo_id=P2") { Reply::ok(r#"{"stat":"ok"}"#) } else { Reply::ok(r#"{"stat":"fail","code":99,"message":"Insufficient permissions"}"#) }
+    });
+    let env = env_with(&base, &[], &[("flickr.client_id", "k"), ("flickr.client_secret", "s"), ("flickr.oauth_token", "t"), ("flickr.oauth_token_secret", "ts")]);
+    let e = act("flickr", &env, &kept("https://flic.kr/p/1", &[("photo_id", "P1")]), RemoteAction::Delete).unwrap_err().to_string();
+    assert!(e.contains("sign in again"), "{e}");
+    let req = rx.recv().unwrap();
+    assert_eq!(get(&form(&req), "method").as_deref(), Some("flickr.photos.delete"));
+    assert!(req.header("authorization").is_some_and(|a| a.starts_with("OAuth ")));
+    assert_eq!(act("flickr", &env, &kept("https://flic.kr/p/2", &[("photo_id", "P2")]), RemoteAction::Delete).unwrap(), Done::Done);
+}

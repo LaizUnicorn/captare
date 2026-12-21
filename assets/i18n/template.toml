@@ -100,7 +100,7 @@
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs
 "Discard" = "Discard"
 
-# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/remote_manage.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs
 "Cancel" = "Cancel"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -854,6 +854,66 @@
 # crates/captare/src/pipeline.rs
 "Recording saved" = "Recording saved"
 
+# crates/captare/src/remote_manage.rs
+"Delete this upload from {host}?" = "Delete this upload from {host}?"
+
+# crates/captare/src/remote_manage.rs
+"Its links stop working for everyone." = "Its links stop working for everyone."
+
+# crates/captare/src/remote_manage.rs
+"The entry stays in History, with its file on this computer." = "The entry stays in History, with its file on this computer."
+
+# crates/captare/src/remote_manage.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs
+"Delete" = "Delete"
+
+# crates/captare/src/remote_manage.rs
+"Stop sharing this upload on {host}?" = "Stop sharing this upload on {host}?"
+
+# crates/captare/src/remote_manage.rs
+"Its public link stops working for everyone." = "Its public link stops working for everyone."
+
+# crates/captare/src/remote_manage.rs
+"The file stays in your {host} account." = "The file stays in your {host} account."
+
+# crates/captare/src/remote_manage.rs
+"Stop Sharing" = "Stop Sharing"
+
+# crates/captare/src/remote_manage.rs
+"Delete {n} upload from its host?" = { one = "Delete {n} upload from its host?", other = "Delete {n} uploads from their hosts?" }
+
+# crates/captare/src/remote_manage.rs
+"Their links stop working for everyone." = "Their links stop working for everyone."
+
+# crates/captare/src/remote_manage.rs
+"The entries stay in History, with their files on this computer." = "The entries stay in History, with their files on this computer."
+
+# crates/captare/src/remote_manage.rs
+"{n} upload deleted" = { one = "{n} upload deleted", other = "{n} uploads deleted" }
+
+# crates/captare/src/remote_manage.rs
+"{n} upload could not be deleted" = { one = "{n} upload could not be deleted", other = "{n} uploads could not be deleted" }
+
+# crates/captare/src/remote_manage.rs
+"Manage Upload" = "Manage Upload"
+
+# crates/captare/src/remote_manage.rs
+"Opened {n} time" = { one = "Opened {n} time", other = "Opened {n} times" }
+
+# crates/captare/src/remote_manage.rs
+"No longer shared on {host}" = "No longer shared on {host}"
+
+# crates/captare/src/remote_manage.rs
+"Deleted from {host}" = "Deleted from {host}"
+
+# crates/captare/src/remote_manage.rs
+"Cannot delete from {host}" = "Cannot delete from {host}"
+
+# crates/captare/src/remote_manage.rs
+"Cannot stop sharing on {host}" = "Cannot stop sharing on {host}"
+
+# crates/captare/src/remote_manage.rs
+"Cannot count clicks on {host}" = "Cannot count clicks on {host}"
+
 # crates/captare/src/render.rs
 "Processor ({name})" = "Processor ({name})"
 
@@ -1361,9 +1421,6 @@
 
 # crates/captare/src/ui/editor/menus.rs
 "Select All" = "Select All"
-
-# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs
-"Delete" = "Delete"
 
 # crates/captare/src/ui/editor/menus.rs
 "Delete All" = "Delete All"
@@ -2372,6 +2429,24 @@
 
 # crates/captare/src/ui/entry_menu.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Recognize Text (OCR)" = "Recognize Text (OCR)"
+
+# crates/captare/src/ui/entry_menu.rs
+"Count Clicks" = "Count Clicks"
+
+# crates/captare/src/ui/entry_menu.rs
+"Stop Sharing…" = "Stop Sharing…"
+
+# crates/captare/src/ui/entry_menu.rs
+"Delete from {host}…" = "Delete from {host}…"
+
+# crates/captare/src/ui/entry_menu.rs
+"Open the Delete Page" = "Open the Delete Page"
+
+# crates/captare/src/ui/entry_menu.rs
+"Delete from {host} (Opens Its Page)" = "Delete from {host} (Opens Its Page)"
+
+# crates/captare/src/ui/entry_menu.rs
+"Delete {n} Upload from Its Host…" = { one = "Delete {n} Upload from Its Host…", other = "Delete {n} Uploads from Their Hosts…" }
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterUploadTask (after-upload tasks)
 "Shorten URL" = "Shorten URL"
@@ -7931,7 +8006,7 @@
 "e.g. https://photos.example.com" = "e.g. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (needs asset.upload and sharedLink.create)"
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)"
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "e.g. https://plik.example.com"

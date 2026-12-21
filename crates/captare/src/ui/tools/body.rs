@@ -724,6 +724,7 @@ impl ToolView {
                 v.s.busy = false;
                 match r {
                     Ok(s) => {
+                        let s = s.url;
                         v.s.status.clear();
                         v.s.result = s.clone();
                         cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();

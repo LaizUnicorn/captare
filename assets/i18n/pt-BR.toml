@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "ex.: https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (requer asset.upload e sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "ex.: https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF reproduz no máximo 50 quadros por segundo: esta será criada com 50. WebP e APNG aceitam qualquer taxa"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF reproduz no máximo 50 quadros por segundo; WebP e APNG aceitam qualquer taxa"
+
+"Delete this upload from {host}?" = "Excluir este envio de {host}?"
+
+"Its links stop working for everyone." = "Os links dele param de funcionar para todos."
+
+"The entry stays in History, with its file on this computer." = "A entrada fica no Histórico, com o arquivo neste computador."
+
+"Stop sharing this upload on {host}?" = "Parar de compartilhar este envio em {host}?"
+
+"Its public link stops working for everyone." = "O link público dele para de funcionar para todos."
+
+"The file stays in your {host} account." = "O arquivo fica na sua conta do {host}."
+
+"Stop Sharing" = "Parar de Compartilhar"
+
+"Delete {n} upload from its host?" = { one = "Excluir {n} envio do seu serviço?", other = "Excluir {n} envios dos seus serviços?" }
+
+"Their links stop working for everyone." = "Os links deles param de funcionar para todos."
+
+"The entries stay in History, with their files on this computer." = "As entradas ficam no Histórico, com os arquivos neste computador."
+
+"{n} upload deleted" = { one = "{n} envio excluído", other = "{n} envios excluídos" }
+
+"{n} upload could not be deleted" = { one = "Não foi possível excluir {n} envio", other = "Não foi possível excluir {n} envios" }
+
+"Manage Upload" = "Gerenciar Envio"
+
+"Opened {n} time" = { one = "Aberto {n} vez", other = "Aberto {n} vezes" }
+
+"No longer shared on {host}" = "Não é mais compartilhado em {host}"
+
+"Deleted from {host}" = "Excluído de {host}"
+
+"Cannot delete from {host}" = "Não é possível excluir de {host}"
+
+"Cannot stop sharing on {host}" = "Não é possível parar de compartilhar em {host}"
+
+"Cannot count clicks on {host}" = "Não é possível contar os cliques em {host}"
+
+"Count Clicks" = "Contar Cliques"
+
+"Stop Sharing…" = "Parar de Compartilhar…"
+
+"Delete from {host}…" = "Excluir de {host}…"
+
+"Open the Delete Page" = "Abrir a Página de Exclusão"
+
+"Delete from {host} (Opens Its Page)" = "Excluir de {host} (Abre a Página Dele)"
+
+"Delete {n} Upload from Its Host…" = { one = "Excluir {n} Envio do Seu Serviço…", other = "Excluir {n} Envios dos Seus Serviços…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Configurações da conta → Chaves de API (precisa de asset.upload e sharedLink.create; asset.delete e sharedLink.delete para excluir pelo Histórico)"

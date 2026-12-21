@@ -300,8 +300,9 @@ fn shorten(id: i64, url: String, service: String, cx: &mut App) {
     let mut task = AppState::config(cx).task.clone();
     crate::headless::pick_destination(&mut task, DataKind::Url, service);
     cx.spawn(async move |cx| {
+        // The entry manages its upload; the short link is only another link to it.
         let short = match pipeline::shorten(url, &task, cx).await {
-            Ok(s) => s,
+            Ok(s) => s.url,
             Err(e) => return cx.update(|cx| pipeline::error(tr("URL shortening failed"), &e, cx)),
         };
         let history = cx.update(|cx| AppState::get(cx).history.clone());
@@ -497,13 +498,48 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
             out.pop();
         }
     }
-    for group in [manage, delete] {
+    let on_host = match &one {
+        Some(e) => remote_items(e, cx),
+        None => bulk_remote_items(&es, cx),
+    };
+    for group in [manage, on_host, delete] {
         if !group.is_empty() {
             out.push(MenuItem::Separator);
             out.extend(group);
         }
     }
     out
+}
+
+/// What can be done with an entry's upload on its host (see [`crate::remote_manage`]).
+fn remote_items(e: &HistoryEntry, cx: &App) -> Vec<MenuItem> {
+    use captare_upload::remote::RemoteAction;
+    let Some(o) = crate::remote_manage::offer(e, cx) else { return vec![] };
+    let mut out = Vec::new();
+    for a in &o.actions {
+        let (label, icon) = match a {
+            RemoteAction::Clicks => (tr("Count Clicks").to_string(), "info"),
+            RemoteAction::StopSharing => (tr("Stop Sharing…").to_string(), "lock"),
+            RemoteAction::Delete => (trf!("Delete from {host}…", host = o.host), "trash"),
+        };
+        let (e, a) = (e.clone(), *a);
+        out.push(MenuItem::action(label, move |_, cx| crate::remote_manage::start(e.clone(), a, cx)).icon(icon));
+    }
+    if let Some(page) = o.page {
+        let label = if o.host.is_empty() { tr("Open the Delete Page").to_string() } else { trf!("Delete from {host} (Opens Its Page)", host = o.host) };
+        out.push(MenuItem::action(label, move |_, cx| AppState::get(cx).commands.send(Command::OpenUrl { url: page.clone() })).icon("trash"));
+    }
+    out
+}
+
+/// Deleting several entries' uploads at once, where at least one can be.
+fn bulk_remote_items(es: &Rc<[HistoryEntry]>, cx: &App) -> Vec<MenuItem> {
+    let can = es.iter().filter(|e| crate::remote_manage::offer(e, cx).is_some_and(|o| o.actions.contains(&captare_upload::remote::RemoteAction::Delete))).count();
+    if can == 0 {
+        return vec![];
+    }
+    let all: Vec<HistoryEntry> = es.to_vec();
+    vec![MenuItem::action(trn!("Delete {n} Upload from Its Host…", "Delete {n} Uploads from Their Hosts…", can), move |_, cx| crate::remote_manage::delete_all(all.clone(), cx)).icon("trash")]
 }
 
 /// What can be done with one entry's link.

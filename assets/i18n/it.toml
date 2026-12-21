@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "ad es. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (richiede asset.upload e sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "ad es. https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "Le GIF riproducono al massimo 50 fotogrammi al secondo: questa viene creata a 50. WebP e APNG accettano ogni frequenza"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "Le GIF riproducono al massimo 50 fotogrammi al secondo; WebP e APNG accettano ogni frequenza"
+
+"Delete this upload from {host}?" = "Eliminare questo caricamento da {host}?"
+
+"Its links stop working for everyone." = "I suoi link smetteranno di funzionare per tutti."
+
+"The entry stays in History, with its file on this computer." = "La voce resta nella Cronologia, con il suo file su questo computer."
+
+"Stop sharing this upload on {host}?" = "Smettere di condividere questo caricamento su {host}?"
+
+"Its public link stops working for everyone." = "Il suo link pubblico smetterà di funzionare per tutti."
+
+"The file stays in your {host} account." = "Il file resta nel tuo account {host}."
+
+"Stop Sharing" = "Interrompi Condivisione"
+
+"Delete {n} upload from its host?" = { one = "Eliminare {n} caricamento dal suo servizio?", other = "Eliminare {n} caricamenti dai loro servizi?" }
+
+"Their links stop working for everyone." = "I loro link smetteranno di funzionare per tutti."
+
+"The entries stay in History, with their files on this computer." = "Le voci restano nella Cronologia, con i loro file su questo computer."
+
+"{n} upload deleted" = { one = "{n} caricamento eliminato", other = "{n} caricamenti eliminati" }
+
+"{n} upload could not be deleted" = { one = "Impossibile eliminare {n} caricamento", other = "Impossibile eliminare {n} caricamenti" }
+
+"Manage Upload" = "Gestisci Caricamento"
+
+"Opened {n} time" = { one = "Aperto {n} volta", other = "Aperto {n} volte" }
+
+"No longer shared on {host}" = "Non più condiviso su {host}"
+
+"Deleted from {host}" = "Eliminato da {host}"
+
+"Cannot delete from {host}" = "Impossibile eliminare da {host}"
+
+"Cannot stop sharing on {host}" = "Impossibile interrompere la condivisione su {host}"
+
+"Cannot count clicks on {host}" = "Impossibile contare i clic su {host}"
+
+"Count Clicks" = "Conta Clic"
+
+"Stop Sharing…" = "Interrompi Condivisione…"
+
+"Delete from {host}…" = "Elimina da {host}…"
+
+"Open the Delete Page" = "Apri la Pagina di Eliminazione"
+
+"Delete from {host} (Opens Its Page)" = "Elimina da {host} (Apre la Sua Pagina)"
+
+"Delete {n} Upload from Its Host…" = { one = "Elimina {n} Caricamento dal Suo Servizio…", other = "Elimina {n} Caricamenti dai Loro Servizi…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Impostazioni account → Chiavi API (servono asset.upload e sharedLink.create; asset.delete e sharedLink.delete per eliminare dalla Cronologia)"

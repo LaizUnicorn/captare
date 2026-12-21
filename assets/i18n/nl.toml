@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "bijv. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (vereist asset.upload en sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "bijv. https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF speelt hoogstens 50 beelden per seconde af: deze wordt met 50 gemaakt. WebP en APNG kunnen elke snelheid"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF speelt hoogstens 50 beelden per seconde af; WebP en APNG kunnen elke snelheid"
+
+"Delete this upload from {host}?" = "Deze upload van {host} verwijderen?"
+
+"Its links stop working for everyone." = "De links werken dan voor niemand meer."
+
+"The entry stays in History, with its file on this computer." = "Het item blijft in de Geschiedenis, met het bestand op deze computer."
+
+"Stop sharing this upload on {host}?" = "Delen van deze upload op {host} stoppen?"
+
+"Its public link stops working for everyone." = "De openbare link werkt dan voor niemand meer."
+
+"The file stays in your {host} account." = "Het bestand blijft in je {host}-account."
+
+"Stop Sharing" = "Delen Stoppen"
+
+"Delete {n} upload from its host?" = { one = "{n} upload van zijn dienst verwijderen?", other = "{n} uploads van hun diensten verwijderen?" }
+
+"Their links stop working for everyone." = "Hun links werken dan voor niemand meer."
+
+"The entries stay in History, with their files on this computer." = "De items blijven in de Geschiedenis, met hun bestanden op deze computer."
+
+"{n} upload deleted" = { one = "{n} upload verwijderd", other = "{n} uploads verwijderd" }
+
+"{n} upload could not be deleted" = { one = "{n} upload kon niet worden verwijderd", other = "{n} uploads konden niet worden verwijderd" }
+
+"Manage Upload" = "Upload Beheren"
+
+"Opened {n} time" = { one = "{n} keer geopend", other = "{n} keer geopend" }
+
+"No longer shared on {host}" = "Niet meer gedeeld op {host}"
+
+"Deleted from {host}" = "Verwijderd van {host}"
+
+"Cannot delete from {host}" = "Kan niet verwijderen van {host}"
+
+"Cannot stop sharing on {host}" = "Kan delen op {host} niet stoppen"
+
+"Cannot count clicks on {host}" = "Kan klikken op {host} niet tellen"
+
+"Count Clicks" = "Klikken Tellen"
+
+"Stop Sharing…" = "Delen Stoppen…"
+
+"Delete from {host}…" = "Verwijderen van {host}…"
+
+"Open the Delete Page" = "Verwijderpagina Openen"
+
+"Delete from {host} (Opens Its Page)" = "Verwijderen van {host} (Opent Zijn Pagina)"
+
+"Delete {n} Upload from Its Host…" = { one = "{n} Upload van Zijn Dienst Verwijderen…", other = "{n} Uploads van Hun Diensten Verwijderen…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Accountinstellingen → API-sleutels (vereist asset.upload en sharedLink.create; asset.delete en sharedLink.delete om vanuit de Geschiedenis te verwijderen)"

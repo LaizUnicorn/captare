@@ -60,7 +60,8 @@ pub const GOOGLE_DRIVE: Provider = Provider {
     secret_required: true,
     extra_auth: &[("access_type", "offline"), ("prompt", "consent")],
 };
-pub const GOOGLE_YOUTUBE: Provider = Provider { scopes: "https://www.googleapis.com/auth/youtube.upload", ..GOOGLE_DRIVE };
+// "youtube" covers uploading and deleting (from History) the account's videos.
+pub const GOOGLE_YOUTUBE: Provider = Provider { scopes: "https://www.googleapis.com/auth/youtube", ..GOOGLE_DRIVE };
 pub const GOOGLE_STORAGE: Provider =
     Provider { scopes: "https://www.googleapis.com/auth/devstorage.read_write", ..GOOGLE_DRIVE };
 pub const DROPBOX: Provider = Provider {
@@ -599,7 +600,8 @@ pub(crate) fn flickr_authorize(
     let req_secret = g(&form, "oauth_token_secret").unwrap_or_default();
     hide_values([req_token.as_str(), req_secret.as_str()]);
     log::debug!("Flickr: got a request token, opening {} in the browser", urls.authorize);
-    open_url(&format!("{}?oauth_token={}&perms=write", urls.authorize, pct(&req_token)))?;
+    // "delete" includes writing: Captare uploads photos and can delete them from History.
+    open_url(&format!("{}?oauth_token={}&perms=delete", urls.authorize, pct(&req_token)))?;
     let tok = req_token.as_str();
     let cb = wait_for_redirect(&listener, cancel, &|q| param(q, "oauth_token") == Some(tok) || param(q, "denied") == Some(tok))?;
     // Denying access sends back `denied=<request token>` and no `oauth_token`.

@@ -6861,8 +6861,6 @@
 "e.g. https://photos.example.com" = "np. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Ustawienia konta → Klucze API (wymaga asset.upload i sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "np. https://plik.example.com"
 
@@ -7587,3 +7585,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF odtwarza najwyżej 50 klatek na sekundę: ta animacja powstanie z 50. WebP i APNG obsługują każdą szybkość"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF odtwarza najwyżej 50 klatek na sekundę; WebP i APNG obsługują każdą szybkość"
+
+"Delete this upload from {host}?" = "Usunąć to przesłanie z {host}?"
+
+"Its links stop working for everyone." = "Jego linki przestaną działać dla wszystkich."
+
+"The entry stays in History, with its file on this computer." = "Wpis zostaje w Historii, a jego plik na tym komputerze."
+
+"Stop sharing this upload on {host}?" = "Przestać udostępniać to przesłanie w {host}?"
+
+"Its public link stops working for everyone." = "Jego publiczny link przestanie działać dla wszystkich."
+
+"The file stays in your {host} account." = "Plik zostaje na Twoim koncie {host}."
+
+"Stop Sharing" = "Przestań Udostępniać"
+
+"Delete {n} upload from its host?" = { one = "Usunąć {n} przesłanie z jego serwisu?", few = "Usunąć {n} przesłania z ich serwisów?", many = "Usunąć {n} przesłań z ich serwisów?" }
+
+"Their links stop working for everyone." = "Ich linki przestaną działać dla wszystkich."
+
+"The entries stay in History, with their files on this computer." = "Wpisy zostają w Historii, a ich pliki na tym komputerze."
+
+"{n} upload deleted" = { one = "Usunięto {n} przesłanie", few = "Usunięto {n} przesłania", many = "Usunięto {n} przesłań" }
+
+"{n} upload could not be deleted" = { one = "Nie udało się usunąć {n} przesłania", few = "Nie udało się usunąć {n} przesłań", many = "Nie udało się usunąć {n} przesłań" }
+
+"Manage Upload" = "Zarządzaj Przesłaniem"
+
+"Opened {n} time" = { one = "Otwarto {n} raz", few = "Otwarto {n} razy", many = "Otwarto {n} razy" }
+
+"No longer shared on {host}" = "Już nie udostępniane w {host}"
+
+"Deleted from {host}" = "Usunięto z {host}"
+
+"Cannot delete from {host}" = "Nie można usunąć z {host}"
+
+"Cannot stop sharing on {host}" = "Nie można przestać udostępniać w {host}"
+
+"Cannot count clicks on {host}" = "Nie można policzyć kliknięć w {host}"
+
+"Count Clicks" = "Policz Kliknięcia"
+
+"Stop Sharing…" = "Przestań Udostępniać…"
+
+"Delete from {host}…" = "Usuń z {host}…"
+
+"Open the Delete Page" = "Otwórz Stronę Usuwania"
+
+"Delete from {host} (Opens Its Page)" = "Usuń z {host} (Otwiera Jego Stronę)"
+
+"Delete {n} Upload from Its Host…" = { one = "Usuń {n} Przesłanie z Jego Serwisu…", few = "Usuń {n} Przesłania z Ich Serwisów…", many = "Usuń {n} Przesłań z Ich Serwisów…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Ustawienia konta → Klucze API (wymaga asset.upload i sharedLink.create; asset.delete i sharedLink.delete, aby usuwać z Historii)"

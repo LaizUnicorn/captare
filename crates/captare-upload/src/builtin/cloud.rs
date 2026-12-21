@@ -9,6 +9,7 @@ use super::{json_str, storage::object_key};
 use crate::http::{pct, snippet, Body, Request};
 use crate::oauth::{self, Flow, Provider};
 use crate::FieldKind::*;
+use crate::remote::{handle, ok_or_gone, Done, Remote, RemoteAction};
 use crate::{Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 const ALL_FILES: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
@@ -118,6 +119,8 @@ impl Uploader for Dropbox {
         let mut r = UploadResult { host: "Dropbox".into(), response: crate::truncate(&resp.body, 4096), updated_secrets: updated, ..Default::default() };
         // Dropbox may have renamed it ("autorename").
         r.remote_name = stored.rsplit('/').next().map(str::to_string);
+        // Deleted like in the remote browser, by its path there.
+        r.handle = handle([("path", Some(stored.trim_start_matches('/').to_string()))]);
         // The file is stored: without a link it is still uploaded.
         let share = || -> Result<String> {
             let api = ctx.api("https://api.dropboxapi.com");
@@ -139,16 +142,36 @@ impl Uploader for Dropbox {
             } else {
                 bail!("HTTP {}: {}", lr.status, snippet(&lr.body));
             };
-            let link = link.ok_or_else(|| anyhow!("Dropbox returned no share link"))?;
-            Ok(if ctx.opt_bool("direct", false) { link.replace("dl=0", "raw=1") } else { link })
+            link.ok_or_else(|| anyhow!("Dropbox returned no share link"))
         };
         if ctx.opt_bool("share", true) {
             match share() {
-                Ok(link) => r.url = Some(link),
+                Ok(link) => {
+                    r.url = Some(if ctx.opt_bool("direct", false) { link.replace("dl=0", "raw=1") } else { link.clone() });
+                    r.handle.extend(handle([("link", Some(link))]));
+                }
                 Err(e) => r.warn("creating the share link failed", &e),
             }
         }
         Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        // Deleting goes through the remote browser (see `remote::run`).
+        if r.get("link").is_some() { vec![RemoteAction::StopSharing] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let (token, _) = oauth::bearer(ctx, "dropbox", &oauth::DROPBOX)?;
+        let resp = ctx.send(
+            Request::post(format!("{}/2/sharing/revoke_shared_link", ctx.api("https://api.dropboxapi.com")))
+                .header("Authorization", format!("Bearer {token}"))
+                .json(&serde_json::json!({"url": r.need("link")?})),
+        )?;
+        // 409 shared_link_not_found: it was ended already.
+        if resp.status == 409 && resp.body.contains("shared_link_not_found") {
+            return Ok(Done::Done);
+        }
+        ok_or_gone("Dropbox", &resp, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -244,27 +267,42 @@ impl Uploader for OneDrive {
         let url = json_str(&item, &["webUrl"]).map(str::to_string);
         // "shot 1.png" when the name was taken.
         let remote_name = json_str(&item, &["name"]).map(str::to_string);
+        // Its path in the remote browser: the folder asked for, with the name it got.
+        let folder = rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+        let path = remote_name.as_deref().map(|n| if folder.is_empty() { n.to_string() } else { format!("{folder}/{n}") });
         let mut res = UploadResult { url, host: "OneDrive".into(), response: crate::truncate(&item.to_string(), 4096), updated_secrets: updated, remote_name, ..Default::default() };
-        let share = || -> Result<Option<String>> {
+        res.handle = handle([("path", path), ("item_id", Some(id.clone()))]);
+        let share = || -> Result<(Option<String>, Option<String>)> {
             let r = ctx.send(
                 Request::post(format!("{graph}/v1.0/me/drive/items/{}/createLink", pct(&id)))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"type": "view", "scope": "anonymous"})),
             )?;
-            Ok(r.error_for_status()?.json()?.pointer("/link/webUrl").and_then(|v| v.as_str()).map(str::to_string))
+            let v = r.error_for_status()?.json()?;
+            Ok((v.pointer("/link/webUrl").and_then(|v| v.as_str()).map(str::to_string), json_str(&v, &["id"]).map(str::to_string)))
         };
         if ctx.opt_bool("share", true) {
             match share() {
-                Ok(link) => {
+                Ok((link, permission)) => {
                     if link.is_none() {
                         log::warn!("onedrive: no share link in the answer, the link only works for the account's owner");
                     }
-                    res.url = link.or(res.url)
+                    res.url = link.or(res.url);
+                    res.handle.extend(handle([("permission_id", permission)]));
                 }
                 Err(e) => res.warn("creating the share link failed", &e),
             }
         }
         Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("item_id").is_some() && r.get("permission_id").is_some() { vec![RemoteAction::StopSharing] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let (token, _) = oauth::bearer(ctx, "onedrive", &oauth::MICROSOFT)?;
+        let url = format!("{}/v1.0/me/drive/items/{}/permissions/{}", ctx.api("https://graph.microsoft.com"), pct(r.need("item_id")?), pct(r.need("permission_id")?));
+        ok_or_gone("OneDrive", &ctx.send(Request::delete(url).header("Authorization", format!("Bearer {token}")))?, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -365,11 +403,23 @@ impl Uploader for GoogleDrive {
             json_str(&file, &["webViewLink"]).map(str::to_string).unwrap_or_else(|| format!("https://drive.google.com/file/d/{}/view", pct(&id)))
         };
         let mut r = UploadResult::with_url("Google Drive", url, &file.to_string());
+        // The remote browser finds Drive files by their id.
+        r.handle = handle([("path", Some(id.clone())), ("public", (ctx.opt_bool("public", true) && shared.is_ok()).then(|| "1".to_string()))]);
         if let Err(e) = shared {
             r.warn("making the file public failed", &e);
         }
         r.updated_secrets = updated;
         Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("public").is_some() && r.get("path").is_some() { vec![RemoteAction::StopSharing] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let (token, _) = oauth::bearer(ctx, "google_drive", &oauth::GOOGLE_DRIVE)?;
+        // "Anyone with the link" has this fixed permission id.
+        let url = format!("{}/drive/v3/files/{}/permissions/anyoneWithLink?supportsAllDrives=true", ctx.api("https://www.googleapis.com"), pct(r.need("path")?));
+        ok_or_gone("Google Drive", &ctx.send(Request::delete(url).header("Authorization", format!("Bearer {token}")))?, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -428,9 +478,24 @@ impl Uploader for YouTube {
         let id = json_str(&v, &["id"]).ok_or_else(|| anyhow!("YouTube returned no video id"))?;
         let url = if ctx.opt_bool("short_link", true) { format!("https://youtu.be/{}", pct(id)) } else { format!("https://www.youtube.com/watch?v={}", pct(id)) };
         let mut r = UploadResult::with_url("YouTube", url, &v.to_string());
+        r.handle = handle([("video_id", Some(id.to_string()))]);
         r.thumbnail_url = Some(format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", pct(id)));
         r.updated_secrets = updated;
         Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("video_id").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let (token, _) = oauth::bearer(ctx, "youtube", &oauth::GOOGLE_YOUTUBE)?;
+        let url = format!("{}/youtube/v3/videos?id={}", ctx.api("https://www.googleapis.com"), pct(r.need("video_id")?));
+        let resp = ctx.send(Request::delete(url).header("Authorization", format!("Bearer {token}")))?;
+        // Sign-ins from before deleting was possible may upload only.
+        if resp.status == 403 && resp.body.contains("insufficient") {
+            bail!("YouTube: sign in again in YouTube's settings to allow Captare to delete videos");
+        }
+        ok_or_gone("YouTube", &resp, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -496,6 +561,7 @@ impl Uploader for GoogleCloudStorage {
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("https://storage.googleapis.com/{bucket}/{enc}") } else { format!("{}/{enc}", super::base(&custom)) };
         let mut res = UploadResult::with_url("Google Cloud Storage", url, &r.body);
+        res.handle = handle([("path", Some(key.clone()))]);
         res.updated_secrets = updated;
         Ok(res)
     }
@@ -555,6 +621,7 @@ impl Uploader for BoxCom {
         let id = v.pointer("/entries/0/id").and_then(|x| x.as_str()).ok_or_else(|| anyhow!("Box returned no file id"))?.to_string();
         let url = Some(format!("https://app.box.com/file/{id}"));
         let mut res = UploadResult { url, host: "Box".into(), response: crate::truncate(&v.to_string(), 4096), updated_secrets: updated, ..Default::default() };
+        res.handle = handle([("file_id", Some(id.clone()))]);
         let share = || -> Result<Option<String>> {
             let api = ctx.api("https://api.box.com");
             let s = ctx.send(
@@ -577,7 +644,35 @@ impl Uploader for BoxCom {
                 Err(e) => res.warn("creating the share link failed", &e),
             }
         }
+        if ctx.opt_bool("share", true) && res.url.as_deref().is_some_and(|u| !u.starts_with("https://app.box.com/file/")) {
+            res.handle.extend(handle([("shared", Some("1".into()))]));
+        }
         Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        let mut v = vec![];
+        if r.get("file_id").is_some() {
+            v.push(RemoteAction::Delete);
+            if r.get("shared").is_some() {
+                v.push(RemoteAction::StopSharing);
+            }
+        }
+        v
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let (token, _) = oauth::bearer(ctx, "box", &oauth::BOX)?;
+        let id = r.need("file_id")?;
+        if !id.chars().all(|c| c.is_ascii_digit()) {
+            bail!("invalid Box file id");
+        }
+        let api = ctx.api("https://api.box.com");
+        let req = match a {
+            // To the Box trash, where it can be restored.
+            RemoteAction::Delete => Request::delete(format!("{api}/2.0/files/{id}")),
+            _ => Request::put(format!("{api}/2.0/files/{id}?fields=shared_link")).json(&serde_json::json!({"shared_link": null})),
+        };
+        ok_or_gone("Box", &ctx.send(req.header("Authorization", format!("Bearer {token}")))?, true)?;
+        Ok(Done::Done)
     }
 }
 

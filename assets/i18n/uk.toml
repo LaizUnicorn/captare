@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "наприклад, https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (потрібні asset.upload і sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "наприклад, https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду: цю анімацію буде створено з 50. WebP і APNG підтримують будь-яку частоту"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду; WebP і APNG підтримують будь-яку частоту"
+
+"Delete this upload from {host}?" = "Видалити це завантаження з {host}?"
+
+"Its links stop working for everyone." = "Його посилання перестануть працювати для всіх."
+
+"The entry stays in History, with its file on this computer." = "Запис залишиться в Історії, а його файл — на цьому комп'ютері."
+
+"Stop sharing this upload on {host}?" = "Припинити спільний доступ до цього завантаження на {host}?"
+
+"Its public link stops working for everyone." = "Його публічне посилання перестане працювати для всіх."
+
+"The file stays in your {host} account." = "Файл залишиться у вашому обліковому записі {host}."
+
+"Stop Sharing" = "Закрити Доступ"
+
+"Delete {n} upload from its host?" = { one = "Видалити {n} завантаження з його сервісу?", few = "Видалити {n} завантаження з їхніх сервісів?", many = "Видалити {n} завантажень з їхніх сервісів?" }
+
+"Their links stop working for everyone." = "Їхні посилання перестануть працювати для всіх."
+
+"The entries stay in History, with their files on this computer." = "Записи залишаться в Історії, а їхні файли — на цьому комп'ютері."
+
+"{n} upload deleted" = { one = "Видалено {n} завантаження", few = "Видалено {n} завантаження", many = "Видалено {n} завантажень" }
+
+"{n} upload could not be deleted" = { one = "Не вдалося видалити {n} завантаження", few = "Не вдалося видалити {n} завантаження", many = "Не вдалося видалити {n} завантажень" }
+
+"Manage Upload" = "Керування Завантаженням"
+
+"Opened {n} time" = { one = "Відкрито {n} раз", few = "Відкрито {n} рази", many = "Відкрито {n} разів" }
+
+"No longer shared on {host}" = "Більше не доступно на {host}"
+
+"Deleted from {host}" = "Видалено з {host}"
+
+"Cannot delete from {host}" = "Не вдалося видалити з {host}"
+
+"Cannot stop sharing on {host}" = "Не вдалося закрити доступ на {host}"
+
+"Cannot count clicks on {host}" = "Не вдалося порахувати переходи на {host}"
+
+"Count Clicks" = "Порахувати Переходи"
+
+"Stop Sharing…" = "Закрити Доступ…"
+
+"Delete from {host}…" = "Видалити з {host}…"
+
+"Open the Delete Page" = "Відкрити Сторінку Видалення"
+
+"Delete from {host} (Opens Its Page)" = "Видалити з {host} (Відкриє Його Сторінку)"
+
+"Delete {n} Upload from Its Host…" = { one = "Видалити {n} Завантаження з Його Сервісу…", few = "Видалити {n} Завантаження з Їхніх Сервісів…", many = "Видалити {n} Завантажень з Їхніх Сервісів…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Налаштування облікового запису → Ключі API (потрібні asset.upload і sharedLink.create; asset.delete і sharedLink.delete — для видалення з Історії)"

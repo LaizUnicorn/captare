@@ -370,6 +370,12 @@ impl Request {
     pub fn put(url: impl Into<String>) -> Request {
         Request::new(http::Method::PUT, url)
     }
+    pub fn delete(url: impl Into<String>) -> Request {
+        Request::new(http::Method::DELETE, url)
+    }
+    pub fn patch(url: impl Into<String>) -> Request {
+        Request::new(http::Method::PATCH, url)
+    }
     pub fn header(mut self, k: impl Into<String>, v: impl Into<String>) -> Request {
         self.headers.push((k.into(), v.into()));
         self

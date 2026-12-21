@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "例如 https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "账户设置 → API 密钥（需要 asset.upload 和 sharedLink.create 权限）"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "例如 https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧：此动画将以 50 帧创建。WebP 和 APNG 支持任何帧率"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧；WebP 和 APNG 支持任何帧率"
+
+"Delete this upload from {host}?" = "要从 {host} 删除此上传吗？"
+
+"Its links stop working for everyone." = "它的链接将对所有人失效。"
+
+"The entry stays in History, with its file on this computer." = "条目会保留在历史记录中，文件也留在这台电脑上。"
+
+"Stop sharing this upload on {host}?" = "要停止在 {host} 上共享此上传吗？"
+
+"Its public link stops working for everyone." = "它的公开链接将对所有人失效。"
+
+"The file stays in your {host} account." = "文件会保留在你的 {host} 账户中。"
+
+"Stop Sharing" = "停止共享"
+
+"Delete {n} upload from its host?" = { other = "要从各自的服务删除 {n} 个上传吗？" }
+
+"Their links stop working for everyone." = "它们的链接将对所有人失效。"
+
+"The entries stay in History, with their files on this computer." = "条目会保留在历史记录中，文件也留在这台电脑上。"
+
+"{n} upload deleted" = { other = "已删除 {n} 个上传" }
+
+"{n} upload could not be deleted" = { other = "{n} 个上传无法删除" }
+
+"Manage Upload" = "管理上传"
+
+"Opened {n} time" = { other = "已打开 {n} 次" }
+
+"No longer shared on {host}" = "已停止在 {host} 上共享"
+
+"Deleted from {host}" = "已从 {host} 删除"
+
+"Cannot delete from {host}" = "无法从 {host} 删除"
+
+"Cannot stop sharing on {host}" = "无法停止在 {host} 上共享"
+
+"Cannot count clicks on {host}" = "无法统计 {host} 上的点击次数"
+
+"Count Clicks" = "统计点击次数"
+
+"Stop Sharing…" = "停止共享…"
+
+"Delete from {host}…" = "从 {host} 删除…"
+
+"Open the Delete Page" = "打开删除页面"
+
+"Delete from {host} (Opens Its Page)" = "从 {host} 删除 (打开其页面)"
+
+"Delete {n} Upload from Its Host…" = { other = "从服务删除 {n} 个上传…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "账户设置 → API 密钥 (需要 asset.upload 和 sharedLink.create；从历史记录删除需要 asset.delete 和 sharedLink.delete)"

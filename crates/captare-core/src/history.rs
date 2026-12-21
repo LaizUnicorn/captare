@@ -65,6 +65,13 @@ pub struct HistoryEntry {
     /// [`TEXT_LIMIT`] bytes): kept on this computer only, so a search finds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The uploader that made the upload (its id; `host` is its name for display).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<String>,
+    /// What the uploader needs to delete or manage the upload later (JSON: ids and the
+    /// upload's own tokens, never account credentials).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 /// The most text an entry keeps (256 KiB): enough for any page of text, small next to a
@@ -114,6 +121,8 @@ impl HistoryEntry {
             favorite: false,
             remote_name: None,
             text: None,
+            uploader: None,
+            handle: None,
         }
     }
 
@@ -303,6 +312,10 @@ impl History {
             conn.execute_batch("ALTER TABLE history ADD COLUMN text TEXT;")?;
             log::debug!("history database: added the text of text entries");
         }
+        if !history_cols.iter().any(|c| c == "handle") {
+            conn.execute_batch("ALTER TABLE history ADD COLUMN uploader TEXT; ALTER TABLE history ADD COLUMN handle TEXT;")?;
+            log::debug!("history database: added what managing uploads needs");
+        }
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
             log::debug!("history database: added archives on destinations");
@@ -317,8 +330,8 @@ impl History {
     pub fn add(&self, e: &HistoryEntry) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO history (kind, created, file_path, file_name, url, thumbnail_url,
-                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 e.kind.as_str(),
                 e.created.timestamp_millis(),
@@ -336,6 +349,8 @@ impl History {
                 e.favorite,
                 e.remote_name,
                 e.text,
+                e.uploader,
+                e.handle,
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -347,7 +362,7 @@ impl History {
     pub fn update_urls(&self, e: &HistoryEntry) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, host=?6,
-                file_path=?7, remote_name=?8 WHERE id=?1",
+                file_path=?7, remote_name=?8, uploader=?9, handle=?10 WHERE id=?1",
             params![
                 e.id,
                 e.url,
@@ -356,7 +371,9 @@ impl History {
                 e.short_url,
                 e.host,
                 e.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                e.remote_name
+                e.remote_name,
+                e.uploader,
+                e.handle
             ],
         )?;
         if n == 0 {
@@ -364,6 +381,17 @@ impl History {
         } else {
             log::debug!("entry {} updated after its upload to {}", e.id, e.host.as_deref().unwrap_or("an unnamed destination"));
         }
+        Ok(())
+    }
+
+    /// Change an entry's links and handle after its upload was managed: all of them gone
+    /// once it was deleted from its host, the public link gone once sharing was stopped.
+    pub fn set_remote(&self, e: &HistoryEntry) -> Result<()> {
+        self.conn.execute(
+            "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, handle=?6 WHERE id=?1",
+            params![e.id, e.url, e.thumbnail_url, e.deletion_url, e.short_url, e.handle],
+        )?;
+        log::debug!("entry {} changed after its upload was managed", e.id);
         Ok(())
     }
 
@@ -755,7 +783,7 @@ fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
     })
 }
 
-const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text";
+const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle";
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let kind: String = r.get(1)?;
@@ -780,6 +808,8 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
         favorite: r.get::<_, Option<bool>>(14)?.unwrap_or(false),
         remote_name: r.get(15)?,
         text: r.get(16)?,
+        uploader: r.get(17)?,
+        handle: r.get(18)?,
     })
 }
 
@@ -984,6 +1014,20 @@ mod tests {
         h.set_text(1, "kept").unwrap();
         assert_eq!(h.get(1).unwrap().unwrap().file_name, "old.png");
         assert_eq!(h.query(&HistoryQuery { search: Some("kept".into()), ..Default::default() }).unwrap().len(), 1);
+        // So are the uploader and handle columns; managing an upload changes its links.
+        let mut e = h.get(1).unwrap().unwrap();
+        assert_eq!((e.uploader.as_deref(), e.handle.as_deref()), (None, None));
+        e.url = Some("https://x.example/a".into());
+        e.uploader = Some("imgur".into());
+        e.handle = Some(r#"{"deletehash":"h"}"#.into());
+        h.update_urls(&e).unwrap();
+        let back = h.get(1).unwrap().unwrap();
+        assert_eq!((back.uploader.as_deref(), back.handle.as_deref()), (Some("imgur"), Some(r#"{"deletehash":"h"}"#)));
+        e.url = None;
+        e.handle = None;
+        h.set_remote(&e).unwrap();
+        let gone = h.get(1).unwrap().unwrap();
+        assert_eq!((gone.url, gone.handle, gone.uploader.as_deref()), (None, None, Some("imgur")));
     }
 
     #[test]

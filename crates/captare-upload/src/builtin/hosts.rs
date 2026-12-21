@@ -7,6 +7,7 @@ use super::{base, json_str, need, plain_url};
 use crate::http::{snippet, Request};
 use crate::multipart::Multipart;
 use crate::FieldKind::*;
+use crate::remote::{ok_or_gone, Done, Remote, RemoteAction};
 use crate::{has_fields, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 const IMAGE_FILE: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
@@ -75,6 +76,8 @@ impl Uploader for Imgur {
         r.updated_secrets = updated;
         if let Some(h) = json_str(&v, &["data", "deletehash"]) {
             r.deletion_url = Some(format!("https://imgur.com/delete/{h}"));
+            captare_core::logs::hide_values(Some(h));
+            r.handle = crate::remote::handle([("deletehash", Some(h.to_string()))]);
         }
         if !id.is_empty() && field == "image" {
             // "m" = medium thumbnail (320x320).
@@ -83,6 +86,32 @@ impl Uploader for Imgur {
         }
         Ok(r)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if imgur_deletehash(r).is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        // The delete hash deletes it, anonymous or not, with the app's client ID (or the
+        // account's token when only that is set).
+        let hash = imgur_deletehash(r).ok_or_else(|| anyhow!("no Imgur delete hash"))?;
+        let auth = match ctx.secret("imgur", "client_id") {
+            Some(id) => format!("Client-ID {id}"),
+            None => format!("Bearer {}", crate::oauth::bearer(ctx, "imgur", &crate::oauth::IMGUR)?.0),
+        };
+        let resp = ctx.send(Request::delete(format!("{}/3/image/{}", ctx.api("https://api.imgur.com"), crate::http::pct(&hash))).header("Authorization", auth))?;
+        ok_or_gone("Imgur", &resp, true)?;
+        Ok(Done::Done)
+    }
+}
+
+/// The delete hash of an Imgur upload: kept in its handle, or (older entries) the last part
+/// of its deletion link `https://imgur.com/delete/<hash>`.
+fn imgur_deletehash(r: &Remote) -> Option<String> {
+    if let Some(h) = r.get("deletehash") {
+        return Some(h.to_string());
+    }
+    let d = r.deletion_url.as_deref()?.trim();
+    let h = d.strip_prefix("https://imgur.com/delete/")?.trim_end_matches('/');
+    (!h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric())).then(|| h.to_string())
 }
 
 // ------------------------------------------------------------------------------ Catbox
@@ -108,11 +137,32 @@ impl Uploader for Catbox {
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut m = Multipart::new().text("reqtype", "fileupload");
-        if let Some(h) = ctx.secret("catbox", "userhash") {
+        let account = ctx.secret("catbox", "userhash");
+        if let Some(h) = account {
             m = m.text("userhash", h);
         }
         m = m.data("fileToUpload", data);
-        plain_url("Catbox", ctx.send(Request::post(format!("{}/user/api.php", ctx.api("https://catbox.moe"))).multipart(m))?)
+        let mut r = plain_url("Catbox", ctx.send(Request::post(format!("{}/user/api.php", ctx.api("https://catbox.moe"))).multipart(m))?)?;
+        // Only files uploaded with the account's user hash can be deleted (with it).
+        if account.is_some() {
+            r.handle = crate::remote::handle([("file", r.url.as_deref().and_then(last_segment)), ("account", Some("1".into()))]);
+        }
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("account").is_some() && r.get("file").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let hash = need(ctx.secret("catbox", "userhash"), "Catbox user hash")?;
+        let m = Multipart::new().text("reqtype", "deletefiles").text("userhash", hash).text("files", r.need("file")?);
+        let resp = ctx.send(Request::post(format!("{}/user/api.php", ctx.api("https://catbox.moe"))).multipart(m))?;
+        ok_or_gone("Catbox", &resp, false)?;
+        // Catbox answers 200 with a sentence either way.
+        let body = resp.body.trim();
+        if !body.to_ascii_lowercase().contains("success") {
+            bail!("Catbox: {}", snippet(body));
+        }
+        Ok(Done::Done)
     }
 }
 
@@ -193,9 +243,39 @@ impl Uploader for ZeroXZero {
         if let Some(t) = token {
             r.response = format!("X-Token: {t}\n{}", r.response);
             r.deletion_url = r.url.as_deref().map(|u| zero_x_zero_deletion(u, &t));
+            r.handle = crate::remote::handle([("token", Some(t))]);
         }
         Ok(r)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if zero_x_zero_token(r).is_some() && r.url.is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        // Only the upload's own token goes to its own link; no account is involved.
+        let token = zero_x_zero_token(r).ok_or_else(|| anyhow!("no 0x0.st management token"))?;
+        let url = r.url.as_deref().ok_or_else(|| anyhow!("no link"))?;
+        let url = url.split('#').next().unwrap_or(url);
+        let resp = ctx.send(Request::post(url).header("User-Agent", crate::http::USER_AGENT).form(&[("token", &token), ("delete", "")]))?;
+        ok_or_gone("0x0.st", &resp, true)?;
+        Ok(Done::Done)
+    }
+}
+
+/// The management token of a 0x0.st upload: kept in its handle, or (older entries) in its
+/// deletion link's fragment (see [`zero_x_zero_deletion`]).
+fn zero_x_zero_token(r: &Remote) -> Option<String> {
+    if let Some(t) = r.get("token") {
+        return Some(t.to_string());
+    }
+    let frag = r.deletion_url.as_deref()?.split_once("#token=")?.1;
+    let t = url::form_urlencoded::parse(format!("t={frag}").as_bytes()).next()?.1.into_owned();
+    (!t.is_empty()).then_some(t)
+}
+
+/// The last part of a link's path (`https://files.catbox.moe/ab12.png` → `ab12.png`).
+pub(crate) fn last_segment(u: &str) -> Option<String> {
+    let path = url::Url::parse(u).ok()?.path().trim_end_matches('/').to_string();
+    path.rsplit('/').next().filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 /// 0x0 deletes a file (or changes its expiry) with a POST of the management token from

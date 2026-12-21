@@ -166,7 +166,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 && let Some(u) = r.url.clone()
             {
                 match shorten_with_fallbacks(env, ups, &u) {
-                    Ok(s) => r.short_url = Some(s),
+                    Ok(s) => r.short_url = Some(s.url),
                     Err(e) => {
                         log::info!("shortening failed, the full link is used: {e:#}");
                         out.info(format!("captare: shortening failed (the full link is used): {e:#}"))
@@ -196,7 +196,7 @@ fn set_result(res: &mut Uploaded, r: UploadResult) {
 }
 
 /// Shorten with the task's shortener, then its fallbacks.
-fn shorten_with_fallbacks(env: &Env, ups: &Uploads, url: &str) -> anyhow::Result<String> {
+fn shorten_with_fallbacks(env: &Env, ups: &Uploads, url: &str) -> anyhow::Result<captare_upload::ShortLink> {
     let chain = headless::upload_chain(&env.registry, &env.config, &env.secrets, &env.task, DataKind::Url, &env.task.url_shortener);
     headless::shorten_through(&chain, &|| ups.cancel.load(Ordering::Relaxed), &mut |d, _| ups.shorten(d, url))
 }
@@ -426,7 +426,7 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
     let noop = |_: u64, _: u64| {};
     let ups = Uploads { registry: &env.registry, config: &env.config, secrets: &env.secrets, settings: &env.config.upload, progress: &noop, cancel: &cancel };
     // Each link is shortened on its own: one that fails doesn't lose the others' results.
-    let results: Vec<anyhow::Result<String>> = a
+    let results: Vec<anyhow::Result<captare_upload::ShortLink>> = a
         .urls
         .iter()
         .map(|u| {
@@ -438,10 +438,12 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
     // In History as the app's Shorten URL keeps them.
     for (u, r) in a.urls.iter().zip(&results) {
         if let Ok(s) = r {
-            headless::record_history(&env.history, &env.config.history, &headless::url_entry(u, s, &dest), None);
+            let id = if s.uploader.is_empty() { dest.as_str() } else { s.uploader.as_str() };
+            let name = env.registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string());
+            headless::record_history(&env.history, &env.config.history, &headless::url_entry(u, s, &name), None);
         }
     }
-    let short: Vec<&str> = results.iter().filter_map(|r| r.as_deref().ok()).collect();
+    let short: Vec<&str> = results.iter().filter_map(|r| r.as_ref().ok().map(|s| s.url.as_str())).collect();
     let copied = if a.clipboard && !short.is_empty() { super::clipboard::copy(captare_capture::clipboard::Payload::Text(short.join("\n"))) } else { Ok(()) };
     if out.json {
         out.json(&shorten_json(&a.urls, &results, &dest));
@@ -456,11 +458,11 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
 
 /// `--json` for shortening: one object per link given, in order, with its short link or
 /// its error.
-fn shorten_json(urls: &[String], results: &[anyhow::Result<String>], dest: &str) -> Vec<serde_json::Value> {
+fn shorten_json(urls: &[String], results: &[anyhow::Result<captare_upload::ShortLink>], dest: &str) -> Vec<serde_json::Value> {
     urls.iter()
         .zip(results)
         .map(|(u, r)| match r {
-            Ok(s) => serde_json::json!({ "url": u, "short_url": s, "destination": dest }),
+            Ok(s) => serde_json::json!({ "url": u, "short_url": s.url, "destination": dest }),
             Err(e) => serde_json::json!({ "url": u, "destination": dest, "error": format!("{e:#}") }),
         })
         .collect()
@@ -746,7 +748,7 @@ mod tests {
     #[test]
     fn shortening_reports_each_link() {
         let urls = vec!["https://a.example/1".to_string(), "https://b.example/2".to_string()];
-        let results = vec![Err(anyhow!("server on fire")), Ok("https://s.example/b".to_string())];
+        let results = vec![Err(anyhow!("server on fire")), Ok(captare_upload::ShortLink { url: "https://s.example/b".to_string(), ..Default::default() })];
         let v = shorten_json(&urls, &results, "is_gd");
         assert_eq!(v[0], serde_json::json!({ "url": "https://a.example/1", "destination": "is_gd", "error": "server on fire" }));
         assert_eq!(v[1], serde_json::json!({ "url": "https://b.example/2", "destination": "is_gd", "short_url": "https://s.example/b" }));

@@ -6,6 +6,7 @@ use captare_core::config::Secrets;
 use super::{base, json_str, need};
 use crate::http::{snippet, Request};
 use crate::FieldKind::*;
+use crate::remote::{clicks, handle, ok_or_gone, Done, Remote, RemoteAction};
 use crate::{has_fields, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 fn long_url(data: &UploadData) -> Result<&str> {
@@ -23,6 +24,21 @@ fn result(host: &str, short: &str, body: &str) -> Result<UploadResult> {
     let mut r = UploadResult::with_url(host, s, body);
     r.short_url = Some(s.to_string());
     Ok(r)
+}
+
+/// A click count from a JSON answer: the first of `paths` that holds a number (or a
+/// number as text).
+fn count_at(v: &serde_json::Value, paths: &[&str]) -> Option<u64> {
+    paths.iter().find_map(|p| {
+        let x = v.pointer(p)?;
+        x.as_u64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))
+    })
+}
+
+/// The last part of a short link (`https://sho.rt/abc` → `abc`).
+fn short_code(r: &Remote) -> Option<String> {
+    let u = url::Url::parse(r.short_url.as_deref().or(r.url.as_deref())?).ok()?;
+    u.path().trim_matches('/').rsplit('/').next().filter(|c| !c.is_empty()).map(str::to_string)
 }
 
 fn get_with(url: &str, pairs: &[(&str, &str)]) -> Result<String> {
@@ -143,7 +159,23 @@ impl Uploader for Kutt {
         if !resp.is_success() {
             bail!("Kutt: {}", json_str(&v, &["error"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body)));
         }
-        result("Kutt", json_str(&v, &["link"]).ok_or_else(|| anyhow!("Kutt response has no link"))?, &resp.body)
+        let mut r = result("Kutt", json_str(&v, &["link"]).ok_or_else(|| anyhow!("Kutt response has no link"))?, &resp.body)?;
+        r.handle = handle([("id", json_str(&v, &["id"]).map(str::to_string))]);
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("id").is_some() { vec![RemoteAction::Delete, RemoteAction::Clicks] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("kutt", "api_key"), "Kutt API key")?;
+        let link = format!("{}/api/v2/links/{}", base(&ctx.opt_or("instance", "https://kutt.it")), crate::http::pct(r.need("id")?));
+        if a == RemoteAction::Delete {
+            ok_or_gone("Kutt", &ctx.send(Request::delete(link).header("X-API-KEY", key))?, true)?;
+            return Ok(Done::Done);
+        }
+        let resp = ctx.send(Request::get(format!("{link}/stats")).header("X-API-KEY", key))?.error_for_status()?;
+        let v = resp.json()?;
+        Ok(clicks(count_at(&v, &["/visit_count", "/total"]).ok_or_else(|| anyhow!("Kutt: no click count in {}", snippet(&resp.body)))?))
     }
 }
 
@@ -183,9 +215,25 @@ impl Uploader for Yourls {
         ]))?;
         let v = resp.json()?;
         match json_str(&v, &["shorturl"]) {
-            Some(s) => result("YOURLS", s, &resp.body),
+            Some(s) => {
+                let mut r = result("YOURLS", s, &resp.body)?;
+                r.handle = handle([("keyword", json_str(&v, &["url", "keyword"]).map(str::to_string))]);
+                Ok(r)
+            }
             None => bail!("YOURLS: {}", json_str(&v, &["message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body))),
         }
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        // YOURLS itself cannot delete links through its API.
+        if r.get("keyword").is_some() || short_code(r).is_some() { vec![RemoteAction::Clicks] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let sig = need(ctx.secret("yourls", "signature"), "YOURLS signature")?;
+        let keyword = r.get("keyword").map(str::to_string).or_else(|| short_code(r)).ok_or_else(|| anyhow!("no YOURLS keyword"))?;
+        let api = format!("{}/yourls-api.php", base(&ctx.opt("instance")));
+        let resp = ctx.send(Request::post(api).form(&[("signature", sig), ("action", "url-stats"), ("format", "json"), ("shorturl", &keyword)]))?.error_for_status()?;
+        let v = resp.json()?;
+        Ok(clicks(count_at(&v, &["/link/clicks"]).ok_or_else(|| anyhow!("YOURLS: {}", json_str(&v, &["message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body))))?))
     }
 }
 
@@ -221,7 +269,31 @@ impl Uploader for Shlink {
         if !resp.is_success() {
             bail!("Shlink: {}", json_str(&v, &["detail"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body)));
         }
-        result("Shlink", json_str(&v, &["shortUrl"]).ok_or_else(|| anyhow!("Shlink response has no shortUrl"))?, &resp.body)
+        let mut r = result("Shlink", json_str(&v, &["shortUrl"]).ok_or_else(|| anyhow!("Shlink response has no shortUrl"))?, &resp.body)?;
+        r.handle = handle([("code", json_str(&v, &["shortCode"]).map(str::to_string)), ("domain", json_str(&v, &["domain"]).map(str::to_string))]);
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("code").is_some() { vec![RemoteAction::Delete, RemoteAction::Clicks] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("shlink", "api_key"), "Shlink API key")?;
+        let mut link = format!("{}/rest/v3/short-urls/{}", base(&ctx.opt("instance")), crate::http::pct(r.need("code")?));
+        if let Some(d) = r.get("domain") {
+            link = get_with(&link, &[("domain", d)])?;
+        }
+        if a == RemoteAction::Delete {
+            let resp = ctx.send(Request::delete(link).header("X-Api-Key", key))?;
+            // 422: the server keeps links that were opened more often than it allows deleting.
+            if resp.status == 422 {
+                bail!("Shlink keeps this link: it was opened more often than the server allows deleting");
+            }
+            ok_or_gone("Shlink", &resp, true)?;
+            return Ok(Done::Done);
+        }
+        let resp = ctx.send(Request::get(link).header("X-Api-Key", key))?.error_for_status()?;
+        let v = resp.json()?;
+        Ok(clicks(count_at(&v, &["/visitsSummary/total", "/visitsCount"]).ok_or_else(|| anyhow!("Shlink: no visit count in {}", snippet(&resp.body)))?))
     }
 }
 
@@ -264,7 +336,34 @@ impl Uploader for Bitly {
         )?;
         let v = resp.json()?;
         let link = json_str(&v, &["link"]).ok_or_else(|| anyhow!("Bitly: {}", json_str(&v, &["description"]).or(json_str(&v, &["message"])).map(str::to_string).unwrap_or_else(|| snippet(&resp.body))))?;
-        result("Bitly", link, &resp.body)
+        let mut r = result("Bitly", link, &resp.body)?;
+        r.handle = handle([("id", json_str(&v, &["id"]).map(str::to_string))]);
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("id").is_some() { vec![RemoteAction::Delete, RemoteAction::Clicks] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let token = ctx.secret("bitly", "access_token").or(ctx.secret("bitly", "token")).ok_or_else(|| anyhow!("sign in to Bitly or enter a token"))?;
+        let id = r.need("id")?;
+        // "bit.ly/abc": the slash is part of the path.
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-' | '_')) {
+            bail!("invalid Bitlink {id:?}");
+        }
+        let link = format!("{}/v4/bitlinks/{id}", ctx.api("https://api-ssl.bitly.com"));
+        let auth = format!("Bearer {token}");
+        if a == RemoteAction::Delete {
+            let resp = ctx.send(Request::delete(link).header("Authorization", auth))?;
+            // Bitly deletes only links that were never edited.
+            if resp.status == 403 || resp.status == 400 {
+                bail!("Bitly keeps this link (only links that were never edited can be deleted): {}", snippet(&resp.body));
+            }
+            ok_or_gone("Bitly", &resp, true)?;
+            return Ok(Done::Done);
+        }
+        let resp = ctx.send(Request::get(format!("{link}/clicks/summary?unit=day&units=-1")).header("Authorization", auth))?.error_for_status()?;
+        let v = resp.json()?;
+        Ok(clicks(count_at(&v, &["/total_clicks"]).ok_or_else(|| anyhow!("Bitly: no click count in {}", snippet(&resp.body)))?))
     }
 }
 
@@ -312,7 +411,30 @@ impl Uploader for Polr {
         if !resp.is_success() {
             bail!("Polr: {}", snippet(&resp.body));
         }
-        result("Polr", &resp.body, &resp.body)
+        let mut r = result("Polr", &resp.body, &resp.body)?;
+        // The 2.x API can look a link up (with its key when it is secret).
+        if !ctx.opt_bool("polr_v1", false) {
+            let short = r.short_url.clone().unwrap_or_default();
+            let u = url::Url::parse(&short).ok();
+            let mut segs = u.as_ref().map(|u| u.path().trim_matches('/').split('/').map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            // Secret links are `<ending>/<key>`.
+            let key = (segs.len() == 2).then(|| segs.pop()).flatten();
+            r.handle = handle([("ending", segs.pop()), ("url_key", key)]);
+        }
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("ending").is_some() { vec![RemoteAction::Clicks] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("polr", "api_key"), "Polr API key")?;
+        let mut pairs = vec![("key", key), ("url_ending", r.need("ending")?), ("response_type", "json")];
+        if let Some(k) = r.get("url_key") {
+            pairs.push(("url_key", k));
+        }
+        let resp = ctx.send(Request::get(get_with(&format!("{}/api/v2/action/lookup", base(&ctx.opt("url"))), &pairs)?))?.error_for_status()?;
+        let v = resp.json()?;
+        Ok(clicks(count_at(&v, &["/result/clicks"]).ok_or_else(|| anyhow!("Polr: no click count in {}", snippet(&resp.body)))?))
     }
 }
 

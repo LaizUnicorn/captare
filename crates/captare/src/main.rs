@@ -31,6 +31,7 @@ mod import;
 mod media;
 mod ipc;
 mod pipeline;
+mod remote_manage;
 mod render;
 mod shell_integration;
 mod state;

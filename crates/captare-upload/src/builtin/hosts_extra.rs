@@ -13,6 +13,7 @@ use crate::http::{pct, snippet, Request};
 use crate::multipart::Multipart;
 use crate::oauth::{self, Flow};
 use crate::FieldKind::*;
+use crate::remote::{ok_or_gone, Done, Remote, RemoteAction};
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 const ALL_FILES: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
@@ -216,7 +217,37 @@ impl Uploader for Flickr {
                 log::warn!("flickr: no direct link to the image, using the link to its page");
             }
         }
-        Ok(UploadResult::with_url("Flickr", url, &r.body))
+        let mut res = UploadResult::with_url("Flickr", url, &r.body);
+        res.handle = crate::remote::handle([("photo_id", Some(photo_id))]);
+        Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("photo_id").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("flickr", "client_id"), "Flickr API key")?;
+        let secret = need(ctx.secret("flickr", "client_secret"), "Flickr API secret")?;
+        let token = need(ctx.secret("flickr", "oauth_token"), "Flickr sign-in")?;
+        let token_secret = ctx.secret("flickr", "oauth_token_secret").unwrap_or("");
+        let params: Vec<(String, String)> = [("method", "flickr.photos.delete"), ("photo_id", r.need("photo_id")?), ("format", "json"), ("nojsoncallback", "1")]
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        // The signature base string uses the canonical endpoint even in tests.
+        let o = oauth::oauth1_params("POST", "https://api.flickr.com/services/rest", &params, key, secret, Some((token, token_secret)), &[]);
+        let form: Vec<(&str, &str)> = params.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let resp = ctx.send(Request::post(format!("{}/services/rest", ctx.api("https://api.flickr.com"))).header("Authorization", oauth::oauth1_header(&o)).form(&form))?;
+        let v = resp.json().unwrap_or_default();
+        match json_str(&v, &["stat"]) {
+            Some("ok") => Ok(Done::Done),
+            // 1: "Photo not found", it is gone already.
+            Some(_) if v.get("code").and_then(|c| c.as_i64()) == Some(1) => Ok(Done::Done),
+            // 99: "Insufficient permissions"; sign-ins before deleting was possible allowed writing only.
+            Some(_) if v.get("code").and_then(|c| c.as_i64()) == Some(99) => {
+                bail!("Flickr: sign in again in Flickr's settings to allow Captare to delete photos")
+            }
+            _ => bail!("Flickr: {}", json_str(&v, &["message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body))),
+        }
     }
 }
 
@@ -328,7 +359,22 @@ impl Uploader for Puush {
         }
         let mut res = UploadResult::with_url("puush", parts[1], &r.body);
         res.updated_secrets = updated;
+        // "0,<link>,<id>,<size>"
+        res.handle = crate::remote::handle([("id", parts.get(2).map(|s| s.to_string()))]);
         Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("id").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("puush", "api_key"), "puush sign-in (upload something first)")?;
+        let m = Multipart::new().text("k", key).text("i", r.need("id")?).text("z", "poop");
+        let resp = ctx.send(Request::post(format!("{}/api/del", ctx.api("https://puush.me"))).multipart(m))?.error_for_status()?;
+        // "0" (and the remaining history) when it is deleted, a negative number when not.
+        if resp.body.trim().split([',', '\n']).next().map(str::trim) != Some("0") {
+            bail!("puush did not delete it: {}", snippet(&resp.body));
+        }
+        Ok(Done::Done)
     }
 }
 
@@ -382,23 +428,8 @@ impl Uploader for MediaFire {
         has_fields("mediafire", o, s, &["api_key", "password"], &["app_id", "email"])
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        use sha1::Digest;
         let api = format!("{}/api/1.5", ctx.api("https://www.mediafire.com"));
-        let (email, app) = (ctx.opt("email"), ctx.opt("app_id"));
-        let pass = need(ctx.secret("mediafire", "password"), "password")?;
-        let key = need(ctx.secret("mediafire", "api_key"), "API key")?;
-        let sig = hex::encode(sha1::Sha1::digest(format!("{email}{pass}{app}{key}").as_bytes()));
-        let r = ctx.send(Request::post(format!("{api}/user/get_session_token.php")).form(&[
-            ("email", &email),
-            ("password", pass),
-            ("application_id", &app),
-            ("signature", &sig),
-            ("token_version", "1"),
-            ("response_format", "json"),
-        ]))?;
-        let session = json_str(&r.json()?, &["response", "session_token"]).ok_or_else(|| anyhow!("MediaFire login failed: {}", snippet(&r.body)))?.to_string();
-        hide_values([session.as_str()]);
-        log::debug!("mediafire: signed in");
+        let session = mediafire_session(ctx, &api)?;
         let path = ctx.opt_or("path", "Captare");
         let up = ctx.send(
             Request::post(format!("{api}/upload/simple.php?session_token={}&response_format=json&path={}", pct(&session), pct(&path)))
@@ -434,7 +465,9 @@ impl Uploader for MediaFire {
             failed = 0;
             if let Some(q) = json_str(&v, &["response", "doupload", "quickkey"]).filter(|q| !q.is_empty()) {
                 log::debug!("mediafire: processed after {} ms", start.elapsed().as_millis());
-                return Ok(UploadResult::with_url("MediaFire", format!("https://www.mediafire.com/file/{}", pct(q)), &p.body));
+                let mut res = UploadResult::with_url("MediaFire", format!("https://www.mediafire.com/file/{}", pct(q)), &p.body);
+                res.handle = crate::remote::handle([("quick_key", Some(q.to_string()))]);
+                return Ok(res);
             }
             // `fileerror` is a numeric code once processing failed (empty while running).
             if let Some(e) = v.pointer("/response/doupload/fileerror").map(|e| e.to_string().trim_matches('"').to_string()).filter(|e| !e.is_empty() && e != "null" && e != "0") {
@@ -446,6 +479,62 @@ impl Uploader for MediaFire {
             std::thread::sleep(check_pause(1));
         }
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if mediafire_key(r).is_some() { vec![RemoteAction::Delete, RemoteAction::StopSharing] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        match a {
+            // To the account's trash, where it can be restored.
+            RemoteAction::Delete => mediafire_call(ctx, r, "delete", &[])?,
+            // Private files open only for the account.
+            _ => mediafire_call(ctx, r, "update", &[("privacy", "private")])?,
+        }
+        Ok(Done::Done)
+    }
+}
+
+/// A MediaFire session token for the account in the settings.
+fn mediafire_session(ctx: &UploadContext, api: &str) -> Result<String> {
+    use sha1::Digest;
+    let (email, app) = (ctx.opt("email"), ctx.opt("app_id"));
+    let pass = need(ctx.secret("mediafire", "password"), "password")?;
+    let key = need(ctx.secret("mediafire", "api_key"), "API key")?;
+    let sig = hex::encode(sha1::Sha1::digest(format!("{email}{pass}{app}{key}").as_bytes()));
+    let r = ctx.send(Request::post(format!("{api}/user/get_session_token.php")).form(&[
+        ("email", &email),
+        ("password", pass),
+        ("application_id", &app),
+        ("signature", &sig),
+        ("token_version", "1"),
+        ("response_format", "json"),
+    ]))?;
+    let session = json_str(&r.json()?, &["response", "session_token"]).ok_or_else(|| anyhow!("MediaFire login failed: {}", snippet(&r.body)))?.to_string();
+    hide_values([session.as_str()]);
+    log::debug!("mediafire: signed in");
+    Ok(session)
+}
+
+/// The quick key of a MediaFire upload: kept in its handle, or the last part of its link.
+fn mediafire_key(r: &Remote) -> Option<String> {
+    r.get("quick_key").map(str::to_string).or_else(|| {
+        let u = r.url.as_deref()?;
+        u.strip_prefix("https://www.mediafire.com/file/")?.split('/').next().filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric())).map(str::to_string)
+    })
+}
+
+/// Run a MediaFire `file/<call>.php` on an upload.
+fn mediafire_call(ctx: &UploadContext, r: &Remote, call: &str, extra: &[(&str, &str)]) -> Result<()> {
+    let api = format!("{}/api/1.5", ctx.api("https://www.mediafire.com"));
+    let key = mediafire_key(r).ok_or_else(|| anyhow!("no MediaFire quick key"))?;
+    let session = mediafire_session(ctx, &api)?;
+    let mut form = vec![("session_token", session.as_str()), ("quick_key", key.as_str()), ("response_format", "json")];
+    form.extend_from_slice(extra);
+    let resp = ctx.send(Request::post(format!("{api}/file/{call}.php")).form(&form))?;
+    let v = resp.json().unwrap_or_default();
+    if json_str(&v, &["response", "result"]) != Some("Success") {
+        bail!("MediaFire: {}", json_str(&v, &["response", "message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body)));
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------ Pushbullet
@@ -752,9 +841,29 @@ impl Uploader for Sul {
         );
         let proto = if proto.starts_with("http://") { "https://" } else { proto };
         let mut res = UploadResult::with_url("s-ul.eu", format!("{proto}{domain}/{file}{ext}"), &r.body);
-        res.deletion_url = Some(format!("https://s-ul.eu/delete.php?key={}&file={}", pct(&key), pct(file)));
+        // Its delete page takes the account's API key, which must not be kept in History:
+        // the page is put together from the settings when it is asked for.
+        res.handle = crate::remote::handle([("file", Some(file.to_string()))]);
         Ok(res)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if sul_file(r).is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("sul", "api_key"), "s-ul API key")?;
+        let file = sul_file(r).ok_or_else(|| anyhow!("no s-ul file name"))?;
+        // No documented way to delete without the page: it opens in the browser.
+        Ok(Done::Open(format!("https://s-ul.eu/delete.php?key={}&file={}", pct(key), pct(&file))))
+    }
+}
+
+/// The s-ul file name: kept in the handle, or (older entries) in the stored delete page link.
+fn sul_file(r: &Remote) -> Option<String> {
+    if let Some(f) = r.get("file") {
+        return Some(f.to_string());
+    }
+    let d = url::Url::parse(r.deletion_url.as_deref()?).ok()?;
+    d.query_pairs().find(|(k, _)| k == "file").map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
 }
 
 // ------------------------------------------------------------------------------ transfer.sh
@@ -795,6 +904,15 @@ impl Uploader for TransferSh {
         let mut res = super::plain_url("transfer.sh", r.clone())?;
         res.deletion_url = r.header("x-url-delete").map(str::to_string);
         Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.deletion_url.as_deref().is_some_and(|d| d.starts_with("https://") || d.starts_with("http://")) { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        // The deletion link holds the upload's own token; DELETE on it removes the file.
+        let d = r.deletion_url.as_deref().ok_or_else(|| anyhow!("no deletion link"))?;
+        ok_or_gone("transfer.sh", &ctx.send(Request::delete(d))?, true)?;
+        Ok(Done::Done)
     }
 }
 

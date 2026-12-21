@@ -14,6 +14,25 @@ About page and, when there is an update, in the update window.
   once recording has started, it is for the next ones
 - The recording bar's sound button says which sound it switches (system audio, microphone
   or both), with the names Task Settings uses
+- Uploads can be deleted from where they were uploaded, from History's menu ("Delete from
+  Imgur…" and so on), wherever the service allows it: Imgur, Catbox (uploads made with the
+  user hash), 0x0.st, Flickr, puush, MediaFire, transfer.sh, Box, YouTube, GitHub Gist,
+  Pastebin (pastes made signed in), paste.rs, Paste.ee, PrivateBin, OneTimeSecret (secrets
+  made with the account), Seafile, Immich, Plik, SMB shares, Kutt, Shlink and Bitly, and the
+  storage destinations the remote browser opens (S3, FTP, WebDAV, Google Cloud Storage,
+  Azure, Backblaze B2, Dropbox, Google Drive, OneDrive, shared folders). Captare asks first.
+  The entry stays in History with its local file; only its links are cleared. Entries from
+  before this version work where their links say what to delete (Imgur, 0x0.st, PrivateBin,
+  transfer.sh, s-ul, Gist, paste.rs, MediaFire, Immich). Several entries can be deleted at
+  once. s-ul deletes on its own page, which Captare opens; hosts that only have a delete page
+  (ImgBB, vgy.me and others) get a menu item that opens it
+- Stop Sharing, for uploads whose service keeps the file in an account: Dropbox, OneDrive,
+  Google Drive, Box, MediaFire, Seafile and Immich end the public link and keep the file
+- Count Clicks, for short links made with Kutt, YOURLS, Shlink, Bitly or Polr: how often the
+  link was opened
+- Deleting needs new permissions on a few services: Flickr and YouTube ask to sign in again
+  (their earlier sign-ins could only upload), and an Immich API key needs asset.delete and
+  sharedLink.delete
 
 ### Fixed
 
@@ -35,6 +54,14 @@ About page and, when there is an update, in the update window.
   plays its sounds one after the other, and one that never ended kept every later sound
   waiting. A sound now waits at most four seconds, then the stuck one is stopped, and the
   log names each sound played
+
+### Security
+
+- s-ul's API key is no longer stored in History as part of the delete link. Deleting asks
+  for the key from the settings, when it is needed. The tokens Captare keeps to delete an
+  upload are that upload's own (Imgur's delete hash, 0x0.st's token, PrivateBin's delete
+  token), never an account's password or key, and they are only sent to that upload's
+  service
 
 ### Removed
 

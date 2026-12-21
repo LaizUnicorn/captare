@@ -172,11 +172,52 @@ impl Uploader for Smb {
         })?;
         let home = ctx.opt("http_home");
         let mut r = UploadResult { host: "SMB".into(), response: format!("Saved to smb://{host}/{share}/{target}"), ..Default::default() };
+        // The share is taken from the settings when deleting: a path is all that is kept.
+        r.handle = crate::remote::handle([("share", Some(share.clone())), ("path", Some(target.clone()))]);
         if !home.trim().is_empty() {
             let enc = target.split('/').map(pct).collect::<Vec<_>>().join("/");
             r.url = Some(format!("{}/{enc}", super::base(&home)));
         }
         Ok(r)
+    }
+    fn remote_actions(&self, r: &crate::remote::Remote) -> Vec<crate::remote::RemoteAction> {
+        if r.get("path").is_some() { vec![crate::remote::RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &crate::remote::Remote, _: crate::remote::RemoteAction) -> Result<crate::remote::Done> {
+        let (host, port, share, _) = parse_smb(&ctx.opt("address"))?;
+        crate::http::guard_test_host(&host)?;
+        // Only on the share it was stored on: the settings may point elsewhere now.
+        if r.get("share").is_some_and(|s| !s.eq_ignore_ascii_case(&share)) {
+            bail!("the SMB settings point to another share now");
+        }
+        let path = r.need("path")?.to_string();
+        if path.split('/').any(|s| s == ".." || s.is_empty()) {
+            bail!("invalid SMB path");
+        }
+        let cfg = smb2::ClientConfig {
+            addr: format!("{host}:{port}"),
+            timeout: Duration::from_secs(20),
+            username: ctx.opt("username"),
+            password: ctx.secret("smb", "password").unwrap_or("").to_string(),
+            domain: ctx.opt("domain"),
+            ..Default::default()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        rt.block_on(async {
+            let mut client = smb2::SmbClient::connect(cfg).await.map_err(|e| anyhow!("SMB connect/login failed: {e}"))?;
+            let tree = client.connect_share(&share).await.map_err(|e| anyhow!("cannot open share {share:?}: {e}"))?;
+            let gone = match client.delete_file(&tree, &path).await {
+                Ok(()) => Ok(()),
+                // Deleted already.
+                Err(e) if e.kind() == smb2::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(anyhow!("cannot delete {path}: {e}")),
+            };
+            if let Err(e) = client.disconnect_share(&tree).await {
+                log::debug!("smb: disconnecting failed: {e}");
+            }
+            gone
+        })?;
+        Ok(crate::remote::Done::Done)
     }
 }
 

@@ -6861,8 +6861,6 @@
 "e.g. https://photos.example.com" = "ör. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Hesap ayarları → API anahtarları (asset.upload ve sharedLink.create gerekir)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "ör. https://plik.example.com"
 
@@ -7587,3 +7585,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır: bu animasyon 50 ile oluşturulur. WebP ve APNG her hızı destekler"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır; WebP ve APNG her hızı destekler"
+
+"Delete this upload from {host}?" = "Bu yükleme {host} üzerinden silinsin mi?"
+
+"Its links stop working for everyone." = "Bağlantıları herkes için çalışmayı bırakır."
+
+"The entry stays in History, with its file on this computer." = "Kayıt, bu bilgisayardaki dosyasıyla birlikte Geçmiş'te kalır."
+
+"Stop sharing this upload on {host}?" = "Bu yüklemenin {host} üzerinde paylaşımı durdurulsun mu?"
+
+"Its public link stops working for everyone." = "Herkese açık bağlantısı herkes için çalışmayı bırakır."
+
+"The file stays in your {host} account." = "Dosya {host} hesabınızda kalır."
+
+"Stop Sharing" = "Paylaşımı Durdur"
+
+"Delete {n} upload from its host?" = { other = "{n} yükleme hizmetlerinden silinsin mi?" }
+
+"Their links stop working for everyone." = "Bağlantıları herkes için çalışmayı bırakır."
+
+"The entries stay in History, with their files on this computer." = "Kayıtlar, bu bilgisayardaki dosyalarıyla birlikte Geçmiş'te kalır."
+
+"{n} upload deleted" = { other = "{n} yükleme silindi" }
+
+"{n} upload could not be deleted" = { other = "{n} yükleme silinemedi" }
+
+"Manage Upload" = "Yüklemeyi Yönet"
+
+"Opened {n} time" = { other = "{n} kez açıldı" }
+
+"No longer shared on {host}" = "Artık {host} üzerinde paylaşılmıyor"
+
+"Deleted from {host}" = "{host} üzerinden silindi"
+
+"Cannot delete from {host}" = "{host} üzerinden silinemiyor"
+
+"Cannot stop sharing on {host}" = "{host} üzerinde paylaşım durdurulamıyor"
+
+"Cannot count clicks on {host}" = "{host} üzerindeki tıklamalar sayılamıyor"
+
+"Count Clicks" = "Tıklamaları Say"
+
+"Stop Sharing…" = "Paylaşımı Durdur…"
+
+"Delete from {host}…" = "{host} Üzerinden Sil…"
+
+"Open the Delete Page" = "Silme Sayfasını Aç"
+
+"Delete from {host} (Opens Its Page)" = "{host} Üzerinden Sil (Sayfasını Açar)"
+
+"Delete {n} Upload from Its Host…" = { other = "{n} Yüklemeyi Hizmetlerinden Sil…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Hesap Ayarları → API Anahtarları (asset.upload ve sharedLink.create gerekir; Geçmiş'ten silmek için asset.delete ve sharedLink.delete)"
