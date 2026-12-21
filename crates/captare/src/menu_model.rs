@@ -221,8 +221,6 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     delays.push(Item::new(tr("Just Once"), "last").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
 
     vec![
-        // First, as the menu can be taller than its window.
-        Entry::Separator,
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
         Item::new(tr("Window"), "window").sub(windows).into(),
         Item::new(tr("Monitor"), "monitor").sub(monitors).into(),
@@ -253,8 +251,6 @@ pub fn capture(cx: &App) -> Vec<Entry> {
 pub fn upload(cx: &App) -> Vec<Entry> {
     use HotkeyAction as A;
     vec![
-        page(tr("All Upload Actions…"), Page::Upload, "grid"),
-        Entry::Separator,
         run(tr("Upload File…"), A::UploadFile, cx),
         run(tr("Upload Folder…"), A::UploadFolder, cx),
         run(tr("Upload Clipboard…"), A::UploadClipboard, cx),
@@ -371,11 +367,6 @@ pub fn tool_groups() -> [ToolGroup; 5] {
             ],
         },
     ]
-}
-
-/// The way to the page with every tool as a tile.
-pub fn tools_page() -> Entry {
-    page(tr("All Tools…"), Page::Tools, "grid")
 }
 
 /// A group's tools as menu entries.
@@ -529,8 +520,7 @@ pub fn tray(cx: &App) -> Vec<Entry> {
     let sub = |label: &str, icon: &'static str, items: Vec<Entry>| Entry::Item(Item::new(label, icon).sub(items));
     let hotkeys = AppState::config(cx).general.hotkeys_enabled;
     // Grouped like the Tools flyout: one flat list is taller than a screen.
-    let mut tool_menu = vec![tools_page(), Entry::Separator];
-    tool_menu.extend(tool_groups().iter().map(|g| sub(g.name, g.icon, tools(g, cx))));
+    let tool_menu = tool_groups().iter().map(|g| sub(g.name, g.icon, tools(g, cx))).collect();
     let mut v = vec![
         sub(tr("Capture"), "region", capture(cx)),
         sub(tr("Upload"), "upload", upload(cx)),

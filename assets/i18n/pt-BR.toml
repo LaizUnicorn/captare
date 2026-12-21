@@ -1904,8 +1904,6 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "Apenas uma vez"
 
-# crates/captare/src/menu_model.rs
-
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitor"
 
@@ -1953,9 +1951,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "Atraso da captura: {delay} s"
-
-# crates/captare/src/menu_model.rs
-"All Upload Actions…" = "Todas as ações de envio…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "Enviar arquivo…"
@@ -2149,9 +2144,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "Navegador de armazenamento remoto…"
-
-# crates/captare/src/menu_model.rs
-"All Tools…" = "Todas as ferramentas…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "Adicionar fluxos de trabalho nas configurações de atalhos…"
@@ -2373,8 +2365,6 @@
 "Thumbnails" = "Miniaturas"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Captura de tela"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2414,19 +2404,7 @@
 "Show copy / save / upload / annotate buttons under the selection" = "Mostrar botões de copiar / salvar / enviar / anotar abaixo da seleção"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "Envie arquivos, textos e links para os destinos configurados."
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Actions" = "Ações"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "Área de soltar"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "Solte arquivos aqui para enviá-los"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "Cada ferramenta também pode ser associada a um atalho global."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Tela"
@@ -3045,8 +3023,6 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Set Up…" = "Configurar…"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Pasta de backup"
