@@ -287,6 +287,8 @@ impl BgRemover {
         }
         (self.source, self.base, self.ai_result) = (None, None, None);
         self.mode = Mode::Flood;
+        // The background colour picked on the last picture is not this one's: back to Auto.
+        self.params.color = None;
         self.stale.push(self.preview.take());
         self.preview_gen += 1;
         self.status = tr("Loading…").into();

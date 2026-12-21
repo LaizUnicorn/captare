@@ -196,8 +196,8 @@ impl ATool {
     fn opts(self) -> Opts {
         use ATool::*;
         Opts {
-            color: matches!(self, Rectangle | Ellipse | Line | Arrow | Freehand | Text | Balloon | Step | Highlight),
-            width: matches!(self, Rectangle | Ellipse | Line | Arrow | Freehand | Balloon),
+            color: matches!(self, Rectangle | Ellipse | Line | Arrow | Freehand | Text | Balloon | Step | Highlight | Magnify),
+            width: matches!(self, Rectangle | Ellipse | Line | Arrow | Freehand | Balloon | Magnify),
             font: matches!(self, Text | Balloon | Step | Emoji),
             strength: matches!(self, Blur | Pixelate),
         }
@@ -235,6 +235,9 @@ enum ADrag {
         from: Box<Shape>,
         /// The undo step is taken at the first real change, so a click adds none.
         changed: bool,
+        /// Where the handle is from the pointer that grabbed it: it keeps that distance
+        /// instead of jumping onto the pointer.
+        grab: (f32, f32),
     },
     /// "Insert image from screen": choosing the source area.
     Clone {
@@ -354,6 +357,9 @@ pub struct Session {
     shapes: Vec<Shape>,
     history: Vec<Vec<Shape>>,
     future: Vec<Vec<Shape>>,
+    /// The redo steps a move or reshape set aside with its undo step: put back if the
+    /// drag is cancelled.
+    drag_future: Option<Vec<Vec<Shape>>>,
     selected_shape: Option<usize>,
     style: Style,
     highlight_color: CRgba,
@@ -477,6 +483,7 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         shapes: vec![],
         history: vec![],
         future: vec![],
+        drag_future: None,
         selected_shape: None,
         style,
         highlight_color: crgba(0xffeb3b, 255),
@@ -536,6 +543,9 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
             session.update(cx, |s, cx| s.add_test_annotations(cx));
             if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_DRAG) {
                 test_drag(session.clone(), cx);
+            }
+            if let Some(key) = crate::debug_hooks::value(crate::debug_hooks::OVERLAY_DRAW) {
+                test_draw(session.clone(), key, cx);
             }
         }
         // Debug builds only: auto-confirm after N ms so the overlay lifecycle can be
@@ -710,6 +720,43 @@ fn test_drag(session: Entity<Session>, cx: &mut App) {
     .detach();
 }
 
+/// Debug builds: see [`crate::debug_hooks::OVERLAY_DRAW`].
+#[cfg(debug_assertions)]
+fn test_draw(session: Entity<Session>, key: String, cx: &mut App) {
+    let wait = |ms| std::time::Duration::from_millis(ms);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait(1500)).await;
+        let start = session.update(cx, |s, cx| {
+            let tool = ATool::ALL.iter().find(|(_, _, _, k)| *k == key.as_str()).map(|t| t.0)?;
+            let kind = tool.drag_kind()?;
+            s.tool = tool;
+            let o = s.layout.primary().map(|m| (m.logical.x as f32, m.logical.y as f32)).unwrap_or_default();
+            let at = IPoint::new(o.0 + 600.0, o.1 + 200.0);
+            let shape = s.new_shape(kind, at);
+            s.selected_shape = None;
+            s.adrag = Some(ADrag::Draw(shape));
+            s.request_patches(cx);
+            cx.notify();
+            Some(at)
+        });
+        let Some(at) = start else { return eprintln!("overlay-draw: no drawing tool {key:?}") };
+        eprintln!("overlay-draw start");
+        for i in 1..=300 {
+            let p = (at.x + i as f32 * 2.0, at.y + i as f32 * 1.2);
+            session.update(cx, |s, cx| s.on_move(p, Default::default(), cx));
+            cx.background_executor().timer(wait(6)).await;
+        }
+        eprintln!("overlay-draw holding");
+        cx.background_executor().timer(wait(1500)).await;
+        session.update(cx, |s, cx| s.on_up((at.x + 600.0, at.y + 360.0), cx));
+        eprintln!("overlay-draw dropped");
+        cx.background_executor().timer(wait(2000)).await;
+        eprintln!("overlay-draw done");
+        session.update(cx, |s, cx| s.cancel(cx));
+    })
+    .detach();
+}
+
 pub(crate) fn match_display(displays: &[std::rc::Rc<dyn gpui::PlatformDisplay>], mon: &Monitor) -> Option<gpui::DisplayId> {
     // gpui's ids: from the output's name, on Windows the device name's whole 32-character
     // UTF-16 field.
@@ -821,6 +868,30 @@ pub(crate) fn open_overlay_window<V: 'static + Render>(
             cx.open_window(make(captare_capture::OverlaySurface::Fullscreen), build)
         }
         r => r,
+    }
+}
+
+#[cfg(test)]
+mod annotate_tests {
+    use super::*;
+
+    #[test]
+    fn steps_are_numbered_again_without_gaps() {
+        let step = |n| Shape::new(ShapeKind::Step { number: n }, IPoint::new(0.0, 0.0), IPoint::new(0.0, 0.0), Style::default());
+        let mut shapes = vec![step(1), Shape::new(ShapeKind::Rectangle, IPoint::new(0.0, 0.0), IPoint::new(5.0, 5.0), Style::default()), step(3), step(4)];
+        annotate::renumber_steps(&mut shapes);
+        let numbers: Vec<u32> = shapes.iter().filter_map(|s| if let ShapeKind::Step { number } = s.kind { Some(number) } else { None }).collect();
+        assert_eq!(numbers, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn balloon_text_fits_inside_the_renderers_padding() {
+        // The renderer wraps inside `BALLOON_PAD` × font on each side: never more than the
+        // overlay leaves, at any of its sizes and up to 200 % scaling.
+        for font in FONT_SIZES.iter().flat_map(|f| [f * 1.0, f * 1.25, f * 1.5, f * 2.0]) {
+            assert!(annotate::text_pad(true, font) > font * captare_image::annotate::BALLOON_PAD, "{font}");
+        }
+        assert_eq!(annotate::text_pad(false, 24.0), 4.0);
     }
 }
 

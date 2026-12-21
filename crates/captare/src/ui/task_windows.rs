@@ -218,10 +218,19 @@ pub struct BeforeUploadView {
     field: Option<gpui::Entity<gpui_ce_elements::editable_text::EditableTextState>>,
 }
 
+/// `typed` with the extension of `original` when it has not got it ("bug report" for
+/// "shot.png" uploads as "bug report.png"): hosts store and serve the file by its name.
+fn with_extension_of(typed: &str, original: &str) -> String {
+    match std::path::Path::new(original).extension() {
+        Some(ext) if !std::path::Path::new(typed).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) => format!("{typed}.{}", ext.to_string_lossy()),
+        _ => typed.to_string(),
+    }
+}
+
 impl BeforeUploadView {
     fn finish(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.field.as_ref().map(|f| f.read(cx).as_str().trim().to_string()).unwrap_or_default();
-        let name = if typed.is_empty() { self.name.clone() } else { captare_core::fsutil::sanitize_file_name(&typed) };
+        let name = if typed.is_empty() { self.name.clone() } else { with_extension_of(&captare_core::fsutil::sanitize_file_name(&typed), &self.name) };
         if let Some(tx) = self.done.take() {
             let _ = tx.send(ok.then(|| (name, self.dest.clone())));
         }
@@ -576,6 +585,14 @@ pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_typed_before_the_upload_keeps_the_extension() {
+        assert_eq!(with_extension_of("bug report", "2026-12-21_shot.png"), "bug report.png");
+        assert_eq!(with_extension_of("bug.PNG", "shot.png"), "bug.PNG");
+        assert_eq!(with_extension_of("v1.2", "clip.mp4"), "v1.2.mp4");
+        assert_eq!(with_extension_of("notes", "README"), "notes");
+    }
 
     #[test]
     fn copy_formats_know_the_file_of_any_upload() {

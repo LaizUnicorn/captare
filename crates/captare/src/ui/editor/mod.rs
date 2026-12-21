@@ -40,7 +40,7 @@ mod selection;
 
 use prefs::{Group, Prefs, StartMode};
 pub(crate) use output::replace_file;
-pub(crate) use render::paint_preview;
+pub(crate) use render::{paint_live_outline, paint_preview};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
@@ -287,6 +287,9 @@ pub struct Editor {
     /// operations like rotate or resize are undoable too.
     history: Vec<Document>,
     future: Vec<Document>,
+    /// The redo steps a move or reshape set aside with its undo step: put back if the
+    /// drag is cancelled.
+    drag_future: Option<Vec<Document>>,
     /// Tag, time and selected shape ids of the last coalescable undo step.
     undo_tag: Option<(&'static str, std::time::Instant, Vec<u64>)>,
     prefs: Prefs,
@@ -359,6 +362,7 @@ impl Editor {
             doc: Document::new(base),
             history: Vec::new(),
             future: Vec::new(),
+            drag_future: None,
             undo_tag: None,
             color_target: ColorTarget::Main,
             menu: None,

@@ -162,7 +162,25 @@ impl Render for OverlayView {
         let shot_width = s.shots.get(self.index).map(|m| m.image.width()).unwrap_or(1).max(1) as f32;
         let patch = s.layers.get(self.index).and_then(|l| l.patch.clone());
         // Until the first patch arrives: a quick outline of the live geometry.
-        let preview = if patch.is_some() { None } else { s.live_shape().map(|sh| { let pts = self.preview_points(&sh); (sh, pts) }) };
+        // Over a patch, only the live outline (see `paint_live_outline`).
+        let preview = s.live_shape().map(|sh| {
+            let pts = self.preview_points(&sh);
+            (sh, pts)
+        });
+        let outline_only = patch.is_some();
+        if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_FRAMES) && s.live_shape().is_some() {
+            let l = s.layers.get(self.index);
+            eprintln!(
+                "overlay-live mon={} patch={:?} outline={} patch_busy={} rendered={:?} generation={:?} busy={}",
+                self.index,
+                patch.as_ref().map(|(r, _)| (r.x, r.y, r.w, r.h)),
+                preview.is_some(),
+                l.map(|l| l.patch_busy).unwrap_or_default(),
+                l.map(|l| l.rendered),
+                l.map(|l| l.generation),
+                l.map(|l| l.busy).unwrap_or_default()
+            );
+        }
         let clone_rect = match &s.adrag {
             Some(ADrag::Clone { start, end }) => Some(self.local_rect(RectF::from_points(*start, *end))),
             _ => None,
@@ -198,9 +216,16 @@ impl Render for OverlayView {
         };
         let text_edit =
             s.text_edit.as_ref().filter(|t| self.monitor.logical.contains(t.at.0.floor() as i32, t.at.1.floor() as i32)).map(|t| (self.local(t.at.0, t.at.1), t.state.clone(), t.balloon));
+        // Typed in the colour it will be drawn in (a balloon's text is black or white).
         let text_style = match s.text_edit.as_ref().and_then(|t| t.index).and_then(|i| s.shapes.get(i)) {
-            Some(sh) => (sh.style.stroke, sh.style.font_size / self.units()),
-            None => (s.style.stroke, FONT_SIZES[s.font_level]),
+            Some(sh) => (sh.text_color(), sh.style.font_size / self.units()),
+            None => {
+                let color = match s.text_edit.as_ref() {
+                    Some(t) if t.balloon => s.new_shape(ShapeKind::SpeechBalloon { text: String::new(), tail: IPoint::new(t.at.0, t.at.1) }, IPoint::new(t.at.0, t.at.1)).text_color(),
+                    _ => s.style.stroke,
+                };
+                (color, FONT_SIZES[s.font_level])
+            }
         };
         let emoji_at = s.emoji_at.filter(|p| self.monitor.logical.contains(p.0.floor() as i32, p.1.floor() as i32)).map(|p| self.local(p.0, p.1));
 
@@ -357,7 +382,11 @@ impl Render for OverlayView {
                                 paint_handles(window, s, accent);
                             }
                             if let Some((shape, pts)) = &preview {
-                                crate::ui::editor::paint_preview(window, shape, pts, preview_zoom, accent);
+                                if outline_only {
+                                    crate::ui::editor::paint_live_outline(window, shape, pts, preview_zoom, accent);
+                                } else {
+                                    crate::ui::editor::paint_preview(window, shape, pts, preview_zoom, accent);
+                                }
                             }
                             if let Some(r) = clone_rect {
                                 window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5)));

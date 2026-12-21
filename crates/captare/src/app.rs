@@ -809,10 +809,18 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
-        Command::PinImage { path } => match captare_image::encode::open(&path) {
-            Ok(img) => ui::pin::open(img, Some(path), cx),
-            Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
-        },
+        // Decoded off the UI thread: a large picture must not freeze every window meanwhile.
+        Command::PinImage { path } => {
+            cx.spawn(async move |cx| {
+                let p = path.clone();
+                let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+                cx.update(|cx| match r {
+                    Ok(img) => ui::pin::open(img, Some(path), cx),
+                    Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
+                })
+            })
+            .detach();
+        }
         Command::OpenUrl { url } => {
             report_failure(tr("Cannot open the link"), move || captare_capture::portal::open_uri(&url), cx);
         }

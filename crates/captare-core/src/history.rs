@@ -358,23 +358,13 @@ impl History {
         Ok(id)
     }
 
-    /// Update URL fields of an entry after an upload completes.
+    /// Update URL fields of an entry after an upload completes. The file's path is left as
+    /// it is: the entry may have been renamed while the upload ran.
     pub fn update_urls(&self, e: &HistoryEntry) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, host=?6,
-                file_path=?7, remote_name=?8, uploader=?9, handle=?10 WHERE id=?1",
-            params![
-                e.id,
-                e.url,
-                e.thumbnail_url,
-                e.deletion_url,
-                e.short_url,
-                e.host,
-                e.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                e.remote_name,
-                e.uploader,
-                e.handle
-            ],
+                remote_name=?7, uploader=?8, handle=?9 WHERE id=?1",
+            params![e.id, e.url, e.thumbnail_url, e.deletion_url, e.short_url, e.host, e.remote_name, e.uploader, e.handle],
         )?;
         if n == 0 {
             log::warn!("entry {} is gone; its upload couldn't be recorded", e.id);
@@ -816,6 +806,20 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_added_after_an_upload_keep_a_rename() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        e.file_path = Some(PathBuf::from("/shots/shot.png"));
+        e.id = h.add(&e).unwrap();
+        // Renamed in History while the upload ran; the upload still holds the old path.
+        h.set_file_path(e.id, Path::new("/shots/bug.png")).unwrap();
+        e.url = Some("https://x.example/a".into());
+        h.update_urls(&e).unwrap();
+        let back = h.get(e.id).unwrap().unwrap();
+        assert_eq!((back.file_path, back.url.as_deref()), (Some(PathBuf::from("/shots/bug.png")), Some("https://x.example/a")));
+    }
 
     #[test]
     fn archived_files_point_back_to_history() {

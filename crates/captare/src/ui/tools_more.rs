@@ -107,10 +107,9 @@ fn pick_file<V: 'static>(
 /// Encode as PNG and ask where to save it. `Ok(None)` when the dialog was cancelled.
 fn save_png_dialog(img: &RgbaImage, suggested: &str) -> anyhow::Result<Option<PathBuf>> {
     let png = captare_image::encode::encode_png(img)?;
-    let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save Image"), suggested, crate::ui::dialogs::PNG_FILTER)? else {
+    let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save Image"), suggested, "PNG", "png")? else {
         return Ok(None);
     };
-    let path = if path.extension().is_none() { path.with_extension("png") } else { path };
     captare_core::fsutil::atomic_write(&path, &png, 0o644)?;
     Ok(Some(path))
 }
