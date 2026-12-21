@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "p. ej. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (requiere asset.upload y sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "p. ej. https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF reproduce como máximo 50 fotogramas por segundo: esta se crea a 50. WebP y APNG admiten cualquier frecuencia"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF reproduce como máximo 50 fotogramas por segundo; WebP y APNG admiten cualquier frecuencia"
+
+"Delete this upload from {host}?" = "¿Eliminar esta subida de {host}?"
+
+"Its links stop working for everyone." = "Sus enlaces dejarán de funcionar para todos."
+
+"The entry stays in History, with its file on this computer." = "La entrada se queda en el Historial, con su archivo en este equipo."
+
+"Stop sharing this upload on {host}?" = "¿Dejar de compartir esta subida en {host}?"
+
+"Its public link stops working for everyone." = "Su enlace público dejará de funcionar para todos."
+
+"The file stays in your {host} account." = "El archivo se queda en tu cuenta de {host}."
+
+"Stop Sharing" = "Dejar de Compartir"
+
+"Delete {n} upload from its host?" = { one = "¿Eliminar {n} subida de su servicio?", other = "¿Eliminar {n} subidas de sus servicios?" }
+
+"Their links stop working for everyone." = "Sus enlaces dejarán de funcionar para todos."
+
+"The entries stay in History, with their files on this computer." = "Las entradas se quedan en el Historial, con sus archivos en este equipo."
+
+"{n} upload deleted" = { one = "{n} subida eliminada", other = "{n} subidas eliminadas" }
+
+"{n} upload could not be deleted" = { one = "No se pudo eliminar {n} subida", other = "No se pudieron eliminar {n} subidas" }
+
+"Manage Upload" = "Gestionar Subida"
+
+"Opened {n} time" = { one = "Abierto {n} vez", other = "Abierto {n} veces" }
+
+"No longer shared on {host}" = "Ya no se comparte en {host}"
+
+"Deleted from {host}" = "Eliminado de {host}"
+
+"Cannot delete from {host}" = "No se puede eliminar de {host}"
+
+"Cannot stop sharing on {host}" = "No se puede dejar de compartir en {host}"
+
+"Cannot count clicks on {host}" = "No se pueden contar los clics en {host}"
+
+"Count Clicks" = "Contar Clics"
+
+"Stop Sharing…" = "Dejar de Compartir…"
+
+"Delete from {host}…" = "Eliminar de {host}…"
+
+"Open the Delete Page" = "Abrir la Página de Eliminación"
+
+"Delete from {host} (Opens Its Page)" = "Eliminar de {host} (Abre Su Página)"
+
+"Delete {n} Upload from Its Host…" = { one = "Eliminar {n} Subida de Su Servicio…", other = "Eliminar {n} Subidas de Sus Servicios…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Configuración de la cuenta → Claves API (necesita asset.upload y sharedLink.create; asset.delete y sharedLink.delete para eliminar desde el Historial)"

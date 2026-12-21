@@ -1755,7 +1755,8 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     {
         log::debug!("{t}shortening the link ({})", if too_long { "it is longer than the limit" } else { "asked for" });
         match shorten(url, task, cx).await {
-            Ok(s) => r.short_url = Some(s),
+            // The entry manages the upload; the short link only replaces its link.
+            Ok(s) => r.short_url = Some(s.url),
             // The full link is still used; say why it isn't short.
             Err(e) => cx.update(|cx| error(tr("URL shortening failed"), &e, cx)),
         }
@@ -1891,7 +1892,7 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
     cx.background_spawn(async move { captare_capture::portal::open_uri(&link) }).await
 }
 
-pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<String> {
+pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<captare_upload::ShortLink> {
     let dest = task.url_shortener.clone();
     let (registry, chain, secrets, settings) = cx.update(|cx| {
         let st = AppState::get(cx);
@@ -1906,7 +1907,7 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
         let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
         headless::shorten_through(&chain, &|| cancel.0.load(std::sync::atomic::Ordering::SeqCst), &mut |dest, options| {
             let ctx = UploadContext { options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
-            headless::logged_shorten(dest, || captare_upload::shorten(&registry, dest, &ctx, &url))
+            headless::logged_shorten(dest, || captare_upload::shorten_link(&registry, dest, &ctx, &url))
         })
     }))
     .await
@@ -1931,8 +1932,11 @@ async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncApp) {
 pub use crate::headless::url_entry;
 
 /// Put a link shortened with `task`'s shortener in History.
-pub async fn record_short_link(long: &str, short: &str, task: &TaskSettings, cx: &mut AsyncApp) {
-    let entry = url_entry(long, short, &task.url_shortener);
+pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, task: &TaskSettings, cx: &mut AsyncApp) {
+    // Named like uploads are: by the shortener's name, for display.
+    let id = if short.uploader.is_empty() { task.url_shortener.clone() } else { short.uploader.clone() };
+    let name = cx.update(|cx| AppState::get(cx).registry.get(&id).map(|u| u.name())).unwrap_or(id);
+    let entry = url_entry(long, short, &name);
     if record_history(&entry, None, cx).await.is_some() {
         cx.update(crate::ui::main_window::refresh_history);
     }
@@ -2121,11 +2125,11 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
                     match shorten(trimmed.clone(), &task, cx).await {
                         Ok(s) => {
                             record_short_link(&trimmed, &s, &task, cx).await;
-                            let s2 = s.clone();
+                            let s2 = s.url.clone();
                             if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await {
                                 log::warn!("{task_no}the short link was not copied: {e:#}");
                             }
-                            cx.update(|cx| notify_text(tr("Short URL copied"), s, cx));
+                            cx.update(|cx| notify_text(tr("Short URL copied"), s.url, cx));
                         }
                         Err(e) => cx.update(|cx| error(tr("Shortening failed"), &e, cx)),
                     }
@@ -2276,7 +2280,9 @@ mod tests {
 
     #[test]
     fn a_shortened_link_is_a_urls_entry() {
-        let e = url_entry("https://www.wikipedia.org/", "https://is.gd/abc", "is_gd");
+        let short = captare_upload::ShortLink { url: "https://is.gd/abc".into(), uploader: "is_gd".into(), handle: Default::default() };
+        let e = url_entry("https://www.wikipedia.org/", &short, "is_gd");
+        assert_eq!(e.uploader.as_deref(), Some("is_gd"));
         assert_eq!(e.kind, EntryKind::Url);
         // Found by the original link, copied and opened as the short one.
         assert_eq!(e.file_name, "https://www.wikipedia.org/");

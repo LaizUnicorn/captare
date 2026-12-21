@@ -451,7 +451,7 @@ pub fn test_upload(test: Test, cx: &mut App) {
                     links(crate::pipeline::upload(UploadData::Bytes { data: picture()?, name: name.into(), mime: mime.into() }, kind, &task, cx).await?)
                 }
                 Test::Text => links(crate::pipeline::upload(UploadData::Text { text: "Captare text upload test".into(), name: "captare-test.txt".into() }, DataKind::Text, &task, cx).await?),
-                Test::Shorten => vec![crate::pipeline::shorten(TEST_LINK.into(), &task, cx).await?],
+                Test::Shorten => vec![crate::pipeline::shorten(TEST_LINK.into(), &task, cx).await?.url],
                 Test::Share => {
                     crate::pipeline::share_with(None, TEST_LINK.into(), cx).await?;
                     Vec::new()

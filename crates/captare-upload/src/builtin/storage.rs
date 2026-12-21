@@ -164,7 +164,10 @@ impl Uploader for S3 {
         } else {
             format!("{}/{enc}", base(&public))
         };
-        Ok(UploadResult::with_url("S3", final_url, &resp.body))
+        let mut r = UploadResult::with_url("S3", final_url, &resp.body);
+        // Deleted like in the remote browser, by its key.
+        r.handle = crate::remote::handle([("path", Some(key))]);
+        Ok(r)
     }
 }
 
@@ -271,7 +274,9 @@ impl Uploader for WebDav {
             let tpl = ctx.opt("public_url");
             if tpl.trim().is_empty() { target } else { tpl.replace("{path}", &encode_key(&rel)) }
         };
-        Ok(UploadResult::with_url("WebDAV", url, &resp.body))
+        let mut r = UploadResult::with_url("WebDAV", url, &resp.body);
+        r.handle = crate::remote::handle([("path", Some(rel))]);
+        Ok(r)
     }
 }
 
@@ -385,6 +390,8 @@ impl Uploader for LocalFolder {
         let url_base = ctx.opt("url_base");
         let mut r = UploadResult { host: self.name.into(), response: format!("Saved to {}", written.display()), ..Default::default() };
         r.remote_name = written.file_name().map(|n| n.to_string_lossy().into_owned());
+        let rel_path = rel_written.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+        r.handle = crate::remote::handle([("path", Some(rel_path))]);
         if !url_base.trim().is_empty() {
             r.url = Some(format!("{}/{rel_url}", base(&url_base)));
         }

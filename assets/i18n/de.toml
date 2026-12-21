@@ -6876,8 +6876,6 @@
 "e.g. https://photos.example.com" = "z. B. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (benötigt asset.upload und sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "z. B. https://plik.example.com"
 
@@ -7602,3 +7600,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF spielt höchstens 50 Bilder pro Sekunde ab: Diese wird mit 50 erstellt. WebP und APNG können jede Rate"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF spielt höchstens 50 Bilder pro Sekunde ab; WebP und APNG können jede Rate"
+
+"Delete this upload from {host}?" = "Diesen Upload von {host} löschen?"
+
+"Its links stop working for everyone." = "Seine Links funktionieren dann für niemanden mehr."
+
+"The entry stays in History, with its file on this computer." = "Der Eintrag bleibt im Verlauf, mit seiner Datei auf diesem Computer."
+
+"Stop sharing this upload on {host}?" = "Freigabe dieses Uploads auf {host} beenden?"
+
+"Its public link stops working for everyone." = "Sein öffentlicher Link funktioniert dann für niemanden mehr."
+
+"The file stays in your {host} account." = "Die Datei bleibt in deinem {host}-Konto."
+
+"Stop Sharing" = "Freigabe Beenden"
+
+"Delete {n} upload from its host?" = { one = "{n} Upload von seinem Dienst löschen?", other = "{n} Uploads von ihren Diensten löschen?" }
+
+"Their links stop working for everyone." = "Ihre Links funktionieren dann für niemanden mehr."
+
+"The entries stay in History, with their files on this computer." = "Die Einträge bleiben im Verlauf, mit ihren Dateien auf diesem Computer."
+
+"{n} upload deleted" = { one = "{n} Upload gelöscht", other = "{n} Uploads gelöscht" }
+
+"{n} upload could not be deleted" = { one = "{n} Upload konnte nicht gelöscht werden", other = "{n} Uploads konnten nicht gelöscht werden" }
+
+"Manage Upload" = "Upload Verwalten"
+
+"Opened {n} time" = { one = "{n}-mal geöffnet", other = "{n}-mal geöffnet" }
+
+"No longer shared on {host}" = "Nicht mehr freigegeben auf {host}"
+
+"Deleted from {host}" = "Von {host} gelöscht"
+
+"Cannot delete from {host}" = "Löschen von {host} nicht möglich"
+
+"Cannot stop sharing on {host}" = "Freigabe auf {host} kann nicht beendet werden"
+
+"Cannot count clicks on {host}" = "Klicks auf {host} können nicht gezählt werden"
+
+"Count Clicks" = "Klicks Zählen"
+
+"Stop Sharing…" = "Freigabe Beenden…"
+
+"Delete from {host}…" = "Von {host} Löschen…"
+
+"Open the Delete Page" = "Löschseite Öffnen"
+
+"Delete from {host} (Opens Its Page)" = "Von {host} Löschen (Öffnet Seine Seite)"
+
+"Delete {n} Upload from Its Host…" = { one = "{n} Upload von Seinem Dienst Löschen…", other = "{n} Uploads von Ihren Diensten Löschen…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Kontoeinstellungen → API-Schlüssel (benötigt asset.upload und sharedLink.create; asset.delete und sharedLink.delete zum Löschen aus dem Verlauf)"

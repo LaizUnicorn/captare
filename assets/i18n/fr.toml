@@ -6876,8 +6876,6 @@
 "e.g. https://photos.example.com" = "p. ex. https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "Account Settings → API Keys (nécessite asset.upload et sharedLink.create)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "p. ex. https://plik.example.com"
 
@@ -7602,3 +7600,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "Le GIF affiche au plus 50 images par seconde : celle-ci est créée à 50. WebP et APNG acceptent toutes les fréquences"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "Le GIF affiche au plus 50 images par seconde ; WebP et APNG acceptent toutes les fréquences"
+
+"Delete this upload from {host}?" = "Supprimer cet envoi de {host} ?"
+
+"Its links stop working for everyone." = "Ses liens cesseront de fonctionner pour tout le monde."
+
+"The entry stays in History, with its file on this computer." = "L'entrée reste dans l'Historique, avec son fichier sur cet ordinateur."
+
+"Stop sharing this upload on {host}?" = "Arrêter le partage de cet envoi sur {host} ?"
+
+"Its public link stops working for everyone." = "Son lien public cessera de fonctionner pour tout le monde."
+
+"The file stays in your {host} account." = "Le fichier reste dans votre compte {host}."
+
+"Stop Sharing" = "Arrêter le Partage"
+
+"Delete {n} upload from its host?" = { one = "Supprimer {n} envoi de son service ?", other = "Supprimer {n} envois de leurs services ?" }
+
+"Their links stop working for everyone." = "Leurs liens cesseront de fonctionner pour tout le monde."
+
+"The entries stay in History, with their files on this computer." = "Les entrées restent dans l'Historique, avec leurs fichiers sur cet ordinateur."
+
+"{n} upload deleted" = { one = "{n} envoi supprimé", other = "{n} envois supprimés" }
+
+"{n} upload could not be deleted" = { one = "{n} envoi n'a pas pu être supprimé", other = "{n} envois n'ont pas pu être supprimés" }
+
+"Manage Upload" = "Gérer l'Envoi"
+
+"Opened {n} time" = { one = "Ouvert {n} fois", other = "Ouvert {n} fois" }
+
+"No longer shared on {host}" = "N'est plus partagé sur {host}"
+
+"Deleted from {host}" = "Supprimé de {host}"
+
+"Cannot delete from {host}" = "Impossible de supprimer de {host}"
+
+"Cannot stop sharing on {host}" = "Impossible d'arrêter le partage sur {host}"
+
+"Cannot count clicks on {host}" = "Impossible de compter les clics sur {host}"
+
+"Count Clicks" = "Compter les Clics"
+
+"Stop Sharing…" = "Arrêter le Partage…"
+
+"Delete from {host}…" = "Supprimer de {host}…"
+
+"Open the Delete Page" = "Ouvrir la Page de Suppression"
+
+"Delete from {host} (Opens Its Page)" = "Supprimer de {host} (Ouvre Sa Page)"
+
+"Delete {n} Upload from Its Host…" = { one = "Supprimer {n} Envoi de Son Service…", other = "Supprimer {n} Envois de Leurs Services…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Paramètres du compte → Clés API (requiert asset.upload et sharedLink.create ; asset.delete et sharedLink.delete pour supprimer depuis l'Historique)"

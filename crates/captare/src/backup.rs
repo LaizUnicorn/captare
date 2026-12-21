@@ -469,6 +469,8 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             e.host = Some(r.host.clone());
             e.size = Some(made.size);
             e.remote_name = r.remote_name.clone();
+            e.uploader = Some(r.uploader.clone()).filter(|u| !u.is_empty());
+            e.handle = captare_upload::remote::Remote::handle_json(&r.handle);
             e.tags = Some("backup".into());
             match history.lock() {
                 Ok(h) => {

@@ -317,7 +317,7 @@ pub fn logged(dest: &str, what: &str, f: impl FnOnce() -> anyhow::Result<UploadR
 }
 
 /// [`logged`] for shortening.
-pub fn logged_shorten(dest: &str, f: impl FnOnce() -> anyhow::Result<String>) -> anyhow::Result<String> {
+pub fn logged_shorten<T>(dest: &str, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     let (t, at) = (trail::current(), std::time::Instant::now());
     let r = f();
     match &r {
@@ -426,10 +426,13 @@ pub fn upload_through(
 pub fn shorten_through(
     chain: &[(String, toml::Table)],
     stopped: &dyn Fn() -> bool,
-    one: &mut dyn FnMut(&str, &toml::Table) -> anyhow::Result<String>,
-) -> anyhow::Result<String> {
-    let r = upload_through(chain, stopped, &mut |d, o| Ok(UploadResult { short_url: Some(one(d, o)?), ..UploadResult::default() }))?;
-    Ok(r.short_url.unwrap_or_default())
+    one: &mut dyn FnMut(&str, &toml::Table) -> anyhow::Result<captare_upload::ShortLink>,
+) -> anyhow::Result<captare_upload::ShortLink> {
+    let r = upload_through(chain, stopped, &mut |d, o| {
+        let s = one(d, o)?;
+        Ok(UploadResult { short_url: Some(s.url), uploader: s.uploader, handle: s.handle, ..UploadResult::default() })
+    })?;
+    Ok(captare_upload::ShortLink { url: r.short_url.unwrap_or_default(), uploader: r.uploader, handle: r.handle })
 }
 
 /// Everything needed to send one file.
@@ -579,11 +582,13 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
 
 /// A shortened link, kept in History as a URLs entry: the original link is its name (what
 /// a search finds), the short one what is copied and opened.
-pub fn url_entry(long: &str, short: &str, shortener: &str) -> HistoryEntry {
+pub fn url_entry(long: &str, short: &captare_upload::ShortLink, shortener_name: &str) -> HistoryEntry {
     let mut e = HistoryEntry::new(EntryKind::Url, long);
     e.url = Some(long.to_string());
-    e.short_url = Some(short.to_string());
-    e.host = Some(shortener.to_string());
+    e.short_url = Some(short.url.clone());
+    e.host = Some(shortener_name.to_string());
+    e.uploader = Some(short.uploader.clone()).filter(|u| !u.is_empty());
+    e.handle = captare_upload::remote::Remote::handle_json(&short.handle);
     e
 }
 
@@ -612,6 +617,8 @@ pub fn fill_urls(entry: &mut HistoryEntry, r: &UploadResult) {
     entry.short_url = r.short_url.clone();
     entry.host = Some(r.host.clone());
     entry.remote_name = r.remote_name.clone();
+    entry.uploader = Some(r.uploader.clone()).filter(|u| !u.is_empty());
+    entry.handle = captare_upload::remote::Remote::handle_json(&r.handle);
 }
 
 /// The user's uploaders, options and secrets, as needed to upload outside the app.
@@ -637,11 +644,11 @@ impl Uploads<'_> {
         upload_through(&chain, &|| self.cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| self.upload(d, data))
     }
 
-    pub fn shorten(&self, dest: &str, url: &str) -> anyhow::Result<String> {
+    pub fn shorten(&self, dest: &str, url: &str) -> anyhow::Result<captare_upload::ShortLink> {
         let options = self.config.uploader_options(dest);
         let noop = |_: u64, _: u64| {};
         let ctx = UploadContext { options: &options, secrets: self.secrets, settings: self.settings, progress: &noop, cancel: self.cancel, interact: None };
-        logged_shorten(dest, || captare_upload::shorten(self.registry, dest, &ctx, url))
+        logged_shorten(dest, || captare_upload::shorten_link(self.registry, dest, &ctx, url))
     }
 }
 
@@ -916,8 +923,10 @@ mod tests {
         let mut task = TaskSettings { url_shortener: "is_gd".into(), ..TaskSettings::default() };
         task.fallbacks.url = vec!["v_gd".into()];
         let chain = upload_chain(&Registry::new(vec![]), &Config::default(), &Secrets::default(), &task, DataKind::Url, "is_gd");
-        let s = shorten_through(&chain, &|| false, &mut |d, _| if d == "v_gd" { Ok("https://s.example/1".into()) } else { anyhow::bail!("{d} down") }).unwrap();
-        assert_eq!(s, "https://s.example/1");
+        let link = |d: &str| captare_upload::ShortLink { url: "https://s.example/1".into(), uploader: d.into(), handle: captare_upload::remote::handle([("id", Some("7".into()))]) };
+        let s = shorten_through(&chain, &|| false, &mut |d, _| if d == "v_gd" { Ok(link(d)) } else { anyhow::bail!("{d} down") }).unwrap();
+        // The fallback that made it is kept, with what it needs to manage the link.
+        assert_eq!(s, link("v_gd"));
     }
 
     #[test]

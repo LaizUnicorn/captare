@@ -126,6 +126,12 @@ impl Uploader for AccountUploader {
     fn account(&self) -> Option<(String, String)> {
         Some((self.base.id(), self.name.clone()))
     }
+    fn remote_actions(&self, remote: &crate::remote::Remote) -> Vec<crate::remote::RemoteAction> {
+        self.base.remote_actions(remote)
+    }
+    fn remote_action(&self, ctx: &UploadContext, remote: &crate::remote::Remote, action: crate::remote::RemoteAction) -> Result<crate::remote::Done> {
+        self.run(ctx, |c| self.base.remote_action(c, remote, action))
+    }
 }
 
 #[cfg(test)]

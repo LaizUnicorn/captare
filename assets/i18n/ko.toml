@@ -6862,8 +6862,6 @@
 "e.g. https://photos.example.com" = "예: https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "계정 설정 → API 키 (asset.upload 및 sharedLink.create 필요)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "예: https://plik.example.com"
 
@@ -7588,3 +7586,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다: 이 애니메이션은 50으로 만들어집니다. WebP와 APNG는 모든 속도를 지원합니다"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다. WebP와 APNG는 모든 속도를 지원합니다"
+
+"Delete this upload from {host}?" = "이 업로드를 {host}에서 삭제할까요?"
+
+"Its links stop working for everyone." = "링크가 모든 사람에게 작동하지 않게 됩니다."
+
+"The entry stays in History, with its file on this computer." = "항목은 이 컴퓨터의 파일과 함께 기록에 남습니다."
+
+"Stop sharing this upload on {host}?" = "{host}에서 이 업로드의 공유를 중지할까요?"
+
+"Its public link stops working for everyone." = "공개 링크가 모든 사람에게 작동하지 않게 됩니다."
+
+"The file stays in your {host} account." = "파일은 {host} 계정에 남습니다."
+
+"Stop Sharing" = "공유 중지"
+
+"Delete {n} upload from its host?" = { other = "업로드 {n}개를 각 서비스에서 삭제할까요?" }
+
+"Their links stop working for everyone." = "링크가 모든 사람에게 작동하지 않게 됩니다."
+
+"The entries stay in History, with their files on this computer." = "항목은 이 컴퓨터의 파일과 함께 기록에 남습니다."
+
+"{n} upload deleted" = { other = "업로드 {n}개 삭제됨" }
+
+"{n} upload could not be deleted" = { other = "업로드 {n}개를 삭제하지 못했습니다" }
+
+"Manage Upload" = "업로드 관리"
+
+"Opened {n} time" = { other = "{n}번 열림" }
+
+"No longer shared on {host}" = "{host}에서 더 이상 공유되지 않음"
+
+"Deleted from {host}" = "{host}에서 삭제됨"
+
+"Cannot delete from {host}" = "{host}에서 삭제할 수 없습니다"
+
+"Cannot stop sharing on {host}" = "{host}에서 공유를 중지할 수 없습니다"
+
+"Cannot count clicks on {host}" = "{host}의 클릭 수를 셀 수 없습니다"
+
+"Count Clicks" = "클릭 수 보기"
+
+"Stop Sharing…" = "공유 중지…"
+
+"Delete from {host}…" = "{host}에서 삭제…"
+
+"Open the Delete Page" = "삭제 페이지 열기"
+
+"Delete from {host} (Opens Its Page)" = "{host}에서 삭제 (페이지 열기)"
+
+"Delete {n} Upload from Its Host…" = { other = "업로드 {n}개를 서비스에서 삭제…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "계정 설정 → API 키 (asset.upload와 sharedLink.create 필요, 기록에서 삭제하려면 asset.delete와 sharedLink.delete)"

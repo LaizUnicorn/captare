@@ -7,6 +7,7 @@ use super::{base, json_str, need, plain_url};
 use crate::http::{snippet, Body, Request};
 use crate::FieldKind::*;
 use crate::oauth::{self, Flow};
+use crate::remote::{handle, ok_or_gone, Done, Remote, RemoteAction};
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 fn text_of(data: &UploadData) -> Result<String> {
@@ -79,7 +80,25 @@ impl Uploader for Gist {
             json_str(&v, &["html_url"])
         }
         .ok_or_else(|| anyhow!("GitHub response has no URL"))?;
-        Ok(UploadResult::with_url("GitHub Gist", url, &resp.body))
+        let mut r = UploadResult::with_url("GitHub Gist", url, &resp.body);
+        r.handle = handle([("id", json_str(&v, &["id"]).map(str::to_string))]);
+        Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if gist_id(r).is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let token = ctx.secret("gist", "access_token").or(ctx.secret("gist", "token")).ok_or_else(|| anyhow!("sign in to GitHub or enter a token"))?;
+        let id = gist_id(r).ok_or_else(|| anyhow!("no gist id"))?;
+        let api = base(&ctx.opt_or("api_url", "https://api.github.com"));
+        let resp = ctx.send(
+            Request::delete(format!("{api}/gists/{}", crate::http::pct(&id)))
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28"),
+        )?;
+        ok_or_gone("GitHub", &resp, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -160,6 +179,7 @@ impl Uploader for Pastebin {
         };
         // A key from a login that was changed since is not used any more.
         let cached = ctx.secret("pastebin", "user_key").filter(|k| !(can_login && super::from_other_login(ctx.secret("pastebin", "login"), k, &who)));
+        let mut signed_in = true;
         let resp = match cached {
             Some(k) => {
                 let r = post(Some(k))?;
@@ -174,6 +194,7 @@ impl Uploader for Pastebin {
             None if can_login => post(Some(&login()?))?,
             None => {
                 log::debug!("pastebin: no account, pasting as a guest");
+                signed_in = false;
                 post(None)?
             }
         };
@@ -181,6 +202,10 @@ impl Uploader for Pastebin {
             bail!("Pastebin: {}", snippet(&resp.body));
         }
         let mut r = plain_url("Pastebin", resp)?;
+        // Only an account's own pastes can be deleted (guest pastes cannot).
+        if signed_in {
+            r.handle = handle([("key", paste_id(r.url.as_deref())), ("account", Some("1".into()))]);
+        }
         if ctx.opt_bool("raw", false)
             && let Some(id) = r.url.as_deref().and_then(|u| u.rsplit('/').next()).map(str::to_string)
         {
@@ -189,6 +214,44 @@ impl Uploader for Pastebin {
         r.updated_secrets = updated;
         Ok(r)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("account").is_some() && r.get("key").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let dev = need(ctx.secret("pastebin", "dev_key"), "Pastebin developer key")?;
+        let user_key = need(ctx.secret("pastebin", "user_key"), "Pastebin sign-in (paste something first)")?;
+        let resp = ctx.send(Request::post(format!("{}/api/api_post.php", ctx.api("https://pastebin.com"))).form(&[
+            ("api_dev_key", dev),
+            ("api_user_key", user_key),
+            ("api_paste_key", r.need("key")?),
+            ("api_option", "delete"),
+        ]))?;
+        if resp.body.starts_with("Bad API request") || !resp.is_success() {
+            bail!("Pastebin: {}", snippet(&resp.body));
+        }
+        Ok(Done::Done)
+    }
+}
+
+/// A gist's id: kept in the handle, or (older entries) the last part of its page link
+/// `https://gist.github.com/<user>/<id>`.
+fn gist_id(r: &Remote) -> Option<String> {
+    if let Some(id) = r.get("id") {
+        return Some(id.to_string());
+    }
+    let u = url::Url::parse(r.url.as_deref()?).ok()?;
+    if u.host_str() != Some("gist.github.com") {
+        return None;
+    }
+    let id = u.path().trim_matches('/').rsplit('/').next()?.to_string();
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The last part of a link's path, without an extension (`https://paste.rs/Ab1.txt` → `Ab1`).
+fn paste_id(u: Option<&str>) -> Option<String> {
+    let seg = super::hosts::last_segment(u?)?;
+    let id = seg.split('.').next().unwrap_or(&seg).to_string();
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some(id)
 }
 
 // ------------------------------------------------------------------------------ paste.rs
@@ -218,6 +281,14 @@ impl Uploader for PasteRs {
             bail!("paste.rs: text exceeds the size limit");
         }
         plain_url("paste.rs", resp)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if paste_id(r.url.as_deref()).is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let id = paste_id(r.url.as_deref()).ok_or_else(|| anyhow!("no paste id"))?;
+        ok_or_gone("paste.rs", &ctx.send(Request::delete(format!("{}/{id}", ctx.api("https://paste.rs"))))?, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -426,7 +497,18 @@ impl Uploader for PasteEe {
         let r = ctx.send(Request::post(format!("{}/v1/pastes", ctx.api("https://api.paste.ee"))).header("X-Auth-Token", key).json(&body))?;
         let v = r.json()?;
         let link = json_str(&v, &["link"]).ok_or_else(|| anyhow!("Paste.ee: {}", v.pointer("/errors/0/message").and_then(|m| m.as_str()).map(str::to_string).unwrap_or_else(|| snippet(&r.body))))?;
-        Ok(UploadResult::with_url("Paste.ee", link, &r.body))
+        let mut res = UploadResult::with_url("Paste.ee", link, &r.body);
+        res.handle = handle([("id", json_str(&v, &["id"]).map(str::to_string))]);
+        Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("id").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let key = need(ctx.secret("paste_ee", "api_key"), "Paste.ee key")?;
+        let url = format!("{}/v1/pastes/{}", ctx.api("https://api.paste.ee"), crate::http::pct(r.need("id")?));
+        ok_or_gone("Paste.ee", &ctx.send(Request::delete(url).header("X-Auth-Token", key))?, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -490,7 +572,6 @@ impl Uploader for OneTimeSecret {
         ]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        use base64::Engine;
         let text = text_of(data)?;
         let ttl = ctx.opt_or("ttl", "604800");
         let mut form: Vec<(&str, &str)> = vec![("secret", &text), ("ttl", &ttl)];
@@ -500,15 +581,39 @@ impl Uploader for OneTimeSecret {
         }
         let api = ctx.api("https://onetimesecret.com");
         let mut req = Request::post(format!("{api}/api/v1/share")).form(&form);
-        let user = ctx.opt("username");
-        if let (false, Some(k)) = (user.trim().is_empty(), ctx.secret("onetimesecret", "api_key")) {
-            req = req.header("Authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{k}"))));
+        let auth = ots_auth(ctx);
+        if let Some(a) = &auth {
+            req = req.header("Authorization", a.clone());
         }
         let r = ctx.send(req)?;
         let v = r.json()?;
         let key = json_str(&v, &["secret_key"]).ok_or_else(|| anyhow!("OneTimeSecret: {}", json_str(&v, &["message"]).map(str::to_string).unwrap_or_else(|| snippet(&r.body))))?;
-        Ok(UploadResult::with_url("OneTimeSecret", format!("{api}/secret/{}", crate::http::pct(key)), ""))
+        let mut res = UploadResult::with_url("OneTimeSecret", format!("{api}/secret/{}", crate::http::pct(key)), "");
+        // Only an account can burn its secrets before they are read.
+        if auth.is_some() {
+            res.handle = handle([("metadata_key", json_str(&v, &["metadata_key"]).map(str::to_string)), ("account", Some("1".into()))]);
+            captare_core::logs::hide_values(json_str(&v, &["metadata_key"]));
+        }
+        Ok(res)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("account").is_some() && r.get("metadata_key").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let auth = ots_auth(ctx).ok_or_else(|| anyhow!("OneTimeSecret: the account (username and API key) is not set"))?;
+        let api = ctx.api("https://onetimesecret.com");
+        let resp = ctx.send(Request::post(format!("{api}/api/v1/private/{}/burn", crate::http::pct(r.need("metadata_key")?))).header("Authorization", auth))?;
+        ok_or_gone("OneTimeSecret", &resp, true)?;
+        Ok(Done::Done)
+    }
+}
+
+/// The Basic authorization of the OneTimeSecret account, when one is set.
+fn ots_auth(ctx: &UploadContext) -> Option<String> {
+    use base64::Engine;
+    let user = ctx.opt("username");
+    let k = ctx.secret("onetimesecret", "api_key")?;
+    (!user.trim().is_empty()).then(|| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{k}"))))
 }
 
 // ------------------------------------------------------------------------------ PrivateBin
@@ -614,9 +719,44 @@ impl Uploader for PrivateBin {
         let mut res = UploadResult::with_url("PrivateBin", format!("{server}?{}#{frag}", crate::http::pct(id)), "");
         if let Some(t) = json_str(&v, &["deletetoken"]) {
             res.deletion_url = Some(format!("{server}?pasteid={}&deletetoken={}", crate::http::pct(id), crate::http::pct(t)));
+            res.handle = handle([("pasteid", Some(id.to_string())), ("deletetoken", Some(t.to_string()))]);
         }
         Ok(res)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if privatebin_delete(r).is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        use base64::Engine;
+        // To the paste's own server, with its own delete token (the JSON API of 1.3 and later).
+        let (server, id, token) = privatebin_delete(r).ok_or_else(|| anyhow!("no PrivateBin delete token"))?;
+        let mut req = Request::post(server.clone()).header("X-Requested-With", "JSONHttpRequest").json(&serde_json::json!({"pasteid": id, "deletetoken": token}));
+        // The account's password only goes to the server it is set for.
+        let configured = format!("{}/", base(&ctx.opt_or("url", "https://privatebin.net/")));
+        let user = ctx.opt("username");
+        if let (true, false, Some(pw)) = (configured == server, user.trim().is_empty(), ctx.secret("privatebin", "password")) {
+            req = req.header("Authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pw}"))));
+        }
+        let resp = ctx.send(req)?;
+        let v = resp.json().unwrap_or_default();
+        if v.get("status").and_then(|s| s.as_i64()) != Some(0) {
+            bail!("PrivateBin: {}", json_str(&v, &["message"]).map(str::to_string).unwrap_or_else(|| snippet(&resp.body)));
+        }
+        Ok(Done::Done)
+    }
+}
+
+/// A PrivateBin paste's server, id and delete token: kept in the handle, or (older
+/// entries) in its deletion link `<server>?pasteid=<id>&deletetoken=<token>`.
+fn privatebin_delete(r: &Remote) -> Option<(String, String, String)> {
+    let link = url::Url::parse(r.deletion_url.as_deref().or(r.url.as_deref())?).ok()?;
+    let mut server = link.clone();
+    server.set_query(None);
+    server.set_fragment(None);
+    let q = |k: &str| link.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty());
+    let id = r.get("pasteid").map(str::to_string).or_else(|| q("pasteid"))?;
+    let token = r.get("deletetoken").map(str::to_string).or_else(|| q("deletetoken"))?;
+    Some((server.to_string(), id, token))
 }
 
 #[cfg(test)]

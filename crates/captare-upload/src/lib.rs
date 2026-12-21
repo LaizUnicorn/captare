@@ -10,6 +10,7 @@ pub mod builtin;
 pub mod http;
 pub mod multipart;
 pub mod oauth;
+pub mod remote;
 pub mod share;
 pub mod sigv4;
 pub mod sxcu;
@@ -304,6 +305,12 @@ pub struct UploadResult {
     /// The host took the file, but did not say yet that it could process it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unconfirmed: bool,
+    /// The uploader that made it (its id, an extra account's own id), set by [`upload`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uploader: String,
+    /// What the uploader needs to manage the upload later (see [`remote`]).
+    #[serde(default, skip_serializing_if = "remote::Handle::is_empty")]
+    pub handle: remote::Handle,
 }
 
 impl UploadResult {
@@ -497,6 +504,15 @@ pub trait Uploader: Send + Sync {
     fn account(&self) -> Option<(String, String)> {
         None
     }
+    /// What can be done with an upload this uploader made (see [`remote`]).
+    fn remote_actions(&self, _remote: &remote::Remote) -> Vec<remote::RemoteAction> {
+        vec![]
+    }
+    /// Do `action` with an upload this uploader made; only called for one of
+    /// [`remote_actions`](Self::remote_actions).
+    fn remote_action(&self, _ctx: &UploadContext, _remote: &remote::Remote, action: remote::RemoteAction) -> Result<remote::Done> {
+        bail!("\"{}\" cannot do {action:?}", self.name())
+    }
 }
 
 /// A share target: a built-in service ([`share::services`]) or a custom uploader's
@@ -683,6 +699,7 @@ fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &Uploa
     if r.host.is_empty() {
         r.host = up.name();
     }
+    r.uploader = id.to_string();
     // Uploaders that pick another name (a free "name (2).png") say so themselves.
     if r.remote_name.is_none() && !matches!(data, UploadData::Url(_)) {
         r.remote_name = Some(captare_core::fsutil::sanitize_file_name(data.name()));
@@ -759,9 +776,24 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
 
 /// Shorten `url` with the shortener `id`, returning the short URL.
 pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
+    Ok(shorten_link(registry, id, ctx, url)?.url)
+}
+
+/// A short link and what is needed to manage it later.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShortLink {
+    pub url: String,
+    /// The shortener that made it.
+    pub uploader: String,
+    pub handle: remote::Handle,
+}
+
+/// Like [`shorten`], keeping what the shortener needs to delete the link or count its clicks.
+pub fn shorten_link(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<ShortLink> {
     http::check_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
-    r.short_url.or(r.url).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("shortener returned no URL"))
+    let link = r.short_url.or(r.url).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("shortener returned no URL"))?;
+    Ok(ShortLink { url: link, uploader: r.uploader, handle: r.handle })
 }
 
 /// An upload stopped by its cancel flag ("Stop all uploads") ends in whatever error the
@@ -778,7 +810,7 @@ fn after_cancel(e: anyhow::Error, cancel: &std::sync::atomic::AtomicBool) -> any
 
 /// Some servers echo the request (tokens, passwords, form fields) in their error bodies,
 /// which end up in notifications and logs: blank out the destination's own secrets.
-fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error {
+pub(crate) fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> anyhow::Error {
     if is_cancelled(&e) {
         return e;
     }

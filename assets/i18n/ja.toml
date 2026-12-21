@@ -6877,8 +6877,6 @@
 "e.g. https://photos.example.com" = "例: https://photos.example.com"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Account Settings → API Keys (needs asset.upload and sharedLink.create)" = "アカウント設定 → API キー (asset.upload と sharedLink.create が必要)"
-
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://plik.example.com" = "例: https://plik.example.com"
 
@@ -7603,3 +7601,55 @@
 "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF の再生は最大 50 フレーム/秒です: このアニメーションは 50 で作成されます。WebP と APNG はすべてのレートに対応します"
 
 "GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF の再生は最大 50 フレーム/秒です。WebP と APNG はすべてのレートに対応します"
+
+"Delete this upload from {host}?" = "このアップロードを {host} から削除しますか？"
+
+"Its links stop working for everyone." = "リンクは誰も使えなくなります。"
+
+"The entry stays in History, with its file on this computer." = "エントリーはこのコンピューター上のファイルとともに履歴に残ります。"
+
+"Stop sharing this upload on {host}?" = "{host} でのこのアップロードの共有を停止しますか？"
+
+"Its public link stops working for everyone." = "公開リンクは誰も使えなくなります。"
+
+"The file stays in your {host} account." = "ファイルは {host} アカウントに残ります。"
+
+"Stop Sharing" = "共有を停止"
+
+"Delete {n} upload from its host?" = { other = "{n} 件のアップロードをそれぞれのサービスから削除しますか？" }
+
+"Their links stop working for everyone." = "リンクは誰も使えなくなります。"
+
+"The entries stay in History, with their files on this computer." = "エントリーはこのコンピューター上のファイルとともに履歴に残ります。"
+
+"{n} upload deleted" = { other = "{n} 件のアップロードを削除しました" }
+
+"{n} upload could not be deleted" = { other = "{n} 件のアップロードを削除できませんでした" }
+
+"Manage Upload" = "アップロードの管理"
+
+"Opened {n} time" = { other = "{n} 回開かれました" }
+
+"No longer shared on {host}" = "{host} での共有を停止しました"
+
+"Deleted from {host}" = "{host} から削除しました"
+
+"Cannot delete from {host}" = "{host} から削除できません"
+
+"Cannot stop sharing on {host}" = "{host} での共有を停止できません"
+
+"Cannot count clicks on {host}" = "{host} のクリック数を取得できません"
+
+"Count Clicks" = "クリック数を表示"
+
+"Stop Sharing…" = "共有を停止…"
+
+"Delete from {host}…" = "{host} から削除…"
+
+"Open the Delete Page" = "削除ページを開く"
+
+"Delete from {host} (Opens Its Page)" = "{host} から削除 (ページを開く)"
+
+"Delete {n} Upload from Its Host…" = { other = "{n} 件のアップロードをサービスから削除…" }
+
+"Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "アカウント設定 → API キー (asset.upload と sharedLink.create が必要。履歴から削除するには asset.delete と sharedLink.delete)"

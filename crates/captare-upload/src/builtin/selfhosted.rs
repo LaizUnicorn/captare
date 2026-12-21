@@ -13,6 +13,7 @@ use super::{base, json_str, need};
 use crate::http::{pct, snippet, Request};
 use crate::multipart::Multipart;
 use crate::FieldKind::*;
+use crate::remote::{handle, ok_or_gone, Done, Remote, RemoteAction};
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 const ALL_FILES: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
@@ -76,7 +77,8 @@ impl Uploader for Azure {
         if !container.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') || container.is_empty() {
             bail!("invalid Azure container name");
         }
-        let blob = encode_key(&object_key(&ctx.opt_explicit("path", "%y/%mo"), data.name()));
+        let key = object_key(&ctx.opt_explicit("path", "%y/%mo"), data.name());
+        let blob = encode_key(&key);
         let host = ctx.api(&format!("https://{account}.blob.core.windows.net"));
         let resource = format!("/{container}/{blob}");
         let date = chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
@@ -103,7 +105,9 @@ impl Uploader for Azure {
         }
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("https://{account}.blob.core.windows.net{resource}") } else { format!("{}/{blob}", base(&custom)) };
-        Ok(UploadResult::with_url("Azure", url, &r.body))
+        let mut res = UploadResult::with_url("Azure", url, &r.body);
+        res.handle = handle([("path", Some(key))]);
+        Ok(res)
     }
 }
 
@@ -224,7 +228,9 @@ impl Uploader for BackblazeB2 {
         }
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("{download_url}/file/{}/{enc}", pct(&bucket)) } else { format!("{}/{enc}", base(&custom)) };
-        Ok(UploadResult::with_url("Backblaze B2", url, &r.body))
+        let mut res = UploadResult::with_url("Backblaze B2", url, &r.body);
+        res.handle = handle([("path", Some(name.clone()))]);
+        Ok(res)
     }
 }
 
@@ -313,18 +319,27 @@ impl Uploader for Seafile {
         let file_path = if dir == "/" { format!("/{stored}") } else { format!("{dir}/{stored}") };
         let mut url = format!("{server}/lib/{repo}/file{}", file_path.split('/').map(pct).collect::<Vec<_>>().join("/"));
         let mut no_link = None;
+        let mut share_token = None;
         if ctx.opt_bool("share", true) {
             let s = ctx.send(
                 Request::post(format!("{server}/api/v2.1/share-links/"))
                     .header("Authorization", auth)
                     .json(&serde_json::json!({"repo_id": repo, "path": file_path})),
             );
-            match s.and_then(|s| json_str(&s.json()?, &["link"]).map(str::to_string).ok_or_else(|| anyhow!("HTTP {}: {}", s.status, snippet(&s.body)))) {
-                Ok(l) => url = l,
+            match s.and_then(|s| {
+                let v = s.json()?;
+                let link = json_str(&v, &["link"]).map(str::to_string).ok_or_else(|| anyhow!("HTTP {}: {}", s.status, snippet(&s.body)))?;
+                Ok((link, json_str(&v, &["token"]).map(str::to_string)))
+            }) {
+                Ok((l, t)) => {
+                    url = l;
+                    share_token = t;
+                }
                 Err(e) => no_link = Some(e),
             }
         }
         let mut r = UploadResult::with_url("Seafile", url, &up.body);
+        r.handle = handle([("repo", Some(repo.clone())), ("path", Some(file_path.clone())), ("share_token", share_token)]);
         if let Some(e) = no_link {
             r.warn("creating the share link failed", &e);
         }
@@ -332,6 +347,42 @@ impl Uploader for Seafile {
         r.remote_name = Some(stored);
         r.updated_secrets = updated;
         Ok(r)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        let mut v = vec![];
+        if r.get("repo").is_some() && r.get("path").is_some() {
+            v.push(RemoteAction::Delete);
+        }
+        if r.get("share_token").is_some() {
+            v.push(RemoteAction::StopSharing);
+        }
+        v
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let server = base(&ctx.opt("url"));
+        // The remembered token, else a sign-in for this call only.
+        let auth = match ctx.secret("seafile", "token") {
+            Some(t) => format!("Token {t}"),
+            None => {
+                let pass = need(ctx.secret("seafile", "password"), "Seafile password")?;
+                let resp = ctx.send(Request::post(format!("{server}/api2/auth-token/")).form(&[("username", ctx.opt("username").as_str()), ("password", pass)]))?;
+                let t = json_str(&resp.json()?, &["token"]).ok_or_else(|| anyhow!("Seafile login failed: {}", snippet(&resp.body)))?.to_string();
+                hide_values([t.as_str()]);
+                format!("Token {t}")
+            }
+        };
+        let req = match a {
+            RemoteAction::StopSharing => Request::delete(format!("{server}/api/v2.1/share-links/{}/", pct(r.need("share_token")?))),
+            _ => {
+                let repo = r.need("repo")?;
+                if !repo.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                    bail!("invalid Seafile library ID");
+                }
+                Request::delete(format!("{server}/api2/repos/{repo}/file/?p={}", pct(r.need("path")?)))
+            }
+        };
+        ok_or_gone("Seafile", &ctx.send(req.header("Authorization", auth))?, true)?;
+        Ok(Done::Done)
     }
 }
 
@@ -355,7 +406,7 @@ impl Uploader for Immich {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("url", "Server URL", Text).help("e.g. https://photos.example.com"),
-            SettingField::new("api_key", "API Key", Secret).help("Account Settings → API Keys (needs asset.upload and sharedLink.create)"),
+            SettingField::new("api_key", "API Key", Secret).help("Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)"),
             SettingField::new("share", "Create a Shared Link", Bool).default("true"),
             SettingField::new("show_metadata", "Show Metadata on Shared Link", Bool).default("false"),
         ]
@@ -383,24 +434,64 @@ impl Uploader for Immich {
         let id = json_str(&r.json()?, &["id"]).ok_or_else(|| anyhow!("Immich returned no asset id"))?.to_string();
         log::debug!("immich: {} (HTTP {})", if r.status == 200 { "the server has this file already" } else { "stored" }, r.status);
         let mut res = UploadResult::with_url("Immich", format!("{server}/photos/{}", pct(&id)), &r.body);
-        let share = || -> Result<String> {
+        res.handle = handle([("asset_id", Some(id.clone()))]);
+        let share = || -> Result<(String, Option<String>)> {
             let s = ctx.send(
                 Request::post(format!("{server}/api/shared-links"))
                     .header("x-api-key", key)
                     .json(&serde_json::json!({"type": "INDIVIDUAL", "assetIds": [id], "allowUpload": false, "allowDownload": true, "showMetadata": ctx.opt_bool("show_metadata", false)})),
             )?;
-            let k = json_str(&s.json()?, &["key"]).ok_or_else(|| anyhow!("Immich: shared link failed: {}", snippet(&s.body)))?.to_string();
+            let v = s.json()?;
+            let k = json_str(&v, &["key"]).ok_or_else(|| anyhow!("Immich: shared link failed: {}", snippet(&s.body)))?.to_string();
             hide_values([k.as_str()]);
-            Ok(format!("{server}/share/{}", pct(&k)))
+            Ok((format!("{server}/share/{}", pct(&k)), json_str(&v, &["id"]).map(str::to_string)))
         };
         if ctx.opt_bool("share", true) {
             match share() {
-                Ok(link) => res.url = Some(link),
+                Ok((link, link_id)) => {
+                    res.url = Some(link);
+                    res.handle.extend(handle([("link_id", link_id)]));
+                }
                 Err(e) => res.warn("creating the share link failed", &e),
             }
         }
         Ok(res)
     }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        let mut v = vec![];
+        if immich_asset(r).is_some() {
+            v.push(RemoteAction::Delete);
+        }
+        if r.get("link_id").is_some() {
+            v.push(RemoteAction::StopSharing);
+        }
+        v
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, a: RemoteAction) -> Result<Done> {
+        let server = base(&ctx.opt("url"));
+        let key = need(ctx.secret("immich", "api_key"), "Immich API key")?;
+        let req = match a {
+            RemoteAction::StopSharing => Request::delete(format!("{server}/api/shared-links/{}", pct(r.need("link_id")?))),
+            // To Immich's trash, where it can be restored.
+            _ => Request::delete(format!("{server}/api/assets")).json(&serde_json::json!({"ids": [immich_asset(r).ok_or_else(|| anyhow!("no Immich asset id"))?], "force": false})),
+        };
+        let resp = ctx.send(req.header("x-api-key", key).header("Accept", "application/json"))?;
+        if resp.status == 403 {
+            bail!("Immich refused it: the API key needs the {} permission", if a == RemoteAction::StopSharing { "sharedLink.delete" } else { "asset.delete" });
+        }
+        ok_or_gone("Immich", &resp, true)?;
+        Ok(Done::Done)
+    }
+}
+
+/// The Immich asset id: kept in the handle, or (older entries without a share link) the
+/// last part of the link `<server>/photos/<id>`.
+fn immich_asset(r: &Remote) -> Option<String> {
+    r.get("asset_id").map(str::to_string).or_else(|| {
+        let u = r.url.as_deref()?;
+        let id = u.split("/photos/").nth(1)?.trim_end_matches('/');
+        (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).then(|| id.to_string())
+    })
 }
 
 // ------------------------------------------------------------------------------ Plik
@@ -471,11 +562,28 @@ impl Uploader for Plik {
         hide_values([token.as_str(), id.as_str(), file_id.as_str()]);
         log::debug!("plik: upload created, kept for {ttl} s");
         let path = format!("/file/{}/{}/{}", pct(&id), pct(&file_id), pct(data.name()));
-        let up = ctx.send(Request::post(format!("{server}{path}")).header("X-UploadToken", token).multipart(Multipart::new().data("file", data)))?;
+        let up = ctx.send(Request::post(format!("{server}{path}")).header("X-UploadToken", token.clone()).multipart(Multipart::new().data("file", data)))?;
         if !up.is_success() {
             bail!("Plik upload failed (HTTP {}): {}", up.status, snippet(&up.body));
         }
-        Ok(UploadResult::with_url("Plik", format!("{server}{path}"), &up.body))
+        let mut res = UploadResult::with_url("Plik", format!("{server}{path}"), &up.body);
+        // The upload's own token removes it (when it was made removable).
+        if ctx.opt_bool("removable", true) {
+            res.handle = handle([("upload_id", Some(id)), ("upload_token", Some(token))]);
+        }
+        Ok(res)
+    }
+    fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
+        if r.get("upload_id").is_some() && r.get("upload_token").is_some() { vec![RemoteAction::Delete] } else { vec![] }
+    }
+    fn remote_action(&self, ctx: &UploadContext, r: &Remote, _: RemoteAction) -> Result<Done> {
+        let server = base(&ctx.opt("url"));
+        let mut req = Request::delete(format!("{server}/upload/{}", pct(r.need("upload_id")?))).header("X-UploadToken", r.need("upload_token")?);
+        if let Some(t) = ctx.secret("plik", "token") {
+            req = req.header("X-PlikToken", t);
+        }
+        ok_or_gone("Plik", &ctx.send(req)?, true)?;
+        Ok(Done::Done)
     }
 }
 

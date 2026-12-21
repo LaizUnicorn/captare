@@ -161,6 +161,10 @@ impl Uploader for Ftp {
         );
         let mut r = UploadResult::with_url("FTP", url, "");
         r.updated_secrets = updated;
+        // Its path in the remote browser.
+        let mut path = segs.clone();
+        path.push(file.clone());
+        r.handle = crate::remote::handle([("path", Some(path.join("/")))]);
         Ok(r)
     }
 }
