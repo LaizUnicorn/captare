@@ -3829,7 +3829,11 @@
 "Pause" = "Pauzeren"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Geluid uitzetten"
+"For the Next Recordings" = "Voor de volgende opnamen"
+"Frame Rate (the next recordings)" = "Framesnelheid (de volgende opnamen)"
+"Turn Sound Off (System Audio and Microphone)" = "Geluid uitzetten (systeemgeluid en microfoon)"
+"Turn Sound Off (Microphone)" = "Geluid uitzetten (microfoon)"
+"Turn Sound Off (System Audio)" = "Geluid uitzetten (systeemgeluid)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Geluid aanzetten"

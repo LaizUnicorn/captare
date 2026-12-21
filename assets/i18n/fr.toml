@@ -3828,7 +3828,11 @@
 "Pause" = "Pause"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Désactiver le son"
+"For the Next Recordings" = "Pour les prochains enregistrements"
+"Frame Rate (the next recordings)" = "Fréquence d'images (les prochains enregistrements)"
+"Turn Sound Off (System Audio and Microphone)" = "Désactiver le son (audio du système et microphone)"
+"Turn Sound Off (Microphone)" = "Désactiver le son (microphone)"
+"Turn Sound Off (System Audio)" = "Désactiver le son (audio du système)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Activer le son"

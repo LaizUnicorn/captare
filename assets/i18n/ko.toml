@@ -3814,7 +3814,11 @@
 "Pause" = "일시 중지"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "소리 끄기"
+"For the Next Recordings" = "다음 녹화부터"
+"Frame Rate (the next recordings)" = "프레임 속도 (다음 녹화부터)"
+"Turn Sound Off (System Audio and Microphone)" = "소리 끄기 (시스템 오디오 및 마이크)"
+"Turn Sound Off (Microphone)" = "소리 끄기 (마이크)"
+"Turn Sound Off (System Audio)" = "소리 끄기 (시스템 오디오)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "소리 켜기"

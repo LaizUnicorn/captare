@@ -3829,7 +3829,11 @@
 "Pause" = "暂停"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "关闭声音"
+"For the Next Recordings" = "用于之后的录制"
+"Frame Rate (the next recordings)" = "帧率 (之后的录制)"
+"Turn Sound Off (System Audio and Microphone)" = "关闭声音 (系统音频和麦克风)"
+"Turn Sound Off (Microphone)" = "关闭声音 (麦克风)"
+"Turn Sound Off (System Audio)" = "关闭声音 (系统音频)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "打开声音"

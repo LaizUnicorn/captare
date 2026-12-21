@@ -402,8 +402,8 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 });
             }
         }
-        let shown = borders.clone();
-        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, shown.clone(), cx));
+        let outlines = borders.clone();
+        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, outlines.clone(), cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
@@ -412,11 +412,13 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             close(cx);
             return crate::command::reply(reply, Reply::cancelled());
         }
-        // The sound button works during the countdown too.
+        // The sound and frame-rate buttons work during the countdown too.
+        let r = cx.update(|cx| settings_for(workflow.as_deref(), cx));
         if !gif {
-            let r = cx.update(|cx| settings_for(workflow.as_deref(), cx));
             (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
         }
+        opts.fps = frame_rate(&r, gif, shown);
+        let fps_used = opts.fps;
         let watch_slot = slot.clone();
         let begun = Instant::now();
         let started = cx
@@ -445,6 +447,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 if let Some(h) = bar {
                     let _ = h.update(cx, |b, _, cx| {
                         b.phase = Phase::Recording;
+                        b.fps = Some(fps_used);
                         cx.notify();
                     });
                 }
@@ -550,7 +553,7 @@ fn watch(slot: Slot, cx: &mut App) {
 }
 
 /// The recording settings of `workflow`: its own, or the global ones.
-fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::config::RecordingSettings {
+pub(crate) fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::config::RecordingSettings {
     let c = AppState::config(cx);
     c.task_for(workflow).recording.unwrap_or_else(|| c.recording.clone())
 }
@@ -754,6 +757,10 @@ struct Bar {
     can_pause: bool,
     /// Whether sound is recorded; `None` where there can't be any (animations).
     sound: Option<bool>,
+    /// What is recorded, for the frame rate of its monitor.
+    shown: Option<Rect>,
+    /// The frame rate this recording has (set when it starts).
+    fps: Option<u32>,
     /// For the blinking dot.
     born: Instant,
 }
@@ -769,7 +776,8 @@ impl Bar {
         if self.phase == Phase::Recording {
             switch_sound(on, cx);
         }
-        cx.notify();
+        // Task Settings and the main window show the same switches.
+        cx.refresh_windows();
     }
 }
 
@@ -818,8 +826,43 @@ impl Render for Bar {
             .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
             .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
+            .child({
+                // What this recording has; during the countdown, what it will have.
+                let picked = frame_rate(&settings_for(self.workflow.as_deref(), cx), self.gif, self.shown);
+                let now = if self.phase == Phase::Recording { self.fps.unwrap_or(picked) } else { picked };
+                let recording = self.phase == Phase::Recording;
+                let tip = if recording { tr("Frame Rate (the next recordings)") } else { tr("Frame Rate") };
+                let hover = t.surface_hover;
+                div()
+                    .id("bar-fps")
+                    .flex_none()
+                    .h(px(28.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded(px(t.radius))
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(crate::ui::widgets::tooltip_text(tip))
+                    .child(trf!("{n} fps", n = now))
+                    .on_click(cx.listener(move |b, ev: &gpui::ClickEvent, window, cx| {
+                        let p = window.bounds().origin + ev.position();
+                        let (gif, workflow) = (b.gif, b.workflow.clone());
+                        log::info!("frame rates opened on the recording bar");
+                        cx.defer(move |cx| crate::ui::tray_menu::open_frame_rate_menu(f32::from(p.x) as i32, f32::from(p.y) as i32, gif, recording, workflow, cx));
+                    }))
+            })
             .when_some(self.sound, |d, on| {
-                let (icon, tip) = if on { ("sound", tr("Turn Sound Off")) } else { ("sound-off", tr("Turn Sound On")) };
+                // Which sound: the same switches as Task Settings' Screen Recording page.
+                let r = settings_for(self.workflow.as_deref(), cx);
+                let (icon, tip) = match (on, r.system_audio(), r.microphone()) {
+                    (false, ..) => ("sound-off", tr("Turn Sound On")),
+                    (true, true, true) => ("sound", tr("Turn Sound Off (System Audio and Microphone)")),
+                    (true, false, true) => ("sound", tr("Turn Sound Off (Microphone)")),
+                    (true, ..) => ("sound", tr("Turn Sound Off (System Audio)")),
+                };
                 d.child(icon_button(icon, tip, &t).on_click(cx.listener(|b, _, _, cx| b.toggle_sound(cx))))
             })
             .when(self.phase == Phase::Countdown, |d| {
@@ -886,7 +929,8 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
 #[allow(clippy::too_many_arguments)]
 fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, workflow: Option<String>, cx: &mut App) -> Option<WindowHandle<Bar>> {
     // Videos have the sound button too.
-    let w = if gif { 260.0 } else { 300.0 };
+    // And the frame rate.
+    let w = if gif { 320.0 } else { 360.0 };
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -998,7 +1042,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, born: Instant::now() }
+            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now() }
         })
     }) {
         Ok(h) => {

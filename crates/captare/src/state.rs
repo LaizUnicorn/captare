@@ -55,6 +55,11 @@ impl AppState {
         let saved = st.config.save();
         crate::app::report_save(&saved, cx);
         crate::app::sync_tray(cx);
+        // A setting shown in several windows (Task Settings, Settings, the recording bar,
+        // menus) shows the new value in all of them, not only where it was changed. After
+        // this frame: History saves its view options while drawing (only when they changed,
+        // so this can't redraw in a loop).
+        cx.defer(|cx| cx.refresh_windows());
     }
 
     /// Run `f` with the capturer on the calling (background) thread, creating it on first use.

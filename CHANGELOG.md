@@ -5,7 +5,20 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- A frame-rate button on the recording bar, next to the sound button, for videos and
+  animations (GIF, WebP, APNG). It shows the rate and offers the same choices as Task
+  Settings, and what is picked is kept, as Task Settings' own choice (a hotkey's when it has
+  its own recording settings). Picked during the countdown, it is for that recording too;
+  once recording has started, it is for the next ones
+- The recording bar's sound button says which sound it switches (system audio, microphone
+  or both), with the names Task Settings uses
+
 ### Fixed
+
+- A setting changed in one window (the recording bar, the tray menu, Settings, Task
+  Settings) shows its new value at once in every other open window that shows it
 
 - Shortened links now show up in History under URLs, from the Shorten URL window and from
   Upload Clipboard with a link on it. The short link is what is copied and opened, and a

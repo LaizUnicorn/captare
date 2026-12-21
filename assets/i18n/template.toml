@@ -276,6 +276,24 @@
 ", " = ", "
 
 # crates/captare/src/menu_model.rs
+"For the Next Recordings" = "For the Next Recordings"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"{n} fps" = "{n} fps"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Current Monitor" = "Current Monitor"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/menus.rs
+"{n} Hz" = "{n} Hz"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/menus.rs
+"The one being recorded" = "The one being recorded"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/menus.rs
+"{name}: {n} fps" = "{name}: {n} fps"
+
+# crates/captare/src/menu_model.rs
 "Monitor {n} ({width}×{height}, {name})" = "Monitor {n} ({width}×{height}, {name})"
 
 # crates/captare/src/menu_model.rs
@@ -4445,10 +4463,22 @@
 "Starting in {n}" = "Starting in {n}"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Turn Sound Off"
+"Frame Rate (the next recordings)" = "Frame Rate (the next recordings)"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Frame Rate" = "Frame Rate"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Turn Sound On"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off (System Audio and Microphone)" = "Turn Sound Off (System Audio and Microphone)"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off (Microphone)" = "Turn Sound Off (Microphone)"
+
+# crates/captare/src/ui/recording.rs
+"Turn Sound Off (System Audio)" = "Turn Sound Off (System Audio)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Resume"
@@ -4569,21 +4599,6 @@
 
 # crates/captare/src/ui/task_settings/menus.rs
 "No Fallbacks" = "No Fallbacks"
-
-# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
-"{n} fps" = "{n} fps"
-
-# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
-"Current Monitor" = "Current Monitor"
-
-# crates/captare/src/ui/task_settings/menus.rs
-"{n} Hz" = "{n} Hz"
-
-# crates/captare/src/ui/task_settings/menus.rs
-"The one being recorded" = "The one being recorded"
-
-# crates/captare/src/ui/task_settings/menus.rs
-"{name}: {n} fps" = "{name}: {n} fps"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Task" = "Task"
@@ -4758,9 +4773,6 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Quality" = "Quality"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Frame Rate" = "Frame Rate"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "System Audio" = "System Audio"
