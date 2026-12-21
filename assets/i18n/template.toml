@@ -678,6 +678,12 @@
 "Settings" = "Settings"
 
 # crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Uploading Is Turned Off"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Turn it back on in Settings, under Uploads & Privacy."
+
+# crates/captare/src/pipeline.rs
 "Upload failed" = "Upload failed"
 
 # crates/captare/src/pipeline.rs
@@ -3938,6 +3944,12 @@
 "Uploads & Privacy" = "Uploads & Privacy"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Disable Uploads"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead."
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Metadata in Outside Images"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -5247,6 +5259,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Tasks for This Capture"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Uploading is turned off in Settings"
 
 # crates/captare/src/ui/task_windows.rs
 "Quick Tasks" = "Quick Tasks"

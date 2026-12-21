@@ -2715,6 +2715,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Configurações"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Os envios estão desativados"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Ative-os de novo em Configurações, em \"Envios e privacidade\"."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Nenhuma configuração corresponde à pesquisa."
 
@@ -2906,6 +2912,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Envios e privacidade"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Desativar envios"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Nada é enviado a destinos de envio, encurtadores de URL ou serviços de compartilhamento, e as ações de envio ficam esmaecidas. Capturas que seriam apenas enviadas são salvas no lugar."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Metadados em imagens externas"
@@ -3831,6 +3843,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Tarefas para esta captura"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Os envios estão desativados nas Configurações"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

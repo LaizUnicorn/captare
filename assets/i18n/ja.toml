@@ -2715,6 +2715,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "設定"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "アップロードはオフです"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "設定の「アップロードとプライバシー」でオンに戻せます。"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "検索に一致する設定はありません。"
 
@@ -2906,6 +2912,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "アップロードとプライバシー"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "アップロードを無効にする"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "アップロード先、URL 短縮サービス、共有サービスには何も送信されず、アップロード操作はグレー表示になります。アップロードするだけの予定だったキャプチャは代わりに保存されます。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "外部画像のメタデータ"
@@ -3831,6 +3843,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "このキャプチャのタスク"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "設定でアップロードがオフになっています"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

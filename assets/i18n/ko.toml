@@ -2700,6 +2700,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "설정"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "업로드가 꺼져 있습니다"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "설정의 '업로드 및 개인 정보'에서 다시 켤 수 있습니다."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "검색과 일치하는 설정이 없습니다."
 
@@ -2891,6 +2897,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "업로드 및 개인 정보"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "업로드 사용 안 함"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "업로드 대상, URL 단축기, 공유 서비스로 아무것도 보내지 않으며 업로드 동작은 회색으로 표시됩니다. 업로드만 하려던 캡처는 대신 저장됩니다."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "외부 이미지의 메타데이터"
@@ -3816,6 +3828,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "이 캡처의 작업"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "설정에서 업로드가 꺼져 있습니다"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

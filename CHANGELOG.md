@@ -5,6 +5,14 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- Disable Uploads (Settings, Uploads & Privacy): nothing is sent to upload destinations,
+  URL shorteners or sharing services, including backups and archives kept on them. The
+  upload actions in the menus, the History window, the editor and the tools are greyed
+  out, and a notification says why when one is used anyway (a shortcut, a workflow, the
+  command line). Captures that were only going to be uploaded are saved instead
+
 ### Removed
 
 - The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools

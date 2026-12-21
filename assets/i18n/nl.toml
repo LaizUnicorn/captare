@@ -2715,6 +2715,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Instellingen"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Uploaden staat uit"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Zet het weer aan in Instellingen, onder 'Uploads en privacy'."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Geen instellingen gevonden voor je zoekopdracht."
 
@@ -2906,6 +2912,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Uploads en privacy"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Uploads uitschakelen"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Er wordt niets naar uploadbestemmingen, URL-verkorters of deeldiensten gestuurd en de uploadacties zijn grijs. Opnamen die alleen geüpload zouden worden, worden in plaats daarvan opgeslagen."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Metadata in externe afbeeldingen"
@@ -3831,6 +3843,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Taken voor deze opname"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Uploaden staat uit in Instellingen"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

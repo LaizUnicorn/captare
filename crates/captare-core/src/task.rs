@@ -128,6 +128,13 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
+    /// Whether the action sends something to an upload destination or URL shortener
+    /// (off while "Disable Uploads" is on). Stopping uploads is not one.
+    pub fn uploads(&self) -> bool {
+        use HotkeyAction as A;
+        matches!(self, A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl)
+    }
+
     /// Stable command-line / D-Bus name for the action.
     pub fn id(&self) -> String {
         match self {
@@ -423,6 +430,23 @@ pub enum AfterCaptureTask {
 }
 
 impl AfterCaptureTask {
+    /// Whether the task is part of uploading (off while "Disable Uploads" is on).
+    pub fn uploads(self) -> bool {
+        matches!(self, AfterCaptureTask::ShowBeforeUploadWindow | AfterCaptureTask::UploadImage | AfterCaptureTask::DeleteFileAfterUpload)
+    }
+
+    /// `tasks` without the upload tasks. A capture that was only going to be uploaded is
+    /// saved to the screenshots folder instead, so it isn't lost.
+    pub fn without_uploads(tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
+        use AfterCaptureTask as T;
+        let mut v: Vec<T> = tasks.iter().copied().filter(|t| !t.uploads()).collect();
+        let kept = [T::SaveImageToFile, T::SaveImageToFileAs, T::CopyFileToClipboard, T::CopyFilePathToClipboard, T::CopyFolderPathToClipboard, T::ShowInFileManager];
+        if tasks.contains(&T::UploadImage) && !v.iter().any(|t| kept.contains(t)) {
+            v.push(T::SaveImageToFile);
+        }
+        v
+    }
+
     pub fn label(self) -> &'static str {
         use AfterCaptureTask::*;
         match self {
@@ -846,6 +870,19 @@ impl Fallbacks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_uploads_drop_the_upload_tasks() {
+        use AfterCaptureTask as T;
+        // Saved and uploaded: only saved.
+        assert_eq!(T::without_uploads(&[T::SaveImageToFile, T::ShowBeforeUploadWindow, T::UploadImage, T::DeleteFileAfterUpload]), [T::SaveImageToFile]);
+        // Only uploaded: saved instead, so the capture isn't lost.
+        assert_eq!(T::without_uploads(&[T::CopyImageToClipboard, T::UploadImage]), [T::CopyImageToClipboard, T::SaveImageToFile]);
+        // Nothing to do with uploading: unchanged.
+        assert_eq!(T::without_uploads(&[T::CopyImageToClipboard]), [T::CopyImageToClipboard]);
+        let uploads: Vec<_> = HotkeyAction::all().into_iter().filter(HotkeyAction::uploads).collect();
+        assert!(uploads.contains(&HotkeyAction::ShortenUrl) && !uploads.contains(&HotkeyAction::StopUploads));
+    }
 
     #[test]
     fn action_ids_round_trip() {

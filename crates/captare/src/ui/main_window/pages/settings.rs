@@ -340,6 +340,12 @@ impl MainWindow {
         cards.push(
             card(Some(tr("Uploads & Privacy")), t)
                 .child(row(
+                    tr("Disable Uploads"),
+                    Some(tr("Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead.")),
+                    self.toggle("uploads-off", upload.disabled, |c| c.upload.disabled = !c.upload.disabled, t),
+                    t,
+                ))
+                .child(row(
                     tr("Metadata in Outside Images"),
                     Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
                     segmented(
