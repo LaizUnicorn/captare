@@ -887,7 +887,6 @@ impl Render for MainWindow {
         #[cfg(debug_assertions)]
         self.open_test_menu();
         let page = match self.page {
-            Page::Capture => self.page_capture(&t, cx),
             Page::Upload => self.page_upload(&t, cx),
             Page::Tools => self.page_tools(&t, cx),
             Page::History => self.page_history(&t, window, cx),

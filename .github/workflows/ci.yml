@@ -850,7 +850,8 @@ jobs:
 
   # After a release is published: every package is scanned by VirusTotal, one at a time (the
   # free API allows 4 requests a minute). Each scan is a deployment of the VirusTotal
-  # environment that links to its report, shown on the repository's front page. Needs the
+  # environment that links to its report, and a row of the "VirusTotal" table at the end of
+  # the release notes (the scans run one at a time, so each job edits the notes alone). Needs the
   # VT_API_KEY repository secret; without it nothing is scanned. A file VirusTotal already
   # knows (same SHA-256) isn't sent again. Detections don't fail the job: the report shows them.
   virustotal-key:
@@ -873,6 +874,8 @@ jobs:
     needs: [virustotal-key]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -937,5 +940,25 @@ jobs:
             vt "https://www.virustotal.com/api/v3/files/$sha" > /dev/null
           fi
           stats=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious) malicious, \(.suspicious) suspicious, \(.undetected) undetected, \(.harmless) harmless"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
+          flagged=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious + .suspicious) of \(.malicious + .suspicious + .undetected + .harmless) engines flagged it"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
           echo "$name: ${stats:-scan still running} - $url"
           printf '### %s\n\n%s\n\n[VirusTotal report](%s)\n' "$name" "${stats:-The scan is still running.}" "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "result=${flagged:-The scan is still running}" >> "$GITHUB_OUTPUT"
+      - name: Add to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+          RESULT: ${{ steps.scan.outputs.result }}
+          URL: ${{ steps.scan.outputs.url }}
+        run: |
+          set -eu
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          if ! grep -q '^## VirusTotal$' notes.md; then
+            printf '\n\n## VirusTotal\n\nEvery package, scanned after the release was published.\n\n| Package | Result | Report |\n|---|---|---|\n' >> notes.md
+          fi
+          # A rerun replaces the package's row instead of adding a second one.
+          grep -vF "| $PACKAGE |" notes.md > notes.new || true
+          # The notes come back without their last line break.
+          sed -i -e '$a\' notes.new
+          printf '| %s | %s | [VirusTotal](%s) |\n' "$PACKAGE" "$RESULT" "$URL" >> notes.new
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.new

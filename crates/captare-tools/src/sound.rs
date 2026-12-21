@@ -215,12 +215,57 @@ mod imp {
 mod imp {
     use super::Sound;
     use windows::core::PCWSTR;
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_FLAGS, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 
     /// One sound at a time, each to its end: an asynchronous PlaySound stops the sound
     /// already playing, which cut the shutter off with the "completed" sound a few
     /// milliseconds later. Each sound plays on a short-lived thread, in turn.
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ///
+    /// The turn is the number of the sound playing, if any. A sound waits at most
+    /// [`LONGEST`] for it: a PlaySound call that never returned (it happened with 0.1.26,
+    /// with no error) used to keep every later sound waiting behind it, silently.
+    static TURN: (Mutex<Turns>, Condvar) = (Mutex::new(Turns { next: 0, playing: None }), Condvar::new());
+
+    struct Turns {
+        next: u64,
+        playing: Option<u64>,
+    }
+
+    /// Far longer than any of the sounds (the shutter lasts 0.15 s, Windows' own ones a
+    /// second or two).
+    const LONGEST: Duration = Duration::from_secs(4);
+
+    /// Play with `play` once the sound before has ended, or stop that one when it is
+    /// stuck. Returns whether `play` said it played.
+    fn in_turn(s: Sound, play: impl FnOnce() -> bool) -> bool {
+        let (lock, ended) = &TURN;
+        let turns = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut turns, wait) = ended.wait_timeout_while(turns, LONGEST, |t| t.playing.is_some()).unwrap_or_else(|e| e.into_inner());
+        if wait.timed_out() {
+            log::warn!("the sound before {s:?} was still playing after {} s: stopped it", LONGEST.as_secs());
+            // SAFETY: a null sound only stops the sound PlaySound is playing.
+            let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0)) };
+        }
+        let mine = turns.next;
+        turns.next += 1;
+        turns.playing = Some(mine);
+        drop(turns);
+        let start = Instant::now();
+        let played = play();
+        let took = start.elapsed();
+        if took > LONGEST {
+            log::warn!("the {s:?} sound took {} s to play", took.as_secs());
+        }
+        let mut turns = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // A sound stopped for being stuck must not end the turn of the one after it.
+        if turns.playing == Some(mine) {
+            turns.playing = None;
+            ended.notify_one();
+        }
+        played
+    }
 
     pub fn play(s: Sound) {
         let own: Option<&'static [u8]> = match s {
@@ -230,11 +275,10 @@ mod imp {
         };
         if let Some(wav) = own {
             let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
-                let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
                 // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
                 // in place for the (synchronous) call.
-                let played = unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) };
-                if !played.as_bool() {
+                let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
+                if !played {
                     log::debug!("the {s:?} sound wasn't played: there is no sound output");
                 }
             });
@@ -251,16 +295,48 @@ mod imp {
         };
         let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
         let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
-            let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the
             // (synchronous) call.
-            let played = unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT) };
-            if !played.as_bool() {
+            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT) }.as_bool());
+            if !played {
                 log::debug!("the {s:?} sound wasn't played: the Windows sound {alias} isn't set, or there is no sound output");
             }
         });
         if let Err(e) = started {
             log::debug!("the {s:?} sound wasn't played: {e}");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{in_turn, Sound};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn a_stuck_sound_does_not_hold_up_the_next() {
+            let second_played = Arc::new(AtomicBool::new(false));
+            let seen = second_played.clone();
+            // A "sound" that only ends once the next one has played (at most 30 s): before
+            // the fix the next one waited for it, so it never saw that.
+            let stuck = std::thread::spawn(move || {
+                in_turn(Sound::Shutter, || {
+                    let start = Instant::now();
+                    while !seen.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(30) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    seen.load(Ordering::SeqCst)
+                })
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(in_turn(Sound::TaskCompleted, || {
+                second_played.store(true, Ordering::SeqCst);
+                true
+            }));
+            assert!(stuck.join().unwrap(), "the next sound played while the stuck one still was");
+            // The stuck sound ending late leaves the turn free for the one after.
+            assert!(in_turn(Sound::Shutter, || true));
         }
     }
 }
@@ -459,5 +535,7 @@ fn spawn_and_reap(mut cmd: std::process::Command) {
 
 /// Play a sound without blocking.
 pub fn play(s: Sound) {
+    // In the log, so a sound that wasn't heard shows whether it was asked for.
+    log::debug!("playing the {s:?} sound");
     imp::play(s);
 }

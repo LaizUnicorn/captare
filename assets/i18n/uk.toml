@@ -1838,7 +1838,8 @@
 "More Actions" = "Інші дії"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Пошук за назвами файлів, посиланнями й мітками"
+"Search file names, links, text and tags" = "Пошук за назвами файлів, посиланнями, текстом і мітками"
+"Searches file names, links, text and tags." = "Шукає за назвами файлів, посиланнями, текстом і мітками."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Немає записів, що відповідають пошуку чи фільтру."
@@ -1904,7 +1905,6 @@
 "Just Once" = "Лише один раз"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Усі дії захоплення…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Монітор"
@@ -2373,7 +2373,6 @@
 "Thumbnails" = "Мініатюри"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Виберіть, що захопити. Будь-яку дію можна призначити на глобальне клавіатурне скорочення."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Знімок екрана"

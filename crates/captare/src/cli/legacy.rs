@@ -133,7 +133,8 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         "settings" => Command::ShowMain { page: Some(Page::Settings) },
         "history" => Command::run(captare_core::HotkeyAction::OpenHistory),
         "about" => Command::ShowMain { page: Some(Page::About) },
-        "capture" => Command::ShowMain { page: Some(Page::Capture) },
+        // It opened the Capture page, which is gone.
+        "capture" => Command::ShowMain { page: None },
         "tools" => Command::ShowMain { page: Some(Page::Tools) },
         "workflows" | "hotkeys" => Command::ShowMain { page: Some(Page::Workflows) },
         "tasks" => Command::ShowTaskSettings { page: None },

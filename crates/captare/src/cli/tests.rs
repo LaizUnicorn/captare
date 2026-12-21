@@ -88,7 +88,7 @@ fn legacy_forms_with_flags_and_files() {
     assert_eq!(app(&["edit", "shot.png"]).0, Some(Command::EditImage { path: abs("shot.png") }));
     assert_eq!(app(&["pin", "shot.png"]).0, Some(Command::PinImage { path: abs("shot.png") }));
     // Names shared with the new subcommands keep their bare meaning.
-    assert_eq!(app(&["capture"]).0, Some(Command::ShowMain { page: Some(Page::Capture) }));
+    assert_eq!(app(&["capture"]).0, Some(Command::ShowMain { page: None }));
     // `history` opens the History window by itself (Home is the main window).
     assert_eq!(app(&["history"]), (run(HotkeyAction::OpenHistory, None), true, false));
     // Image History is part of History now; its old action still works.
@@ -170,7 +170,7 @@ fn capture_commands() {
     assert!(try_parse(&["capture", "fullscreen", "--delay", "999"]).is_err());
     assert!(try_parse(&["capture", "fullscreen", "--format", "exe"]).is_err());
     assert!(try_parse(&["capture", "monitor"]).is_err());
-    // Options without a target are a usage error (not the Capture page).
+    // Options without a target are a usage error (not the main window).
     let e = plan(&parse(&["capture", "-o", "x.png"])).unwrap_err();
     assert_eq!(exit_code(&e), code::USAGE);
 }

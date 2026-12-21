@@ -180,7 +180,6 @@ pub fn capture(cx: &App) -> Vec<Entry> {
 
     vec![
         // First, as the menu can be taller than its window.
-        page(tr("All Capture Actions…"), Page::Capture, "grid"),
         Entry::Separator,
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
         Item::new(tr("Window"), "window").sub(windows).into(),

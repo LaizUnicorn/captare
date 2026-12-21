@@ -1837,7 +1837,8 @@
 "More Actions" = "Plus d'actions"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Rechercher noms de fichiers, liens et étiquettes"
+"Search file names, links, text and tags" = "Rechercher noms de fichiers, liens, texte et étiquettes"
+"Searches file names, links, text and tags." = "Recherche dans les noms de fichiers, liens, texte et étiquettes."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Aucune entrée ne correspond à la recherche ou au filtre."
@@ -1903,7 +1904,6 @@
 "Just Once" = "Une seule fois"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Toutes les actions de capture…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Écran"
@@ -2372,7 +2372,6 @@
 "Thumbnails" = "Miniatures"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Choisissez quoi capturer. Chaque action peut aussi être associée à un raccourci global."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Capture d'écran"

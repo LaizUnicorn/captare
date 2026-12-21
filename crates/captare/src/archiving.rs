@@ -96,7 +96,8 @@ pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
 pub fn kind_of(name: &str) -> EntryKind {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" | "avif" | "jxl" => EntryKind::Image,
+        // APNG too: animated recordings (GIF, APNG, WebP) are images in History.
+        "png" | "apng" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" | "avif" | "jxl" => EntryKind::Image,
         "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" => EntryKind::Video,
         "txt" | "md" | "log" | "json" | "csv" => EntryKind::Text,
         _ => EntryKind::File,

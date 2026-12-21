@@ -357,8 +357,9 @@ publish when a secret is missing or doesn't match its file. Keep backups of both
 keys: without them, installed copies can only be updated by hand.
 
 After a release is published, CI sends each package to [VirusTotal](https://www.virustotal.com),
-one at a time, and links every report as a deployment of the `VirusTotal` environment, shown on
-the repository's front page. This needs the `VT_API_KEY` repository secret (the API key of a free
+one at a time. Each package's result and report link are added to a "VirusTotal" table at the
+end of the release notes, and the report is also a deployment of the `VirusTotal` environment.
+This needs the `VT_API_KEY` repository secret (the API key of a free
 VirusTotal account); without it nothing is scanned and the release is published all the same.
 VirusTotal keeps the files it is sent and shares them with security companies, which is fine for
 files the Releases page offers anyway.

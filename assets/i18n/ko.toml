@@ -1823,7 +1823,8 @@
 "More Actions" = "추가 작업"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "파일 이름, 링크, 태그 검색"
+"Search file names, links, text and tags" = "파일 이름, 링크, 텍스트, 태그 검색"
+"Searches file names, links, text and tags." = "파일 이름, 링크, 텍스트, 태그를 검색합니다."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "검색어나 필터와 일치하는 항목이 없습니다."
@@ -1889,7 +1890,6 @@
 "Just Once" = "한 번만"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "모든 캡처 작업…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "모니터"
@@ -2358,7 +2358,6 @@
 "Thumbnails" = "섬네일"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "캡처할 대상을 선택하세요. 모든 동작은 전역 단축키에 지정할 수도 있습니다."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "스크린샷"

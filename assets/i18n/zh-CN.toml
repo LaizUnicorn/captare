@@ -1838,7 +1838,8 @@
 "More Actions" = "更多操作"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "搜索文件名、链接和标签"
+"Search file names, links, text and tags" = "搜索文件名、链接、文本和标签"
+"Searches file names, links, text and tags." = "搜索文件名、链接、文本和标签。"
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "没有符合搜索或筛选条件的条目。"
@@ -1904,7 +1905,6 @@
 "Just Once" = "仅一次"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "所有捕获操作…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "显示器"
@@ -2373,7 +2373,6 @@
 "Thumbnails" = "缩略图"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "选择要捕获的内容。每个操作也都可以绑定到全局快捷键。"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "截图"

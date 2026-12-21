@@ -593,6 +593,14 @@ fn copy_items(es: &Rc<[HistoryEntry]>, by_key: &dyn Fn(Key, &str, &'static str) 
             contents.push(MenuItem::action(tr("Text"), move |_, cx| background(tr("Copying failed"), text.clone(), cx)).icon("text"));
         }
     }
+    // Uploaded text and text recognized in a capture, kept with the entry.
+    if let [e] = &es[..]
+        && !existing(e).is_some_and(|p| is_text(e, &p))
+        && let Some(kept) = e.text.clone()
+    {
+        let label = if e.kind == EntryKind::Text { tr("Text") } else { tr("Recognized Text") };
+        contents.push(MenuItem::action(label, move |_, cx| copy_text(kept.clone(), cx)).icon("text"));
+    }
     groups.push(contents);
 
     use LinkFormat as L;
