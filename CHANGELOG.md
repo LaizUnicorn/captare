@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.27 - 2026-12-21
 
 ### Added
 
@@ -38,7 +38,6 @@ About page and, when there is an update, in the update window.
 
 - A setting changed in one window (the recording bar, the tray menu, Settings, Task
   Settings) shows its new value at once in every other open window that shows it
-
 - Shortened links now show up in History under URLs, from the Shorten URL window and from
   Upload Clipboard with a link on it. The short link is what is copied and opened, and a
   search finds the original one
