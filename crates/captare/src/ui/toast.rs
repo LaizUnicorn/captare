@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use captare_core::config::{NotificationSettings, ToastClickAction, ToastPlacement, ToastScreen};
-use gpui::{App, Bounds, Context, Global, MouseButton, Pixels, RenderImage, Task, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, image_cache, img, point, prelude::*, px, retain_all, size};
+use gpui::{App, Bounds, Context, Global, MouseButton, MouseMoveEvent, Pixels, Point, RenderImage, Task, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, image_cache, img, point, prelude::*, px, retain_all, size};
 
 use crate::command::Command;
 use crate::i18n::tr;
@@ -36,6 +36,40 @@ pub struct Spec {
     pub error: bool,
     /// A workflow's own look and click actions (`None`: the global ones).
     pub settings: Option<captare_core::config::NotificationSettings>,
+    /// Says that something is under way ("Finishing recording…"): [`done`] with this
+    /// number closes it, or keeps it from opening when it is over before then.
+    pub while_busy: Option<u64>,
+}
+
+/// The numbers of the work [`done`] was called for.
+static DONE: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// A new number for [`Spec::while_busy`].
+pub fn busy_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The work `id` is over: close its pop-up, or don't show it if it is still on its way.
+pub fn done(id: u64, cx: &mut App) {
+    if let Ok(mut d) = DONE.lock() {
+        d.push(id);
+        // Only the last few can still be on their way.
+        let n = d.len();
+        d.drain(..n.saturating_sub(16));
+    }
+    let open = cx.default_global::<Open>().0.iter().map(|(h, ..)| *h).collect::<Vec<_>>();
+    for h in open {
+        let _ = h.update(cx, |t, _, cx| {
+            if t.spec.while_busy == Some(id) {
+                t.close(cx);
+            }
+        });
+    }
+}
+
+fn is_done(spec: &Spec) -> bool {
+    spec.while_busy.is_some_and(|id| DONE.lock().is_ok_and(|d| d.contains(&id)))
 }
 
 /// Whether Captare's pop-up can be shown here.
@@ -109,6 +143,9 @@ pub fn show(spec: Spec, cx: &mut App) {
 
 /// Open the pop-up; `pointer` (global logical) picks the screen on Linux.
 fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
+    if is_done(&spec) {
+        return log::debug!("notification \"{}\" not shown: it is over", spec.summary);
+    }
     let s = spec.settings.clone().unwrap_or_else(|| AppState::config(cx).notifications.clone());
     let w = s.width.clamp(260, 720) as f32;
     // The picture keeps its shape inside at most 60 % of the width in height.
@@ -199,7 +236,12 @@ fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
     match cx.open_window(opts, move |window, cx| {
         let handle = window.window_handle();
         let picture_px = image_h.map(|h| ((inner * window.scale_factor()).ceil() as u32, (h * window.scale_factor()).ceil() as u32));
-        cx.new(|cx| Toast::new(spec, image_h, picture_px, lines, &s, handle, cx))
+        let pointer = window.mouse_position();
+        cx.new(|cx| {
+            let mut t = Toast::new(spec, image_h, picture_px, lines, &s, handle, cx);
+            t.opened_pointer = pointer;
+            t
+        })
     }) {
         Ok(handle) => {
             #[cfg(windows)]
@@ -299,6 +341,11 @@ pub struct Toast {
     /// Its own window, to close it.
     handle: gpui::AnyWindowHandle,
     spec: Spec,
+    /// Where the window thought the pointer was when it opened. On Wayland that can be
+    /// where it was in a window that closed under it (the recording bar's Stop button):
+    /// the pop-up would think the pointer rests on it and never count down. Only a pointer
+    /// that moved holds it.
+    opened_pointer: Point<Pixels>,
     image_h: Option<f32>,
     /// The picture decoded at the size it is shown (a full capture would sit in memory
     /// whole for a few hundred pixels); `None` while it loads or when it couldn't be read
@@ -356,6 +403,7 @@ impl Toast {
             fade,
             auto_hide: s.auto_hide,
             hovered: false,
+            opened_pointer: Point::default(),
             opacity: 1.0,
             last_tick: Instant::now(),
             ticker: None,
@@ -511,9 +559,18 @@ impl Render for Toast {
             .overflow_hidden()
             .cursor_pointer()
             .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &t))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.set_hovered(*hovered, cx);
-                cx.notify();
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                if !*hovered || window.mouse_position() != this.opened_pointer {
+                    this.set_hovered(*hovered, cx);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                // The pointer really came: hold it (see `opened_pointer`).
+                if !this.hovered && ev.position != this.opened_pointer {
+                    this.set_hovered(true, cx);
+                    cx.notify();
+                }
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.act(this.left_click, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.act(this.right_click, cx)))

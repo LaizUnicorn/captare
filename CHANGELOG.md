@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.26 - 2026-12-20
 
 ### Added
 
@@ -18,7 +18,6 @@ About page and, when there is an update, in the update window.
 - Settings that only the configuration file had: JPEG quality, PNG compression, another format
   for large images, the thumbnail's size, how dark the screen gets around a selection, and the
   next counter number
-
 - Recording frame rates of 60, 120, 144, 165 and 240 for videos and animations, chosen from a
   list. "Current Monitor" records at the refresh rate of the screen being recorded, and when
   the screens differ, the list offers each one's rate. GIF plays at most 50 frames per second,
@@ -30,6 +29,18 @@ About page and, when there is an update, in the update window.
 
 - Switching a hotkey's own settings off and on again keeps them. They were lost
 - Turning on a hotkey's own settings no longer hides the mouse cursor in its captures
+- Screenshots of a region, a screen or a monitor are named after the program they show. They
+  were named "captare", after the selection on the screen, when the region was drawn rather
+  than a window clicked
+- Large GIFs and other images over 8 MB show a picture in Home and History instead of an icon.
+  Their thumbnail is made once, from the first frame, also for those already in the history
+- Linux: the pop-ups after a recording close by themselves again. Stopping it with the
+  recording bar's button left the mouse "over" them, so they waited for it to leave
+- A password-protected archive could say the right password was wrong when the computer was
+  busy, since the time it allows for checking a password was measured right then. It now
+  has a fixed, generous limit
+- "Finishing recording…" closes once the recording is saved, instead of staying under the
+  pop-up that says so
 
 ## 0.1.25 - 2026-12-20
 

@@ -223,14 +223,9 @@ fn click_entry(mw: &mut MainWindow, id: i64, i: usize, ev: &gpui::ClickEvent, wi
     }
 }
 
-/// The picture a card shows: the saved thumbnail, else the image itself when thumbnails
-/// aren't kept and it is small enough to decode for a card (as the History window does).
-fn card_picture(id: i64, kind: EntryKind, file: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
-    let t = crate::pipeline::thumbnail_path(id);
-    if t.exists() {
-        return Some(t);
-    }
-    file.filter(|p| kind == EntryKind::Image && crate::ui::history_window::small_file(p))
+/// The picture a card shows, as in the History window (see [`crate::headless::entry_picture`]).
+fn card_picture(id: i64, kind: EntryKind, file: Option<std::path::PathBuf>, keep_thumbnails: bool) -> Option<std::path::PathBuf> {
+    crate::headless::entry_picture(id, kind, file.as_deref(), keep_thumbnails)
 }
 
 /// The favorite star on a dark disc, so it stays visible on any thumbnail.
@@ -784,8 +779,10 @@ impl MainWindow {
         if todo.is_empty() {
             return;
         }
+        let keep = AppState::config(cx).history.keep_thumbnails;
         cx.spawn(async move |this, cx| {
-            let found: Vec<(i64, Option<std::path::PathBuf>)> = cx.background_spawn(async move { todo.into_iter().map(|(id, kind, file)| (id, card_picture(id, kind, file))).collect() }).await;
+            let found: Vec<(i64, Option<std::path::PathBuf>)> =
+                cx.background_spawn(async move { todo.into_iter().map(|(id, kind, file)| (id, card_picture(id, kind, file, keep))).collect() }).await;
             let _ = this.update(cx, |mw, cx| {
                 for (id, p) in found {
                     match p {

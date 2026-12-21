@@ -30,25 +30,19 @@ use crate::ui::overlay::{self, OverlayMode, QuickAction};
 #[derive(Clone, Default)]
 pub struct CaptureMeta {
     pub window: Option<WindowInfo>,
+    /// What the capture shows (logical), when it is not one window: file names are named
+    /// after the window that shows most of it. `None` with no window: the whole screen.
+    pub area: Option<Rect>,
 }
 
 /// What file names say about the captured program (`%pn`, as in ShareX, and `%t`), for
 /// screenshots and recordings. `window` is the captured one; regions and screens don't
-/// target a window: then it is the one that was active (the foreground app).
-pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, cx: &mut AsyncApp) -> NameContext {
-    let t = trail::current();
+/// target a window: then it is the one that shows most of `area`, or for the whole screen
+/// the active one other than Captare (see [`recorded_window`]).
+pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, area: Option<Rect>, cx: &mut AsyncApp) -> NameContext {
     let window = match window {
         Some(w) => Some(w),
-        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => {
-            let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
-            cx.background_spawn(async move {
-                AppState::with_capturer(&cap, backend, |c| c.active_window()).unwrap_or_else(|e| {
-                    log::warn!("{t}the file name can't have the window's name: {e:#}");
-                    None
-                })
-            })
-            .await
-        }
+        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => recorded_window(area, cx).await,
         None => None,
     };
     NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), ..Default::default() }
@@ -108,6 +102,14 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option
 /// notifications off a failure would otherwise be invisible). `must_show`: when no
 /// notification server runs, show it in a window instead.
 /// `file`: what it is about, when none of its buttons say so (for the click actions).
+/// A notification that something is under way, until [`crate::ui::toast::done`] with `id`
+/// (Captare's pop-up; the system's close on their own).
+pub fn notify_busy(summary: impl Into<String>, id: u64, cx: &App) {
+    if AppState::get(cx).config.general.show_notifications {
+        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, None, Some(id), cx);
+    }
+}
+
 /// `own`: a workflow's own pop-up settings.
 #[allow(clippy::too_many_arguments)]
 fn show_notification(
@@ -120,7 +122,21 @@ fn show_notification(
     own: Option<&captare_core::config::NotificationSettings>,
     cx: &App,
 ) {
-    let (summary, body) = (summary.into(), body.into());
+    show_notification_busy(summary.into(), body.into(), image, file, actions, must_show, own, None, cx);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_notification_busy(
+    summary: String,
+    body: String,
+    image: Option<PathBuf>,
+    file: Option<PathBuf>,
+    actions: Vec<(Command, &str)>,
+    must_show: bool,
+    own: Option<&captare_core::config::NotificationSettings>,
+    while_busy: Option<u64>,
+    cx: &App,
+) {
     let st = AppState::get(cx);
     let ns = own.unwrap_or(&st.config.notifications);
     // Nothing during a full-screen game, video or presentation, when asked (errors still
@@ -140,7 +156,7 @@ fn show_notification(
             _ => None,
         });
         let buttons = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
-        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned() };
+        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned(), while_busy };
         st.commands.send(Command::Toast { spec: Box::new(spec) });
         return;
     }
@@ -480,7 +496,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
                 .await;
             match picked {
                 Ok(shot) => {
-                    let meta = CaptureMeta { window: shot.info.clone() };
+                    let meta = CaptureMeta { window: shot.info.clone(), area: None };
                     return Ok(Some(Selected { image: shot.image, meta, action: QuickAction::Default }));
                 }
                 // Cancelled in the desktop's picker: like Escape in the overlay.
@@ -506,6 +522,8 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         CaptureKind::RegionTransparent if transparent => OverlayMode::Transparent,
         _ => OverlayMode::Region,
     };
+    // From before the overlay opened: after it, Captare itself is the active window.
+    let shown = windows.clone();
     let Some(res) = run_overlay_with(mode, shots, windows, region, cx).await else {
         return Ok(None);
     };
@@ -523,7 +541,8 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     let region = res.region;
     let extra = res.extra_regions.clone();
     let shots = fresh.unwrap_or_else(|| res.shots.clone());
-    let window = res.window.clone();
+    // A drawn region has no window of its own: the one it shows most of.
+    let window = res.window.clone().or_else(|| window_in(&shown, region, None));
     let annotations = res.annotations.clone();
     let image = cx
         .background_spawn(async move {
@@ -550,7 +569,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
             anyhow::Ok(img)
         })
         .await?;
-    Ok(Some(Selected { image, meta: CaptureMeta { window }, action: res.action }))
+    Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region) }, action: res.action }))
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
@@ -583,7 +602,7 @@ pub fn shows_cursor(config: &Config, workflow: Option<&str>) -> bool {
 
 async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSettings, cursor: Option<bool>, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     let t = trail::current();
-    let meta = CaptureMeta { window: None };
+    let meta = CaptureMeta::default();
     let (cap, backend, cursor_on, deco) = cx.update(|cx| {
         let st = AppState::get(cx);
         let c = task.capture.clone().unwrap_or_else(|| (&st.config.capture).into());
@@ -599,7 +618,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
         CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await? {
             Some((img, rect)) => {
                 captured(&[rect], &task, cx);
-                process_image(img, meta, task, cx).await
+                process_image(img, CaptureMeta { area: Some(rect), ..meta }, task, cx).await
             }
             // Nothing stored yet: fall back to an interactive region.
             None => Box::pin(capture_inner(CaptureKind::Region, workflow, task, cursor, cx)).await,
@@ -642,7 +661,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                 .await?;
             let (image, area) = image;
             captured(&[area], &task, cx);
-            process_image(image, meta, task, cx).await
+            process_image(image, CaptureMeta { area: Some(area), ..meta }, task, cx).await
         }
         CaptureKind::ActiveWindow => {
             let shadow = cx.update(|cx| task.capture.clone().unwrap_or_else(|| (&AppState::config(cx).capture).into()).window_shadow);
@@ -659,7 +678,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                 None => log::debug!("{t}captured the active window; the desktop doesn't tell which"),
             }
             captured(&shot.info.iter().map(|w| w.logical).collect::<Vec<_>>(), &task, cx);
-            let meta = CaptureMeta { window: shot.info.clone() };
+            let meta = CaptureMeta { window: shot.info.clone(), area: None };
             process_image(shot.image, meta, task, cx).await
         }
     }
@@ -1071,7 +1090,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let image = Arc::new(image);
     // The workflow's own folder and image settings, where it has them.
     let config = cx.update(|cx| AppState::config(cx).with_task(&task));
-    let named = window_names(&task, meta.window, cx).await;
+    let named = window_names(&task, meta.window, meta.area, cx).await;
     let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 

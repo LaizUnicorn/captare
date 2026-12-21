@@ -641,13 +641,24 @@ pub fn locked(archive: &Path) -> Result<Locked> {
     }
 }
 
+/// The most scrypt work (2^n) a password-protected archive may ask for.
+const MAX_SCRYPT_WORK: u8 = 21;
+
 /// A reader of the decrypted contents of an `.age` archive.
 fn decrypt_reader(archive: &Path, unlock: &Unlock) -> Result<Box<dyn Read>> {
     let d = age::Decryptor::new_buffered(BufReader::new(File::open(archive)?)).map_err(|e| anyhow!("{e}"))?;
     let r = if d.is_scrypt() {
         let pw = unlock.password.clone().ok_or_else(|| anyhow!(NEEDS_PASSWORD))?;
-        let id = age::scrypt::Identity::new(pw);
-        d.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|_| anyhow!(WRONG_PASSWORD))?
+        let mut id = age::scrypt::Identity::new(pw);
+        // age refuses a password that takes more than about 16 times what it measures this
+        // computer does in a second. Measured while the computer is busy, that refused
+        // Captare's own archives with the right password. A fixed bound instead: 2^21 is
+        // 2 GiB of memory and a few seconds, above what any computer chooses for its archives.
+        id.set_max_work_factor(MAX_SCRYPT_WORK);
+        d.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|e| match e {
+            age::DecryptError::ExcessiveWork { required, .. } => anyhow!("this archive's password takes too much work to check (2^{required}; at most 2^{MAX_SCRYPT_WORK})"),
+            _ => anyhow!(WRONG_PASSWORD),
+        })?
     } else {
         let file = unlock.key_file.as_deref().ok_or_else(|| anyhow!(NEEDS_KEY))?;
         let ids = keys::load_identities(file).context(BAD_KEY_FILE)?;

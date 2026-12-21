@@ -131,28 +131,66 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
         }
         id
     };
-    // Videos (recordings, uploaded videos) get a frame from their middle as thumbnail.
+    // Videos (recordings, uploaded videos) get a frame from their middle as thumbnail,
+    // animations and other image files their first.
     let frame;
     let image = match image {
         Some(i) => Some(i),
         None if settings.keep_thumbnails => {
-            frame = entry.file_path.as_deref().filter(|p| is_video(p)).and_then(video_frame);
+            frame = entry.file_path.as_deref().and_then(|p| if is_video(p) { video_frame(p) } else if entry.kind == EntryKind::Image { image_frame(p) } else { None });
             frame.as_ref()
         }
         None => None,
     };
-    if let Some(img) = image.filter(|_| settings.keep_thumbnails) {
-        let dir = paths::thumbnails_dir();
-        let write = || -> anyhow::Result<()> {
-            fsutil::ensure_private_dir(&dir)?;
-            let png = captare_image::encode::encode_png(&captare_image::encode::thumbnail(img, 320, 200))?;
-            Ok(fsutil::atomic_write(&dir.join(format!("{id}.png")), &png, 0o600)?)
-        };
-        if let Err(e) = write() {
-            log::log!(trail::level(log::Level::Warn), "{t}history entry {id} has no thumbnail: {e:#}");
-        }
+    if let Some(img) = image.filter(|_| settings.keep_thumbnails)
+        && let Err(e) = write_thumbnail(id, img)
+    {
+        log::log!(trail::level(log::Level::Warn), "{t}history entry {id} has no thumbnail: {e:#}");
     }
     Some(id)
+}
+
+/// Save `img`, made small, as the thumbnail of history entry `id`.
+fn write_thumbnail(id: i64, img: &RgbaImage) -> anyhow::Result<PathBuf> {
+    let dir = paths::thumbnails_dir();
+    fsutil::ensure_private_dir(&dir)?;
+    let png = captare_image::encode::encode_png(&captare_image::encode::thumbnail(img, 320, 200))?;
+    let path = dir.join(format!("{id}.png"));
+    fsutil::atomic_write(&path, &png, 0o600)?;
+    Ok(path)
+}
+
+/// The picture an entry shows in the history: its thumbnail, else for an image the file
+/// itself when it is small enough to decode for a card. A larger image without one (an
+/// animation recorded before animations had thumbnails, or one saved with thumbnails off)
+/// gets its thumbnail made now, when thumbnails are kept: once, from its first frame.
+pub fn entry_picture(id: i64, kind: EntryKind, file: Option<&Path>, keep_thumbnails: bool) -> Option<PathBuf> {
+    let thumb = thumbnail_path(id);
+    if thumb.exists() {
+        return Some(thumb);
+    }
+    let file = file.filter(|p| kind == EntryKind::Image && p.is_file())?;
+    if small_file(file) {
+        return Some(file.to_path_buf());
+    }
+    let made = image_frame(file).filter(|_| keep_thumbnails && id > 0).and_then(|img| {
+        write_thumbnail(id, &img).inspect_err(|e| log::warn!("{}history entry {id} has no thumbnail: {e:#}", trail::current())).ok()
+    });
+    if made.is_some() {
+        log::debug!("{}thumbnail made for history entry {id} ({})", trail::current(), file.display());
+    }
+    made
+}
+
+/// Image files small enough to decode for a card as they are.
+pub fn small_file(p: &Path) -> bool {
+    std::fs::metadata(p).map(|m| m.is_file() && m.len() < 8 * 1024 * 1024).unwrap_or(false)
+}
+
+/// The picture of an image file, an animation's first frame (only that one is read).
+pub fn image_frame(p: &Path) -> Option<RgbaImage> {
+    let read = || -> anyhow::Result<RgbaImage> { Ok(image::ImageReader::open(p)?.with_guessed_format()?.decode()?.to_rgba8()) };
+    read().inspect_err(|e| log::debug!("{}no thumbnail for {}: {e:#}", trail::current(), p.display())).ok()
 }
 
 /// Video files that get a frame as their history thumbnail.
@@ -623,6 +661,23 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_animation_shows_its_first_frame() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame, Rgba};
+        let dir = std::env::temp_dir().join(format!("captare-first-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gif = dir.join("anim.gif");
+        let frame = |c: [u8; 4]| Frame::from_parts(RgbaImage::from_pixel(40, 30, Rgba(c)), 0, 0, Delay::from_numer_denom_ms(100, 1));
+        GifEncoder::new(std::fs::File::create(&gif).unwrap()).encode_frames([frame([250, 0, 0, 255]), frame([0, 0, 250, 255])]).unwrap();
+        let img = image_frame(&gif).expect("the first frame");
+        assert_eq!((img.width(), img.height()), (40, 30));
+        let p = img.get_pixel(5, 5);
+        assert!(p[0] > 200 && p[2] < 50, "red, the first frame: {p:?}");
+        assert!(image_frame(&dir.join("missing.gif")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// An uploaded picture's history entry has its size, as a capture's has.
     #[test]
