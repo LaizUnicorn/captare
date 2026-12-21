@@ -37,8 +37,8 @@ fn tesseract_installed() -> bool {
 }
 
 /// The frame rates offered for videos and for animations.
-pub(super) const FRAME_RATES: &[u32] = &[15, 24, 30, 60, 120, 144, 165, 240];
-pub(super) const ANIMATED_FRAME_RATES: &[u32] = &[10, 15, 20, 25, 30, 60, 120, 144, 165, 240];
+pub(crate) const FRAME_RATES: &[u32] = &[15, 24, 30, 60, 120, 144, 165, 240];
+pub(crate) const ANIMATED_FRAME_RATES: &[u32] = &[10, 15, 20, 25, 30, 60, 120, 144, 165, 240];
 
 /// What a frame-rate list shows: "30 fps", or "Current Monitor" with its rate when all
 /// monitors have the same one.

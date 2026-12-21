@@ -92,6 +92,48 @@ impl From<Item> for Entry {
     }
 }
 
+/// The recording bar's frame rates for videos (`gif` false) or animations of `workflow`,
+/// as Task Settings offers them. `recording`: the video has started, so a new rate is for
+/// the next ones.
+pub fn frame_rates(gif: bool, workflow: Option<String>, recording: bool, cx: &App) -> Vec<Entry> {
+    use crate::ui::task_settings::pages::{ANIMATED_FRAME_RATES, FRAME_RATES};
+    let r = crate::ui::recording::settings_for(workflow.as_deref(), cx);
+    let (fixed, monitor) = if gif { (r.gif_fps, r.gif_fps_monitor) } else { (r.fps, r.fps_monitor) };
+    let rates = if gif { ANIMATED_FRAME_RATES } else { FRAME_RATES };
+    let set = |fps: u32, monitor: bool| Setting::FrameRate { gif, workflow: workflow.clone(), fps, monitor };
+    let mut items: Vec<Entry> = Vec::new();
+    if recording {
+        items.push(Entry::Header(tr("For the Next Recordings").into()));
+    }
+    items.extend(rates.iter().map(|&hz| Item::new(trf!("{n} fps", n = hz), "timer").set(set(hz, false)).checked(!monitor && fixed == hz).into()));
+    let layout = crate::ui::window::known_layout().unwrap_or_default();
+    let known = layout.refresh_rates();
+    if !known.is_empty() {
+        items.push(Entry::Separator);
+        let current = Item::new(tr("Current Monitor"), "monitor").set(set(fixed, true)).checked(monitor);
+        items.push(match known.as_slice() {
+            [(hz, _)] => current.detail(trf!("{n} Hz", n = hz), Tone::Muted),
+            _ => current.detail(tr("The one being recorded"), Tone::Muted),
+        }
+        .into());
+        // Monitors with different rates: each one's rate, whichever is recorded.
+        if known.len() > 1 {
+            for (hz, m) in known {
+                let name = if m.description.is_empty() { m.name.clone() } else { m.description.clone() };
+                let on = !monitor && fixed == hz && !rates.contains(&hz);
+                items.push(Item::new(trf!("{name}: {n} fps", name = name, n = hz), "monitor").set(set(hz, false)).checked(on).into());
+            }
+        }
+    }
+    let chosen = |e: &Entry| matches!(e, Entry::Item(i) if i.checked == Some(true));
+    if !monitor && !rates.contains(&fixed) && !items.iter().any(chosen) {
+        // A rate set in the configuration file.
+        let at = usize::from(recording);
+        items.insert(at, Item::new(trf!("{n} fps", n = fixed), "timer").set(set(fixed, false)).checked(true).into());
+    }
+    items
+}
+
 /// The same entry for the main window's menus.
 pub fn menu_item(e: Entry) -> MenuItem {
     let i = match e {
@@ -180,7 +222,6 @@ pub fn capture(cx: &App) -> Vec<Entry> {
 
     vec![
         // First, as the menu can be taller than its window.
-        page(tr("All Capture Actions…"), Page::Capture, "grid"),
         Entry::Separator,
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
         Item::new(tr("Window"), "window").sub(windows).into(),
@@ -713,6 +754,36 @@ mod tests {
         assert!(Item::new("", "").set(Setting::AfterUpload(AfterUploadTask::OpenUrl)).keeps_open());
         assert!(!Item::new("", "").set(Setting::Delay(3)).keeps_open());
         assert!(!Item::new("", "").cmd(Command::ShowArchive).keeps_open());
+        let rate = Setting::FrameRate { gif: false, workflow: None, fps: 60, monitor: false };
+        assert!(!Item::new("", "").set(rate).keeps_open());
+    }
+
+    #[test]
+    fn the_recording_bar_frame_rate_is_saved_where_task_settings_shows_it() {
+        use captare_core::task::TaskGroup;
+        let set = |c: &mut captare_core::Config, gif, workflow: Option<&str>, fps, monitor| {
+            Setting::FrameRate { gif, workflow: workflow.map(str::to_string), fps, monitor }.apply(c)
+        };
+        let mut c = captare_core::Config::default();
+        let (video, gif) = (c.recording.fps, c.recording.gif_fps);
+        // The defaults: videos and animations each keep their own.
+        set(&mut c, false, None, 120, false);
+        assert_eq!((c.recording.fps, c.recording.gif_fps), (120, gif));
+        set(&mut c, true, None, 15, false);
+        assert_eq!((c.recording.fps, c.recording.gif_fps), (120, 15));
+        set(&mut c, false, None, 120, true);
+        assert!(c.recording.fps_monitor && !c.recording.gif_fps_monitor);
+        // A hotkey without its own recording settings uses (and changes) the defaults.
+        let name = c.workflows[0].name.clone();
+        set(&mut c, false, Some(&name), 144, false);
+        assert_eq!((c.recording.fps, c.recording.fps_monitor), (144, false));
+        assert_eq!(c.task_for(Some(&name)).recording.map(|r| r.fps), None);
+        // One with its own: only that hotkey's rate changes.
+        c.set_workflow_own(0, TaskGroup::Recording, true);
+        set(&mut c, false, Some(&name), 240, false);
+        assert_eq!(c.recording.fps, 144);
+        assert_eq!(c.task_for(Some(&name)).recording.map(|r| r.fps), Some(240));
+        assert_ne!(video, 240);
     }
 
     #[test]

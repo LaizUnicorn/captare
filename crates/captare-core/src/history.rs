@@ -61,6 +61,37 @@ pub struct HistoryEntry {
     /// Name on the destination, kept for uploads without a link (see `UploadResult`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,
+    /// The text of a text entry, or the text recognized in a capture (at most
+    /// [`TEXT_LIMIT`] bytes): kept on this computer only, so a search finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// The most text an entry keeps (256 KiB): enough for any page of text, small next to a
+/// screenshot.
+pub const TEXT_LIMIT: usize = 256 * 1024;
+
+/// `text` cut to [`TEXT_LIMIT`] bytes on a character boundary, or None when blank.
+pub fn kept_text(text: &str) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut end = text.len().min(TEXT_LIMIT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_string())
+}
+
+/// The name a text entry is listed under: its first line that isn't blank, at most 80
+/// characters (with "…" when cut), or "Text".
+pub fn text_title(text: &str) -> String {
+    let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) else { return "Text".into() };
+    let mut t: String = line.chars().take(80).collect();
+    if line.chars().count() > 80 {
+        t.push('…');
+    }
+    t
 }
 
 impl HistoryEntry {
@@ -82,7 +113,16 @@ impl HistoryEntry {
             tags: None,
             favorite: false,
             remote_name: None,
+            text: None,
         }
+    }
+
+    /// A text entry for `text`: named after its first line, the text kept for searching.
+    pub fn for_text(text: &str) -> Self {
+        let mut e = Self::new(EntryKind::Text, text_title(text));
+        e.text = kept_text(text);
+        e.size = Some(text.len() as u64);
+        e
     }
 
     /// The URL most useful to share: the short URL if any, else the main URL.
@@ -259,6 +299,10 @@ impl History {
             conn.execute_batch("ALTER TABLE history ADD COLUMN remote_name TEXT;")?;
             log::debug!("history database: added the names on destinations");
         }
+        if !history_cols.iter().any(|c| c == "text") {
+            conn.execute_batch("ALTER TABLE history ADD COLUMN text TEXT;")?;
+            log::debug!("history database: added the text of text entries");
+        }
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
             log::debug!("history database: added archives on destinations");
@@ -273,8 +317,8 @@ impl History {
     pub fn add(&self, e: &HistoryEntry) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO history (kind, created, file_path, file_name, url, thumbnail_url,
-                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 e.kind.as_str(),
                 e.created.timestamp_millis(),
@@ -291,6 +335,7 @@ impl History {
                 e.tags,
                 e.favorite,
                 e.remote_name,
+                e.text,
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -319,6 +364,12 @@ impl History {
         } else {
             log::debug!("entry {} updated after its upload to {}", e.id, e.host.as_deref().unwrap_or("an unnamed destination"));
         }
+        Ok(())
+    }
+
+    /// Keep the text recognized in an entry's capture (OCR), for searching.
+    pub fn set_text(&self, id: i64, text: &str) -> Result<()> {
+        self.conn.execute("UPDATE history SET text=?2 WHERE id=?1", params![id, kept_text(text)])?;
         Ok(())
     }
 
@@ -403,12 +454,12 @@ impl History {
         // wildcards are, upper or lower case.
         if let Some(s) = search.as_ref().filter(|s| !s.is_plain() || !q.search.as_deref().unwrap_or_default().is_ascii()) {
             self.add_search(s)?;
-            sql.push_str(" AND (fits(file_name) OR fits(url) OR tags_fit(tags))");
+            sql.push_str(" AND (fits(file_name) OR fits(url) OR fits(short_url) OR fits(text) OR tags_fit(tags))");
         } else if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             // Parameterized LIKE with escaped wildcards - no SQL injection, no wildcard abuse.
             let pat = format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-            sql.push_str(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')");
-            args.extend([pat.clone().into(), pat.clone().into(), pat.into()]);
+            sql.push_str(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR short_url LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')");
+            args.extend([pat.clone().into(), pat.clone().into(), pat.clone().into(), pat.clone().into(), pat.into()]);
         }
         if let Some(k) = q.kind {
             sql.push_str(" AND kind = ?");
@@ -704,7 +755,7 @@ fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
     })
 }
 
-const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name";
+const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text";
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let kind: String = r.get(1)?;
@@ -728,6 +779,7 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
         tags: r.get(13)?,
         favorite: r.get::<_, Option<bool>>(14)?.unwrap_or(false),
         remote_name: r.get(15)?,
+        text: r.get(16)?,
     })
 }
 
@@ -799,6 +851,45 @@ mod tests {
         };
         h.add_archived(std::slice::from_ref(&f)).unwrap();
         assert_eq!(h.archived_for(id).unwrap().unwrap().remote, f.remote);
+    }
+
+    #[test]
+    fn text_is_kept_and_searched() {
+        let h = History::open_in_memory().unwrap();
+        let e = HistoryEntry::for_text("\n  Meeting notes  \nthe budget is in column F");
+        assert_eq!((e.kind, e.file_name.as_str()), (EntryKind::Text, "Meeting notes"));
+        let text_id = h.add(&e).unwrap();
+        // Text recognized in a capture goes with the capture's entry.
+        let shot = h.add(&HistoryEntry::new(EntryKind::Image, "shot.png")).unwrap();
+        h.set_text(shot, "Invoice 4471 due Friday").unwrap();
+        let found = |s: &str| h.query(&HistoryQuery { search: Some(s.into()), ..Default::default() }).unwrap().into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(found("budget"), vec![text_id]);
+        assert_eq!(found("*column f*"), vec![text_id]);
+        assert_eq!(found("invoice 4471"), vec![shot]);
+        assert_eq!(h.get(shot).unwrap().unwrap().text.as_deref(), Some("Invoice 4471 due Friday"));
+        // Long first lines are cut for the name; blank text has none kept.
+        assert_eq!(text_title(&"a".repeat(100)).chars().count(), 81);
+        assert_eq!(text_title("   "), "Text");
+        assert_eq!(kept_text(" \n"), None);
+        let big = "é".repeat(TEXT_LIMIT);
+        assert!(kept_text(&big).unwrap().len() <= TEXT_LIMIT);
+    }
+
+    #[test]
+    fn short_links_are_searched() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Url, "https://www.wikipedia.org/");
+        e.url = Some("https://www.wikipedia.org/".into());
+        e.short_url = Some("https://is.gd/Xy12ab".into());
+        h.add(&e).unwrap();
+        let found = |s: &str| h.query(&HistoryQuery { search: Some(s.into()), ..Default::default() }).unwrap().len();
+        // Plain, wildcard and regex searches all look at the short link.
+        for s in ["is.gd", "Xy12ab", "*is.gd/xy*", "/is\\.gd/"] {
+            assert_eq!(found(s), 1, "{s}");
+        }
+        assert_eq!(found("wikipedia"), 1);
+        let urls = h.query(&HistoryQuery { kind: Some(EntryKind::Url), ..Default::default() }).unwrap();
+        assert_eq!(urls.len(), 1);
     }
 
     #[test]
@@ -888,6 +979,11 @@ mod tests {
         drop(h);
         let h = History::open(&path).unwrap();
         assert!(h.get(1).unwrap().unwrap().favorite);
+        // The text column is added to an old database, its entries untouched.
+        assert_eq!(h.get(1).unwrap().unwrap().text, None);
+        h.set_text(1, "kept").unwrap();
+        assert_eq!(h.get(1).unwrap().unwrap().file_name, "old.png");
+        assert_eq!(h.query(&HistoryQuery { search: Some("kept".into()), ..Default::default() }).unwrap().len(), 1);
     }
 
     #[test]

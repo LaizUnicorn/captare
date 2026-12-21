@@ -648,7 +648,7 @@ impl MainWindow {
     }
 
     pub(super) fn page_history(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let (search_state, search_el) = crate::ui::widgets::search_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links and tags"), window, cx);
+        let (search_state, search_el) = crate::ui::widgets::search_field(ElementId::Name("history-search".into()), String::new(), tr("Search file names, links, text and tags"), window, cx);
         let search = search_state.read(cx).as_str().to_string();
         let typed = search.clone();
         thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }

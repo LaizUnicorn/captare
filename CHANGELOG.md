@@ -3,6 +3,45 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- A frame-rate button on the recording bar, next to the sound button, for videos and
+  animations (GIF, WebP, APNG). It shows the rate and offers the same choices as Task
+  Settings, and what is picked is kept, as Task Settings' own choice (a hotkey's when it has
+  its own recording settings). Picked during the countdown, it is for that recording too;
+  once recording has started, it is for the next ones
+- The recording bar's sound button says which sound it switches (system audio, microphone
+  or both), with the names Task Settings uses
+
+### Fixed
+
+- A setting changed in one window (the recording bar, the tray menu, Settings, Task
+  Settings) shows its new value at once in every other open window that shows it
+
+- Shortened links now show up in History under URLs, from the Shorten URL window and from
+  Upload Clipboard with a link on it. The short link is what is copied and opened, and a
+  search finds the original one
+- History's search also looks at short links, so an is.gd or similar link finds its entry
+- Text can be searched in History. Uploaded text keeps its words and is listed under its
+  first line instead of "Text". Text recognized in a capture (Text Capture, or Recognize
+  Text after a capture) is kept with that capture. Both can be copied again from the
+  entry's Copy menu. The text stays on this computer, in the History database
+- `captare shorten` puts its links in History, as the app does
+- Uploaded text files are under Text in History, as uploaded clipboard text is, instead of
+  Files; animated PNGs moved into the Archive are under Images, as they are in History
+- Windows: the shutter sound could go quiet for a while, with the setting on. Captare
+  plays its sounds one after the other, and one that never ended kept every later sound
+  waiting. A sound now waits at most four seconds, then the stuck one is stopped, and the
+  log names each sound played
+
+### Removed
+
+- The All Capture Actions page. Its captures and recordings are in the tray menu and the
+  Actions Toolbar, and its options in Task Settings (Screenshot and Region Selection).
+  `captare capture` without a target and `captare open capture` open the main window
+
 ## 0.1.26 - 2026-12-20
 
 ### Added

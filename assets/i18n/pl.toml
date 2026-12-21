@@ -1822,7 +1822,8 @@
 "More Actions" = "Więcej akcji"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Szukaj w nazwach plików, łączach i tagach"
+"Search file names, links, text and tags" = "Szukaj w nazwach plików, łączach, tekście i tagach"
+"Searches file names, links, text and tags." = "Przeszukuje nazwy plików, łącza, tekst i tagi."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Żaden wpis nie pasuje do wyszukiwania lub filtru."
@@ -1888,7 +1889,6 @@
 "Just Once" = "Tylko raz"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Wszystkie akcje przechwytywania…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitor"
@@ -2357,7 +2357,6 @@
 "Thumbnails" = "Miniatury"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Wybierz, co przechwycić. Każdą akcję można też przypisać do globalnego skrótu."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Zrzut ekranu"
@@ -3814,7 +3813,11 @@
 "Pause" = "Wstrzymaj"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Wyłącz dźwięk"
+"For the Next Recordings" = "Dla kolejnych nagrań"
+"Frame Rate (the next recordings)" = "Liczba klatek na sekundę (kolejne nagrania)"
+"Turn Sound Off (System Audio and Microphone)" = "Wyłącz dźwięk (dźwięk systemowy i mikrofon)"
+"Turn Sound Off (Microphone)" = "Wyłącz dźwięk (mikrofon)"
+"Turn Sound Off (System Audio)" = "Wyłącz dźwięk (dźwięk systemowy)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Włącz dźwięk"

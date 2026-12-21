@@ -1,82 +1,8 @@
-//! Capture, Upload and Tools pages: grids of action tiles.
+//! Upload and Tools pages: grids of action tiles.
 
 use crate::ui::main_window::*;
 
 impl MainWindow {
-    pub(in crate::ui::main_window) fn page_capture(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        use CaptureKind as C;
-        use HotkeyAction as A;
-        let capture = [
-            A::Capture(C::Region),
-            A::Capture(C::RegionTransparent),
-            A::Capture(C::RegionFreehand),
-            A::Capture(C::LastRegion),
-            A::Capture(C::CustomRegion),
-            A::Capture(C::Fullscreen),
-            A::Capture(C::ActiveMonitor),
-            A::Capture(C::ActiveWindow),
-            A::Capture(C::WindowPick),
-            A::ScrollingCapture,
-            A::AutoCapture,
-            A::Ocr,
-        ];
-        let record = [
-            A::ScreenRecord,
-            A::ScreenRecordGif,
-            A::ScreenRecordActiveWindow,
-            A::ScreenRecordGifActiveWindow,
-            A::ScreenRecordFullscreen,
-            A::StartScreenRecordLastRegion,
-            A::ScreenRecordGifLastRegion,
-            A::ScreenRecordCustomRegion,
-            A::ScreenRecordGifCustomRegion,
-            A::StopRecording,
-            A::PauseRecording,
-            A::AbortRecording,
-        ];
-        let c = AppState::config(cx);
-        let delay = c.task.capture_delay.round() as u32;
-        let (show_cursor, magnifier, snap, quick) = (c.capture.show_cursor, c.region.show_magnifier, c.region.snap_to_windows, c.region.quick_annotate);
-        let ent = cx.entity();
-        div()
-            .flex()
-            .flex_col()
-            .child(heading(tr("Capture"), t))
-            .child(muted(tr("Pick what to capture. Every action can also be bound to a global shortcut."), t))
-            .child(section(tr("Screenshot"), t))
-            .child(grid(capture, t, cx))
-            .child(section(tr("Screen Recording"), t))
-            .child(grid(record, t, cx))
-            .child(section(tr("Options"), t))
-            .child(
-                card(None, t)
-                    .child(row(
-                        tr("Capture Delay"),
-                        Some(tr("Wait before capturing (for menus and tooltips)")),
-                        segmented(
-                            "delay",
-                            &[(0u32, tr("None")), (1, tr("1 s")), (3, tr("3 s")), (5, tr("5 s")), (10, tr("10 s"))],
-                            &delay,
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.task.capture_delay = v as f32);
-                                ent.update(cx, |_, cx| cx.notify());
-                            },
-                            t,
-                        ),
-                        t,
-                    ))
-                    .child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", show_cursor, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
-                    .child(row(tr("Magnifier in Region Selection"), None, self.toggle("mag", magnifier, |c| c.region.show_magnifier = !c.region.show_magnifier, t), t))
-                    .child(row(tr("Snap Selection to Windows"), None, self.toggle("snap", snap, |c| c.region.snap_to_windows = !c.region.snap_to_windows, t), t))
-                    .child(row(
-                        tr("Quick Action Toolbar"),
-                        Some(tr("Show copy / save / upload / annotate buttons under the selection")),
-                        self.toggle("qa", quick, |c| c.region.quick_annotate = !c.region.quick_annotate, t),
-                        t,
-                    )),
-            )
-    }
-
     pub(in crate::ui::main_window) fn page_upload(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         use HotkeyAction as A;
         let upload =

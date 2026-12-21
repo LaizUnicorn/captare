@@ -24,6 +24,8 @@ use crate::ui::widgets::*;
 /// Wide enough for the longest name with its shortcut.
 const WIDTH: f32 = 368.0;
 const TOOLBAR_MENU_WIDTH: f32 = 220.0;
+/// The recording bar's frame rates (with monitor names).
+const FRAME_RATE_MENU_WIDTH: f32 = 280.0;
 const ROW: f32 = 28.0;
 const SEP: f32 = 9.0;
 /// The buttons at the top: how many are in a row, their height and the space between.
@@ -36,13 +38,22 @@ const TILE_GAP: f32 = 6.0;
 enum Menu {
     Tray,
     Toolbar,
+    /// The recording bar's frame rates, of [`FrameRateFor`]'s workflow.
+    FrameRate { gif: bool, recording: bool },
 }
+
+/// The workflow whose recording the frame-rate menu is for.
+#[derive(Default)]
+struct FrameRateFor(Option<String>);
+
+impl gpui::Global for FrameRateFor {}
 
 impl Menu {
     fn width(self) -> f32 {
         match self {
             Menu::Tray => WIDTH,
             Menu::Toolbar => TOOLBAR_MENU_WIDTH,
+            Menu::FrameRate { .. } => FRAME_RATE_MENU_WIDTH,
         }
     }
 }
@@ -51,6 +62,7 @@ fn entries(menu: Menu, cx: &App) -> Vec<Entry> {
     match menu {
         Menu::Tray => menu_model::tray(cx),
         Menu::Toolbar => menu_model::toolbar(cx),
+        Menu::FrameRate { gif, recording } => menu_model::frame_rates(gif, cx.try_global::<FrameRateFor>().and_then(|f| f.0.clone()), recording, cx),
     }
 }
 
@@ -247,8 +259,15 @@ impl TrayMenu {
         // A choice among several goes back to where it shows what was chosen.
         let choice = !keep && matches!(&cmd, Command::Set { setting } if !setting.is_switch());
         d.on_click(cx.listener(move |v, _, window, cx| {
-            AppState::get(cx).commands.from(if v.menu == Menu::Tray { "the tray menu" } else { "the actions toolbar" }).send(cmd.clone());
-            if choice {
+            let from = match v.menu {
+                Menu::Tray => "the tray menu",
+                Menu::Toolbar => "the actions toolbar",
+                Menu::FrameRate { .. } => "the recording bar",
+            };
+            AppState::get(cx).commands.from(from).send(cmd.clone());
+            if choice && matches!(v.menu, Menu::FrameRate { .. }) {
+                TrayMenu::close(window);
+            } else if choice {
                 let mut p = v.path.clone();
                 p.pop();
                 v.go(p, window, cx);
@@ -359,6 +378,13 @@ pub fn open(x: i32, y: i32, cx: &mut App) {
     open_menu(Menu::Tray, x, y, cx);
     // The recent items and the open windows as they are now.
     menu_model::refresh(cx);
+}
+
+/// Open the recording bar's frame rates at `(x, y)`: for videos, or animations (`gif`), of
+/// `workflow`. `recording`: the recording has started, so they are for the next ones.
+pub fn open_frame_rate_menu(x: i32, y: i32, gif: bool, recording: bool, workflow: Option<String>, cx: &mut App) {
+    cx.set_global(FrameRateFor(workflow));
+    open_menu(Menu::FrameRate { gif, recording }, x, y, cx);
 }
 
 /// Open the actions toolbar's own menu at `(x, y)`.

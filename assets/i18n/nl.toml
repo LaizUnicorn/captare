@@ -1838,7 +1838,8 @@
 "More Actions" = "Meer acties"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Zoeken in bestandsnamen, links en labels"
+"Search file names, links, text and tags" = "Zoeken in bestandsnamen, links, tekst en labels"
+"Searches file names, links, text and tags." = "Zoekt in bestandsnamen, links, tekst en labels."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Geen items komen overeen met de zoekopdracht of het filter."
@@ -1904,7 +1905,6 @@
 "Just Once" = "Slechts één keer"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Alle vastlegacties…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Beeldscherm"
@@ -2373,7 +2373,6 @@
 "Thumbnails" = "Miniaturen"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Kies wat je wilt vastleggen. Elke actie kan ook aan een globale sneltoets worden gekoppeld."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Schermafdruk"
@@ -3830,7 +3829,11 @@
 "Pause" = "Pauzeren"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Geluid uitzetten"
+"For the Next Recordings" = "Voor de volgende opnamen"
+"Frame Rate (the next recordings)" = "Framesnelheid (de volgende opnamen)"
+"Turn Sound Off (System Audio and Microphone)" = "Geluid uitzetten (systeemgeluid en microfoon)"
+"Turn Sound Off (Microphone)" = "Geluid uitzetten (microfoon)"
+"Turn Sound Off (System Audio)" = "Geluid uitzetten (systeemgeluid)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Geluid aanzetten"

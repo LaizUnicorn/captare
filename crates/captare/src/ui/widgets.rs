@@ -244,7 +244,7 @@ pub fn heading(text: impl Into<SharedString>, theme: &Theme) -> Div {
 /// search box has an entry here (a test checks the ids used in the code).
 fn search_scope(id: &str) -> Option<&'static str> {
     Some(match id {
-        "history-search-help" | "hw-search-help" => tr("Searches file names, links and tags."),
+        "history-search-help" | "hw-search-help" => tr("Searches file names, links, text and tags."),
         "archive-search-help" => tr("Searches the names of archived files and of the archives that hold them."),
         "debug-log-search-help" => tr("Searches each message's text, its level and the part of Captare that wrote it."),
         "fx-add-search-help" => tr("Searches effect names, in your language and in English, and what each effect does."),

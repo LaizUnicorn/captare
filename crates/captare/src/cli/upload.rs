@@ -435,6 +435,12 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
             r.with_context(|| format!("shortening {u} with {dest}"))
         })
         .collect();
+    // In History as the app's Shorten URL keeps them.
+    for (u, r) in a.urls.iter().zip(&results) {
+        if let Ok(s) = r {
+            headless::record_history(&env.history, &env.config.history, &headless::url_entry(u, s, &dest), None);
+        }
+    }
     let short: Vec<&str> = results.iter().filter_map(|r| r.as_deref().ok()).collect();
     let copied = if a.clipboard && !short.is_empty() { super::clipboard::copy(captare_capture::clipboard::Payload::Text(short.join("\n"))) } else { Ok(()) };
     if out.json {

@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Page {
-    Capture,
     Upload,
     Tools,
     History,
@@ -192,17 +191,35 @@ pub enum Setting {
     EffectsPreset(String),
     Destination(captare_upload::DataKind, String),
     ShareService(String),
+    /// The frame rate of videos (`gif` false) or animations, from the recording bar: of
+    /// `workflow` when it has its own recording settings, else the default one.
+    FrameRate { gif: bool, workflow: Option<String>, fps: u32, monitor: bool },
 }
 
 impl Setting {
     /// Whether it turns something on or off, rather than choosing one of several.
     pub fn is_switch(&self) -> bool {
-        !matches!(self, Setting::Delay(_) | Setting::EffectsPreset(_) | Setting::Destination(..) | Setting::ShareService(_))
+        !matches!(self, Setting::Delay(_) | Setting::EffectsPreset(_) | Setting::Destination(..) | Setting::ShareService(_) | Setting::FrameRate { .. })
     }
 
     pub fn apply(self, c: &mut captare_core::Config) {
         use captare_upload::DataKind as K;
         match self {
+            Setting::FrameRate { gif, workflow, fps, monitor } => {
+                use captare_core::task::TaskGroup;
+                let set = move |r: &mut captare_core::config::RecordingSettings| {
+                    if gif {
+                        (r.gif_fps, r.gif_fps_monitor) = (fps, monitor);
+                    } else {
+                        (r.fps, r.fps_monitor) = (fps, monitor);
+                    }
+                };
+                let own = workflow.as_deref().and_then(|n| c.workflows.iter().position(|w| w.name == n)).filter(|i| c.workflow_has_own(*i, TaskGroup::Recording));
+                match own {
+                    Some(i) => c.edit_workflow(i, TaskGroup::Recording, |c| set(&mut c.recording)),
+                    None => set(&mut c.recording),
+                }
+            }
             Setting::AfterCapture(t) => crate::tray::toggle_task(&mut c.task.after_capture, t),
             Setting::AfterUpload(t) => match c.task.after_upload.iter().position(|x| *x == t) {
                 Some(i) => drop(c.task.after_upload.remove(i)),

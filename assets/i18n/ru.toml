@@ -1838,7 +1838,8 @@
 "More Actions" = "Другие действия"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Поиск по именам файлов, ссылкам и тегам"
+"Search file names, links, text and tags" = "Поиск по именам файлов, ссылкам, тексту и тегам"
+"Searches file names, links, text and tags." = "Ищет по именам файлов, ссылкам, тексту и тегам."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Нет записей, соответствующих поиску или фильтру."
@@ -1904,7 +1905,6 @@
 "Just Once" = "Только один раз"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Все действия захвата…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Монитор"
@@ -2373,7 +2373,6 @@
 "Thumbnails" = "Миниатюры"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Выберите, что захватить. Любое действие можно назначить на глобальную комбинацию клавиш."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Снимок экрана"
@@ -3830,7 +3829,11 @@
 "Pause" = "Пауза"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Выключить звук"
+"For the Next Recordings" = "Для следующих записей"
+"Frame Rate (the next recordings)" = "Частота кадров (для следующих записей)"
+"Turn Sound Off (System Audio and Microphone)" = "Выключить звук (системный звук и микрофон)"
+"Turn Sound Off (Microphone)" = "Выключить звук (микрофон)"
+"Turn Sound Off (System Audio)" = "Выключить звук (системный звук)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Включить звук"

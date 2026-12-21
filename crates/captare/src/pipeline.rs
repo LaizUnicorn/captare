@@ -1291,6 +1291,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         match text {
             Ok(text) => {
                 log::info!("{t}text recognized: {} characters ({} ms)", text.chars().count(), ms(at));
+                if entry.id > 0 && !text.trim().is_empty() {
+                    keep_recognized_text(entry.id, text.clone(), cx).await;
+                }
                 if config.ocr.copy_to_clipboard && !text.trim().is_empty() {
                     let copy = text.clone();
                     if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(copy) }).await {
@@ -1909,6 +1912,32 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
     .await
 }
 
+/// Keep the text recognized in a capture with its History entry, so a search finds it.
+async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncApp) {
+    let t = trail::current();
+    let history = cx.update(|cx| AppState::get(cx).history.clone());
+    let kept = cx
+        .background_spawn(async move {
+            let h = history.lock().map_err(|_| anyhow!("the history database is unavailable"))?;
+            anyhow::Ok(h.set_text(id, &text)?)
+        })
+        .await;
+    match kept {
+        Ok(()) => cx.update(crate::ui::main_window::refresh_history),
+        Err(e) => log::warn!("{t}the recognized text is not in the history: {e:#}"),
+    }
+}
+
+pub use crate::headless::url_entry;
+
+/// Put a link shortened with `task`'s shortener in History.
+pub async fn record_short_link(long: &str, short: &str, task: &TaskSettings, cx: &mut AsyncApp) {
+    let entry = url_entry(long, short, &task.url_shortener);
+    if record_history(&entry, None, cx).await.is_some() {
+        cx.update(crate::ui::main_window::refresh_history);
+    }
+}
+
 /// Upload arbitrary files (CLI, drag & drop, watch folders, file dialog). Images with
 /// private metadata go through [`crate::import::prepare`] first (ask / strip / keep).
 /// Folders among `paths` (dropped, pasted, picked) upload the files in them, at most
@@ -2091,6 +2120,7 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
                 if is_url && shorten_urls {
                     match shorten(trimmed.clone(), &task, cx).await {
                         Ok(s) => {
+                            record_short_link(&trimmed, &s, &task, cx).await;
                             let s2 = s.clone();
                             if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await {
                                 log::warn!("{task_no}the short link was not copied: {e:#}");
@@ -2243,6 +2273,20 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
 mod tests {
     use super::*;
     use AfterCaptureTask as T;
+
+    #[test]
+    fn a_shortened_link_is_a_urls_entry() {
+        let e = url_entry("https://www.wikipedia.org/", "https://is.gd/abc", "is_gd");
+        assert_eq!(e.kind, EntryKind::Url);
+        // Found by the original link, copied and opened as the short one.
+        assert_eq!(e.file_name, "https://www.wikipedia.org/");
+        assert_eq!(e.best_url(), Some("https://is.gd/abc"));
+        assert_eq!(e.host.as_deref(), Some("is_gd"));
+        let h = captare_core::history::History::open_in_memory().unwrap();
+        let id = h.add(&e).unwrap();
+        let back = h.get(id).unwrap().unwrap();
+        assert_eq!((back.kind, back.short_url.as_deref()), (EntryKind::Url, Some("https://is.gd/abc")));
+    }
 
     #[test]
     fn file_needs_keeps_files_the_user_is_handed() {

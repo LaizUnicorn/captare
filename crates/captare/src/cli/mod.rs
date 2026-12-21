@@ -122,7 +122,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Cmd {
-    /// Take a screenshot (without a target: open the Capture page)
+    /// Take a screenshot (without a target: open the main window)
     #[command(long_about = CAPTURE_HELP)]
     Capture(CaptureArgs),
     /// Upload files or standard input and print the links
@@ -264,7 +264,7 @@ selection (fullscreen, monitor, active window, --geometry, stored regions) then 
 without the app; interactive ones (region, window, freehand) use the running app for
 the selection only.
 
-Without a target, opens the Capture page of the app.";
+Without a target, opens the main window of the app.";
 
 const UPLOAD_HELP: &str = "Upload files or standard input and print the links.
 
@@ -876,6 +876,8 @@ impl RecordTargetArgs {
 pub enum OpenTarget {
     /// The main window
     Home,
+    /// The main window (it had a Capture page)
+    #[value(hide = true)]
     Capture,
     Upload,
     Tools,
@@ -915,7 +917,7 @@ impl OpenTarget {
         let page = |p| Command::ShowMain { page: Some(p) };
         match self {
             OpenTarget::Home => Command::ShowMain { page: None },
-            OpenTarget::Capture => page(Page::Capture),
+            OpenTarget::Capture => Command::ShowMain { page: None },
             OpenTarget::Upload => page(Page::Upload),
             OpenTarget::Tools => page(Page::Tools),
             OpenTarget::History | OpenTarget::HistoryWindow | OpenTarget::ImageHistory => Command::run(A::OpenHistory),
@@ -1045,7 +1047,7 @@ pub fn plan(cli: &Cli) -> anyhow::Result<Plan> {
             if !c.opts.is_default() {
                 return Err(usage("choose what to capture, e.g. `captare capture fullscreen` (see `captare capture --help`)"));
             }
-            app(page(Page::Capture), false)
+            app(Some(Command::ShowMain { page: None }), false)
         }
         // Only the History window, not the main window too.
         Some(Cmd::History { cmd: None }) => app(Some(Command::run(captare_core::HotkeyAction::OpenHistory)), true),

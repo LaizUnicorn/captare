@@ -716,7 +716,10 @@ impl ToolView {
         self.s.status = tr("Shortening…").into();
         let task = AppState::config(cx).task_for(self.workflow.as_deref());
         cx.spawn(async move |this, cx| {
-            let r = pipeline::shorten(url, &task, cx).await;
+            let r = pipeline::shorten(url.clone(), &task, cx).await;
+            if let Ok(short) = &r {
+                pipeline::record_short_link(&url, short, &task, cx).await;
+            }
             let _ = this.update(cx, |v, cx| {
                 v.s.busy = false;
                 match r {

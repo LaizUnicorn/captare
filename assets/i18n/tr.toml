@@ -1822,7 +1822,8 @@
 "More Actions" = "Diğer eylemler"
 
 # crates/captare/src/ui/main_window/history.rs
-"Search file names, links and tags" = "Dosya adlarında, bağlantılarda ve etiketlerde ara"
+"Search file names, links, text and tags" = "Dosya adlarında, bağlantılarda, metinde ve etiketlerde ara"
+"Searches file names, links, text and tags." = "Dosya adlarında, bağlantılarda, metinde ve etiketlerde arar."
 
 # crates/captare/src/ui/main_window/history.rs
 "No entries match the search or filter." = "Aramayla veya filtreyle eşleşen kayıt yok."
@@ -1888,7 +1889,6 @@
 "Just Once" = "Yalnızca bir kez"
 
 # crates/captare/src/menu_model.rs
-"All Capture Actions…" = "Tüm yakalama eylemleri…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitör"
@@ -2357,7 +2357,6 @@
 "Thumbnails" = "Küçük resimler"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Pick what to capture. Every action can also be bound to a global shortcut." = "Neyin yakalanacağını seçin. Her eylem genel bir kısayola da atanabilir."
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Ekran görüntüsü"
@@ -3814,7 +3813,11 @@
 "Pause" = "Duraklat"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off" = "Sesi Kapat"
+"For the Next Recordings" = "Sonraki kayıtlar için"
+"Frame Rate (the next recordings)" = "Kare hızı (sonraki kayıtlar)"
+"Turn Sound Off (System Audio and Microphone)" = "Sesi Kapat (sistem sesi ve mikrofon)"
+"Turn Sound Off (Microphone)" = "Sesi Kapat (mikrofon)"
+"Turn Sound Off (System Audio)" = "Sesi Kapat (sistem sesi)"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Sesi Aç"

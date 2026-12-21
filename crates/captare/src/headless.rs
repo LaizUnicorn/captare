@@ -550,10 +550,13 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
         DataKind::File
     };
     let name = original.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // A text file is under Text in History, as text uploaded from the clipboard is.
     let entry_kind = if kind == DataKind::Image {
         EntryKind::Image
     } else if mime.starts_with("video/") {
         EntryKind::Video
+    } else if kind == DataKind::Text {
+        EntryKind::Text
     } else {
         EntryKind::File
     };
@@ -574,10 +577,19 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
     Ok(FileUpload { kind, entry, data: UploadData::File { path: path.to_path_buf(), name, mime } })
 }
 
+/// A shortened link, kept in History as a URLs entry: the original link is its name (what
+/// a search finds), the short one what is copied and opened.
+pub fn url_entry(long: &str, short: &str, shortener: &str) -> HistoryEntry {
+    let mut e = HistoryEntry::new(EntryKind::Url, long);
+    e.url = Some(long.to_string());
+    e.short_url = Some(short.to_string());
+    e.host = Some(shortener.to_string());
+    e
+}
+
 /// A history entry for uploaded text.
 pub fn text_upload(text: String) -> (HistoryEntry, UploadData) {
-    let mut entry = HistoryEntry::new(EntryKind::Text, "Text");
-    entry.size = Some(text.len() as u64);
+    let entry = HistoryEntry::for_text(&text);
     let data = UploadData::Text { text, name: format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default())) };
     (entry, data)
 }
@@ -587,6 +599,7 @@ pub fn text_file_upload(text: String) -> (HistoryEntry, UploadData) {
     let name = format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default()));
     let mut entry = HistoryEntry::new(EntryKind::File, name.clone());
     entry.size = Some(text.len() as u64);
+    entry.text = captare_core::history::kept_text(&text);
     let data = UploadData::Bytes { data: std::sync::Arc::new(text.into_bytes()), name, mime: "text/plain".into() };
     (entry, data)
 }
@@ -945,6 +958,14 @@ mod tests {
         let p = plan_file(&png, Path::new("/home/u/orig.png")).unwrap();
         assert_eq!(p.entry.file_name, "orig.png");
         assert_eq!(p.entry.kind, EntryKind::Image);
+        // History's filters: text files under Text (big ones too, though sent as files),
+        // videos under Videos, the rest under Files.
+        let (mp4, zip) = (dir.path().join("v.mp4"), dir.path().join("a.zip"));
+        std::fs::write(&mp4, b"x").unwrap();
+        std::fs::write(&zip, b"x").unwrap();
+        for (f, kind) in [(&txt, EntryKind::Text), (&big, EntryKind::Text), (&mp4, EntryKind::Video), (&zip, EntryKind::File)] {
+            assert_eq!(plan_file(f, f).unwrap().entry.kind, kind, "{}", f.display());
+        }
         assert!(plan_file(dir.path(), dir.path()).is_err());
     }
 

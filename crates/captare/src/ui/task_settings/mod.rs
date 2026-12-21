@@ -19,7 +19,7 @@ use crate::ui::widgets::*;
 
 mod actions;
 mod menus;
-mod pages;
+pub(crate) mod pages;
 
 /// A page of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
