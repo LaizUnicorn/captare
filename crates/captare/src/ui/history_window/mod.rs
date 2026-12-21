@@ -386,6 +386,7 @@ impl HistoryWindow {
         self.loading = true;
         let q = self.query(cx, offset, limit);
         let hist = AppState::get(cx).history.clone();
+        let keep = AppState::config(cx).history.keep_thumbnails;
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
@@ -393,7 +394,7 @@ impl HistoryWindow {
                     let entries = h.query(&q)?;
                     let hosts = h.hosts()?;
                     drop(h);
-                    let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e).map(|p| (e.id, p))).collect();
+                    let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))).collect();
                     anyhow::Ok((entries, hosts, images))
                 })
                 .await;
@@ -1241,15 +1242,9 @@ pub(crate) fn kind_label(k: EntryKind) -> &'static str {
     }
 }
 
-/// Only decode originals for previews when they are reasonably small.
-/// The image a grid card shows: the thumbnail, else the original when it is a small image.
-fn grid_image(e: &HistoryEntry) -> Option<PathBuf> {
-    let thumb = crate::pipeline::thumbnail_path(e.id);
-    if thumb.exists() { Some(thumb) } else { e.file_path.clone().filter(|p| e.kind == EntryKind::Image && p.exists() && small_file(p)) }
-}
-
-pub(crate) fn small_file(p: &PathBuf) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file() && m.len() < 8 * 1024 * 1024).unwrap_or(false)
+/// The image a grid card shows (see [`crate::headless::entry_picture`]).
+fn grid_image(e: &HistoryEntry, keep_thumbnails: bool) -> Option<PathBuf> {
+    crate::headless::entry_picture(e.id, e.kind, e.file_path.as_deref(), keep_thumbnails)
 }
 
 /// What is on disk for the entry being previewed: looked up when another entry (or file)
@@ -1271,7 +1266,7 @@ impl OnDisk {
     pub(crate) fn get(&mut self, e: &HistoryEntry) -> &OnDiskFacts {
         if !matches!(&self.0, Some((id, path, _)) if *id == e.id && *path == e.file_path) {
             let file = e.file_path.clone().filter(|p| p.exists());
-            let small = file.as_ref().is_some_and(small_file);
+            let small = file.as_ref().is_some_and(|p| crate::headless::small_file(p));
             let thumb = Some(crate::pipeline::thumbnail_path(e.id)).filter(|t| t.exists());
             self.0 = Some((e.id, e.file_path.clone(), OnDiskFacts { file, thumb, small }));
         }

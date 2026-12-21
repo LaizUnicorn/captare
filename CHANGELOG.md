@@ -3,6 +3,23 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- Screenshots of a region, a screen or a monitor are named after the program they show. They
+  were named "captare", after the selection on the screen, when the region was drawn rather
+  than a window clicked
+- Large GIFs and other images over 8 MB show a picture in Home and History instead of an icon.
+  Their thumbnail is made once, from the first frame, also for those already in the history
+- Linux: the pop-ups after a recording close by themselves again. Stopping it with the
+  recording bar's button left the mouse "over" them, so they waited for it to leave
+- A password-protected archive could say the right password was wrong when the computer was
+  busy, since the time it allows for checking a password was measured right then. It now
+  has a fixed, generous limit
+- "Finishing recording…" closes once the recording is saved, instead of staying under the
+  pop-up that says so
+
 ## 0.1.25 - 2026-12-20
 
 ### Improved
