@@ -12,7 +12,7 @@ use captare_core::config::{CaptureBackend, HotkeyBackend, ImportMetadata, Theme 
 use captare_core::history::{EntryKind, HistoryEntry, HistoryQuery};
 use captare_core::{CaptureKind, Config, HotkeyAction, Workflow};
 use captare_upload::{DataKind, FieldKind};
-use gpui::{AnyWindowHandle, App, Context, ElementId, ExternalPaths, Global, MouseButton, ScrollHandle, SharedString, Window, div, img, prelude::*, px};
+use gpui::{AnyWindowHandle, App, Context, ElementId, Global, MouseButton, ScrollHandle, SharedString, Window, div, img, prelude::*, px};
 
 use crate::command::{Command, Page};
 use crate::i18n::tr;
@@ -887,8 +887,6 @@ impl Render for MainWindow {
         #[cfg(debug_assertions)]
         self.open_test_menu();
         let page = match self.page {
-            Page::Upload => self.page_upload(&t, cx),
-            Page::Tools => self.page_tools(&t, cx),
             Page::History => self.page_history(&t, window, cx),
             Page::Workflows => self.page_workflows(&t, window, cx),
             Page::Destinations => self.page_destinations(&t, window, cx),

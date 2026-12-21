@@ -1904,8 +1904,6 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "仅一次"
 
-# crates/captare/src/menu_model.rs
-
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "显示器"
 
@@ -1953,9 +1951,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "截图延迟：{delay} 秒"
-
-# crates/captare/src/menu_model.rs
-"All Upload Actions…" = "所有上传操作…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "上传文件…"
@@ -2149,9 +2144,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "远程存储浏览器…"
-
-# crates/captare/src/menu_model.rs
-"All Tools…" = "所有工具…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "从热键设置添加工作流…"
@@ -2373,8 +2365,6 @@
 "Thumbnails" = "缩略图"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "截图"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2414,19 +2404,7 @@
 "Show copy / save / upload / annotate buttons under the selection" = "在选区下方显示复制 / 保存 / 上传 / 标注按钮"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "将文件、文本和链接发送到你配置的目标。"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Actions" = "操作"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "拖放区"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "将文件拖放到此处以上传"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "每个工具也都可以绑定到全局快捷键。"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "屏幕"
@@ -3045,8 +3023,6 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Set Up…" = "设置…"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "备份文件夹"

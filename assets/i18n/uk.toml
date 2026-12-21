@@ -1904,8 +1904,6 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "Лише один раз"
 
-# crates/captare/src/menu_model.rs
-
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Монітор"
 
@@ -1953,9 +1951,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "Затримка знімка: {delay} с"
-
-# crates/captare/src/menu_model.rs
-"All Upload Actions…" = "Усі дії вивантаження…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "Вивантажити файл…"
@@ -2149,9 +2144,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "Огляд віддаленого сховища…"
-
-# crates/captare/src/menu_model.rs
-"All Tools…" = "Усі інструменти…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "Додати сценарії в налаштуваннях гарячих клавіш…"
@@ -2373,8 +2365,6 @@
 "Thumbnails" = "Мініатюри"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Знімок екрана"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2414,19 +2404,7 @@
 "Show copy / save / upload / annotate buttons under the selection" = "Показувати кнопки копіювання / збереження / вивантаження / анотування під виділенням"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "Надсилайте файли, текст і посилання до налаштованих призначень."
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Actions" = "Дії"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "Зона перетягування"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "Перетягніть сюди файли, щоб вивантажити їх"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "Будь-який інструмент можна призначити на глобальне клавіатурне скорочення."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Екран"
@@ -3045,8 +3023,6 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Set Up…" = "Налаштувати…"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Тека копій"

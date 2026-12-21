@@ -879,7 +879,11 @@ pub enum OpenTarget {
     /// The main window (it had a Capture page)
     #[value(hide = true)]
     Capture,
+    /// The main window (it had an Upload page)
+    #[value(hide = true)]
     Upload,
+    /// The main window (it had a Tools page)
+    #[value(hide = true)]
     Tools,
     /// The History window (search, filters, list and grid views)
     History,
@@ -917,9 +921,7 @@ impl OpenTarget {
         let page = |p| Command::ShowMain { page: Some(p) };
         match self {
             OpenTarget::Home => Command::ShowMain { page: None },
-            OpenTarget::Capture => Command::ShowMain { page: None },
-            OpenTarget::Upload => page(Page::Upload),
-            OpenTarget::Tools => page(Page::Tools),
+            OpenTarget::Capture | OpenTarget::Upload | OpenTarget::Tools => Command::ShowMain { page: None },
             OpenTarget::History | OpenTarget::HistoryWindow | OpenTarget::ImageHistory => Command::run(A::OpenHistory),
             OpenTarget::Workflows => page(Page::Workflows),
             OpenTarget::Tasks => Command::ShowTaskSettings { page: None },

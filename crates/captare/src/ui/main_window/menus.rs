@@ -5,13 +5,13 @@ use super::*;
 impl MainWindow {
     /// The Tools flyout: the groups side by side.
     pub(super) fn tools_menu(&self, cx: &App) -> Vec<MenuItem> {
-        use crate::menu_model::{menu_item, tool_groups, tools, tools_page};
+        use crate::menu_model::{menu_item, tool_groups, tools};
         let mut cols = vec![Vec::new(), Vec::new(), Vec::new()];
         for (g, col) in tool_groups().iter().zip([0, 0, 1, 2, 2]) {
             cols[col].push(MenuItem::header(g.name));
             cols[col].extend(tools(g, cx).into_iter().map(menu_item));
         }
-        vec![menu_item(tools_page()), MenuItem::Separator, MenuItem::Columns(cols)]
+        vec![MenuItem::Columns(cols)]
     }
 
     /// ShareX-style history context menu. Entries whose data is missing are omitted.

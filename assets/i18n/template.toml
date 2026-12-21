@@ -375,9 +375,6 @@
 "Screenshot Delay: {delay} s" = "Screenshot Delay: {delay} s"
 
 # crates/captare/src/menu_model.rs
-"All Upload Actions…" = "All Upload Actions…"
-
-# crates/captare/src/menu_model.rs
 "Upload File…" = "Upload File…"
 
 # crates/captare/src/menu_model.rs
@@ -555,9 +552,6 @@
 "Remote Storage Browser…" = "Remote Storage Browser…"
 
 # crates/captare/src/menu_model.rs
-"All Tools…" = "All Tools…"
-
-# crates/captare/src/menu_model.rs
 "Edit Presets…" = "Edit Presets…"
 
 # crates/captare/src/menu_model.rs
@@ -593,13 +587,13 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "Capture" = "Capture"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Workflows" = "Workflows"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Tools" = "Tools"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
@@ -3019,21 +3013,6 @@
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Thumbnails" = "Thumbnails"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "Send files, text and links to your configured destinations."
-
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
-"Actions" = "Actions"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "Drop Zone"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "Drop files here to upload them"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "Every tool can also be bound to a global shortcut."
-
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Archive Old Captures" = "Archive Old Captures"
 
@@ -4599,6 +4578,9 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Cannot open the Scrolling Capture window" = "Cannot open the Scrolling Capture window"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Actions" = "Actions"
 
 # crates/captare/src/ui/task_settings/actions.rs
 "Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programs run on each capture by the \"Run Custom Actions\" task, in this order."

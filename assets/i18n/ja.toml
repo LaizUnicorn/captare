@@ -1904,8 +1904,6 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "1 回のみ"
 
-# crates/captare/src/menu_model.rs
-
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "モニター"
 
@@ -1953,9 +1951,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "キャプチャの遅延: {delay} 秒"
-
-# crates/captare/src/menu_model.rs
-"All Upload Actions…" = "すべてのアップロード操作…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "ファイルをアップロード…"
@@ -2149,9 +2144,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "リモートストレージブラウザー…"
-
-# crates/captare/src/menu_model.rs
-"All Tools…" = "すべてのツール…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "ホットキー設定からワークフローを追加…"
@@ -2373,8 +2365,6 @@
 "Thumbnails" = "サムネイル"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "スクリーンショット"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2414,19 +2404,7 @@
 "Show copy / save / upload / annotate buttons under the selection" = "選択範囲の下にコピー / 保存 / アップロード / 注釈ボタンを表示"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "ファイル、テキスト、リンクを設定済みのアップロード先に送信します。"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Actions" = "アクション"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "ドロップゾーン"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "ここにファイルをドロップしてアップロード"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "すべてのツールはグローバルショートカットにも割り当てられます。"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "画面"
@@ -3045,8 +3023,6 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Set Up…" = "セットアップ…"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "バックアップ フォルダー"

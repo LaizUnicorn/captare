@@ -1904,8 +1904,6 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "Solo una volta"
 
-# crates/captare/src/menu_model.rs
-
 # crates/captare/src/ui/main_window/menus.rs
 "Monitor" = "Monitor"
 
@@ -1953,9 +1951,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Screenshot Delay: {delay} s" = "Ritardo schermata: {delay} s"
-
-# crates/captare/src/menu_model.rs
-"All Upload Actions…" = "Tutte le azioni di caricamento…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Upload File…" = "Carica file…"
@@ -2149,9 +2144,6 @@
 
 # crates/captare/src/ui/main_window/menus.rs
 "Remote Storage Browser…" = "Browser archivio remoto…"
-
-# crates/captare/src/menu_model.rs
-"All Tools…" = "Tutti gli strumenti…"
 
 # crates/captare/src/ui/main_window/menus.rs
 "Add Workflows from Hotkey Settings…" = "Aggiungi flussi di lavoro dalle impostazioni delle scorciatoie…"
@@ -2373,8 +2365,6 @@
 "Thumbnails" = "Miniature"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Screenshot" = "Schermata"
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -2414,19 +2404,7 @@
 "Show copy / save / upload / annotate buttons under the selection" = "Mostra i pulsanti copia / salva / carica / annota sotto la selezione"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
-"Send files, text and links to your configured destinations." = "Invia file, testo e link alle destinazioni configurate."
-
-# crates/captare/src/ui/main_window/pages/actions.rs
 "Actions" = "Azioni"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop Zone" = "Area di rilascio"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Drop files here to upload them" = "Rilascia qui i file per caricarli"
-
-# crates/captare/src/ui/main_window/pages/actions.rs
-"Every tool can also be bound to a global shortcut." = "Ogni strumento può anche essere associato a una scorciatoia globale."
 
 # crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Schermo"
@@ -3045,8 +3023,6 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Set Up…" = "Configura…"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Backup Folder" = "Cartella di backup"

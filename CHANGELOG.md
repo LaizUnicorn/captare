@@ -3,6 +3,18 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Removed
+
+- The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
+  menus (tray menu and main window), and the Upload page's drop zone is the Drag and Drop
+  Upload window. `captare open upload` and `captare open tools` open the main window
+
+### Fixed
+
+- The tray menu's Capture list no longer starts with an empty divider line
+
 ## 0.1.27 - 2026-12-21
 
 ### Added

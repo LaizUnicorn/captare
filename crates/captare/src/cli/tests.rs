@@ -355,6 +355,10 @@ fn geometry_parser() {
 #[test]
 fn open_targets_map_to_commands() {
     assert_eq!(OpenTarget::Home.command(), Command::ShowMain { page: None });
+    // Their pages are gone: the main window opens instead.
+    for gone in [OpenTarget::Capture, OpenTarget::Upload, OpenTarget::Tools] {
+        assert_eq!(gone.command(), Command::ShowMain { page: None });
+    }
     assert_eq!(OpenTarget::Settings.command(), Command::ShowMain { page: Some(Page::Settings) });
     assert_eq!(OpenTarget::Stats.command(), Command::ShowStats);
     assert_eq!(OpenTarget::Tasks.command(), Command::ShowTaskSettings { page: None });
