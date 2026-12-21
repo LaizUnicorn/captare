@@ -15,8 +15,6 @@ pub enum Page {
     Tools,
     History,
     Workflows,
-    Tasks,
-    AfterUpload,
     Destinations,
     /// ShareX custom uploaders (.sxcu): list, import, edit, test.
     CustomUploaders,
@@ -61,6 +59,10 @@ pub enum Command {
     },
     ShowMain {
         page: Option<Page>,
+    },
+    /// Open the Task Settings window.
+    ShowTaskSettings {
+        page: Option<crate::ui::task_settings::TaskPage>,
     },
     /// The history window's statistics view.
     ShowStats,
@@ -343,6 +345,8 @@ impl std::fmt::Display for Command {
             Command::CopyText { text } => write!(f, "copy text ({} characters)", text.chars().count()),
             Command::ShowMain { page: Some(p) } => write!(f, "show the main window ({p:?})"),
             Command::ShowMain { page: None } => f.write_str("show the main window"),
+            Command::ShowTaskSettings { page: Some(p) } => write!(f, "show the task settings ({p:?})"),
+            Command::ShowTaskSettings { page: None } => f.write_str("show the task settings"),
             Command::ShowMessage { heading, .. } => write!(f, "show the message \"{heading}\""),
             Command::Toast { .. } => f.write_str("show a notification"),
             Command::SetAfterCapture { tasks } => write!(f, "set the after-capture tasks to {tasks:?}"),

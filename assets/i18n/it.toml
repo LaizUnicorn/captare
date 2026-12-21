@@ -288,9 +288,6 @@
 "No custom actions enabled" = "Nessuna azione personalizzata attiva"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Aggiungine o attivane una in Azioni."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Azione personalizzata non riuscita"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "Sistema ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Cosa succede dopo ogni acquisizione, in ordine. I flussi di lavoro possono sovrascrivere queste impostazioni."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Denominazione file"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Cosa succede dopo il caricamento di un file, in ordine."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Usato dall'attività \"Accorcia URL\""
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Cambia…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Condividi URL"
@@ -3638,34 +3626,10 @@
 "Reset…" = "Ripristina…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Impostazioni attività personalizzate"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Attività proprie di questo flusso di lavoro"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Usa le impostazioni Dopo l'acquisizione / Dopo il caricamento"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Nessun ritardo"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Dopo l'acquisizione"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Dopo il caricamento"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Riserve se un caricamento non riesce"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Cartella schermate propria"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Impostazioni proprie"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Come le impostazioni globali"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Scorciatoia non valida: {error}. Scrivila come Ctrl+Shift+4, Alt+Print o Meta+F12."
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Rimuovi metadati privati"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Bordi delle finestre"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Testo degli appunti come file"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Notifiche e suoni"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (non configurato)"
@@ -7505,3 +7460,143 @@
 "Type {word} to Clear History" = "Digitare {word} per cancellare la cronologia"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Cancella cronologia in Home chiede prima di digitare la parola, così una svista non può svuotarla. Disattivato: un semplice sì o no"
+
+"Add or turn one on in Task Settings, under Actions." = "Aggiungine o attivane una in Impostazioni attività, sotto Azioni."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "Automatico usa la scheda grafica se presente. Solo CPU disegna tutto con il processore: l'aspetto è lo stesso ma usa più tempo del processore. Si applica dopo il riavvio di Captare."
+
+"CPU Only" = "Solo CPU"
+
+"The {variable} environment variable chooses the rendering while it is set." = "La variabile d'ambiente {variable} sceglie il rendering finché è impostata."
+
+"Restart Captare to use the new rendering setting." = "Riavvia Captare per usare la nuova impostazione di rendering."
+
+"Restart Now" = "Riavvia ora"
+
+"Task Settings" = "Impostazioni attività"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Come funzionano acquisizioni, registrazioni, caricamenti e notifiche, per tutti o per una sola scorciatoia"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programmi eseguiti su ogni acquisizione dall'attività \"Esegui azioni personalizzate\", in questo ordine."
+
+"Unnamed Action" = "Azione senza nome"
+
+"Add Action" = "Aggiungi azione"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Queste azioni non vengono ancora eseguite: attiva \"Esegui azioni personalizzate\" nella pagina Dopo l'acquisizione."
+
+"Program or full path" = "Programma o percorso completo"
+
+"Choose a Program" = "Scegli un programma"
+
+"Program" = "Programma"
+
+"This program was not found." = "Programma non trovato."
+
+"Arguments" = "Argomenti"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input è il file. Anche $output, $dir, $name, $stem, $ext e $url. Metti tra virgolette le parti con spazi."
+
+"Only for These Files" = "Solo per questi file"
+
+"File types such as png, jpg; empty for all" = "Tipi di file come png, jpg; vuoto per tutti"
+
+"Output File Type" = "Tipo del file di output"
+
+"The type of the new file named by $output, if the program writes one" = "Il tipo del nuovo file indicato da $output, se il programma ne scrive uno"
+
+"Include Subfolders" = "Includi sottocartelle"
+
+"Task" = "Attività"
+
+"Hotkey" = "Scorciatoia"
+
+"Region Selection" = "Selezione area"
+
+"Next Counter Number" = "Prossimo numero del contatore"
+
+"PNG Compression" = "Compressione PNG"
+
+"Use Another Format for Large Images" = "Usa un altro formato per le immagini grandi"
+
+"Effect Presets" = "Preset di effetti"
+
+"Dim the Screen" = "Oscura lo schermo"
+
+"Magnifier Grid" = "Griglia della lente"
+
+"Task Settings for {hotkey}" = "Impostazioni attività per {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Usa impostazioni proprie per questa scorciatoia"
+
+"Changes here apply to this hotkey only" = "Le modifiche qui valgono solo per questa scorciatoia"
+
+"Uses the default task settings" = "Usa le impostazioni attività predefinite"
+
+"This hotkey was removed." = "Questa scorciatoia è stata rimossa."
+
+"Search Results" = "Risultati della ricerca"
+
+"What this hotkey does" = "Cosa fa questa scorciatoia"
+
+"Shortcut" = "Combinazione di tasti"
+
+"Change it in Hotkey Settings" = "Si cambia in Impostazioni scorciatoie"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "Le pagine con un punto hanno impostazioni proprie per questa scorciatoia. Le altre usano le impostazioni attività predefinite."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Questa scorciatoia usa le impostazioni attività predefinite. Attiva \"Usa impostazioni proprie per questa scorciatoia\" in una pagina per cambiarle solo per questa scorciatoia."
+
+"What happens after each capture, in order." = "Cosa succede dopo ogni acquisizione, in ordine."
+
+"No custom action is turned on. Add one on the Actions page." = "Nessuna azione personalizzata è attiva. Aggiungine una nella pagina Azioni."
+
+"Service" = "Servizio"
+
+"Accounts and Servers" = "Account e server"
+
+"Sign in and set up destinations in Destination Settings" = "Accedi e configura le destinazioni in Impostazioni destinazioni"
+
+"What %i stands for in the next file name" = "Il valore di %i nel prossimo nome file"
+
+"Best makes smaller files but takes longer; the picture is the same" = "La migliore crea file più piccoli ma richiede più tempo; l'immagine è la stessa"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Più alto è migliore e crea file più grandi (1-100, 90 predefinito)"
+
+"When the file would be bigger than this" = "Quando il file supererebbe questa dimensione"
+
+"Format for Large Images" = "Formato per le immagini grandi"
+
+"Save images without details such as place, camera and program" = "Salva le immagini senza dettagli come luogo, fotocamera e programma"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Dimensione della piccola immagine salvata dall'attività \"Salva miniatura su file\"."
+
+"Automatic keeps the picture's shape" = "Automatico mantiene le proporzioni dell'immagine"
+
+"Create and change presets on the Image Effects page" = "Crea e modifica i preset nella pagina Effetti immagine"
+
+"How dark the area outside the selection gets" = "Quanto si scurisce l'area fuori dalla selezione"
+
+"Magnifier" = "Lente"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Linee sottili tra i pixel ingranditi, come in ShareX. Disattivato: i pixel si toccano, come sul bordo esterno della lente rotonda"
+
+"Animations" = "Animazioni"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "Monitor attuale"
+
+"Current Monitor ({n} Hz)" = "Monitor attuale ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "Quello registrato"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Fotogrammi al secondo. Oltre la frequenza di aggiornamento dello schermo, i fotogrammi si ripetono e i file crescono"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "Le GIF riproducono al massimo 50 fotogrammi al secondo: questa viene creata a 50. WebP e APNG accettano ogni frequenza"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "Le GIF riproducono al massimo 50 fotogrammi al secondo; WebP e APNG accettano ogni frequenza"

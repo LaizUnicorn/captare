@@ -109,6 +109,11 @@ impl Rows {
         self.title.as_deref()
     }
 
+    /// Leave the card's title out when it is `title`.
+    pub fn drop_title(&mut self, title: &str) {
+        self.title.take_if(|t| t == title);
+    }
+
     pub fn child(mut self, p: impl Into<Part>) -> Self {
         self.parts.push(p.into());
         self

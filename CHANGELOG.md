@@ -3,10 +3,32 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.26 - 2026-12-20
+
+### Added
+
+- Task Settings is a window of its own, laid out like ShareX's: a list of pages and a search
+  for everything that decides what a capture, recording or upload does. It has what was spread
+  over the After Capture, After Upload and Application Settings pages
+- A hotkey can have its own settings on every one of those pages, also for region selection,
+  recording, scrolling capture, text recognition, notifications and custom actions. "Edit
+  Task…" in Hotkey Settings opens them; a dot marks the pages that differ from the defaults
+- An editor for custom actions: programs run on each capture by "Run Custom Actions". They
+  could only be set in the configuration file
+- Settings that only the configuration file had: JPEG quality, PNG compression, another format
+  for large images, the thumbnail's size, how dark the screen gets around a selection, and the
+  next counter number
+- Recording frame rates of 60, 120, 144, 165 and 240 for videos and animations, chosen from a
+  list. "Current Monitor" records at the refresh rate of the screen being recorded, and when
+  the screens differ, the list offers each one's rate. GIF plays at most 50 frames per second,
+  so GIFs are made at 50 at the most. New animations default to 30 frames per second instead
+  of 15; a rate already saved is kept
+- Windows and X11: Captare knows each monitor's refresh rate (Wayland did already)
 
 ### Fixed
 
+- Switching a hotkey's own settings off and on again keeps them. They were lost
+- Turning on a hotkey's own settings no longer hides the mouse cursor in its captures
 - Screenshots of a region, a screen or a monitor are named after the program they show. They
   were named "captare", after the selection on the screen, when the region was drawn rather
   than a window clicked

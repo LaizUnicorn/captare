@@ -83,7 +83,7 @@ fn hotkey_again(selecting: bool) -> Again {
 
 /// Let the user choose the region to record. `captare record stop` before the overlay
 /// shows skips it (`None`); the record hotkey then is ignored (see [`hotkey_again`]).
-async fn select_region(cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::ui::overlay::OverlayResult>> {
+async fn select_region(workflow: Option<&str>, cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::ui::overlay::OverlayResult>> {
     SELECTING.store(true, Ordering::SeqCst);
     let selecting = SelectingGuard;
     let (shots, windows) = crate::pipeline::grab(cx, true).await?;
@@ -94,7 +94,8 @@ async fn select_region(cx: &mut gpui::AsyncApp) -> anyhow::Result<Option<crate::
     // hotkey is ignored for that reason.
     drop(selecting);
     let shown = windows.clone();
-    let mut res = crate::pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await;
+    let settings = cx.update(|cx| AppState::config(cx).for_workflow(workflow).region);
+    let mut res = crate::pipeline::run_overlay_with(OverlayMode::Select, shots, windows, settings, cx).await;
     // A drawn region has no window: the one it shows most of, from before the overlay opened
     // (after it, Captare itself is the active one, and every recording was named after that).
     if let Some(r) = &mut res
@@ -284,7 +285,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         let mut chosen = None;
         let (region, window) = match target {
             Target::Region => {
-                let res = match select_region(cx).await {
+                let res = match select_region(workflow.as_deref(), cx).await {
                     Ok(Some(res)) => res,
                     Ok(None) => {
                         log::info!("{t}recording cancelled: no region selected");
@@ -308,7 +309,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                         (Some(r), false)
                     }
                     None => {
-                        let res = match select_region(cx).await {
+                        let res = match select_region(workflow.as_deref(), cx).await {
                             Ok(Some(res)) => res,
                             Ok(None) => {
                                 log::info!("{t}recording cancelled: no region selected");
@@ -329,8 +330,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             Target::ActiveWindow => (None, true),
         };
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+        // Where the video is, for the frame rate of its monitor.
+        let shown = region.or_else(|| chosen.as_ref().map(|w| w.logical).filter(|r| !r.is_empty()));
         let names = crate::pipeline::window_names(&task, chosen, None, cx).await;
-        let opts = cx.update(|cx| options(gif, region, window, &task, names, cx));
+        let opts = cx.update(|cx| options(gif, region, window, shown, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
@@ -367,7 +370,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         // the region, the shared screen, or (X11) every screen. Unknown for a window.
         let recorded = region.or_else(|| prepared.area()).or_else(|| if window { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
         let (countdown, max) = cx.update(|cx| {
-            let r = &AppState::config(cx).recording;
+            let r = settings_for(workflow.as_deref(), cx);
             (r.countdown.min(30), r.max_duration)
         });
         let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
@@ -380,7 +383,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         // The bar (with the countdown and Cancel) and the border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
         #[allow(unused_mut)]
-        let (mut bar, mut borders) = cx.update(|cx| (open_bar(region, recorded, hidden, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, hidden, cx)));
+        let (mut bar, mut borders) = cx.update(|cx| (open_bar(region, recorded, hidden, slot.clone(), gif, max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window, hidden, cx)));
         // Before anything is recorded: a window that can't be left out after all is put where
         // it isn't in the video, or closed.
         #[cfg(target_os = "linux")]
@@ -395,7 +398,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 log::warn!("{t}the desktop didn't leave the recording bar and outline out of the video; they are kept outside what is recorded");
                 (bar, borders) = cx.update(|cx| {
                     close_windows(bar, std::mem::take(&mut borders), cx);
-                    (open_bar(region, recorded, false, slot.clone(), gif, max, starts_at, cx), open_borders(region, recorded, window, false, cx))
+                    (open_bar(region, recorded, false, slot.clone(), gif, max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window, false, cx))
                 });
             }
         }
@@ -411,7 +414,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
         // The sound button works during the countdown too.
         if !gif {
-            let r = cx.update(|cx| AppState::config(cx).recording.clone());
+            let r = cx.update(|cx| settings_for(workflow.as_deref(), cx));
             (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
         }
         let watch_slot = slot.clone();
@@ -435,7 +438,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 tell_missing(missing, cx);
                 // The sound button may have been pressed while the recorder was starting.
                 if !gif {
-                    switch_sound(AppState::config(cx).recording.sound(), cx);
+                    switch_sound(settings_for(workflow.as_deref(), cx).sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
                 crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx);
@@ -546,9 +549,32 @@ fn watch(slot: Slot, cx: &mut App) {
     .detach();
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+/// The recording settings of `workflow`: its own, or the global ones.
+fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::config::RecordingSettings {
     let c = AppState::config(cx);
-    let r = &c.recording;
+    c.task_for(workflow).recording.unwrap_or_else(|| c.recording.clone())
+}
+
+/// Switch the sound of the recordings of `workflow` (its own setting, or the global one).
+fn save_sound(c: &mut captare_core::Config, workflow: Option<&str>, on: bool) {
+    use captare_core::task::TaskGroup;
+    let own = workflow.and_then(|n| c.workflows.iter().position(|w| w.name == n)).filter(|i| c.workflow_has_own(*i, TaskGroup::Recording));
+    match own {
+        Some(i) => c.edit_workflow(i, TaskGroup::Recording, |c| c.recording.set_sound(on)),
+        None => c.recording.set_sound(on),
+    }
+}
+
+/// The frame rate of a recording showing `shown`: the one set, or its monitor's refresh rate.
+fn frame_rate(r: &captare_core::config::RecordingSettings, gif: bool, shown: Option<Rect>) -> u32 {
+    let (fixed, monitor) = if gif { (r.gif_fps, r.gif_fps_monitor) } else { (r.fps, r.fps_monitor) };
+    let rate = if monitor { crate::ui::window::known_layout().and_then(|l| l.refresh_at(shown)).unwrap_or(fixed) } else { fixed };
+    rate.clamp(1, 240)
+}
+
+fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+    let c = AppState::config(cx);
+    let r = task.recording.as_ref().unwrap_or(&c.recording);
     let format = if gif { r.gif_format } else { r.format };
     let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
     let output = crate::headless::output_path(task, &ctx, format.extension(), &r.output_dir)?;
@@ -564,7 +590,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, task: &TaskSettings, n
         format,
         encoder: r.encoder,
         codec: r.codec,
-        fps: if gif { r.gif_fps } else { r.fps }.clamp(1, 120),
+        fps: frame_rate(r, gif, shown),
         quality: r.quality.min(51),
         show_cursor: r.show_cursor,
         system_audio: r.record_system_audio && !gif,
@@ -715,6 +741,8 @@ enum Phase {
 
 struct Bar {
     phase: Phase,
+    /// The workflow that records (it may have its own sound setting).
+    workflow: Option<String>,
     starts_at: Instant,
     slot: Slot,
     gif: bool,
@@ -736,7 +764,8 @@ impl Bar {
         let Some(on) = self.sound.map(|s| !s) else { return };
         log::info!("sound switched {} on the recording bar", if on { "on" } else { "off" });
         self.sound = Some(on);
-        AppState::update_config(cx, |c| c.recording.set_sound(on));
+        let workflow = self.workflow.clone();
+        AppState::update_config(cx, move |c| save_sound(c, workflow.as_deref(), on));
         if self.phase == Phase::Recording {
             switch_sound(on, cx);
         }
@@ -855,7 +884,7 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
 /// `recorded`: what the video shows (logical), when known. `hidden`: the bar is left out of the
 /// video wherever it is.
 #[allow(clippy::too_many_arguments)]
-fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, cx: &mut App) -> Option<WindowHandle<Bar>> {
+fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, workflow: Option<String>, cx: &mut App) -> Option<WindowHandle<Bar>> {
     // Videos have the sound button too.
     let w = if gif { 260.0 } else { 300.0 };
     let h = 44.0;
@@ -955,7 +984,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
-    let sound = (!gif && cfg!(any(windows, target_os = "linux"))).then(|| AppState::config(cx).recording.sound());
+    let sound = (!gif && cfg!(any(windows, target_os = "linux"))).then(|| settings_for(workflow.as_deref(), cx).sound());
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
             // Repaint four times a second for the timer and the countdown (no continuous
@@ -969,7 +998,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, born: Instant::now() }
+            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, born: Instant::now() }
         })
     }) {
         Ok(h) => {

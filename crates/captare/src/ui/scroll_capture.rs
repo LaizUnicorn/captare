@@ -72,7 +72,8 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                 Ok(v) => v,
                 Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
             };
-            let Some(res) = pipeline::run_overlay(OverlayMode::Select, shots, windows, cx).await else {
+            let settings = cx.update(|cx| AppState::config(cx).for_workflow(workflow.as_deref()).region);
+            let Some(res) = pipeline::run_overlay_with(OverlayMode::Select, shots, windows, settings, cx).await else {
                 return;
             };
             res.region

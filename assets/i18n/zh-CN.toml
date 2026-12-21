@@ -288,9 +288,6 @@
 "No custom actions enabled" = "未启用自定义操作"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "请在“操作”下添加或启用一个。"
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "自定义操作失败"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "系统（{language}）"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "每次捕获后按顺序执行的操作。工作流可以覆盖这些设置。"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "文件命名"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "文件上传后按顺序执行的操作。"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "由“缩短 URL”任务使用"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "更改…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "分享 URL"
@@ -3638,34 +3626,10 @@
 "Reset…" = "重置…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "自定义任务设置"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "此工作流自己的任务"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "使用“捕获后”/“上传后”设置"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "无延迟"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "捕获后"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "上传后"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "上传失败时的备用"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "单独的截图文件夹"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "单独设置"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "与全局设置相同"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "不是有效的快捷键：{error}。请写成 Ctrl+Shift+4、Alt+Print 或 Meta+F12 这样的形式。"
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "移除隐私元数据"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "窗口边框"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "将剪贴板文本作为文件"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "通知和声音"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name}（未设置）"
@@ -7505,3 +7460,143 @@
 "Type {word} to Clear History" = "清除历史记录前输入{word}"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "主页上的“清除历史记录”会先要求输入这个词，以免误操作清空历史记录。关闭时：只需选择是或否"
+
+"Add or turn one on in Task Settings, under Actions." = "请在“任务设置”的“操作”下添加或开启一个。"
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "“自动”会在有显卡时使用显卡。“仅 CPU”用处理器绘制所有内容：外观相同，但占用更多处理器时间。重新启动 Captare 后生效。"
+
+"CPU Only" = "仅 CPU"
+
+"The {variable} environment variable chooses the rendering while it is set." = "设置了环境变量 {variable} 时，由它决定渲染方式。"
+
+"Restart Captare to use the new rendering setting." = "重新启动 Captare 以使用新的渲染设置。"
+
+"Restart Now" = "立即重新启动"
+
+"Task Settings" = "任务设置"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "捕获、录制、上传和通知的工作方式，可针对全部或单个热键"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "“运行自定义操作”任务对每次捕获按此顺序运行的程序。"
+
+"Unnamed Action" = "未命名的操作"
+
+"Add Action" = "添加操作"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "这些操作尚未运行：请在“捕获后”页面开启“运行自定义操作”。"
+
+"Program or full path" = "程序或完整路径"
+
+"Choose a Program" = "选择程序"
+
+"Program" = "程序"
+
+"This program was not found." = "找不到此程序。"
+
+"Arguments" = "参数"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input 是文件。还可使用 $output、$dir、$name、$stem、$ext 和 $url。含空格的部分请加引号。"
+
+"Only for These Files" = "仅用于这些文件"
+
+"File types such as png, jpg; empty for all" = "文件类型，如 png、jpg；留空表示全部"
+
+"Output File Type" = "输出文件类型"
+
+"The type of the new file named by $output, if the program writes one" = "如果程序会写入新文件，则为 $output 所指文件的类型"
+
+"Include Subfolders" = "包括子文件夹"
+
+"Task" = "任务"
+
+"Hotkey" = "热键"
+
+"Region Selection" = "区域选择"
+
+"Next Counter Number" = "下一个计数器编号"
+
+"PNG Compression" = "PNG 压缩"
+
+"Use Another Format for Large Images" = "大图像使用其他格式"
+
+"Effect Presets" = "效果预设"
+
+"Dim the Screen" = "调暗屏幕"
+
+"Magnifier Grid" = "放大镜网格"
+
+"Task Settings for {hotkey}" = "{hotkey} 的任务设置"
+
+"Use Own Settings for This Hotkey" = "为此热键使用单独设置"
+
+"Changes here apply to this hotkey only" = "此处的更改仅适用于此热键"
+
+"Uses the default task settings" = "使用默认任务设置"
+
+"This hotkey was removed." = "此热键已删除。"
+
+"Search Results" = "搜索结果"
+
+"What this hotkey does" = "此热键的作用"
+
+"Shortcut" = "快捷键"
+
+"Change it in Hotkey Settings" = "可在“热键设置”中更改"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "带圆点的页面为此热键使用单独设置。其他页面使用默认任务设置。"
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "此热键使用默认任务设置。在任一页面开启“为此热键使用单独设置”即可仅为此热键更改。"
+
+"What happens after each capture, in order." = "每次捕获后按顺序执行的操作。"
+
+"No custom action is turned on. Add one on the Actions page." = "没有开启的自定义操作。请在“操作”页面添加一个。"
+
+"Service" = "服务"
+
+"Accounts and Servers" = "账户和服务器"
+
+"Sign in and set up destinations in Destination Settings" = "在“目标设置”中登录并设置目标"
+
+"What %i stands for in the next file name" = "下一个文件名中 %i 代表的值"
+
+"Best makes smaller files but takes longer; the picture is the same" = "“最佳”生成更小的文件，但耗时更长；图像相同"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "数值越高质量越好，文件也越大（1-100，默认 90）"
+
+"When the file would be bigger than this" = "当文件将超过此大小时"
+
+"Format for Large Images" = "大图像的格式"
+
+"Save images without details such as place, camera and program" = "保存图像时不包含地点、相机和程序等信息"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "“保存缩略图到文件”任务所保存小图的大小。"
+
+"Automatic keeps the picture's shape" = "“自动”保持图片比例"
+
+"Create and change presets on the Image Effects page" = "在“图像效果”页面创建和更改预设"
+
+"How dark the area outside the selection gets" = "选区外部变暗的程度"
+
+"Magnifier" = "放大镜"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "放大像素之间的细线，与 ShareX 相同。关闭：像素相接，如圆形放大镜的外缘"
+
+"Animations" = "动画"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "当前显示器"
+
+"Current Monitor ({n} Hz)" = "当前显示器 ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "正在录制的显示器"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "每秒帧数。超过屏幕刷新率时，帧会重复，文件会变大"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧：此动画将以 50 帧创建。WebP 和 APNG 支持任何帧率"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF 最多每秒播放 50 帧；WebP 和 APNG 支持任何帧率"

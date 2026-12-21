@@ -288,9 +288,6 @@
 "No custom actions enabled" = "Нет включённых пользовательских действий"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Добавьте или включите их в разделе «Действия»."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Ошибка пользовательского действия"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "Системный ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Что происходит после каждого захвата, по порядку. Сценарии могут это переопределить."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Имена файлов"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Что происходит после загрузки файла, по порядку."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Используется задачей «Сократить URL»"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Изменить…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Поделиться URL"
@@ -3638,34 +3626,10 @@
 "Reset…" = "Сбросить…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Собственные настройки задач"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Собственные задачи этого сценария"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Использует настройки «После захвата» / «После загрузки»"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Без задержки"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "После захвата"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "После загрузки"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Резервы при ошибке загрузки"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Своя папка снимков экрана"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Свои настройки"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Как в общих настройках"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Недопустимая комбинация: {error}. Записывайте так: Ctrl+Shift+4, Alt+Print или Meta+F12."
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Удалять личные метаданные"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Рамки окон"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Текст из буфера обмена как файл"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Уведомления и звуки"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (не настроено)"
@@ -7505,3 +7460,143 @@
 "Type {word} to Clear History" = "Вводить {word} для очистки истории"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Очистка истории на главной сначала просит ввести слово, чтобы историю нельзя было очистить случайно. Если выключено, достаточно ответить «да» или «нет»"
+
+"Add or turn one on in Task Settings, under Actions." = "Добавьте или включите действие в настройках задач, в разделе «Действия»."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "«Автоматически» использует видеокарту, если она есть. «Только процессор» рисует всё процессором: вид тот же, но нагрузка на процессор больше. Применяется после перезапуска Captare."
+
+"CPU Only" = "Только процессор"
+
+"The {variable} environment variable chooses the rendering while it is set." = "Пока задана переменная среды {variable}, способ отрисовки выбирает она."
+
+"Restart Captare to use the new rendering setting." = "Перезапустите Captare, чтобы применить новую настройку отрисовки."
+
+"Restart Now" = "Перезапустить сейчас"
+
+"Task Settings" = "Настройки задач"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Как работают захваты, записи, загрузки и уведомления: для всех или для одной горячей клавиши"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Программы, которые задача «Выполнить пользовательские действия» запускает для каждого захвата, в этом порядке."
+
+"Unnamed Action" = "Действие без имени"
+
+"Add Action" = "Добавить действие"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Эти действия пока не выполняются: включите «Выполнить пользовательские действия» на странице «После захвата»."
+
+"Program or full path" = "Программа или полный путь"
+
+"Choose a Program" = "Выберите программу"
+
+"Program" = "Программа"
+
+"This program was not found." = "Программа не найдена."
+
+"Arguments" = "Аргументы"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input - это файл. Также $output, $dir, $name, $stem, $ext и $url. Части с пробелами заключайте в кавычки."
+
+"Only for These Files" = "Только для этих файлов"
+
+"File types such as png, jpg; empty for all" = "Типы файлов, например png, jpg; пусто - для всех"
+
+"Output File Type" = "Тип выходного файла"
+
+"The type of the new file named by $output, if the program writes one" = "Тип нового файла, на который указывает $output, если программа его создаёт"
+
+"Include Subfolders" = "Включая подпапки"
+
+"Task" = "Задача"
+
+"Hotkey" = "Горячая клавиша"
+
+"Region Selection" = "Выбор области"
+
+"Next Counter Number" = "Следующий номер счётчика"
+
+"PNG Compression" = "Сжатие PNG"
+
+"Use Another Format for Large Images" = "Другой формат для больших изображений"
+
+"Effect Presets" = "Наборы эффектов"
+
+"Dim the Screen" = "Затемнение экрана"
+
+"Magnifier Grid" = "Сетка лупы"
+
+"Task Settings for {hotkey}" = "Настройки задач для {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Свои настройки для этой горячей клавиши"
+
+"Changes here apply to this hotkey only" = "Изменения здесь действуют только для этой горячей клавиши"
+
+"Uses the default task settings" = "Используются настройки задач по умолчанию"
+
+"This hotkey was removed." = "Эта горячая клавиша удалена."
+
+"Search Results" = "Результаты поиска"
+
+"What this hotkey does" = "Что делает эта горячая клавиша"
+
+"Shortcut" = "Сочетание клавиш"
+
+"Change it in Hotkey Settings" = "Меняется в настройках горячих клавиш"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "На страницах с точкой у этой горячей клавиши свои настройки. На остальных действуют настройки задач по умолчанию."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Эта горячая клавиша использует настройки задач по умолчанию. Включите «Свои настройки для этой горячей клавиши» на любой странице, чтобы изменить их только для неё."
+
+"What happens after each capture, in order." = "Что происходит после каждого захвата, по порядку."
+
+"No custom action is turned on. Add one on the Actions page." = "Ни одно пользовательское действие не включено. Добавьте его на странице «Действия»."
+
+"Service" = "Сервис"
+
+"Accounts and Servers" = "Учётные записи и серверы"
+
+"Sign in and set up destinations in Destination Settings" = "Вход и настройка назначений - в настройках назначений"
+
+"What %i stands for in the next file name" = "Чем станет %i в следующем имени файла"
+
+"Best makes smaller files but takes longer; the picture is the same" = "«Лучшее» даёт файлы меньше, но занимает больше времени; изображение то же"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Чем выше, тем лучше качество и больше файлы (1-100, по умолчанию 90)"
+
+"When the file would be bigger than this" = "Если файл получился бы больше этого размера"
+
+"Format for Large Images" = "Формат больших изображений"
+
+"Save images without details such as place, camera and program" = "Сохранять изображения без сведений о месте, камере и программе"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Размер маленького изображения, которое сохраняет задача «Сохранить миниатюру в файл»."
+
+"Automatic keeps the picture's shape" = "«Автоматически» сохраняет пропорции изображения"
+
+"Create and change presets on the Image Effects page" = "Создавайте и меняйте наборы на странице «Эффекты изображения»"
+
+"How dark the area outside the selection gets" = "Насколько темнеет область вне выделения"
+
+"Magnifier" = "Лупа"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Тонкие линии между увеличенными пикселями, как в ShareX. Выключено: пиксели соприкасаются, как у внешнего края круглой лупы"
+
+"Animations" = "Анимации"
+
+"{n} fps" = "{n} кадр/с"
+
+"Current Monitor" = "Текущий монитор"
+
+"Current Monitor ({n} Hz)" = "Текущий монитор ({n} Гц)"
+
+"{n} Hz" = "{n} Гц"
+
+"The one being recorded" = "Тот, что записывается"
+
+"{name}: {n} fps" = "{name}: {n} кадр/с"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Кадров в секунду. Выше частоты обновления экрана кадры повторяются, а файлы растут"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF воспроизводится не быстрее 50 кадров в секунду: эта анимация будет создана с 50. WebP и APNG поддерживают любую частоту"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF воспроизводится не быстрее 50 кадров в секунду; WebP и APNG поддерживают любую частоту"

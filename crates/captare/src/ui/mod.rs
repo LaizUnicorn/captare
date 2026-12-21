@@ -27,6 +27,7 @@ pub mod player;
 pub mod progress;
 pub mod recording;
 pub mod scroll_capture;
+pub mod task_settings;
 pub mod task_windows;
 pub mod tools;
 pub mod tools_extra;

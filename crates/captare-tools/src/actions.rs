@@ -77,6 +77,49 @@ impl Placeholders {
     }
 }
 
+/// Arguments typed as one line: parts are separated by spaces, and quotes keep spaces in a
+/// part (`--name "my file.png"`). A quote after a backslash is an ordinary character.
+pub fn split_args(line: &str) -> Vec<String> {
+    let (mut out, mut part, mut started, mut quoted) = (Vec::new(), String::new(), false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'"') => {
+                part.extend(chars.next());
+                started = true;
+            }
+            '"' => (quoted, started) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if std::mem::take(&mut started) {
+                    out.push(std::mem::take(&mut part));
+                }
+            }
+            c => {
+                part.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(part);
+    }
+    out
+}
+
+/// The line that [`split_args`] reads as `args`.
+pub fn join_args(args: &[String]) -> String {
+    let quote = |a: &String| {
+        let safe = a.replace('"', "\\\"");
+        if a.is_empty() || a.contains(char::is_whitespace) { format!("\"{safe}\"") } else { safe }
+    };
+    args.iter().map(quote).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether an action's program is there and can be run.
+pub fn program_found(program: &str) -> bool {
+    proc::find_executable(&captare_core::fsutil::expand_home(program.trim()).to_string_lossy()).is_some()
+}
+
 /// Whether `action` is for files like `input`.
 pub fn applies_to(action: &CustomAction, input: &Path) -> bool {
     if action.extensions.is_empty() {
@@ -144,6 +187,18 @@ pub fn run(action: &CustomAction, input: &Path, url: Option<&str>, wait: Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_arguments_round_trip() {
+        let list = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(split_args("  -o \"my file.png\"  $input "), list(&["-o", "my file.png", "$input"]));
+        // Half typed, empty and Windows paths.
+        assert_eq!(split_args("\"a b"), list(&["a b"]));
+        assert_eq!(split_args("\"\" C:\\Dir\\x.exe"), list(&["", "C:\\Dir\\x.exe"]));
+        for args in [list(&["-o", "my file.png", ""]), list(&["say \"hi\" now", "a\"b", "C:\\Dir\\x"]), vec![]] {
+            assert_eq!(split_args(&join_args(&args)), args);
+        }
+    }
 
     fn action(program: &str, args: &[&str]) -> CustomAction {
         CustomAction {

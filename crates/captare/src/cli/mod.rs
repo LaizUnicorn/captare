@@ -22,6 +22,7 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
 use crate::command::{Command, Page};
+use crate::ui::task_settings::TaskPage;
 
 mod archive;
 mod backup;
@@ -919,8 +920,8 @@ impl OpenTarget {
             OpenTarget::Tools => page(Page::Tools),
             OpenTarget::History | OpenTarget::HistoryWindow | OpenTarget::ImageHistory => Command::run(A::OpenHistory),
             OpenTarget::Workflows => page(Page::Workflows),
-            OpenTarget::Tasks => page(Page::Tasks),
-            OpenTarget::AfterUpload => page(Page::AfterUpload),
+            OpenTarget::Tasks => Command::ShowTaskSettings { page: None },
+            OpenTarget::AfterUpload => Command::ShowTaskSettings { page: Some(TaskPage::AfterUpload) },
             OpenTarget::Destinations => page(Page::Destinations),
             OpenTarget::CustomUploaders => page(Page::CustomUploaders),
             OpenTarget::Effects => page(Page::Effects),

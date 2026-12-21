@@ -273,9 +273,6 @@
 "No custom actions enabled" = "활성화된 사용자 지정 작업 없음"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "작업에서 추가하거나 활성화하세요."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "사용자 지정 작업 실패"
 
 # crates/captare/src/pipeline.rs
@@ -3371,9 +3368,6 @@
 "System ({language})" = "시스템 ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "각 캡처 후 순서대로 수행할 작업입니다. 워크플로에서 재정의할 수 있습니다."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "파일 이름 지정"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3474,12 +3468,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "파일 업로드 후 순서대로 수행할 작업입니다."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "\"URL 단축\" 작업에서 사용"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "변경…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "URL 공유"
@@ -3623,34 +3611,10 @@
 "Reset…" = "초기화…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "사용자 지정 작업 설정"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "이 워크플로 전용 작업"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "캡처 후 / 업로드 후 설정 사용"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "지연 없음"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "캡처 후"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "업로드 후"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "업로드 실패 시 대체"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "별도의 스크린샷 폴더"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "별도 설정"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "전역 설정과 동일"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "올바른 단축키가 아닙니다: {error}. Ctrl+Shift+4, Alt+Print, Meta+F12 형식으로 입력하세요."
@@ -4626,15 +4590,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "개인 메타데이터 제거"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "창 테두리"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "클립보드 텍스트를 파일로"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "알림 및 소리"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (설정 안 됨)"
@@ -7490,3 +7445,143 @@
 "Type {word} to Clear History" = "기록을 지우기 전에 {word} 입력"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "홈의 기록 지우기에서 먼저 이 단어를 입력하도록 해 실수로 기록이 지워지지 않게 합니다. 끄면: 예 또는 아니요만 묻습니다"
+
+"Add or turn one on in Task Settings, under Actions." = "작업 설정의 작업에서 추가하거나 켜세요."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "자동은 그래픽 카드가 있으면 사용합니다. CPU만 사용은 모든 것을 프로세서로 그립니다. 모양은 같지만 프로세서를 더 많이 사용합니다. Captare를 다시 시작하면 적용됩니다."
+
+"CPU Only" = "CPU만 사용"
+
+"The {variable} environment variable chooses the rendering while it is set." = "환경 변수 {variable}이(가) 설정된 동안에는 그 값이 렌더링을 결정합니다."
+
+"Restart Captare to use the new rendering setting." = "새 렌더링 설정을 사용하려면 Captare를 다시 시작하세요."
+
+"Restart Now" = "지금 다시 시작"
+
+"Task Settings" = "작업 설정"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "캡처, 녹화, 업로드, 알림의 작동 방식. 전체 또는 단축키 하나에 대해 설정합니다"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "\"사용자 지정 작업 실행\" 작업이 캡처마다 이 순서로 실행하는 프로그램입니다."
+
+"Unnamed Action" = "이름 없는 작업"
+
+"Add Action" = "작업 추가"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "이 작업은 아직 실행되지 않습니다. 캡처 후 페이지에서 \"사용자 지정 작업 실행\"을 켜세요."
+
+"Program or full path" = "프로그램 또는 전체 경로"
+
+"Choose a Program" = "프로그램 선택"
+
+"Program" = "프로그램"
+
+"This program was not found." = "이 프로그램을 찾을 수 없습니다."
+
+"Arguments" = "인수"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input은 파일입니다. $output, $dir, $name, $stem, $ext, $url도 사용할 수 있습니다. 공백이 있는 부분은 따옴표로 묶으세요."
+
+"Only for These Files" = "이 파일에만"
+
+"File types such as png, jpg; empty for all" = "png, jpg 같은 파일 형식. 비워 두면 모두"
+
+"Output File Type" = "출력 파일 형식"
+
+"The type of the new file named by $output, if the program writes one" = "프로그램이 새 파일을 쓰는 경우 $output이 가리키는 파일의 형식"
+
+"Include Subfolders" = "하위 폴더 포함"
+
+"Task" = "작업"
+
+"Hotkey" = "단축키"
+
+"Region Selection" = "영역 선택"
+
+"Next Counter Number" = "다음 카운터 번호"
+
+"PNG Compression" = "PNG 압축"
+
+"Use Another Format for Large Images" = "큰 이미지에 다른 형식 사용"
+
+"Effect Presets" = "효과 프리셋"
+
+"Dim the Screen" = "화면 어둡게"
+
+"Magnifier Grid" = "돋보기 격자"
+
+"Task Settings for {hotkey}" = "{hotkey}의 작업 설정"
+
+"Use Own Settings for This Hotkey" = "이 단축키에 별도 설정 사용"
+
+"Changes here apply to this hotkey only" = "여기서 변경한 내용은 이 단축키에만 적용됩니다"
+
+"Uses the default task settings" = "기본 작업 설정을 사용합니다"
+
+"This hotkey was removed." = "이 단축키는 제거되었습니다."
+
+"Search Results" = "검색 결과"
+
+"What this hotkey does" = "이 단축키가 하는 일"
+
+"Shortcut" = "바로 가기 키"
+
+"Change it in Hotkey Settings" = "단축키 설정에서 변경하세요"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "점이 있는 페이지에는 이 단축키의 별도 설정이 있습니다. 나머지는 기본 작업 설정을 사용합니다."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "이 단축키는 기본 작업 설정을 사용합니다. 아무 페이지에서나 \"이 단축키에 별도 설정 사용\"을 켜면 이 단축키만 변경할 수 있습니다."
+
+"What happens after each capture, in order." = "캡처할 때마다 이 순서로 수행됩니다."
+
+"No custom action is turned on. Add one on the Actions page." = "켜진 사용자 지정 작업이 없습니다. 작업 페이지에서 추가하세요."
+
+"Service" = "서비스"
+
+"Accounts and Servers" = "계정 및 서버"
+
+"Sign in and set up destinations in Destination Settings" = "대상 설정에서 로그인하고 대상을 설정하세요"
+
+"What %i stands for in the next file name" = "다음 파일 이름에서 %i에 들어갈 값"
+
+"Best makes smaller files but takes longer; the picture is the same" = "최고는 파일이 작아지지만 더 오래 걸립니다. 그림은 같습니다"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "높을수록 품질이 좋고 파일이 커집니다(1-100, 기본값 90)"
+
+"When the file would be bigger than this" = "파일이 이 크기보다 커질 때"
+
+"Format for Large Images" = "큰 이미지의 형식"
+
+"Save images without details such as place, camera and program" = "장소, 카메라, 프로그램 같은 정보 없이 이미지를 저장합니다"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "\"섬네일을 파일로 저장\" 작업이 저장하는 작은 그림의 크기입니다."
+
+"Automatic keeps the picture's shape" = "자동은 그림의 비율을 유지합니다"
+
+"Create and change presets on the Image Effects page" = "이미지 효과 페이지에서 프리셋을 만들고 변경하세요"
+
+"How dark the area outside the selection gets" = "선택 영역 바깥이 어두워지는 정도"
+
+"Magnifier" = "돋보기"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "ShareX처럼 확대된 픽셀 사이에 가는 선을 표시합니다. 끄면 둥근 돋보기의 바깥 가장자리처럼 픽셀이 맞닿습니다"
+
+"Animations" = "애니메이션"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "현재 모니터"
+
+"Current Monitor ({n} Hz)" = "현재 모니터 ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "녹화 중인 모니터"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "초당 프레임 수. 화면 주사율보다 높으면 프레임이 반복되고 파일이 커집니다"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다: 이 애니메이션은 50으로 만들어집니다. WebP와 APNG는 모든 속도를 지원합니다"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF는 초당 최대 50프레임까지 재생됩니다. WebP와 APNG는 모든 속도를 지원합니다"

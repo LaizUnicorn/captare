@@ -188,6 +188,39 @@ mod tests {
         v
     }
 
+    /// Every frame rate a recording can have (up to 240): each encoder takes it and the file
+    /// says it.
+    #[test]
+    fn every_frame_rate_is_encoded() {
+        let dir = std::env::temp_dir().join(format!("captare-fps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (256u32, 144u32);
+        for fps in [15u32, 24, 30, 60, 120, 144, 165, 240] {
+            for (kind, format, name) in [(Kind::X264, Format::Mp4 { faststart: true }, "a.mp4"), (Kind::X265, Format::Mp4 { faststart: false }, "b.mp4"), (Kind::Vp9, Format::WebM, "c.webm")] {
+                let s = Settings {
+                    kind,
+                    width: w,
+                    height: h,
+                    fps,
+                    quality: if kind == Kind::Vp9 { 30 } else { 23 },
+                    preset: "veryfast".into(),
+                    realtime: true,
+                    cpu_used: 8,
+                    gop: if kind == Kind::Vp9 { None } else { Some(fps * 2) },
+                    container: Container::of(format),
+                };
+                let path = dir.join(format!("{fps}-{name}"));
+                let mut o = Output::new(&path, format, w, h, fps, Some(Encoder::new(&s).unwrap_or_else(|e| panic!("{kind:?} at {fps} fps: {e:#}")))).unwrap();
+                for i in 0..12 {
+                    o.write(&picture(w, h, i), i as i64).unwrap();
+                }
+                assert_eq!(o.finish().unwrap(), 12, "{kind:?} at {fps} fps");
+                assert_eq!(packets(path.to_str().unwrap()).len(), 12, "{kind:?} at {fps} fps");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Our encoder + muxer against ffmpeg encoding the same pictures with Captare's
     /// recording arguments.
     #[test]

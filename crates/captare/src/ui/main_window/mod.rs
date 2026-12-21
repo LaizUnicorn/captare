@@ -8,9 +8,9 @@ use gpui::AppContext as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use captare_core::config::{CaptureBackend, HotkeyBackend, ImageFormat, ImportMetadata, MagnifierShape, Theme as ThemePref, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureBackend, HotkeyBackend, ImportMetadata, Theme as ThemePref};
 use captare_core::history::{EntryKind, HistoryEntry, HistoryQuery};
-use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, HotkeyAction, Workflow};
+use captare_core::{CaptureKind, Config, HotkeyAction, Workflow};
 use captare_upload::{DataKind, FieldKind};
 use gpui::{AnyWindowHandle, App, Context, ElementId, ExternalPaths, Global, MouseButton, ScrollHandle, SharedString, Window, div, img, prelude::*, px};
 
@@ -26,7 +26,8 @@ mod history;
 mod menus;
 mod pages;
 pub use pages::custom_uploaders::import_paths as import_uploaders;
-pub(crate) use pages::workflows::{action_icon, same_group};
+pub(crate) use pages::setting_rows;
+pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_group, set_row_task, shortcuts_changed};
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
@@ -354,6 +355,19 @@ pub fn refresh_history(cx: &mut App) {
 /// Text typed into a settings field is not saved yet.
 static SAVE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Save what was typed into settings fields, at most every 600 ms.
+pub(crate) fn save_soon(cx: &mut App) {
+    if SAVE_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Not tied to a window: it may be closed before the time is up.
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(600)).await;
+        cx.update(flush_edits);
+    })
+    .detach();
+}
+
 /// Save what was typed into settings fields, if anything waits to be saved.
 pub fn flush_edits(cx: &mut App) {
     if !SAVE_PENDING.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -457,14 +471,6 @@ enum MenuKey {
 /// Settings drop-downs that pick one value from a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChoiceMenu {
-    /// Where notification pop-ups appear.
-    Placement,
-    /// The notification pop-up's click action: 0 left, 1 right, 2 middle button.
-    Click(u8),
-    /// A workflow's destination: workflow index, 0 image, 1 text, 2 file, 3 URL shortener.
-    WorkflowDest(u16, u8),
-    /// A workflow's fallback destinations for a kind (same numbering): ticks add or remove.
-    WorkflowFallback(u16, u8),
     /// The format of new archives.
     ArchiveFormat,
     /// Where backups go.
@@ -473,8 +479,6 @@ enum ChoiceMenu {
     TrayClick(u8),
     /// Add a button to one of the rows of buttons.
     AddAction(ActionList),
-    /// A workflow's image effects preset.
-    WorkflowEffects(u16),
 }
 
 /// The rows of action buttons that Settings edits.
@@ -522,7 +526,7 @@ fn all_nav_items() -> Vec<(Nav, &'static str, &'static str)> {
         (Nav::Sep, "", ""),
         (Nav::Page(Page::Effects), "effects", tr("Image Effects…")),
         (Nav::Page(Page::Settings), "settings", tr("Application Settings…")),
-        (Nav::Page(Page::Tasks), "tasks", tr("Task Settings…")),
+        (Nav::Call(|cx| crate::ui::task_settings::open(None, cx)), "tasks", tr("Task Settings…")),
         (Nav::Page(Page::Workflows), "keyboard", tr("Hotkey Settings…")),
         (Nav::Page(Page::Destinations), "cloud", tr("Destination Settings…")),
         (Nav::Page(Page::CustomUploaders), "file", tr("Custom Uploaders…")),
@@ -804,19 +808,6 @@ impl MainWindow {
         .detach();
     }
 
-    /// Persist config changes made from text fields at most every 600 ms.
-    fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if SAVE_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return;
-        }
-        // Not tied to the window: it may be closed before the time is up.
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(Duration::from_millis(600)).await;
-            cx.update(flush_edits);
-        })
-        .detach();
-    }
-
     /// A text field bound to a config string. Edits update the in-memory config
     /// immediately and are saved shortly after.
     fn bound_text(
@@ -831,7 +822,7 @@ impl MainWindow {
         let (edited, el) = edited_text_field(ElementId::Name(key.to_string().into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             set(&mut AppState::get_mut(cx).config, now);
-            self.schedule_save(cx);
+            save_soon(cx);
         }
         // Folders and templates can be longer than the field: all of it on hover.
         if current.chars().count() > 24 {
@@ -845,7 +836,7 @@ impl MainWindow {
         let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder.into(), window, cx);
         if let Some(now) = edited {
             AppState::get_mut(cx).secrets.set_typed(key, now);
-            self.schedule_save(cx);
+            save_soon(cx);
         }
         el.into_any_element()
     }
@@ -901,8 +892,6 @@ impl Render for MainWindow {
             Page::Tools => self.page_tools(&t, cx),
             Page::History => self.page_history(&t, window, cx),
             Page::Workflows => self.page_workflows(&t, window, cx),
-            Page::Tasks => self.page_tasks(&t, window, cx),
-            Page::AfterUpload => self.page_after_upload(&t, window, cx),
             Page::Destinations => self.page_destinations(&t, window, cx),
             Page::CustomUploaders => self.page_custom_uploaders(&t, window, cx),
             Page::Effects => self.page_effects(&t, window, cx),

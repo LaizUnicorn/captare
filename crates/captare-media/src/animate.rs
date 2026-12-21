@@ -79,9 +79,10 @@ impl Iterator for AtFps {
     }
 }
 
-/// Make `output` from the lossless recording `input`, `fps` pictures a second (1-50).
+/// Make `output` from the lossless recording `input`, `fps` pictures a second (GIF 1-50:
+/// its delays are hundredths of a second; WebP and APNG 1-240).
 pub fn animate(input: &Path, output: &Path, kind: Animation, fps: u32) -> Result<()> {
-    let fps = fps.clamp(1, 50);
+    let fps = fps.clamp(1, if matches!(kind, Animation::Gif) { 50 } else { 240 });
     let r = LosslessReader::open(input)?;
     let (w, h) = (r.width, r.height);
     drop(r);

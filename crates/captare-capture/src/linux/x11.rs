@@ -93,7 +93,9 @@ impl X11Backend {
             if phys.is_empty() {
                 continue;
             }
-            out.push((self.monitor(name, phys, m.primary), phys));
+            let mut mon = self.monitor(name, phys, m.primary);
+            mon.refresh_mhz = m.outputs.first().and_then(|o| self.output_refresh_mhz(*o)).unwrap_or(0);
+            out.push((mon, phys));
         }
         // Xinerama-only multi-head (Xephyr/Xvfb `+xinerama`, some VNC and NVIDIA setups):
         // RandR reports one output while Xinerama knows every screen.
@@ -112,6 +114,24 @@ impl X11Backend {
             out[0].0.primary = true;
         }
         out
+    }
+
+    /// The refresh rate of an output's current mode in mHz (dot clock / total pixels).
+    fn output_refresh_mhz(&self, output: x11rb::protocol::randr::Output) -> Option<u32> {
+        use x11rb::protocol::randr::{ConnectionExt as _, ModeFlag};
+        let res = self.conn.randr_get_screen_resources_current(self.root).ok()?.reply().ok()?;
+        let crtc = self.conn.randr_get_output_info(output, res.config_timestamp).ok()?.reply().ok()?.crtc;
+        let mode = self.conn.randr_get_crtc_info(crtc, res.config_timestamp).ok()?.reply().ok()?.mode;
+        let m = res.modes.iter().find(|m| m.id == mode)?;
+        let mut pixels = m.htotal as u64 * m.vtotal as u64;
+        let flags = u32::from(m.mode_flags);
+        if flags & u32::from(ModeFlag::DOUBLE_SCAN) != 0 {
+            pixels *= 2;
+        }
+        if flags & u32::from(ModeFlag::INTERLACE) != 0 {
+            pixels /= 2;
+        }
+        (pixels > 0).then(|| (m.dot_clock as u64 * 1000 / pixels) as u32).filter(|r| *r > 0)
     }
 
     /// Physical rectangles of the Xinerama screens (empty when Xinerama is inactive).

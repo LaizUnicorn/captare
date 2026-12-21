@@ -109,7 +109,7 @@
 # crates/captare/src/app.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Upload Files" = "Upload Files"
 
-# crates/captare/src/app.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
 "File dialog failed" = "File dialog failed"
 
 # crates/captare/src/app.rs
@@ -353,7 +353,7 @@
 # crates/captare/src/menu_model.rs
 "Text Capture (OCR)…" = "Text Capture (OCR)…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show Cursor" = "Show Cursor"
 
 # crates/captare/src/menu_model.rs
@@ -428,7 +428,7 @@
 # crates/captare/src/menu_model.rs
 "Scan QR Code in Region…" = "Scan QR Code in Region…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "System" = "System"
 
 # crates/captare/src/menu_model.rs
@@ -443,7 +443,7 @@
 # crates/captare/src/menu_model.rs
 "Monitor Test…" = "Monitor Test…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Images" = "Images"
 
 # crates/captare/src/menu_model.rs
@@ -497,7 +497,7 @@
 # crates/captare/src/menu_model.rs
 "Strip Metadata…" = "Strip Metadata…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/mod.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Video" = "Video"
 
 # crates/captare/src/menu_model.rs
@@ -563,7 +563,7 @@
 # crates/captare/src/menu_model.rs
 "File Uploader" = "File Uploader"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "URL Shortener" = "URL Shortener"
 
 # crates/captare/src/menu_model.rs
@@ -575,16 +575,16 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Custom Uploaders…" = "Custom Uploaders…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "Capture" = "Capture"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Workflows" = "Workflows"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Tools" = "Tools"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
@@ -593,13 +593,13 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
 "After Upload Tasks" = "After Upload Tasks"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Destinations" = "Destinations"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
 "Application Settings…" = "Application Settings…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Task Settings…" = "Task Settings…"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -611,7 +611,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Enable Hotkeys" = "Enable Hotkeys"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
 "Screenshots Folder…" = "Screenshots Folder…"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs
@@ -650,7 +650,7 @@
 # crates/captare/src/menu_model.rs
 "Region" = "Region"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Screen"
 
 # crates/captare/src/menu_model.rs
@@ -662,7 +662,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "History" = "History"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ops.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/ops.rs, captare-upload: uploader setting (Destination Settings)
 "Folder" = "Folder"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -689,7 +689,7 @@
 # crates/captare/src/pipeline.rs
 "Save Screenshot" = "Save Screenshot"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects)
 "Image" = "Image"
 
 # crates/captare/src/pipeline.rs
@@ -743,13 +743,13 @@
 # crates/captare/src/pipeline.rs
 "Screenshot copied to clipboard" = "Screenshot copied to clipboard"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs
 "Open" = "Open"
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/main_window/history.rs
 "Annotate" = "Annotate"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show in Folder" = "Show in Folder"
 
 # crates/captare/src/pipeline.rs
@@ -759,7 +759,7 @@
 "No custom actions enabled" = "No custom actions enabled"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Add or enable one under Actions."
+"Add or turn one on in Task Settings, under Actions." = "Add or turn one on in Task Settings, under Actions."
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/entry_menu.rs
 "Custom action failed" = "Custom action failed"
@@ -962,10 +962,10 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/dialogs.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/tools_more/video.rs
 "Videos" = "Videos"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Files" = "Files"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Text" = "Text"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
@@ -1028,7 +1028,7 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "Date" = "Date"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Name" = "Name"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
@@ -1251,10 +1251,10 @@
 # crates/captare/src/ui/editor/dialogs.rs
 "Current Size: {w} × {h} px · Annotations are scaled too" = "Current Size: {w} × {h} px · Annotations are scaled too"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/overlay/toolbar.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Width" = "Width"
 
-# crates/captare/src/ui/editor/dialogs.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Height" = "Height"
 
 # crates/captare/src/ui/editor/dialogs.rs, captare-core: image effect parameter (Image Effects)
@@ -1419,7 +1419,7 @@
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects)
 "Flip Vertical" = "Flip Vertical"
 
-# crates/captare/src/ui/editor/menus.rs
+# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/task_settings/mod.rs
 "Effects" = "Effects"
 
 # crates/captare/src/ui/editor/menus.rs
@@ -1521,7 +1521,7 @@
 # crates/captare/src/ui/editor/menus.rs
 "Loading Fonts…" = "Loading Fonts…"
 
-# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools_more/bgremove.rs
+# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/bgremove.rs
 "Auto" = "Auto"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: ImageEffect::name (Image Effects)
@@ -1743,7 +1743,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Both" = "Both"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/widgets.rs
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/widgets.rs
 "None" = "None"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -1797,7 +1797,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Shadow Options…" = "Shadow Options…"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "Automatic" = "Automatic"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -1821,7 +1821,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Edge Size" = "Edge Size"
 
-# crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+# crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/task_settings/actions.rs
 "Edit" = "Edit"
 
 # crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
@@ -1947,13 +1947,13 @@
 # crates/captare/src/ui/effects.rs
 "No effects yet. Add one below." = "No effects yet. Add one below."
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/actions.rs
 "Move Up" = "Move Up"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Move Down" = "Move Down"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ui.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/ui.rs
 "Remove" = "Remove"
 
 # crates/captare/src/ui/effects.rs
@@ -2334,10 +2334,10 @@
 # crates/captare/src/ui/entry_menu.rs
 "Trim GIF" = "Trim GIF"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Beautify Image" = "Beautify Image"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterCaptureTask (after-capture tasks)
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: AfterCaptureTask (after-capture tasks)
 "Add Image Effects" = "Add Image Effects"
 
 # crates/captare/src/ui/entry_menu.rs
@@ -2361,7 +2361,7 @@
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus), captare-core: AfterUploadTask (after-upload tasks)
 "Shorten URL" = "Shorten URL"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Share URL"
 
 # crates/captare/src/ui/entry_menu.rs
@@ -2409,7 +2409,7 @@
 # crates/captare/src/ui/entry_menu.rs
 "Image Dimensions" = "Image Dimensions"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_windows.rs
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/task_windows.rs
 "File Name" = "File Name"
 
 # crates/captare/src/ui/entry_menu.rs
@@ -2917,7 +2917,7 @@
 # crates/captare/src/ui/main_window/pages/about.rs
 "Files and Folders" = "Files and Folders"
 
-# crates/captare/src/ui/main_window/pages/about.rs
+# crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/task_settings/pages.rs
 "Screenshots Folder" = "Screenshots Folder"
 
 # crates/captare/src/ui/main_window/pages/about.rs
@@ -2926,55 +2926,55 @@
 # crates/captare/src/ui/main_window/pages/about.rs
 "History Database" = "History Database"
 
-# crates/captare/src/ui/main_window/pages/about.rs
+# crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Thumbnails" = "Thumbnails"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Pick what to capture. Every action can also be bound to a global shortcut." = "Pick what to capture. Every action can also be bound to a global shortcut."
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Screenshot" = "Screenshot"
 
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Screen Recording" = "Screen Recording"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Capture Delay" = "Capture Delay"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "Wait before capturing (for menus and tooltips)" = "Wait before capturing (for menus and tooltips)"
 
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "1 s" = "1 s"
 
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "3 s" = "3 s"
 
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "5 s" = "5 s"
 
-# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "10 s" = "10 s"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show Mouse Cursor" = "Show Mouse Cursor"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Magnifier in Region Selection" = "Magnifier in Region Selection"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Snap Selection to Windows" = "Snap Selection to Windows"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Quick Action Toolbar" = "Quick Action Toolbar"
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show copy / save / upload / annotate buttons under the selection" = "Show copy / save / upload / annotate buttons under the selection"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
 "Send files, text and links to your configured destinations." = "Send files, text and links to your configured destinations."
 
-# crates/captare/src/ui/main_window/pages/actions.rs
+# crates/captare/src/ui/main_window/pages/actions.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
 "Actions" = "Actions"
 
 # crates/captare/src/ui/main_window/pages/actions.rs
@@ -3007,7 +3007,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "1 Year" = "1 Year"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "Format"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -3019,13 +3019,13 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Higher is smaller and slower; nothing is lost at any level" = "Higher is smaller and slower; nothing is lost at any level"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fast" = "Fast"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "Normal" = "Normal"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/pages.rs
 "Best" = "Best"
 
 # crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs
@@ -3616,7 +3616,7 @@
 # crates/captare/src/ui/main_window/pages/destinations.rs
 "Sign in…" = "Sign in…"
 
-# crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
 "Browse…" = "Browse…"
 
 # crates/captare/src/ui/main_window/pages/destinations.rs
@@ -3673,7 +3673,7 @@
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Preset name" = "Preset name"
 
-# crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/task_windows.rs
+# crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/task_windows.rs
 "After Capture" = "After Capture"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
@@ -3688,7 +3688,7 @@
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Edit…" = "Edit…"
 
-# crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/workflows.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+# crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Image Effects" = "Image Effects"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
@@ -3734,18 +3734,15 @@
 "Cannot import presets: {error}" = "Cannot import presets: {error}"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Software" = "Software"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "Not available" = "Not available"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Invalid proxy: {error}" = "Invalid proxy: {error}"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "General" = "General"
 
-# crates/captare/src/ui/main_window/pages/settings.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-upload: uploader setting (Destination Settings)
 "Language" = "Language"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -3810,21 +3807,6 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "{desktop} doesn't run autostart entries by itself. Add this to {file}:" = "{desktop} doesn't run autostart entries by itself. Add this to {file}:"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications" = "Notifications"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Desktop notifications after captures, uploads and errors" = "Desktop notifications after captures, uploads and errors"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none." = "No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none."
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Sounds" = "Sounds"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Play a sound when a capture or upload finishes" = "Play a sound when a capture or upload finishes"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead" = "Register the shortcuts from Hotkey Settings, or bind `captare <action>` in your desktop instead"
@@ -3919,131 +3901,11 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Capture backend unavailable" = "Capture backend unavailable"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Window Decorations" = "Window Decorations"
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
+"Task Settings" = "Task Settings"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Include the title bar when capturing windows" = "Include the title bar when capturing windows"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Shadow" = "Window Shadow"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Include the window's drop shadow in window captures (KDE Plasma)" = "Include the window's drop shadow in window captures (KDE Plasma)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Shutter Sound" = "Shutter Sound"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Play a camera sound after each capture (when Sounds is on)" = "Play a camera sound after each capture (when Sounds is on)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Capture Animation" = "Capture Animation"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Briefly flash what was captured (full screen, monitor and window captures)" = "Briefly flash what was captured (full screen, monitor and window captures)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Crosshair" = "Crosshair"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Magnifier Shape" = "Magnifier Shape"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Square" = "Square"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Circle" = "Circle"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Magnifier Grid" = "Magnifier Grid"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Magnifier Zoom" = "Magnifier Zoom"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Selection Info" = "Selection Info"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Annotation Toolbar" = "Annotation Toolbar"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Show drawing tools while selecting a region" = "Show drawing tools while selecting a region"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Multiple Regions" = "Multiple Regions"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Hold Ctrl to add regions; they are combined" = "Hold Ctrl to add regions; they are combined"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Preset Sizes" = "Preset Sizes"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Capture on Mouse Release" = "Capture on Mouse Release"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Only when the annotation toolbar and the quick action toolbar are off" = "Only when the annotation toolbar and the quick action toolbar are off"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Video Format" = "Video Format"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Animated Format" = "Animated Format"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Encoder" = "Encoder"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Video Codec" = "Video Codec"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"H.265 makes smaller files; some players and sites cannot play it" = "H.265 makes smaller files; some players and sites cannot play it"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Quality" = "Quality"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Lower is better and makes bigger files (0-51, 23 by default)" = "Lower is better and makes bigger files (0-51, 23 by default)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Frame Rate" = "Frame Rate"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Animated Frame Rate" = "Animated Frame Rate"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Countdown" = "Countdown"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
-"Off" = "Off"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Time Limit" = "Time Limit"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Stop and save after this long; the bar counts down" = "Stop and save after this long; the bar counts down"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"System Audio" = "System Audio"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Videos only: GIF, WebP and APNG have no sound" = "Videos only: GIF, WebP and APNG have no sound"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Microphone" = "Microphone"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Save Recordings To" = "Save Recordings To"
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "How captures, recordings, uploads and notifications work, for all of them or for one hotkey"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Uploads & Privacy"
@@ -4053,24 +3915,6 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed." = "GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed."
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Random File Names" = "Random File Names"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Do not reveal local file names to hosts" = "Do not reveal local file names to hosts"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Shorten Copied Links" = "Shorten Copied Links"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Uploading a URL from the clipboard shortens it" = "Uploading a URL from the clipboard shortens it"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Upload Clipboard Text as File" = "Upload Clipboard Text as File"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Send copied text to the file destination as a .txt file instead of the text destination" = "Send copied text to the file destination as a .txt file instead of the text destination"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Simultaneous Uploads" = "Simultaneous Uploads"
@@ -4104,6 +3948,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Try again after a short pause before reporting a failure" = "Try again after a short pause before reporting a failure"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
+"Off" = "Off"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Ask Before Uploading Many Files"
@@ -4172,193 +4019,25 @@
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Text Recognition" = "Text Recognition"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"OCR Languages" = "OCR Languages"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Tesseract is not installed" = "Tesseract is not installed"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Tesseract language codes joined with +, e.g. eng+deu" = "Tesseract language codes joined with +, e.g. eng+deu"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Invalid: use lowercase codes joined with +, e.g. eng+deu" = "Invalid: use lowercase codes joined with +, e.g. eng+deu"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Copy Text to Clipboard" = "Copy Text to Clipboard"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Show Result Window" = "Show Result Window"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Shows the text to review, copy or search" = "Shows the text to review, copy or search"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Single Line" = "Single Line"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Read the selection as one line of text" = "Read the selection as one line of text"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "Open Config Folder" = "Open Config Folder"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Reload Config" = "Reload Config"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "Search settings" = "Search settings"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "No settings match your search." = "No settings match your search."
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"File Naming" = "File Naming"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Organize Folders" = "Organize Folders"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Subfolder" = "Subfolder"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"After Upload" = "After Upload"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Link Format" = "Link Format"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Notification Text" = "Notification Text"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Rewrite Links Matching" = "Rewrite Links Matching"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Force HTTPS" = "Force HTTPS"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Shorten Long Links" = "Shorten Long Links"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/tasks.rs
-"Your Copy Formats" = "Your Copy Formats"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "On Other Pages" = "On Other Pages"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/scroll_capture.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
-"Scrolling Capture" = "Scrolling Capture"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Scroll Automatically" = "Scroll Automatically"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare scrolls the area; off: you scroll it and the capture follows"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Not available on this system: you scroll the area and the capture follows" = "Not available on this system: you scroll the area and the capture follows"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Start at the Top" = "Start at the Top"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Scroll Amount" = "Scroll Amount"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Mouse wheel steps between frames" = "Mouse wheel steps between frames"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Wait Between Frames" = "Wait Between Frames"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Give slow pages longer to settle" = "Give slow pages longer to settle"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Use the Real Mouse Wheel" = "Use the Real Mouse Wheel"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "For programs that ignore scrolling from outside; the pointer moves over the area while it runs"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Most Frames" = "Most Frames"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Show the Result First" = "Show the Result First"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Check the stitched image before the after-capture tasks" = "Check the stitched image before the after-capture tasks"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
-"Style" = "Style"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "This desktop cannot place Captare's pop-ups, so its own notifications are used"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Captare" = "Captare"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
-"Position" = "Position"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Main Screen" = "Main Screen"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Screen with the Pointer" = "Screen with the Pointer"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Close by Itself" = "Close by Itself"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Off: it stays until clicked" = "Off: it stays until clicked"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Shown For" = "Shown For"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Seconds before it fades; it stays while the pointer is over it" = "Seconds before it fades; it stays while the pointer is over it"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Fade Out" = "Fade Out"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Left Click" = "Left Click"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Right Click" = "Right Click"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Middle Click" = "Middle Click"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Quiet During Full Screen" = "Quiet During Full Screen"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"No notifications while a game, video or presentation fills the screen (errors still show)" = "No notifications while a game, video or presentation fills the screen (errors still show)"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Show a Test Notification" = "Show a Test Notification"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Test notification" = "Test notification"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"This is how Captare's notifications look." = "This is how Captare's notifications look."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System ({theme})" = "System ({theme})"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Add Button" = "Add Button"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Move to Screenshots Folder" = "Move to Screenshots Folder"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Stop Watching" = "Stop Watching"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Icon Style" = "Icon Style"
@@ -4369,11 +4048,17 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
 "Monochrome" = "Monochrome"
 
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Left Click" = "Left Click"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Double Click" = "Double Click"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "Triple Click"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Middle Click" = "Middle Click"
 
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tray_menu.rs
 "Tray Menu Buttons" = "Tray Menu Buttons"
@@ -4395,30 +4080,6 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "A line separates different kinds of actions" = "A line separates different kinds of actions"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
-"Screen Color Picker" = "Screen Color Picker"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Copy Format" = "Copy Format"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/color_picker.rs
-"Decimal" = "Decimal"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Watch Folders" = "Watch Folders"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"New files appearing in these folders are uploaded automatically." = "New files appearing in these folders are uploaded automatically."
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Add Folder…" = "Add Folder…"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Watch Folder" = "Watch Folder"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Cannot open the folder dialog" = "Cannot open the folder dialog"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Export and Import" = "Export and Import"
@@ -4454,21 +4115,6 @@
 "Secrets (API keys, tokens) are never exported." = "Secrets (API keys, tokens) are never exported."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Recognizer" = "Recognizer"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR is built in; Tesseract must be installed and knows more languages"
-
-# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
-"Windows" = "Windows"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"My Languages" = "My Languages"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
-"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "Show in Explorer's Right-Click Menu" = "Show in Explorer's Right-Click Menu"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4498,95 +4144,11 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "System Default" = "System Default"
 
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/tray_menu.rs
-"Recording" = "Recording"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Uploads" = "Uploads"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "History & Storage" = "History & Storage"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "What happens after each capture, in order. Workflows can override these."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Group screenshots into a folder per month, per week inside each month, or per year" = "Group screenshots into a folder per month, per week inside each month, or per year"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Month" = "Month"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Week" = "Week"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Year" = "Year"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"%y year · %mo month · %wy week · %d day" = "%y year · %mo month · %wy week · %d day"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"%pn program · %h %mi %s time · %ra random · %t window title · %i counter" = "%pn program · %h %mi %s time · %ra random · %t window title · %i counter"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Add Image Effects\" task" = "Effect preset used by the \"Add Image Effects\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Effect preset used by the \"Beautify Image\" task" = "Effect preset used by the \"Beautify Image\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after a file is uploaded, in order." = "What happens after a file is uploaded, in order."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Used by the \"Shorten URL\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Change…"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Service opened by the \"Share URL\" task" = "Service opened by the \"Share URL\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Over {n} characters" = "Over {n} characters"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs, crates/captare/src/ui/main_window/pages/workflows.rs
-"Copied to the Clipboard" = "Copied to the Clipboard"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Copy URL to Clipboard\" task" = "By the \"Copy URL to Clipboard\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Opened" = "Opened"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"By the \"Open URL\" task" = "By the \"Open URL\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"A regular expression; leave empty to keep links as they are" = "A regular expression; leave empty to keep links as they are"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Not a valid regular expression: {e}" = "Not a valid regular expression: {e}"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Replace With" = "Replace With"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"$1, $2… put back what the groups matched" = "$1, $2… put back what the groups matched"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Turn http:// links into https://" = "Turn http:// links into https://"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Shorten links longer than this even without the \"Shorten URL\" task" = "Shorten links longer than this even without the \"Shorten URL\" task"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Extra \"Copy\" choices in History and the After Upload window, with the same variables."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Add Format" = "Add Format"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Screen Capture" = "Screen Capture"
@@ -4615,7 +4177,7 @@
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "No hotkey" = "No hotkey"
 
-# crates/captare/src/ui/main_window/pages/workflows.rs
+# crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/pages.rs
 "Another workflow has this name: shortcuts and `workflow:<name>` run the first one." = "Another workflow has this name: shortcuts and `workflow:<name>` run the first one."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -4691,9 +4253,6 @@
 "{keys} can't be used as a hotkey. Try another key." = "{keys} can't be used as a hotkey. Try another key."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Enabled" = "Enabled"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "{desktop} doesn't let apps register global shortcuts. Add the lines below to your {desktop} configuration." = "{desktop} doesn't let apps register global shortcuts. Add the lines below to your {desktop} configuration."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -4736,63 +4295,6 @@
 "No enabled workflow has a shortcut yet; this example binds Print to region capture." = "No enabled workflow has a shortcut yet; this example binds Print to region capture."
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Custom Task Settings"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "This workflow's own tasks"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Uses After Capture / After Upload settings"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "No delay"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "After capture"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "After upload"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Fallbacks When an Upload Fails" = "Fallbacks When an Upload Fails"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Own Screenshots Folder"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Own settings" = "Own settings"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Same as the global settings"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs, captare-core: image effect parameter (Image Effects)
-"Image File" = "Image File"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/tools_extra/ui.rs
-"JPEG Quality" = "JPEG Quality"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Remove Private Metadata" = "Remove Private Metadata"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Window Borders"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Clipboard Text as a File"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Notifications and Sounds"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"{name} (not set up)" = "{name} (not set up)"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"{name} (fallback {n})" = "{name} (fallback {n})"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No Fallbacks" = "No Fallbacks"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Registered" = "Registered"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
@@ -4800,6 +4302,9 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Same shortcut as \"{name}\": only one of them will work." = "Same shortcut as \"{name}\": only one of them will work."
+
+# crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/tray_menu.rs
+"Recording" = "Recording"
 
 # crates/captare/src/ui/main_window/sidebar.rs
 "Uploading to {host}…" = "Uploading to {host}…"
@@ -5029,8 +4534,647 @@
 # crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"
 
+# crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Scrolling Capture" = "Scrolling Capture"
+
 # crates/captare/src/ui/scroll_capture.rs
 "Cannot open the Scrolling Capture window" = "Cannot open the Scrolling Capture window"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programs run on each capture by the \"Run Custom Actions\" task, in this order."
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Unnamed Action" = "Unnamed Action"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Add Action" = "Add Action"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page."
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Program or full path" = "Program or full path"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Choose a Program" = "Choose a Program"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Program" = "Program"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"This program was not found." = "This program was not found."
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Arguments" = "Arguments"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces."
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Only for These Files" = "Only for These Files"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"File types such as png, jpg; empty for all" = "File types such as png, jpg; empty for all"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Output File Type" = "Output File Type"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"The type of the new file named by $output, if the program writes one" = "The type of the new file named by $output, if the program writes one"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"New files appearing in these folders are uploaded automatically." = "New files appearing in these folders are uploaded automatically."
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Watch Folders" = "Watch Folders"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Add Folder…" = "Add Folder…"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Include Subfolders" = "Include Subfolders"
+
+# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Move to Screenshots Folder" = "Move to Screenshots Folder"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Stop Watching" = "Stop Watching"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Watch Folder" = "Watch Folder"
+
+# crates/captare/src/ui/task_settings/actions.rs
+"Cannot open the folder dialog" = "Cannot open the folder dialog"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{name} (not set up)" = "{name} (not set up)"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{name} (fallback {n})" = "{name} (fallback {n})"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"No Fallbacks" = "No Fallbacks"
+
+# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"{n} fps" = "{n} fps"
+
+# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Current Monitor" = "Current Monitor"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{n} Hz" = "{n} Hz"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"The one being recorded" = "The one being recorded"
+
+# crates/captare/src/ui/task_settings/menus.rs
+"{name}: {n} fps" = "{name}: {n} fps"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Task" = "Task"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Hotkey" = "Hotkey"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"After Upload" = "After Upload"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"File Naming" = "File Naming"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Notifications" = "Notifications"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Image File" = "Image File"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Region Selection" = "Region Selection"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Text Recognition" = "Text Recognition"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Link Format" = "Link Format"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Notification Text" = "Notification Text"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Rewrite Links Matching" = "Rewrite Links Matching"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Force HTTPS" = "Force HTTPS"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shorten Long Links" = "Shorten Long Links"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Your Copy Formats" = "Your Copy Formats"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Fallbacks When an Upload Fails" = "Fallbacks When an Upload Fails"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Organize Folders" = "Organize Folders"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Subfolder" = "Subfolder"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Next Counter Number" = "Next Counter Number"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Style" = "Style"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
+"Position" = "Position"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shown For" = "Shown For"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Fade Out" = "Fade Out"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Right Click" = "Right Click"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sounds" = "Sounds"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"PNG Compression" = "PNG Compression"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/ui.rs
+"JPEG Quality" = "JPEG Quality"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Use Another Format for Large Images" = "Use Another Format for Large Images"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Remove Private Metadata" = "Remove Private Metadata"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Effect Presets" = "Effect Presets"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Window Decorations" = "Window Decorations"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Window Shadow" = "Window Shadow"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shutter Sound" = "Shutter Sound"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Capture Animation" = "Capture Animation"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Capture on Mouse Release" = "Capture on Mouse Release"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Annotation Toolbar" = "Annotation Toolbar"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Multiple Regions" = "Multiple Regions"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Preset Sizes" = "Preset Sizes"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Dim the Screen" = "Dim the Screen"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Crosshair" = "Crosshair"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Selection Info" = "Selection Info"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Magnifier Shape" = "Magnifier Shape"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Magnifier Grid" = "Magnifier Grid"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Magnifier Zoom" = "Magnifier Zoom"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Screen Color Picker" = "Screen Color Picker"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Countdown" = "Countdown"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Time Limit" = "Time Limit"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Save Recordings To" = "Save Recordings To"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Video Format" = "Video Format"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Video Codec" = "Video Codec"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Encoder" = "Encoder"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Quality" = "Quality"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Frame Rate" = "Frame Rate"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"System Audio" = "System Audio"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Microphone" = "Microphone"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Animated Format" = "Animated Format"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Animated Frame Rate" = "Animated Frame Rate"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Scroll Automatically" = "Scroll Automatically"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Start at the Top" = "Start at the Top"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Scroll Amount" = "Scroll Amount"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Wait Between Frames" = "Wait Between Frames"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Use the Real Mouse Wheel" = "Use the Real Mouse Wheel"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Most Frames" = "Most Frames"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Show the Result First" = "Show the Result First"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Recognizer" = "Recognizer"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"OCR Languages" = "OCR Languages"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Copy Text to Clipboard" = "Copy Text to Clipboard"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Show Result Window" = "Show Result Window"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Single Line" = "Single Line"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Random File Names" = "Random File Names"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shorten Copied Links" = "Shorten Copied Links"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Upload Clipboard Text as File" = "Upload Clipboard Text as File"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Task Settings for {hotkey}" = "Task Settings for {hotkey}"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Use Own Settings for This Hotkey" = "Use Own Settings for This Hotkey"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Changes here apply to this hotkey only" = "Changes here apply to this hotkey only"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Uses the default task settings" = "Uses the default task settings"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Own settings" = "Own settings"
+
+# crates/captare/src/ui/task_settings/mod.rs
+"This hotkey was removed." = "This hotkey was removed."
+
+# crates/captare/src/ui/task_settings/mod.rs
+"Search Results" = "Search Results"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Software" = "Software"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Current Monitor ({n} Hz)" = "Current Monitor ({n} Hz)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Week" = "Week"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"What this hotkey does" = "What this hotkey does"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Shortcut" = "Shortcut"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Change it in Hotkey Settings" = "Change it in Hotkey Settings"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Enabled" = "Enabled"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "Pages with a dot have settings of their own for this hotkey. All others use the default task settings."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"What happens after each capture, in order." = "What happens after each capture, in order."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"No custom action is turned on. Add one on the Actions page." = "No custom action is turned on. Add one on the Actions page."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"What happens after a file is uploaded, in order." = "What happens after a file is uploaded, in order."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Over {n} characters" = "Over {n} characters"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line." = "$result is the short link, else the link, else the file. Also: $url, $shorturl, $thumbnailurl, $deletionurl, $filepath, $filename, $filenamenoext, $folderpath, $foldername, $uploadtime, the date codes of file names, and %n for a new line."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Copied to the Clipboard" = "Copied to the Clipboard"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"By the \"Copy URL to Clipboard\" task" = "By the \"Copy URL to Clipboard\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Opened" = "Opened"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"By the \"Open URL\" task" = "By the \"Open URL\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"A regular expression; leave empty to keep links as they are" = "A regular expression; leave empty to keep links as they are"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Not a valid regular expression: {e}" = "Not a valid regular expression: {e}"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Replace With" = "Replace With"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"$1, $2… put back what the groups matched" = "$1, $2… put back what the groups matched"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Turn http:// links into https://" = "Turn http:// links into https://"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Shorten links longer than this even without the \"Shorten URL\" task" = "Shorten links longer than this even without the \"Shorten URL\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Service" = "Service"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Service opened by the \"Share URL\" task" = "Service opened by the \"Share URL\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Extra \"Copy\" choices in History and the After Upload window, with the same variables."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Add Format" = "Add Format"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Accounts and Servers" = "Accounts and Servers"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sign in and set up destinations in Destination Settings" = "Sign in and set up destinations in Destination Settings"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Group screenshots into a folder per month, per week inside each month, or per year" = "Group screenshots into a folder per month, per week inside each month, or per year"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Month" = "Month"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Year" = "Year"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"%y year · %mo month · %wy week · %d day" = "%y year · %mo month · %wy week · %d day"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"%pn program · %h %mi %s time · %ra random · %t window title · %i counter" = "%pn program · %h %mi %s time · %ra random · %t window title · %i counter"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"What %i stands for in the next file name" = "What %i stands for in the next file name"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Show a Test Notification" = "Show a Test Notification"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Test notification" = "Test notification"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"This is how Captare's notifications look." = "This is how Captare's notifications look."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Desktop notifications after captures, uploads and errors" = "Desktop notifications after captures, uploads and errors"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none." = "No notification server is running, so notifications can't be shown; errors open in a window instead. Install one (dunst, mako or swaync) if your desktop has none."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"This desktop cannot place Captare's pop-ups, so its own notifications are used" = "This desktop cannot place Captare's pop-ups, so its own notifications are used"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Captare" = "Captare"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Main Screen" = "Main Screen"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Screen with the Pointer" = "Screen with the Pointer"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Close by Itself" = "Close by Itself"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Off: it stays until clicked" = "Off: it stays until clicked"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Seconds before it fades; it stays while the pointer is over it" = "Seconds before it fades; it stays while the pointer is over it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Quiet During Full Screen" = "Quiet During Full Screen"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"No notifications while a game, video or presentation fills the screen (errors still show)" = "No notifications while a game, video or presentation fills the screen (errors still show)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Play a sound when a capture or upload finishes" = "Play a sound when a capture or upload finishes"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Best makes smaller files but takes longer; the picture is the same" = "Best makes smaller files but takes longer; the picture is the same"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Higher is better and makes bigger files (1-100, 90 by default)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"When the file would be bigger than this" = "When the file would be bigger than this"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Format for Large Images" = "Format for Large Images"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Save images without details such as place, camera and program" = "Save images without details such as place, camera and program"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Size of the small picture saved by the \"Save Thumbnail to File\" task."
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Automatic keeps the picture's shape" = "Automatic keeps the picture's shape"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Effect preset used by the \"Add Image Effects\" task" = "Effect preset used by the \"Add Image Effects\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Effect preset used by the \"Beautify Image\" task" = "Effect preset used by the \"Beautify Image\" task"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Create and change presets on the Image Effects page" = "Create and change presets on the Image Effects page"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Include the title bar when capturing windows" = "Include the title bar when capturing windows"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Include the window's drop shadow in window captures (KDE Plasma)" = "Include the window's drop shadow in window captures (KDE Plasma)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Play a camera sound after each capture (when Sounds is on)" = "Play a camera sound after each capture (when Sounds is on)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Briefly flash what was captured (full screen, monitor and window captures)" = "Briefly flash what was captured (full screen, monitor and window captures)"
+
+# crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/color_picker.rs
+"Decimal" = "Decimal"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Only when the annotation toolbar and the quick action toolbar are off" = "Only when the annotation toolbar and the quick action toolbar are off"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Show drawing tools while selecting a region" = "Show drawing tools while selecting a region"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Hold Ctrl to add regions; they are combined" = "Hold Ctrl to add regions; they are combined"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"How dark the area outside the selection gets" = "How dark the area outside the selection gets"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Magnifier" = "Magnifier"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Square" = "Square"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Circle" = "Circle"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Copy Format" = "Copy Format"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Stop and save after this long; the bar counts down" = "Stop and save after this long; the bar counts down"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"H.265 makes smaller files; some players and sites cannot play it" = "H.265 makes smaller files; some players and sites cannot play it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Lower is better and makes bigger files (0-51, 23 by default)" = "Lower is better and makes bigger files (0-51, 23 by default)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Frames per second. Above your screen's refresh rate, frames repeat and files grow"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Videos only: GIF, WebP and APNG have no sound" = "Videos only: GIF, WebP and APNG have no sound"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Animations" = "Animations"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF plays at most 50 frames per second; WebP and APNG have every rate"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Captare scrolls the area; off: you scroll it and the capture follows" = "Captare scrolls the area; off: you scroll it and the capture follows"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Not available on this system: you scroll the area and the capture follows" = "Not available on this system: you scroll the area and the capture follows"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Mouse wheel steps between frames" = "Mouse wheel steps between frames"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Give slow pages longer to settle" = "Give slow pages longer to settle"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"For programs that ignore scrolling from outside; the pointer moves over the area while it runs" = "For programs that ignore scrolling from outside; the pointer moves over the area while it runs"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Check the stitched image before the after-capture tasks" = "Check the stitched image before the after-capture tasks"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR is built in; Tesseract must be installed and knows more languages"
+
+# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect option (Image Effects)
+"Windows" = "Windows"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"My Languages" = "My Languages"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"My Languages: those of your Windows profile. More: Settings > Time & language > Language & region" = "My Languages: those of your Windows profile. More: Settings > Time & language > Language & region"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Tesseract is not installed" = "Tesseract is not installed"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Tesseract language codes joined with +, e.g. eng+deu" = "Tesseract language codes joined with +, e.g. eng+deu"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Invalid: use lowercase codes joined with +, e.g. eng+deu" = "Invalid: use lowercase codes joined with +, e.g. eng+deu"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Shows the text to review, copy or search" = "Shows the text to review, copy or search"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Read the selection as one line of text" = "Read the selection as one line of text"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Do not reveal local file names to hosts" = "Do not reveal local file names to hosts"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Uploading a URL from the clipboard shortens it" = "Uploading a URL from the clipboard shortens it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Send copied text to the file destination as a .txt file instead of the text destination" = "Send copied text to the file destination as a .txt file instead of the text destination"
 
 # crates/captare/src/ui/task_windows.rs
 "What should happen with this capture?" = "What should happen with this capture?"

@@ -272,9 +272,6 @@
 "No custom actions enabled" = "Etkin özel eylem yok"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Eylemler altında bir tane ekleyin veya etkinleştirin."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Özel eylem başarısız oldu"
 
 # crates/captare/src/pipeline.rs
@@ -3370,9 +3367,6 @@
 "System ({language})" = "Sistem ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Her yakalamadan sonra sırayla ne olacağı. İş akışları bunları geçersiz kılabilir."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Dosya adlandırma"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3473,12 +3467,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Bir dosya yüklendikten sonra sırayla ne olacağı."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "\"URL'yi kısalt\" görevi tarafından kullanılır"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Değiştir…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "URL'yi paylaş"
@@ -3622,34 +3610,10 @@
 "Reset…" = "Sıfırla…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Özel görev ayarları"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Bu iş akışının kendi görevleri"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Yakalamadan sonra / Yüklemeden sonra ayarlarını kullanır"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Gecikme yok"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Yakalamadan sonra"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Yüklemeden sonra"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Yükleme başarısız olursa yedekler"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Kendi ekran görüntüleri klasörü"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Kendi ayarları"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Genel ayarlarla aynı"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Geçerli bir kısayol değil: {error}. Ctrl+Shift+4, Alt+Print veya Meta+F12 gibi yazın."
@@ -4625,15 +4589,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Özel meta verileri kaldır"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Pencere kenarlıkları"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Dosya olarak pano metni"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Bildirimler ve sesler"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (ayarlanmamış)"
@@ -7489,3 +7444,143 @@
 "Type {word} to Clear History" = "Geçmişi temizlemek için {word} yazılsın"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Ana sayfadaki Geçmişi temizle, yanlışlıkla boşaltılmasın diye önce kelimenin yazılmasını ister. Kapalı: basit bir evet veya hayır"
+
+"Add or turn one on in Task Settings, under Actions." = "Görev ayarlarında, Eylemler altında bir tane ekleyin veya açın."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "Otomatik, varsa ekran kartını kullanır. Yalnızca CPU her şeyi işlemciyle çizer: görünüm aynıdır ama daha çok işlemci zamanı kullanır. Captare yeniden başlatılınca uygulanır."
+
+"CPU Only" = "Yalnızca CPU"
+
+"The {variable} environment variable chooses the rendering while it is set." = "{variable} ortam değişkeni ayarlı olduğu sürece işlemeyi o belirler."
+
+"Restart Captare to use the new rendering setting." = "Yeni işleme ayarını kullanmak için Captare'ı yeniden başlatın."
+
+"Restart Now" = "Şimdi yeniden başlat"
+
+"Task Settings" = "Görev ayarları"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Yakalamaların, kayıtların, yüklemelerin ve bildirimlerin nasıl çalıştığı; hepsi için veya tek bir kısayol tuşu için"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "\"Özel eylemleri çalıştır\" görevinin her yakalamada bu sırayla çalıştırdığı programlar."
+
+"Unnamed Action" = "Adsız eylem"
+
+"Add Action" = "Eylem ekle"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Bu eylemler henüz çalışmıyor: Yakalamadan sonra sayfasında \"Özel eylemleri çalıştır\" seçeneğini açın."
+
+"Program or full path" = "Program veya tam yol"
+
+"Choose a Program" = "Program seçin"
+
+"Program" = "Program"
+
+"This program was not found." = "Bu program bulunamadı."
+
+"Arguments" = "Bağımsız değişkenler"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input dosyadır. Ayrıca $output, $dir, $name, $stem, $ext ve $url. Boşluk içeren bölümleri tırnak içine alın."
+
+"Only for These Files" = "Yalnızca bu dosyalar için"
+
+"File types such as png, jpg; empty for all" = "png, jpg gibi dosya türleri; tümü için boş bırakın"
+
+"Output File Type" = "Çıktı dosyası türü"
+
+"The type of the new file named by $output, if the program writes one" = "Program yeni bir dosya yazıyorsa $output ile belirtilen dosyanın türü"
+
+"Include Subfolders" = "Alt klasörleri dahil et"
+
+"Task" = "Görev"
+
+"Hotkey" = "Kısayol tuşu"
+
+"Region Selection" = "Bölge seçimi"
+
+"Next Counter Number" = "Sonraki sayaç numarası"
+
+"PNG Compression" = "PNG sıkıştırması"
+
+"Use Another Format for Large Images" = "Büyük görüntüler için başka biçim kullan"
+
+"Effect Presets" = "Efekt ön ayarları"
+
+"Dim the Screen" = "Ekranı karart"
+
+"Magnifier Grid" = "Büyüteç ızgarası"
+
+"Task Settings for {hotkey}" = "{hotkey} için görev ayarları"
+
+"Use Own Settings for This Hotkey" = "Bu kısayol tuşu için kendi ayarlarını kullan"
+
+"Changes here apply to this hotkey only" = "Buradaki değişiklikler yalnızca bu kısayol tuşuna uygulanır"
+
+"Uses the default task settings" = "Varsayılan görev ayarlarını kullanır"
+
+"This hotkey was removed." = "Bu kısayol tuşu kaldırıldı."
+
+"Search Results" = "Arama sonuçları"
+
+"What this hotkey does" = "Bu kısayol tuşunun yaptığı iş"
+
+"Shortcut" = "Tuş birleşimi"
+
+"Change it in Hotkey Settings" = "Kısayol tuşu ayarlarından değiştirilir"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "Noktalı sayfalarda bu kısayol tuşunun kendi ayarları vardır. Diğerleri varsayılan görev ayarlarını kullanır."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Bu kısayol tuşu varsayılan görev ayarlarını kullanır. Yalnızca bu tuş için değiştirmek üzere herhangi bir sayfada \"Bu kısayol tuşu için kendi ayarlarını kullan\" seçeneğini açın."
+
+"What happens after each capture, in order." = "Her yakalamadan sonra sırasıyla yapılanlar."
+
+"No custom action is turned on. Add one on the Actions page." = "Açık özel eylem yok. Eylemler sayfasında bir tane ekleyin."
+
+"Service" = "Hizmet"
+
+"Accounts and Servers" = "Hesaplar ve sunucular"
+
+"Sign in and set up destinations in Destination Settings" = "Hedef ayarlarında oturum açın ve hedefleri ayarlayın"
+
+"What %i stands for in the next file name" = "Sonraki dosya adında %i yerine gelecek değer"
+
+"Best makes smaller files but takes longer; the picture is the same" = "En iyi, daha küçük dosyalar oluşturur ama daha uzun sürer; görüntü aynıdır"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Yüksek değer daha iyidir ve daha büyük dosyalar oluşturur (1-100, varsayılan 90)"
+
+"When the file would be bigger than this" = "Dosya bundan büyük olacaksa"
+
+"Format for Large Images" = "Büyük görüntülerin biçimi"
+
+"Save images without details such as place, camera and program" = "Görüntüleri konum, kamera ve program gibi bilgiler olmadan kaydet"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "\"Küçük resmi dosyaya kaydet\" görevinin kaydettiği küçük resmin boyutu."
+
+"Automatic keeps the picture's shape" = "Otomatik, resmin oranını korur"
+
+"Create and change presets on the Image Effects page" = "Ön ayarları Görüntü efektleri sayfasında oluşturun ve değiştirin"
+
+"How dark the area outside the selection gets" = "Seçimin dışındaki alanın ne kadar karartılacağı"
+
+"Magnifier" = "Büyüteç"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Büyütülen pikseller arasında ShareX'teki gibi ince çizgiler. Kapalı: pikseller, yuvarlak büyütecin dış kenarındaki gibi birbirine değer"
+
+"Animations" = "Animasyonlar"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "Geçerli Monitör"
+
+"Current Monitor ({n} Hz)" = "Geçerli Monitör ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "Kaydedilen monitör"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Saniyedeki kare sayısı. Ekranın yenileme hızının üstünde kareler tekrarlanır ve dosyalar büyür"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır: bu animasyon 50 ile oluşturulur. WebP ve APNG her hızı destekler"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF en fazla saniyede 50 kare oynatır; WebP ve APNG her hızı destekler"

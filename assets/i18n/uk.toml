@@ -288,9 +288,6 @@
 "No custom actions enabled" = "Немає увімкнених власних дій"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Додайте або увімкніть їх у розділі «Дії»."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Помилка власної дії"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "Системна ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Що відбувається після кожного захоплення, по черзі. Сценарії можуть це перевизначити."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Назви файлів"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Що відбувається після вивантаження файлу, по черзі."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Використовується завданням «Скоротити URL»"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Змінити…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Поширити URL"
@@ -3638,34 +3626,10 @@
 "Reset…" = "Скинути…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Власні налаштування завдань"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Власні завдання цього сценарію"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Використовує налаштування «Після захоплення» / «Після вивантаження»"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Без затримки"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Після захоплення"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Після вивантаження"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Резерви, якщо вивантаження не вдалося"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Власна тека знімків екрана"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Власні налаштування"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Як у загальних налаштуваннях"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Недійсне скорочення: {error}. Записуйте так: Ctrl+Shift+4, Alt+Print або Meta+F12."
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Вилучати особисті метадані"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Рамки вікон"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Текст із буфера обміну як файл"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Сповіщення та звуки"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (не налаштовано)"
@@ -7505,3 +7460,143 @@
 "Type {word} to Clear History" = "Вводити {word} для очищення історії"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Очищення історії на головній спершу просить ввести слово, щоб історію не можна було очистити випадково. Якщо вимкнено, достатньо відповісти «так» чи «ні»"
+
+"Add or turn one on in Task Settings, under Actions." = "Додайте або ввімкніть дію в налаштуваннях завдань, у розділі «Дії»."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "«Автоматично» використовує відеокарту, якщо вона є. «Лише процесор» малює все процесором: вигляд той самий, але навантаження на процесор більше. Застосовується після перезапуску Captare."
+
+"CPU Only" = "Лише процесор"
+
+"The {variable} environment variable chooses the rendering while it is set." = "Поки задано змінну середовища {variable}, спосіб відображення вибирає вона."
+
+"Restart Captare to use the new rendering setting." = "Перезапустіть Captare, щоб застосувати нове налаштування відображення."
+
+"Restart Now" = "Перезапустити зараз"
+
+"Task Settings" = "Налаштування завдань"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Як працюють захоплення, записи, вивантаження та сповіщення: для всіх або для однієї гарячої клавіші"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Програми, які завдання «Виконати власні дії» запускає для кожного захоплення, у цьому порядку."
+
+"Unnamed Action" = "Дія без назви"
+
+"Add Action" = "Додати дію"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Ці дії поки не виконуються: увімкніть «Виконати власні дії» на сторінці «Після захоплення»."
+
+"Program or full path" = "Програма або повний шлях"
+
+"Choose a Program" = "Виберіть програму"
+
+"Program" = "Програма"
+
+"This program was not found." = "Програму не знайдено."
+
+"Arguments" = "Аргументи"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input - це файл. Також $output, $dir, $name, $stem, $ext і $url. Частини з пробілами беріть у лапки."
+
+"Only for These Files" = "Лише для цих файлів"
+
+"File types such as png, jpg; empty for all" = "Типи файлів, наприклад png, jpg; порожньо - для всіх"
+
+"Output File Type" = "Тип вихідного файлу"
+
+"The type of the new file named by $output, if the program writes one" = "Тип нового файлу, на який вказує $output, якщо програма його створює"
+
+"Include Subfolders" = "Включно з підпапками"
+
+"Task" = "Завдання"
+
+"Hotkey" = "Гаряча клавіша"
+
+"Region Selection" = "Вибір області"
+
+"Next Counter Number" = "Наступний номер лічильника"
+
+"PNG Compression" = "Стиснення PNG"
+
+"Use Another Format for Large Images" = "Інший формат для великих зображень"
+
+"Effect Presets" = "Набори ефектів"
+
+"Dim the Screen" = "Затемнення екрана"
+
+"Magnifier Grid" = "Сітка лупи"
+
+"Task Settings for {hotkey}" = "Налаштування завдань для {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Власні налаштування для цієї гарячої клавіші"
+
+"Changes here apply to this hotkey only" = "Зміни тут діють лише для цієї гарячої клавіші"
+
+"Uses the default task settings" = "Використовуються типові налаштування завдань"
+
+"This hotkey was removed." = "Цю гарячу клавішу видалено."
+
+"Search Results" = "Результати пошуку"
+
+"What this hotkey does" = "Що робить ця гаряча клавіша"
+
+"Shortcut" = "Сполучення клавіш"
+
+"Change it in Hotkey Settings" = "Змінюється в налаштуваннях гарячих клавіш"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "На сторінках із крапкою ця гаряча клавіша має власні налаштування. На решті діють типові налаштування завдань."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Ця гаряча клавіша використовує типові налаштування завдань. Увімкніть «Власні налаштування для цієї гарячої клавіші» на будь-якій сторінці, щоб змінити їх лише для неї."
+
+"What happens after each capture, in order." = "Що відбувається після кожного захоплення, по порядку."
+
+"No custom action is turned on. Add one on the Actions page." = "Жодну власну дію не ввімкнено. Додайте її на сторінці «Дії»."
+
+"Service" = "Сервіс"
+
+"Accounts and Servers" = "Облікові записи та сервери"
+
+"Sign in and set up destinations in Destination Settings" = "Вхід і налаштування призначень - у налаштуваннях призначень"
+
+"What %i stands for in the next file name" = "Чим стане %i у наступному імені файлу"
+
+"Best makes smaller files but takes longer; the picture is the same" = "«Найкраще» дає менші файли, але триває довше; зображення те саме"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Що вище, то краща якість і більші файли (1-100, типово 90)"
+
+"When the file would be bigger than this" = "Якщо файл був би більшим за цей розмір"
+
+"Format for Large Images" = "Формат великих зображень"
+
+"Save images without details such as place, camera and program" = "Зберігати зображення без відомостей про місце, камеру та програму"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Розмір малого зображення, яке зберігає завдання «Зберегти мініатюру у файл»."
+
+"Automatic keeps the picture's shape" = "«Автоматично» зберігає пропорції зображення"
+
+"Create and change presets on the Image Effects page" = "Створюйте та змінюйте набори на сторінці «Ефекти зображення»"
+
+"How dark the area outside the selection gets" = "Наскільки темнішає область поза виділенням"
+
+"Magnifier" = "Лупа"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Тонкі лінії між збільшеними пікселями, як у ShareX. Вимкнено: пікселі торкаються, як на зовнішньому краї круглої лупи"
+
+"Animations" = "Анімації"
+
+"{n} fps" = "{n} кадр/с"
+
+"Current Monitor" = "Поточний монітор"
+
+"Current Monitor ({n} Hz)" = "Поточний монітор ({n} Гц)"
+
+"{n} Hz" = "{n} Гц"
+
+"The one being recorded" = "Той, що записується"
+
+"{name}: {n} fps" = "{name}: {n} кадр/с"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Кадрів на секунду. Вище за частоту оновлення екрана кадри повторюються, а файли збільшуються"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду: цю анімацію буде створено з 50. WebP і APNG підтримують будь-яку частоту"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF відтворюється не швидше за 50 кадрів на секунду; WebP і APNG підтримують будь-яку частоту"

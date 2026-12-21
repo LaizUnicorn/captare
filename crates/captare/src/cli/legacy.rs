@@ -11,6 +11,7 @@ use captare_core::HotkeyAction;
 use clap::Parser;
 
 use crate::command::{Command, Page};
+use crate::ui::task_settings::TaskPage;
 
 #[derive(Parser, Debug, Default, PartialEq)]
 #[command(name = "captare", no_binary_name = true, disable_help_flag = true, disable_version_flag = true)]
@@ -135,8 +136,9 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         "capture" => Command::ShowMain { page: Some(Page::Capture) },
         "tools" => Command::ShowMain { page: Some(Page::Tools) },
         "workflows" | "hotkeys" => Command::ShowMain { page: Some(Page::Workflows) },
-        "tasks" | "after-capture" => Command::ShowMain { page: Some(Page::Tasks) },
-        "after-upload" => Command::ShowMain { page: Some(Page::AfterUpload) },
+        "tasks" => Command::ShowTaskSettings { page: None },
+        "after-capture" => Command::ShowTaskSettings { page: Some(TaskPage::AfterCapture) },
+        "after-upload" => Command::ShowTaskSettings { page: Some(TaskPage::AfterUpload) },
         "destinations" => Command::ShowMain { page: Some(Page::Destinations) },
         "stats" => Command::ShowStats,
         "custom-uploaders" => Command::ShowMain { page: Some(Page::CustomUploaders) },

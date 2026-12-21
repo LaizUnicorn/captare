@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.25
+Version:        0.1.26
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sun Dec 20 2026 Captare contributors - 0.1.26-1
+- Task Settings window, frame rates up to 240 matching the monitor, capture names, pop-up and archive fixes
+
 * Sun Dec 20 2026 Captare contributors - 0.1.25-1
 - Monochrome tray icon with the symbol of the colored one, red while recording
 

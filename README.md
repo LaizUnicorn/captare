@@ -14,8 +14,8 @@ a full command line.
 
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/home.png" alt="Captare's main window on Windows, showing recent captures"><br>Windows</td>
 <td align="center"><img src="docs/screenshots/home-linux.png" alt="Captare's main window on Linux, showing recent captures"><br>Linux</td>
+<td align="center"><img src="docs/screenshots/home.png" alt="Captare's main window on Windows, showing recent captures"><br>Windows</td>
 </tr>
 </table>
 
@@ -55,6 +55,10 @@ hardware encoding (VA-API on Linux; NVENC, AMF or Quick Sync on Windows), system
 small floating bar to stop or discard. Captare encodes with its own media helper, so there
 is nothing to set up.
 
+Frame rates from 15 up to 60, 120, 144, 165 and 240 frames per second (30 by default), or
+**Current Monitor** to match the refresh rate of the screen being recorded. With screens
+that run at different rates, the list offers each one's rate.
+
 ### Annotation Editor
 
 <img src="docs/screenshots/editor.png" width="760" alt="The annotation editor">
@@ -71,6 +75,24 @@ Choose what happens after each capture: apply effects, open the editor, copy, pi
 screen, save, upload, shorten the link, copy the URL, show a QR code, recognize text (OCR),
 scan QR codes, run your own commands… Workflows bundle a capture with its own steps and
 shortcut, like "region → blur → upload to S3 → copy link".
+
+All of it is in one **Task Settings** window, laid out like ShareX's: pages for what
+happens after a capture and after an upload, destinations, file naming, notifications,
+image files, effects, region selection, recording, scrolling capture, text recognition and
+watch folders, with a search over every option. Any hotkey can keep its own settings on any
+page (**Edit Task…** in Hotkey Settings): a dot marks the pages where it differs from the
+defaults.
+
+<table>
+<tr>
+<td><img src="docs/screenshots/task-settings.png" alt="The Task Settings window on its After Capture page"></td>
+<td><img src="docs/screenshots/frame-rates.png" alt="The Screen Recording page of Task Settings with its list of frame rates open"></td>
+</tr>
+</table>
+
+Captures and recordings are named after the program they show (`%pn` and `%t` in the
+file name template), whether you clicked a window, drew a region over it or took the whole
+screen.
 
 ### Upload Anywhere
 
@@ -228,7 +250,7 @@ one, tests, debugging, and building every package format.
    whole screen (change them in **Hotkey Settings**; on Wayland your desktop asks once to
    allow them).
 3. Drag over what you want, then press <kbd>Enter</kbd>. By default the capture is saved
-   and copied to the clipboard; choose what else happens in **After Capture Tasks**.
+   and copied to the clipboard; choose what else happens in **Task Settings**.
 4. Right-click the tray icon for everything else. The pen at the top of that menu chooses
    its big buttons, and **Actions Toolbar** keeps your favorite actions on the screen.
 

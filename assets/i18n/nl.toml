@@ -288,9 +288,6 @@
 "No custom actions enabled" = "Geen aangepaste acties ingeschakeld"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Voeg er een toe of schakel er een in onder Acties."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Aangepaste actie mislukt"
 
 # crates/captare/src/pipeline.rs
@@ -3386,9 +3383,6 @@
 "System ({language})" = "Systeem ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Wat er na elke opname gebeurt, op volgorde. Werkstromen kunnen dit overschrijven."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Bestandsnaamgeving"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3489,12 +3483,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Wat er gebeurt nadat een bestand is geüpload, op volgorde."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Gebruikt door de taak \"URL inkorten\""
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Wijzigen…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "URL delen"
@@ -3638,34 +3626,10 @@
 "Reset…" = "Herstellen…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Aangepaste taakinstellingen"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Eigen taken van deze werkstroom"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Gebruikt de instellingen Na vastleggen / Na uploaden"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Geen vertraging"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Na vastleggen"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Na uploaden"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Reserves als een upload mislukt"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Eigen map met schermafdrukken"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Eigen instellingen"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Gelijk aan de algemene instellingen"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Geen geldige sneltoets: {error}. Schrijf deze als Ctrl+Shift+4, Alt+Print of Meta+F12."
@@ -4641,15 +4605,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Privémetadata verwijderen"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Vensterranden"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Klembordtekst als bestand"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Meldingen en geluiden"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (niet ingesteld)"
@@ -7505,3 +7460,143 @@
 "Type {word} to Clear History" = "{word} typen om de geschiedenis te wissen"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Geschiedenis wissen op Start vraagt eerst om het woord te typen, zodat een vergissing de geschiedenis niet leegmaakt. Uit: een gewoon ja of nee"
+
+"Add or turn one on in Task Settings, under Actions." = "Voeg er een toe of schakel er een in bij Taakinstellingen, onder Acties."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "Automatisch gebruikt de videokaart als die er is. Alleen CPU tekent alles met de processor: het ziet er hetzelfde uit, maar kost meer processortijd. Geldt na het herstarten van Captare."
+
+"CPU Only" = "Alleen CPU"
+
+"The {variable} environment variable chooses the rendering while it is set." = "De omgevingsvariabele {variable} bepaalt de weergave zolang die is ingesteld."
+
+"Restart Captare to use the new rendering setting." = "Herstart Captare om de nieuwe weergave-instelling te gebruiken."
+
+"Restart Now" = "Nu herstarten"
+
+"Task Settings" = "Taakinstellingen"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Hoe vastleggingen, opnamen, uploads en meldingen werken, voor alles of voor één sneltoets"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programma's die de taak 'Aangepaste acties uitvoeren' bij elke vastlegging uitvoert, in deze volgorde."
+
+"Unnamed Action" = "Naamloze actie"
+
+"Add Action" = "Actie toevoegen"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Deze acties worden nog niet uitgevoerd: schakel 'Aangepaste acties uitvoeren' in op de pagina Na vastleggen."
+
+"Program or full path" = "Programma of volledig pad"
+
+"Choose a Program" = "Kies een programma"
+
+"Program" = "Programma"
+
+"This program was not found." = "Dit programma is niet gevonden."
+
+"Arguments" = "Argumenten"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input is het bestand. Ook $output, $dir, $name, $stem, $ext en $url. Zet delen met spaties tussen aanhalingstekens."
+
+"Only for These Files" = "Alleen voor deze bestanden"
+
+"File types such as png, jpg; empty for all" = "Bestandstypen zoals png, jpg; leeg voor alle"
+
+"Output File Type" = "Type uitvoerbestand"
+
+"The type of the new file named by $output, if the program writes one" = "Het type van het nieuwe bestand dat $output aanduidt, als het programma er een schrijft"
+
+"Include Subfolders" = "Submappen meenemen"
+
+"Task" = "Taak"
+
+"Hotkey" = "Sneltoets"
+
+"Region Selection" = "Gebiedsselectie"
+
+"Next Counter Number" = "Volgend tellernummer"
+
+"PNG Compression" = "PNG-compressie"
+
+"Use Another Format for Large Images" = "Ander formaat gebruiken voor grote afbeeldingen"
+
+"Effect Presets" = "Effectvoorinstellingen"
+
+"Dim the Screen" = "Scherm dimmen"
+
+"Magnifier Grid" = "Raster van vergrootglas"
+
+"Task Settings for {hotkey}" = "Taakinstellingen voor {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Eigen instellingen gebruiken voor deze sneltoets"
+
+"Changes here apply to this hotkey only" = "Wijzigingen hier gelden alleen voor deze sneltoets"
+
+"Uses the default task settings" = "Gebruikt de standaardtaakinstellingen"
+
+"This hotkey was removed." = "Deze sneltoets is verwijderd."
+
+"Search Results" = "Zoekresultaten"
+
+"What this hotkey does" = "Wat deze sneltoets doet"
+
+"Shortcut" = "Toetsencombinatie"
+
+"Change it in Hotkey Settings" = "Te wijzigen bij Sneltoetsinstellingen"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "Pagina's met een stip hebben eigen instellingen voor deze sneltoets. Alle andere gebruiken de standaardtaakinstellingen."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Deze sneltoets gebruikt de standaardtaakinstellingen. Schakel op een pagina 'Eigen instellingen gebruiken voor deze sneltoets' in om ze alleen voor deze sneltoets te wijzigen."
+
+"What happens after each capture, in order." = "Wat er na elke vastlegging gebeurt, op volgorde."
+
+"No custom action is turned on. Add one on the Actions page." = "Er is geen aangepaste actie ingeschakeld. Voeg er een toe op de pagina Acties."
+
+"Service" = "Dienst"
+
+"Accounts and Servers" = "Accounts en servers"
+
+"Sign in and set up destinations in Destination Settings" = "Meld u aan en stel bestemmingen in bij Bestemmingsinstellingen"
+
+"What %i stands for in the next file name" = "Waar %i voor staat in de volgende bestandsnaam"
+
+"Best makes smaller files but takes longer; the picture is the same" = "Beste maakt kleinere bestanden maar duurt langer; de afbeelding blijft gelijk"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Hoger is beter en geeft grotere bestanden (1-100, standaard 90)"
+
+"When the file would be bigger than this" = "Als het bestand groter zou worden dan dit"
+
+"Format for Large Images" = "Formaat voor grote afbeeldingen"
+
+"Save images without details such as place, camera and program" = "Afbeeldingen opslaan zonder gegevens zoals plaats, camera en programma"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Grootte van de kleine afbeelding die de taak 'Miniatuur opslaan als bestand' opslaat."
+
+"Automatic keeps the picture's shape" = "Automatisch behoudt de beeldverhouding"
+
+"Create and change presets on the Image Effects page" = "Maak en wijzig voorinstellingen op de pagina Afbeeldingseffecten"
+
+"How dark the area outside the selection gets" = "Hoe donker het gebied buiten de selectie wordt"
+
+"Magnifier" = "Vergrootglas"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Dunne lijnen tussen de vergrote pixels, zoals in ShareX. Uit: de pixels raken elkaar, zoals aan de buitenrand van het ronde vergrootglas"
+
+"Animations" = "Animaties"
+
+"{n} fps" = "{n} fps"
+
+"Current Monitor" = "Huidige monitor"
+
+"Current Monitor ({n} Hz)" = "Huidige monitor ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "Die wordt opgenomen"
+
+"{name}: {n} fps" = "{name}: {n} fps"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Beelden per seconde. Boven de verversingssnelheid van het scherm worden beelden herhaald en worden bestanden groter"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "GIF speelt hoogstens 50 beelden per seconde af: deze wordt met 50 gemaakt. WebP en APNG kunnen elke snelheid"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "GIF speelt hoogstens 50 beelden per seconde af; WebP en APNG kunnen elke snelheid"

@@ -287,9 +287,6 @@
 "No custom actions enabled" = "Aucune action personnalisée activée"
 
 # crates/captare/src/pipeline.rs
-"Add or enable one under Actions." = "Ajoutez-en ou activez-en une dans Actions."
-
-# crates/captare/src/pipeline.rs
 "Custom action failed" = "Échec de l'action personnalisée"
 
 # crates/captare/src/pipeline.rs
@@ -3385,9 +3382,6 @@
 "System ({language})" = "Système ({language})"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
-"What happens after each capture, in order. Workflows can override these." = "Ce qui se passe après chaque capture, dans l'ordre. Les flux de travail peuvent remplacer ces réglages."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
 "File Naming" = "Nommage des fichiers"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
@@ -3488,12 +3482,6 @@
 
 # crates/captare/src/ui/main_window/pages/tasks.rs
 "What happens after a file is uploaded, in order." = "Ce qui se passe après l'envoi d'un fichier, dans l'ordre."
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Used by the \"Shorten URL\" task" = "Utilisé par la tâche « Raccourcir l'URL »"
-
-# crates/captare/src/ui/main_window/pages/tasks.rs
-"Change…" = "Modifier…"
 
 # crates/captare/src/ui/main_window/pages/tasks.rs, captare-core: AfterUploadTask (after-upload tasks)
 "Share URL" = "Partager l'URL"
@@ -3637,34 +3625,10 @@
 "Reset…" = "Réinitialiser…"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Custom Task Settings" = "Paramètres de tâches personnalisés"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"This workflow's own tasks" = "Tâches propres à ce flux de travail"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Uses After Capture / After Upload settings" = "Utilise les paramètres Après la capture / Après l'envoi"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"No delay" = "Aucun délai"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After capture" = "Après la capture"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"After upload" = "Après l'envoi"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Fallbacks When an Upload Fails" = "Secours en cas d'échec d'un envoi"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
-"Own Screenshots Folder" = "Dossier des captures d'écran propre"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
 "Own settings" = "Paramètres propres"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Same as the global settings" = "Identiques aux paramètres globaux"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Not a valid shortcut: {error}. Write it like Ctrl+Shift+4, Alt+Print or Meta+F12." = "Raccourci non valide : {error}. Écrivez-le comme Ctrl+Shift+4, Alt+Print ou Meta+F12."
@@ -4640,15 +4604,6 @@
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "Remove Private Metadata" = "Supprimer les métadonnées privées"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Window Borders" = "Bordures de fenêtre"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Clipboard Text as a File" = "Texte du presse-papiers en fichier"
-
-# crates/captare/src/ui/main_window/pages/workflows.rs
-"Notifications and Sounds" = "Notifications et sons"
 
 # crates/captare/src/ui/main_window/pages/workflows.rs
 "{name} (not set up)" = "{name} (non configuré)"
@@ -7504,3 +7459,143 @@
 "Type {word} to Clear History" = "Saisir {word} pour effacer l'historique"
 
 "Clear History on Home asks for the word to be typed first, so a slip can't empty it. Off: a plain yes or no" = "Effacer l'historique dans Accueil demande d'abord de saisir le mot, pour qu'une erreur ne puisse pas le vider. Désactivé : un simple oui ou non"
+
+"Add or turn one on in Task Settings, under Actions." = "Ajoutez-en ou activez-en une dans Paramètres des tâches, sous Actions."
+
+"Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare." = "Automatique utilise la carte graphique s'il y en a une. Processeur uniquement dessine tout avec le processeur : le rendu est identique mais prend plus de temps processeur. S'applique après le redémarrage de Captare."
+
+"CPU Only" = "Processeur uniquement"
+
+"The {variable} environment variable chooses the rendering while it is set." = "La variable d'environnement {variable} détermine le rendu tant qu'elle est définie."
+
+"Restart Captare to use the new rendering setting." = "Redémarrez Captare pour utiliser le nouveau réglage de rendu."
+
+"Restart Now" = "Redémarrer maintenant"
+
+"Task Settings" = "Paramètres des tâches"
+
+"How captures, recordings, uploads and notifications work, for all of them or for one hotkey" = "Le fonctionnement des captures, enregistrements, envois et notifications, pour tous ou pour un seul raccourci"
+
+"Programs run on each capture by the \"Run Custom Actions\" task, in this order." = "Programmes exécutés sur chaque capture par la tâche « Exécuter les actions personnalisées », dans cet ordre."
+
+"Unnamed Action" = "Action sans nom"
+
+"Add Action" = "Ajouter une action"
+
+"These actions don't run yet: turn on \"Run Custom Actions\" on the After Capture page." = "Ces actions ne s'exécutent pas encore : activez « Exécuter les actions personnalisées » sur la page Après la capture."
+
+"Program or full path" = "Programme ou chemin complet"
+
+"Choose a Program" = "Choisir un programme"
+
+"Program" = "Programme"
+
+"This program was not found." = "Ce programme est introuvable."
+
+"Arguments" = "Arguments"
+
+"$input is the file. Also $output, $dir, $name, $stem, $ext and $url. Put quotes around parts with spaces." = "$input est le fichier. Aussi $output, $dir, $name, $stem, $ext et $url. Mettez entre guillemets les parties contenant des espaces."
+
+"Only for These Files" = "Uniquement pour ces fichiers"
+
+"File types such as png, jpg; empty for all" = "Types de fichiers comme png, jpg ; vide pour tous"
+
+"Output File Type" = "Type du fichier de sortie"
+
+"The type of the new file named by $output, if the program writes one" = "Le type du nouveau fichier désigné par $output, si le programme en écrit un"
+
+"Include Subfolders" = "Inclure les sous-dossiers"
+
+"Task" = "Tâche"
+
+"Hotkey" = "Raccourci"
+
+"Region Selection" = "Sélection de zone"
+
+"Next Counter Number" = "Prochain numéro du compteur"
+
+"PNG Compression" = "Compression PNG"
+
+"Use Another Format for Large Images" = "Utiliser un autre format pour les grandes images"
+
+"Effect Presets" = "Préréglages d'effets"
+
+"Dim the Screen" = "Assombrir l'écran"
+
+"Magnifier Grid" = "Grille de la loupe"
+
+"Task Settings for {hotkey}" = "Paramètres des tâches de {hotkey}"
+
+"Use Own Settings for This Hotkey" = "Utiliser des paramètres propres à ce raccourci"
+
+"Changes here apply to this hotkey only" = "Les modifications ici ne s'appliquent qu'à ce raccourci"
+
+"Uses the default task settings" = "Utilise les paramètres des tâches par défaut"
+
+"This hotkey was removed." = "Ce raccourci a été supprimé."
+
+"Search Results" = "Résultats de la recherche"
+
+"What this hotkey does" = "Ce que fait ce raccourci"
+
+"Shortcut" = "Touches"
+
+"Change it in Hotkey Settings" = "À modifier dans Paramètres des raccourcis"
+
+"Pages with a dot have settings of their own for this hotkey. All others use the default task settings." = "Les pages marquées d'un point ont des paramètres propres à ce raccourci. Les autres utilisent les paramètres des tâches par défaut."
+
+"This hotkey uses the default task settings. Turn on \"Use Own Settings for This Hotkey\" on any page to change them for this hotkey only." = "Ce raccourci utilise les paramètres des tâches par défaut. Activez « Utiliser des paramètres propres à ce raccourci » sur une page pour les modifier uniquement pour ce raccourci."
+
+"What happens after each capture, in order." = "Ce qui se passe après chaque capture, dans l'ordre."
+
+"No custom action is turned on. Add one on the Actions page." = "Aucune action personnalisée n'est activée. Ajoutez-en une sur la page Actions."
+
+"Service" = "Service"
+
+"Accounts and Servers" = "Comptes et serveurs"
+
+"Sign in and set up destinations in Destination Settings" = "Connectez-vous et configurez les destinations dans Paramètres des destinations"
+
+"What %i stands for in the next file name" = "La valeur de %i dans le prochain nom de fichier"
+
+"Best makes smaller files but takes longer; the picture is the same" = "La meilleure produit des fichiers plus petits mais prend plus de temps ; l'image est identique"
+
+"Higher is better and makes bigger files (1-100, 90 by default)" = "Plus la valeur est élevée, meilleure est la qualité et plus les fichiers sont gros (1-100, 90 par défaut)"
+
+"When the file would be bigger than this" = "Lorsque le fichier dépasserait cette taille"
+
+"Format for Large Images" = "Format des grandes images"
+
+"Save images without details such as place, camera and program" = "Enregistrer les images sans informations telles que le lieu, l'appareil et le programme"
+
+"Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Taille de la petite image enregistrée par la tâche « Enregistrer la miniature dans un fichier »."
+
+"Automatic keeps the picture's shape" = "Automatique conserve les proportions de l'image"
+
+"Create and change presets on the Image Effects page" = "Créez et modifiez les préréglages sur la page Effets d'image"
+
+"How dark the area outside the selection gets" = "Degré d'assombrissement hors de la sélection"
+
+"Magnifier" = "Loupe"
+
+"Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Fines lignes entre les pixels agrandis, comme dans ShareX. Désactivé : les pixels se touchent, comme au bord extérieur de la loupe ronde"
+
+"Animations" = "Animations"
+
+"{n} fps" = "{n} i/s"
+
+"Current Monitor" = "Écran actuel"
+
+"Current Monitor ({n} Hz)" = "Écran actuel ({n} Hz)"
+
+"{n} Hz" = "{n} Hz"
+
+"The one being recorded" = "Celui qui est enregistré"
+
+"{name}: {n} fps" = "{name} : {n} i/s"
+
+"Frames per second. Above your screen's refresh rate, frames repeat and files grow" = "Images par seconde. Au-delà de la fréquence de rafraîchissement de l'écran, des images se répètent et les fichiers grossissent"
+
+"GIF plays at most 50 frames per second: this one is made at 50. WebP and APNG have every rate" = "Le GIF affiche au plus 50 images par seconde : celle-ci est créée à 50. WebP et APNG acceptent toutes les fréquences"
+
+"GIF plays at most 50 frames per second; WebP and APNG have every rate" = "Le GIF affiche au plus 50 images par seconde ; WebP et APNG acceptent toutes les fréquences"
