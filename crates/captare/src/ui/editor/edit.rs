@@ -17,6 +17,7 @@ impl Editor {
             self.history.remove(0);
         }
         self.future.clear();
+        self.drag_future = None;
         // Snapshots share the image until a whole-image change makes a new one: keep the
         // images the history holds under the memory limit, dropping the oldest steps.
         while self.history.len() > 1 && undo_bytes(&self.doc, &self.history) > UNDO_MEMORY_LIMIT {
@@ -27,6 +28,13 @@ impl Editor {
     /// Like [`Editor::push_undo`], but repeated edits with the same `tag` in quick
     /// succession (key repeat while nudging) to the same selected shapes share one
     /// undo step.
+    /// The undo step of a move or reshape: its redo steps are kept aside, for a cancel.
+    pub(super) fn push_drag_undo(&mut self) {
+        let future = std::mem::take(&mut self.future);
+        self.push_undo();
+        self.drag_future = Some(future);
+    }
+
     pub(super) fn push_undo_coalesced(&mut self, tag: &'static str) {
         let now = std::time::Instant::now();
         let ids: Vec<u64> = self.sel.iter().filter_map(|i| self.doc.shapes.get(*i)).map(|s| s.id).collect();
@@ -79,6 +87,10 @@ impl Editor {
         let mut style = self.prefs.styles[Group::of_shape(&kind).index()].clone();
         if matches!(kind, ShapeKind::Image { .. }) {
             style.image_filter = self.prefs.image_filter;
+        }
+        // The Smart Eraser keeps the colour under its starting point when moved or reshaped.
+        if matches!(kind, ShapeKind::SmartEraser) && at.x >= 0.0 && at.y >= 0.0 {
+            style.picked_color = Some(captare_image::tools::pixel_at(&self.doc.base, at.x as u32, at.y as u32));
         }
         let mut s = Shape::new(kind, at, at, style);
         s.id = id;

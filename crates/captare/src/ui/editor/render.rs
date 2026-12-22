@@ -191,9 +191,10 @@ impl Render for Editor {
             Some((under, patch))
         });
         let has_patch = live.as_ref().is_some_and(|l| l.1.is_some());
-        // Fallback (until the first patch arrives): cheap vector outline.
+        // Fallback (until the first patch arrives): cheap vector outline. Once a patch is
+        // there, the same shapes get only their live outline (see `paint_live_outline`).
         let mut fallback: Vec<(Shape, Vec<gpui::Point<Pixels>>)> = Vec::new();
-        if !has_patch {
+        {
             match &self.drag {
                 Some(Drag::Draw { shape, .. }) => fallback.push((shape.clone(), screen_points(shape))),
                 Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
@@ -282,7 +283,11 @@ impl Render for Editor {
                     }
                 }
                 for (s, pts) in &fallback {
-                    paint_preview(window, s, pts, zoom, accent);
+                    if has_patch {
+                        paint_live_outline(window, s, pts, zoom, accent);
+                    } else {
+                        paint_preview(window, s, pts, zoom, accent);
+                    }
                 }
                 if let Some((step, color)) = grid
                     && step >= 4.0
@@ -425,8 +430,11 @@ impl Render for Editor {
                 _ => px(160.0),
             };
             let family = st.font_family.clone();
+            let text_inset = if matches!(shown.kind, ShapeKind::Text { .. }) { (px(9.0), px(5.0)) } else { (px(0.0), px(0.0)) };
             canvas_host.child(
-                div().absolute().left(p.x - origin.x).top(p.y - origin.y).min_w(min_w).child(
+                // A text's field is moved up-left by its padding and border (8 + 1, 4 + 1),
+                // so the typed text sits where it is drawn (as in the capture overlay).
+                div().absolute().left(p.x - origin.x - text_inset.0).top(p.y - origin.y - text_inset.1).min_w(min_w).child(
                     text_area("editor-text")
                         .state(state.downgrade())
                         .placeholder(tr("Type text · Ctrl+Enter to finish"))
@@ -594,11 +602,31 @@ pub(crate) fn paint_preview(window: &mut Window, s: &Shape, pts: &[gpui::Point<P
                     }
                     window.paint_quad(crate::ui::widgets::outline(b, col, gpui::BorderStyle::Solid).border_widths(w));
                 }
-                ShapeKind::Highlight => window.paint_quad(fill(b, gpui::Rgba::new(1.0, 0.92, 0.23, 0.4))),
+                ShapeKind::Highlight => {
+                    // In its own colour (it was always yellow, so another colour flipped
+                    // between yellow and itself while drawing), see-through, with its edge.
+                    window.paint_quad(fill(b, with_alpha(col, 0.4)));
+                    window.paint_quad(crate::ui::widgets::outline(b, col, gpui::BorderStyle::Solid).border_widths(px(1.5)));
+                }
                 _ => window.paint_quad(crate::ui::widgets::outline(b, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5))),
             }
         }
         _ => outline_box(window, s, pts, zoom, accent),
+    }
+}
+
+/// While a shape is drawn, moved or reshaped, its exact patch can be a few frames behind
+/// the pointer. Kinds whose look has no edge of their own (a highlight, a blur, a
+/// pixelated area...) keep the outline of where they are now on top of it, so the box
+/// always follows the pointer instead of only showing until the first patch.
+pub(crate) fn paint_live_outline(window: &mut Window, s: &Shape, pts: &[gpui::Point<Pixels>], zoom: f32, accent: gpui::Rgba) {
+    match s.kind {
+        ShapeKind::Highlight if pts.len() == 2 && s.rot() == 0.0 => {
+            let b = Bounds::from_corners(point(pts[0].x.min(pts[1].x), pts[0].y.min(pts[1].y)), point(pts[0].x.max(pts[1].x), pts[0].y.max(pts[1].y)));
+            window.paint_quad(crate::ui::widgets::outline(b, from_core(s.style.stroke), gpui::BorderStyle::Solid).border_widths(px(1.5)));
+        }
+        ShapeKind::Highlight | ShapeKind::Blur | ShapeKind::Pixelate | ShapeKind::SmartEraser | ShapeKind::Magnify | ShapeKind::Spotlight => outline_box(window, s, pts, zoom, accent),
+        _ => {}
     }
 }
 

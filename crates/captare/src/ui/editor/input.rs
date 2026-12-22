@@ -136,7 +136,7 @@ impl Editor {
         let hover_changed = self.prefs.show_fps || self.hover.is_none_or(|h| (h.x as i32, h.y as i32) != (raw.x as i32, raw.y as i32));
         self.hover = Some(raw);
         if matches!(self.drag, Some(Drag::Move { moved: false, .. })) {
-            self.push_undo();
+            self.push_drag_undo();
             let sel = self.sel.clone();
             self.begin_live(sel, window, cx);
         }
@@ -145,7 +145,7 @@ impl Editor {
             && (grab.x != raw.x || grab.y != raw.y)
         {
             let index = *index;
-            self.push_undo();
+            self.push_drag_undo();
             self.begin_live(vec![index], window, cx);
             if let Some(Drag::Handle { moved, .. }) = &mut self.drag {
                 *moved = true;
@@ -412,6 +412,10 @@ impl Editor {
             Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
                 if let Some(before) = self.history.pop() {
                     self.doc = before;
+                }
+                // Redo works again as it did before the drag.
+                if let Some(f) = self.drag_future.take() {
+                    self.future = f;
                 }
             }
             _ => {}

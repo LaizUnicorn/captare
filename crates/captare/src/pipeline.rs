@@ -102,14 +102,6 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>, image: Option
 /// notifications off a failure would otherwise be invisible). `must_show`: when no
 /// notification server runs, show it in a window instead.
 /// `file`: what it is about, when none of its buttons say so (for the click actions).
-/// A notification that something is under way, until [`crate::ui::toast::done`] with `id`
-/// (Captare's pop-up; the system's close on their own).
-pub fn notify_busy(summary: impl Into<String>, id: u64, cx: &App) {
-    if AppState::get(cx).config.general.show_notifications {
-        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, None, Some(id), cx);
-    }
-}
-
 /// `own`: a workflow's own pop-up settings.
 #[allow(clippy::too_many_arguments)]
 fn show_notification(
@@ -198,6 +190,21 @@ fn show_notification_busy(
 /// A plain notification: no image, no actions.
 pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App) {
     notify(summary, body, None, vec![], cx);
+}
+
+/// [`notify_text`] for what a workflow's capture, recording or upload did: with the
+/// workflow's own notification switch and pop-up settings.
+pub fn notify_text_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, cx: &App) {
+    notify_for(task, summary, body, None, None, vec![], cx);
+}
+
+/// A notification that something is under way, until [`crate::ui::toast::done`] with `id`
+/// (Captare's pop-up; the system's close on their own), with a workflow's own
+/// notification switch and pop-up settings.
+pub fn notify_busy_for(task: &TaskSettings, summary: impl Into<String>, id: u64, cx: &App) {
+    if task.general.as_ref().map_or(AppState::config(cx).general.show_notifications, |g| g.show_notifications) {
+        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, task.notifications.as_ref(), Some(id), cx);
+    }
 }
 
 /// Log and show an error.
@@ -796,7 +803,7 @@ fn write_selection(image: &RgbaImage) -> anyhow::Result<Selection> {
 
 /// A stored (last / custom) region limited to the monitors; `None` when it is empty or
 /// entirely off-screen.
-fn checked_region(layout: &captare_core::Layout, rect: Rect) -> Option<Rect> {
+pub(crate) fn checked_region(layout: &captare_core::Layout, rect: Rect) -> Option<Rect> {
     if rect.w <= 0 || rect.h <= 0 {
         return None;
     }
@@ -1043,7 +1050,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             }
             None => {
                 log::warn!("{t}no image effects preset; the image stays as it is");
-                cx.update(|cx| notify_text(tr("No image effects preset"), tr("Create one under Image Effects; the capture was kept unchanged."), cx))
+                cx.update(|cx| notify_text_for(&task, tr("No image effects preset"), tr("Create one under Image Effects; the capture was kept unchanged."), cx))
             }
         }
     }
@@ -1061,7 +1068,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             }
             None => {
                 log::warn!("{t}no beautify preset; the image stays as it is");
-                cx.update(|cx| notify_text(tr("No beautify preset"), tr("Pick one on the After Capture page; the capture was kept unchanged."), cx))
+                cx.update(|cx| notify_text_for(&task, tr("No beautify preset"), tr("Pick one on the After Capture page; the capture was kept unchanged."), cx))
             }
         }
     }
@@ -1103,6 +1110,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let ext = enc.format.extension();
     let (keep_file, needs_file) = file_needs(&task.after_capture);
 
+    let mut image_copied = false;
     if has(T::CopyImageToClipboard) {
         let at = std::time::Instant::now();
         let img = image.clone();
@@ -1114,7 +1122,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             .await;
         // A clipboard failure must not cost the user the saved file / upload.
         match r {
-            Ok(()) => log::debug!("{t}image copied to the clipboard ({} ms)", ms(at)),
+            Ok(()) => {
+                image_copied = true;
+                log::debug!("{t}image copied to the clipboard ({} ms)", ms(at))
+            }
             Err(e) => cx.update(|cx| error(tr("Copying image to clipboard failed"), &e, cx)),
         }
     }
@@ -1269,7 +1280,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             match cx.background_spawn(async move { print() }).await {
                 Ok(()) => {
                     log::info!("{t}sent to the printer");
-                    cx.update(|cx| notify_text(tr("Sent to printer"), p.display().to_string(), cx))
+                    cx.update(|cx| notify_text_for(&task, tr("Sent to printer"), p.display().to_string(), cx))
                 }
                 Err(e) => cx.update(|cx| error(tr("Printing failed"), &e, cx)),
             }
@@ -1304,7 +1315,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                     if config.ocr.show_result_window {
                         crate::ui::tools::open_text_result(tr("Recognized Text"), text.clone(), cx);
                     } else {
-                        notify_text(tr("Text recognized"), truncate(&text, 200), cx);
+                        notify_text_for(&task, tr("Text recognized"), truncate(&text, 200), cx);
                     }
                 });
             }
@@ -1317,7 +1328,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         log::info!("{t}{} QR code(s) found", codes.len());
         cx.update(|cx| {
             if codes.is_empty() {
-                notify_text(tr("No QR code found"), "", cx);
+                notify_text_for(&task, tr("No QR code found"), "", cx);
             } else {
                 // Clipboard writes can block (Wayland round trips): off the UI thread.
                 let text = codes.join("\n");
@@ -1393,7 +1404,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         // Stored, but without its link or not processed yet: keep the local file.
         let complete = r.is_complete();
         uploaded = Some(after_upload(r, &task, entry.clone(), cx).await);
-        if has(T::DeleteFileAfterUpload) && complete && !written.is_empty() {
+        if has(T::DeleteFileAfterUpload) && complete && hands_file_out(&task.after_capture, false) {
+            log::info!("{t}the file is kept: it was put on the clipboard (Copy File / Copy File Path)");
+        } else if has(T::DeleteFileAfterUpload) && complete && !written.is_empty() {
             delete_after_upload(&written, entry.id, cx).await;
         } else if has(T::DeleteFileAfterUpload) && !complete {
             log::warn!("{t}the file is kept: its upload has no link or isn't confirmed");
@@ -1420,7 +1433,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         let kept = saved.is_some() && !temporary;
         let summary = if kept {
             tr("Screenshot saved")
-        } else if has(T::CopyImageToClipboard) {
+        } else if image_copied {
             tr("Screenshot copied to clipboard")
         } else {
             ""
@@ -1441,7 +1454,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     }
     // The completed sound only for a result (ShareX): not after a failed upload (the error
     // sound played) or when nothing was kept, copied or uploaded (Save As cancelled).
-    let done = upload_error.is_none() && save_error.is_none() && ((saved.is_some() && !temporary) || has(T::CopyImageToClipboard) || uploaded.is_some());
+    let done = upload_error.is_none() && save_error.is_none() && ((saved.is_some() && !temporary) || image_copied || uploaded.is_some());
     cx.update(|cx| {
         if done {
             play_for(&task, captare_tools::sound::Sound::TaskCompleted, cx);
@@ -1485,6 +1498,14 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
 
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
+}
+
+/// Whether the tasks put the file itself, or its path, on the clipboard: "Delete file after
+/// upload" then keeps it, or what was copied would lead nowhere. (`recording`: there
+/// "Copy image" copies the file too.)
+fn hands_file_out(tasks: &[AfterCaptureTask], recording: bool) -> bool {
+    use AfterCaptureTask as T;
+    tasks.contains(&T::CopyFileToClipboard) || tasks.contains(&T::CopyFilePathToClipboard) || (recording && tasks.contains(&T::CopyImageToClipboard))
 }
 
 /// Which after-capture tasks need the image as a file: `(keep, any)`. `keep` tasks hand
@@ -1638,7 +1659,7 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
         updated.extend(res.iter().flat_map(|r| r.updated_secrets.clone()));
         crate::ui::tools_remote::save_secrets(updated, cx);
         if let Ok(UploadResult { warning: Some(w), .. }) = &res {
-            notify_text(tr("Uploaded, with a problem"), w.clone(), cx);
+            notify_text_for(task, tr("Uploaded, with a problem"), w.clone(), cx);
         }
     });
     res
@@ -2129,7 +2150,7 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
                             if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await {
                                 log::warn!("{task_no}the short link was not copied: {e:#}");
                             }
-                            cx.update(|cx| notify_text(tr("Short URL copied"), s.url, cx));
+                            cx.update(|cx| notify_text_for(&task, tr("Short URL copied"), s.url, cx));
                         }
                         Err(e) => cx.update(|cx| error(tr("Shortening failed"), &e, cx)),
                     }
@@ -2235,7 +2256,9 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
                     let id = entry.id;
                     let r = after_upload(r, &task, entry, cx).await;
                     out.set_upload(&r);
-                    if has(T::DeleteFileAfterUpload) && r.is_complete() {
+                    if has(T::DeleteFileAfterUpload) && r.is_complete() && hands_file_out(&task.after_capture, true) {
+                        log::info!("{t}the recording is kept: it was put on the clipboard (Copy File / Copy File Path)");
+                    } else if has(T::DeleteFileAfterUpload) && r.is_complete() {
                         delete_after_upload(std::slice::from_ref(&path), id, cx).await;
                     }
                     // after_upload already notified; still honor "Show in file manager".
@@ -2277,6 +2300,16 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
 mod tests {
     use super::*;
     use AfterCaptureTask as T;
+
+    #[test]
+    fn a_file_on_the_clipboard_is_not_deleted_after_upload() {
+        assert!(hands_file_out(&[T::UploadImage, T::CopyFilePathToClipboard, T::DeleteFileAfterUpload], false));
+        assert!(hands_file_out(&[T::CopyFileToClipboard], false));
+        // The folder stays after the file goes; a copied picture is its own data.
+        assert!(!hands_file_out(&[T::SaveImageToFile, T::CopyFolderPathToClipboard, T::CopyImageToClipboard, T::UploadImage], false));
+        // A recording's "Copy image" copies the file itself.
+        assert!(hands_file_out(&[T::CopyImageToClipboard], true));
+    }
 
     #[test]
     fn a_shortened_link_is_a_urls_entry() {

@@ -123,6 +123,9 @@ pub struct Style {
     pub outline_color: Option<Rgba>,
     /// Text outline width in image pixels; `None` = automatic (14% of the font size).
     pub outline_width: Option<f32>,
+    /// Smart Eraser: the colour picked under the point it was started from, kept when the
+    /// shape is moved or reshaped. `None` (older documents): read from the picture there.
+    pub picked_color: Option<Rgba>,
     /// Resampling for inserted images (ShareX "Interpolation mode").
     pub image_filter: ImageFilter,
 }
@@ -237,6 +240,7 @@ impl Default for Style {
             text_valign: VAlign::Middle,
             outline_color: None,
             outline_width: None,
+            picked_color: None,
             image_filter: ImageFilter::Bicubic,
         }
     }
@@ -470,7 +474,8 @@ fn dist_to_polyline(p: Point, pts: &[Point]) -> f32 {
 }
 
 const TEXT_PAD: f32 = 0.3; // × font size, for text backgrounds
-const BALLOON_PAD: f32 = 0.6;
+/// Space around a speech balloon's text, × font size (the renderer wraps the text inside it).
+pub const BALLOON_PAD: f32 = 0.6;
 
 #[cfg(test)]
 mod tests {
@@ -482,6 +487,29 @@ mod tests {
 
     fn shape(kind: ShapeKind, a: (f32, f32), b: (f32, f32)) -> Shape {
         Shape::new(kind, Point::new(a.0, a.1), Point::new(b.0, b.1), Style::default())
+    }
+
+    #[test]
+    fn a_highlight_drawn_live_looks_like_the_finished_one() {
+        // A green highlight (not the default yellow): the live patch over the picture is
+        // exactly the finished picture there, so drawing it shows its real colour.
+        let mut d = doc();
+        let under = d.render_pixmap(1.0).unwrap();
+        let style = Style { stroke: Rgba([60, 220, 90, 255]), ..Style::default() };
+        let s = Shape::new(ShapeKind::Highlight, Point::new(20.0, 10.0), Point::new(150.0, 70.0), style);
+        let patch = d.render_patch(std::slice::from_ref(&s), 1.0, &under, None).unwrap();
+        d.shapes = vec![s];
+        let done = d.render_pixmap(1.0).unwrap();
+        let (pw, ph) = (patch.pixmap.width() as i32, patch.pixmap.height() as i32);
+        for y in 0..ph {
+            for x in 0..pw {
+                let (gx, gy) = ((patch.x + x) as u32, (patch.y + y) as u32);
+                assert_eq!(patch.pixmap.pixel(x as u32, y as u32), done.pixel(gx, gy), "pixel {gx},{gy}");
+            }
+        }
+        // And it is green there, not yellow.
+        let c = done.pixel(80, 40).unwrap();
+        assert!(c.green() > c.blue(), "{c:?}");
     }
 
     #[test]
