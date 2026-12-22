@@ -1263,6 +1263,9 @@
 # crates/captare/src/ui/debug.rs
 "There is no log file: Write Log Files is off in Settings." = "There is no log file: Write Log Files is off in Settings."
 
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Open Log Folder" = "Open Log Folder"
+
 # crates/captare/src/ui/debug.rs
 "Save Report…" = "Save Report…"
 
@@ -2937,9 +2940,6 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Save Debug Report…" = "Save Debug Report…"
-
-# crates/captare/src/ui/main_window/mod.rs
-"Open Log Folder" = "Open Log Folder"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Report a Problem…" = "Report a Problem…"

@@ -195,6 +195,10 @@ impl LogWindow {
                 }
                 cx.notify();
             })))
+            .child(b("debug-log-folder", "folder", tr("Open Log Folder")).on_click(|_, _, cx| {
+                log::logger().flush();
+                AppState::get(cx).commands.send(Command::OpenPath { path: logs::dir() });
+            }))
             .child(b("debug-log-report", "save", tr("Save Report…")).on_click(|_, _, cx| save_report(cx)))
             .child(b("debug-log-upload", "upload", tr("Upload…")).on_click(cx.listener(|w, _, _, cx| w.upload(cx))))
             .child(div().flex_1())
@@ -265,10 +269,17 @@ fn level_name(l: Level) -> &'static str {
     }
 }
 
+/// Warnings in yellow, apart from errors' red (the desktop's "neutral" colour, which
+/// Captare's warning colour follows, is orange on Breeze: too close to red here).
+fn warning_yellow(t: &Theme) -> gpui::Rgba {
+    // Darker on light backgrounds, to stay readable.
+    if t.dark { gpui::rgb(0xf5c211) } else { gpui::rgb(0x9a7400) }
+}
+
 fn level_color(l: Level, t: &Theme) -> gpui::Rgba {
     match l {
         Level::Error => t.danger,
-        Level::Warn => t.warning,
+        Level::Warn => warning_yellow(t),
         Level::Info => t.accent,
         _ => t.text_muted,
     }

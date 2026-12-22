@@ -7,6 +7,7 @@ About page and, when there is an update, in the update window.
 
 ### Added
 
+- An Open Log Folder button beside Open Log File in the Debug Log window
 - An Include Mouse Cursor button beside Annotate on the selection bar of region captures. It
   shows or hides the cursor on the frozen screen and in the capture, and it is the Show
   Mouse Cursor setting itself (Task Settings, Capture, and the tray menu's Show Cursor), so
@@ -35,6 +36,15 @@ About page and, when there is an update, in the update window.
   With picks Sharp (each pixel a block: text stays crisp) or Smooth (blended, for photos).
   Workflows can have their own. A capture never holds more detail than the screen showed:
   the larger sizes only make bigger files
+
+### Improved
+
+- The log records much more at its normal detail: every button and menu choice, every
+  window opened, every notification shown, every copy to the clipboard, every network
+  answer (refusals and server errors as warnings, with what the server said, passwords and
+  tokens taken out), failed connections and failed reads as warnings, and each upload's
+  start, result and failure with the uploader's name. Crashes were recorded already.
+- Warnings in the Debug Log window are yellow, apart from the red of errors
 
 ### Removed
 
