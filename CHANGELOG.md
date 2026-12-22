@@ -5,6 +5,13 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- An exclamation mark left of a capture's name on the Home page and in the History window
+  when its file is missing (deleted, moved or renamed), empty or damaged, or was never saved
+  (saving failed, or the capture was only copied). Its tooltip says which. It is checked
+  again whenever Captare's window comes back to the front.
+
 ### Removed
 
 - The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
@@ -13,6 +20,15 @@ About page and, when there is an update, in the update window.
 
 ### Fixed
 
+- A screenshot that can't be saved is tried again (a drive waking up, a network folder
+  reconnecting or a file briefly locked) before Captare saves it in its own folder. If even
+  that fails, an alert stays up until dismissed, with Try Again and Save As…, and the picture
+  is kept until it's saved. A copy in Captare's own folder gets a Show in Folder button, a
+  write cut short leaves no broken file behind, and a file counts as saved only once it's on
+  the disk.
+- A recording whose folder is missing, full or read-only is recorded into Captare's own
+  folder rather than not at all, and an alert says where it went. A screen grab that fails
+  is tried once more before the capture fails.
 - The tray menu's Capture list no longer starts with an empty divider line
 - Highlight in the capture overlay: while a box is dragged out, its outline stays on and its
   colour no longer comes and goes. The quick preview was always yellow and dropped its edge

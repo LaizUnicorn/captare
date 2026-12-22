@@ -194,7 +194,14 @@ pub fn write_unique(path: &Path, data: &[u8]) -> Result<PathBuf> {
         ensure_dir(parent, 0o755)?;
     }
     let (p, mut f) = create_unique(path)?;
-    f.write_all(data).map_err(|e| Error::io(&p, e))?;
+    // To the disk before it counts as saved: a full disk or a network folder that drops
+    // out says so here, not later with a cut-off file.
+    if let Err(e) = f.write_all(data).and_then(|_| f.sync_all()) {
+        drop(f);
+        // No half-written file left behind, nor a taken name for the next try.
+        let _ = fs::remove_file(&p);
+        return Err(Error::io(&p, e));
+    }
     log::debug!("{} written ({} bytes)", p.display(), data.len());
     Ok(p)
 }

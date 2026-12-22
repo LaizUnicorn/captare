@@ -7629,3 +7629,10 @@
 "Delete {n} Upload from Its Host…" = { one = "Видалити {n} Завантаження з Його Сервісу…", few = "Видалити {n} Завантаження з Їхніх Сервісів…", many = "Видалити {n} Завантажень з Їхніх Сервісів…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Налаштування облікового запису → Ключі API (потрібні asset.upload і sharedLink.create; asset.delete і sharedLink.delete — для видалення з Історії)"
+"The screenshot is kept until it is saved." = "Знімок зберігається, доки його не буде збережено."
+"The screenshot was saved already, or Captare was restarted." = "Знімок уже збережено, або Captare було перезапущено."
+"The file is missing: it was deleted, moved or renamed" = "Файл відсутній: його видалено, переміщено або перейменовано"
+"The file is empty or damaged" = "Файл порожній або пошкоджений"
+"Not saved to a file: saving failed, or the capture was only copied" = "Не збережено у файл: збереження не вдалося, або знімок лише скопійовано"
+"The recording is saved to {path}" = "Запис зберігається в {path}"
+"Cannot record into the recordings folder" = "Не вдається записувати в теку записів"

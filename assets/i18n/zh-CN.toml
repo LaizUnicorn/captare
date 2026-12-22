@@ -7629,3 +7629,10 @@
 "Delete {n} Upload from Its Host…" = { other = "从服务删除 {n} 个上传…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "账户设置 → API 密钥 (需要 asset.upload 和 sharedLink.create；从历史记录删除需要 asset.delete 和 sharedLink.delete)"
+"The screenshot is kept until it is saved." = "截图会一直保留，直到保存成功。"
+"The screenshot was saved already, or Captare was restarted." = "截图已保存，或 Captare 已重新启动。"
+"The file is missing: it was deleted, moved or renamed" = "文件不存在：已被删除、移动或重命名"
+"The file is empty or damaged" = "文件为空或已损坏"
+"Not saved to a file: saving failed, or the capture was only copied" = "未保存为文件：保存失败，或截图仅被复制"
+"The recording is saved to {path}" = "录制内容保存到 {path}"
+"Cannot record into the recordings folder" = "无法录制到录制文件夹"

@@ -218,6 +218,12 @@ pub fn error(title: &str, err: &anyhow::Error, cx: &App) {
     show_error(title, err, cx);
 }
 
+/// [`show_error`] with buttons.
+fn show_error_with(title: &str, err: &anyhow::Error, actions: Vec<(Command, &str)>, cx: &App) {
+    play(captare_tools::sound::Sound::Error, cx);
+    show_notification(title.to_string(), format!("{err:#}"), None, None, actions, true, None, cx);
+}
+
 /// Show an error that is in the log already.
 pub fn show_error(title: &str, err: &anyhow::Error, cx: &App) {
     play(captare_tools::sound::Sound::Error, cx);
@@ -280,6 +286,9 @@ pub async fn grab(cx: &mut AsyncApp, want_windows: bool) -> anyhow::Result<(Arc<
 
 /// Grab the screen, optionally without Captare's own windows (`hide_own`). `cursor`
 /// overrides the global "show cursor" setting (a workflow may turn it on).
+/// How long to wait before grabbing the screen again after a grab failed.
+const GRAB_RETRY_MS: u64 = 300;
+
 pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: bool, cursor: Option<bool>) -> anyhow::Result<(Arc<Vec<MonitorShot>>, Vec<WindowInfo>)> {
     wait_for_overlay_to_go(cx).await;
     let (cap, backend, cursor) = cx.update(|cx| {
@@ -300,7 +309,13 @@ pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: b
                         })
                     })
                 });
-                let shots = if hide_own { c.capture_monitors_without_own(cursor) } else { c.capture_monitors(cursor) };
+                let grab = || if hide_own { c.capture_monitors_without_own(cursor) } else { c.capture_monitors(cursor) };
+                // A display that is waking up or changing mode can fail one grab.
+                let shots = grab().or_else(|e| {
+                    log::warn!("{task}the screen grab failed, trying again: {e:#}");
+                    std::thread::sleep(std::time::Duration::from_millis(GRAB_RETRY_MS));
+                    grab()
+                });
                 (shots, windows.map(|h| h.join().unwrap_or_default()).unwrap_or_default())
             });
             log::debug!(target: "captare::timing", "{task}screen grab{} in {:.1} ms", if want_windows { " + window list" } else { "" }, t.elapsed().as_secs_f64() * 1000.0);
@@ -1222,6 +1237,15 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let entry_id = record_history(&entry, Some(image.clone()), cx).await;
     entry.id = entry_id.unwrap_or(0);
 
+    // Saved nowhere, not even in Captare's own folder: kept for the alert's Try Again.
+    if saved.is_none()
+        && keep_file
+        && let Some(err) = &save_error
+    {
+        let id = keep_unsaved(Unsaved { entry: entry.id, task: task.clone(), ctx: ctx.clone(), ext, bytes: enc.bytes.clone(), dir: config.output.screenshots_dir.clone() });
+        cx.update(|cx| alert_unsaved(id, err, cx));
+    }
+
     if has(T::SaveThumbnailToFile) {
         // Next to the saved file, or in the screenshots folder under the file name
         // template when the image itself is not kept (as in ShareX).
@@ -1485,15 +1509,125 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
     if let Some(p) = &saved {
         log::info!("{t}saved to {}", p.display());
     }
-    let failed = failed.map(|e| {
-        let shown = match &saved {
-            Some(p) => anyhow!("{e:#}\n{}", trf!("A copy was saved to {path}", path = p.display())),
-            None => e,
-        };
-        cx.update(|cx| error(tr("Saving the screenshot failed"), &shown, cx));
-        format!("{shown:#}")
+    let failed = failed.map(|e| match &saved {
+        Some(p) => {
+            let shown = anyhow!("{e:#}\n{}", trf!("A copy was saved to {path}", path = p.display()));
+            log::error!("{t}saving the screenshot failed: {shown:#}");
+            let show = vec![(Command::RevealPath { path: p.clone() }, tr("Show in Folder"))];
+            cx.update(|cx| show_error_with(tr("Saving the screenshot failed"), &shown, show, cx));
+            format!("{shown:#}")
+        }
+        // Said by the caller once the History entry is there, with Try Again.
+        None => {
+            log::error!("{t}saving the screenshot failed, and in Captare's own folder too: {e:#}");
+            format!("{e:#}")
+        }
     });
     (saved, failed)
+}
+
+/// A capture that could be saved nowhere: kept in memory for the alert's Try Again and
+/// Save As… until it is saved (the latest few only).
+struct Unsaved {
+    /// Its History entry (0: none).
+    entry: i64,
+    task: TaskSettings,
+    ctx: NameContext,
+    ext: &'static str,
+    bytes: Arc<Vec<u8>>,
+    dir: PathBuf,
+}
+
+/// How many unsaved captures are kept for Try Again.
+const UNSAVED_KEPT: usize = 5;
+static UNSAVED: std::sync::Mutex<Vec<(u64, Arc<Unsaved>)>> = std::sync::Mutex::new(Vec::new());
+static UNSAVED_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Keep `u` for Try Again; the oldest goes when more are kept.
+fn keep_unsaved(u: Unsaved) -> u64 {
+    let id = UNSAVED_NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut kept = UNSAVED.lock().unwrap_or_else(|p| p.into_inner());
+    kept.push((id, Arc::new(u)));
+    let extra = kept.len().saturating_sub(UNSAVED_KEPT);
+    kept.drain(..extra);
+    id
+}
+
+fn unsaved(id: u64) -> Option<Arc<Unsaved>> {
+    UNSAVED.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(i, _)| *i == id).map(|(_, u)| u.clone())
+}
+
+fn forget_unsaved(id: u64) {
+    UNSAVED.lock().unwrap_or_else(|p| p.into_inner()).retain(|(i, _)| *i != id);
+}
+
+/// The alert for a capture saved nowhere: it stays until dismissed, even with
+/// notifications off, and offers to try again or save it somewhere else.
+fn alert_unsaved(id: u64, err: &str, cx: &App) {
+    play(captare_tools::sound::Sound::Error, cx);
+    show_notification(
+        tr("Saving the screenshot failed"),
+        format!("{err}\n{}", tr("The screenshot is kept until it is saved.")),
+        None,
+        None,
+        vec![(Command::RetrySave { id, save_as: false }, tr("Try Again")), (Command::RetrySave { id, save_as: true }, tr("Save As…"))],
+        true,
+        None,
+        cx,
+    );
+}
+
+/// The alert's Try Again (`save_as`: Save As…) for unsaved capture `id`.
+pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
+    let Some(u) = unsaved(id) else {
+        return notify_text(tr("Not available any more"), tr("The screenshot was saved already, or Captare was restarted."), cx);
+    };
+    let t = trail::current();
+    cx.spawn(async move |cx| {
+        let u2 = u.clone();
+        let r: anyhow::Result<Option<PathBuf>> = cx
+            .background_spawn(async move {
+                if save_as {
+                    let suggested = format!("{}.{}", naming::file_name(&u2.task.filename_template, &u2.ctx), u2.ext);
+                    let Some(p) = crate::ui::dialogs::save_file_dialog(tr("Save Screenshot"), &suggested, &[(tr("Image"), &[u2.ext])])? else {
+                        return Ok(None);
+                    };
+                    let p = if p.extension().is_none() { p.with_extension(u2.ext) } else { p };
+                    fsutil::atomic_write(&p, &u2.bytes, 0o644)?;
+                    return Ok(Some(p));
+                }
+                match headless::save_image(&u2.task, &u2.ctx, u2.ext, &u2.bytes, &u2.dir, &paths::data_dir().join("captures")) {
+                    (Some(p), _) => Ok(Some(p)),
+                    (None, Some(e)) => Err(e),
+                    (None, None) => Err(anyhow!("nothing was written")),
+                }
+            })
+            .await;
+        match r {
+            Ok(None) => log::info!("{t}not saved: the dialog was cancelled"),
+            Ok(Some(p)) => {
+                log::info!("{t}saved to {} on another try", p.display());
+                forget_unsaved(id);
+                let hist = cx.update(|cx| AppState::get(cx).history.clone());
+                if u.entry != 0 {
+                    let (entry, p2) = (u.entry, p.clone());
+                    let r = cx.background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow!("the history database is unavailable"))?.set_file_path(entry, &p2)?) }).await;
+                    if let Err(e) = r {
+                        log::warn!("{t}the History entry keeps no file: {e:#}");
+                    }
+                }
+                cx.update(|cx| {
+                    crate::ui::main_window::refresh_history(cx);
+                    notify(tr("Screenshot saved"), p.display().to_string(), None, vec![(Command::RevealPath { path: p.clone() }, tr("Show in Folder"))], cx);
+                });
+            }
+            Err(e) => {
+                log::error!("{t}saving the screenshot failed again: {e:#}");
+                cx.update(|cx| alert_unsaved(id, &format!("{e:#}"), cx));
+            }
+        }
+    })
+    .detach();
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -2300,6 +2434,19 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
 mod tests {
     use super::*;
     use AfterCaptureTask as T;
+
+    #[test]
+    fn only_the_latest_unsaved_captures_are_kept() {
+        let make = || Unsaved { entry: 0, task: TaskSettings::default(), ctx: NameContext::default(), ext: "png", bytes: Arc::new(vec![1]), dir: PathBuf::new() };
+        let ids: Vec<u64> = (0..UNSAVED_KEPT + 2).map(|_| keep_unsaved(make())).collect();
+        assert!(unsaved(ids[0]).is_none() && unsaved(ids[1]).is_none(), "the oldest go");
+        assert!(ids[2..].iter().all(|i| unsaved(*i).is_some()));
+        forget_unsaved(ids[2]);
+        assert!(unsaved(ids[2]).is_none());
+        for i in &ids {
+            forget_unsaved(*i);
+        }
+    }
 
     #[test]
     fn a_file_on_the_clipboard_is_not_deleted_after_upload() {
