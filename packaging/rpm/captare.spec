@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.29
+Version:        0.1.30
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Tue Dec 22 2026 Captare contributors - 0.1.30-1
+- Progress notifications while big files are saved or uploaded
+
 * Tue Dec 22 2026 Captare contributors - 0.1.29-1
 - Disable Uploads switch, single-key shortcuts on the recording bar
 
