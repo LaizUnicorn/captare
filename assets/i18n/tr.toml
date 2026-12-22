@@ -7694,3 +7694,19 @@
 "Check All Files Now" = "Tüm dosyaları şimdi denetle"
 "{n} backup, intact" = { other = "{n} yedek, hepsi sağlam" }
 "{n} backup needs a look" = { other = "{n} yedeğe bakılmalı" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "Kaydediliyor…"
+"{done} of {total}" = "{done} / {total}"
+"Waiting for the server" = "Sunucu bekleniyor"
+"About {n} s left" = "Yaklaşık {n} sn kaldı"
+"About {n} min left" = "Yaklaşık {n} dk kaldı"
+"Progress of Big Files" = "Büyük Dosyaların İlerlemesi"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "Kaydetme veya yükleme uzun sürecekse: ne kadarının bittiği ve kalan süre, yükleme çubuğuyla veya yalnızca metin olarak"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "Kaydetme veya yükleme uzun sürecekse. Yükleme çubuğu için Captare stili gerekir"
+"Loading Bar" = "Yükleme Çubuğu"
+"Text Only" = "Yalnızca Metin"
+"Until Done" = "Bitene Kadar"
+"Progress Shown For" = "İlerleme Gösterim Süresi"
+"Seconds before it fades; it closes sooner when the work is done" = "Kaybolmadan önceki saniye; iş bitince daha erken kapanır"
+"{n} file under way…" = { other = "{n} dosya işleniyor…" }

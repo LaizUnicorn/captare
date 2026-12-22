@@ -7694,3 +7694,19 @@
 "Check All Files Now" = "Sprawdź teraz wszystkie pliki"
 "{n} backup, intact" = { one = "{n} kopia, nienaruszona", few = "{n} kopie, wszystkie nienaruszone", many = "{n} kopii, wszystkie nienaruszone" }
 "{n} backup needs a look" = { one = "{n} kopia wymaga uwagi", few = "{n} kopie wymagają uwagi", many = "{n} kopii wymaga uwagi" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "Zapisywanie…"
+"{done} of {total}" = "{done} z {total}"
+"Waiting for the server" = "Oczekiwanie na serwer"
+"About {n} s left" = "Pozostało około {n} s"
+"About {n} min left" = "Pozostało około {n} min"
+"Progress of Big Files" = "Postęp dużych plików"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "Gdy zapisywanie lub wysyłanie może potrwać: stan i pozostały czas, z paskiem ładowania lub tylko jako tekst"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "Gdy zapisywanie lub wysyłanie może potrwać. Pasek ładowania wymaga stylu Captare"
+"Loading Bar" = "Pasek ładowania"
+"Text Only" = "Tylko tekst"
+"Until Done" = "Do zakończenia"
+"Progress Shown For" = "Czas wyświetlania postępu"
+"Seconds before it fades; it closes sooner when the work is done" = "Sekundy do zaniknięcia; zamyka się wcześniej, gdy praca jest skończona"
+"{n} file under way…" = { one = "{n} plik w toku…", few = "{n} pliki w toku…", many = "{n} plików w toku…", other = "{n} pliku w toku…" }

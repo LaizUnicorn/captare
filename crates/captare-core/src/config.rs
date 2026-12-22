@@ -282,6 +282,18 @@ impl ToastClickAction {
     }
 }
 
+/// The notification while a big file is saved or uploaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressNotification {
+    /// With a loading bar.
+    #[default]
+    Bar,
+    /// Only the text (how much is done, the time left).
+    Text,
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {
@@ -299,6 +311,11 @@ pub struct NotificationSettings {
     /// Show nothing while a full-screen program (a game, a video, a presentation) is in
     /// front. Errors still show.
     pub quiet_when_fullscreen: bool,
+    /// Said while a save or an upload is expected to take a while.
+    pub progress: ProgressNotification,
+    /// Seconds the progress pop-up stays before it fades, when the work isn't done by
+    /// then (0: until it is done). It always goes when the work is done.
+    pub progress_duration: f32,
     pub left_click: ToastClickAction,
     pub right_click: ToastClickAction,
     pub middle_click: ToastClickAction,
@@ -316,6 +333,8 @@ impl Default for NotificationSettings {
             width: 380,
             auto_hide: true,
             quiet_when_fullscreen: false,
+            progress: ProgressNotification::Bar,
+            progress_duration: 10.0,
             left_click: ToastClickAction::OpenUrl,
             right_click: ToastClickAction::Close,
             middle_click: ToastClickAction::Annotate,

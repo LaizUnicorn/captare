@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -369,6 +369,7 @@ impl TaskWindow {
         let n = &c.notifications;
         let captare = n.style == NotificationStyle::Captare;
         let shown = fold("ts-notif", c.general.show_notifications, window, cx);
+        let progress_fold = fold("ts-notif-progress", captare && n.auto_hide && n.progress != ProgressNotification::Off, window, cx);
         let (own_fold, hide_fold) = (fold("ts-notif-own", captare, window, cx), fold("ts-notif-hide", n.auto_hide, window, cx));
         let target = self.target.clone();
         let test = button("ts-notif-test", tr("Show a Test Notification"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
@@ -380,6 +381,11 @@ impl TaskWindow {
         let longer = |c: &mut Config, dir: i64, shift: bool| {
             let s = c.notifications.duration + dir as f32 * if shift { 5.0 } else { 0.5 };
             c.notifications.duration = (s * 2.0).round().clamp(1.0, 240.0) / 2.0;
+        };
+        // 0 (until done), then 2 to 600 seconds.
+        let progress_longer = |c: &mut Config, dir: i64, shift: bool| {
+            let s = c.notifications.progress_duration as i64 + dir * if shift { 10 } else { 1 };
+            c.notifications.progress_duration = if s < 2 && dir < 0 { 0.0 } else { s.clamp(2, 600) as f32 };
         };
         vec![card(Some(tr("Notifications")), t)
             .child(row(tr("Notifications"), Some(tr("Desktop notifications after captures, uploads and errors")), self.toggle("notif", c.general.show_notifications, G, |c| c.general.show_notifications = !c.general.show_notifications, t), t))
@@ -424,6 +430,25 @@ impl TaskWindow {
                         .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
                         .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
                         .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+                })
+                .child(row(
+                    tr("Progress of Big Files"),
+                    Some(if captare {
+                        tr("While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only")
+                    } else {
+                        tr("While saving or uploading is expected to take a while. The loading bar needs Captare's own style")
+                    }),
+                    self.choose("notif-progress", &[(ProgressNotification::Bar, tr("Loading Bar")), (ProgressNotification::Text, tr("Text Only")), (ProgressNotification::Off, tr("Off"))], &n.progress, G, |c, v| c.notifications.progress = v, t),
+                    t,
+                ))
+                .group(progress_fold, false, |g| {
+                    let shown = if n.progress_duration > 0.0 { format!("{:.0} s", n.progress_duration) } else { tr("Until Done").to_string() };
+                    g.child(row(
+                        tr("Progress Shown For"),
+                        Some(tr("Seconds before it fades; it closes sooner when the work is done")),
+                        self.step("notif-progress-dur", shown, 76.0, G, progress_longer, t, cx),
+                        t,
+                    ))
                 })
                 .when(cfg!(windows), |d| {
                     d.child(row(

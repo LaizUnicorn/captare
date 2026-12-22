@@ -7709,3 +7709,19 @@
 "Check All Files Now" = "Vérifier tous les fichiers maintenant"
 "{n} backup, intact" = { one = "{n} sauvegarde, intacte", other = "{n} sauvegardes, toutes intactes" }
 "{n} backup needs a look" = { one = "{n} sauvegarde à examiner", other = "{n} sauvegardes à examiner" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "Enregistrement…"
+"{done} of {total}" = "{done} sur {total}"
+"Waiting for the server" = "En attente du serveur"
+"About {n} s left" = "Environ {n} s restantes"
+"About {n} min left" = "Environ {n} min restantes"
+"Progress of Big Files" = "Progression des gros fichiers"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "Quand l'enregistrement ou l'envoi risque de durer : l'avancement et le temps restant, avec une barre de chargement ou en texte seul"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "Quand l'enregistrement ou l'envoi risque de durer. La barre de chargement nécessite le style de Captare"
+"Loading Bar" = "Barre de chargement"
+"Text Only" = "Texte seul"
+"Until Done" = "Jusqu'à la fin"
+"Progress Shown For" = "Durée d'affichage de la progression"
+"Seconds before it fades; it closes sooner when the work is done" = "Secondes avant le fondu ; se ferme plus tôt quand le travail est terminé"
+"{n} file under way…" = { one = "{n} fichier en cours…", other = "{n} fichiers en cours…" }

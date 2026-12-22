@@ -7695,3 +7695,19 @@
 "Check All Files Now" = "지금 모든 파일 확인"
 "{n} backup, intact" = { other = "백업 {n}개, 모두 온전함" }
 "{n} backup needs a look" = { other = "확인이 필요한 백업 {n}개" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "저장 중…"
+"{done} of {total}" = "{total} 중 {done}"
+"Waiting for the server" = "서버 응답 대기 중"
+"About {n} s left" = "약 {n}초 남음"
+"About {n} min left" = "약 {n}분 남음"
+"Progress of Big Files" = "큰 파일의 진행 상황"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "저장이나 업로드가 오래 걸릴 것 같을 때 진행 정도와 남은 시간을 로딩 막대 또는 텍스트로만 표시합니다"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "저장이나 업로드가 오래 걸릴 것 같을 때 표시합니다. 로딩 막대에는 Captare 스타일이 필요합니다"
+"Loading Bar" = "로딩 막대"
+"Text Only" = "텍스트만"
+"Until Done" = "완료될 때까지"
+"Progress Shown For" = "진행 상황 표시 시간"
+"Seconds before it fades; it closes sooner when the work is done" = "사라지기 전까지의 초. 작업이 끝나면 더 일찍 닫힙니다"
+"{n} file under way…" = { other = "파일 {n}개 처리 중…" }

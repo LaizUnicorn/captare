@@ -39,6 +39,20 @@ pub struct Spec {
     /// Says that something is under way ("Finishing recording…"): [`done`] with this
     /// number closes it, or keeps it from opening when it is over before then.
     pub while_busy: Option<u64>,
+    /// How far the work is: the pop-up then stays for the progress time of the settings,
+    /// and follows [`set_progress`].
+    pub progress: Option<Progress>,
+}
+
+/// How far the work a pop-up tells about is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    /// Draw the loading bar.
+    pub bar: bool,
+    /// 0 to 1; `None` while it is not known.
+    pub fraction: Option<f32>,
+    /// An upload (else a save): its icon.
+    pub upload: bool,
 }
 
 /// The numbers of the work [`done`] was called for.
@@ -64,6 +78,32 @@ pub fn done(id: u64, cx: &mut App) {
             if t.spec.while_busy == Some(id) {
                 t.close(cx);
             }
+        });
+    }
+}
+
+/// Whether the pop-up of the work `id` is on screen.
+pub fn is_open(id: u64, cx: &mut App) -> bool {
+    let open = cx.default_global::<Open>().0.iter().map(|(h, ..)| *h).collect::<Vec<_>>();
+    open.into_iter().any(|h| h.update(cx, |t, _, _| t.spec.while_busy == Some(id)).unwrap_or(false))
+}
+
+/// New numbers for the pop-up of the work `id`, if it is still on screen.
+pub fn set_progress(id: u64, summary: String, body: String, fraction: Option<f32>, cx: &mut App) {
+    let open = cx.default_global::<Open>().0.iter().map(|(h, ..)| *h).collect::<Vec<_>>();
+    for h in open {
+        let _ = h.update(cx, |t, _, cx| {
+            if t.spec.while_busy != Some(id) {
+                return;
+            }
+            let Some(p) = &mut t.spec.progress else { return };
+            if (p.fraction, &t.spec.summary, &t.spec.body) == (fraction, &summary, &body) {
+                return;
+            }
+            p.fraction = fraction;
+            (t.spec.summary, t.spec.body) = (summary.clone(), body.clone());
+            t.slide(cx);
+            cx.notify();
         });
     }
 }
@@ -125,6 +165,11 @@ const PAD: f32 = 12.0;
 const TITLE_H: f32 = 20.0;
 const LINE_H: f32 = 17.0;
 const BUTTONS_H: f32 = 30.0;
+const BAR_H: f32 = 6.0;
+/// The part of a bar that slides along it while how far the work is isn't known, and the
+/// time between two of its steps.
+const SLIDER: f32 = 0.3;
+const SLIDE_STEP: Duration = Duration::from_millis(80);
 
 pub fn show(spec: Spec, cx: &mut App) {
     // Linux learns where the pointer is from the desktop, which can take a moment (a KWin
@@ -158,6 +203,7 @@ fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
     let h = PAD
         + TITLE_H
         + if spec.body.is_empty() { 0.0 } else { 4.0 + lines as f32 * LINE_H }
+        + if has_bar(&spec) { 8.0 + BAR_H } else { 0.0 }
         + image_h.map(|h| h + 8.0).unwrap_or(0.0)
         + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
@@ -257,6 +303,10 @@ fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
         }
         Err(e) => log::warn!("notification pop-up unavailable{}: {e:#}", if error { " (error)" } else { "" }),
     }
+}
+
+fn has_bar(spec: &Spec) -> bool {
+    spec.progress.is_some_and(|p| p.bar)
 }
 
 /// Lines given to the text: two, or as many as an error needs (up to eight), since there
@@ -365,6 +415,10 @@ pub struct Toast {
     /// Wakes the countdown: when the fade is due, then each fade step. None while the
     /// pointer is over it or when it never hides: nothing runs while it just stays.
     ticker: Option<Task<()>>,
+    /// Moves the bar's slider along while how far the work is isn't known, and where the
+    /// slider is (0 to 1).
+    slider: Option<Task<()>>,
+    slid: f32,
     left_click: ToastClickAction,
     right_click: ToastClickAction,
     middle_click: ToastClickAction,
@@ -374,7 +428,10 @@ impl Toast {
     fn new(spec: Spec, image_h: Option<f32>, picture_px: Option<(u32, u32)>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
         let fade = Duration::from_secs_f32(s.fade.clamp(0.0, 10.0));
         // Errors stay longer: they have more to read.
-        let stay = s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 };
+        let (stay, auto_hide) = match spec.progress {
+            Some(_) => (s.progress_duration.clamp(0.0, 600.0), s.auto_hide && s.progress_duration > 0.0),
+            None => (s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide),
+        };
         // Animated GIFs keep playing from the file itself.
         if let (Some(p), Some((w, h))) = (spec.image.clone().filter(|p| !is_gif(p)), picture_px) {
             cx.spawn(async move |this, cx| {
@@ -401,18 +458,41 @@ impl Toast {
             lines,
             left: Duration::from_secs_f32(stay) + fade,
             fade,
-            auto_hide: s.auto_hide,
+            auto_hide,
             hovered: false,
             opened_pointer: Point::default(),
             opacity: 1.0,
             last_tick: Instant::now(),
             ticker: None,
+            slider: None,
+            slid: 0.0,
             left_click: s.left_click,
             right_click: s.right_click,
             middle_click: s.middle_click,
         };
         toast.schedule(cx);
+        toast.slide(cx);
         toast
+    }
+
+    /// Run the slider while the bar has no number to show, and only then.
+    fn slide(&mut self, cx: &mut Context<Self>) {
+        if !self.spec.progress.is_some_and(|p| p.bar && p.fraction.is_none()) {
+            self.slider = None;
+        } else if self.slider.is_none() {
+            self.slider = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(SLIDE_STEP).await;
+                    let step = this.update(cx, |t, cx| {
+                        t.slid = (t.slid + 0.04) % 1.0;
+                        cx.notify();
+                    });
+                    if step.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
     }
 
     /// Start the countdown's timer: asleep until the fade is due, then a step every 40 ms
@@ -583,7 +663,16 @@ impl Render for Toast {
                 .items_center()
                 .gap_2()
                 .h(px(TITLE_H))
-                .child(icon(if self.spec.error { "info" } else { "check" }, accent, 16.0))
+                .child(icon(
+                    match self.spec.progress {
+                        _ if self.spec.error => "info",
+                        Some(p) if p.upload => "upload",
+                        Some(_) => "save",
+                        None => "check",
+                    },
+                    accent,
+                    16.0,
+                ))
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(self.spec.summary.clone()))
                 .child(
                     bare_icon_button("close", "toast-close".into(), &t)
@@ -594,8 +683,27 @@ impl Render for Toast {
                         })),
                 ),
         );
-        if !self.spec.body.is_empty() {
+        if self.spec.progress.is_some() && !self.spec.body.is_empty() {
+            // Each line on its own: a long file name never pushes the numbers out.
+            let lines = self.spec.body.lines().map(|l| div().h(px(LINE_H)).w_full().truncate().child(l.to_string()));
+            root = root.child(div().flex_none().mt(px(4.0)).h(px(self.lines as f32 * LINE_H)).overflow_hidden().line_height(px(LINE_H)).text_xs().text_color(t.text_muted).children(lines));
+        } else if !self.spec.body.is_empty() {
             root = root.child(div().flex_none().mt(px(4.0)).h(px(self.lines as f32 * LINE_H)).overflow_hidden().line_height(px(LINE_H)).line_clamp(self.lines).text_ellipsis().text_xs().text_color(t.text_muted).child(crate::ui::widgets::soft_wrap(&self.spec.body)));
+        }
+        if let Some(p) = self.spec.progress.filter(|p| p.bar) {
+            // Not known yet: a part of the bar slides along it, in at one end, out at the other.
+            let (from, to) = match p.fraction {
+                Some(f) => (0.0, f.clamp(0.0, 1.0)),
+                None => {
+                    let at = self.slid * (1.0 + SLIDER) - SLIDER;
+                    (at.max(0.0), (at + SLIDER).min(1.0))
+                }
+            };
+            root = root.child(
+                div().relative().flex_none().mt(px(8.0)).h(px(BAR_H)).w_full().rounded_full().overflow_hidden().bg(t.bg_alt).child(
+                    div().absolute().top_0().left(gpui::relative(from)).w(gpui::relative((to - from).max(0.0))).h_full().rounded_full().bg(accent),
+                ),
+            );
         }
         if let (Some(p), Some(h)) = (self.spec.image.clone(), self.image_h) {
             // The file itself (a GIF, or what couldn't be decoded here) through a cache of
@@ -613,7 +721,7 @@ impl Render for Toast {
                 let cmd = cmd.clone();
                 row = row.child(
                     // Too little room for all of them: the labels are shortened.
-                    button(("toast-btn", i), "", if i == 0 { ButtonKind::Primary } else { ButtonKind::Normal }, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(label.clone())).h(px(BUTTONS_H)).on_mouse_down(
+                    button(("toast-btn", i), "", if i == 0 && self.spec.progress.is_none() { ButtonKind::Primary } else { ButtonKind::Normal }, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(label.clone())).h(px(BUTTONS_H)).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();

@@ -7710,3 +7710,19 @@
 "Check All Files Now" = "Проверить все файлы сейчас"
 "{n} backup, intact" = { one = "{n} копия, не повреждена", few = "{n} копии, все целы", many = "{n} копий, все целы" }
 "{n} backup needs a look" = { one = "{n} копия требует внимания", few = "{n} копии требуют внимания", many = "{n} копий требуют внимания" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "Сохранение…"
+"{done} of {total}" = "{done} из {total}"
+"Waiting for the server" = "Ожидание ответа сервера"
+"About {n} s left" = "Осталось около {n} с"
+"About {n} min left" = "Осталось около {n} мин"
+"Progress of Big Files" = "Ход работы с большими файлами"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "Когда сохранение или отправка займёт время: сколько сделано и сколько осталось, с полосой загрузки или только текстом"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "Когда сохранение или отправка займёт время. Для полосы загрузки нужен стиль Captare"
+"Loading Bar" = "Полоса загрузки"
+"Text Only" = "Только текст"
+"Until Done" = "До завершения"
+"Progress Shown For" = "Время показа хода работы"
+"Seconds before it fades; it closes sooner when the work is done" = "Секунды до исчезновения; закрывается раньше, когда работа завершена"
+"{n} file under way…" = { one = "{n} файл в работе…", few = "{n} файла в работе…", many = "{n} файлов в работе…", other = "{n} файла в работе…" }
