@@ -161,6 +161,9 @@ impl Render for OverlayView {
         // The edited shape drawn exactly: a patch over the composite, in screenshot pixels.
         let shot_width = s.shots.get(self.index).map(|m| m.image.width()).unwrap_or(1).max(1) as f32;
         let patch = s.layers.get(self.index).and_then(|l| l.patch.clone());
+        // The mouse cursor, when it has its own layer and is on.
+        let mouse = s.cursor_layer_shown(self.index);
+        let (cursor_on, cursor_live) = (s.cursor_on, s.cursor_layer.is_some());
         // Until the first patch arrives: a quick outline of the live geometry.
         // Over a patch, only the live outline (see `paint_live_outline`).
         let preview = s.live_shape().map(|sh| {
@@ -341,8 +344,8 @@ impl Render for OverlayView {
                         }
                         if let Some(image) = image.clone() {
                             let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, image, 0, false);
-                            if let Some((r, img)) = patch.clone() {
-                                let k = f32::from(bounds.size.width) / shot_width;
+                            let k = f32::from(bounds.size.width) / shot_width;
+                            for (r, img) in patch.clone().into_iter().chain(mouse.clone()) {
                                 let at = Bounds::new(bounds.origin + point(px(r.x as f32 * k), px(r.y as f32 * k)), size(px(r.w as f32 * k), px(r.h as f32 * k)));
                                 let _ = window.paint_image(bounds, at, Default::default(), 0.0, img, 0, false);
                             }
@@ -483,7 +486,7 @@ impl Render for OverlayView {
             );
         }
         if show_toolbar && let Some(s) = sel_local {
-            let tb_w = 9.0 * 34.0 + 12.0;
+            let tb_w = 10.0 * 34.0 + 12.0;
             let view_w: f32 = window.viewport_size().width.into();
             let view_h: f32 = window.viewport_size().height.into();
             let sx: f32 = s.origin.x.into();
@@ -497,6 +500,15 @@ impl Render for OverlayView {
                 })
             };
             let sess2 = sess.clone();
+            let sess3 = sess.clone();
+            // Include Mouse Cursor: lit while on. Without a layer of its own the cursor of
+            // this capture is as it was grabbed; the choice counts from the next one.
+            let cursor_tip = if cursor_live { tr("Include Mouse Cursor") } else { tr("Include Mouse Cursor (from the next capture)") };
+            let cursor_button = icon_button("cursor", cursor_tip, &theme)
+                .when(cursor_on, |d| d.bg(with_alpha(theme.accent, 0.28)).border_1().border_color(theme.accent))
+                .on_click(move |_, _, cx| {
+                    sess3.update(cx, |s, cx| s.toggle_cursor(cx));
+                });
             root = root.child(
                 div()
                     .absolute()
@@ -516,6 +528,7 @@ impl Render for OverlayView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(act("edit", tr("Annotate (Ctrl+E)"), QuickAction::Edit))
+                    .child(cursor_button)
                     .child(act("copy", tr("Copy (Ctrl+C)"), QuickAction::Copy))
                     .child(act("save", tr("Save (Ctrl+S)"), QuickAction::Save))
                     .child(act("upload", tr("Upload (Ctrl+U)"), QuickAction::Upload))

@@ -7659,3 +7659,5 @@
 "Delete {n} Upload from Its Host…" = { other = "{n} 件のアップロードをサービスから削除…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "アカウント設定 → API キー (asset.upload と sharedLink.create が必要。履歴から削除するには asset.delete と sharedLink.delete)"
+"Include Mouse Cursor" = "マウスカーソルを含める"
+"Include Mouse Cursor (from the next capture)" = "マウスカーソルを含める (次のキャプチャから)"

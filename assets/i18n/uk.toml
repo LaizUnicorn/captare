@@ -7659,3 +7659,5 @@
 "Delete {n} Upload from Its Host…" = { one = "Видалити {n} Завантаження з Його Сервісу…", few = "Видалити {n} Завантаження з Їхніх Сервісів…", many = "Видалити {n} Завантажень з Їхніх Сервісів…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Налаштування облікового запису → Ключі API (потрібні asset.upload і sharedLink.create; asset.delete і sharedLink.delete — для видалення з Історії)"
+"Include Mouse Cursor" = "Додати вказівник миші"
+"Include Mouse Cursor (from the next capture)" = "Додати вказівник миші (з наступного знімка)"

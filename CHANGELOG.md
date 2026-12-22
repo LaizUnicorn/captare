@@ -7,6 +7,13 @@ About page and, when there is an update, in the update window.
 
 ### Added
 
+- An Include Mouse Cursor button beside Annotate on the selection bar of region captures. It
+  shows or hides the cursor on the frozen screen and in the capture, and it is the Show
+  Mouse Cursor setting itself (Task Settings, Capture, and the tray menu's Show Cursor), so
+  the choice is kept and every place shows the same. The screen is grabbed without the
+  cursor and the cursor kept on its own, so turning it on or off works in the capture at
+  hand. With the desktop's screenshot portal, which can't grab twice without asking, the
+  choice counts from the next capture.
 - Resolution settings for screenshots (Task Settings, Capture) and for videos and animations
   (Task Settings, Recording): Screen keeps every pixel the screen shows, as before; 1.5×,
   2×, 3× and 4× enlarge captures so small ones stay sharp where they are shown big. Enlarge

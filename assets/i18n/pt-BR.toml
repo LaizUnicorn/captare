@@ -7659,3 +7659,5 @@
 "Delete {n} Upload from Its Host…" = { one = "Excluir {n} Envio do Seu Serviço…", other = "Excluir {n} Envios dos Seus Serviços…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Configurações da conta → Chaves de API (precisa de asset.upload e sharedLink.create; asset.delete e sharedLink.delete para excluir pelo Histórico)"
+"Include Mouse Cursor" = "Incluir o cursor do mouse"
+"Include Mouse Cursor (from the next capture)" = "Incluir o cursor do mouse (a partir da próxima captura)"

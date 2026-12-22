@@ -7658,3 +7658,5 @@
 "Delete {n} Upload from Its Host…" = { one = "{n} Upload von Seinem Dienst Löschen…", other = "{n} Uploads von Ihren Diensten Löschen…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Kontoeinstellungen → API-Schlüssel (benötigt asset.upload und sharedLink.create; asset.delete und sharedLink.delete zum Löschen aus dem Verlauf)"
+"Include Mouse Cursor" = "Mauszeiger einbeziehen"
+"Include Mouse Cursor (from the next capture)" = "Mauszeiger einbeziehen (ab der nächsten Aufnahme)"

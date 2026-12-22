@@ -7659,3 +7659,5 @@
 "Delete {n} Upload from Its Host…" = { one = "{n} Upload van Zijn Dienst Verwijderen…", other = "{n} Uploads van Hun Diensten Verwijderen…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Accountinstellingen → API-sleutels (vereist asset.upload en sharedLink.create; asset.delete en sharedLink.delete om vanuit de Geschiedenis te verwijderen)"
+"Include Mouse Cursor" = "Muisaanwijzer meenemen"
+"Include Mouse Cursor (from the next capture)" = "Muisaanwijzer meenemen (vanaf de volgende opname)"

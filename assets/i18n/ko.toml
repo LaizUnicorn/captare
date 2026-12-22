@@ -7644,3 +7644,5 @@
 "Delete {n} Upload from Its Host…" = { other = "업로드 {n}개를 서비스에서 삭제…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "계정 설정 → API 키 (asset.upload와 sharedLink.create 필요, 기록에서 삭제하려면 asset.delete와 sharedLink.delete)"
+"Include Mouse Cursor" = "마우스 커서 포함"
+"Include Mouse Cursor (from the next capture)" = "마우스 커서 포함 (다음 캡처부터)"

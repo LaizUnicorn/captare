@@ -7659,3 +7659,5 @@
 "Delete {n} Upload from Its Host…" = { other = "从服务删除 {n} 个上传…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "账户设置 → API 密钥 (需要 asset.upload 和 sharedLink.create；从历史记录删除需要 asset.delete 和 sharedLink.delete)"
+"Include Mouse Cursor" = "包含鼠标指针"
+"Include Mouse Cursor (from the next capture)" = "包含鼠标指针（从下一次截图起）"

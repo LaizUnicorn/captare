@@ -7643,3 +7643,5 @@
 "Delete {n} Upload from Its Host…" = { other = "{n} Yüklemeyi Hizmetlerinden Sil…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Hesap Ayarları → API Anahtarları (asset.upload ve sharedLink.create gerekir; Geçmiş'ten silmek için asset.delete ve sharedLink.delete)"
+"Include Mouse Cursor" = "Fare imlecini dahil et"
+"Include Mouse Cursor (from the next capture)" = "Fare imlecini dahil et (sonraki yakalamadan itibaren)"
