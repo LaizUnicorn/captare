@@ -32,7 +32,7 @@ use anyhow::{Context, Result, bail};
 
 use super::gst::*;
 use crate::encode::{Container, Encoder, Kind, Settings};
-use crate::record::{Format, Output};
+use crate::record::{Format, Output, Upscale};
 
 /// The raw sound files: interleaved 32-bit float samples, little-endian.
 pub const SOUND_RATE: u32 = 48000;
@@ -612,6 +612,8 @@ pub struct Cli {
     pub sound: Vec<(Sound, PathBuf)>,
     /// The sound begins switched off.
     pub sound_off: bool,
+    /// How the pictures are enlarged (`--scale`, `--scale-filter`).
+    pub upscale: Upscale,
 }
 
 fn numbers<const N: usize>(name: &str, v: &str) -> Result<[i64; N]> {
@@ -679,7 +681,8 @@ impl Cli {
             other => bail!("unknown format {other}"),
         };
         let hevc = get("codec").as_deref() == Some("hevc");
-        let (w, h) = source.size();
+        let upscale = Upscale::parse(get)?;
+        let (w, h) = upscale.video_size(source.size().0, source.size().1);
         let encoder = if format == Format::Lossless {
             None
         } else {
@@ -716,7 +719,7 @@ impl Cli {
                 sound.push((s, PathBuf::from(p)));
             }
         }
-        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1") })
+        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1"), upscale })
     }
 }
 
@@ -734,7 +737,7 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
         Some(s) => Some(Encoder::new(s)?),
         None => None,
     };
-    let mut out = Output::new(output, cli.format, w, h, cli.fps, encoder)?;
+    let mut out = Output::scaled(output, cli.format, w, h, cli.upscale, cli.fps, encoder)?;
     let start = Arc::new(OnceLock::new());
     let (mut tracks, mut silent) = (Vec::new(), Vec::new());
     let stdout = std::io::stdout();

@@ -584,6 +584,55 @@ pub struct CaptureSettings {
     /// A brief flash over what was captured, for captures without the region overlay
     /// (full screen, monitor, window, last/custom region), which gave no visual sign.
     pub capture_animation: bool,
+    /// Pixels a screenshot keeps for each screen pixel.
+    pub resolution: CaptureResolution,
+    /// How an enlarged screenshot is filled in.
+    pub resolution_filter: ResolutionFilter,
+}
+
+/// How many pixels a capture keeps for each pixel of the screen. A capture never holds
+/// more detail than the screen showed: the larger sizes make small captures stay sharp
+/// where they are shown large (chats, documents, slides), at the cost of bigger files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum CaptureResolution {
+    /// Every pixel the screen shows, as it is.
+    #[default]
+    #[serde(rename = "native")]
+    Native,
+    #[serde(rename = "1.5x")]
+    X1_5,
+    #[serde(rename = "2x")]
+    X2,
+    #[serde(rename = "3x")]
+    X3,
+    #[serde(rename = "4x")]
+    X4,
+}
+
+impl CaptureResolution {
+    pub const ALL: [CaptureResolution; 5] = [CaptureResolution::Native, CaptureResolution::X1_5, CaptureResolution::X2, CaptureResolution::X3, CaptureResolution::X4];
+
+    /// Pixels kept per screen pixel, along each side.
+    pub fn factor(self) -> f64 {
+        match self {
+            CaptureResolution::Native => 1.0,
+            CaptureResolution::X1_5 => 1.5,
+            CaptureResolution::X2 => 2.0,
+            CaptureResolution::X3 => 3.0,
+            CaptureResolution::X4 => 4.0,
+        }
+    }
+}
+
+/// How an enlarged capture is filled in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolutionFilter {
+    /// Each screen pixel becomes a block of the same colour: text and edges stay crisp.
+    #[default]
+    Sharp,
+    /// Pixels are blended (Lanczos): softer, better for photos and video.
+    Smooth,
 }
 
 impl Default for CaptureSettings {
@@ -599,6 +648,8 @@ impl Default for CaptureSettings {
             last_region_unit: 0.0,
             play_shutter_sound: true,
             capture_animation: true,
+            resolution: CaptureResolution::Native,
+            resolution_filter: ResolutionFilter::Sharp,
         }
     }
 }
@@ -793,6 +844,10 @@ pub struct RecordingSettings {
     /// Stop automatically after N seconds (0 = unlimited).
     pub max_duration: u32,
     pub output_dir: PathBuf,
+    /// Pixels videos and animations keep for each screen pixel.
+    pub resolution: CaptureResolution,
+    /// How enlarged videos and animations are filled in.
+    pub resolution_filter: ResolutionFilter,
 }
 
 impl Default for RecordingSettings {
@@ -814,6 +869,8 @@ impl Default for RecordingSettings {
             countdown: 0,
             max_duration: 0,
             output_dir: paths::default_recordings_dir(),
+            resolution: CaptureResolution::Native,
+            resolution_filter: ResolutionFilter::Sharp,
         }
     }
 }
@@ -967,6 +1024,21 @@ pub struct HistorySettings {
     pub type_to_clear: bool,
     /// Thumbnails say their file type (PNG, MP4) in the corner, as a faint watermark.
     pub show_file_type: bool,
+    /// How the preview draws a picture shrunk to fit.
+    pub preview_quality: PreviewQuality,
+    /// How the preview draws a picture zoomed in past twice its size.
+    pub preview_zoom_pixels: ResolutionFilter,
+}
+
+/// How the History preview draws a picture shrunk to fit the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewQuality {
+    /// Resized carefully to the screen pixels it covers: as sharp as the file allows.
+    #[default]
+    High,
+    /// Left to the graphics card: quicker, but text and thin lines can look rough.
+    Fast,
 }
 
 impl Default for HistorySettings {
@@ -980,6 +1052,8 @@ impl Default for HistorySettings {
             home_view: HomeView::default(),
             type_to_clear: true,
             show_file_type: true,
+            preview_quality: PreviewQuality::High,
+            preview_zoom_pixels: ResolutionFilter::Sharp,
         }
     }
 }
@@ -1708,6 +1782,8 @@ impl Config {
             s.window_shadow = k.window_shadow;
             s.play_shutter_sound = k.play_shutter_sound;
             s.capture_animation = k.capture_animation;
+            s.resolution = k.resolution;
+            s.resolution_filter = k.resolution_filter;
         }
         if let Some(u) = &task.upload {
             c.upload.random_file_name = u.random_file_name;
@@ -2560,5 +2636,29 @@ mod tests {
         assert!(Config::default().region.magnifier_grid);
         let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
         assert!(c.region.magnifier_grid, "a config that never set it shows the grid");
+    }
+
+    /// Saved before the Resolution settings existed: the screen's own pixels, Sharp; the
+    /// chosen ones are saved and read back, and a workflow keeps its own.
+    #[test]
+    fn resolution_defaults_to_the_screen_and_round_trips() {
+        let old = Config::parse("[capture]\nshow_cursor = true\n[recording]\nfps = 60\n").unwrap();
+        assert_eq!((old.capture.resolution, old.capture.resolution_filter), (CaptureResolution::Native, ResolutionFilter::Sharp));
+        assert_eq!((old.recording.resolution, old.recording.fps), (CaptureResolution::Native, 60));
+        assert!(old.capture.show_cursor);
+        let mut c = Config::default();
+        c.capture.resolution = CaptureResolution::X2;
+        c.recording.resolution = CaptureResolution::X1_5;
+        c.recording.resolution_filter = ResolutionFilter::Smooth;
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("resolution = \"2x\""), "{text}");
+        assert!(text.contains("resolution = \"1.5x\"") && text.contains("resolution_filter = \"smooth\""), "{text}");
+        let back = Config::parse(&text).unwrap();
+        assert_eq!((back.capture.resolution, back.recording.resolution, back.recording.resolution_filter), (CaptureResolution::X2, CaptureResolution::X1_5, ResolutionFilter::Smooth));
+        assert_eq!(CaptureResolution::ALL.map(CaptureResolution::factor), [1.0, 1.5, 2.0, 3.0, 4.0]);
+        let o = crate::task::CaptureOverride::from(&back.capture);
+        assert_eq!(o.resolution, CaptureResolution::X2);
+        let old_override: crate::task::CaptureOverride = toml::from_str("window_shadow = true\n").unwrap();
+        assert_eq!(old_override.resolution, CaptureResolution::Native);
     }
 }

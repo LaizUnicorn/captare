@@ -22,12 +22,12 @@ Usage:
   captare-media sound --from SECS INPUT                         48 kHz stereo s16le to stdout
   captare-media record --source dda|gdi [--output-index N] --rect X,Y,W,H --fps F --cursor 0|1
                        --encoder x264|x265|vp9|nvidia|amd|intel --codec h264|hevc --quality Q
-                       --format mp4|mp4-faststart|mkv|webm|lossless OUTPUT
+                       --format mp4|mp4-faststart|mkv|webm|lossless [--scale 1-4] [--scale-filter sharp|smooth] OUTPUT
                                                                 stops on q or the end of stdin
                        Linux: --source x11 [--display D] --rect X,Y,W,H, or --source pipewire
                        --pipewire-fd N --pipewire-node N --frame WxH [--rect X,Y,W,H]; encoders
                        x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW] [--sound-off 1]: f32le 48 kHz stereo
-  captare-media animate --format gif|apng|webp --fps F --output OUTPUT INPUT
+  captare-media animate --format gif|apng|webp --fps F [--scale 1-4] [--scale-filter sharp|smooth] --output OUTPUT INPUT
                                                                 a lossless recording to an animation
   captare-media encode --output OUTPUT.mp4 INPUT                  a lossless recording to an H.264 MP4
   captare-media convert --preset mp4-h264|mp4-h265|webm-vp9|webm-av1|gif|webp|apng|mp3|opus|wav
@@ -139,7 +139,7 @@ fn vendor(name: &str) -> Result<captare_media::win::mft::Vendor> {
 fn record(args: &Args) -> Result<()> {
     use captare_media::capture::Source;
     use captare_media::encode::{Container, Encoder, Kind, Settings};
-    use captare_media::record::{Format, Output};
+    use captare_media::record::{Format, Output, Upscale};
     let rect: Vec<i64> = args.get("rect").context("--rect is needed")?.split(',').map(|v| v.trim().parse::<i64>()).collect::<Result<_, _>>().context("--rect X,Y,W,H")?;
     let [x, y, w, h] = rect[..] else { bail!("--rect X,Y,W,H") };
     if !(2..=16384).contains(&w) || !(2..=16384).contains(&h) {
@@ -162,6 +162,8 @@ fn record(args: &Args) -> Result<()> {
         other => bail!("unknown format {other}"),
     };
     let output = args.input.clone().context("no output file")?;
+    let up = Upscale::parse(&|n| args.get(n).map(str::to_string))?;
+    let (ow, oh) = up.video_size(w, h);
     let hevc = args.get("codec") == Some("hevc");
     let encoder = if format == Format::Lossless {
         None
@@ -179,8 +181,8 @@ fn record(args: &Args) -> Result<()> {
         // realtime at cpu-used 8 with libvpx's own keyframe distance.
         let s = Settings {
             kind,
-            width: w,
-            height: h,
+            width: ow,
+            height: oh,
             fps,
             quality,
             preset: "veryfast".into(),
@@ -191,7 +193,7 @@ fn record(args: &Args) -> Result<()> {
         };
         Some(if hevc { Encoder::new_hevc(&s)? } else { Encoder::new(&s)? })
     };
-    let out = Output::new(&output, format, w, h, fps, encoder)?;
+    let out = Output::scaled(&output, format, w, h, up, fps, encoder)?;
     static STOP: AtomicBool = AtomicBool::new(false);
     on_keys(&STOP, None);
     match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP) {
@@ -336,7 +338,8 @@ fn run() -> Result<()> {
                 other => bail!("unknown animation format {other}"),
             };
             let output = PathBuf::from(args.get("output").context("--output is needed")?);
-            animate(args.input()?, &output, kind, args.num("fps", 10.0)?.round().clamp(1.0, 50.0) as u32)?;
+            let up = captare_media::record::Upscale::parse(&|n| args.get(n).map(str::to_string))?;
+            animate(args.input()?, &output, kind, args.num("fps", 10.0)?.round().clamp(1.0, 50.0) as u32, up)?;
         }
         "convert" => {
             use captare_media::convert::{Options, Preset, convert};

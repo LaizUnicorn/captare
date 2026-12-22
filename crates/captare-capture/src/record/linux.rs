@@ -31,7 +31,7 @@ use captare_core::{Layout, Rect};
 
 use super::area::{monitor_of, on_screen, remember_token, stream_area, stream_fits};
 use super::finish::{keep_beside, name_beside, replace_file, set_aside, Kept};
-use super::{even, is_animated_image, media, path_arg, Recorder, RecordingOptions, SoundSource, StopMode};
+use super::{even, is_animated_image, media, path_arg, Recorder, RecordingOptions, SoundSource, StopMode, Upscale};
 
 pub(super) fn start(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
     match crate::session_kind() {
@@ -136,6 +136,8 @@ struct Plan {
     quality: u32,
     cursor: bool,
     intermediate: bool,
+    /// Videos are enlarged while they are encoded (animations when they are made).
+    upscale: Upscale,
     /// The file the user gets: only it gets the index at the front.
     output: PathBuf,
     /// The helper's messages.
@@ -171,6 +173,7 @@ fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool) 
         };
         let codec = if p.codec == VideoCodec::Hevc { "hevc" } else { "h264" };
         c.args(["--encoder", encoder, "--codec", codec, "--quality", &p.quality.to_string()]);
+        c.args(p.upscale.args());
         match p.format {
             // The index goes to the front of the finished file only: that rewrites it.
             VideoFormat::Mp4 if out == p.output => "mp4-faststart",
@@ -760,6 +763,7 @@ fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<R
         quality: software(&opts),
         cursor: opts.show_cursor,
         intermediate: is_animated_image(opts.format),
+        upscale: opts.upscale,
         output: opts.output.clone(),
         log: PathBuf::new(),
     };
@@ -812,6 +816,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
         quality: software(&opts),
         cursor: opts.show_cursor,
         intermediate: is_animated_image(opts.format),
+        upscale: opts.upscale,
         output: opts.output.clone(),
         log: PathBuf::new(),
     };
@@ -843,7 +848,7 @@ mod tests {
     }
 
     fn plan(source: Source, format: VideoFormat, codec: VideoCodec) -> Plan {
-        Plan { source, codec, format, fps: 30, quality: 23, cursor: true, intermediate: is_animated_image(format), output: PathBuf::from("/v/out.mp4"), log: PathBuf::from("/r/log") }
+        Plan { source, codec, format, fps: 30, quality: 23, cursor: true, intermediate: is_animated_image(format), upscale: Upscale::default(), output: PathBuf::from("/v/out.mp4"), log: PathBuf::from("/r/log") }
     }
 
     fn args(c: &Command) -> Vec<String> {
