@@ -21,6 +21,9 @@ pub fn services() -> Vec<ShareService> {
 
 /// Push a link to Pushbullet (ShareX's Pushbullet sharing service).
 pub fn pushbullet_link(settings: &captare_core::config::UploadSettings, token: &str, url: &str, device_iden: Option<&str>) -> anyhow::Result<()> {
+    if settings.disabled {
+        return Err(crate::UploadsDisabled.into());
+    }
     let mut body = serde_json::json!({"type": "link", "title": "Captare", "url": url});
     if let Some(d) = device_iden.filter(|d| !d.trim().is_empty()) {
         body["device_iden"] = d.trim().into();

@@ -2699,6 +2699,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Ayarlar"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Yüklemeler kapalı"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Ayarlar'da \"Yüklemeler ve gizlilik\" altında yeniden açın."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Aramanızla eşleşen ayar yok."
 
@@ -2902,6 +2908,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Yüklemeler ve gizlilik"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Yüklemeleri devre dışı bırak"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Yükleme hedeflerine, URL kısaltıcılara veya paylaşım hizmetlerine hiçbir şey gönderilmez ve yükleme işlemleri soluk gösterilir. Yalnızca yüklenecek olan yakalamalar bunun yerine kaydedilir."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Dışarıdan gelen görüntülerdeki meta veriler"
@@ -3842,6 +3854,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Bu yakalama için görevler"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Yüklemeler Ayarlar'da kapalı"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

@@ -1157,6 +1157,9 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
     if !matches!(action, A::RunWorkflow(_)) {
         log::info!("action {}{}", action.id(), crate::trail::workflow(workflow.as_deref()));
     }
+    if action.uploads() && pipeline::uploads_off(cx) {
+        return;
+    }
     match action {
         A::Capture(kind) => pipeline::capture(kind, workflow, cx),
         A::AutoCapture => ui::tools::set_auto_capture(None, cx),

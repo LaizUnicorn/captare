@@ -158,6 +158,10 @@ impl Editor {
     }
 
     pub(super) fn action_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Before anything closes the editor.
+        if crate::pipeline::uploads_off(cx) {
+            return;
+        }
         self.finish_text(cx);
         let revision = self.revision;
         self.with_output(window, cx, move |e, img, window, cx| {

@@ -570,6 +570,9 @@ impl ExtraView {
     }
 
     pub(super) fn upload_result(&mut self, cx: &mut Context<Self>) {
+        if crate::pipeline::uploads_off(cx) {
+            return;
+        }
         let Some(img) = self.finished() else {
             return;
         };

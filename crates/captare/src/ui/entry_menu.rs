@@ -431,7 +431,9 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
         }
     }
     out.push(MenuItem::submenu(tr("Copy"), copy_items(&es, &by_key, cx)).icon("copy"));
-    out.extend(by_key(Key::Upload, if one.is_some() { tr("Upload File") } else { tr("Upload Files") }, "upload"));
+    // Greyed out while "Disable Uploads" is on.
+    let uploads_on = !AppState::config(cx).upload.disabled;
+    out.extend(by_key(Key::Upload, if one.is_some() { tr("Upload File") } else { tr("Upload Files") }, "upload").map(|i| i.enabled(uploads_on)));
     out.extend(by_key(Key::Download, tr("Download"), "save"));
 
     let pics = pictures(&es);
@@ -561,7 +563,7 @@ fn link_items(e: &HistoryEntry, url: &str, out: &mut Vec<MenuItem>, cx: &App) {
             .into_iter()
             .map(|u| {
                 let (id, url, service) = (e.id, url.to_string(), u.id());
-                MenuItem::action(u.name(), move |_, cx| shorten(id, url.clone(), service.clone(), cx))
+                MenuItem::action(u.name(), move |_, cx| shorten(id, url.clone(), service.clone(), cx)).enabled(!st.config.upload.disabled)
             })
             .collect();
         out.push(MenuItem::submenu(tr("Shorten URL"), items).icon("link"));
