@@ -7659,3 +7659,10 @@
 "Delete {n} Upload from Its Host…" = { one = "{n} Upload van Zijn Dienst Verwijderen…", other = "{n} Uploads van Hun Diensten Verwijderen…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Accountinstellingen → API-sleutels (vereist asset.upload en sharedLink.create; asset.delete en sharedLink.delete om vanuit de Geschiedenis te verwijderen)"
+"The screenshot is kept until it is saved." = "De schermafbeelding wordt bewaard tot ze is opgeslagen."
+"The screenshot was saved already, or Captare was restarted." = "De schermafbeelding is al opgeslagen, of Captare is opnieuw gestart."
+"The file is missing: it was deleted, moved or renamed" = "Het bestand ontbreekt: het is verwijderd, verplaatst of hernoemd"
+"The file is empty or damaged" = "Het bestand is leeg of beschadigd"
+"Not saved to a file: saving failed, or the capture was only copied" = "Niet als bestand opgeslagen: opslaan mislukte, of de opname is alleen gekopieerd"
+"The recording is saved to {path}" = "De opname wordt opgeslagen in {path}"
+"Cannot record into the recordings folder" = "Kan niet opnemen in de opnamemap"

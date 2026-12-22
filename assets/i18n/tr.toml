@@ -7643,3 +7643,10 @@
 "Delete {n} Upload from Its Host…" = { other = "{n} Yüklemeyi Hizmetlerinden Sil…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Hesap Ayarları → API Anahtarları (asset.upload ve sharedLink.create gerekir; Geçmiş'ten silmek için asset.delete ve sharedLink.delete)"
+"The screenshot is kept until it is saved." = "Ekran görüntüsü kaydedilene kadar tutulur."
+"The screenshot was saved already, or Captare was restarted." = "Ekran görüntüsü zaten kaydedildi veya Captare yeniden başlatıldı."
+"The file is missing: it was deleted, moved or renamed" = "Dosya yok: silinmiş, taşınmış veya yeniden adlandırılmış"
+"The file is empty or damaged" = "Dosya boş veya bozuk"
+"Not saved to a file: saving failed, or the capture was only copied" = "Dosyaya kaydedilmedi: kaydetme başarısız oldu veya yakalama yalnızca kopyalandı"
+"The recording is saved to {path}" = "Kayıt {path} konumuna kaydediliyor"
+"Cannot record into the recordings folder" = "Kayıtlar klasörüne kayıt yapılamıyor"

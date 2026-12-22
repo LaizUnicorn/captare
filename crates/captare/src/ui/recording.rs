@@ -589,17 +589,41 @@ fn frame_rate(r: &captare_core::config::RecordingSettings, gif: bool, shown: Opt
     rate.clamp(1, 240)
 }
 
+/// A file name for a recording in `dir` under the task's names, its folder made.
+/// Never an existing recording, or one still being finished.
+fn reserve_in(task: &TaskSettings, ctx: &NameContext, ext: &str, dir: &Path) -> anyhow::Result<Reserved> {
+    let output = crate::headless::output_path(task, ctx, ext, dir)?;
+    if let Some(parent) = output.parent() {
+        fsutil::ensure_dir(parent, 0o755)?;
+    }
+    Reserved::new(&output)
+}
+
 fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = task.recording.as_ref().unwrap_or(&c.recording);
     let format = if gif { r.gif_format } else { r.format };
     let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
-    let output = crate::headless::output_path(task, &ctx, format.extension(), &r.output_dir)?;
-    if let Some(parent) = output.parent() {
-        fsutil::ensure_dir(parent, 0o755)?;
-    }
-    // Never overwrite an existing recording, or one still being finished.
-    let output = Reserved::new(&output)?;
+    let output = match reserve_in(task, &ctx, format.extension(), &r.output_dir) {
+        Ok(o) => o,
+        Err(e) => {
+            // The folder is missing, full or read-only: record into Captare's own folder
+            // rather than not at all.
+            let spare = captare_core::paths::data_dir().join("captures");
+            let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
+            let o = match fsutil::ensure_private_dir(&spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, format.extension(), &spare)) {
+                Ok(o) => o,
+                Err(e2) => {
+                    log::error!("{}no recording file in {} either: {e2:#}", crate::trail::current(), spare.display());
+                    return Err(e);
+                }
+            };
+            let shown = anyhow::anyhow!("{e:#}\n{}", trf!("The recording is saved to {path}", path = o.0.display()));
+            log::error!("{}the recordings folder can't be used: {shown:#}", crate::trail::current());
+            crate::pipeline::show_error(tr("Cannot record into the recordings folder"), &shown, cx);
+            o
+        }
+    };
     let opts = RecordingOptions {
         region,
         monitor: None,

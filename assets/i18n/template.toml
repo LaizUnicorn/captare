@@ -70,7 +70,7 @@
 # crates/captare/src/app.rs
 "The settings file can't be read; the current settings stay in use" = "The settings file can't be read; the current settings stay in use"
 
-# crates/captare/src/app.rs
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs
 "Not available any more" = "Not available any more"
 
 # crates/captare/src/app.rs
@@ -763,6 +763,18 @@
 
 # crates/captare/src/pipeline.rs
 "A copy was saved to {path}" = "A copy was saved to {path}"
+
+# crates/captare/src/pipeline.rs
+"The screenshot is kept until it is saved." = "The screenshot is kept until it is saved."
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/views.rs
+"Try Again" = "Try Again"
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/photo.rs
+"Save As…" = "Save As…"
+
+# crates/captare/src/pipeline.rs
+"The screenshot was saved already, or Captare was restarted." = "The screenshot was saved already, or Captare was restarted."
 
 # crates/captare/src/pipeline.rs
 "No custom actions enabled" = "No custom actions enabled"
@@ -2722,9 +2734,6 @@
 "Cannot read the history statistics: {error}" = "Cannot read the history statistics: {error}"
 
 # crates/captare/src/ui/history_window/views.rs
-"Try Again" = "Try Again"
-
-# crates/captare/src/ui/history_window/views.rs
 "By Type" = "By Type"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -2798,6 +2807,15 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Content" = "Content"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is missing: it was deleted, moved or renamed" = "The file is missing: it was deleted, moved or renamed"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is empty or damaged" = "The file is empty or damaged"
+
+# crates/captare/src/ui/main_window/history.rs
+"Not saved to a file: saving failed, or the capture was only copied" = "Not saved to a file: saving failed, or the capture was only copied"
 
 # crates/captare/src/ui/main_window/history.rs
 # Note: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
@@ -4511,6 +4529,12 @@
 "Sound not recorded" = "Sound not recorded"
 
 # crates/captare/src/ui/recording.rs
+"The recording is saved to {path}" = "The recording is saved to {path}"
+
+# crates/captare/src/ui/recording.rs
+"Cannot record into the recordings folder" = "Cannot record into the recordings folder"
+
+# crates/captare/src/ui/recording.rs
 "Recording discarded" = "Recording discarded"
 
 # crates/captare/src/ui/recording.rs
@@ -5439,9 +5463,6 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Create Index" = "Create Index"
-
-# crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/photo.rs
-"Save As…" = "Save As…"
 
 # crates/captare/src/ui/tools/body.rs
 "Save Index" = "Save Index"

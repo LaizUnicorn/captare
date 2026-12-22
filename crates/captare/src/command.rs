@@ -51,6 +51,12 @@ pub enum Command {
     RevealPath {
         path: PathBuf,
     },
+    /// Try again to save a capture that could be saved nowhere (`save_as`: ask where).
+    RetrySave {
+        id: u64,
+        #[serde(default)]
+        save_as: bool,
+    },
     CopyText {
         text: String,
     },
@@ -357,6 +363,8 @@ impl std::fmt::Display for Command {
             Command::OpenUrl { url } => write!(f, "open {}", crate::trail::link(url)),
             Command::OpenPath { path } => write!(f, "open {}", path.display()),
             Command::RevealPath { path } => write!(f, "show {} in its folder", path.display()),
+            Command::RetrySave { id, save_as: false } => write!(f, "try again to save unsaved capture {id}"),
+            Command::RetrySave { id, save_as: true } => write!(f, "save unsaved capture {id} as"),
             Command::CopyText { text } => write!(f, "copy text ({} characters)", text.chars().count()),
             Command::ShowMain { page: Some(p) } => write!(f, "show the main window ({p:?})"),
             Command::ShowMain { page: None } => f.write_str("show the main window"),

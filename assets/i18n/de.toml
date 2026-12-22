@@ -7658,3 +7658,10 @@
 "Delete {n} Upload from Its Host…" = { one = "{n} Upload von Seinem Dienst Löschen…", other = "{n} Uploads von Ihren Diensten Löschen…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Kontoeinstellungen → API-Schlüssel (benötigt asset.upload und sharedLink.create; asset.delete und sharedLink.delete zum Löschen aus dem Verlauf)"
+"The screenshot is kept until it is saved." = "Der Screenshot bleibt erhalten, bis er gespeichert ist."
+"The screenshot was saved already, or Captare was restarted." = "Der Screenshot wurde bereits gespeichert, oder Captare wurde neu gestartet."
+"The file is missing: it was deleted, moved or renamed" = "Die Datei fehlt: Sie wurde gelöscht, verschoben oder umbenannt"
+"The file is empty or damaged" = "Die Datei ist leer oder beschädigt"
+"Not saved to a file: saving failed, or the capture was only copied" = "Nicht in einer Datei gespeichert: Das Speichern schlug fehl, oder die Aufnahme wurde nur kopiert"
+"The recording is saved to {path}" = "Die Aufnahme wird in {path} gespeichert"
+"Cannot record into the recordings folder" = "Aufnahme im Aufnahmeordner nicht möglich"

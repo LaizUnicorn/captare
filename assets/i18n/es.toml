@@ -7659,3 +7659,10 @@
 "Delete {n} Upload from Its Host…" = { one = "Eliminar {n} Subida de Su Servicio…", other = "Eliminar {n} Subidas de Sus Servicios…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Configuración de la cuenta → Claves API (necesita asset.upload y sharedLink.create; asset.delete y sharedLink.delete para eliminar desde el Historial)"
+"The screenshot is kept until it is saved." = "La captura se conserva hasta que se guarde."
+"The screenshot was saved already, or Captare was restarted." = "La captura ya se guardó, o Captare se reinició."
+"The file is missing: it was deleted, moved or renamed" = "Falta el archivo: se eliminó, movió o cambió de nombre"
+"The file is empty or damaged" = "El archivo está vacío o dañado"
+"Not saved to a file: saving failed, or the capture was only copied" = "No se guardó en un archivo: falló el guardado, o la captura solo se copió"
+"The recording is saved to {path}" = "La grabación se guarda en {path}"
+"Cannot record into the recordings folder" = "No se puede grabar en la carpeta de grabaciones"
