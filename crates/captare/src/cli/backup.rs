@@ -81,15 +81,32 @@ fn list(cfg: &captare_core::Config, env: &crate::archiving_remote::Env, out: Out
     let r = crate::backup::list(cfg, env);
     save_updated_secrets();
     let (place, kept) = r?;
+    // Backups in the folder: whether each is still what was written (size and date against
+    // the hash recorded when it was made; a full check reads it, in the app).
+    let history = (target.is_none()).then(captare_core::history::History::open_default).and_then(Result::ok);
+    let health = |name: &str| -> &'static str {
+        let Some(h) = &history else { return "" };
+        let p = cfg.backup.folder.join(name);
+        let Ok(meta) = std::fs::metadata(&p) else { return "missing" };
+        match h.hash_record(&p).ok().flatten().map(|r| r.verdict(&meta)) {
+            None => "no hash",
+            Some(captare_core::integrity::Verdict::Good) => "ok",
+            Some(captare_core::integrity::Verdict::Changed) => "changed",
+            Some(captare_core::integrity::Verdict::Corrupt) => "damaged",
+        }
+    };
     if out.json {
-        out.json(&json!({ "place": place, "backups": kept }));
+        let v: Vec<_> = kept.iter().map(|k| json!({ "name": k.name, "size": k.size, "made": k.made, "full": k.full, "health": Some(health(&k.name)).filter(|h| !h.is_empty()) })).collect();
+        out.json(&json!({ "place": place, "backups": v }));
     } else if kept.is_empty() {
         out.info(format!("No backups in {place}"));
     } else {
-        let rows: Vec<[String; 4]> =
-            kept.iter().map(|k| [k.made.map(date).unwrap_or_default(), if k.full { "full" } else { "changes" }.into(), k.size.map(human_size).unwrap_or_default(), k.name.clone()]).collect();
+        let rows: Vec<[String; 5]> = kept
+            .iter()
+            .map(|k| [k.made.map(date).unwrap_or_default(), if k.full { "full" } else { "changes" }.into(), k.size.map(human_size).unwrap_or_default(), health(&k.name).into(), k.name.clone()])
+            .collect();
         out.info(format!("Backups in {place}:"));
-        table(&["MADE", "KIND", "SIZE", "NAME"], &rows, out);
+        table(&["MADE", "KIND", "SIZE", "HEALTH", "NAME"], &rows, out);
     }
     Ok(())
 }

@@ -16,6 +16,64 @@ fn interval_label(i: BackupInterval) -> &'static str {
 }
 
 impl MainWindow {
+    /// Whether the backups in the backup folder are still what was written (size and date
+    /// against the hashes recorded when they were made; the full checks read them). Looked
+    /// at in the background, again at most every 30 seconds while the page is shown.
+    fn backup_health_row(&mut self, b: &captare_core::config::BackupSettings, t: &Theme, cx: &mut Context<Self>) -> Option<super::setting_rows::SettingRow> {
+        if b.destination.is_some() || !AppState::config(cx).integrity.enabled {
+            return None;
+        }
+        let stale = self.backup_health.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(30));
+        if stale {
+            // Marked fresh now, so one look runs at a time.
+            let kept = self.backup_health.take().map(|(_, bad, n)| (bad, n)).unwrap_or_default();
+            self.backup_health = Some((std::time::Instant::now(), kept.0, kept.1));
+            let (folder, hist) = (b.folder.clone(), AppState::get(cx).history.clone());
+            cx.spawn(async move |this, cx| {
+                let found = cx
+                    .background_spawn(async move {
+                        let names: Vec<String> = std::fs::read_dir(&folder)
+                            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| crate::backup::is_backup_name(n)).collect())
+                            .unwrap_or_default();
+                        let h = hist.lock().ok();
+                        let bad: Vec<(String, super::super::history::FileState)> = names
+                            .iter()
+                            .filter_map(|n| {
+                                let p = folder.join(n);
+                                let rec = h.as_ref().and_then(|h| h.hash_record(&p).ok().flatten());
+                                super::super::history::FileState::of(captare_core::history::EntryKind::File, Some(&p), false, rec.as_ref()).map(|s| (n.clone(), s))
+                            })
+                            .collect();
+                        (bad, names.len())
+                    })
+                    .await;
+                let _ = this.update(cx, |mw, cx| {
+                    mw.backup_health = Some((std::time::Instant::now(), found.0, found.1));
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        let (_, bad, total) = self.backup_health.as_ref()?;
+        if *total == 0 {
+            return None;
+        }
+        let value: gpui::AnyElement = match &bad[..] {
+            [] => muted(trn!("{n} backup, intact", "{n} backups, all intact", *total), t).into_any_element(),
+            [(name, state), ..] => div()
+                .id("backup-health")
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(div().flex_none().child(icon("alert", t.warning, 14.0)))
+                .child(div().min_w_0().truncate().text_sm().text_color(t.warning).child(if bad.len() == 1 { name.clone() } else { trn!("{n} backup needs a look", "{n} backups need a look", bad.len()) }))
+                .tooltip(text_tooltip(state.tip()))
+                .into_any_element(),
+        };
+        Some(row(tr("Backup Health"), Some(tr("Checked against the hash taken when each backup was made")), div().child(value), t))
+    }
+
     pub(in crate::ui::main_window) fn backup_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let b = AppState::config(cx).backup.clone();
         let ent = cx.entity();
@@ -93,6 +151,7 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(tr("Last Backup"), None, muted(last.clone(), t), t))
+                .children(self.backup_health_row(&b, t, cx))
                 .child(row(
                     tr("How to Back Up"),
                     Some(if mirror {

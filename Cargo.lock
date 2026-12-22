@@ -1308,6 +1308,7 @@ dependencies = [
 name = "captare-core"
 version = "0.1.27"
 dependencies = [
+ "blake3",
  "chrono",
  "directories",
  "libc",
@@ -1317,6 +1318,8 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
+ "sha3",
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
