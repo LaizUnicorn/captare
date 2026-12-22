@@ -101,7 +101,7 @@ impl ExtraView {
             )
             .child(div().flex().flex_wrap().gap_2().when(has, |d| {
                 d.child(icon_text_button("copy", "copy", tr("Copy"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.copy_result(cx))))
-                    .child(icon_text_button("upload", "upload", tr("Upload"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.upload_result(cx))))
+                    .child(icon_text_button("upload", "upload", tr("Upload"), ButtonKind::Normal, t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| v.upload_result(cx))))
                     .child(icon_text_button("save", "save", tr("Save…"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.save_result(cx))))
             }));
         div().size_full().flex().child(div().flex_1().min_w_0().p_3().child(preview_box(self.preview.clone(), tr("Choose an image to beautify"), t))).child(crate::ui::scroll::scrolls("side-bar", side)).into_any_element()

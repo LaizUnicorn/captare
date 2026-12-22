@@ -31,7 +31,7 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
-pub(crate) use history::FileState;
+pub(crate) use history::{FileState, alert_corner, alert_disc};
 
 /// When the backups were looked at, those that need a look (name and what's wrong), and how
 /// many there are.

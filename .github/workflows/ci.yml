@@ -958,7 +958,14 @@ jobs:
           fi
           # A rerun replaces the package's row instead of adding a second one.
           grep -vF "| $PACKAGE |" notes.md > notes.new || true
-          # The notes come back without their last line break.
-          sed -i -e '$a\' notes.new
-          printf '| %s | %s | [VirusTotal](%s) |\n' "$PACKAGE" "$RESULT" "$URL" >> notes.new
-          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.new
+          # The notes come back with or without line breaks at the end. End them with exactly
+          # one, so the new row joins the table, and drop blank lines found between two rows
+          # (a blank line splits a Markdown table; 0.1.27's notes had them).
+          awk '{ sub(/\r$/, ""); l[NR] = $0 }
+               END {
+                 n = NR; while (n > 0 && l[n] == "") n--
+                 for (i = 1; i <= n; i++)
+                   if (!(l[i] == "" && l[i - 1] ~ /^\|/ && l[i + 1] ~ /^\|/)) print l[i]
+               }' notes.new > notes.out
+          printf '| %s | %s | [VirusTotal](%s) |\n' "$PACKAGE" "$RESULT" "$URL" >> notes.out
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.out

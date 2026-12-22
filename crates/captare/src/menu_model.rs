@@ -163,7 +163,8 @@ pub fn menu_item(e: Entry) -> MenuItem {
 /// An entry that runs an action, with its shortcut. Those that end a recording work only
 /// while one runs.
 fn run(label: impl Into<String>, a: HotkeyAction, cx: &App) -> Entry {
-    let enabled = !matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx);
+    let enabled = (!matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx))
+        && !(a.uploads() && AppState::config(cx).upload.disabled);
     Item { shortcut: shortcut_for(&a, cx), enabled, ..Item::new(label, action_icon(&a)) }.cmd(Command::run(a)).into()
 }
 

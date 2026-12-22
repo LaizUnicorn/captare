@@ -3,6 +3,29 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.29 - 2026-12-22
+
+### Added
+
+- Disable Uploads (Settings, Uploads & Privacy): nothing is sent to upload destinations,
+  URL shorteners or sharing services, including backups and archives kept on them. The
+  upload actions in the menus, the History window, the editor and the tools are greyed
+  out, and a notification says why when one is used anyway (a shortcut, a workflow, the
+  command line). Captures that were only going to be uploaded are saved instead
+- Single keys on the recording bar, like the capture overlay's: click the bar, then P or
+  Space pauses and resumes, S or Enter stops and saves, Esc discards (or cancels the
+  countdown), M switches the sound and F opens the frame rates. The bar's tooltips show
+  them. The bar only takes the keys once clicked, so typing in the recorded program is
+  never caught
+
+### Improved
+
+- Check File Integrity sits with Analyze Image and Recognize Text in the menu of a capture,
+  instead of at the top
+- The exclamation mark of a missing, changed or damaged file is on the picture, at its
+  bottom left, instead of beside the name (Home, History and Archive). In the History and
+  Archive lists, which show no pictures, it is on the type's icon
+
 ## 0.1.28 - 2026-12-22
 
 ### Added

@@ -2715,6 +2715,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "设置"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "上传已关闭"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "可在设置的“上传和隐私”中重新打开。"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "没有与搜索匹配的设置。"
 
@@ -2918,6 +2924,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "上传和隐私"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "禁用上传"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "不会向上传目标、网址缩短服务或分享服务发送任何内容，上传操作会显示为灰色。原本只打算上传的截图会改为保存。"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "外部图像中的元数据"
@@ -3858,6 +3870,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "此次捕获的任务"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "上传已在设置中关闭"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

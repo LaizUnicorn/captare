@@ -2714,6 +2714,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Einstellungen"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Hochladen ist ausgeschaltet"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Schalte es in den Einstellungen unter „Uploads & Datenschutz“ wieder ein."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Keine Einstellungen entsprechen Ihrer Suche."
 
@@ -2917,6 +2923,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Uploads & Datenschutz"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Uploads deaktivieren"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Nichts wird an Upload-Ziele, URL-Kürzer oder Teilen-Dienste gesendet, und die Upload-Aktionen sind ausgegraut. Aufnahmen, die nur hochgeladen werden sollten, werden stattdessen gespeichert."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Metadaten in externen Bildern"
@@ -3857,6 +3869,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Aufgaben für diese Aufnahme"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Hochladen ist in den Einstellungen ausgeschaltet"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

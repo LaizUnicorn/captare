@@ -1372,9 +1372,8 @@ impl ArchiveWindow {
                             .hover(|d| d.bg(with_alpha(t.text, 0.05)))
                             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                             .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                            .child(icon(kind_icon(f.kind), t.text_muted, 16.0))
+                            .child(div().relative().flex_none().child(icon(kind_icon(f.kind), t.text_muted, 16.0)).children(w.archive_alert(&f.archive, 12.0, &t).map(|a| crate::ui::main_window::alert_corner(a, 5.0, 13.0, &t))))
                             .child(div().w(px(124.0)).flex_none().text_xs().text_color(t.text_muted).child(f.modified.format("%Y-%m-%d %H:%M").to_string()))
-                            .children(w.archive_alert(&f.archive, 14.0, &t))
                             .child(div().flex_1().min_w_0().truncate().text_sm().child(f.member.clone()))
                             .when(starred, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
                             .child(div().w(px(72.0)).flex_none().text_xs().text_color(t.text_muted).child(human_size(f.size)))
@@ -1415,7 +1414,7 @@ impl ArchiveWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)))
+                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)).children(self.archive_alert(&f.archive, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))))
                     .child(
                         div()
                             .flex()
@@ -1424,7 +1423,6 @@ impl ArchiveWindow {
                             .px_2()
                             .py_1p5()
                             .text_xs()
-                            .children(self.archive_alert(&f.archive, 12.0, t))
                             .child(div().min_w_0().truncate().child(f.file_name().to_string()))
                             .when(self.favorites.contains(&id), |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0)))),
                     ),

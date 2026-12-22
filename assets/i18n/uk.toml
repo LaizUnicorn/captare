@@ -2715,6 +2715,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Налаштування"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Вивантаження вимкнено"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Увімкніть його знову в Налаштуваннях, у розділі «Вивантаження й приватність»."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Немає налаштувань, що відповідають запиту."
 
@@ -2918,6 +2924,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Вивантаження й приватність"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Вимкнути вивантаження"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Нічого не надсилається до місць вивантаження, скорочувачів посилань чи сервісів поширення, а дії вивантаження стають неактивними. Знімки, які мали лише вивантажитися, натомість зберігаються."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Метадані в зовнішніх зображеннях"
@@ -3858,6 +3870,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Завдання для цього знімка"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Вивантаження вимкнено в Налаштуваннях"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

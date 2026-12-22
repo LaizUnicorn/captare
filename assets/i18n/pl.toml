@@ -2699,6 +2699,12 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Ustawienia"
 
+# crates/captare/src/pipeline.rs
+"Uploading Is Turned Off" = "Przesyłanie jest wyłączone"
+
+# crates/captare/src/pipeline.rs
+"Turn it back on in Settings, under Uploads & Privacy." = "Włącz je ponownie w Ustawieniach, w sekcji „Przesyłanie i prywatność”."
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "No settings match your search." = "Żadne ustawienia nie pasują do wyszukiwania."
 
@@ -2902,6 +2908,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Uploads & Privacy" = "Przesyłanie i prywatność"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Disable Uploads" = "Wyłącz przesyłanie"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Nothing is sent to upload destinations, URL shorteners or sharing services, and the upload actions are greyed out. Captures that were only going to be uploaded are saved instead." = "Nic nie jest wysyłane do miejsc docelowych, skracaczy adresów URL ani usług udostępniania, a akcje przesyłania są wyszarzone. Zrzuty, które miały być tylko przesłane, są zamiast tego zapisywane."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Metadata in Outside Images" = "Metadane w obrazach z zewnątrz"
@@ -3842,6 +3854,9 @@
 
 # crates/captare/src/ui/task_windows.rs
 "Tasks for This Capture" = "Zadania dla tego przechwycenia"
+
+# crates/captare/src/ui/task_windows.rs
+"Uploading is turned off in Settings" = "Przesyłanie jest wyłączone w Ustawieniach"
 
 # crates/captare/src/ui/task_windows.rs
 "{w} × {h} px" = "{w} × {h} px"

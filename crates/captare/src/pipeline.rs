@@ -192,6 +192,17 @@ pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App
     notify(summary, body, None, vec![], cx);
 }
 
+/// Whether "Disable Uploads" is on. When it is, a notification says so: call it where
+/// the user asked for an upload, before starting one.
+pub fn uploads_off(cx: &App) -> bool {
+    let off = AppState::config(cx).upload.disabled;
+    if off {
+        log::info!("not uploaded: uploading is turned off");
+        notify_text(tr("Uploading Is Turned Off"), tr("Turn it back on in Settings, under Uploads & Privacy."), cx);
+    }
+    off
+}
+
 /// [`notify_text`] for what a workflow's capture, recording or upload did: with the
 /// workflow's own notification switch and pop-up settings.
 pub fn notify_text_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, cx: &App) {
@@ -1047,6 +1058,9 @@ pub fn spawn_process_image(image: RgbaImage, task: TaskSettings, error_title: &'
 /// Save `image` and upload it with the default task settings (the "Upload" buttons of
 /// the editor and tool windows). `uploaded` runs when the upload has succeeded.
 pub fn upload_image(image: RgbaImage, uploaded: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if uploads_off(cx) {
+        return;
+    }
     let mut task = AppState::config(cx).task.clone();
     task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
     Task::start().spawn(cx, async move |cx| {
@@ -1113,6 +1127,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                 return Ok(Outcome::cancelled());
             }
         }
+    }
+    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+        task.after_capture = without_uploads(t, &task.after_capture);
     }
     let task = task;
     let has = |t: T| task.after_capture.contains(&t);
@@ -1601,6 +1618,15 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
         }
     });
     (saved, failed)
+}
+
+/// The after-capture tasks without the upload ones ("Disable Uploads" is on).
+fn without_uploads(t: impl std::fmt::Display, tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
+    let v = AfterCaptureTask::without_uploads(tasks);
+    if v != tasks {
+        log::info!("{t}uploading is turned off, tasks now: {v:?}");
+    }
+    v
 }
 
 /// A capture that could be saved nowhere: kept in memory for the alert's Try Again and
@@ -2183,6 +2209,9 @@ pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, ta
 /// Folders among `paths` (dropped, pasted, picked) upload the files in them, at most
 /// [`headless::FOLDER_UPLOAD_LIMIT`]; a bigger batch says what was left out.
 pub fn upload_files(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App) {
+    if uploads_off(cx) {
+        return;
+    }
     let t = Task::current_or_new();
     log::info!("{t}upload of {} file(s) or folder(s){}", paths.len(), trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
@@ -2304,6 +2333,9 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
 }
 
 pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
+    if uploads_off(cx) {
+        return;
+    }
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let t = Task::current_or_new();
     log::info!("{t}upload of text ({} characters){}", text.chars().count(), trail::workflow(workflow.as_deref()));
@@ -2321,6 +2353,9 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
 
 /// Upload whatever is on the clipboard (image, files, URL or text).
 pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
+    if uploads_off(cx) {
+        return;
+    }
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let us = AppState::config(cx).with_task(&task).upload;
     let (shorten_urls, text_as_file) = (us.shorten_clipboard_urls, us.clipboard_text_as_file);
@@ -2404,9 +2439,13 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
     o
 }
 
-async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
+async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
     use AfterCaptureTask as T;
     let t = trail::current();
+    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+        task.after_capture = without_uploads(t, &task.after_capture);
+    }
+    let task = task;
     let has = |t: T| task.after_capture.contains(&t);
     let mut entry = HistoryEntry::new(kind, path.file_name().unwrap_or_default().to_string_lossy().into_owned());
     entry.file_path = Some(path.clone());

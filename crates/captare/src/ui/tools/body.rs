@@ -56,7 +56,7 @@ impl ToolView {
                             })
                             .child({
                                 let workflow = self.workflow.clone();
-                                icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), workflow.clone(), cx))
+                                icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), workflow.clone(), cx))
                             })
                             .child(icon_text_button("cp", "copy", tr("Copy"), ButtonKind::Primary, &t).on_click(move |_, _, cx| {
                                 let s = text.clone();
@@ -353,7 +353,7 @@ impl ToolView {
                                     })
                                     .detach();
                                 }))
-                                .child(button("upload", tr("Upload"), ButtonKind::Primary, &t).on_click(move |_, _, cx| pipeline::upload_files(vec![p3.clone()], None, cx))),
+                                .child(button("upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_files(vec![p3.clone()], None, cx))),
                         )
                     })
                     .into_any_element()
@@ -373,7 +373,7 @@ impl ToolView {
                             .child(muted(self.s.status.clone(), &t))
                             .child(div().flex_1())
                             .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
-                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| pipeline::upload_clipboard(v.workflow.clone(), cx)))),
+                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| pipeline::upload_clipboard(v.workflow.clone(), cx)))),
                     )
                     .child(match img {
                         Some(img) => canvas(

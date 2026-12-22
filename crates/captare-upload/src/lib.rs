@@ -279,7 +279,34 @@ pub fn is_retryable(e: &anyhow::Error) -> bool {
 /// Whether a fallback destination must not be tried after `e`: the user cancelled, or the
 /// file may already be stored at the first one ([`UnusableAnswer`]).
 pub fn stops_fallbacks(e: &anyhow::Error) -> bool {
-    is_cancelled(e) || is_unusable_answer(e)
+    is_cancelled(e) || is_unusable_answer(e) || is_disabled(e)
+}
+
+/// "Disable Uploads" is on: nothing was sent.
+#[derive(Debug)]
+pub(crate) struct UploadsDisabled;
+
+impl std::fmt::Display for UploadsDisabled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("uploading is turned off (Settings, Upload, Disable Uploads)")
+    }
+}
+
+impl std::error::Error for UploadsDisabled {}
+
+/// Whether `e` is the refusal of an upload while "Disable Uploads" is on.
+pub fn is_disabled(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<UploadsDisabled>())
+}
+
+/// Refuse when "Disable Uploads" is on. Every upload, shortening and sharing goes
+/// through here, so nothing leaves even from a path the user interface missed.
+fn check_enabled(id: &str, ctx: &UploadContext) -> Result<()> {
+    if ctx.settings.disabled {
+        log::info!("{id}: not sent, uploading is turned off");
+        return Err(UploadsDisabled.into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -615,6 +642,7 @@ impl Registry {
 
 /// Upload `data` with the uploader `id`.
 pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
+    check_enabled(id, ctx)?;
     let start = std::time::Instant::now();
     let kind = data.kind();
     let size = data.len().map_or("unknown size".to_string(), |n| format!("{n} bytes"));
@@ -747,6 +775,7 @@ fn check_links(r: &mut UploadResult, up: &dyn Uploader, kind: DataKind) -> Resul
 
 /// Share `url` with the custom URL sharing service `id`. Returns the server's answer.
 pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
+    check_enabled(id, ctx)?;
     http::check_url(url, true).map_err(|e| anyhow!("cannot share: {e}"))?;
     let up = registry.get(id).filter(|u| u.is_url_sharing()).ok_or_else(|| anyhow!("unknown share service {id:?}"))?;
     // Same rule as uploads: saved credentials never go out over plain http.
@@ -1003,5 +1032,30 @@ mod tests {
         let m = e.to_string();
         assert!(!m.contains("tok-123456") && m.contains("[hidden]"), "{m}");
         assert!(m.contains("zzz-999999"), "only this destination's secrets are known to be in the request");
+    }
+
+    #[test]
+    fn nothing_is_sent_while_uploads_are_disabled() {
+        let (base, rx) = crate::mock::serve(1, |_| crate::mock::Reply { status: 201, headers: vec![], body: String::new() });
+        let reg = Registry::new(vec![]);
+        let options = toml::Table::from_iter([("url", base.as_str()), ("username", "bob"), ("path", "")].map(|(k, v)| (k.to_string(), v.into())));
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw-test");
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let progress = |_: u64, _: u64| {};
+        let data = UploadData::Bytes { data: Arc::new(b"hello".to_vec()), name: "a.txt".into(), mime: "text/plain".into() };
+        let off = UploadSettings { disabled: true, random_file_name: false, ..UploadSettings::default() };
+        let ctx = UploadContext { options: &options, secrets: &secrets, settings: &off, progress: &progress, cancel: &cancel, interact: None };
+        let e = upload(&reg, "webdav", &ctx, &data).unwrap_err();
+        assert!(is_disabled(&e) && stops_fallbacks(&e), "{e:#}");
+        assert!(is_disabled(&shorten_link(&reg, "isgd", &ctx, "https://example.com/").unwrap_err()));
+        assert!(is_disabled(&share_custom(&reg, "anything", &ctx, "https://example.com/").unwrap_err()));
+        assert!(is_disabled(&share::pushbullet_link(&off, "token", "https://example.com/", None).unwrap_err()));
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "nothing reached the server");
+        // Turned back on, the same upload goes out.
+        let on = UploadSettings { disabled: false, ..off.clone() };
+        let ctx = UploadContext { settings: &on, ..ctx };
+        upload(&reg, "webdav", &ctx, &data).unwrap();
+        assert!(rx.recv().unwrap().body == b"hello");
     }
 }

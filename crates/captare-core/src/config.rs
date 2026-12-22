@@ -1185,6 +1185,9 @@ pub enum OcrEngine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UploadSettings {
+    /// "Disable Uploads": nothing is sent to an upload destination, URL shortener or
+    /// sharing service, and the upload actions are greyed out.
+    pub disabled: bool,
     /// Refuse plain `http://` uploader endpoints unless explicitly allowed.
     pub allow_insecure_http: bool,
     pub timeout_secs: u64,
@@ -1217,6 +1220,7 @@ pub struct UploadSettings {
 impl Default for UploadSettings {
     fn default() -> Self {
         Self {
+            disabled: false,
             allow_insecure_http: false,
             timeout_secs: 120,
             max_parallel: 3,

@@ -104,7 +104,14 @@ impl AfterCaptureView {
             }))));
         } else {
             side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("Tasks for This Capture")));
+            let uploads_off = AppState::config(cx).upload.disabled;
             for task in AfterCaptureTask::all().iter().copied().filter(|x| selectable(*x)) {
+                // Greyed out while "Disable Uploads" is on: they wouldn't run.
+                if uploads_off && task.uploads() {
+                    let s = switch(ElementId::Name(format!("act-{task:?}").into()), false, &t).opacity(0.4).cursor_default();
+                    side = side.child(row(tr(task.label()), Some(tr("Uploading is turned off in Settings")), s, &t).opacity(0.6));
+                    continue;
+                }
                 let on = self.tasks.contains(&task);
                 side = side.child(row(
                     tr(task.label()),
