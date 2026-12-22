@@ -428,7 +428,7 @@
 # crates/captare/src/menu_model.rs
 "Shorten URL…" = "Shorten URL…"
 
-# crates/captare/src/menu_model.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Stop All Uploads" = "Stop All Uploads"
 
 # crates/captare/src/menu_model.rs
@@ -727,6 +727,9 @@
 
 # crates/captare/src/pipeline.rs
 "Pick one on the After Capture page; the capture was kept unchanged." = "Pick one on the After Capture page; the capture was kept unchanged."
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Screenshot" = "Screenshot"
 
 # crates/captare/src/pipeline.rs
 "Copying image to clipboard failed" = "Copying image to clipboard failed"
@@ -4465,7 +4468,7 @@
 # crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/tray_menu.rs
 "Recording" = "Recording"
 
-# crates/captare/src/ui/main_window/sidebar.rs
+# crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/progress.rs
 "Uploading to {host}…" = "Uploading to {host}…"
 
 # crates/captare/src/ui/main_window/zoom.rs
@@ -4608,6 +4611,24 @@
 
 # crates/captare/src/ui/player.rs
 "Sound Off (M)" = "Sound Off (M)"
+
+# crates/captare/src/ui/progress.rs
+"Saving…" = "Saving…"
+
+# crates/captare/src/ui/progress.rs
+"{n} file under way…" = { one = "{n} file under way…", other = "{n} files under way…" }
+
+# crates/captare/src/ui/progress.rs
+"{done} of {total}" = "{done} of {total}"
+
+# crates/captare/src/ui/progress.rs
+"Waiting for the server" = "Waiting for the server"
+
+# crates/captare/src/ui/progress.rs
+"About {n} s left" = "About {n} s left"
+
+# crates/captare/src/ui/progress.rs
+"About {n} min left" = "About {n} min left"
 
 # crates/captare/src/ui/recording.rs
 "Recording not finished" = "Recording not finished"
@@ -4815,9 +4836,6 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Image File" = "Image File"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Screenshot" = "Screenshot"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Region Selection" = "Region Selection"
@@ -5202,6 +5220,30 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Seconds before it fades; it stays while the pointer is over it" = "Seconds before it fades; it stays while the pointer is over it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Progress of Big Files" = "Progress of Big Files"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "While saving or uploading is expected to take a while. The loading bar needs Captare's own style"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Loading Bar" = "Loading Bar"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Text Only" = "Text Only"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Until Done" = "Until Done"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Progress Shown For" = "Progress Shown For"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Seconds before it fades; it closes sooner when the work is done" = "Seconds before it fades; it closes sooner when the work is done"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Quiet During Full Screen" = "Quiet During Full Screen"

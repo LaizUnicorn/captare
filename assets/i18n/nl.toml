@@ -7710,3 +7710,19 @@
 "Check All Files Now" = "Alle bestanden nu controleren"
 "{n} backup, intact" = { one = "{n} back-up, intact", other = "{n} back-ups, allemaal intact" }
 "{n} backup needs a look" = { one = "{n} back-up vraagt aandacht", other = "{n} back-ups vragen aandacht" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "Opslaan…"
+"{done} of {total}" = "{done} van {total}"
+"Waiting for the server" = "Wachten op de server"
+"About {n} s left" = "Nog ongeveer {n} s"
+"About {n} min left" = "Nog ongeveer {n} min"
+"Progress of Big Files" = "Voortgang van grote bestanden"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "Wanneer opslaan of uploaden naar verwachting even duurt: hoever het is en de resterende tijd, met laadbalk of alleen als tekst"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "Wanneer opslaan of uploaden naar verwachting even duurt. De laadbalk heeft de stijl van Captare nodig"
+"Loading Bar" = "Laadbalk"
+"Text Only" = "Alleen tekst"
+"Until Done" = "Tot het klaar is"
+"Progress Shown For" = "Weergaveduur van voortgang"
+"Seconds before it fades; it closes sooner when the work is done" = "Seconden tot het vervagen; sluit eerder als het werk klaar is"
+"{n} file under way…" = { one = "{n} bestand bezig…", other = "{n} bestanden bezig…" }

@@ -3,6 +3,16 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- A notification while a big file is saved or uploaded and it is expected to take a while:
+  the file, how much is done, the time left and Stop All Uploads. Task Settings,
+  Notifications: Progress of Big Files shows it with a loading bar (the default), as text
+  only, or not at all, and Progress Shown For sets how long it stays. It closes by itself
+  when the work is done. "Finishing recording…" has the loading bar too
+
 ## 0.1.29 - 2026-12-22
 
 ### Added

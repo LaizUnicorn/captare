@@ -114,7 +114,7 @@ fn show_notification(
     own: Option<&captare_core::config::NotificationSettings>,
     cx: &App,
 ) {
-    show_notification_busy(summary.into(), body.into(), image, file, actions, must_show, own, None, cx);
+    show_notification_busy(summary.into(), body.into(), image, file, actions, must_show, own, None, None, cx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -127,6 +127,7 @@ fn show_notification_busy(
     must_show: bool,
     own: Option<&captare_core::config::NotificationSettings>,
     while_busy: Option<u64>,
+    progress: Option<crate::ui::toast::Progress>,
     cx: &App,
 ) {
     let st = AppState::get(cx);
@@ -148,7 +149,7 @@ fn show_notification_busy(
             _ => None,
         });
         let buttons = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
-        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned(), while_busy };
+        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned(), while_busy, progress };
         st.commands.send(Command::Toast { spec: Box::new(spec) });
         return;
     }
@@ -209,13 +210,30 @@ pub fn notify_text_for(task: &TaskSettings, summary: impl Into<String>, body: im
     notify_for(task, summary, body, None, None, vec![], cx);
 }
 
-/// A notification that something is under way, until [`crate::ui::toast::done`] with `id`
-/// (Captare's pop-up; the system's close on their own), with a workflow's own
+/// A notification that something is being saved, until [`crate::ui::toast::done`] with
+/// `id` (Captare's pop-up; the system's close on their own), with a workflow's own
 /// notification switch and pop-up settings.
 pub fn notify_busy_for(task: &TaskSettings, summary: impl Into<String>, id: u64, cx: &App) {
+    use captare_core::config::ProgressNotification as P;
     if task.general.as_ref().map_or(AppState::config(cx).general.show_notifications, |g| g.show_notifications) {
-        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, task.notifications.as_ref(), Some(id), cx);
+        let style = task.notifications.as_ref().unwrap_or(&AppState::config(cx).notifications).progress;
+        // Off: the short notice it always was.
+        let progress = (style != P::Off).then_some(crate::ui::toast::Progress { bar: style == P::Bar, fraction: None, upload: false });
+        show_notification_busy(summary.into(), String::new(), None, None, vec![], false, task.notifications.as_ref(), Some(id), progress, cx);
     }
+}
+
+/// The notification of the saves and uploads in [`crate::ui::progress`], with the
+/// settings `own` of the one that asked for it.
+pub fn notify_progress(summary: String, body: String, own: &captare_core::config::NotificationSettings, id: u64, progress: crate::ui::toast::Progress, cx: &App) {
+    let stop = if progress.upload { vec![(Command::run(captare_core::task::HotkeyAction::StopUploads), tr("Stop All Uploads"))] } else { vec![] };
+    show_notification_busy(summary, body, None, None, stop, false, Some(own), Some(id), Some(progress), cx);
+}
+
+/// The notification settings the progress of `task`'s work is told with (`None`: it isn't).
+fn progress_settings(task: &TaskSettings, cx: &App) -> Option<captare_core::config::NotificationSettings> {
+    let c = AppState::config(cx).with_task(task);
+    (c.general.show_notifications && c.notifications.progress != captare_core::config::ProgressNotification::Off).then_some(c.notifications)
 }
 
 /// Log and show an error.
@@ -1202,6 +1220,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 
+    // Told about when it takes a while: a very large picture, a slow disk or network folder.
+    let saving = has(T::SaveImageToFile).then(|| cx.update(|cx| crate::ui::progress::saving(tr("Screenshot"), progress_settings(&task, cx), cx)));
     // Encode once in the background (PNG for clipboard is done separately and fast).
     let enc = {
         let img = image.clone();
@@ -1242,6 +1262,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         (saved, save_error) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
         written.extend(saved.clone());
     }
+    drop(saving);
     if has(T::SaveImageToFileAs) {
         let suggested = format!("{}.{ext}", naming::file_name(&task.filename_template, &ctx));
         let ext_s = ext.to_string();
@@ -1883,7 +1904,11 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
     };
     let bar = cx.update(|cx| {
         let name = AppState::get(cx).registry.get(&dest).map(|u| u.name()).unwrap_or_else(|| dest.clone());
-        crate::ui::progress::begin(&name, cx)
+        let what = match &data {
+            UploadData::File { name, .. } | UploadData::Bytes { name, .. } | UploadData::Text { name, .. } => name.clone(),
+            UploadData::Url(u) => u.clone(),
+        };
+        crate::ui::progress::begin(&name, &what, progress_settings(task, cx), cx)
     });
     // Custom uploaders may ask the user ({inputbox}, {select}) or show text ({outputbox}).
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);

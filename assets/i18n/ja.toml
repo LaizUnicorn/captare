@@ -7710,3 +7710,19 @@
 "Check All Files Now" = "すべてのファイルを今すぐ確認"
 "{n} backup, intact" = { other = "バックアップ {n} 件、すべて正常" }
 "{n} backup needs a look" = { other = "確認が必要なバックアップ {n} 件" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "保存中…"
+"{done} of {total}" = "{total} 中 {done}"
+"Waiting for the server" = "サーバーの応答を待っています"
+"About {n} s left" = "残り約 {n} 秒"
+"About {n} min left" = "残り約 {n} 分"
+"Progress of Big Files" = "大きなファイルの進行状況"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "保存やアップロードに時間がかかりそうなとき、進み具合と残り時間を読み込みバー付きまたはテキストのみで表示します"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "保存やアップロードに時間がかかりそうなときに表示します。読み込みバーには Captare のスタイルが必要です"
+"Loading Bar" = "読み込みバー"
+"Text Only" = "テキストのみ"
+"Until Done" = "完了まで"
+"Progress Shown For" = "進行状況の表示時間"
+"Seconds before it fades; it closes sooner when the work is done" = "消え始めるまでの秒数。作業が終わるとその前に閉じます"
+"{n} file under way…" = { other = "{n} 個のファイルを処理中…" }

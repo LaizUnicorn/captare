@@ -7710,3 +7710,19 @@
 "Check All Files Now" = "立即检查所有文件"
 "{n} backup, intact" = { other = "{n} 个备份，全部完好" }
 "{n} backup needs a look" = { other = "{n} 个备份需要查看" }
+
+# crates/captare/src/ui/progress.rs, crates/captare/src/ui/task_settings/pages.rs
+"Saving…" = "正在保存…"
+"{done} of {total}" = "{done} / {total}"
+"Waiting for the server" = "正在等待服务器"
+"About {n} s left" = "大约剩余 {n} 秒"
+"About {n} min left" = "大约剩余 {n} 分钟"
+"Progress of Big Files" = "大文件进度"
+"While saving or uploading is expected to take a while: how far it is and the time left, with a loading bar or as text only" = "保存或上传预计需要较长时间时，显示进度和剩余时间，可带进度条或仅显示文字"
+"While saving or uploading is expected to take a while. The loading bar needs Captare's own style" = "保存或上传预计需要较长时间时显示。进度条需要使用 Captare 样式"
+"Loading Bar" = "进度条"
+"Text Only" = "仅文字"
+"Until Done" = "直到完成"
+"Progress Shown For" = "进度显示时长"
+"Seconds before it fades; it closes sooner when the work is done" = "淡出前的秒数；工作完成后会提前关闭"
+"{n} file under way…" = { other = "正在处理 {n} 个文件…" }
