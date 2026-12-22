@@ -237,16 +237,28 @@ pub(crate) enum FileState {
     Damaged,
     /// A capture kept no file: saving failed, or it was only copied or shown.
     NotSaved,
+    /// Its size or date differ from when Captare saved it (by its recorded hash): edited in
+    /// another program, replaced or damaged.
+    Changed,
+    /// Same size and date, but its contents no longer match the recorded hash: damaged.
+    Corrupt,
 }
 
 impl FileState {
     /// What is wrong with the file of an entry of `kind` saved at `file` (`linked`: it has
-    /// a link, so no file is needed). Looks at the disk: not on the UI thread.
-    pub(crate) fn of(kind: EntryKind, file: Option<&std::path::Path>, linked: bool) -> Option<FileState> {
+    /// a link, so no file is needed), with the hash recorded when it was saved (`record`).
+    /// Looks at the file's size and date only, never reads it (the full checks do, now and
+    /// then): not on the UI thread.
+    pub(crate) fn of(kind: EntryKind, file: Option<&std::path::Path>, linked: bool, record: Option<&captare_core::integrity::Record>) -> Option<FileState> {
+        use captare_core::integrity::Verdict;
         match file {
             Some(p) => match std::fs::metadata(p) {
                 Ok(m) if m.is_file() && m.len() == 0 => Some(FileState::Damaged),
-                Ok(_) => None,
+                Ok(m) => match record.map(|r| r.verdict(&m)) {
+                    Some(Verdict::Changed) => Some(FileState::Changed),
+                    Some(Verdict::Corrupt) => Some(FileState::Corrupt),
+                    Some(Verdict::Good) | None => None,
+                },
                 Err(_) => Some(FileState::Missing),
             },
             // Text, links and uploads that kept only their link need no file.
@@ -260,6 +272,8 @@ impl FileState {
             FileState::Missing => tr("The file is missing: it was deleted, moved or renamed"),
             FileState::Damaged => tr("The file is empty or damaged"),
             FileState::NotSaved => tr("Not saved to a file: saving failed, or the capture was only copied"),
+            FileState::Changed => tr("The file changed since Captare saved it: edited in another program, replaced or damaged"),
+            FileState::Corrupt => tr("The file is damaged: its contents no longer match the hash taken when it was saved"),
         }
     }
 }
@@ -861,13 +875,15 @@ impl MainWindow {
             return;
         }
         let keep = AppState::config(cx).history.keep_thumbnails;
+        let hist = AppState::get(cx).history.clone();
         cx.spawn(async move |this, cx| {
             type Found = (i64, Option<std::path::PathBuf>, Option<FileState>);
             let found: Vec<Found> = cx
                 .background_spawn(async move {
                     todo.into_iter()
                         .map(|(id, kind, file, linked)| {
-                            let state = FileState::of(kind, file.as_deref(), linked);
+                            let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
+                            let state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
                             (id, card_picture(id, kind, file, keep), state)
                         })
                         .collect()
@@ -1139,13 +1155,22 @@ mod tests {
         let (good, empty, gone) = (dir.path().join("a.png"), dir.path().join("b.png"), dir.path().join("c.png"));
         std::fs::write(&good, b"PNG").unwrap();
         std::fs::write(&empty, b"").unwrap();
-        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false), None);
-        assert_eq!(FileState::of(EntryKind::Image, Some(&empty), false), Some(FileState::Damaged));
-        assert_eq!(FileState::of(EntryKind::Video, Some(&gone), true), Some(FileState::Missing), "a link doesn't bring the file back");
-        assert_eq!(FileState::of(EntryKind::Image, None, false), Some(FileState::NotSaved));
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, None), None);
+        assert_eq!(FileState::of(EntryKind::Image, Some(&empty), false, None), Some(FileState::Damaged));
+        assert_eq!(FileState::of(EntryKind::Video, Some(&gone), true, None), Some(FileState::Missing), "a link doesn't bring the file back");
+        assert_eq!(FileState::of(EntryKind::Image, None, false, None), Some(FileState::NotSaved));
         // Uploaded and deleted after upload, text and links: no file is expected.
-        assert_eq!(FileState::of(EntryKind::Image, None, true), None);
-        assert_eq!(FileState::of(EntryKind::Text, None, false), None);
+        assert_eq!(FileState::of(EntryKind::Image, None, true, None), None);
+        assert_eq!(FileState::of(EntryKind::Text, None, false, None), None);
+        // With a recorded hash: a changed size or date, or a failed full check, is marked.
+        let meta = std::fs::metadata(&good).unwrap();
+        let (size, modified) = captare_core::integrity::stamp(&meta);
+        let mut rec = captare_core::integrity::Record { hash: String::new(), size, modified, verified: 0, corrupt: false };
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), None);
+        rec.corrupt = true;
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), Some(FileState::Corrupt));
+        rec.size += 1;
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), Some(FileState::Changed));
     }
 
     #[test]

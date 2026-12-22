@@ -49,6 +49,7 @@ pub struct Config {
     pub backup: BackupSettings,
     /// The debug log.
     pub logging: crate::logs::Logging,
+    pub integrity: crate::integrity::Integrity,
     /// The bar of actions that stays on the screen.
     pub actions_toolbar: ActionsToolbar,
     /// Set when the settings file couldn't be read and these are the defaults: saving
@@ -1345,6 +1346,7 @@ impl Default for Config {
             archive: ArchiveSettings::default(),
             backup: BackupSettings::default(),
             logging: Default::default(),
+            integrity: Default::default(),
             actions_toolbar: ActionsToolbar::default(),
             load_error: None,
         }

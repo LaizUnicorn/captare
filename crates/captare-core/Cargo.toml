@@ -18,6 +18,10 @@ directories.workspace = true
 rand.workspace = true
 uuid.workspace = true
 zeroize = "1"
+# File integrity hashes (see integrity.rs).
+sha2 = "0.11"
+sha3 = "0.12"
+blake3.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

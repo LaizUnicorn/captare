@@ -27,6 +27,7 @@ mod icon;
 mod icon_refresh;
 mod icon_theme;
 mod images;
+mod integrity;
 mod import;
 mod media;
 mod ipc;

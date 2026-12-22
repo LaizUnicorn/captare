@@ -1573,8 +1573,16 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
 async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str, bytes: &Arc<Vec<u8>>, config: &Config, cx: &mut AsyncApp) -> (Option<PathBuf>, Option<String>) {
     let t = trail::current();
     let (task, ctx, bytes, dir) = (task.clone(), ctx.clone(), bytes.clone(), config.output.screenshots_dir.clone());
-    let (saved, failed) =
-        cx.background_spawn(t.follow(async move { headless::save_image(&task, &ctx, ext, &bytes, &dir, &paths::data_dir().join("captures")) })).await;
+    let (hist, integrity) = (cx.update(|cx| AppState::get(cx).history.clone()), config.integrity.clone());
+    let (saved, failed) = cx
+        .background_spawn(t.follow(async move {
+            let r = headless::save_image(&task, &ctx, ext, &bytes, &dir, &paths::data_dir().join("captures"));
+            if let Some(p) = &r.0 {
+                crate::integrity::record_bytes(&hist, &integrity, p, &bytes);
+            }
+            r
+        }))
+        .await;
     if let Some(p) = &saved {
         log::info!("{t}saved to {}", p.display());
     }
@@ -1677,7 +1685,11 @@ pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
             Ok(Some(p)) => {
                 log::info!("{t}saved to {} on another try", p.display());
                 forget_unsaved(id);
-                let hist = cx.update(|cx| AppState::get(cx).history.clone());
+                let (hist, integrity) = cx.update(|cx| (AppState::get(cx).history.clone(), AppState::config(cx).integrity.clone()));
+                {
+                    let (hist, p, bytes) = (hist.clone(), p.clone(), u.bytes.clone());
+                    cx.background_spawn(async move { crate::integrity::record_bytes(&hist, &integrity, &p, &bytes) }).await;
+                }
                 if u.entry != 0 {
                     let (entry, p2) = (u.entry, p.clone());
                     let r = cx.background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow!("the history database is unavailable"))?.set_file_path(entry, &p2)?) }).await;
@@ -2400,6 +2412,11 @@ async fn after_recording(path: PathBuf, kind: EntryKind, task: TaskSettings, cx:
     entry.file_path = Some(path.clone());
     entry.size = std::fs::metadata(&path).map_err(|e| log::warn!("{t}cannot read the size of {}: {e}", path.display())).ok().map(|m| m.len());
     entry.id = record_history(&entry, None, cx).await.unwrap_or(0);
+    if entry.id > 0 {
+        let (hist, integrity) = cx.update(|cx| (AppState::get(cx).history.clone(), AppState::config(cx).integrity.clone()));
+        let p = path.clone();
+        cx.background_spawn(async move { crate::integrity::record_file(&hist, &integrity, &p) }).detach();
+    }
     let mut out = Outcome { history_id: (entry.id > 0).then_some(entry.id), ..Outcome::default() };
     if has(T::CopyFileToClipboard) || has(T::CopyImageToClipboard) {
         let p = path.clone();

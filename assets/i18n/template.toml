@@ -275,6 +275,36 @@
 # Note: separator between list items ("GPS location, camera details")
 ", " = ", "
 
+# crates/captare/src/integrity.rs
+"Accept As It Is" = "Accept As It Is"
+
+# crates/captare/src/integrity.rs
+"The file is intact" = "The file is intact"
+
+# crates/captare/src/integrity.rs
+"The file changed since Captare saved it" = "The file changed since Captare saved it"
+
+# crates/captare/src/integrity.rs
+"The file is damaged" = "The file is damaged"
+
+# crates/captare/src/integrity.rs
+"The file can't be checked" = "The file can't be checked"
+
+# crates/captare/src/integrity.rs
+"Record Its Hash" = "Record Its Hash"
+
+# crates/captare/src/integrity.rs
+"No hash was recorded for this file" = "No hash was recorded for this file"
+
+# crates/captare/src/integrity.rs
+"It was saved before integrity checks were on, or not by Captare" = "It was saved before integrity checks were on, or not by Captare"
+
+# crates/captare/src/integrity.rs
+"Checking the file failed" = "Checking the file failed"
+
+# crates/captare/src/integrity.rs
+"{name}: its contents no longer match the hash taken when it was saved" = "{name}: its contents no longer match the hash taken when it was saved"
+
 # crates/captare/src/menu_model.rs
 "For the Next Recordings" = "For the Next Recordings"
 
@@ -2394,6 +2424,9 @@
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Deletion URL" = "Deletion URL"
 
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Check File Integrity" = "Check File Integrity"
+
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Photo Editor" = "Photo Editor"
 
@@ -2815,6 +2848,12 @@
 "Not saved to a file: saving failed, or the capture was only copied" = "Not saved to a file: saving failed, or the capture was only copied"
 
 # crates/captare/src/ui/main_window/history.rs
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "The file changed since Captare saved it: edited in another program, replaced or damaged"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "The file is damaged: its contents no longer match the hash taken when it was saved"
+
+# crates/captare/src/ui/main_window/history.rs
 # Note: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
 "delete" = "delete"
 
@@ -3204,6 +3243,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Monthly" = "Monthly"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup, intact" = { one = "{n} backup, intact", other = "{n} backups, all intact" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup needs a look" = { one = "{n} backup needs a look", other = "{n} backups need a look" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backup Health" = "Backup Health"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Checked against the hash taken when each backup was made" = "Checked against the hash taken when each backup was made"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "A Folder"
@@ -3912,6 +3963,36 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Check for Updates" = "Check for Updates"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"File Integrity" = "File Integrity"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Hash Function" = "Hash Function"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Full Check" = "Full Check"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Every Week" = "Every Week"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Every Month" = "Every Month"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Only When Asked" = "Only When Asked"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check All Files Now" = "Check All Files Now"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Write Log Files" = "Write Log Files"
