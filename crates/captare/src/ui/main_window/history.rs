@@ -293,6 +293,28 @@ fn star_disc(inset: f32, size: f32, icon_size: f32, t: &Theme) -> gpui::Div {
         .child(icon("star", t.warning, icon_size))
 }
 
+/// The exclamation mark `alert` at the bottom left of a thumbnail, on a dark disc like the
+/// star's (the file type's badge is at the bottom right).
+pub(crate) fn alert_disc(alert: impl IntoElement, inset: f32, size: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom(px(inset))
+        .left(px(inset))
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(with_alpha(gpui::rgb(0x000000), 0.55))
+        .child(alert)
+}
+
+/// The exclamation mark on the bottom left corner of a list row's small picture or type
+/// icon, `out` pixels outside it, on the window's own colour so it stays readable there.
+pub(crate) fn alert_corner(alert: impl IntoElement, out: f32, size: f32, t: &Theme) -> gpui::Div {
+    alert_disc(alert, -out, size).bg(t.bg)
+}
+
 /// The word typed to clear the history, in the interface's language: the dialog shows it,
 /// checks it and Settings names it, all from here.
 pub(crate) fn clear_history_word() -> &'static str {
@@ -411,6 +433,7 @@ impl MainWindow {
                     })
                     .children(type_badge(&e.file_name, small, cx))
                     .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
+                    .children(self.file_alert(id, if small { 12.0 } else { 16.0 }, t).map(|a| if small { alert_disc(a, 3.0, 16.0) } else { alert_disc(a, 5.0, 22.0) }))
                     .child(if small {
                         self.more_button(id, 20.0, 13.0, &group, menu_open, t, cx).absolute().top(px(2.0)).right(px(2.0))
                     } else {
@@ -423,7 +446,6 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(self.file_alert(id, if small { 12.0 } else { 14.0 }, t))
                     .child(
                         div()
                             .id(ElementId::Name(format!("hist-name-{id}").into()))
@@ -514,8 +536,8 @@ impl MainWindow {
         (row, group, menu_open, lit)
     }
 
-    /// The exclamation mark left of an entry's name when its file is gone, damaged or was
-    /// never saved, with what is wrong as its tooltip.
+    /// The exclamation mark of an entry whose file is gone, damaged or was never saved, with
+    /// what is wrong as its tooltip. It goes on the picture ([`alert_disc`], [`alert_corner`]).
     fn file_alert(&self, id: i64, size: f32, t: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
         let state = *self.file_states.get(&id)?;
         Some(
@@ -537,7 +559,6 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap_1()
-            .children(self.file_alert(e.id, 14.0, t))
             .child(div().min_w_0().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
             .when(e.favorite, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
     }
@@ -557,7 +578,7 @@ impl MainWindow {
                     .px_1()
                     .text_sm()
                     .tooltip(text_tooltip(e.file_name.clone()))
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .child(self.more_button(id, 22.0, 14.0, &group, menu_open, t, cx))
                     .into_any_element()
@@ -568,7 +589,7 @@ impl MainWindow {
                 row.gap_3()
                     .px_3()
                     .text_sm()
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .when(cols.date, |d| d.child(cell(DATE_W, entry_date(e))))
                     .when(cols.kind, |d| d.child(cell(TYPE_W, entry_type(e))))
@@ -585,7 +606,7 @@ impl MainWindow {
                 row.gap_3()
                     .p_2()
                     .pr(px(32.0))
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))).children(self.file_alert(id, 13.0, t).map(|a| alert_disc(a, 3.0, 18.0))))
                     .child(
                         div()
                             .flex_1()
@@ -598,7 +619,6 @@ impl MainWindow {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .children(self.file_alert(id, 14.0, t))
                                     .child(div().min_w_0().text_sm().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone())),
                             )
                             .child(div().text_xs().truncate().text_color(t.text_muted).child(entry_type(e)))
@@ -630,7 +650,6 @@ impl MainWindow {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .children(self.file_alert(id, 14.0, t))
                             .child(div().min_w_0().text_sm().font_weight(gpui::FontWeight::MEDIUM).truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone())),
                     )
                     .child(line(if side { entry_type(e) } else { join(vec![Some(entry_type(e)), Some(entry_date(e))]) }))
@@ -639,7 +658,7 @@ impl MainWindow {
                     .when(!place.is_empty(), |d| d.child(line(place)));
                 row.gap_4()
                     .px_3()
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))).children(self.file_alert(id, 14.0, t).map(|a| alert_disc(a, 4.0, 20.0))))
                     .child(info)
                     .when(side, |d| {
                         d.child(

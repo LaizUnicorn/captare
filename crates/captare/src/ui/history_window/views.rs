@@ -314,9 +314,8 @@ impl HistoryWindow {
                     cx.notify();
                 }),
             )
-            .child(div().w(px(18.0)).flex_none().child(icon(if e.favorite { "star" } else { kind_icon(e.kind) }, if e.favorite { t.warning } else { t.text_muted }, 14.0)))
+            .child(div().relative().w(px(18.0)).flex_none().child(icon(if e.favorite { "star" } else { kind_icon(e.kind) }, if e.favorite { t.warning } else { t.text_muted }, 14.0)).children(self.file_alert(e.id, 12.0, t).map(|a| crate::ui::main_window::alert_corner(a, 5.0, 13.0, t))))
             .child(cell(Some(124.0), e.created.format("%Y-%m-%d %H:%M").to_string(), true))
-            .children(self.file_alert(e.id, 14.0, t))
             .child(cell(None, e.file_name.clone(), false))
             .child(cell(Some(56.0), kind_label(e.kind).into(), true));
         if show_host {
@@ -389,7 +388,7 @@ impl HistoryWindow {
                             cx.notify();
                         }),
                     )
-                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(&e.file_name, w < 140.0, cx)))
+                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(&e.file_name, w < 140.0, cx)).children(self.file_alert(id, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))))
                     .child(
                         div()
                             .px_2()
@@ -397,7 +396,6 @@ impl HistoryWindow {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .children(self.file_alert(id, 12.0, t))
                             .child(div().flex_1().min_w_0().truncate().text_xs().child(e.file_name.clone()))
                             .when(e.favorite, |d| d.child(icon("star", t.warning, 12.0))),
                     )

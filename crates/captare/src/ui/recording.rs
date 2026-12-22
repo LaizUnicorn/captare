@@ -19,7 +19,7 @@ use crate::i18n::tr;
 use crate::theme::{Theme, with_alpha};
 use crate::trail::{Task, ms};
 use crate::ui::overlay::OverlayMode;
-use crate::ui::widgets::icon_button;
+use crate::ui::widgets::{icon_button, with_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -807,6 +807,31 @@ struct Bar {
     fps: Option<u32>,
     /// For the blinking dot.
     born: Instant,
+    /// The bar takes the keys once it is clicked (it never takes them by itself: the
+    /// recorded program keeps the keyboard).
+    focus: gpui::FocusHandle,
+}
+
+/// What a key does on the recording bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarKey {
+    Pause,
+    Stop,
+    Discard,
+    Sound,
+    FrameRate,
+}
+
+/// The single keys of the recording bar, like the capture overlay's: no modifiers.
+fn bar_key(key: &str) -> Option<BarKey> {
+    Some(match key {
+        "p" | "space" => BarKey::Pause,
+        "s" | "enter" => BarKey::Stop,
+        "escape" => BarKey::Discard,
+        "m" => BarKey::Sound,
+        "f" => BarKey::FrameRate,
+        _ => return None,
+    })
 }
 
 impl Bar {
@@ -822,6 +847,36 @@ impl Bar {
         }
         // Task Settings and the main window show the same switches.
         cx.refresh_windows();
+    }
+
+    fn open_frame_rates(&self, (x, y): (f32, f32), cx: &mut Context<Self>) {
+        let (gif, workflow, recording) = (self.gif, self.workflow.clone(), self.phase == Phase::Recording);
+        log::info!("frame rates opened on the recording bar");
+        cx.defer(move |cx| crate::ui::tray_menu::open_frame_rate_menu(x as i32, y as i32, gif, recording, workflow, cx));
+    }
+
+    fn key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if ev.is_held || m.control || m.alt || m.platform || m.shift || m.function {
+            return;
+        }
+        let Some(k) = bar_key(ev.keystroke.key.as_str()) else { return };
+        log::info!("recording bar key: {k:?}");
+        match (self.phase, k) {
+            (Phase::Countdown, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
+            (Phase::Recording, BarKey::Pause) if self.can_pause => pause_with(Some(!self.paused), None, cx),
+            (Phase::Recording, BarKey::Stop) => stop(false, cx),
+            (Phase::Recording, BarKey::Discard) => stop(true, cx),
+            (_, BarKey::Sound) => self.toggle_sound(cx),
+            (_, BarKey::FrameRate) => {
+                // Under the bar, at its frame rate.
+                let b = window.bounds();
+                let p = (f32::from(b.origin.x + b.size.width) - 150.0, f32::from(b.origin.y + b.size.height));
+                self.open_frame_rates(p, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 
@@ -856,6 +911,11 @@ impl Render for Bar {
             }
         };
         div()
+            .id("recording-bar")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|b, ev: &gpui::KeyDownEvent, window, cx| b.key(ev, window, cx)))
+            // A click hands the keys to the bar (see `BarKey`).
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, window, cx| b.focus.focus(window, cx)))
             .size_full()
             .flex()
             .items_center()
@@ -875,7 +935,7 @@ impl Render for Bar {
                 let picked = frame_rate(&settings_for(self.workflow.as_deref(), cx), self.gif, self.shown);
                 let now = if self.phase == Phase::Recording { self.fps.unwrap_or(picked) } else { picked };
                 let recording = self.phase == Phase::Recording;
-                let tip = if recording { tr("Frame Rate (the next recordings)") } else { tr("Frame Rate") };
+                let tip = with_key(if recording { tr("Frame Rate (the next recordings)") } else { tr("Frame Rate") }, "F");
                 let hover = t.surface_hover;
                 div()
                     .id("bar-fps")
@@ -893,9 +953,7 @@ impl Render for Bar {
                     .child(trf!("{n} fps", n = now))
                     .on_click(cx.listener(move |b, ev: &gpui::ClickEvent, window, cx| {
                         let p = window.bounds().origin + ev.position();
-                        let (gif, workflow) = (b.gif, b.workflow.clone());
-                        log::info!("frame rates opened on the recording bar");
-                        cx.defer(move |cx| crate::ui::tray_menu::open_frame_rate_menu(f32::from(p.x) as i32, f32::from(p.y) as i32, gif, recording, workflow, cx));
+                        b.open_frame_rates((f32::from(p.x), f32::from(p.y)), cx);
                     }))
             })
             .when_some(self.sound, |d, on| {
@@ -907,10 +965,10 @@ impl Render for Bar {
                     (true, false, true) => ("sound", tr("Turn Sound Off (Microphone)")),
                     (true, ..) => ("sound", tr("Turn Sound Off (System Audio)")),
                 };
-                d.child(icon_button(icon, tip, &t).on_click(cx.listener(|b, _, _, cx| b.toggle_sound(cx))))
+                d.child(icon_button(icon, with_key(tip, "M"), &t).on_click(cx.listener(|b, _, _, cx| b.toggle_sound(cx))))
             })
             .when(self.phase == Phase::Countdown, |d| {
-                d.child(icon_button("close", tr("Cancel"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
+                d.child(icon_button("close", with_key(tr("Cancel"), "Esc"), &t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
             })
             .when(self.phase == Phase::Recording, |d| {
                 d.when(self.can_pause, |d| {
@@ -918,10 +976,10 @@ impl Render for Bar {
                     // What the button shows is what it does: clicking Pause twice while the
                     // pause is still finishing pauses once, it does not resume.
                     let pause = !self.paused;
-                    d.child(icon_button(icon, tip, &t).on_click(move |_, _, cx| pause_with(Some(pause), None, cx)))
+                    d.child(icon_button(icon, with_key(tip, "P"), &t).on_click(move |_, _, cx| pause_with(Some(pause), None, cx)))
                 })
-                .child(icon_button("stop", tr("Stop and Save"), &t).on_click(|_, _, cx| stop(false, cx)))
-                .child(icon_button("close", tr("Discard"), &t).on_click(|_, _, cx| stop(true, cx)))
+                .child(icon_button("stop", with_key(tr("Stop and Save"), "S"), &t).on_click(|_, _, cx| stop(false, cx)))
+                .child(icon_button("close", with_key(tr("Discard"), "Esc"), &t).on_click(|_, _, cx| stop(true, cx)))
             })
     }
 }
@@ -1053,7 +1111,8 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
             exclusive_zone: None,
             exclusive_edge: None,
             margin: Some((px((y - oy).max(0.0)), px(0.0), px(0.0), px((x - ox).max(0.0)))),
-            keyboard_interactivity: KeyboardInteractivity::None,
+            // Keys only once the bar is clicked (`BarKey`).
+            keyboard_interactivity: KeyboardInteractivity::OnDemand,
         });
     }
     let opts = WindowOptions {
@@ -1089,7 +1148,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now() }
+            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
         })
     }) {
         Ok(h) => {
@@ -1283,6 +1342,22 @@ fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_keys() {
+        assert_eq!(bar_key("p"), Some(BarKey::Pause));
+        assert_eq!(bar_key("space"), Some(BarKey::Pause));
+        assert_eq!(bar_key("s"), Some(BarKey::Stop));
+        assert_eq!(bar_key("enter"), Some(BarKey::Stop));
+        assert_eq!(bar_key("escape"), Some(BarKey::Discard));
+        assert_eq!(bar_key("m"), Some(BarKey::Sound));
+        assert_eq!(bar_key("f"), Some(BarKey::FrameRate));
+        assert_eq!(bar_key("x"), None);
+        let tip: &'static str = "Pause";
+        let a = crate::ui::widgets::with_key(tip, "P");
+        assert_eq!(a, "Pause (P)");
+        assert!(std::ptr::eq(a, crate::ui::widgets::with_key(tip, "P")), "made once");
+    }
 
     #[test]
     fn recordings_never_share_a_file() {
