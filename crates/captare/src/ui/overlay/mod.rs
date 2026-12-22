@@ -88,6 +88,16 @@ pub struct OverlayResult {
     /// Annotations drawn in the overlay, in global logical coordinates. Render them onto
     /// a stitched region with [`render_annotations`].
     pub annotations: Vec<Shape>,
+    /// The mouse cursor is to be in the capture (the toggle beside Annotate).
+    pub cursor_on: bool,
+}
+
+/// The mouse cursor of an overlay's frozen screen: a layer of its own (grabbed without the
+/// cursor), and whether it shows at first.
+#[derive(Default)]
+pub struct OverlayCursor {
+    pub layer: Option<captare_capture::CursorLayer>,
+    pub on: bool,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -381,6 +391,10 @@ pub struct Session {
     layers: Vec<Layer>,
     /// Surfaces are temporarily closed (a file dialog is open).
     suspended: bool,
+    /// The cursor's own layer, when the screen was grabbed without it, and its picture.
+    cursor_layer: Option<(captare_capture::CursorLayer, Arc<RenderImage>)>,
+    /// The cursor is shown and goes into the capture.
+    cursor_on: bool,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -421,7 +435,7 @@ struct ToolbarState {
 const POINTER_UNKNOWN: (f32, f32) = (-1.0e7, -1.0e7);
 
 /// Open an overlay on every monitor. Resolves to `None` when cancelled.
-pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, settings: RegionSettings, cx: &mut App) -> oneshot::Receiver<Option<OverlayResult>> {
+pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<WindowInfo>, settings: RegionSettings, mouse: OverlayCursor, cx: &mut App) -> oneshot::Receiver<Option<OverlayResult>> {
     let (tx, rx) = oneshot::channel();
     let layout = Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
     // Start at the real pointer, so the hovered window, magnifier and hints show on the
@@ -460,7 +474,13 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
     let toolbar_monitor = if cfg!(windows) { shots.iter().position(|s| s.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32)) } else { None };
     let annotate = settings.annotation_toolbar && matches!(mode, OverlayMode::Region | OverlayMode::Freehand);
     let style = Style { stroke: crgba(0xef4444, 255), shadow: true, ..Default::default() };
+    let cursor_layer = mouse.layer.map(|l| {
+        let r = crate::images::to_render(&l.image);
+        (l, r)
+    });
     let session = cx.new(|_| Session {
+        cursor_layer,
+        cursor_on: mouse.on,
         mode,
         shots: shots.clone(),
         layout,

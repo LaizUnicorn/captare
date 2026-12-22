@@ -479,6 +479,12 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     if kind == CaptureKind::RegionTransparent && !transparent {
         log::info!("{t}no compositing manager: the transparent region capture uses a frozen screenshot");
     }
+    // Grabbed without the cursor, which is kept as a layer of its own, where a second grab
+    // is quick and asks nothing (not the portal).
+    let layered = !transparent && {
+        let cap2 = cap.clone();
+        cx.background_spawn(async move { AppState::with_capturer(&cap2, backend, |c| Ok(c.grabs_cursor_layer())).unwrap_or(false) }).await
+    };
     let (shots, windows) = if transparent {
         // Live desktop: only the monitor layout (and window list) is needed now;
         // the screen is captured after the overlay has closed.
@@ -500,7 +506,14 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         })
         .await?
     } else {
-        grab_with(cx, snap, false, Some(cursor_on)).await?
+        grab_with(cx, snap, false, Some(cursor_on && !layered)).await?
+    };
+    // The cursor as a layer of its own, so the toggle beside Annotate can show or hide it.
+    let cursor_layer = if layered && !transparent {
+        let (cap2, shots2) = (cap.clone(), shots.clone());
+        cx.background_spawn(trail::current().follow(async move { AppState::with_capturer(&cap2, backend, |c| Ok(c.cursor_layer(&shots2))).ok().flatten() })).await
+    } else {
+        None
     };
     let mode = match kind {
         CaptureKind::RegionFreehand => OverlayMode::Freehand,
@@ -546,7 +559,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     };
     // From before the overlay opened: after it, Captare itself is the active window.
     let shown = windows.clone();
-    let Some(res) = run_overlay_with(mode, shots, windows, region, cx).await else {
+    let Some(res) = run_overlay_cursor(mode, shots, windows, region, overlay::OverlayCursor { layer: cursor_layer.clone(), on: cursor_on }, cx).await else {
         return Ok(None);
     };
     // Transparent overlay: let the surfaces go away (they are removed ~50 ms after
@@ -563,6 +576,15 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     let region = res.region;
     let extra = res.extra_regions.clone();
     let shots = fresh.unwrap_or_else(|| res.shots.clone());
+    // The cursor, when it is on, back into the screen it was taken from.
+    let shots = match cursor_layer.filter(|_| res.cursor_on) {
+        Some(layer) if layer.monitor < shots.len() => {
+            let mut with = (*shots).clone();
+            captare_capture::cursor_layer::apply(&mut with[layer.monitor].image, &layer);
+            Arc::new(with)
+        }
+        _ => shots,
+    };
     // A drawn region has no window of its own: the one it shows most of.
     let window = res.window.clone().or_else(|| window_in(&shown, region, None));
     let annotations = res.annotations.clone();
@@ -931,6 +953,18 @@ pub async fn run_overlay_with(
     settings: captare_core::config::RegionSettings,
     cx: &mut AsyncApp,
 ) -> Option<overlay::OverlayResult> {
+    run_overlay_cursor(mode, shots, windows, settings, overlay::OverlayCursor::default(), cx).await
+}
+
+/// [`run_overlay_with`] with the mouse cursor's own layer (the Include Mouse Cursor toggle).
+pub async fn run_overlay_cursor(
+    mode: OverlayMode,
+    shots: Arc<Vec<MonitorShot>>,
+    windows: Vec<WindowInfo>,
+    settings: captare_core::config::RegionSettings,
+    mouse: overlay::OverlayCursor,
+    cx: &mut AsyncApp,
+) -> Option<overlay::OverlayResult> {
     let rx = cx.update(|cx| {
         // One overlay at a time (e.g. a delayed capture finishing while another is open).
         if AppState::get(cx).overlay_open {
@@ -938,7 +972,7 @@ pub async fn run_overlay_with(
             return None;
         }
         AppState::get_mut(cx).overlay_open = true;
-        Some(overlay::open(mode, shots, windows, settings, cx))
+        Some(overlay::open(mode, shots, windows, settings, mouse, cx))
     })?;
     let opened = std::time::Instant::now();
     let res = rx.await.ok().flatten();

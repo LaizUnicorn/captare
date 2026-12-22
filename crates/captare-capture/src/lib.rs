@@ -19,6 +19,8 @@ use captare_core::{Layout, Monitor, Rect};
 use image::RgbaImage;
 
 mod stitch;
+pub mod cursor_layer;
+pub use cursor_layer::CursorLayer;
 pub use stitch::{stitch, stitch_all, split_workspace_image};
 
 pub mod clipboard;
@@ -314,6 +316,11 @@ pub(crate) trait Backend: Send + Sync {
     fn cursor_position(&self) -> Option<(i32, i32)> {
         None
     }
+    /// A second grab for the cursor's own layer is quick and asks nothing (not the
+    /// portal, whose grabs can show a dialog).
+    fn grabs_cursor_layer(&self) -> bool {
+        true
+    }
 }
 
 /// Whether the image shows nothing: empty, or every pixel black or transparent. Stops at
@@ -490,6 +497,39 @@ impl Capturer {
     /// Pointer position in global logical coordinates.
     pub fn cursor_position(&self) -> Option<(i32, i32)> {
         self.inner.cursor_position()
+    }
+
+    /// Whether [`Capturer::cursor_layer`] can work here.
+    pub fn grabs_cursor_layer(&self) -> bool {
+        self.inner.grabs_cursor_layer()
+    }
+
+    /// The cursor of `shots` (grabbed without it) as a layer of its own: the pointer's
+    /// monitor grabbed again with the cursor, compared near the pointer. `None` when the
+    /// pointer, the second grab or a cursor in it isn't there.
+    pub fn cursor_layer(&self, shots: &[MonitorShot]) -> Option<CursorLayer> {
+        if !self.grabs_cursor_layer() {
+            return None;
+        }
+        let t = std::time::Instant::now();
+        let Some(at) = self.cursor_position() else {
+            log::debug!("no cursor layer: the pointer's place is unknown");
+            return None;
+        };
+        let (monitor, pointer, reach) = cursor_layer::locate(shots, at)?;
+        let with = match self.inner.capture_monitor(monitor, true) {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("no cursor layer: the grab with the cursor failed: {e:#}");
+                return None;
+            }
+        };
+        let found = cursor_layer::diff(&shots[monitor].image, &with.image, pointer, reach);
+        match &found {
+            Some((r, _)) => log::debug!("cursor layer: {}×{} at {},{} on monitor-{monitor} in {} ms", r.w, r.h, r.x, r.y, t.elapsed().as_millis()),
+            None => log::debug!("no cursor layer: the cursor is hidden or the grabs differ in size ({} ms)", t.elapsed().as_millis()),
+        }
+        found.map(|(rect, image)| CursorLayer { monitor, rect, image })
     }
 
     /// Convenience: capture a logical region (multi-monitor aware).
