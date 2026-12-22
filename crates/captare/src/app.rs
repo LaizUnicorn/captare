@@ -830,6 +830,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::RevealPath { path } => {
             report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
         }
+        Command::RetrySave { id, save_as } => pipeline::retry_save(id, save_as, cx),
         Command::CopyText { text } => {
             report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_text(text), cx);
         }

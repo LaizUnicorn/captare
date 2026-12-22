@@ -7,6 +7,10 @@ About page and, when there is an update, in the update window.
 
 ### Added
 
+- An exclamation mark left of a capture's name on the Home page and in the History window
+  when its file is missing (deleted, moved or renamed), empty or damaged, or was never saved
+  (saving failed, or the capture was only copied). Its tooltip says which. It is checked
+  again whenever Captare's window comes back to the front.
 - Resolution settings for screenshots (Task Settings, Capture) and for videos and animations
   (Task Settings, Recording): Screen keeps every pixel the screen shows, as before; 1.5×,
   2×, 3× and 4× enlarge captures so small ones stay sharp where they are shown big. Enlarge
@@ -22,6 +26,15 @@ About page and, when there is an update, in the update window.
 
 ### Fixed
 
+- A screenshot that can't be saved is tried again (a drive waking up, a network folder
+  reconnecting or a file briefly locked) before Captare saves it in its own folder. If even
+  that fails, an alert stays up until dismissed, with Try Again and Save As…, and the picture
+  is kept until it's saved. A copy in Captare's own folder gets a Show in Folder button, a
+  write cut short leaves no broken file behind, and a file counts as saved only once it's on
+  the disk.
+- A recording whose folder is missing, full or read-only is recorded into Captare's own
+  folder rather than not at all, and an alert says where it went. A screen grab that fails
+  is tried once more before the capture fails.
 - The tray menu's Capture list no longer starts with an empty divider line
 - The History preview shows pictures as sharp as their files: one shrunk to fit the screen
   is resized carefully instead of by the graphics card (which skipped pixels and roughened
