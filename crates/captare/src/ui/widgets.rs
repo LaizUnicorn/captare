@@ -46,7 +46,13 @@ pub fn icon_svg(name: &str, color: Rgba, size: f32) -> gpui::Svg {
 
 /// Square icon-only button with tooltip text.
 pub fn icon_button(name: &'static str, tooltip: &'static str, theme: &Theme) -> Stateful<Div> {
-    bare_icon_button(name, ElementId::Name(format!("ib-{name}-{tooltip}").into()), theme).tooltip(tooltip_text(tooltip))
+    div_icon_button(name, ElementId::Name(format!("ib-{name}-{tooltip}").into()), theme).tooltip(tooltip_text(tooltip)).on_click(move |_, _, _| log_click(tooltip))
+}
+
+/// Every button click in the log, by what the button says (its English label, so the log
+/// reads the same in every language).
+fn log_click(what: &str) {
+    log::info!("{}clicked: {what}", crate::trail::current());
 }
 
 /// Redraw `cx`'s view once the frame being drawn is done. For code that runs while
@@ -60,6 +66,11 @@ pub fn notify_after_draw<V: 'static>(cx: &mut gpui::Context<V>) {
 
 /// Square icon-only button without a tooltip, for self-explanatory icons (− / +).
 pub fn bare_icon_button(name: &'static str, id: ElementId, theme: &Theme) -> Stateful<Div> {
+    let what = format!("{name} button ({id})");
+    div_icon_button(name, id, theme).on_click(move |_, _, _| log_click(&what))
+}
+
+fn div_icon_button(name: &'static str, id: ElementId, theme: &Theme) -> Stateful<Div> {
     let hover = theme.surface_hover;
     div()
         .id(id)
@@ -119,6 +130,8 @@ pub enum ButtonKind {
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {
     let label = label.into();
+    let id: ElementId = id.into();
+    let what = if label.is_empty() { format!("{id}") } else { format!("{label} ({id})") };
     let (bg, fg, hover, border) = match kind {
         ButtonKind::Primary => (theme.accent, theme.accent_text, theme.accent_hover, theme.accent),
         ButtonKind::Normal => (theme.surface, theme.text, theme.surface_hover, theme.border),
@@ -146,6 +159,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bu
         // Empty when the caller adds its own content: no child, or its gap would push that
         // content off center.
         .when(!label.is_empty(), |d| d.child(label))
+        .on_click(move |_, _, _| log_click(&what))
 }
 
 pub fn icon_text_button(id: impl Into<ElementId>, icon_name: &'static str, label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme) -> Stateful<Div> {

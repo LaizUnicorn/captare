@@ -319,7 +319,20 @@ fn useful_headers<'a>(headers: impl Iterator<Item = (&'a str, &'a str)>) -> Stri
     out
 }
 
-fn log_answer(call: &Call, status: u16, headers: &[(String, String)], body: &[u8]) {
+fn log_answer(call: &Call, host: &str, status: u16, headers: &[(String, String)], body: &[u8]) {
+    // Every answer in the log: refusals and server errors as warnings, with what the
+    // server said (secrets taken out); the details of the rest when asked for.
+    let ms = call.start.elapsed().as_millis();
+    if status >= 400 {
+        log::warn!(
+            "#{}: {host} answered HTTP {status} after {ms} ms{}: {}",
+            call.id,
+            useful_headers(headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))),
+            sanitize_error(&snippet(&String::from_utf8_lossy(body)))
+        );
+        return;
+    }
+    log::info!("#{}: {host} answered HTTP {status} after {ms} ms, {} bytes", call.id, body.len());
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
@@ -556,10 +569,10 @@ impl Http {
                 .limit(MAX_RESPONSE)
                 .read_to_vec()
                 .map_err(|e| {
-                    log::debug!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
+                    log::warn!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
                     anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
                 })?;
-            log_answer(call, status, &headers, &bytes);
+            log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &bytes);
             Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string(), sent_body })
         })
     }
@@ -568,12 +581,12 @@ impl Http {
     /// `dest`, failing when it exceeds `max` bytes. Progress is reported while reading.
     /// The file is written to a temporary sibling first and only renamed on success.
     pub fn download(&self, req: Request, mon: &Monitor, dest: &std::path::Path, max: u64) -> Result<u64> {
-        self.send_with(req, mon, true, |mut resp, _url, call| {
+        self.send_with(req, mon, true, |mut resp, url, call| {
             let status = resp.status().as_u16();
             if !(200..300).contains(&status) {
                 let headers = header_list(&resp);
                 let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
-                log_answer(call, status, &headers, &body);
+                log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &body);
                 bail!("server returned HTTP {status}: {}", snippet(&String::from_utf8_lossy(&body)));
             }
             let total = resp
@@ -732,11 +745,11 @@ impl Http {
         result.map_err(|e| {
             let ms = call.start.elapsed().as_millis();
             if mon.cancel.load(Ordering::Relaxed) {
-                log::debug!("#{}: cancelled after {ms} ms, {sent} of {len} bytes sent", call.id);
+                log::info!("#{}: cancelled after {ms} ms, {sent} of {len} bytes sent", call.id);
                 crate::Cancelled("upload cancelled").into()
             } else {
                 let via = self.proxy_for(url).map(|p| format!(", through the {p}")).unwrap_or_default();
-                log::debug!("#{}: {} failed after {ms} ms, {sent} of {len} bytes sent{via}: {}", call.id, url.host_str().unwrap_or_default(), describe_error(&e));
+                log::warn!("#{}: {} failed after {ms} ms, {sent} of {len} bytes sent{via}: {}", call.id, url.host_str().unwrap_or_default(), describe_error(&e));
                 anyhow!("request to {} failed: {}", redact_url(url.as_str()), sanitize_error(&e.to_string()))
             }
         })

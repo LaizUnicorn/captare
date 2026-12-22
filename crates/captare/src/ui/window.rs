@@ -172,6 +172,7 @@ fn open_with<V: 'static + gpui::Render>(
     build: impl FnOnce(&mut gpui::Window, &mut App, bool) -> gpui::Entity<V>,
 ) -> anyhow::Result<gpui::WindowHandle<V>> {
     let title = opts.titlebar.as_ref().and_then(|t| t.title.clone()).unwrap_or_default();
+    log::info!("{}window opened: {title}", crate::trail::current());
     // Room for the title bar Captare draws where the compositor draws none.
     let grown = title_bar && (crate::ui::csd::seen_client() || crate::ui::csd::hides_system_title_bar());
     if grown && let Some(WindowBounds::Windowed(b)) = &mut opts.window_bounds {

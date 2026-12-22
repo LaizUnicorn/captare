@@ -429,8 +429,10 @@ fn render_item<V: 'static, K: PartialEq + 'static>(
                 .when(!a.enabled, |d| d.opacity(0.45).cursor_default())
                 .on_click(move |_, window, cx| {
                     if !a2.enabled {
+                        log::debug!("{}menu: {} is unavailable", crate::trail::current(), a2.label);
                         return;
                     }
+                    log::info!("{}menu: {}", crate::trail::current(), a2.label);
                     if !a2.keep_open {
                         ent2.update(cx, |v, cx| {
                             get(v).close();
@@ -451,6 +453,7 @@ fn render_item<V: 'static, K: PartialEq + 'static>(
             path.push(i);
             let (ent, ent2, p2) = (entity.clone(), entity.clone(), path.clone());
             let run = run.clone();
+            let label2 = label.clone();
             row_base(id("sub"), t)
                 .when(is_open, |d| d.bg(t.surface_hover))
                 .on_hover(move |hovered, _, cx| {
@@ -461,6 +464,7 @@ fn render_item<V: 'static, K: PartialEq + 'static>(
                 .on_click(move |_, window, cx| {
                     set_path(&ent2, get, p2.clone(), cx);
                     if let Some(run) = &run {
+                        log::info!("{}menu: {label2}", crate::trail::current());
                         run(window, cx);
                         ent2.update(cx, |_, cx| cx.notify());
                     }

@@ -7,12 +7,22 @@ About page and, when there is an update, in the update window.
 
 ### Added
 
+- An Open Log Folder button beside Open Log File in the Debug Log window
 - Resolution settings for screenshots (Task Settings, Capture) and for videos and animations
   (Task Settings, Recording): Screen keeps every pixel the screen shows, as before; 1.5×,
   2×, 3× and 4× enlarge captures so small ones stay sharp where they are shown big. Enlarge
   With picks Sharp (each pixel a block: text stays crisp) or Smooth (blended, for photos).
   Workflows can have their own. A capture never holds more detail than the screen showed:
   the larger sizes only make bigger files
+
+### Improved
+
+- The log records much more at its normal detail: every button and menu choice, every
+  window opened, every notification shown, every copy to the clipboard, every network
+  answer (refusals and server errors as warnings, with what the server said, passwords and
+  tokens taken out), failed connections and failed reads as warnings, and each upload's
+  start, result and failure with the uploader's name. Crashes were recorded already.
+- Warnings in the Debug Log window are yellow, apart from the red of errors
 
 ### Removed
 

@@ -136,7 +136,7 @@ fn show_notification_busy(
     if !must_show && ns.quiet_when_fullscreen && crate::ui::toast::fullscreen_in_front() {
         return log::debug!("{}notification \"{summary}\" not shown: a full-screen program is in front", trail::current());
     }
-    log::debug!("{}notification \"{summary}\" ({:?})", trail::current(), ns.style);
+    log::info!("{}notification \"{summary}\" ({:?})", trail::current(), ns.style);
     if ns.style == captare_core::config::NotificationStyle::Captare && crate::ui::toast::available() {
         // What the notification is about, for the pop-up's click actions.
         let file = file.or_else(|| actions.iter().find_map(|(c, _)| match c {
@@ -1159,7 +1159,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         match r {
             Ok(()) => {
                 image_copied = true;
-                log::debug!("{t}image copied to the clipboard ({} ms)", ms(at))
+                log::info!("{t}image copied to the clipboard ({} ms)", ms(at))
             }
             Err(e) => cx.update(|cx| error(tr("Copying image to clipboard failed"), &e, cx)),
         }
