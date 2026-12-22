@@ -2798,8 +2798,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "Animacja przechwycenia"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Rozdzielczość"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Powiększanie"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Krótko wyświetl to, co przechwycono (przechwytywanie pełnego ekranu, monitora i okna)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Piksele zapisywane na każdy piksel ekranu. „Ekran” zachowuje każdy piksel bez zmian; większe rozmiary utrzymują małe zrzuty ostre tam, gdzie są pokazywane w dużym rozmiarze, kosztem większych plików"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "„Ostre” zachowuje wyraźny tekst i krawędzie; „Wygładzanie” miesza piksele, do zdjęć"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Celownik"
@@ -3109,6 +3121,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Wewnątrz okna"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Jakość podglądu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "„Wysoka”: obraz pomniejszony do ekranu jest starannie skalowany, ostry jak plik. „Szybka”: pomniejsza go karta graficzna, szybciej, ale tekst może wyglądać nierówno"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "Rozpoznawanie tekstu"
@@ -3682,6 +3700,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "Wysoka"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Piksele po powiększeniu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "Jak wygląda obraz powiększony ponad dwukrotnie: „Ostre” pokazuje każdy piksel jako wyraźny blok; „Wygładzanie” je miesza"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Ostre"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Przeciągnij, aby zaznaczyć · Shift: kwadrat · Alt: predefiniowane rozmiary · Kliknij okno lub ekran · Enter, aby przechwycić · Esc, aby anulować"
@@ -5057,6 +5084,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "Zatrzymaj i zapisz po tym czasie; pasek odlicza czas"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Piksele, które filmy i animacje zapisują na każdy piksel ekranu. Większe rozmiary utrzymują małe nagrania ostre tam, gdzie są pokazywane w dużym rozmiarze, kosztem większych plików i większej pracy podczas nagrywania"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "Skaluj ×2 (najbliższy sąsiad)"

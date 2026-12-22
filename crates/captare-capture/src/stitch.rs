@@ -26,7 +26,7 @@ pub fn stitch(shots: &[MonitorShot], region: Rect) -> RgbaImage {
     let (scale_x, scale_y) = shots
         .iter()
         .filter(|s| s.monitor.logical.intersect(&region).is_some())
-        .map(|s| s.monitor.scale_xy())
+        .map(shot_scale)
         .fold((1.0f64, 1.0f64), |(ax, ay), (x, y)| (ax.max(x), ay.max(y)));
     let out_w = ((region.w as f64) * scale_x).round().max(1.0) as u32;
     let out_h = ((region.h as f64) * scale_y).round().max(1.0) as u32;
@@ -72,6 +72,18 @@ pub fn stitch(shots: &[MonitorShot], region: Rect) -> RgbaImage {
         imageops::replace(&mut out, &piece, dx, dy);
     }
     out
+}
+
+/// Pixels per logical unit of a shot, from the image it really is: a desktop that reports
+/// a monitor's pixels wrong (a mode that isn't the one in use, a missing scale) must not
+/// make the capture smaller than what was captured.
+fn shot_scale(s: &MonitorShot) -> (f64, f64) {
+    let m = &s.monitor;
+    if m.logical.w > 0 && m.logical.h > 0 && s.image.width() > 0 && s.image.height() > 0 {
+        (s.image.width() as f64 / m.logical.w as f64, s.image.height() as f64 / m.logical.h as f64)
+    } else {
+        m.scale_xy()
+    }
 }
 
 /// Physical rectangle within the monitor's image for a logical rect, using the image's
@@ -187,6 +199,20 @@ mod tests {
         m.physical_height = 900;
         let s = vec![MonitorShot { image: RgbaImage::from_pixel(1600, 900, Rgba([9, 9, 9, 255])), monitor: m }];
         assert_eq!(stitch(&s, Rect::new(0, 0, 1067, 584)).dimensions(), (1600, 876));
+    }
+
+    /// The desktop says the monitor has its logical size in pixels, but the screenshot has
+    /// twice as many: the area keeps them all.
+    #[test]
+    fn the_screenshot_size_wins_over_the_reported_one() {
+        let m = mon("A", Rect::new(0, 0, 100, 50), 1.0);
+        let mut image = RgbaImage::from_pixel(200, 100, Rgba([0, 0, 0, 255]));
+        image.put_pixel(21, 21, Rgba([255, 255, 255, 255]));
+        let s = vec![MonitorShot { image, monitor: m }];
+        let img = stitch(&s, Rect::new(10, 10, 20, 20));
+        assert_eq!(img.dimensions(), (40, 40));
+        assert_eq!(img.get_pixel(1, 1), &Rgba([255, 255, 255, 255]));
+        assert_eq!(img.get_pixel(0, 0), &Rgba([0, 0, 0, 255]));
     }
 
     #[test]

@@ -119,6 +119,37 @@ pub fn crop(img: &RgbaImage, r: Rect) -> RgbaImage {
     }
 }
 
+/// Longest side [`upscale`] makes: what every image format Captare saves can hold (WebP
+/// stops at 16383).
+pub const MAX_UPSCALED_SIDE: u32 = 16_383;
+
+/// `img` enlarged `factor` times (1 to 4) along each side, its longest side at most
+/// [`MAX_UPSCALED_SIDE`] (the factor is lowered to fit); `None` when it stays as it is.
+/// Sharp makes each pixel a block of the same colour (for a factor that is not whole,
+/// blocks of the next whole size, then brought down smoothly); Smooth blends them (Lanczos).
+pub fn upscale(img: &RgbaImage, factor: f64, sharp: bool) -> Option<RgbaImage> {
+    use image::imageops::FilterType;
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let f = factor.min(4.0).min(MAX_UPSCALED_SIDE as f64 / w.max(h) as f64);
+    if f.is_nan() || f <= 1.0 {
+        return None;
+    }
+    let (ow, oh) = (((w as f64 * f).round() as u32).max(w), ((h as f64 * f).round() as u32).max(h));
+    if (ow, oh) == (w, h) {
+        return None;
+    }
+    Some(if sharp {
+        let k = f.ceil() as u32;
+        let blocks = imageops::resize(img, w * k, h * k, FilterType::Nearest);
+        if (w * k, h * k) == (ow, oh) { blocks } else { imageops::resize(&blocks, ow, oh, FilterType::CatmullRom) }
+    } else {
+        imageops::resize(img, ow, oh, FilterType::Lanczos3)
+    })
+}
+
 /// Color at (x, y), clamped to the image edges. Transparent for empty images.
 pub fn pixel_at(img: &RgbaImage, x: u32, y: u32) -> Rgba {
     if img.width() == 0 || img.height() == 0 {
@@ -381,5 +412,33 @@ mod tests {
         assert!(!frames_overlap(&frame(&p, 0, 100), &frame(&p, 120, 100)));
         // Frames of different sizes are never joined as one.
         assert!(!frames_overlap(&frame(&p, 0, 100), &frame(&p, 0, 90)));
+    }
+
+    #[test]
+    fn upscale_sharp_makes_blocks_and_smooth_blends() {
+        let mut img = RgbaImage::from_pixel(3, 2, Px([0, 0, 0, 255]));
+        img.put_pixel(1, 0, Px([255, 255, 255, 255]));
+        assert!(upscale(&img, 1.0, true).is_none(), "the screen's own pixels stay");
+        let big = upscale(&img, 2.0, true).unwrap();
+        assert_eq!(big.dimensions(), (6, 4));
+        for y in 0..4 {
+            for x in 0..6 {
+                assert_eq!(big.get_pixel(x, y), img.get_pixel(x / 2, y / 2), "{x},{y}");
+            }
+        }
+        let big = upscale(&img, 3.0, true).unwrap();
+        assert_eq!(big.dimensions(), (9, 6));
+        assert_eq!(big.get_pixel(3, 2), &Px([255, 255, 255, 255]));
+        assert_eq!(big.get_pixel(5, 0), &Px([255, 255, 255, 255]));
+        assert_eq!(big.get_pixel(6, 0), &Px([0, 0, 0, 255]));
+        assert_eq!(upscale(&img, 1.5, true).unwrap().dimensions(), (5, 3));
+        let soft = upscale(&img, 4.0, false).unwrap();
+        assert_eq!(soft.dimensions(), (12, 8));
+        // Blended: some pixels between the white one and its black neighbours.
+        assert!((0..12).any(|x| (1..255).contains(&soft.get_pixel(x, 1)[0])));
+        // The longest side stays within what every format holds.
+        let wide = RgbaImage::new(10_000, 2);
+        assert_eq!(upscale(&wide, 4.0, true).unwrap().dimensions(), (MAX_UPSCALED_SIDE, 3));
+        assert!(upscale(&RgbaImage::new(MAX_UPSCALED_SIDE, 1), 2.0, true).is_none());
     }
 }

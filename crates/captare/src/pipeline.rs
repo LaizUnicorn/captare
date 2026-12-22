@@ -625,6 +625,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
         CaptureKind::LastRegion | CaptureKind::CustomRegion => match stored_region(kind, cursor_on, cx).await? {
             Some((img, rect)) => {
                 captured(&[rect], &task, cx);
+                let img = at_capture_resolution(img, &task, cx).await;
                 process_image(img, CaptureMeta { area: Some(rect), ..meta }, task, cx).await
             }
             // Nothing stored yet: fall back to an interactive region.
@@ -634,6 +635,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
             let (shots, _) = grab_with(cx, false, false, Some(cursor_on)).await?;
             captured(&shots.iter().map(|s| s.monitor.logical).collect::<Vec<_>>(), &task, cx);
             let img = cx.background_spawn(async move { captare_capture::stitch_all(&shots) }).await;
+            let img = at_capture_resolution(img, &task, cx).await;
             process_image(img, meta, task, cx).await
         }
         CaptureKind::ActiveMonitor | CaptureKind::Monitor(_) => {
@@ -668,6 +670,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                 .await?;
             let (image, area) = image;
             captured(&[area], &task, cx);
+            let image = at_capture_resolution(image, &task, cx).await;
             process_image(image, CaptureMeta { area: Some(area), ..meta }, task, cx).await
         }
         CaptureKind::ActiveWindow => {
@@ -686,9 +689,35 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
             }
             captured(&shot.info.iter().map(|w| w.logical).collect::<Vec<_>>(), &task, cx);
             let meta = CaptureMeta { window: shot.info.clone(), area: None };
-            process_image(shot.image, meta, task, cx).await
+            let image = at_capture_resolution(shot.image, &task, cx).await;
+            process_image(image, meta, task, cx).await
         }
     }
+}
+
+/// `image` at the Resolution set for screenshots (Capture settings of `task`): the screen's
+/// own pixels, or enlarged so small captures stay sharp where they are shown large.
+pub(crate) async fn at_capture_resolution(image: RgbaImage, task: &TaskSettings, cx: &mut AsyncApp) -> RgbaImage {
+    use captare_core::config::{CaptureResolution, ResolutionFilter};
+    let (res, filter) = cx.update(|cx| {
+        let c = task.capture.clone().unwrap_or_else(|| (&AppState::config(cx).capture).into());
+        (c.resolution, c.resolution_filter)
+    });
+    if res == CaptureResolution::Native {
+        return image;
+    }
+    let t = trail::current();
+    cx.background_spawn(async move {
+        let at = std::time::Instant::now();
+        match captare_image::tools::upscale(&image, res.factor(), filter == ResolutionFilter::Sharp) {
+            Some(big) => {
+                log::debug!("{t}enlarged {}×{} to {}×{} ({filter:?}, {} ms)", image.width(), image.height(), big.width(), big.height(), ms(at));
+                big
+            }
+            None => image,
+        }
+    })
+    .await
 }
 
 /// A screenshot was just taken: the shutter sound and the "screenshot taken" animation
@@ -946,6 +975,12 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
         QuickAction::Ocr => task.after_capture = vec![T::PerformOcr],
         QuickAction::Qr => task.after_capture = vec![T::ScanQrCode],
     }
+    // A pin shows the area where it was, and text and codes are read from the screen's
+    // own pixels: only pictures that are kept are enlarged.
+    let image = match action {
+        QuickAction::Pin | QuickAction::Ocr | QuickAction::Qr => image,
+        _ => at_capture_resolution(image, &task, cx).await,
+    };
     process_image(image, meta, task, cx).await
 }
 

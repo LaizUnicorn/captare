@@ -5,6 +5,15 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Added
+
+- Resolution settings for screenshots (Task Settings, Capture) and for videos and animations
+  (Task Settings, Recording): Screen keeps every pixel the screen shows, as before; 1.5×,
+  2×, 3× and 4× enlarge captures so small ones stay sharp where they are shown big. Enlarge
+  With picks Sharp (each pixel a block: text stays crisp) or Smooth (blended, for photos).
+  Workflows can have their own. A capture never holds more detail than the screen showed:
+  the larger sizes only make bigger files
+
 ### Removed
 
 - The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
@@ -14,6 +23,12 @@ About page and, when there is an update, in the update window.
 ### Fixed
 
 - The tray menu's Capture list no longer starts with an empty divider line
+- The History preview shows pictures as sharp as their files: one shrunk to fit the screen
+  is resized carefully instead of by the graphics card (which skipped pixels and roughened
+  text), and one zoomed in past twice its size shows crisp pixels instead of a smear.
+  Settings, History: Preview Quality (High or Fast) and Zoomed-In Pixels (Sharp or Smooth)
+- Linux: a screenshot keeps every pixel the desktop gave, even when the desktop reports a
+  monitor's size wrong (the area was shrunk to the reported size before)
 - Highlight in the capture overlay: while a box is dragged out, its outline stays on and its
   colour no longer comes and goes. The quick preview was always yellow and dropped its edge
   once the finished picture caught up; it now shows the box's own colour and keeps the

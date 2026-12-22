@@ -506,6 +506,36 @@ impl MainWindow {
                     ),
                     t,
                 ))
+                .child(row(
+                    tr("Preview Quality"),
+                    Some(tr("High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough")),
+                    segmented(
+                        "preview-quality",
+                        &[(captare_core::config::PreviewQuality::High, tr("High")), (captare_core::config::PreviewQuality::Fast, tr("Fast"))],
+                        &history.preview_quality,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.history.preview_quality = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Zoomed-In Pixels"),
+                    Some(tr("How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them")),
+                    segmented(
+                        "preview-zoom-pixels",
+                        &[(captare_core::config::ResolutionFilter::Sharp, tr("Sharp")), (captare_core::config::ResolutionFilter::Smooth, tr("Smooth"))],
+                        &history.preview_zoom_pixels,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.history.preview_zoom_pixels = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
                 .child({
                     let (title, label) = crate::ui::confirm::word_label(tr("Type {word} to Clear History"), crate::ui::main_window::history::clear_history_word(), t);
                     setting_rows::styled_row(
