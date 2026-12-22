@@ -63,7 +63,40 @@ pub fn output_path(task: &TaskSettings, ctx: &NameContext, ext: &str, base: &Pat
 /// is missing, full or read-only), in `spare`, so the capture isn't lost. Returns the file
 /// and what went wrong in `dir`.
 pub fn save_image(task: &TaskSettings, ctx: &NameContext, ext: &str, bytes: &[u8], dir: &Path, spare: &Path) -> (Option<PathBuf>, Option<anyhow::Error>) {
-    let save = |task: &TaskSettings, dir: &Path| -> anyhow::Result<PathBuf> { Ok(fsutil::write_unique(&output_path(task, ctx, ext, dir)?, bytes)?) };
+    save_image_tries(task, ctx, ext, bytes, dir, spare, SAVE_RETRIES)
+}
+
+/// How long to wait before each new try of a save that failed: a drive waking up, a
+/// network folder reconnecting or a file briefly locked by a virus scanner gets a moment.
+pub const SAVE_RETRIES: &[std::time::Duration] = &[std::time::Duration::from_millis(250), std::time::Duration::from_millis(1000)];
+
+/// [`save_image`], trying again after each of `retries` before giving up on `dir`.
+pub fn save_image_tries(
+    task: &TaskSettings,
+    ctx: &NameContext,
+    ext: &str,
+    bytes: &[u8],
+    dir: &Path,
+    spare: &Path,
+    retries: &[std::time::Duration],
+) -> (Option<PathBuf>, Option<anyhow::Error>) {
+    let save = |task: &TaskSettings, dir: &Path| -> anyhow::Result<PathBuf> {
+        let mut tries = retries.iter();
+        loop {
+            // A name the templates can't make is the same next time: no point waiting.
+            let path = output_path(task, ctx, ext, dir)?;
+            match fsutil::write_unique(&path, bytes) {
+                Ok(p) => return Ok(p),
+                Err(e) => match tries.next() {
+                    Some(wait) => {
+                        log::warn!("{}saving {} failed, trying again: {e}", trail::current(), path.display());
+                        std::thread::sleep(*wait);
+                    }
+                    None => return Err(e.into()),
+                },
+            }
+        }
+    };
     let error = match save(task, dir) {
         Ok(p) => return (Some(p), None),
         Err(e) => e,
@@ -888,7 +921,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (shots, spare) = (dir.path().join("shots"), dir.path().join("spare"));
         let task = TaskSettings { subfolder_template: "%y".into(), ..TaskSettings::default() };
-        let save = || save_image(&task, &NameContext::default(), "png", b"PNG", &shots, &spare);
+        let save = || save_image_tries(&task, &NameContext::default(), "png", b"PNG", &shots, &spare, &[]);
         let (p, e) = save();
         assert!(p.is_some_and(|p| p.starts_with(&shots)) && e.is_none());
         assert!(!spare.exists());
@@ -903,6 +936,28 @@ mod tests {
         std::fs::write(&spare, b"").unwrap();
         let (p, e) = save();
         assert!(p.is_none() && e.is_some());
+    }
+
+    #[test]
+    fn a_folder_back_in_time_gets_the_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shots, spare) = (dir.path().join("shots"), dir.path().join("spare"));
+        // Not there at the first try (a drive waking up), there by the next.
+        std::fs::write(&shots, b"").unwrap();
+        let back = std::thread::spawn({
+            let shots = shots.clone();
+            move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::fs::remove_file(&shots).unwrap();
+            }
+        });
+        let retries = [std::time::Duration::from_millis(400)];
+        let (p, e) = save_image_tries(&TaskSettings::default(), &NameContext::default(), "png", b"PNG", &shots, &spare, &retries);
+        back.join().unwrap();
+        let p = p.unwrap();
+        assert!(p.starts_with(&shots) && e.is_none(), "{p:?} {e:?}");
+        assert_eq!(std::fs::read(&p).unwrap(), b"PNG");
+        assert!(!spare.exists(), "no copy needed");
     }
 
     #[test]

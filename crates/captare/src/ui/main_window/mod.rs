@@ -31,6 +31,7 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
+pub(crate) use history::FileState;
 mod zoom;
 
 pub struct MainWindow {
@@ -41,6 +42,8 @@ pub struct MainWindow {
     thumbs: std::collections::HashMap<i64, std::path::PathBuf>,
     /// Entries whose picture is looked up already (or being looked up).
     thumbs_checked: std::collections::HashSet<i64>,
+    /// Entries whose file is gone, damaged or was never saved (looked up with the pictures).
+    file_states: std::collections::HashMap<i64, history::FileState>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: crate::ui::history_window::OnDisk,
     /// The pictures this window (and its full-screen preview) shows from files: bounded,
@@ -213,6 +216,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 history: vec![],
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
+                file_states: Default::default(),
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,
@@ -768,6 +772,7 @@ impl MainWindow {
                     // Shown as they were until looked up again: nothing flickers.
                     let ids: std::collections::HashSet<i64> = mw.history.iter().map(|e| e.id).collect();
                     mw.thumbs.retain(|id, _| ids.contains(id));
+                    mw.file_states.retain(|id, _| ids.contains(id));
                     mw.thumbs_checked.clear();
                     mw.on_disk.forget();
                 }
