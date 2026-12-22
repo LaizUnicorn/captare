@@ -3,6 +3,13 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Improved
+
+- Check File Integrity sits under Beautify Image in the menu of a capture, instead of
+  at the top
+
 ## 0.1.28 - 2026-12-22
 
 ### Added

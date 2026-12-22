@@ -395,6 +395,8 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
         })
     };
     let mut out = Vec::new();
+    // Check File Integrity: placed under Beautify Image, below the open, copy and edit items.
+    let mut check = None;
     if es.len() > 1 {
         out.push(MenuItem::header(trn!("{n} item selected", "{n} items selected", es.len())));
     }
@@ -425,7 +427,7 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
             out.push(MenuItem::submenu(tr("Open"), open).icon("open"));
         }
         if let Some(f) = file.clone() {
-            out.push(MenuItem::action(tr("Check File Integrity"), move |_, cx| crate::integrity::check_one(f.clone(), cx)).icon("alert"));
+            check = Some(MenuItem::action(tr("Check File Integrity"), move |_, cx| crate::integrity::check_one(f.clone(), cx)).icon("alert"));
         }
     }
     out.push(MenuItem::submenu(tr("Copy"), copy_items(&es, &by_key, cx)).icon("copy"));
@@ -456,9 +458,12 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
     }
     if let Some(p) = &single_picture {
         out.push(extra(tr("Beautify Image"), "sticker", ExtraTool::ImageBeautifier, vec![p.clone()]));
+        out.extend(check.take());
         let p = p.clone();
         out.push(MenuItem::action(tr("Add Image Effects"), move |_, cx| crate::ui::effects::open(p.clone(), cx)).icon("effects"));
     }
+    // Not a picture: the same place, after the edit and trim items.
+    out.extend(check);
     out.extend(by_key(Key::Pin, tr("Pin to Screen"), "pin"));
     if pics.len() > 1 {
         let way = |label: &str, vertical: bool| {
