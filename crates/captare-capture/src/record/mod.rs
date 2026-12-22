@@ -69,7 +69,33 @@ pub struct RecordingOptions {
     pub sound_off: bool,
     /// Stop automatically after this many seconds (0 = unlimited).
     pub max_duration_secs: u32,
+    /// How the pictures are enlarged (the screen's own pixels by default).
+    pub upscale: Upscale,
     pub output: PathBuf,
+}
+
+/// How a recording is enlarged: `factor` times the screen's pixels (1 to 4), `sharp`
+/// keeping hard pixel edges or blending them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Upscale {
+    pub factor: f64,
+    pub sharp: bool,
+}
+
+impl Default for Upscale {
+    fn default() -> Self {
+        Upscale { factor: 1.0, sharp: true }
+    }
+}
+
+impl Upscale {
+    /// The helper's `--scale` options (none at the screen's own size).
+    pub(crate) fn args(self) -> Vec<String> {
+        if self.factor.is_nan() || self.factor <= 1.0 {
+            return Vec::new();
+        }
+        vec!["--scale".into(), format!("{}", self.factor.min(4.0)), "--scale-filter".into(), (if self.sharp { "sharp" } else { "smooth" }).into()]
+    }
 }
 
 impl Default for RecordingOptions {
@@ -88,6 +114,7 @@ impl Default for RecordingOptions {
             microphone: false,
             sound_off: false,
             max_duration_secs: 0,
+            upscale: Upscale::default(),
             output: PathBuf::from("recording.mp4"),
         }
     }
@@ -534,7 +561,7 @@ impl Recorder {
             log::warn!("the recording ended early ({why}); its file is fine up to there");
         }
         if let Some(tmp) = self.intermediate.take() {
-            if let Err(e) = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps) {
+            if let Err(e) = convert_animated(&tmp, &self.opts.output, self.opts.format, self.opts.fps, self.opts.upscale) {
                 // What was converted so far.
                 let _ = std::fs::remove_file(&self.opts.output);
                 // The intermediate only Captare reads: kept as a video anyone can play.
@@ -786,8 +813,8 @@ fn encode_lossless(input: &Path, output: &Path) -> Result<()> {
 pub const GIF_MAX_FPS: u32 = 50;
 
 /// GIF (two-pass palette) / APNG / animated WebP from the lossless intermediate, as
-/// ffmpeg made them (`captare-media animate`).
-pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat, fps: u32) -> Result<()> {
+/// ffmpeg made them (`captare-media animate`), enlarged as `up` says.
+pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat, fps: u32, up: Upscale) -> Result<()> {
     let fps = fps.clamp(1, if format == VideoFormat::Gif { GIF_MAX_FPS } else { 240 });
     let kind = match format {
         VideoFormat::Gif => "gif",
@@ -796,7 +823,7 @@ pub(crate) fn convert_animated(input: &Path, output: &Path, format: VideoFormat,
         _ => bail!("not an animated image format"),
     };
     let mut cmd = Command::new(media()?);
-    cmd.args(["animate", "--format", kind, "--fps", &fps.to_string(), "--output"]).arg(path_arg(output)).arg("--").arg(path_arg(input));
+    cmd.args(["animate", "--format", kind, "--fps", &fps.to_string()]).args(up.args()).arg("--output").arg(path_arg(output)).arg("--").arg(path_arg(input));
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     no_window(&mut cmd);
     let out = run_logged(&mut cmd)?;

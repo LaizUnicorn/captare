@@ -2814,8 +2814,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "キャプチャのアニメーション"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "解像度"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "拡大方法"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "キャプチャした内容を一瞬点滅させます (全画面、モニター、ウィンドウのキャプチャ)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "画面の 1 ピクセルごとに保存するピクセル数。「画面」はすべてのピクセルをそのまま保存します。大きいサイズでは、小さなキャプチャを大きく表示してもくっきり見えますが、ファイルは大きくなります"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "「シャープ」は文字や輪郭をくっきり保ち、「スムーズ」はピクセルをなめらかに混ぜます (写真向け)"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "十字線"
@@ -3125,6 +3137,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "ウィンドウ内"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "プレビューの画質"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "「高」: 画面に合わせて縮小する画像を丁寧にリサイズし、ファイルどおりにくっきり表示します。「高速」: グラフィックカードで縮小します。速いですが、文字が粗く見えることがあります"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "テキスト認識"
@@ -3698,6 +3716,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "高"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "拡大時のピクセル"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "2 倍を超えて拡大した画像の見え方: 「シャープ」は各ピクセルをくっきりしたブロックで表示し、「スムーズ」は混ぜて表示します"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "シャープ"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "ドラッグで選択 · Shift: 正方形 · Alt: プリセットサイズ · ウィンドウまたは画面をクリック · Enter でキャプチャ · Esc でキャンセル"
@@ -5073,6 +5100,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "この時間が経つと停止して保存します。バーに残り時間が表示されます"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "動画とアニメーションが画面の 1 ピクセルごとに保存するピクセル数。大きいサイズでは、小さな録画を大きく表示してもくっきり見えますが、ファイルは大きくなり、録画中の負荷も増えます"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "拡大 ×2 (ニアレストネイバー)"

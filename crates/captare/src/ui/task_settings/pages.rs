@@ -5,7 +5,17 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, RegionSettings, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+
+/// The choices of the Resolution rows.
+fn resolutions() -> [(CaptureResolution, &'static str); 5] {
+    [(CaptureResolution::Native, tr("Screen")), (CaptureResolution::X1_5, "1.5×"), (CaptureResolution::X2, "2×"), (CaptureResolution::X3, "3×"), (CaptureResolution::X4, "4×")]
+}
+
+/// The choices of the Enlarge With rows.
+fn resolution_filters() -> [(ResolutionFilter, &'static str); 2] {
+    [(ResolutionFilter::Sharp, tr("Sharp")), (ResolutionFilter::Smooth, tr("Smooth"))]
+}
 use captare_core::{AfterCaptureTask, AfterUploadTask};
 
 use super::menus::Pick;
@@ -545,6 +555,18 @@ impl TaskWindow {
                 Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
                 self.toggle("capture-anim", k.capture_animation, G, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
                 t,
+            ))
+            .child(row(
+                tr("Resolution"),
+                Some(tr("Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files")),
+                self.choose("res", &resolutions(), &k.resolution, G, |c, v| c.capture.resolution = v, t),
+                t,
+            ))
+            .child(row(
+                tr("Enlarge With"),
+                Some(tr("Sharp keeps text and edges crisp; Smooth blends the pixels, for photos")),
+                self.choose("res-filter", &resolution_filters(), &k.resolution_filter, G, |c, v| c.capture.resolution_filter = v, t),
+                t,
             ))]
     }
 
@@ -641,7 +663,19 @@ impl TaskWindow {
                     self.step("rlimit", off(r.max_duration, format!("{}:{:02}", r.max_duration / 60, r.max_duration % 60)), 52.0, G, limit, t, cx),
                     t,
                 ))
-                .child(row(tr("Save Recordings To"), None, dir, t)),
+                .child(row(tr("Save Recordings To"), None, dir, t))
+                .child(row(
+                    tr("Resolution"),
+                    Some(tr("Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording")),
+                    self.choose("rres", &resolutions(), &r.resolution, G, |c, v| c.recording.resolution = v, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Enlarge With"),
+                    Some(tr("Sharp keeps text and edges crisp; Smooth blends the pixels, for photos")),
+                    self.choose("rres-filter", &resolution_filters(), &r.resolution_filter, G, |c, v| c.recording.resolution_filter = v, t),
+                    t,
+                )),
             card(Some(tr("Video")), t)
                 .child(row(tr("Video Format"), None, self.choose("vf", &[(VideoFormat::Mp4, "MP4"), (VideoFormat::Webm, "WebM"), (VideoFormat::Mkv, "MKV")], &r.format, G, |c, v| c.recording.format = v, t), t))
                 .child(row(

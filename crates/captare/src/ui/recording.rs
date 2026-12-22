@@ -638,6 +638,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, t
         microphone: r.record_microphone && !gif,
         sound_off: r.sound_off,
         max_duration_secs: r.max_duration,
+        upscale: captare_capture::record::Upscale { factor: r.resolution.factor(), sharp: r.resolution_filter == captare_core::config::ResolutionFilter::Sharp },
         output: output.0.clone(),
     };
     Ok((opts, output))

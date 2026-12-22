@@ -3064,7 +3064,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Higher is smaller and slower; nothing is lost at any level" = "Higher is smaller and slower; nothing is lost at any level"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fast" = "Fast"
 
 # crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -4058,6 +4058,27 @@
 "Inside the Window" = "Inside the Window"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Preview Quality"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/overlay/toolbar.rs
+"High" = "High"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Zoomed-In Pixels"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Sharp"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: ImageEffect::name (Image Effects)
+"Smooth" = "Smooth"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Type {word} to Clear History" = "Type {word} to Clear History"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4422,9 +4443,6 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "Med" = "Med"
-
-# crates/captare/src/ui/overlay/toolbar.rs
-"High" = "High"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel"
@@ -4793,6 +4811,12 @@
 "Capture Animation" = "Capture Animation"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Resolution"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Enlarge With"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Snap Selection to Windows" = "Snap Selection to Windows"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -5146,6 +5170,12 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Briefly flash what was captured (full screen, monitor and window captures)"
 
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "Sharp keeps text and edges crisp; Smooth blends the pixels, for photos"
+
 # crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/color_picker.rs
 "Decimal" = "Decimal"
 
@@ -5187,6 +5217,9 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Stop and save after this long; the bar counts down" = "Stop and save after this long; the bar counts down"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "H.265 makes smaller files; some players and sites cannot play it" = "H.265 makes smaller files; some players and sites cannot play it"
@@ -6930,9 +6963,6 @@
 
 # captare-core: ImageEffect::name (Image Effects)
 "Slice" = "Slice"
-
-# captare-core: ImageEffect::name (Image Effects)
-"Smooth" = "Smooth"
 
 # captare-core: ImageEffect::name (Image Effects)
 "Wave Edge" = "Wave Edge"

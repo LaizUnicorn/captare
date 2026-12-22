@@ -889,6 +889,7 @@ fn icon_image() -> impl IntoElement {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
+        self.view.free_stale(cx);
         #[cfg(debug_assertions)]
         self.open_test_menu();
         let page = match self.page {
