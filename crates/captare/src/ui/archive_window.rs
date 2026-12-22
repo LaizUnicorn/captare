@@ -87,6 +87,9 @@ struct ArchiveInfo {
     exists: bool,
     /// Kept on a destination rather than on this computer.
     remote: Option<RemoteArchive>,
+    /// Changed or damaged since it was made, by its recorded hash (a missing one is
+    /// `exists` false).
+    state: Option<crate::ui::main_window::FileState>,
 }
 
 pub struct ArchiveWindow {
@@ -364,6 +367,10 @@ impl ArchiveWindow {
                     let all = h.archived_files(None)?;
                     let files = if search.is_empty() { all.clone() } else { h.archived_files(Some(&search))? };
                     let favorites = h.query(&HistoryQuery { favorites_only: true, limit: u32::MAX, ..Default::default() })?;
+                    // The hashes recorded when the archives on this computer were made.
+                    let local: HashSet<&PathBuf> = all.iter().filter(|f| f.remote.is_none()).map(|f| &f.archive).collect();
+                    let records: HashMap<PathBuf, captare_core::integrity::Record> =
+                        local.into_iter().filter_map(|p| Some((p.clone(), h.hash_record(p).ok().flatten()?))).collect();
                     drop(h);
                     set_archived_ids(&all);
                     let (all, _) = one_per_file(all);
@@ -373,7 +380,11 @@ impl ArchiveWindow {
                     let mut index: HashMap<PathBuf, usize> = HashMap::new();
                     for f in &all {
                         let i = *index.entry(f.archive.clone()).or_insert_with(|| {
-                            by.push(ArchiveInfo { path: f.archive.clone(), files: 0, bytes: 0, exists: reachable(f), remote: f.remote.clone() });
+                            let exists = reachable(f);
+                            let state = (exists && f.remote.is_none())
+                                .then(|| crate::ui::main_window::FileState::of(EntryKind::File, Some(&f.archive), false, records.get(&f.archive)))
+                                .flatten();
+                            by.push(ArchiveInfo { path: f.archive.clone(), files: 0, bytes: 0, exists, remote: f.remote.clone(), state });
                             by.len() - 1
                         });
                         by[i].files += 1;
@@ -431,6 +442,22 @@ impl ArchiveWindow {
             .filter(|f| self.kind.is_none_or(|k| f.kind == k))
             .filter(|f| !self.favorites_only || self.favorites.contains(&f.id))
             .collect()
+    }
+
+    /// The mark beside a file whose archive is missing, changed or damaged (its tooltip says
+    /// which).
+    fn archive_alert(&self, archive: &Path, size: f32, t: &Theme) -> Option<gpui::AnyElement> {
+        use crate::ui::main_window::FileState;
+        let a = self.archives.iter().find(|a| a.path == archive)?;
+        let state = a.state.or((!a.exists && a.remote.is_none()).then_some(FileState::Missing))?;
+        Some(
+            div()
+                .id(ElementId::Name(format!("arch-alert-{}", archive.display()).into()))
+                .flex_none()
+                .child(icon("alert", t.warning, size))
+                .tooltip(text_tooltip(state.tip()))
+                .into_any_element(),
+        )
     }
 
     fn file(&self, id: i64) -> Option<&ArchivedFile> {
@@ -1228,7 +1255,14 @@ impl ArchiveWindow {
     }
 
     fn sidebar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = |id: ElementId, label: String, detail: String, selected: bool, missing: bool| {
+        let row = |id: ElementId, label: String, detail: String, selected: bool, missing: bool, alert: Option<crate::ui::main_window::FileState>| {
+            let label = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .children(alert.map(|_| div().flex_none().child(icon("alert", t.warning, 13.0))))
+                .child(div().min_w_0().truncate().child(label));
             div()
                 .id(id)
                 .flex()
@@ -1244,7 +1278,7 @@ impl ArchiveWindow {
         };
         let total: usize = self.archives.iter().map(|a| a.files).sum();
         let mut list = div().id("arch-side").flex().flex_col().gap_1().p_2().w(px(250.0)).flex_none().h_full().border_r_1().border_color(t.border).child(
-            row("arch-all".into(), tr("All Archives").to_string(), trn!("{n} file", "{n} files", total), self.filter.is_none(), false).on_click(cx.listener(|w, _, _, cx| {
+            row("arch-all".into(), tr("All Archives").to_string(), trn!("{n} file", "{n} files", total), self.filter.is_none(), false, None).on_click(cx.listener(|w, _, _, cx| {
                 w.filter = None;
                 cx.notify();
             })),
@@ -1253,8 +1287,10 @@ impl ArchiveWindow {
             let path = a.path.clone();
             let path2 = a.path.clone();
             let detail = if a.exists { format!("{} · {}", trn!("{n} file", "{n} files", a.files), human_size(a.bytes)) } else { tr("Missing: moved or deleted").to_string() };
+            let alert = a.state.or((!a.exists && a.remote.is_none()).then_some(crate::ui::main_window::FileState::Missing));
             list = list.child(
-                row(ElementId::Name(format!("arch-{i}").into()), label_of(&a.path, a.remote.as_ref(), cx), detail, self.filter.as_ref() == Some(&a.path), !a.exists)
+                row(ElementId::Name(format!("arch-{i}").into()), label_of(&a.path, a.remote.as_ref(), cx), detail, self.filter.as_ref() == Some(&a.path), !a.exists, alert)
+                    .when_some(a.state, |d, s| d.tooltip(text_tooltip(s.tip())))
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.filter = Some(path.clone());
                         cx.notify();
@@ -1338,6 +1374,7 @@ impl ArchiveWindow {
                             .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
                             .child(icon(kind_icon(f.kind), t.text_muted, 16.0))
                             .child(div().w(px(124.0)).flex_none().text_xs().text_color(t.text_muted).child(f.modified.format("%Y-%m-%d %H:%M").to_string()))
+                            .children(w.archive_alert(&f.archive, 14.0, &t))
                             .child(div().flex_1().min_w_0().truncate().text_sm().child(f.member.clone()))
                             .when(starred, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
                             .child(div().w(px(72.0)).flex_none().text_xs().text_color(t.text_muted).child(human_size(f.size)))
@@ -1387,6 +1424,7 @@ impl ArchiveWindow {
                             .px_2()
                             .py_1p5()
                             .text_xs()
+                            .children(self.archive_alert(&f.archive, 12.0, t))
                             .child(div().min_w_0().truncate().child(f.file_name().to_string()))
                             .when(self.favorites.contains(&id), |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0)))),
                     ),

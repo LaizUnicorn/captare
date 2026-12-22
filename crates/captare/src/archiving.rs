@@ -182,7 +182,7 @@ pub fn run_blocking(cfg: &Config, lock: Lock, history: &Mutex<History>, remote: 
             break;
         }
         progress(&g.stem);
-        archive_group(g, &opts, &known, &opener, cfg.archive.encryption == ArchiveEncryption::PostQuantum, history, &mut s);
+        archive_group(g, &opts, &known, &opener, cfg.archive.encryption == ArchiveEncryption::PostQuantum, history, &cfg.integrity, &mut s);
     }
     let _ = std::fs::remove_dir_all(&opener.scratch);
     if let Some(env) = remote {
@@ -289,7 +289,8 @@ fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> Vec<B
 
 /// Archive one group on this computer. Files an earlier run archived but couldn't delete
 /// are only deleted, not packed again.
-fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &Opener, want_pq: bool, history: &Mutex<History>, s: &mut Summary) {
+#[allow(clippy::too_many_arguments)]
+fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &Opener, want_pq: bool, history: &Mutex<History>, integrity: &captare_core::integrity::Integrity, s: &mut Summary) {
     let before = archived_already(&g, known, opener);
     let (mut again, mut new) = (Vec::new(), Vec::new());
     for (m, b) in std::mem::take(&mut g.members).into_iter().zip(before) {
@@ -361,6 +362,8 @@ fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &
         return;
     }
     HAS_ARCHIVES.store(true, Ordering::Relaxed);
+    // Its hash, while it's fresh in the disk cache: tells later whether it's still whole.
+    crate::integrity::record_file(history, integrity, &made.path);
     count(s, archive::remove_originals(&g));
     s.archives += 1;
     s.bytes_in += g.bytes();
@@ -670,7 +673,7 @@ mod tests {
         remember_all(root, history);
         for g in plan(&[root.to_path_buf()], 90, history).unwrap() {
             let opener = Opener { unlock: unlock.clone(), scratch: root.join(".scratch") };
-            archive_group(g, opts, &known, &opener, false, history, &mut s);
+            archive_group(g, opts, &known, &opener, false, history, &Default::default(), &mut s);
         }
         s
     }
@@ -698,7 +701,7 @@ mod tests {
         let mut s = Summary::default();
         let opener = Opener { unlock: Unlock::default(), scratch: dir.path().join(".scratch") };
         for g in groups {
-            archive_group(g, &opts(), &ArchivedBefore::new(), &opener, false, &history, &mut s);
+            archive_group(g, &opts(), &ArchivedBefore::new(), &opener, false, &history, &Default::default(), &mut s);
         }
         assert_eq!((s.archives, s.files), (1, 1));
         assert!(!shot.exists() && other.exists() && alone.exists());
