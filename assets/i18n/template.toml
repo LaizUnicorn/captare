@@ -4543,6 +4543,12 @@
 # crates/captare/src/ui/overlay/view.rs
 "Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"
 
+# crates/captare/src/ui/overlay/view.rs
+"Include Mouse Cursor" = "Include Mouse Cursor"
+
+# crates/captare/src/ui/overlay/view.rs
+"Include Mouse Cursor (from the next capture)" = "Include Mouse Cursor (from the next capture)"
+
 # crates/captare/src/ui/overlay/view.rs, crates/captare/src/ui/pin.rs
 "Annotate (Ctrl+E)" = "Annotate (Ctrl+E)"
 

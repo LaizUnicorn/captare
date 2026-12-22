@@ -7659,6 +7659,8 @@
 "Delete {n} Upload from Its Host…" = { one = "Eliminar {n} Subida de Su Servicio…", other = "Eliminar {n} Subidas de Sus Servicios…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Configuración de la cuenta → Claves API (necesita asset.upload y sharedLink.create; asset.delete y sharedLink.delete para eliminar desde el Historial)"
+"Include Mouse Cursor" = "Incluir el puntero del ratón"
+"Include Mouse Cursor (from the next capture)" = "Incluir el puntero del ratón (desde la próxima captura)"
 "The screenshot is kept until it is saved." = "La captura se conserva hasta que se guarde."
 "The screenshot was saved already, or Captare was restarted." = "La captura ya se guardó, o Captare se reinició."
 "The file is missing: it was deleted, moved or renamed" = "Falta el archivo: se eliminó, movió o cambió de nombre"

@@ -55,6 +55,26 @@ impl Session {
         })
     }
 
+    /// The Include Mouse Cursor button: show or hide the cursor in this capture, and keep
+    /// the choice as the Show Mouse Cursor setting for the next ones.
+    pub fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
+        self.cursor_on = !self.cursor_on;
+        let on = self.cursor_on;
+        log::info!(
+            "{}overlay: mouse cursor {}{}",
+            crate::trail::current(),
+            if on { "on" } else { "off" },
+            if self.cursor_layer.is_some() { "" } else { " (from the next capture: this one was grabbed as set)" }
+        );
+        crate::state::AppState::update_config(cx, |c| c.capture.show_cursor = on);
+        cx.refresh_windows();
+    }
+
+    /// Whether the cursor can be shown and hidden in this capture (it has its own layer).
+    pub fn cursor_layer_shown(&self, index: usize) -> Option<(Rect, Arc<RenderImage>)> {
+        self.cursor_layer.as_ref().filter(|(l, _)| self.cursor_on && l.monitor == index).map(|(l, r)| (l.rect, r.clone()))
+    }
+
     pub(super) fn finish(&mut self, action: QuickAction, cx: &mut Context<Self>) {
         self.finish_text(cx);
         let result = match self.mode {
@@ -69,6 +89,7 @@ impl Session {
                     shots: self.shots.clone(),
                     extra_regions: vec![],
                     annotations: vec![],
+                    cursor_on: self.cursor_on,
                 })
             }
             OverlayMode::Ruler => None,
@@ -107,6 +128,7 @@ impl Session {
                     shots: self.shots.clone(),
                     extra_regions: self.extra.iter().map(|r| self.layout.clamp(&r.to_rect())).collect(),
                     annotations: if self.annotate { self.shapes.clone() } else { vec![] },
+                    cursor_on: self.cursor_on,
                 })
             }
         };

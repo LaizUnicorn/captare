@@ -7659,6 +7659,8 @@
 "Delete {n} Upload from Its Host…" = { one = "Удалить {n} Загрузку с Её Сервиса…", few = "Удалить {n} Загрузки с Их Сервисов…", many = "Удалить {n} Загрузок с Их Сервисов…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Настройки аккаунта → Ключи API (нужны asset.upload и sharedLink.create; asset.delete и sharedLink.delete — для удаления из Истории)"
+"Include Mouse Cursor" = "Включить указатель мыши"
+"Include Mouse Cursor (from the next capture)" = "Включить указатель мыши (со следующего снимка)"
 "The screenshot is kept until it is saved." = "Снимок хранится, пока не будет сохранён."
 "The screenshot was saved already, or Captare was restarted." = "Снимок уже сохранён, или Captare был перезапущен."
 "The file is missing: it was deleted, moved or renamed" = "Файл отсутствует: он удалён, перемещён или переименован"

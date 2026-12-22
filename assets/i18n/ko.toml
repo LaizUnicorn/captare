@@ -7644,6 +7644,8 @@
 "Delete {n} Upload from Its Host…" = { other = "업로드 {n}개를 서비스에서 삭제…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "계정 설정 → API 키 (asset.upload와 sharedLink.create 필요, 기록에서 삭제하려면 asset.delete와 sharedLink.delete)"
+"Include Mouse Cursor" = "마우스 커서 포함"
+"Include Mouse Cursor (from the next capture)" = "마우스 커서 포함 (다음 캡처부터)"
 "The screenshot is kept until it is saved." = "스크린샷은 저장될 때까지 보관됩니다."
 "The screenshot was saved already, or Captare was restarted." = "스크린샷이 이미 저장되었거나 Captare가 다시 시작되었습니다."
 "The file is missing: it was deleted, moved or renamed" = "파일이 없습니다: 삭제, 이동 또는 이름이 변경되었습니다"

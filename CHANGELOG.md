@@ -7,6 +7,13 @@ About page and, when there is an update, in the update window.
 
 ### Added
 
+- An Include Mouse Cursor button beside Annotate on the selection bar of region captures. It
+  shows or hides the cursor on the frozen screen and in the capture, and it is the Show
+  Mouse Cursor setting itself (Task Settings, Capture, and the tray menu's Show Cursor), so
+  the choice is kept and every place shows the same. The screen is grabbed without the
+  cursor and the cursor kept on its own, so turning it on or off works in the capture at
+  hand. With the desktop's screenshot portal, which can't grab twice without asking, the
+  choice counts from the next capture.
 - File integrity checks (Settings, File Integrity, on by default): a hash of every capture,
   recording, archive and backup is taken when Captare saves it, and a file changed or
   damaged since gets the exclamation mark: on the Home page, in the History window, in the
