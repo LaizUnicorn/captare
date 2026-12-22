@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.27
+Version:        0.1.28
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Tue Dec 22 2026 Captare contributors - 0.1.28-1
+- File integrity checks with a choice of hash, save retries and alerts, Include Mouse Cursor button, thorough logging
+
 * Mon Dec 21 2026 Captare contributors - 0.1.27-1
 - Delete, stop sharing and count clicks of uploads from History, frame-rate button on the recording bar, searchable links and text
 

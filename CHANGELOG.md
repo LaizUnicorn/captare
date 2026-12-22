@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.28 - 2026-12-22
 
 ### Added
 
@@ -45,12 +45,6 @@ About page and, when there is an update, in the update window.
   tokens taken out), failed connections and failed reads as warnings, and each upload's
   start, result and failure with the uploader's name. Crashes were recorded already.
 - Warnings in the Debug Log window are yellow, apart from the red of errors
-
-### Removed
-
-- The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
-  menus (tray menu and main window), and the Upload page's drop zone is the Drag and Drop
-  Upload window. `captare open upload` and `captare open tools` open the main window
 
 ### Fixed
 
@@ -110,6 +104,12 @@ About page and, when there is an update, in the update window.
   recognition, QR codes, short links, upload warnings, discarded and finishing recordings)
 - Record Last Region and Custom Region check the stored region against the monitors there
   are now, as screenshots of it do
+
+### Removed
+
+- The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
+  menus (tray menu and main window), and the Upload page's drop zone is the Drag and Drop
+  Upload window. `captare open upload` and `captare open tools` open the main window
 
 ## 0.1.27 - 2026-12-21
 
