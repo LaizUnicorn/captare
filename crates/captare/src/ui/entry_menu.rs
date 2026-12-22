@@ -424,6 +424,9 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
         if !open.is_empty() {
             out.push(MenuItem::submenu(tr("Open"), open).icon("open"));
         }
+        if let Some(f) = file.clone() {
+            out.push(MenuItem::action(tr("Check File Integrity"), move |_, cx| crate::integrity::check_one(f.clone(), cx)).icon("alert"));
+        }
     }
     out.push(MenuItem::submenu(tr("Copy"), copy_items(&es, &by_key, cx)).icon("copy"));
     // Greyed out while "Disable Uploads" is on.

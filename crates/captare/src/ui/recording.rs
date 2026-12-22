@@ -304,7 +304,21 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 });
                 match r {
                     Some(r) => {
-                        let r = Rect::from_array(r);
+                        // Limited to the monitors there are now, as for a screenshot of it: a
+                        // monitor unplugged or moved since must not leave the recorder an area
+                        // that is off the screens.
+                        let stored = Rect::from_array(r);
+                        let r = match crate::ui::window::known_layout() {
+                            Some(layout) => match crate::pipeline::checked_region(&layout, stored) {
+                                Some(r) => r,
+                                None => {
+                                    let what = if target == Target::LastRegion { "The last region" } else { "The custom region" };
+                                    let e = anyhow::anyhow!("{what} ({}, {}, {}×{}) is not on any monitor", stored.x, stored.y, stored.w, stored.h);
+                                    return fail(&e, reply, cx);
+                                }
+                            },
+                            None => stored,
+                        };
                         chosen = crate::pipeline::recorded_window(Some(r), cx).await;
                         (Some(r), false)
                     }
@@ -575,17 +589,41 @@ fn frame_rate(r: &captare_core::config::RecordingSettings, gif: bool, shown: Opt
     rate.clamp(1, 240)
 }
 
+/// A file name for a recording in `dir` under the task's names, its folder made.
+/// Never an existing recording, or one still being finished.
+fn reserve_in(task: &TaskSettings, ctx: &NameContext, ext: &str, dir: &Path) -> anyhow::Result<Reserved> {
+    let output = crate::headless::output_path(task, ctx, ext, dir)?;
+    if let Some(parent) = output.parent() {
+        fsutil::ensure_dir(parent, 0o755)?;
+    }
+    Reserved::new(&output)
+}
+
 fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = task.recording.as_ref().unwrap_or(&c.recording);
     let format = if gif { r.gif_format } else { r.format };
     let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
-    let output = crate::headless::output_path(task, &ctx, format.extension(), &r.output_dir)?;
-    if let Some(parent) = output.parent() {
-        fsutil::ensure_dir(parent, 0o755)?;
-    }
-    // Never overwrite an existing recording, or one still being finished.
-    let output = Reserved::new(&output)?;
+    let output = match reserve_in(task, &ctx, format.extension(), &r.output_dir) {
+        Ok(o) => o,
+        Err(e) => {
+            // The folder is missing, full or read-only: record into Captare's own folder
+            // rather than not at all.
+            let spare = captare_core::paths::data_dir().join("captures");
+            let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
+            let o = match fsutil::ensure_private_dir(&spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, format.extension(), &spare)) {
+                Ok(o) => o,
+                Err(e2) => {
+                    log::error!("{}no recording file in {} either: {e2:#}", crate::trail::current(), spare.display());
+                    return Err(e);
+                }
+            };
+            let shown = anyhow::anyhow!("{e:#}\n{}", trf!("The recording is saved to {path}", path = o.0.display()));
+            log::error!("{}the recordings folder can't be used: {shown:#}", crate::trail::current());
+            crate::pipeline::show_error(tr("Cannot record into the recordings folder"), &shown, cx);
+            o
+        }
+    };
     let opts = RecordingOptions {
         region,
         monitor: None,
@@ -600,6 +638,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, t
         microphone: r.record_microphone && !gif,
         sound_off: r.sound_off,
         max_duration_secs: r.max_duration,
+        upscale: captare_capture::record::Upscale { factor: r.resolution.factor(), sharp: r.resolution_filter == captare_core::config::ResolutionFilter::Sharp },
         output: output.0.clone(),
     };
     Ok((opts, output))
@@ -641,12 +680,12 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         };
         if abort {
             cx.background_spawn(async move { rec.abort() }).await;
-            cx.update(|cx| crate::pipeline::notify_text(tr("Recording discarded"), "", cx));
+            cx.update(|cx| crate::pipeline::notify_text_for(&task, tr("Recording discarded"), "", cx));
             return crate::command::reply(reply, Reply::ok());
         }
         // Shown until the file is done (it took its full time, under the next pop-up).
         let busy = crate::ui::toast::busy_id();
-        cx.update(|cx| crate::pipeline::notify_busy(tr("Finishing recording…"), busy, cx));
+        cx.update(|cx| crate::pipeline::notify_busy_for(&task, tr("Finishing recording…"), busy, cx));
         let begun = Instant::now();
         let res = cx.background_spawn(t.follow(async move { rec.stop() })).await;
         cx.update(|cx| crate::ui::toast::done(busy, cx));
@@ -658,7 +697,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
                 log::info!("{t}recording finished in {} ms: {}, {} bytes", ms(begun), done.file.display(), std::fs::metadata(&done.file).map(|m| m.len()).unwrap_or(0));
                 if !done.separate_sound.is_empty() {
                     log::warn!("{t}the sound could not be added to the video; saved separately: {}", record::list(&done.separate_sound));
-                    cx.update(|cx| crate::pipeline::notify_text(tr("The sound could not be added to the video"), trf!("It was saved separately: {files}", files = record::list(&done.separate_sound)), cx));
+                    cx.update(|cx| crate::pipeline::notify_text_for(&task, tr("The sound could not be added to the video"), trf!("It was saved separately: {files}", files = record::list(&done.separate_sound)), cx));
                 }
                 let path = done.file;
                 let kind = match path.extension().and_then(|e| e.to_str()) {
@@ -698,10 +737,15 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
             .background_spawn(async move {
                 let mut g = slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))?;
                 let r = g.as_mut().ok_or_else(|| anyhow::anyhow!("the recording already ended"))?;
-                if want.unwrap_or(!r.is_paused()) {
-                    r.pause()?;
-                } else {
-                    r.resume()?;
+                // Already as asked: nothing to do (a second Pause click queued behind a
+                // pause still finishing its part must not resume).
+                let target = want.unwrap_or(!r.is_paused());
+                if target != r.is_paused() {
+                    if target {
+                        r.pause()?;
+                    } else {
+                        r.resume()?;
+                    }
                 }
                 anyhow::Ok(r.is_paused())
             })
@@ -871,7 +915,10 @@ impl Render for Bar {
             .when(self.phase == Phase::Recording, |d| {
                 d.when(self.can_pause, |d| {
                     let (icon, tip) = if self.paused { ("play", tr("Resume")) } else { ("pause", tr("Pause")) };
-                    d.child(icon_button(icon, tip, &t).on_click(|_, _, cx| pause_with(None, None, cx)))
+                    // What the button shows is what it does: clicking Pause twice while the
+                    // pause is still finishing pauses once, it does not resume.
+                    let pause = !self.paused;
+                    d.child(icon_button(icon, tip, &t).on_click(move |_, _, cx| pause_with(Some(pause), None, cx)))
                 })
                 .child(icon_button("stop", tr("Stop and Save"), &t).on_click(|_, _, cx| stop(false, cx)))
                 .child(icon_button("close", tr("Discard"), &t).on_click(|_, _, cx| stop(true, cx)))

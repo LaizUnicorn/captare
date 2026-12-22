@@ -13,7 +13,6 @@ pub const IMAGE_FILTER: Filter = &[(n_("Images"), &["png", "jpg", "jpeg", "webp"
 pub const INSERT_IMAGE_FILTER: Filter = &[(n_("Images"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])];
 /// Videos the converter, thumbnailer and trimmer accept.
 pub const VIDEO_FILTER: Filter = &[(n_("Videos"), &["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "gif"])];
-pub const PNG_FILTER: Filter = &[("PNG", &["png"])];
 pub const GIF_FILTER: Filter = &[("GIF", &["gif"])];
 pub const TOML_FILTER: Filter = &[("TOML", &["toml"])];
 
@@ -41,6 +40,18 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
         log::debug!("dialog \"{title}\": {}", p.as_ref().map_or("cancelled".to_string(), |p| p.display().to_string()));
     }
     r
+}
+
+/// A save dialog for a file that is always written in one format (`ext`): a name typed
+/// without that extension, or with another one, gets it, so the file's name says what it
+/// holds (PNG bytes never end up in a ".jpg").
+pub fn save_file_dialog_as(title: &str, suggested_name: &str, filter_name: &str, ext: &str) -> anyhow::Result<Option<PathBuf>> {
+    let path = save_file_dialog(title, suggested_name, &[(filter_name, &[ext])])?;
+    Ok(path.map(|p| with_own_extension(p, ext)))
+}
+
+fn with_own_extension(p: PathBuf, ext: &str) -> PathBuf {
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) { p } else { p.with_extension(ext) }
 }
 
 /// Close the message windows opened by [`show_message`] with this heading (e.g. a hint
@@ -176,4 +187,17 @@ pub fn code_block(id: &str, text: String, t: &crate::theme::Theme) -> gpui::Div 
         .child(icon_text_button(ElementId::Name(format!("{id}-copy").into()), "copy", crate::i18n::tr("Copy"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
         }))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_saved_in_one_format_gets_its_extension() {
+        assert_eq!(with_own_extension(PathBuf::from("a/shot"), "png"), PathBuf::from("a/shot.png"));
+        assert_eq!(with_own_extension(PathBuf::from("a/shot.PNG"), "png"), PathBuf::from("a/shot.PNG"));
+        assert_eq!(with_own_extension(PathBuf::from("a/shot.jpg"), "png"), PathBuf::from("a/shot.png"));
+    }
 }

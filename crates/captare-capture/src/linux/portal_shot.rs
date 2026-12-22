@@ -208,6 +208,9 @@ fn gnome_shell_screenshot(cursor: bool) -> Result<RgbaImage> {
 }
 
 impl Backend for PortalBackend {
+    fn grabs_cursor_layer(&self) -> bool {
+        false
+    }
     fn name(&self) -> &'static str {
         self.name
     }

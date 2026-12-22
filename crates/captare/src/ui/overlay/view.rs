@@ -161,8 +161,29 @@ impl Render for OverlayView {
         // The edited shape drawn exactly: a patch over the composite, in screenshot pixels.
         let shot_width = s.shots.get(self.index).map(|m| m.image.width()).unwrap_or(1).max(1) as f32;
         let patch = s.layers.get(self.index).and_then(|l| l.patch.clone());
+        // The mouse cursor, when it has its own layer and is on.
+        let mouse = s.cursor_layer_shown(self.index);
+        let (cursor_on, cursor_live) = (s.cursor_on, s.cursor_layer.is_some());
         // Until the first patch arrives: a quick outline of the live geometry.
-        let preview = if patch.is_some() { None } else { s.live_shape().map(|sh| { let pts = self.preview_points(&sh); (sh, pts) }) };
+        // Over a patch, only the live outline (see `paint_live_outline`).
+        let preview = s.live_shape().map(|sh| {
+            let pts = self.preview_points(&sh);
+            (sh, pts)
+        });
+        let outline_only = patch.is_some();
+        if crate::debug_hooks::flag(crate::debug_hooks::OVERLAY_FRAMES) && s.live_shape().is_some() {
+            let l = s.layers.get(self.index);
+            eprintln!(
+                "overlay-live mon={} patch={:?} outline={} patch_busy={} rendered={:?} generation={:?} busy={}",
+                self.index,
+                patch.as_ref().map(|(r, _)| (r.x, r.y, r.w, r.h)),
+                preview.is_some(),
+                l.map(|l| l.patch_busy).unwrap_or_default(),
+                l.map(|l| l.rendered),
+                l.map(|l| l.generation),
+                l.map(|l| l.busy).unwrap_or_default()
+            );
+        }
         let clone_rect = match &s.adrag {
             Some(ADrag::Clone { start, end }) => Some(self.local_rect(RectF::from_points(*start, *end))),
             _ => None,
@@ -198,9 +219,16 @@ impl Render for OverlayView {
         };
         let text_edit =
             s.text_edit.as_ref().filter(|t| self.monitor.logical.contains(t.at.0.floor() as i32, t.at.1.floor() as i32)).map(|t| (self.local(t.at.0, t.at.1), t.state.clone(), t.balloon));
+        // Typed in the colour it will be drawn in (a balloon's text is black or white).
         let text_style = match s.text_edit.as_ref().and_then(|t| t.index).and_then(|i| s.shapes.get(i)) {
-            Some(sh) => (sh.style.stroke, sh.style.font_size / self.units()),
-            None => (s.style.stroke, FONT_SIZES[s.font_level]),
+            Some(sh) => (sh.text_color(), sh.style.font_size / self.units()),
+            None => {
+                let color = match s.text_edit.as_ref() {
+                    Some(t) if t.balloon => s.new_shape(ShapeKind::SpeechBalloon { text: String::new(), tail: IPoint::new(t.at.0, t.at.1) }, IPoint::new(t.at.0, t.at.1)).text_color(),
+                    _ => s.style.stroke,
+                };
+                (color, FONT_SIZES[s.font_level])
+            }
         };
         let emoji_at = s.emoji_at.filter(|p| self.monitor.logical.contains(p.0.floor() as i32, p.1.floor() as i32)).map(|p| self.local(p.0, p.1));
 
@@ -316,8 +344,8 @@ impl Render for OverlayView {
                         }
                         if let Some(image) = image.clone() {
                             let _ = window.paint_image(bounds, bounds, Default::default(), 0.0, image, 0, false);
-                            if let Some((r, img)) = patch.clone() {
-                                let k = f32::from(bounds.size.width) / shot_width;
+                            let k = f32::from(bounds.size.width) / shot_width;
+                            for (r, img) in patch.clone().into_iter().chain(mouse.clone()) {
                                 let at = Bounds::new(bounds.origin + point(px(r.x as f32 * k), px(r.y as f32 * k)), size(px(r.w as f32 * k), px(r.h as f32 * k)));
                                 let _ = window.paint_image(bounds, at, Default::default(), 0.0, img, 0, false);
                             }
@@ -357,7 +385,11 @@ impl Render for OverlayView {
                                 paint_handles(window, s, accent);
                             }
                             if let Some((shape, pts)) = &preview {
-                                crate::ui::editor::paint_preview(window, shape, pts, preview_zoom, accent);
+                                if outline_only {
+                                    crate::ui::editor::paint_live_outline(window, shape, pts, preview_zoom, accent);
+                                } else {
+                                    crate::ui::editor::paint_preview(window, shape, pts, preview_zoom, accent);
+                                }
                             }
                             if let Some(r) = clone_rect {
                                 window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed).border_widths(px(1.5)));
@@ -454,7 +486,7 @@ impl Render for OverlayView {
             );
         }
         if show_toolbar && let Some(s) = sel_local {
-            let tb_w = 9.0 * 34.0 + 12.0;
+            let tb_w = 10.0 * 34.0 + 12.0;
             let view_w: f32 = window.viewport_size().width.into();
             let view_h: f32 = window.viewport_size().height.into();
             let sx: f32 = s.origin.x.into();
@@ -468,6 +500,15 @@ impl Render for OverlayView {
                 })
             };
             let sess2 = sess.clone();
+            let sess3 = sess.clone();
+            // Include Mouse Cursor: lit while on. Without a layer of its own the cursor of
+            // this capture is as it was grabbed; the choice counts from the next one.
+            let cursor_tip = if cursor_live { tr("Include Mouse Cursor") } else { tr("Include Mouse Cursor (from the next capture)") };
+            let cursor_button = icon_button("cursor", cursor_tip, &theme)
+                .when(cursor_on, |d| d.bg(with_alpha(theme.accent, 0.28)).border_1().border_color(theme.accent))
+                .on_click(move |_, _, cx| {
+                    sess3.update(cx, |s, cx| s.toggle_cursor(cx));
+                });
             root = root.child(
                 div()
                     .absolute()
@@ -487,6 +528,7 @@ impl Render for OverlayView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .child(act("edit", tr("Annotate (Ctrl+E)"), QuickAction::Edit))
+                    .child(cursor_button)
                     .child(act("copy", tr("Copy (Ctrl+C)"), QuickAction::Copy))
                     .child(act("save", tr("Save (Ctrl+S)"), QuickAction::Save))
                     .child(act("upload", tr("Upload (Ctrl+U)"), QuickAction::Upload))

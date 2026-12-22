@@ -127,9 +127,10 @@ pub(super) fn draw_vector(canvas: &mut Pixmap, s: &Shape, ctx: &Ctx) {
     canvas.draw_pixmap(x0, y0, layer.as_ref(), &paint, Transform::identity(), None);
 }
 
-/// The colour of the picture where a Smart Eraser shape was started.
+/// The colour of the picture where a Smart Eraser shape was started: the one picked then,
+/// else (older documents) the picture's colour at its start point now.
 fn eraser_color(s: &Shape, ctx: &Ctx) -> Rgba {
-    crate::tools::pixel_at(ctx.base, s.start.x.max(0.0) as u32, s.start.y.max(0.0) as u32)
+    s.style.picked_color.unwrap_or_else(|| crate::tools::pixel_at(ctx.base, s.start.x.max(0.0) as u32, s.start.y.max(0.0) as u32))
 }
 
 pub(super) fn fill_and_stroke(pm: &mut Pixmap, path: &Path, s: &Shape, tf: Transform) {

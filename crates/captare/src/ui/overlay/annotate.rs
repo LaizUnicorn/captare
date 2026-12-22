@@ -3,6 +3,25 @@
 
 use super::*;
 
+/// Space around typed text (`balloon`: inside a speech balloon) at font size `font`. A
+/// balloon's is at least the renderer's (`BALLOON_PAD`), plus a pixel for rounding: with
+/// less, it wraps the last word onto a line that spills out of the balloon.
+/// Number the steps 1, 2, 3... in the order they were placed (as the editor does), so
+/// deleting one leaves no gap.
+pub(super) fn renumber_steps(shapes: &mut [Shape]) {
+    let mut n = 0;
+    for s in shapes {
+        if let ShapeKind::Step { number } = &mut s.kind {
+            n += 1;
+            *number = n;
+        }
+    }
+}
+
+pub(super) fn text_pad(balloon: bool, font: f32) -> f32 {
+    if balloon { (font * captare_image::annotate::BALLOON_PAD + 1.0).max(16.0) } else { 4.0 }
+}
+
 impl Session {
     /// An annotation tool other than the region tool is active.
     pub(super) fn annotating(&self) -> bool {
@@ -11,10 +30,14 @@ impl Session {
 
     pub(super) fn set_tool(&mut self, t: ATool, cx: &mut Context<Self>) {
         self.finish_text(cx);
+        let before = self.tool;
         self.tool = t;
         self.emoji_at = None;
         self.hovered_window = None;
-        if matches!(t, ATool::Region) {
+        // The shape just drawn stays selected while its tool (or Select) is active. Another
+        // tool lets it go: else the toolbar shows that shape's colour, not the new tool's,
+        // and picking a colour for the new tool recolours the old shape.
+        if matches!(t, ATool::Region) || (t != ATool::Select && t != before) {
             self.selected_shape = None;
         }
         cx.notify();
@@ -38,6 +61,23 @@ impl Session {
             self.history.remove(0);
         }
         self.future.clear();
+        self.drag_future = None;
+    }
+
+    /// The undo step of a move or reshape: its redo steps are kept aside, for a cancel.
+    fn push_drag_undo(&mut self) {
+        let future = std::mem::take(&mut self.future);
+        self.push_undo();
+        self.drag_future = Some(future);
+    }
+
+    /// A cancelled move or reshape: its undo step goes, and the redo steps come back.
+    fn drop_drag_undo(&mut self) -> Option<Vec<Shape>> {
+        let prev = self.history.pop();
+        if let Some(f) = self.drag_future.take() {
+            self.future = f;
+        }
+        prev
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
@@ -82,6 +122,7 @@ impl Session {
         if let Some(i) = self.selected_shape.take().filter(|i| *i < self.shapes.len()) {
             self.push_undo();
             self.shapes.remove(i);
+            renumber_steps(&mut self.shapes);
             self.schedule_render(cx);
         }
     }
@@ -106,6 +147,9 @@ impl Session {
             ShapeKind::Blur | ShapeKind::Pixelate => style.effect_strength = STRENGTHS[self.strength_level] * k,
             ShapeKind::Magnify => style.effect_strength = 2.0,
             ShapeKind::Spotlight => style.effect_strength = 60.0,
+            // Picked from the whole screen now: the saved capture holds only the region, and
+            // a box started outside it would otherwise take the region's edge colour.
+            ShapeKind::SmartEraser => style.picked_color = self.pixel_at(at.x, at.y).map(CRgba),
             _ => {}
         }
         Shape::new(kind, at, at, style)
@@ -126,8 +170,9 @@ impl Session {
         if let Some(i) = self.selected_shape {
             let tol = 7.0 * self.units_at(p);
             let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= tol && (hp.y - p.1).abs() <= tol));
-            if let Some((h, _)) = hit {
-                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()), changed: false });
+            if let Some((h, hp)) = hit {
+                let grab = (hp.x - p.0, hp.y - p.1);
+                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()), changed: false, grab });
                 cx.notify();
                 return;
             }
@@ -192,7 +237,7 @@ impl Session {
         match self.adrag.take() {
             Some(ADrag::Move { moved: true, .. }) => {
                 // The first move took an undo step: it holds the shapes from before.
-                if let Some(prev) = self.history.pop() {
+                if let Some(prev) = self.drop_drag_undo() {
                     self.shapes = prev;
                 }
             }
@@ -201,7 +246,7 @@ impl Session {
                     *s = *from;
                 }
                 if changed {
-                    self.history.pop();
+                    self.drop_drag_undo();
                 }
             }
             _ => {}
@@ -232,8 +277,10 @@ impl Session {
     pub(super) fn annotate_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
         let ip = IPoint::new(p.0, p.1);
         let shift = modifiers.shift;
-        if matches!(self.adrag, Some(ADrag::Move { moved: false, .. })) {
-            self.push_undo();
+        if let Some(ADrag::Move { moved: false, last, .. }) = &self.adrag
+            && (last.x != ip.x || last.y != ip.y)
+        {
+            self.push_drag_undo();
         }
         let mut rerender = false;
         match &mut self.adrag {
@@ -257,7 +304,7 @@ impl Session {
                 }
                 _ => shape.end = ip,
             },
-            Some(ADrag::Move { index, last, moved }) => {
+            Some(ADrag::Move { index, last, moved }) if last.x != ip.x || last.y != ip.y => {
                 if let Some(s) = self.shapes.get_mut(*index) {
                     s.translate(ip.x - last.x, ip.y - last.y);
                 }
@@ -265,15 +312,16 @@ impl Session {
                 *moved = true;
                 rerender = true;
             }
-            Some(ADrag::Handle { index, handle, from, changed }) => {
+            Some(ADrag::Move { .. }) => {}
+            Some(ADrag::Handle { index, handle, from, changed, grab }) => {
                 let h = *handle;
                 let mut moved = from.as_ref().clone();
-                moved.drag_handle(h, ip, shift);
+                moved.drag_handle(h, IPoint::new(ip.x + grab.0, ip.y + grab.1), shift);
                 let first = !*changed && moved != **from;
                 *changed |= first;
                 let i = *index;
                 if first {
-                    self.push_undo();
+                    self.push_drag_undo();
                 }
                 if let Some(s) = self.shapes.get_mut(i).filter(|s| s.id == moved.id) {
                     *s = moved;
@@ -451,11 +499,17 @@ impl Session {
                             *t = text.clone();
                         }
                         let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
-                        let pad = if te.balloon { 16.0 } else { 4.0 };
+                        let pad = text_pad(te.balloon, s.style.font_size);
                         let x0 = s.start.x.min(s.end.x);
                         let y0 = s.start.y.min(s.end.y);
+                        let (mut w, mut h) = (w + pad * 2.0, h + pad * 2.0);
+                        // A balloon the user made bigger keeps its size (as in the editor).
+                        if te.balloon {
+                            w = w.max((s.end.x - s.start.x).abs());
+                            h = h.max((s.end.y - s.start.y).abs());
+                        }
                         s.start = IPoint::new(x0, y0);
-                        s.end = IPoint::new(x0 + w + pad * 2.0, y0 + h + pad * 2.0);
+                        s.end = IPoint::new(x0 + w, y0 + h);
                     }
                 }
             }
@@ -465,7 +519,7 @@ impl Session {
                     if te.balloon { ShapeKind::SpeechBalloon { text: text.clone(), tail: at } } else { ShapeKind::Text { text: text.clone(), background: false, outline: true } };
                 let mut s = self.new_shape(kind, at);
                 let (w, h) = captare_image::text::measure(&text, s.style.font_size, &s.style.font_family, s.style.bold);
-                let pad = if te.balloon { 16.0 } else { 4.0 };
+                let pad = text_pad(te.balloon, s.style.font_size);
                 s.end = IPoint::new(at.x + w + pad * 2.0, at.y + h + pad * 2.0);
                 if let ShapeKind::SpeechBalloon { tail, .. } = &mut s.kind {
                     *tail = IPoint::new(at.x + 20.0, s.end.y + 40.0);
@@ -525,7 +579,7 @@ impl Session {
                 match &s.kind {
                     ShapeKind::Text { text, .. } | ShapeKind::SpeechBalloon { text, .. } => {
                         let (w, h) = captare_image::text::measure(text, s.style.font_size, &s.style.font_family, s.style.bold);
-                        let pad = if matches!(s.kind, ShapeKind::SpeechBalloon { .. }) { 16.0 } else { 4.0 };
+                        let pad = text_pad(matches!(s.kind, ShapeKind::SpeechBalloon { .. }), s.style.font_size);
                         s.end = IPoint::new(s.start.x + w + pad * 2.0, s.start.y + h + pad * 2.0);
                     }
                     ShapeKind::Emoji { .. } => {

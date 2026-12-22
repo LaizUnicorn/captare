@@ -31,6 +31,11 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
+pub(crate) use history::FileState;
+
+/// When the backups were looked at, those that need a look (name and what's wrong), and how
+/// many there are.
+type BackupHealth = (std::time::Instant, Vec<(String, FileState)>, usize);
 mod zoom;
 
 pub struct MainWindow {
@@ -41,6 +46,11 @@ pub struct MainWindow {
     thumbs: std::collections::HashMap<i64, std::path::PathBuf>,
     /// Entries whose picture is looked up already (or being looked up).
     thumbs_checked: std::collections::HashSet<i64>,
+    /// Entries whose file is gone, damaged or was never saved (looked up with the pictures).
+    file_states: std::collections::HashMap<i64, history::FileState>,
+    /// The backups in the backup folder that are missing, changed or damaged (by their
+    /// hashes), and when that was looked at: the Backups page shows it.
+    backup_health: Option<BackupHealth>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: crate::ui::history_window::OnDisk,
     /// The pictures this window (and its full-screen preview) shows from files: bounded,
@@ -213,6 +223,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 history: vec![],
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
+                file_states: Default::default(),
+                backup_health: None,
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,
@@ -768,6 +780,7 @@ impl MainWindow {
                     // Shown as they were until looked up again: nothing flickers.
                     let ids: std::collections::HashSet<i64> = mw.history.iter().map(|e| e.id).collect();
                     mw.thumbs.retain(|id, _| ids.contains(id));
+                    mw.file_states.retain(|id, _| ids.contains(id));
                     mw.thumbs_checked.clear();
                     mw.on_disk.forget();
                 }
@@ -884,6 +897,7 @@ fn icon_image() -> impl IntoElement {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
+        self.view.free_stale(cx);
         #[cfg(debug_assertions)]
         self.open_test_menu();
         let page = match self.page {

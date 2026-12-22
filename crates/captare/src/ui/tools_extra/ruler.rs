@@ -24,6 +24,9 @@ pub(super) fn open_ruler(cx: &mut App) {
         icon: crate::icon::window_icon(),
         window_decorations: Some(gpui::WindowDecorations::Client),
         window_min_size: Some(size(px(48.0), px(48.0))),
+        // See-through (its opacity keys) and round corners on Windows too.
+        #[cfg(windows)]
+        windows_window_background: gpui::WindowsWindowBackground::Transparent,
         #[cfg(target_os = "linux")]
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()

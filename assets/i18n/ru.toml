@@ -2820,8 +2820,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "Анимация захвата"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Разрешение"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Способ увеличения"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Кратко подсвечивать захваченное (захват всего экрана, монитора и окна)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Сколько пикселей сохраняется на каждый пиксель экрана. «Экран» сохраняет каждый пиксель как есть; бо́льшие размеры сохраняют маленькие снимки чёткими там, где их показывают крупно, но файлы становятся больше"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "«Чёткое» сохраняет текст и края резкими; «Сглаживание» смешивает пиксели, для фотографий"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Перекрестие"
@@ -3137,6 +3149,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Внутри окна"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Качество просмотра"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "«Высокая»: уменьшенная по размеру экрана картинка аккуратно масштабируется и выглядит так же чётко, как файл. «Быстро»: её уменьшает видеокарта, это быстрее, но текст может выглядеть неровно"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "Распознавание текста"
@@ -3710,6 +3728,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "Высокая"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Пиксели при увеличении"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "Как выглядит картинка, увеличенная больше чем вдвое: «Чёткое» показывает каждый пиксель чётким блоком; «Сглаживание» смешивает их"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Чёткое"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Тяните для выделения · Shift: квадрат · Alt: готовые размеры · Щелчок по окну или экрану · Enter - захват · Esc - отмена"
@@ -5088,6 +5115,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "Остановить и сохранить по истечении времени; панель ведёт обратный отсчёт"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Сколько пикселей видео и анимации сохраняют на каждый пиксель экрана. Бо́льшие размеры сохраняют маленькие записи чёткими там, где их показывают крупно, но файлы становятся больше, а запись требует больше работы"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "Масштаб ×2 (ближайший)"
@@ -7644,3 +7674,39 @@
 "Delete {n} Upload from Its Host…" = { one = "Удалить {n} Загрузку с Её Сервиса…", few = "Удалить {n} Загрузки с Их Сервисов…", many = "Удалить {n} Загрузок с Их Сервисов…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Настройки аккаунта → Ключи API (нужны asset.upload и sharedLink.create; asset.delete и sharedLink.delete — для удаления из Истории)"
+"Include Mouse Cursor" = "Включить указатель мыши"
+"Include Mouse Cursor (from the next capture)" = "Включить указатель мыши (со следующего снимка)"
+"The screenshot is kept until it is saved." = "Снимок хранится, пока не будет сохранён."
+"The screenshot was saved already, or Captare was restarted." = "Снимок уже сохранён, или Captare был перезапущен."
+"The file is missing: it was deleted, moved or renamed" = "Файл отсутствует: он удалён, перемещён или переименован"
+"The file is empty or damaged" = "Файл пуст или повреждён"
+"Not saved to a file: saving failed, or the capture was only copied" = "Не сохранено в файл: сохранение не удалось, или снимок был только скопирован"
+"The recording is saved to {path}" = "Запись сохраняется в {path}"
+"Cannot record into the recordings folder" = "Не удаётся записывать в папку записей"
+"Accept As It Is" = "Принять как есть"
+"The file is intact" = "Файл не повреждён"
+"The file changed since Captare saved it" = "Файл изменился после сохранения в Captare"
+"The file is damaged" = "Файл повреждён"
+"The file can't be checked" = "Не удаётся проверить файл"
+"Record Its Hash" = "Записать хеш"
+"No hash was recorded for this file" = "Для этого файла хеш не записан"
+"It was saved before integrity checks were on, or not by Captare" = "Он сохранён до включения проверки целостности или не программой Captare"
+"Checking the file failed" = "Не удалось проверить файл"
+"{name}: its contents no longer match the hash taken when it was saved" = "{name}: содержимое больше не совпадает с хешем, взятым при сохранении"
+"Check File Integrity" = "Проверить целостность файла"
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "Файл изменился после сохранения в Captare: отредактирован в другой программе, заменён или повреждён"
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "Файл повреждён: содержимое больше не совпадает с хешем, взятым при сохранении"
+"Backup Health" = "Состояние резервных копий"
+"Checked against the hash taken when each backup was made" = "Проверяется по хешу, взятому при создании каждой копии"
+"File Integrity" = "Целостность файлов"
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "При сохранении каждого снимка, записи, архива и резервной копии берётся хеш; файлы, изменённые или повреждённые с тех пор, отмечаются восклицательным знаком"
+"Hash Function" = "Хеш-функция"
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "Все остаются стойкими к квантовым компьютерам. SHA3-256 — семейство постквантовых стандартов; BLAKE3 меньше всего нагружает процессор. Ранее сохранённые файлы сохраняют свой хеш"
+"Full Check" = "Полная проверка"
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "Как часто каждый файл перечитывается и сравнивается с хешем, по одному в фоне. Размер и дата сравниваются при каждом показе файла"
+"Every Week" = "Каждую неделю"
+"Every Month" = "Каждый месяц"
+"Only When Asked" = "Только по запросу"
+"Check All Files Now" = "Проверить все файлы сейчас"
+"{n} backup, intact" = { one = "{n} копия, не повреждена", few = "{n} копии, все целы", many = "{n} копий, все целы" }
+"{n} backup needs a look" = { one = "{n} копия требует внимания", few = "{n} копии требуют внимания", many = "{n} копий требуют внимания" }

@@ -37,10 +37,72 @@ enum Writer {
     Mkv(MkvWriter<BufWriter<File>>),
 }
 
+/// How a recording is enlarged: `factor` times the screen's pixels, `sharp` keeping hard
+/// pixel edges (nearest neighbour) or blending them (Lanczos).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Upscale {
+    pub factor: f64,
+    pub sharp: bool,
+}
+
+impl Upscale {
+    /// The screen's own pixels.
+    pub const NONE: Upscale = Upscale { factor: 1.0, sharp: true };
+    /// Longest side an enlarged picture gets: the factor is lowered to stay within it.
+    pub const MAX_SIDE: u32 = 8192;
+
+    /// `--scale F` (1 to 4) and `--scale-filter sharp|smooth`.
+    pub fn parse(get: &dyn Fn(&str) -> Option<String>) -> Result<Upscale> {
+        let factor = match get("scale") {
+            Some(v) => v.trim().parse::<f64>().ok().filter(|f| (1.0..=4.0).contains(f)).with_context(|| format!("--scale {v}: from 1 to 4"))?,
+            None => 1.0,
+        };
+        let sharp = match get("scale-filter").as_deref() {
+            None | Some("sharp") => true,
+            Some("smooth") => false,
+            Some(other) => bail!("--scale-filter {other}: sharp or smooth"),
+        };
+        Ok(Upscale { factor, sharp })
+    }
+
+    /// Whether pictures stay at their own size.
+    pub fn is_none(self) -> bool {
+        self.factor <= 1.0
+    }
+
+    /// The size a `w`x`h` picture is enlarged to, its longest side at most [`Self::MAX_SIDE`]
+    /// (never smaller than the picture).
+    pub fn size(self, w: u32, h: u32) -> (u32, u32) {
+        let f = self.factor.min(Self::MAX_SIDE as f64 / w.max(h).max(1) as f64);
+        if f <= 1.0 {
+            return (w, h);
+        }
+        let side = |v: u32| ((v as f64 * f).round() as u32).max(v);
+        (side(w), side(h))
+    }
+
+    /// [`Self::size`] with even sides, as 4:2:0 video needs.
+    pub fn video_size(self, w: u32, h: u32) -> (u32, u32) {
+        if self.size(w, h) == (w, h) {
+            return (w, h);
+        }
+        let (ow, oh) = self.size(w, h);
+        ((ow & !1).max(w), (oh & !1).max(h))
+    }
+
+    /// The scaling kernel.
+    pub fn filter(self) -> Filter {
+        if self.sharp { Filter::Point } else { Filter::Lanczos }
+    }
+}
+
 /// Writes one recording.
 pub struct Output {
     path: PathBuf,
     format: Format,
+    /// The pictures written.
+    src: (u32, u32),
+    /// The pictures encoded (the same, or enlarged).
     width: u32,
     height: u32,
     fps: u32,
@@ -54,16 +116,25 @@ pub struct Output {
 impl Output {
     /// `encoder` is None only for [`Format::Lossless`].
     pub fn new(path: &Path, format: Format, width: u32, height: u32, fps: u32, encoder: Option<Encoder>) -> Result<Output> {
+        Output::scaled(path, format, width, height, Upscale::NONE, fps, encoder)
+    }
+
+    /// Pictures of `width`x`height` encoded at [`Upscale::video_size`] (the size `encoder`
+    /// was made for). A lossless recording keeps the pictures' own size: animations are
+    /// enlarged when they are made from it (see [`crate::animate`]).
+    pub fn scaled(path: &Path, format: Format, width: u32, height: u32, up: Upscale, fps: u32, encoder: Option<Encoder>) -> Result<Output> {
         if width == 0 || height == 0 || fps == 0 {
             bail!("nothing to record ({width}x{height} at {fps} fps)");
         }
-        let mut o = Output { path: path.to_path_buf(), format, width, height, fps, encoder: None, scaler: None, writer: None, lossless: None, frames: 0 };
+        let (ow, oh) = if format == Format::Lossless { (width, height) } else { up.video_size(width, height) };
+        let mut o = Output { path: path.to_path_buf(), format, src: (width, height), width: ow, height: oh, fps, encoder: None, scaler: None, writer: None, lossless: None, frames: 0 };
         if format == Format::Lossless {
             o.lossless = Some(LosslessWriter::create(path, width, height, Rational::new(fps as i64, 1))?);
         } else {
             let e = encoder.context("no encoder")?;
             let dst = if e.wants_nv12() { PixelFormat::Nv12 } else { PixelFormat::Yuv420p };
-            o.scaler = Some(Scaler::new(width, height, PixelFormat::Bgra, width, height, dst, Filter::Bicubic)?);
+            let filter = if (ow, oh) == (width, height) { Filter::Bicubic } else { up.filter() };
+            o.scaler = Some(Scaler::new(width, height, PixelFormat::Bgra, ow, oh, dst, filter)?);
             o.encoder = Some(e);
             // Fail now (a bad folder, a full disk) rather than at the first packet.
             File::create(path).with_context(|| format!("creating {}", path.display()))?;
@@ -82,7 +153,7 @@ impl Output {
             return l.write(bgra, pts);
         }
         let (Some(s), Some(e)) = (&self.scaler, &mut self.encoder) else { bail!("the output is closed") };
-        let pic = s.run(&VideoFrame::bgra(self.width, self.height, bgra.to_vec(), pts))?;
+        let pic = s.run(&VideoFrame::bgra(self.src.0, self.src.1, bgra.to_vec(), pts))?;
         let planes: Vec<&[u8]> = pic.planes.iter().map(|p| p.as_slice()).collect();
         let packets = e.encode(&planes, &pic.strides, pts)?;
         self.mux(packets)
@@ -218,6 +289,48 @@ mod tests {
                 assert_eq!(packets(path.to_str().unwrap()).len(), 12, "{kind:?} at {fps} fps");
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn upscale_sizes_and_options() {
+        let up = |f: f64| Upscale { factor: f, sharp: true };
+        assert_eq!(Upscale::NONE.video_size(640, 480), (640, 480));
+        assert_eq!(up(2.0).video_size(640, 480), (1280, 960));
+        assert_eq!(up(1.5).video_size(202, 102), (302, 152));
+        assert_eq!(up(1.5).size(201, 101), (302, 152));
+        // The longest side stays within MAX_SIDE; never smaller than the picture.
+        assert_eq!(up(4.0).video_size(3840, 2160), (8192, 4608));
+        assert_eq!(up(4.0).video_size(9000, 100), (9000, 100));
+        let get = |pairs: &'static [(&'static str, &'static str)]| move |n: &str| pairs.iter().find(|p| p.0 == n).map(|p| p.1.to_string());
+        assert_eq!(Upscale::parse(&get(&[])).unwrap(), Upscale::NONE);
+        assert_eq!(Upscale::parse(&get(&[("scale", "3"), ("scale-filter", "smooth")])).unwrap(), Upscale { factor: 3.0, sharp: false });
+        assert!(Upscale::parse(&get(&[("scale", "5")])).is_err());
+        assert!(Upscale::parse(&get(&[("scale", "0.5")])).is_err());
+        assert!(Upscale::parse(&get(&[("scale-filter", "blurry")])).is_err());
+    }
+
+    /// A recording enlarged twice: the file says the enlarged size and has every picture.
+    #[test]
+    fn an_enlarged_recording_is_encoded_at_its_size() {
+        let dir = std::env::temp_dir().join(format!("captare-up-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (100u32, 60u32);
+        let up = Upscale { factor: 2.0, sharp: true };
+        let (ow, oh) = up.video_size(w, h);
+        let format = Format::Mp4 { faststart: true };
+        let s = Settings { kind: Kind::X264, width: ow, height: oh, fps: 30, quality: 23, preset: "veryfast".into(), realtime: true, cpu_used: 8, gop: Some(60), container: Container::of(format) };
+        let path = dir.join("up.mp4");
+        let mut o = Output::scaled(&path, format, w, h, up, 30, Some(Encoder::new(&s).unwrap())).unwrap();
+        for i in 0..6 {
+            o.write(&picture(w, h, i), i as i64).unwrap();
+        }
+        assert_eq!((o.width, o.height), (200, 120));
+        assert_eq!(o.finish().unwrap(), 6);
+        let d = crate::demux::any::Demuxer::open(&path).unwrap().unwrap();
+        let sizes: Vec<_> = d.tracks().iter().filter_map(|t| match t.kind { TrackKind::Video { width, height, .. } => Some((width, height)), _ => None }).collect();
+        assert_eq!(sizes, [(200, 120)]);
+        assert_eq!(packets(path.to_str().unwrap()).len(), 6);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -173,6 +173,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         cx.set_reduce_motion(!captare_capture::animations_enabled());
         crate::archiving::start(cx);
         crate::backup::start(cx);
+        crate::integrity::start(cx);
         crate::menu_model::refresh(cx);
         if AppState::config(cx).actions_toolbar.open_at_start {
             ui::actions_toolbar::open(cx);
@@ -809,10 +810,18 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
-        Command::PinImage { path } => match captare_image::encode::open(&path) {
-            Ok(img) => ui::pin::open(img, Some(path), cx),
-            Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
-        },
+        // Decoded off the UI thread: a large picture must not freeze every window meanwhile.
+        Command::PinImage { path } => {
+            cx.spawn(async move |cx| {
+                let p = path.clone();
+                let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+                cx.update(|cx| match r {
+                    Ok(img) => ui::pin::open(img, Some(path), cx),
+                    Err(e) => pipeline::error(tr("Cannot open image"), &e, cx),
+                })
+            })
+            .detach();
+        }
         Command::OpenUrl { url } => {
             report_failure(tr("Cannot open the link"), move || captare_capture::portal::open_uri(&url), cx);
         }
@@ -822,6 +831,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::RevealPath { path } => {
             report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
         }
+        Command::RetrySave { id, save_as } => pipeline::retry_save(id, save_as, cx),
+        Command::AcceptFile { path } => crate::integrity::accept(path, cx),
         Command::CopyText { text } => {
             report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_text(text), cx);
         }
@@ -1082,6 +1093,7 @@ fn ask_then(quit: fn(&mut App), cx: &mut App) {
 /// is stopped and saved before that.
 pub(crate) fn quit_app(cx: &mut App) {
     log::info!("quitting");
+    crate::integrity::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     // Now, in case saving a recording takes long, and again for edits made meanwhile.
     ui::main_window::flush_edits(cx);
     ui::recording::finish_then(

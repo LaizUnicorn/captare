@@ -267,6 +267,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     } else {
         img
     };
+    let img = pipeline::at_capture_resolution(img, &task, cx).await;
     if let Err(e) = pipeline::process_image(img, Default::default(), task, cx).await {
         cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
     }

@@ -2804,8 +2804,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "Animacja przechwycenia"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Rozdzielczość"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Powiększanie"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Krótko wyświetl to, co przechwycono (przechwytywanie pełnego ekranu, monitora i okna)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Piksele zapisywane na każdy piksel ekranu. „Ekran” zachowuje każdy piksel bez zmian; większe rozmiary utrzymują małe zrzuty ostre tam, gdzie są pokazywane w dużym rozmiarze, kosztem większych plików"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "„Ostre” zachowuje wyraźny tekst i krawędzie; „Wygładzanie” miesza piksele, do zdjęć"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Celownik"
@@ -3121,6 +3133,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Wewnątrz okna"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Jakość podglądu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "„Wysoka”: obraz pomniejszony do ekranu jest starannie skalowany, ostry jak plik. „Szybka”: pomniejsza go karta graficzna, szybciej, ale tekst może wyglądać nierówno"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "Rozpoznawanie tekstu"
@@ -3694,6 +3712,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "Wysoka"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Piksele po powiększeniu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "Jak wygląda obraz powiększony ponad dwukrotnie: „Ostre” pokazuje każdy piksel jako wyraźny blok; „Wygładzanie” je miesza"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Ostre"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Przeciągnij, aby zaznaczyć · Shift: kwadrat · Alt: predefiniowane rozmiary · Kliknij okno lub ekran · Enter, aby przechwycić · Esc, aby anulować"
@@ -5072,6 +5099,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "Zatrzymaj i zapisz po tym czasie; pasek odlicza czas"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Piksele, które filmy i animacje zapisują na każdy piksel ekranu. Większe rozmiary utrzymują małe nagrania ostre tam, gdzie są pokazywane w dużym rozmiarze, kosztem większych plików i większej pracy podczas nagrywania"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "Skaluj ×2 (najbliższy sąsiad)"
@@ -7628,3 +7658,39 @@
 "Delete {n} Upload from Its Host…" = { one = "Usuń {n} Przesłanie z Jego Serwisu…", few = "Usuń {n} Przesłania z Ich Serwisów…", many = "Usuń {n} Przesłań z Ich Serwisów…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Ustawienia konta → Klucze API (wymaga asset.upload i sharedLink.create; asset.delete i sharedLink.delete, aby usuwać z Historii)"
+"Include Mouse Cursor" = "Uwzględnij kursor myszy"
+"Include Mouse Cursor (from the next capture)" = "Uwzględnij kursor myszy (od następnego zrzutu)"
+"The screenshot is kept until it is saved." = "Zrzut ekranu jest przechowywany, dopóki nie zostanie zapisany."
+"The screenshot was saved already, or Captare was restarted." = "Zrzut ekranu został już zapisany lub Captare uruchomiono ponownie."
+"The file is missing: it was deleted, moved or renamed" = "Brak pliku: został usunięty, przeniesiony lub zmieniono jego nazwę"
+"The file is empty or damaged" = "Plik jest pusty lub uszkodzony"
+"Not saved to a file: saving failed, or the capture was only copied" = "Nie zapisano do pliku: zapis się nie powiódł lub zrzut został tylko skopiowany"
+"The recording is saved to {path}" = "Nagranie zostanie zapisane w {path}"
+"Cannot record into the recordings folder" = "Nie można nagrywać do folderu nagrań"
+"Accept As It Is" = "Zaakceptuj w obecnej postaci"
+"The file is intact" = "Plik jest nienaruszony"
+"The file changed since Captare saved it" = "Plik zmienił się od zapisania przez Captare"
+"The file is damaged" = "Plik jest uszkodzony"
+"The file can't be checked" = "Nie można sprawdzić pliku"
+"Record Its Hash" = "Zapisz jego skrót"
+"No hash was recorded for this file" = "Dla tego pliku nie zapisano skrótu"
+"It was saved before integrity checks were on, or not by Captare" = "Zapisano go przed włączeniem kontroli integralności albo nie zapisał go Captare"
+"Checking the file failed" = "Sprawdzanie pliku nie powiodło się"
+"{name}: its contents no longer match the hash taken when it was saved" = "{name}: zawartość nie zgadza się już ze skrótem z chwili zapisu"
+"Check File Integrity" = "Sprawdź integralność pliku"
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "Plik zmienił się od zapisania przez Captare: edytowany w innym programie, zastąpiony lub uszkodzony"
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "Plik jest uszkodzony: zawartość nie zgadza się już ze skrótem z chwili zapisu"
+"Backup Health" = "Stan kopii zapasowych"
+"Checked against the hash taken when each backup was made" = "Sprawdzane ze skrótem z chwili utworzenia każdej kopii"
+"File Integrity" = "Integralność plików"
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "Przy zapisie każdego zrzutu, nagrania, archiwum i kopii zapasowej tworzony jest skrót; pliki zmienione lub uszkodzone od tego czasu są oznaczane wykrzyknikiem"
+"Hash Function" = "Funkcja skrótu"
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "Wszystkie pozostają bezpieczne wobec komputerów kwantowych. SHA3-256 to rodzina standardów postkwantowych; BLAKE3 najmniej obciąża procesor. Wcześniej zapisane pliki zachowują swój skrót"
+"Full Check" = "Pełne sprawdzenie"
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "Jak często każdy plik jest czytany ponownie i porównywany ze skrótem, po jednym w tle. Rozmiar i data są porównywane przy każdym wyświetleniu pliku"
+"Every Week" = "Co tydzień"
+"Every Month" = "Co miesiąc"
+"Only When Asked" = "Tylko na żądanie"
+"Check All Files Now" = "Sprawdź teraz wszystkie pliki"
+"{n} backup, intact" = { one = "{n} kopia, nienaruszona", few = "{n} kopie, wszystkie nienaruszone", many = "{n} kopii, wszystkie nienaruszone" }
+"{n} backup needs a look" = { one = "{n} kopia wymaga uwagi", few = "{n} kopie wymagają uwagi", many = "{n} kopii wymaga uwagi" }

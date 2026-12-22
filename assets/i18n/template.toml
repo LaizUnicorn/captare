@@ -70,7 +70,7 @@
 # crates/captare/src/app.rs
 "The settings file can't be read; the current settings stay in use" = "The settings file can't be read; the current settings stay in use"
 
-# crates/captare/src/app.rs
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs
 "Not available any more" = "Not available any more"
 
 # crates/captare/src/app.rs
@@ -274,6 +274,36 @@
 # crates/captare/src/import.rs
 # Note: separator between list items ("GPS location, camera details")
 ", " = ", "
+
+# crates/captare/src/integrity.rs
+"Accept As It Is" = "Accept As It Is"
+
+# crates/captare/src/integrity.rs
+"The file is intact" = "The file is intact"
+
+# crates/captare/src/integrity.rs
+"The file changed since Captare saved it" = "The file changed since Captare saved it"
+
+# crates/captare/src/integrity.rs
+"The file is damaged" = "The file is damaged"
+
+# crates/captare/src/integrity.rs
+"The file can't be checked" = "The file can't be checked"
+
+# crates/captare/src/integrity.rs
+"Record Its Hash" = "Record Its Hash"
+
+# crates/captare/src/integrity.rs
+"No hash was recorded for this file" = "No hash was recorded for this file"
+
+# crates/captare/src/integrity.rs
+"It was saved before integrity checks were on, or not by Captare" = "It was saved before integrity checks were on, or not by Captare"
+
+# crates/captare/src/integrity.rs
+"Checking the file failed" = "Checking the file failed"
+
+# crates/captare/src/integrity.rs
+"{name}: its contents no longer match the hash taken when it was saved" = "{name}: its contents no longer match the hash taken when it was saved"
 
 # crates/captare/src/menu_model.rs
 "For the Next Recordings" = "For the Next Recordings"
@@ -771,6 +801,18 @@
 "A copy was saved to {path}" = "A copy was saved to {path}"
 
 # crates/captare/src/pipeline.rs
+"The screenshot is kept until it is saved." = "The screenshot is kept until it is saved."
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/views.rs
+"Try Again" = "Try Again"
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/photo.rs
+"Save As…" = "Save As…"
+
+# crates/captare/src/pipeline.rs
+"The screenshot was saved already, or Captare was restarted." = "The screenshot was saved already, or Captare was restarted."
+
+# crates/captare/src/pipeline.rs
 "No custom actions enabled" = "No custom actions enabled"
 
 # crates/captare/src/pipeline.rs
@@ -1226,6 +1268,9 @@
 
 # crates/captare/src/ui/debug.rs
 "There is no log file: Write Log Files is off in Settings." = "There is no log file: Write Log Files is off in Settings."
+
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
+"Open Log Folder" = "Open Log Folder"
 
 # crates/captare/src/ui/debug.rs
 "Save Report…" = "Save Report…"
@@ -2388,6 +2433,9 @@
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Deletion URL" = "Deletion URL"
 
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Check File Integrity" = "Check File Integrity"
+
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Photo Editor" = "Photo Editor"
 
@@ -2725,9 +2773,6 @@
 "Cannot read the history statistics: {error}" = "Cannot read the history statistics: {error}"
 
 # crates/captare/src/ui/history_window/views.rs
-"Try Again" = "Try Again"
-
-# crates/captare/src/ui/history_window/views.rs
 "By Type" = "By Type"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -2801,6 +2846,21 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Content" = "Content"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is missing: it was deleted, moved or renamed" = "The file is missing: it was deleted, moved or renamed"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is empty or damaged" = "The file is empty or damaged"
+
+# crates/captare/src/ui/main_window/history.rs
+"Not saved to a file: saving failed, or the capture was only copied" = "Not saved to a file: saving failed, or the capture was only copied"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "The file changed since Captare saved it: edited in another program, replaced or damaged"
+
+# crates/captare/src/ui/main_window/history.rs
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "The file is damaged: its contents no longer match the hash taken when it was saved"
 
 # crates/captare/src/ui/main_window/history.rs
 # Note: one short word, typed to confirm clearing the whole history (as "delete" is in English). Keep it easy to type.
@@ -2886,9 +2946,6 @@
 
 # crates/captare/src/ui/main_window/mod.rs
 "Save Debug Report…" = "Save Debug Report…"
-
-# crates/captare/src/ui/main_window/mod.rs
-"Open Log Folder" = "Open Log Folder"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Report a Problem…" = "Report a Problem…"
@@ -3052,7 +3109,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Higher is smaller and slower; nothing is lost at any level" = "Higher is smaller and slower; nothing is lost at any level"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fast" = "Fast"
 
 # crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -3192,6 +3249,18 @@
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Monthly" = "Monthly"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup, intact" = { one = "{n} backup, intact", other = "{n} backups, all intact" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"{n} backup needs a look" = { one = "{n} backup needs a look", other = "{n} backups need a look" }
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Backup Health" = "Backup Health"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Checked against the hash taken when each backup was made" = "Checked against the hash taken when each backup was made"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "A Folder" = "A Folder"
@@ -3902,6 +3971,36 @@
 "Check for Updates" = "Check for Updates"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"File Integrity" = "File Integrity"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Hash Function" = "Hash Function"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Full Check" = "Full Check"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Every Week" = "Every Week"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Every Month" = "Every Month"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Only When Asked" = "Only When Asked"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Check All Files Now" = "Check All Files Now"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Write Log Files" = "Write Log Files"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4050,6 +4149,27 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Inside the Window"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Preview Quality"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/overlay/toolbar.rs
+"High" = "High"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Zoomed-In Pixels"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Sharp"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: ImageEffect::name (Image Effects)
+"Smooth" = "Smooth"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Type {word} to Clear History" = "Type {word} to Clear History"
@@ -4417,9 +4537,6 @@
 # crates/captare/src/ui/overlay/toolbar.rs
 "Med" = "Med"
 
-# crates/captare/src/ui/overlay/toolbar.rs
-"High" = "High"
-
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel"
 
@@ -4437,6 +4554,12 @@
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close" = "Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"
+
+# crates/captare/src/ui/overlay/view.rs
+"Include Mouse Cursor" = "Include Mouse Cursor"
+
+# crates/captare/src/ui/overlay/view.rs
+"Include Mouse Cursor (from the next capture)" = "Include Mouse Cursor (from the next capture)"
 
 # crates/captare/src/ui/overlay/view.rs, crates/captare/src/ui/pin.rs
 "Annotate (Ctrl+E)" = "Annotate (Ctrl+E)"
@@ -4503,6 +4626,12 @@
 
 # crates/captare/src/ui/recording.rs
 "Sound not recorded" = "Sound not recorded"
+
+# crates/captare/src/ui/recording.rs
+"The recording is saved to {path}" = "The recording is saved to {path}"
+
+# crates/captare/src/ui/recording.rs
+"Cannot record into the recordings folder" = "Cannot record into the recordings folder"
 
 # crates/captare/src/ui/recording.rs
 "Recording discarded" = "Recording discarded"
@@ -4779,6 +4908,12 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Capture Animation" = "Capture Animation"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Resolution"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Enlarge With"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Snap Selection to Windows" = "Snap Selection to Windows"
@@ -5134,6 +5269,12 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Briefly flash what was captured (full screen, monitor and window captures)"
 
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "Sharp keeps text and edges crisp; Smooth blends the pixels, for photos"
+
 # crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/color_picker.rs
 "Decimal" = "Decimal"
 
@@ -5175,6 +5316,9 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Stop and save after this long; the bar counts down" = "Stop and save after this long; the bar counts down"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "H.265 makes smaller files; some players and sites cannot play it" = "H.265 makes smaller files; some players and sites cannot play it"
@@ -5421,9 +5565,6 @@
 
 # crates/captare/src/ui/tools/body.rs
 "Create Index" = "Create Index"
-
-# crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/photo.rs
-"Save As…" = "Save As…"
 
 # crates/captare/src/ui/tools/body.rs
 "Save Index" = "Save Index"
@@ -6924,9 +7065,6 @@
 
 # captare-core: ImageEffect::name (Image Effects)
 "Slice" = "Slice"
-
-# captare-core: ImageEffect::name (Image Effects)
-"Smooth" = "Smooth"
 
 # captare-core: ImageEffect::name (Image Effects)
 "Wave Edge" = "Wave Edge"

@@ -702,6 +702,8 @@ pub struct CaptureOverride {
     pub window_shadow: bool,
     pub play_shutter_sound: bool,
     pub capture_animation: bool,
+    pub resolution: crate::config::CaptureResolution,
+    pub resolution_filter: crate::config::ResolutionFilter,
 }
 
 impl Default for CaptureOverride {
@@ -712,7 +714,14 @@ impl Default for CaptureOverride {
 
 impl From<&crate::config::CaptureSettings> for CaptureOverride {
     fn from(c: &crate::config::CaptureSettings) -> Self {
-        Self { window_decorations: c.window_decorations, window_shadow: c.window_shadow, play_shutter_sound: c.play_shutter_sound, capture_animation: c.capture_animation }
+        Self {
+            window_decorations: c.window_decorations,
+            window_shadow: c.window_shadow,
+            play_shutter_sound: c.play_shutter_sound,
+            capture_animation: c.capture_animation,
+            resolution: c.resolution,
+            resolution_filter: c.resolution_filter,
+        }
     }
 }
 

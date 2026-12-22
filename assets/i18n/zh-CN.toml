@@ -2820,8 +2820,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "捕获动画"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "分辨率"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "放大方式"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "短暂闪现所捕获的内容（全屏、显示器和窗口捕获）"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "每个屏幕像素保存的像素数。“屏幕”按原样保存每个像素；更大的倍数让小截图在放大显示时依然清晰，但文件更大"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "“锐利”让文字和边缘保持清晰；“平滑”混合像素，适合照片"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "十字准线"
@@ -3137,6 +3149,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "在窗口内"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "预览质量"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "“高”：缩小以适应屏幕的图片会精细地缩放，与文件一样清晰。“快速”：由显卡缩小，速度更快，但文字可能显得粗糙"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "文字识别"
@@ -3710,6 +3728,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "高"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "放大时的像素"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "放大到两倍以上时图片的样子：“锐利”把每个像素显示为清晰的方块；“平滑”会把它们混合"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "锐利"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "拖动以选择 · Shift：正方形 · Alt：预设尺寸 · 点击窗口或屏幕 · Enter 捕获 · Esc 取消"
@@ -5088,6 +5115,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "达到此时长后停止并保存；控制栏会显示倒计时"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "视频和动画为每个屏幕像素保存的像素数。更大的倍数让小录制在放大显示时依然清晰，但文件更大，录制时的工作量也更多"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "缩放 ×2（最近邻）"
@@ -7644,3 +7674,39 @@
 "Delete {n} Upload from Its Host…" = { other = "从服务删除 {n} 个上传…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "账户设置 → API 密钥 (需要 asset.upload 和 sharedLink.create；从历史记录删除需要 asset.delete 和 sharedLink.delete)"
+"Include Mouse Cursor" = "包含鼠标指针"
+"Include Mouse Cursor (from the next capture)" = "包含鼠标指针（从下一次截图起）"
+"The screenshot is kept until it is saved." = "截图会一直保留，直到保存成功。"
+"The screenshot was saved already, or Captare was restarted." = "截图已保存，或 Captare 已重新启动。"
+"The file is missing: it was deleted, moved or renamed" = "文件不存在：已被删除、移动或重命名"
+"The file is empty or damaged" = "文件为空或已损坏"
+"Not saved to a file: saving failed, or the capture was only copied" = "未保存为文件：保存失败，或截图仅被复制"
+"The recording is saved to {path}" = "录制内容保存到 {path}"
+"Cannot record into the recordings folder" = "无法录制到录制文件夹"
+"Accept As It Is" = "按现状接受"
+"The file is intact" = "文件完好"
+"The file changed since Captare saved it" = "文件在 Captare 保存后发生了变化"
+"The file is damaged" = "文件已损坏"
+"The file can't be checked" = "无法检查此文件"
+"Record Its Hash" = "记录其哈希"
+"No hash was recorded for this file" = "此文件没有记录哈希"
+"It was saved before integrity checks were on, or not by Captare" = "它保存于开启完整性检查之前，或并非由 Captare 保存"
+"Checking the file failed" = "检查文件失败"
+"{name}: its contents no longer match the hash taken when it was saved" = "{name}：内容与保存时记录的哈希不再一致"
+"Check File Integrity" = "检查文件完整性"
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "文件在 Captare 保存后发生了变化：被其他程序编辑、替换或已损坏"
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "文件已损坏：内容与保存时记录的哈希不再一致"
+"Backup Health" = "备份状态"
+"Checked against the hash taken when each backup was made" = "按每个备份创建时记录的哈希检查"
+"File Integrity" = "文件完整性"
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "每个截图、录像、压缩包和备份在保存时都会记录哈希；之后被更改或损坏的文件会标上感叹号"
+"Hash Function" = "哈希函数"
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "它们都能抵御量子计算机。SHA3-256 属于后量子标准所用的家族；BLAKE3 对处理器负担最轻。之前保存的文件保留原来的哈希"
+"Full Check" = "完整检查"
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "每个文件重新读取并与哈希比较的频率，在后台逐个进行。每次显示文件时都会比较大小和日期"
+"Every Week" = "每周"
+"Every Month" = "每月"
+"Only When Asked" = "仅在要求时"
+"Check All Files Now" = "立即检查所有文件"
+"{n} backup, intact" = { other = "{n} 个备份，全部完好" }
+"{n} backup needs a look" = { other = "{n} 个备份需要查看" }

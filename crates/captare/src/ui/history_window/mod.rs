@@ -132,11 +132,29 @@ enum Bulk {
     DeleteFiles,
 }
 
+impl HistoryWindow {
+    /// The exclamation mark beside an entry whose file is gone, damaged or never saved.
+    pub(super) fn file_alert(&self, id: i64, size: f32, t: &crate::theme::Theme) -> Option<gpui::Stateful<gpui::Div>> {
+        let state = *self.file_states.get(&id)?;
+        Some(
+            div()
+                .id(ElementId::Name(format!("hw-alert-{id}").into()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(icon("alert", t.warning, size))
+                .tooltip(crate::ui::widgets::tooltip_text(state.tip())),
+        )
+    }
+}
+
 pub struct HistoryWindow {
     entries: Vec<HistoryEntry>,
     /// Image shown for an entry in the grid (thumbnail, or a small original), resolved
     /// when the entries load rather than on every frame.
     grid_images: HashMap<i64, PathBuf>,
+    /// Entries whose file is gone, damaged or was never saved (looked up with the images).
+    file_states: HashMap<i64, crate::ui::main_window::FileState>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: OnDisk,
     /// The selection and how many of its entries have their file on disk (looked up when
@@ -275,6 +293,7 @@ fn open_view(stats: bool, cx: &mut App) {
             let mut hw = HistoryWindow {
                 entries: vec![],
                 grid_images: HashMap::new(),
+                file_states: HashMap::new(),
                 on_disk: OnDisk::default(),
                 marked_files: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
@@ -393,9 +412,18 @@ impl HistoryWindow {
                     let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
                     let entries = h.query(&q)?;
                     let hosts = h.hosts()?;
+                    // Recorded hashes, for the marks (one quick lookup each, while it's open).
+                    let records: std::collections::HashMap<i64, captare_core::integrity::Record> =
+                        entries.iter().filter_map(|e| Some((e.id, h.hash_record(e.file_path.as_deref()?).ok().flatten()?))).collect();
                     drop(h);
                     let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))).collect();
-                    anyhow::Ok((entries, hosts, images))
+                    let states: Vec<(i64, crate::ui::main_window::FileState)> = entries
+                        .iter()
+                        .filter_map(|e| {
+                            crate::ui::main_window::FileState::of(e.kind, e.file_path.as_deref(), e.best_url().is_some(), records.get(&e.id)).map(|s| (e.id, s))
+                        })
+                        .collect();
+                    anyhow::Ok((entries, hosts, (images, states)))
                 })
                 .await;
             let _ = this.update(cx, |hw, cx| {
@@ -403,7 +431,7 @@ impl HistoryWindow {
                     return;
                 }
                 hw.loading = false;
-                let (entries, hosts, images) = match res {
+                let (entries, hosts, (images, states)) = match res {
                     Ok(r) => {
                         hw.error = None;
                         r
@@ -411,19 +439,21 @@ impl HistoryWindow {
                     Err(e) => {
                         log::error!("history: {e:#}");
                         hw.error = Some(format!("{e:#}"));
-                        (vec![], hw.hosts.clone(), vec![])
+                        (vec![], hw.hosts.clone(), (vec![], vec![]))
                     }
                 };
                 hw.has_more = entries.len() as u32 == limit;
                 if offset == 0 {
                     hw.entries = entries;
                     hw.grid_images.clear();
+                    hw.file_states.clear();
                     hw.on_disk.forget();
                     hw.marked_files.take();
                 } else {
                     hw.entries.extend(entries);
                 }
                 hw.grid_images.extend(images);
+                hw.file_states.extend(states);
                 hw.hosts = hosts;
                 hw.drop_missing();
                 #[cfg(debug_assertions)]

@@ -648,8 +648,8 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
     let size = data.len().map_or("unknown size".to_string(), |n| format!("{n} bytes"));
     match data {
         // The "name" of a link is the link itself.
-        UploadData::Url(_) => log::debug!("{id}: starting with a link ({size})"),
-        _ => log::debug!("{id}: starting with {} ({kind:?}, {}, {size})", data.name(), data.mime()),
+        UploadData::Url(_) => log::info!("{id}: starting with a link ({size})"),
+        _ => log::info!("{id}: starting with {} ({kind:?}, {}, {size})", data.name(), data.mime()),
     }
     let r = upload_inner(registry, id, ctx, data).map_err(|e| after_cancel(e, ctx.cancel));
     let ms = start.elapsed().as_millis();
@@ -661,15 +661,15 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
                 .collect();
             let got = if got.is_empty() { "no link".to_string() } else { got.join(", ") };
             let stored = r.remote_name.as_deref().map(|n| format!(", stored as {n}")).unwrap_or_default();
-            log::debug!("{id}: done in {ms} ms, got {got}{stored}");
+            log::info!("{id}: uploaded in {ms} ms, got {got}{stored}");
             if !r.updated_secrets.is_empty() {
                 let keys: Vec<&str> = r.updated_secrets.iter().map(|(k, _)| k.as_str()).collect();
                 log::debug!("{id}: changed values to save: {}", keys.join(", "));
             }
         }
         Err(e) if is_cancelled(e) || ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) => log::info!("{id}: upload cancelled after {ms} ms"),
-        // The caller reports the error itself.
-        Err(_) => log::debug!("{id}: failed after {ms} ms"),
+        // Also reported to the user by the caller (secrets already taken out).
+        Err(e) => log::warn!("{id}: upload failed after {ms} ms: {e:#}"),
     }
     r
 }
@@ -793,12 +793,12 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
         bail!("share service \"{}\" is not configured - open its settings first", up.name());
     }
     let start = std::time::Instant::now();
-    log::debug!("{id}: sharing a link ({} bytes)", url.len());
+    log::info!("{id}: sharing a link ({} bytes)", url.len());
     let r = up.share(ctx, url).map_err(|e| hide_secrets(e, ctx.secrets, id));
     let ms = start.elapsed().as_millis();
     match &r {
         Ok(answer) => log::info!("{id}: link shared in {ms} ms ({} bytes of answer)", answer.len()),
-        Err(_) => log::debug!("{id}: sharing failed after {ms} ms"),
+        Err(e) => log::warn!("{id}: sharing failed after {ms} ms: {e:#}"),
     }
     r
 }

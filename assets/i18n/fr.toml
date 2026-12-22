@@ -2819,8 +2819,20 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Capture Animation" = "Animation de capture"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Resolution" = "Résolution"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Enlarge With" = "Agrandir avec"
+
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Briefly flash what was captured (full screen, monitor and window captures)" = "Faire clignoter brièvement ce qui a été capturé (captures plein écran, d'écran et de fenêtre)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files" = "Pixels gardés pour chaque pixel de l'écran. « Écran » garde chaque pixel tel quel ; les tailles plus grandes gardent les petites captures nettes là où elles sont affichées en grand, avec des fichiers plus lourds"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "« Net » garde le texte et les bords nets ; « Lisser » mélange les pixels, pour les photos"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Crosshair" = "Réticule"
@@ -3136,6 +3148,12 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Dans la fenêtre"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Quality" = "Qualité de l'aperçu"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough" = "« Élevée » : une image réduite pour tenir à l'écran est redimensionnée avec soin, aussi nette que le fichier. « Rapide » : la carte graphique la réduit, plus vite, mais le texte peut paraître irrégulier"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Text Recognition" = "Reconnaissance de texte"
@@ -3709,6 +3727,15 @@
 
 # crates/captare/src/ui/overlay/toolbar.rs
 "High" = "Élevée"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Zoomed-In Pixels" = "Pixels en zoom"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"How a picture zoomed in past twice its size looks: Sharp shows each pixel as a crisp block; Smooth blends them" = "L'aspect d'une image agrandie au-delà du double de sa taille : « Net » montre chaque pixel comme un bloc net ; « Lisser » les mélange"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Sharp" = "Net"
 
 # crates/captare/src/ui/overlay/view.rs
 "Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel" = "Glisser pour sélectionner · Shift : carré · Alt : tailles prédéfinies · Cliquer sur une fenêtre ou un écran · Entrée pour capturer · Échap pour annuler"
@@ -5087,6 +5114,9 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Stop and save after this long; the bar counts down" = "Arrêter et enregistrer après cette durée ; la barre affiche le décompte"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pixels videos and animations keep for each screen pixel. The larger sizes keep small recordings sharp where they are shown big, in bigger files and with more work while recording" = "Pixels que gardent les vidéos et animations pour chaque pixel de l'écran. Les tailles plus grandes gardent les petits enregistrements nets là où ils sont affichés en grand, avec des fichiers plus lourds et plus de travail pendant l'enregistrement"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Scale ×2 (Nearest)" = "Échelle ×2 (plus proche voisin)"
@@ -7643,3 +7673,39 @@
 "Delete {n} Upload from Its Host…" = { one = "Supprimer {n} Envoi de Son Service…", other = "Supprimer {n} Envois de Leurs Services…" }
 
 "Account Settings → API Keys (needs asset.upload and sharedLink.create; asset.delete and sharedLink.delete to delete from History)" = "Paramètres du compte → Clés API (requiert asset.upload et sharedLink.create ; asset.delete et sharedLink.delete pour supprimer depuis l'Historique)"
+"Include Mouse Cursor" = "Inclure le pointeur de la souris"
+"Include Mouse Cursor (from the next capture)" = "Inclure le pointeur de la souris (dès la prochaine capture)"
+"The screenshot is kept until it is saved." = "La capture est conservée jusqu'à ce qu'elle soit enregistrée."
+"The screenshot was saved already, or Captare was restarted." = "La capture a déjà été enregistrée, ou Captare a été redémarré."
+"The file is missing: it was deleted, moved or renamed" = "Le fichier est introuvable : il a été supprimé, déplacé ou renommé"
+"The file is empty or damaged" = "Le fichier est vide ou endommagé"
+"Not saved to a file: saving failed, or the capture was only copied" = "Non enregistré dans un fichier : l'enregistrement a échoué, ou la capture a seulement été copiée"
+"The recording is saved to {path}" = "L'enregistrement est sauvegardé dans {path}"
+"Cannot record into the recordings folder" = "Impossible d'enregistrer dans le dossier des enregistrements"
+"Accept As It Is" = "Accepter tel quel"
+"The file is intact" = "Le fichier est intact"
+"The file changed since Captare saved it" = "Le fichier a changé depuis que Captare l'a enregistré"
+"The file is damaged" = "Le fichier est endommagé"
+"The file can't be checked" = "Le fichier ne peut pas être vérifié"
+"Record Its Hash" = "Enregistrer son hachage"
+"No hash was recorded for this file" = "Aucun hachage n'a été enregistré pour ce fichier"
+"It was saved before integrity checks were on, or not by Captare" = "Il a été enregistré avant l'activation des contrôles d'intégrité, ou pas par Captare"
+"Checking the file failed" = "La vérification du fichier a échoué"
+"{name}: its contents no longer match the hash taken when it was saved" = "{name} : son contenu ne correspond plus au hachage pris à l'enregistrement"
+"Check File Integrity" = "Vérifier l'intégrité du fichier"
+"The file changed since Captare saved it: edited in another program, replaced or damaged" = "Le fichier a changé depuis que Captare l'a enregistré : modifié dans un autre programme, remplacé ou endommagé"
+"The file is damaged: its contents no longer match the hash taken when it was saved" = "Le fichier est endommagé : son contenu ne correspond plus au hachage pris à l'enregistrement"
+"Backup Health" = "État des sauvegardes"
+"Checked against the hash taken when each backup was made" = "Vérifié avec le hachage pris à la création de chaque sauvegarde"
+"File Integrity" = "Intégrité des fichiers"
+"A hash of every capture, recording, archive and backup is taken when it is saved; files changed or damaged since are marked with an exclamation mark" = "Un hachage de chaque capture, enregistrement, archive et sauvegarde est pris à l'enregistrement ; les fichiers modifiés ou endommagés depuis sont marqués d'un point d'exclamation"
+"Hash Function" = "Fonction de hachage"
+"All of them stay safe against quantum computers. SHA3-256 is the family of the post-quantum standards; BLAKE3 is the lightest on the processor. Files saved earlier keep the hash they were saved with" = "Toutes restent sûres face aux ordinateurs quantiques. SHA3-256 est la famille des normes post-quantiques ; BLAKE3 est la plus légère pour le processeur. Les fichiers enregistrés avant gardent leur hachage"
+"Full Check" = "Vérification complète"
+"How often each file is read again and compared with its hash, one at a time in the background. Size and date are compared every time a file is shown" = "À quelle fréquence chaque fichier est relu et comparé à son hachage, un à la fois en arrière-plan. La taille et la date sont comparées à chaque affichage"
+"Every Week" = "Chaque semaine"
+"Every Month" = "Chaque mois"
+"Only When Asked" = "Seulement sur demande"
+"Check All Files Now" = "Vérifier tous les fichiers maintenant"
+"{n} backup, intact" = { one = "{n} sauvegarde, intacte", other = "{n} sauvegardes, toutes intactes" }
+"{n} backup needs a look" = { one = "{n} sauvegarde à examiner", other = "{n} sauvegardes à examiner" }

@@ -385,7 +385,12 @@ impl ExtraView {
                 match r {
                     Ok(t) => {
                         v.status.clear();
-                        done(v, t, cx)
+                        done(v, t, cx);
+                        // A batch stopped with Cancel ends with what it did so far: say
+                        // that it was cancelled, not only "Wrote 3 files".
+                        if own.load(Ordering::Relaxed) {
+                            v.status = crate::ui::tools::cancelled_status(&v.status);
+                        }
                     }
                     // Stopped with Cancel: not a failure.
                     Err(_) if own.load(Ordering::Relaxed) => {
@@ -535,7 +540,7 @@ impl ExtraView {
         self.job(
             cx,
             move |_, _| {
-                let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save Image"), &name, crate::ui::dialogs::PNG_FILTER)? else {
+                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save Image"), &name, "PNG", "png")? else {
                     return Ok(None);
                 };
                 let png = captare_image::encode::encode_png(&img())?;
@@ -597,7 +602,7 @@ impl ExtraView {
             cx,
             move |_, _| {
                 let bytes = encode_ico(&src, &sizes)?;
-                let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save Icon"), &name, &[(tr("Icon"), &["ico"])])? else {
+                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save Icon"), &name, tr("Icon"), "ico")? else {
                     return Ok(None);
                 };
                 fsutil::atomic_write(&path, &bytes, 0o644)?;
@@ -655,7 +660,7 @@ impl ExtraView {
             cx,
             move |cancel, count| {
                 let bytes = build_gif(&files, delay, scale, looping, &cancel, &count)?;
-                let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save GIF"), "animation.gif", crate::ui::dialogs::GIF_FILTER)? else {
+                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), "animation.gif", "GIF", "gif")? else {
                     return Ok(None);
                 };
                 fsutil::atomic_write(&path, &bytes, 0o644)?;
@@ -678,7 +683,9 @@ impl ExtraView {
             self.status = tr("The end must be after the start").into();
             return cx.notify();
         }
-        let copy = self.copy_streams;
+        // Copying the streams only works for what captare-media can cut (MP4, Matroska);
+        // AVI, WMV, FLV, GIF... are re-encoded instead of failing every time.
+        let copy = self.copy_streams && captare_media::remux::can_copy(&input);
         self.job(
             cx,
             move |cancel, _| {

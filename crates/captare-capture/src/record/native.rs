@@ -21,7 +21,7 @@ use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
 use super::area::{monitor_of, on_screen};
-use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, StopMode};
+use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, StopMode, Upscale};
 use crate::Backend;
 
 /// A hardware video encoder.
@@ -96,6 +96,8 @@ struct Plan {
     cursor: bool,
     /// Animated formats: a lossless intermediate.
     intermediate: bool,
+    /// Videos are enlarged while they are encoded (animations when they are made).
+    upscale: Upscale,
     /// The recording's own file (other files the helper writes are temporary).
     output: PathBuf,
     /// The helper's messages, read when it fails.
@@ -172,6 +174,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         quality: opts.quality.min(51),
         cursor: opts.show_cursor,
         intermediate: animated,
+        upscale: opts.upscale,
         output: opts.output.clone(),
         log: dir.join(format!("rec-{id}-media.log")),
     };
@@ -469,6 +472,7 @@ fn command(p: &Plan, out: &Path) -> Result<Command> {
             None => p.quality,
         };
         c.args(["--encoder", encoder, "--codec", codec, "--quality", &quality.to_string()]);
+        c.args(p.upscale.args());
         match p.format {
             // The index goes to the front of the finished file only: that rewrites it.
             VideoFormat::Mp4 if out == p.output => "mp4-faststart",
@@ -556,6 +560,7 @@ mod tests {
             quality: 0,
             cursor: true,
             intermediate,
+            upscale: Upscale::default(),
             output: PathBuf::from("C:/v/out.mp4"),
             log: PathBuf::from("C:/v/log"),
         };

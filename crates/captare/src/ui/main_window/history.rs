@@ -228,6 +228,56 @@ fn card_picture(id: i64, kind: EntryKind, file: Option<std::path::PathBuf>, keep
     crate::headless::entry_picture(id, kind, file.as_deref(), keep_thumbnails)
 }
 
+/// What is wrong with an entry's file, for the exclamation mark beside its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileState {
+    /// The file isn't where it was saved: deleted, moved or renamed.
+    Missing,
+    /// The file is there but empty (a save cut short).
+    Damaged,
+    /// A capture kept no file: saving failed, or it was only copied or shown.
+    NotSaved,
+    /// Its size or date differ from when Captare saved it (by its recorded hash): edited in
+    /// another program, replaced or damaged.
+    Changed,
+    /// Same size and date, but its contents no longer match the recorded hash: damaged.
+    Corrupt,
+}
+
+impl FileState {
+    /// What is wrong with the file of an entry of `kind` saved at `file` (`linked`: it has
+    /// a link, so no file is needed), with the hash recorded when it was saved (`record`).
+    /// Looks at the file's size and date only, never reads it (the full checks do, now and
+    /// then): not on the UI thread.
+    pub(crate) fn of(kind: EntryKind, file: Option<&std::path::Path>, linked: bool, record: Option<&captare_core::integrity::Record>) -> Option<FileState> {
+        use captare_core::integrity::Verdict;
+        match file {
+            Some(p) => match std::fs::metadata(p) {
+                Ok(m) if m.is_file() && m.len() == 0 => Some(FileState::Damaged),
+                Ok(m) => match record.map(|r| r.verdict(&m)) {
+                    Some(Verdict::Changed) => Some(FileState::Changed),
+                    Some(Verdict::Corrupt) => Some(FileState::Corrupt),
+                    Some(Verdict::Good) | None => None,
+                },
+                Err(_) => Some(FileState::Missing),
+            },
+            // Text, links and uploads that kept only their link need no file.
+            None if linked => None,
+            None => matches!(kind, EntryKind::Image | EntryKind::Video).then_some(FileState::NotSaved),
+        }
+    }
+
+    pub(crate) fn tip(self) -> &'static str {
+        match self {
+            FileState::Missing => tr("The file is missing: it was deleted, moved or renamed"),
+            FileState::Damaged => tr("The file is empty or damaged"),
+            FileState::NotSaved => tr("Not saved to a file: saving failed, or the capture was only copied"),
+            FileState::Changed => tr("The file changed since Captare saved it: edited in another program, replaced or damaged"),
+            FileState::Corrupt => tr("The file is damaged: its contents no longer match the hash taken when it was saved"),
+        }
+    }
+}
+
 /// The favorite star on a dark disc, so it stays visible on any thumbnail.
 fn star_disc(inset: f32, size: f32, icon_size: f32, t: &Theme) -> gpui::Div {
     div()
@@ -369,14 +419,23 @@ impl MainWindow {
             )
             .child(
                 div()
-                    .id(ElementId::Name(format!("hist-name-{id}").into()))
                     .px_1()
-                    .when(small, |d| d.text_xs().line_height(px(16.0)))
-                    .when(!small, |d| d.text_sm())
-                    .truncate()
-                    .text_color(if menu_open || marked { t.accent } else { t.text })
-                    .tooltip(text_tooltip(e.file_name.clone()))
-                    .child(e.file_name.clone()),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(self.file_alert(id, if small { 12.0 } else { 14.0 }, t))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("hist-name-{id}").into()))
+                            .min_w_0()
+                            .flex_1()
+                            .when(small, |d| d.text_xs().line_height(px(16.0)))
+                            .when(!small, |d| d.text_sm())
+                            .truncate()
+                            .text_color(if menu_open || marked { t.accent } else { t.text })
+                            .tooltip(text_tooltip(e.file_name.clone()))
+                            .child(e.file_name.clone()),
+                    ),
             )
     }
 
@@ -455,6 +514,21 @@ impl MainWindow {
         (row, group, menu_open, lit)
     }
 
+    /// The exclamation mark left of an entry's name when its file is gone, damaged or was
+    /// never saved, with what is wrong as its tooltip.
+    fn file_alert(&self, id: i64, size: f32, t: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
+        let state = *self.file_states.get(&id)?;
+        Some(
+            div()
+                .id(ElementId::Name(format!("hist-alert-{id}").into()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(icon("alert", t.warning, size))
+                .tooltip(tooltip_text(state.tip())),
+        )
+    }
+
     /// The name of an entry, with its star when it is a favorite.
     fn entry_name(&self, e: &HistoryEntry, lit: bool, t: &Theme) -> gpui::Div {
         div()
@@ -463,6 +537,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap_1()
+            .children(self.file_alert(e.id, 14.0, t))
             .child(div().min_w_0().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
             .when(e.favorite, |d| d.child(div().flex_none().child(icon("star", t.warning, 12.0))))
     }
@@ -518,7 +593,14 @@ impl MainWindow {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(div().text_sm().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .children(self.file_alert(id, 14.0, t))
+                                    .child(div().min_w_0().text_sm().truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone())),
+                            )
                             .child(div().text_xs().truncate().text_color(t.text_muted).child(entry_type(e)))
                             .child(div().text_xs().truncate().text_color(t.text_muted).child(more)),
                     )
@@ -543,7 +625,14 @@ impl MainWindow {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .children(self.file_alert(id, 14.0, t))
+                            .child(div().min_w_0().text_sm().font_weight(gpui::FontWeight::MEDIUM).truncate().text_color(if lit { t.accent } else { t.text }).child(e.file_name.clone())),
+                    )
                     .child(line(if side { entry_type(e) } else { join(vec![Some(entry_type(e)), Some(entry_date(e))]) }))
                     .when(!side, |d| d.child(line(join(vec![entry_dims(e), e.size.map(human_size)]))))
                     .children(link.map(|u| div().text_xs().truncate().text_color(t.accent).child(u)))
@@ -774,20 +863,41 @@ impl MainWindow {
     /// Look up the pictures of the entries in `range` (the rows on screen) that aren't yet,
     /// off the UI thread: a long history isn't looked through at every search or change.
     fn check_thumbs(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let todo: Vec<(i64, EntryKind, Option<std::path::PathBuf>)> =
-            self.history.get(range).unwrap_or_default().iter().filter(|e| self.thumbs_checked.insert(e.id)).map(|e| (e.id, e.kind, e.file_path.clone())).collect();
+        let todo: Vec<(i64, EntryKind, Option<std::path::PathBuf>, bool)> = self
+            .history
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| self.thumbs_checked.insert(e.id))
+            .map(|e| (e.id, e.kind, e.file_path.clone(), e.best_url().is_some()))
+            .collect();
         if todo.is_empty() {
             return;
         }
         let keep = AppState::config(cx).history.keep_thumbnails;
+        let hist = AppState::get(cx).history.clone();
         cx.spawn(async move |this, cx| {
-            let found: Vec<(i64, Option<std::path::PathBuf>)> =
-                cx.background_spawn(async move { todo.into_iter().map(|(id, kind, file)| (id, card_picture(id, kind, file, keep))).collect() }).await;
+            type Found = (i64, Option<std::path::PathBuf>, Option<FileState>);
+            let found: Vec<Found> = cx
+                .background_spawn(async move {
+                    todo.into_iter()
+                        .map(|(id, kind, file, linked)| {
+                            let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
+                            let state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
+                            (id, card_picture(id, kind, file, keep), state)
+                        })
+                        .collect()
+                })
+                .await;
             let _ = this.update(cx, |mw, cx| {
-                for (id, p) in found {
+                for (id, p, state) in found {
                     match p {
                         Some(p) => mw.thumbs.insert(id, p),
                         None => mw.thumbs.remove(&id),
+                    };
+                    match state {
+                        Some(s) => mw.file_states.insert(id, s),
+                        None => mw.file_states.remove(&id),
                     };
                 }
                 cx.notify();
@@ -1038,6 +1148,30 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_empty_or_unsaved_file_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, empty, gone) = (dir.path().join("a.png"), dir.path().join("b.png"), dir.path().join("c.png"));
+        std::fs::write(&good, b"PNG").unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, None), None);
+        assert_eq!(FileState::of(EntryKind::Image, Some(&empty), false, None), Some(FileState::Damaged));
+        assert_eq!(FileState::of(EntryKind::Video, Some(&gone), true, None), Some(FileState::Missing), "a link doesn't bring the file back");
+        assert_eq!(FileState::of(EntryKind::Image, None, false, None), Some(FileState::NotSaved));
+        // Uploaded and deleted after upload, text and links: no file is expected.
+        assert_eq!(FileState::of(EntryKind::Image, None, true, None), None);
+        assert_eq!(FileState::of(EntryKind::Text, None, false, None), None);
+        // With a recorded hash: a changed size or date, or a failed full check, is marked.
+        let meta = std::fs::metadata(&good).unwrap();
+        let (size, modified) = captare_core::integrity::stamp(&meta);
+        let mut rec = captare_core::integrity::Record { hash: String::new(), size, modified, verified: 0, corrupt: false };
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), None);
+        rec.corrupt = true;
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), Some(FileState::Corrupt));
+        rec.size += 1;
+        assert_eq!(FileState::of(EntryKind::Image, Some(&good), false, Some(&rec)), Some(FileState::Changed));
+    }
 
     #[test]
     fn web_pages_are_not_taken_for_the_file() {

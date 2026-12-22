@@ -13,15 +13,113 @@ About page and, when there is an update, in the update window.
   out, and a notification says why when one is used anyway (a shortcut, a workflow, the
   command line). Captures that were only going to be uploaded are saved instead
 
+## 0.1.28 - 2026-12-22
+
+### Added
+
+- An Open Log Folder button beside Open Log File in the Debug Log window
+- An Include Mouse Cursor button beside Annotate on the selection bar of region captures. It
+  shows or hides the cursor on the frozen screen and in the capture, and it is the Show
+  Mouse Cursor setting itself (Task Settings, Capture, and the tray menu's Show Cursor), so
+  the choice is kept and every place shows the same. The screen is grabbed without the
+  cursor and the cursor kept on its own, so turning it on or off works in the capture at
+  hand. With the desktop's screenshot portal, which can't grab twice without asking, the
+  choice counts from the next capture.
+- File integrity checks (Settings, File Integrity, on by default): a hash of every capture,
+  recording, archive and backup is taken when Captare saves it, and a file changed or
+  damaged since gets the exclamation mark: on the Home page, in the History window, in the
+  Archive window (beside the archive and each file in it), and as Backup Health on the
+  Backups page (and in `captare backup list`). Hash Function picks SHA3-256 (the default:
+  the family of the post-quantum standards), SHA3-512, BLAKE3 (the lightest), SHA-256 or
+  SHA-512; every one stays safe against quantum computers at these sizes. Light on
+  resources: a capture is hashed from the bytes in memory, showing a file compares only its
+  size and date, and the full check reads each file again only once a week or month (or
+  when asked: Check Now, or Check File Integrity on an entry), one file at a time in the
+  background. A file edited on purpose elsewhere can be accepted as it is.
+- An exclamation mark left of a capture's name on the Home page and in the History window
+  when its file is missing (deleted, moved or renamed), empty or damaged, or was never saved
+  (saving failed, or the capture was only copied). Its tooltip says which. It is checked
+  again whenever Captare's window comes back to the front.
+- Resolution settings for screenshots (Task Settings, Capture) and for videos and animations
+  (Task Settings, Recording): Screen keeps every pixel the screen shows, as before; 1.5×,
+  2×, 3× and 4× enlarge captures so small ones stay sharp where they are shown big. Enlarge
+  With picks Sharp (each pixel a block: text stays crisp) or Smooth (blended, for photos).
+  Workflows can have their own. A capture never holds more detail than the screen showed:
+  the larger sizes only make bigger files
+
+### Improved
+
+- The log records much more at its normal detail: every button and menu choice, every
+  window opened, every notification shown, every copy to the clipboard, every network
+  answer (refusals and server errors as warnings, with what the server said, passwords and
+  tokens taken out), failed connections and failed reads as warnings, and each upload's
+  start, result and failure with the uploader's name. Crashes were recorded already.
+- Warnings in the Debug Log window are yellow, apart from the red of errors
+
+### Fixed
+
+- A screenshot that can't be saved is tried again (a drive waking up, a network folder
+  reconnecting or a file briefly locked) before Captare saves it in its own folder. If even
+  that fails, an alert stays up until dismissed, with Try Again and Save As…, and the picture
+  is kept until it's saved. A copy in Captare's own folder gets a Show in Folder button, a
+  write cut short leaves no broken file behind, and a file counts as saved only once it's on
+  the disk.
+- A recording whose folder is missing, full or read-only is recorded into Captare's own
+  folder rather than not at all, and an alert says where it went. A screen grab that fails
+  is tried once more before the capture fails.
+- The tray menu's Capture list no longer starts with an empty divider line
+- The History preview shows pictures as sharp as their files: one shrunk to fit the screen
+  is resized carefully instead of by the graphics card (which skipped pixels and roughened
+  text), and one zoomed in past twice its size shows crisp pixels instead of a smear.
+  Settings, History: Preview Quality (High or Fast) and Zoomed-In Pixels (Sharp or Smooth)
+- Linux: a screenshot keeps every pixel the desktop gave, even when the desktop reports a
+  monitor's size wrong (the area was shrunk to the reported size before)
+- Highlight in the capture overlay: while a box is dragged out, its outline stays on and its
+  colour no longer comes and goes. The quick preview was always yellow and dropped its edge
+  once the finished picture caught up; it now shows the box's own colour and keeps the
+  outline under the pointer (the image editor too, and for Blur, Pixelate, Magnify,
+  Spotlight and Smart Eraser boxes)
+- Capture overlay tools: a shape just drawn is no longer kept selected when another tool is
+  picked, so the toolbar shows the new tool's colour and picking a colour no longer
+  recolours the old shape
+- Speech balloons in the capture overlay no longer wrap their last word out of the balloon
+  at the large font size or on scaled monitors, and keep a size they were made bigger to;
+  their text is typed in the colour it is drawn in
+- The Smart Eraser keeps the colour it was started on when it is moved or reshaped, and the
+  saved capture uses the same colour as the overlay showed
+- Magnify in the capture overlay offers its border colour and width, which it already used
+- Steps in the capture overlay are numbered again without gaps after one is deleted
+- Handles in the capture overlay keep their distance from the pointer instead of jumping
+  onto it; a click that does not move a shape adds no undo step; and cancelling a move or
+  reshape (Esc or right click) keeps Redo, in the image editor too
+- Text typed in the image editor appears where it is drawn, instead of jumping when finished
+- The Video Trimmer cuts AVI, WMV, FLV, GIF and other files that cannot be copied as they
+  are by re-encoding them, instead of failing with "Copy Streams (Fast)"
+- Pinned images and the Classic Ruler are see-through on Windows when their opacity is
+  lowered; a pinned file is opened without freezing Captare while it loads
+- Tool batches (Thumbnailer, Resizer, Converter, Watermark, Strip Metadata) say "Cancelled"
+  when stopped, with what they did by then
+- Saving from the Beautifier, Icon Converter and GIF tools gives the file the extension of
+  what is written in it
+- The Background Remover starts each new picture on Auto, not on the colour picked on the
+  last one
+- "Delete file after upload" keeps a file that Copy File or Copy File Path put on the
+  clipboard, so what was copied does not lead nowhere
+- "Screenshot copied to clipboard" and the completed sound only when the copy worked
+- A name typed in the Before Upload window keeps the file's extension
+- Renaming an entry in History during its upload is no longer undone when the upload ends
+- The recording bar's frame rates stay out of the recording on Windows
+- Clicking Pause twice while a pause is still finishing no longer resumes the recording
+- A workflow's own notification settings now apply to all of its notices (printing, text
+  recognition, QR codes, short links, upload warnings, discarded and finishing recordings)
+- Record Last Region and Custom Region check the stored region against the monitors there
+  are now, as screenshots of it do
+
 ### Removed
 
 - The All Upload Actions and All Tools pages. Their actions are in the Upload and Tools
   menus (tray menu and main window), and the Upload page's drop zone is the Drag and Drop
   Upload window. `captare open upload` and `captare open tools` open the main window
-
-### Fixed
-
-- The tray menu's Capture list no longer starts with an empty divider line
 
 ## 0.1.27 - 2026-12-21
 

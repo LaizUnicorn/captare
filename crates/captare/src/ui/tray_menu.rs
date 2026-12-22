@@ -398,6 +398,10 @@ fn open_menu(menu: Menu, x: i32, y: i32, cx: &mut App) {
         return;
     }
     let (x, y, width) = (x as f32, y as f32, menu.width());
+    // The recording bar's frame rates open during a recording: kept out of the video, as
+    // the bar itself is.
+    #[cfg(windows)]
+    let hidden_from_capture = matches!(menu, Menu::FrameRate { .. });
     let displays = cx.displays();
     let holds = |d: &&std::rc::Rc<dyn gpui::PlatformDisplay>| {
         let b = d.bounds();
@@ -445,6 +449,13 @@ fn open_menu(menu: Menu, x: i32, y: i32, cx: &mut App) {
     });
     match res {
         Ok(handle) => {
+            #[cfg(windows)]
+            if hidden_from_capture
+                && !crate::debug_hooks::flash_visible_to_capture()
+                && let Some(hwnd) = handle.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten()
+            {
+                captare_capture::exclude_from_capture(hwnd);
+            }
             cx.set_global(OpenMenu(Some(handle)));
             // Close once the pointer has been away for a moment (never entered: longer).
             cx.spawn(async move |cx| {

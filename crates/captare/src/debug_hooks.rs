@@ -113,6 +113,12 @@ pub const OVERLAY_GLIDE: &str = "CAPTARE_TEST_OVERLAY_GLIDE";
 /// to check that a shape looks the same while it moves.
 pub const OVERLAY_DRAG: &str = "CAPTARE_TEST_OVERLAY_DRAG";
 
+/// Capture overlay, with [`OVERLAY_ANNOTATE`]: draw a new shape of this tool key (`h` for
+/// Highlight, `r` Rectangle, ...) from inside the app, moving every 6 ms like a 165 Hz
+/// mouse, then drop it and cancel. With [`OVERLAY_FRAMES`] each frame says whether the
+/// exact patch or the quick outline was drawn.
+pub const OVERLAY_DRAW: &str = "CAPTARE_TEST_OVERLAY_DRAW";
+
 /// Set to leave the capture animation and the recording bar visible to screen capture (so a
 /// test can grab them); a number also sets the animation's length in milliseconds.
 pub const FLASH_VISIBLE: &str = "CAPTARE_TEST_FLASH_VISIBLE";

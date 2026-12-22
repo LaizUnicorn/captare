@@ -96,6 +96,8 @@ impl Editor {
             cx.update(|cx| match res {
                 Ok(p) => {
                     log::info!("editor: saved {}", p.display());
+                    // Saved over a file Captare keeps a hash of: the new contents are what it is now.
+                    crate::integrity::rewritten(p.clone(), cx);
                     let all_saved = this.update(cx, |e, _| {
                         // After Save As, Save writes to the file just chosen (a capture's
                         // editor still hands its image back to the task).

@@ -276,7 +276,16 @@ impl History {
                 remote_size INTEGER
              );
              CREATE INDEX IF NOT EXISTS archive_files_archive ON archive_files(archive);
-             CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);",
+             CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);
+             CREATE TABLE IF NOT EXISTS file_hashes (
+                path TEXT PRIMARY KEY,
+                hash TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                verified INTEGER NOT NULL,
+                corrupt INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS file_hashes_verified ON file_hashes(verified);",
         )?;
         // Migrations for databases created by older versions.
         let has_favorite = {
@@ -358,23 +367,13 @@ impl History {
         Ok(id)
     }
 
-    /// Update URL fields of an entry after an upload completes.
+    /// Update URL fields of an entry after an upload completes. The file's path is left as
+    /// it is: the entry may have been renamed while the upload ran.
     pub fn update_urls(&self, e: &HistoryEntry) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE history SET url=?2, thumbnail_url=?3, deletion_url=?4, short_url=?5, host=?6,
-                file_path=?7, remote_name=?8, uploader=?9, handle=?10 WHERE id=?1",
-            params![
-                e.id,
-                e.url,
-                e.thumbnail_url,
-                e.deletion_url,
-                e.short_url,
-                e.host,
-                e.file_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                e.remote_name,
-                e.uploader,
-                e.handle
-            ],
+                remote_name=?7, uploader=?8, handle=?9 WHERE id=?1",
+            params![e.id, e.url, e.thumbnail_url, e.deletion_url, e.short_url, e.host, e.remote_name, e.uploader, e.handle],
         )?;
         if n == 0 {
             log::warn!("entry {} is gone; its upload couldn't be recorded", e.id);
@@ -415,6 +414,11 @@ impl History {
     /// The entry's local file was renamed or moved to `path`.
     pub fn set_file_path(&self, id: i64, path: &Path) -> Result<()> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // Its hash goes with it (unless the new place has its own: a new file saved there).
+        self.conn.execute(
+            "UPDATE OR IGNORE file_hashes SET path=?2 WHERE path=(SELECT file_path FROM history WHERE id=?1)",
+            params![id, path.to_string_lossy().into_owned()],
+        )?;
         self.conn.execute("UPDATE history SET file_path=?2, file_name=?3 WHERE id=?1", params![id, path.to_string_lossy().into_owned(), name])?;
         log::debug!("entry {id}: its file is now {}", path.display());
         Ok(())
@@ -427,7 +431,72 @@ impl History {
         Ok(())
     }
 
+    /// Record the hash of a file Captare wrote (replacing an older one).
+    pub fn record_hash(&self, path: &Path, r: &crate::integrity::Record) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO file_hashes (path, hash, size, modified, verified, corrupt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![path.to_string_lossy().into_owned(), r.hash, r.size as i64, r.modified, r.verified, r.corrupt],
+        )?;
+        Ok(())
+    }
+
+    /// The recorded hash of the file at `path`.
+    pub fn hash_record(&self, path: &Path) -> Result<Option<crate::integrity::Record>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT hash, size, modified, verified, corrupt FROM file_hashes WHERE path=?1",
+                params![path.to_string_lossy().into_owned()],
+                |r| Ok(crate::integrity::Record { hash: r.get(0)?, size: r.get::<_, i64>(1)? as u64, modified: r.get(2)?, verified: r.get(3)?, corrupt: r.get(4)? }),
+            )
+            .optional()?)
+    }
+
+    /// Up to `limit` recorded files last checked in full before `before` (seconds since
+    /// 1970), the longest unchecked first.
+    pub fn hashes_due(&self, before: i64, limit: usize) -> Result<Vec<(std::path::PathBuf, crate::integrity::Record)>> {
+        let mut stmt = self.conn.prepare("SELECT path, hash, size, modified, verified, corrupt FROM file_hashes WHERE verified < ?1 ORDER BY verified LIMIT ?2")?;
+        let rows = stmt.query_map(params![before, limit as i64], |r| {
+            Ok((
+                std::path::PathBuf::from(r.get::<_, String>(0)?),
+                crate::integrity::Record { hash: r.get(1)?, size: r.get::<_, i64>(2)? as u64, modified: r.get(3)?, verified: r.get(4)?, corrupt: r.get(5)? },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// When the soonest full check falls due: the oldest check time (seconds since 1970).
+    pub fn oldest_hash_check(&self) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MIN(verified) FROM file_hashes", [], |r| r.get(0))?)
+    }
+
+    /// A full check of the file at `path` ended: its contents matched (`corrupt` false) or not.
+    pub fn set_hash_checked(&self, path: &Path, corrupt: bool, now: i64) -> Result<()> {
+        self.conn.execute("UPDATE file_hashes SET verified=?2, corrupt=?3 WHERE path=?1", params![path.to_string_lossy().into_owned(), now, corrupt])?;
+        Ok(())
+    }
+
+    /// Forget the hash of the file at `path` (deleted by Captare, or accepted as it is now).
+    pub fn forget_hash(&self, path: &Path) -> Result<()> {
+        self.conn.execute("DELETE FROM file_hashes WHERE path=?1", params![path.to_string_lossy().into_owned()])?;
+        Ok(())
+    }
+
+    /// Forget the hashes of files that are gone and no entry names (an archive or backup
+    /// removed, an entry deleted): an entry's missing file keeps its hash, so it can be
+    /// checked when it comes back. Returns how many were forgotten.
+    pub fn forget_hash_if_unlisted(&self, path: &Path) -> Result<bool> {
+        let p = path.to_string_lossy().into_owned();
+        Ok(self.conn.execute("DELETE FROM file_hashes WHERE path=?1 AND NOT EXISTS (SELECT 1 FROM history WHERE file_path=?1)", params![p])? > 0)
+    }
+
+    /// Ask for a full check of every recorded file at the next run.
+    pub fn recheck_all_hashes(&self) -> Result<usize> {
+        Ok(self.conn.execute("UPDATE file_hashes SET verified=0", [])?)
+    }
+
     pub fn delete(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
         log::debug!("entry {id} deleted");
@@ -438,6 +507,7 @@ impl History {
     /// is checkpointed and truncated so cleared URLs do not linger on disk. The caller
     /// removes the thumbnails.
     pub fn clear(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM file_hashes WHERE path IN (SELECT file_path FROM history)", [])?;
         let n = self.conn.execute("DELETE FROM history", [])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
         if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
@@ -816,6 +886,35 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_added_after_an_upload_keep_a_rename() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        e.file_path = Some(PathBuf::from("/shots/shot.png"));
+        e.id = h.add(&e).unwrap();
+        // Renamed in History while the upload ran; the upload still holds the old path.
+        h.set_file_path(e.id, Path::new("/shots/bug.png")).unwrap();
+        // A renamed file keeps its hash.
+        let rec = crate::integrity::Record { hash: "sha3-256:ab".into(), size: 3, modified: 9, verified: 0, corrupt: false };
+        h.record_hash(Path::new("/shots/bug.png"), &rec).unwrap();
+        h.set_file_path(e.id, Path::new("/shots/bug2.png")).unwrap();
+        assert_eq!(h.hash_record(Path::new("/shots/bug2.png")).unwrap(), Some(rec.clone()));
+        assert_eq!(h.hash_record(Path::new("/shots/bug.png")).unwrap(), None);
+        assert_eq!(h.hashes_due(1, 10).unwrap().len(), 1);
+        h.set_hash_checked(Path::new("/shots/bug2.png"), true, 50).unwrap();
+        assert!(h.hashes_due(50, 10).unwrap().is_empty());
+        assert!(h.hash_record(Path::new("/shots/bug2.png")).unwrap().unwrap().corrupt);
+        // Listed by an entry: kept; an unlisted one is forgotten.
+        assert!(!h.forget_hash_if_unlisted(Path::new("/shots/bug2.png")).unwrap());
+        h.record_hash(Path::new("/archives/2020-01.7z"), &rec).unwrap();
+        assert!(h.forget_hash_if_unlisted(Path::new("/archives/2020-01.7z")).unwrap());
+        h.set_file_path(e.id, Path::new("/shots/bug.png")).unwrap();
+        e.url = Some("https://x.example/a".into());
+        h.update_urls(&e).unwrap();
+        let back = h.get(e.id).unwrap().unwrap();
+        assert_eq!((back.file_path, back.url.as_deref()), (Some(PathBuf::from("/shots/bug.png")), Some("https://x.example/a")));
+    }
 
     #[test]
     fn archived_files_point_back_to_history() {

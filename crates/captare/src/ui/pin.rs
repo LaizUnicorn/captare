@@ -219,6 +219,12 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         app_id: Some(format!("{}.Pin", captare_core::APP_ID)),
         icon: crate::icon::window_icon(),
         window_decorations: Some(gpui::WindowDecorations::Client),
+        // Ctrl+wheel makes the pin see-through: the desktop shows behind it, not the
+        // window's own (opaque) background.
+        #[cfg(windows)]
+        windows_window_background: gpui::WindowsWindowBackground::Transparent,
+        #[cfg(target_os = "linux")]
+        linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
     let render = shown(&image);

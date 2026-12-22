@@ -239,6 +239,12 @@ pub(crate) fn each_file<I, T>(items: &[I], path: impl Fn(&I) -> &Path, cancel: &
 }
 
 /// Status line of a batch: what was done (left out when nothing was), then what failed.
+/// The status of a job that finished after Cancel was pressed: "Cancelled", then what it
+/// had done by then.
+pub(crate) fn cancelled_status(status: &str) -> String {
+    if status.is_empty() { tr("Cancelled").into() } else { format!("{} · {status}", tr("Cancelled")) }
+}
+
 pub(crate) fn batch_status(done: String, n: usize, failed: &[String]) -> String {
     let Some(first) = failed.first() else {
         return done;
@@ -402,7 +408,12 @@ impl ToolView {
                 match r {
                     Ok(t) => {
                         v.s.status.clear();
-                        done(v, t, cx)
+                        done(v, t, cx);
+                        // A batch stopped with Cancel ends with what it did so far: say
+                        // that it was cancelled, not only "Wrote 3 files".
+                        if own.load(Ordering::Relaxed) {
+                            v.s.status = cancelled_status(&v.s.status);
+                        }
                     }
                     // Stopped with Cancel: not a failure.
                     Err(_) if own.load(Ordering::Relaxed) => {

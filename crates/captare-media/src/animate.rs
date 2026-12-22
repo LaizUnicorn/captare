@@ -19,8 +19,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::filter::fps::Fps;
+use crate::filter::scale::Scaler;
 use crate::lossless::LosslessReader;
-use crate::types::{Rational, VideoFrame};
+use crate::record::Upscale;
+use crate::types::{PixelFormat, Rational, VideoFrame};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Animation {
@@ -79,25 +81,36 @@ impl Iterator for AtFps {
     }
 }
 
+/// The intermediate's pictures at `fps`, enlarged by `scaler` when there is one.
+fn pictures(input: &Path, fps: u32, scaler: &Option<Scaler>) -> Result<impl Iterator<Item = Result<VideoFrame>> + use<>> {
+    let s = scaler.clone();
+    Ok(AtFps::open(input, fps)?.map(move |f| match (&s, f) {
+        (Some(s), Ok(f)) => s.run(&f),
+        (_, f) => f,
+    }))
+}
+
 /// Make `output` from the lossless recording `input`, `fps` pictures a second (GIF 1-50:
-/// its delays are hundredths of a second; WebP and APNG 1-240).
-pub fn animate(input: &Path, output: &Path, kind: Animation, fps: u32) -> Result<()> {
+/// its delays are hundredths of a second; WebP and APNG 1-240), enlarged as `up` says.
+pub fn animate(input: &Path, output: &Path, kind: Animation, fps: u32, up: Upscale) -> Result<()> {
     let fps = fps.clamp(1, if matches!(kind, Animation::Gif) { 50 } else { 240 });
     let r = LosslessReader::open(input)?;
-    let (w, h) = (r.width, r.height);
+    let (sw, sh) = (r.width, r.height);
     drop(r);
+    let (w, h) = up.size(sw, sh);
+    let scaler = if (w, h) == (sw, sh) { None } else { Some(Scaler::new(sw, sh, PixelFormat::Bgra, w, h, PixelFormat::Bgra, up.filter())?) };
     let tb = Rational::new(1, fps as i64);
     let file = || -> Result<BufWriter<std::fs::File>> { Ok(BufWriter::new(std::fs::File::create(output).with_context(|| format!("creating {}", output.display()))?)) };
     let result = match kind {
         Animation::Gif => {
             // Two passes over the same pictures (palettegen, then paletteuse), each read
             // from the file again rather than kept in memory.
-            crate::gif::encode_gif(file()?, w, h, tb, 1, || AtFps::open(input, fps)).map(drop)
+            crate::gif::encode_gif(file()?, w, h, tb, 1, || pictures(input, fps, &scaler)).map(drop)
         }
         Animation::Apng => {
-            crate::gif::encode_apng(file()?, w, h, tb, 1, AtFps::open(input, fps)?).map(drop)
+            crate::gif::encode_apng(file()?, w, h, tb, 1, pictures(input, fps, &scaler)?).map(drop)
         }
-        Animation::Webp => webp(input, output, fps),
+        Animation::Webp => webp(input, output, fps, w, h, &scaler),
     };
     if result.is_err() {
         let _ = std::fs::remove_file(output);
@@ -106,12 +119,9 @@ pub fn animate(input: &Path, output: &Path, kind: Animation, fps: u32) -> Result
 }
 
 #[cfg(feature = "worker")]
-fn webp(input: &Path, output: &Path, fps: u32) -> Result<()> {
-    let r = LosslessReader::open(input)?;
-    let (w, h) = (r.width, r.height);
-    drop(r);
+fn webp(input: &Path, output: &Path, fps: u32, w: u32, h: u32, scaler: &Option<Scaler>) -> Result<()> {
     let mut enc = captare_codecs::webp::AnimEncoder::new(w, h, captare_codecs::webp::ffmpeg_quality(75.0), false, 0)?;
-    for f in AtFps::open(input, fps)? {
+    for f in pictures(input, fps, scaler)? {
         let f = f?;
         // libwebp_anim: timestamp_ms = pts * 1000 * tb, in integers.
         let ms = (f.pts * 1000 / fps as i64) as i32;
@@ -122,7 +132,7 @@ fn webp(input: &Path, output: &Path, fps: u32) -> Result<()> {
 }
 
 #[cfg(not(feature = "worker"))]
-fn webp(_: &Path, _: &Path, _: u32) -> Result<()> {
+fn webp(_: &Path, _: &Path, _: u32, _: u32, _: u32, _: &Option<Scaler>) -> Result<()> {
     anyhow::bail!("animated WebP is made by the captare-media program")
 }
 
@@ -161,16 +171,52 @@ mod tests {
             let want = ff.path(&format!("ff{fps}.gif"));
             ff.run(&["-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", &size, "-r", "30", "-i", &rawp, "-vf", &format!("fps={fps},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"), "-loop", "0", "-f", "gif", &want]);
             let got = ff.path(&format!("ours{fps}.gif"));
-            animate(Path::new(&lossless), Path::new(&got), Animation::Gif, fps).unwrap();
+            animate(Path::new(&lossless), Path::new(&got), Animation::Gif, fps, Upscale::NONE).unwrap();
             assert!(std::fs::read(&got).unwrap() == std::fs::read(&want).unwrap(), "GIF at {fps} fps differs");
             // APNG: the compressed bytes differ (zlib vs flate2): compare the pictures.
             let want = ff.path(&format!("ff{fps}.apng"));
             ff.run(&["-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", &size, "-r", "30", "-i", &rawp, "-vf", &format!("fps={fps}"), "-plays", "0", "-f", "apng", &want]);
             let got = ff.path(&format!("ours{fps}.apng"));
-            animate(Path::new(&lossless), Path::new(&got), Animation::Apng, fps).unwrap();
+            animate(Path::new(&lossless), Path::new(&got), Animation::Apng, fps, Upscale::NONE).unwrap();
             let decode = |p: &str| ff.run(&["-v", "error", "-i", p, "-f", "framemd5", "-"]);
             let strip = |b: Vec<u8>| String::from_utf8_lossy(&b).lines().filter(|l| !l.starts_with('#')).map(String::from).collect::<Vec<_>>();
             assert_eq!(strip(decode(&got)), strip(decode(&want)), "APNG at {fps} fps");
         }
+    }
+
+    /// An enlarged animation has the enlarged size, and Sharp copies each screen pixel into a
+    /// block of the same colour.
+    #[test]
+    fn an_enlarged_animation_has_the_enlarged_size() {
+        let dir = std::env::temp_dir().join(format!("captare-anim-up-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (10u32, 6u32);
+        let lossless = dir.join("rec.cap");
+        let mut lw = crate::lossless::LosslessWriter::create(&lossless, w, h, Rational::new(10, 1)).unwrap();
+        for i in 0..3 {
+            lw.write(&picture(w, h, i), i as i64).unwrap();
+        }
+        lw.finish().unwrap();
+        let gif = dir.join("up.gif");
+        animate(&lossless, &gif, Animation::Gif, 10, Upscale { factor: 2.0, sharp: true }).unwrap();
+        let b = std::fs::read(&gif).unwrap();
+        // The logical screen size follows the "GIF89a" signature.
+        assert_eq!((u16::from_le_bytes([b[6], b[7]]), u16::from_le_bytes([b[8], b[9]])), (20, 12));
+        let png = dir.join("up.apng");
+        animate(&lossless, &png, Animation::Apng, 10, Upscale { factor: 2.0, sharp: true }).unwrap();
+        let b = std::fs::read(&png).unwrap();
+        // IHDR: width and height right after the chunk type.
+        assert_eq!((u32::from_be_bytes([b[16], b[17], b[18], b[19]]), u32::from_be_bytes([b[20], b[21], b[22], b[23]])), (20, 12));
+        let s = Scaler::new(w, h, PixelFormat::Bgra, 20, 12, PixelFormat::Bgra, Upscale { factor: 2.0, sharp: true }.filter()).unwrap();
+        let src = picture(w, h, 1);
+        let big = s.run(&VideoFrame::bgra(w, h, src.clone(), 0)).unwrap();
+        for y in 0..12usize {
+            for x in 0..20usize {
+                let o = y * big.strides[0] + x * 4;
+                let i = ((y / 2) * w as usize + x / 2) * 4;
+                assert_eq!(&big.planes[0][o..o + 4], &src[i..i + 4], "pixel {x},{y}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

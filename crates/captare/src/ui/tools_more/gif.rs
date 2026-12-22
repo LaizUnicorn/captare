@@ -239,7 +239,7 @@ impl GifTrimmer {
             let r = cx
                 .background_spawn(async move {
                     let bytes = encode_gif(&frames, &order)?;
-                    let Some(path) = crate::ui::dialogs::save_file_dialog(tr("Save GIF"), &name, crate::ui::dialogs::GIF_FILTER)? else {
+                    let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), &name, "GIF", "gif")? else {
                         return Ok(None);
                     };
                     captare_core::fsutil::atomic_write(&path, &bytes, 0o644)?;

@@ -43,7 +43,9 @@ impl AppState {
     pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
         let st = cx.global_mut::<AppState>();
         let before = log::log_enabled!(log::Level::Info).then(|| st.config.clone());
+        let integrity_before = st.config.integrity.clone();
         f(&mut st.config);
+        let integrity_after = (st.config.integrity != integrity_before).then(|| st.config.integrity.clone());
         if let Some(b) = before {
             for c in st.config.changes_from(&b) {
                 log::info!("setting changed: {c}");
@@ -55,6 +57,9 @@ impl AppState {
         let saved = st.config.save();
         crate::app::report_save(&saved, cx);
         crate::app::sync_tray(cx);
+        if let Some(after) = integrity_after {
+            crate::integrity::settings_changed(&integrity_before, &after, cx);
+        }
         // A setting shown in several windows (Task Settings, Settings, the recording bar,
         // menus) shows the new value in all of them, not only where it was changed. After
         // this frame: History saves its view options while drawing (only when they changed,
