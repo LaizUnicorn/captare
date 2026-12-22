@@ -412,11 +412,16 @@ impl HistoryWindow {
                     let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
                     let entries = h.query(&q)?;
                     let hosts = h.hosts()?;
+                    // Recorded hashes, for the marks (one quick lookup each, while it's open).
+                    let records: std::collections::HashMap<i64, captare_core::integrity::Record> =
+                        entries.iter().filter_map(|e| Some((e.id, h.hash_record(e.file_path.as_deref()?).ok().flatten()?))).collect();
                     drop(h);
                     let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))).collect();
                     let states: Vec<(i64, crate::ui::main_window::FileState)> = entries
                         .iter()
-                        .filter_map(|e| crate::ui::main_window::FileState::of(e.kind, e.file_path.as_deref(), e.best_url().is_some()).map(|s| (e.id, s)))
+                        .filter_map(|e| {
+                            crate::ui::main_window::FileState::of(e.kind, e.file_path.as_deref(), e.best_url().is_some(), records.get(&e.id)).map(|s| (e.id, s))
+                        })
                         .collect();
                     anyhow::Ok((entries, hosts, (images, states)))
                 })

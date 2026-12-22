@@ -244,6 +244,11 @@ pub fn is_due(b: &captare_core::config::BackupSettings, now: i64) -> bool {
 }
 
 /// An archive Captare made or a file it is making.
+/// A backup Captare made, by its name.
+pub fn is_backup_name(name: &str) -> bool {
+    name.starts_with(PREFIX) && is_archive_name(name)
+}
+
 fn is_archive_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".age") || ArchiveFormat::from_file_name(&lower).is_some()
@@ -490,6 +495,7 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
         (None, _) => {
             captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
             let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
+            crate::integrity::record_file(history, &cfg.integrity, &made.path);
             s.name = made.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             s.bytes_out = made.size;
             s.place = b.folder.display().to_string();

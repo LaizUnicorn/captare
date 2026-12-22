@@ -32,6 +32,10 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
 pub(crate) use history::FileState;
+
+/// When the backups were looked at, those that need a look (name and what's wrong), and how
+/// many there are.
+type BackupHealth = (std::time::Instant, Vec<(String, FileState)>, usize);
 mod zoom;
 
 pub struct MainWindow {
@@ -44,6 +48,9 @@ pub struct MainWindow {
     thumbs_checked: std::collections::HashSet<i64>,
     /// Entries whose file is gone, damaged or was never saved (looked up with the pictures).
     file_states: std::collections::HashMap<i64, history::FileState>,
+    /// The backups in the backup folder that are missing, changed or damaged (by their
+    /// hashes), and when that was looked at: the Backups page shows it.
+    backup_health: Option<BackupHealth>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: crate::ui::history_window::OnDisk,
     /// The pictures this window (and its full-screen preview) shows from files: bounded,
@@ -217,6 +224,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
                 file_states: Default::default(),
+                backup_health: None,
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
                 history_kind: None,

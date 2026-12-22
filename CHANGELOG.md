@@ -8,6 +8,17 @@ About page and, when there is an update, in the update window.
 ### Added
 
 - An Open Log Folder button beside Open Log File in the Debug Log window
+- File integrity checks (Settings, File Integrity, on by default): a hash of every capture,
+  recording, archive and backup is taken when Captare saves it, and a file changed or
+  damaged since gets the exclamation mark: on the Home page, in the History window, in the
+  Archive window (beside the archive and each file in it), and as Backup Health on the
+  Backups page (and in `captare backup list`). Hash Function picks SHA3-256 (the default:
+  the family of the post-quantum standards), SHA3-512, BLAKE3 (the lightest), SHA-256 or
+  SHA-512; every one stays safe against quantum computers at these sizes. Light on
+  resources: a capture is hashed from the bytes in memory, showing a file compares only its
+  size and date, and the full check reads each file again only once a week or month (or
+  when asked: Check Now, or Check File Integrity on an entry), one file at a time in the
+  background. A file edited on purpose elsewhere can be accepted as it is.
 - An exclamation mark left of a capture's name on the Home page and in the History window
   when its file is missing (deleted, moved or renamed), empty or damaged, or was never saved
   (saving failed, or the capture was only copied). Its tooltip says which. It is checked

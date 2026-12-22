@@ -136,7 +136,13 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     // History, as the app records captures: kept files and uploads.
     if file.is_some() || entry.url.is_some() {
         match History::open_default().context("opening the history") {
-            Ok(h) => result.history_id = headless::record_history(&std::sync::Mutex::new(h), &config.history, &entry, Some(&image)),
+            Ok(h) => {
+                let h = std::sync::Mutex::new(h);
+                result.history_id = headless::record_history(&h, &config.history, &entry, Some(&image));
+                if let (Some(_), Some(p)) = (result.history_id, &file) {
+                    crate::integrity::record_bytes(&h, &config.integrity, p, &bytes);
+                }
+            }
             Err(e) => errors.push(e),
         }
     }
