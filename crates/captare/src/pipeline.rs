@@ -682,6 +682,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
             // The overlay goes first.
             cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
             cx.background_spawn(async move {
+                #[cfg(windows)]
                 captare_capture::activate_window(&w.id);
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 captare_capture::window_with_alpha(&w.id, &image, shadow).unwrap_or(image)

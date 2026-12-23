@@ -37,6 +37,9 @@ About page and, when there is an update, in the update window.
 - Mouse Highlighter, Borderless Window and Keep Above Others now work on Windows. The highlighter
   can run while recording only
 - By File Type, in Task Settings > Uploads: send some file types to another destination
+- Remote Storage Browser: make folders and rename. A Browse button in the destination settings
+  chooses the folder uploads go to. Nothing on the server is ever replaced
+- Imgur uploads to an account can go into an album
 - Custom uploaders are made and changed in a form. The JSON is still there, one click away
 
 ### Improved

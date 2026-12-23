@@ -105,10 +105,12 @@ fn imgur_error_and_account() {
     let env = env_with(&base, &[], &[("imgur.client_id", "CID")]);
     let e = run("imgur", &env, &png()).unwrap_err().to_string();
     assert!(e.contains("File type invalid"), "{e}");
-    let env = env_with(&base, &[("direct_link", "false")], &[("imgur.client_id", "CID"), ("imgur.access_token", "AT")]);
+    let env = env_with(&base, &[("direct_link", "false"), ("album", "https://imgur.com/a/my-shots-AbC12")], &[("imgur.client_id", "CID"), ("imgur.access_token", "AT")]);
     assert_eq!(run("imgur", &env, &png()).unwrap().url.as_deref(), Some("https://imgur.com/x"));
     rx.recv().unwrap();
-    assert_eq!(rx.recv().unwrap().header("authorization"), Some("Bearer AT"));
+    let req = rx.recv().unwrap();
+    assert_eq!(req.header("authorization"), Some("Bearer AT"));
+    assert_eq!(text_part(&parts(&req), "album"), "AbC12");
 }
 
 #[test]

@@ -1482,7 +1482,7 @@
 # crates/captare/src/ui/editor/dialogs.rs
 "New Image" = "New Image"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Create" = "Create"
 
 # crates/captare/src/ui/editor/edit.rs, crates/captare/src/ui/overlay/annotate.rs
@@ -2094,7 +2094,7 @@
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/body.rs
 "Choose File…" = "Choose File…"
 
-# crates/captare/src/ui/effects.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Choose Folder" = "Choose Folder"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools_extra/jobs.rs
@@ -2685,7 +2685,7 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Tags, separated by commas" = "Tags, separated by commas"
 
-# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/effects.rs
+# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Rename" = "Rename"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: image effect parameter (Image Effects)
@@ -7247,6 +7247,21 @@
 "Deleting…" = "Deleting…"
 
 # crates/captare/src/ui/tools_remote/browser.rs
+"Renaming…" = "Renaming…"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"Renamed {old} to {new}" = "Renamed {old} to {new}"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"Making the folder…" = "Making the folder…"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"The server shows this folder once a file is in it" = "The server shows this folder once a file is in it"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"This folder's name can't be used in the settings" = "This folder's name can't be used in the settings"
+
+# crates/captare/src/ui/tools_remote/browser.rs
 "Uploaded {n} file into this folder: {url}" = { one = "Uploaded {n} file into this folder: {url}", other = "Uploaded {n} files into this folder: {url}" }
 
 # crates/captare/src/ui/tools_remote/browser.rs
@@ -7259,6 +7274,12 @@
 "Uploaded {n} file to the destination's default folder" = { one = "Uploaded {n} file to the destination's default folder", other = "Uploaded {n} files to the destination's default folder" }
 
 # crates/captare/src/ui/tools_remote/browser.rs
+"New Folder…" = "New Folder…"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"Use This Folder" = "Use This Folder"
+
+# crates/captare/src/ui/tools_remote/browser.rs
 "Upload Here…" = "Upload Here…"
 
 # crates/captare/src/ui/tools_remote/browser.rs
@@ -7268,6 +7289,9 @@
 "Download…" = "Download…"
 
 # crates/captare/src/ui/tools_remote/browser.rs
+"Rename…" = "Rename…"
+
+# crates/captare/src/ui/tools_remote/browser.rs
 "Up One Folder" = "Up One Folder"
 
 # crates/captare/src/ui/tools_remote/browser.rs
@@ -7275,6 +7299,12 @@
 
 # crates/captare/src/ui/tools_remote/browser.rs
 "This folder is empty" = "This folder is empty"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"New Name" = "New Name"
+
+# crates/captare/src/ui/tools_remote/browser.rs
+"Name of the New Folder" = "Name of the New Folder"
 
 # crates/captare/src/ui/tools_remote/browser.rs
 "Delete \"{name}\" from the server? This cannot be undone." = "Delete \"{name}\" from the server? This cannot be undone."
@@ -8210,6 +8240,9 @@
 "Account (optional)" = "Account (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
+"Album (account uploads)" = "Album (account uploads)"
+
+# captare-upload: uploader setting (Destination Settings)
 "Use Direct Link" = "Use Direct Link"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -8631,6 +8664,9 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads." = "Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."
+
+# captare-upload: uploader setting help (Destination Settings)
+"The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album." = "The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album."
 
 # captare-upload: uploader setting help (Destination Settings)
 "From your catbox.moe account page; uploads are then listed in your account." = "From your catbox.moe account page; uploads are then listed in your account."

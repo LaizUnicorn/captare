@@ -170,6 +170,31 @@ pub(super) fn delete(ctx: &UploadContext, path: &str) -> Result<()> {
     r
 }
 
+pub(super) fn new_folder(ctx: &UploadContext, path: &str) -> Result<()> {
+    let t = Target::from_ctx(ctx)?;
+    let failed = |e: String| anyhow!("cannot make the folder {path:?}: {e}");
+    if t.proto == Protocol::Sftp {
+        return with_sftp(ctx, &t, async |sftp| sftp.create_dir(sftp_path(ctx, path)).await.map_err(|e| failed(e.to_string())));
+    }
+    let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
+    let r = ftp.mkdir(ftp_path(ctx, path)).inspect_err(|e| log_ftp_error("MKD", e)).map_err(|e| failed(e.to_string()));
+    ftp_quit(&mut ftp);
+    r
+}
+
+/// The caller made sure that nothing is at `to`: FTP servers may replace it.
+pub(super) fn rename(ctx: &UploadContext, from: &str, to: &str) -> Result<()> {
+    let t = Target::from_ctx(ctx)?;
+    let failed = |e: String| anyhow!("cannot rename {from:?}: {e}");
+    if t.proto == Protocol::Sftp {
+        return with_sftp(ctx, &t, async |sftp| sftp.rename(sftp_path(ctx, from), sftp_path(ctx, to)).await.map_err(|e| failed(e.to_string())));
+    }
+    let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
+    let r = ftp.rename(ftp_path(ctx, from), ftp_path(ctx, to)).inspect_err(|e| log_ftp_error("RNFR/RNTO", e)).map_err(|e| failed(e.to_string()));
+    ftp_quit(&mut ftp);
+    r
+}
+
 pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
     let t = Target::from_ctx(ctx)?;
     if t.proto == Protocol::Sftp {

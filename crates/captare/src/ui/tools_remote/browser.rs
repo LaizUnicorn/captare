@@ -1,5 +1,7 @@
-//! Remote storage browser (ShareX "Remote storage browser"): browse, download, delete
-//! and upload files on configured destinations that support listing.
+//! Remote storage browser (ShareX "Remote storage browser"): browse, download, delete,
+//! rename and upload files on configured destinations that support listing.
+
+use gpui::Focusable;
 
 use super::*;
 
@@ -70,6 +72,9 @@ struct Browser {
     entries: Vec<RemoteEntry>,
     selected: Option<usize>,
     confirm_delete: bool,
+    naming: Option<Naming>,
+    /// Open to choose the folder uploads go to, for the only destination in `dests`.
+    picking: bool,
     busy: bool,
     status: String,
     error: bool,
@@ -78,8 +83,24 @@ struct Browser {
     total: Arc<AtomicU64>,
 }
 
+/// A name being typed: for a new folder in the open one, or for `entry`.
+struct Naming {
+    entry: Option<RemoteEntry>,
+    text: Entity<EditableTextState>,
+}
+
 pub fn open_remote_browser(cx: &mut App) {
-    let opts = window_options(tr("Remote Storage Browser"), 860.0, 580.0, (520.0, 360.0), cx);
+    open(None, cx);
+}
+
+/// Choose the folder of the destination `id` that uploads go to.
+pub fn pick_folder(id: String, cx: &mut App) {
+    open(Some(id), cx);
+}
+
+fn open(pick: Option<String>, cx: &mut App) {
+    let title = if pick.is_some() { tr("Choose Folder") } else { tr("Remote Storage Browser") };
+    let opts = window_options(title, 860.0, 580.0, (520.0, 360.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
             let mut b = Browser {
@@ -89,6 +110,8 @@ pub fn open_remote_browser(cx: &mut App) {
                 entries: vec![],
                 selected: None,
                 confirm_delete: false,
+                naming: None,
+                picking: pick.is_some(),
                 busy: false,
                 status: String::new(),
                 error: false,
@@ -97,6 +120,10 @@ pub fn open_remote_browser(cx: &mut App) {
                 total: Arc::new(AtomicU64::new(0)),
             };
             b.load_destinations(cx);
+            if let Some(id) = pick {
+                b.dests.retain(|(d, _)| *d == id);
+                b.dest = b.dests.first().map(|(d, _)| d.clone());
+            }
             if b.dest.is_some() {
                 b.refresh(cx);
             }
@@ -134,9 +161,14 @@ impl Browser {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.done.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
+        let mut options = st.config.uploader_options(&id);
+        // Google Drive is shown from the folder that is set: all of it, to choose another.
+        if self.picking && browse::folder_key(&id) == Some("folder_id") {
+            options.remove("folder_id");
+        }
         Some(Job {
             registry: st.registry.clone(),
-            options: st.config.uploader_options(&id),
+            options,
             id,
             secrets: st.secrets.clone(),
             settings: st.config.upload.clone(),
@@ -223,6 +255,7 @@ impl Browser {
     fn refresh_after(&mut self, message: Option<String>, cx: &mut Context<Self>) {
         let dir = self.dir();
         self.confirm_delete = false;
+        self.naming = None;
         self.job(
             tr("Loading…"),
             cx,
@@ -352,6 +385,70 @@ impl Browser {
         );
     }
 
+    fn start_naming(&mut self, entry: Option<RemoteEntry>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.confirm_delete = false;
+        let text = new_text(entry.as_ref().map(|e| e.name.as_str()).unwrap_or_default(), cx);
+        text.read(cx).focus_handle(cx).focus(window, cx);
+        self.naming = Some(Naming { entry, text });
+        cx.notify();
+    }
+
+    fn finish_naming(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.naming.as_ref().filter(|_| !self.busy) else { return };
+        let (name, dir) = (text_of(&n.text, cx).trim().to_string(), self.dir());
+        if name.is_empty() {
+            return;
+        }
+        match n.entry.clone() {
+            Some(e) if e.name == name => {
+                self.naming = None;
+                cx.notify();
+            }
+            Some(e) => {
+                let (new, old) = (name.clone(), e.name.clone());
+                self.job(
+                    tr("Renaming…"),
+                    cx,
+                    move |j| j.run(None, |r, ctx| browse::rename(r, &j.id, ctx, &dir, &e.path, &name)),
+                    move |v, _, cx| v.refresh_after(Some(trf!("Renamed {old} to {new}", old, new)), cx),
+                );
+            }
+            None => {
+                let shown = name.clone();
+                self.job(
+                    tr("Making the folder…"),
+                    cx,
+                    move |j| j.run(None, |r, ctx| browse::new_folder(r, &j.id, ctx, &dir, &name)),
+                    move |v, path: String, cx| {
+                        let real = v.dest.as_deref().is_some_and(browse::has_folders);
+                        v.crumbs.push((shown, path));
+                        v.entries.clear();
+                        v.refresh_after((!real).then(|| tr("The server shows this folder once a file is in it").to_string()), cx);
+                    },
+                );
+            }
+        }
+    }
+
+    /// Uploads go to the open folder from now on.
+    fn use_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.dest.clone().filter(|_| !self.busy) else { return };
+        let dir = self.dir();
+        let Some((key, value)) = browse::folder_setting(&id, &AppState::config(cx).uploader_options(&id), &dir) else {
+            self.error = true;
+            self.status = tr("This folder's name can't be used in the settings").into();
+            return cx.notify();
+        };
+        AppState::update_config(cx, |c| {
+            c.uploaders.entry(id).or_default().insert(key.to_string(), toml::Value::String(value));
+        });
+        cx.refresh_windows();
+        window.remove_window();
+    }
+
     fn upload_here(&mut self, cx: &mut Context<Self>) {
         let dir = self.dir();
         self.job_async(
@@ -419,17 +516,32 @@ impl Browser {
         let enabled = |d: gpui::Stateful<gpui::Div>, on: bool| {
             if on { d } else { d.opacity(0.45).cursor_default() }
         };
+        let can_rename = sel.is_some() && self.dest.as_deref().is_some_and(browse::has_folders);
         let mut bar = div().flex().flex_wrap().items_center().gap_2().px_4().py_2().border_b_1().border_color(t.border);
+        let new_folder = icon_text_button("rb-new", "folder", tr("New Folder…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, w, cx| v.start_naming(None, w, cx)));
+        bar = bar.child(icon_text_button("rb-refresh", "rotate-right", tr("Refresh"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.refresh(cx))));
+        if self.picking {
+            return bar
+                .child(new_folder)
+                .child(div().flex_1())
+                .child(icon_text_button("rb-use", "check", tr("Use This Folder"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, w, cx| v.use_folder(w, cx))));
+        }
         bar = bar
-            .child(icon_text_button("rb-refresh", "rotate-right", tr("Refresh"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.refresh(cx))))
             .child(icon_text_button("rb-upload", "upload", tr("Upload Here…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.upload_here(cx))))
+            .child(new_folder)
             .child(div().w(px(1.0)).h(px(20.0)).bg(t.border))
             .child(enabled(icon_text_button("rb-open", "open", tr("Open URL"), ButtonKind::Normal, t), has_url).on_click(cx.listener(|v, _, _, cx| v.open_url(cx))))
             .child(enabled(icon_text_button("rb-copy", "copy", tr("Copy URL"), ButtonKind::Normal, t), has_url).on_click(cx.listener(|v, _, _, cx| v.copy_url(cx))))
             .child(enabled(icon_text_button("rb-dl", "save", tr("Download…"), ButtonKind::Normal, t), is_file).on_click(cx.listener(|v, _, _, cx| v.download(cx))))
+            .child(enabled(icon_text_button("rb-rename", "edit", tr("Rename…"), ButtonKind::Normal, t), can_rename).on_click(cx.listener(|v, _, w, cx| {
+                if let Some(e) = v.selected_entry().cloned().filter(|_| v.dest.as_deref().is_some_and(browse::has_folders)) {
+                    v.start_naming(Some(e), w, cx);
+                }
+            })))
             .child(enabled(icon_text_button("rb-del", "trash", tr("Delete"), ButtonKind::Danger, t), is_file).on_click(cx.listener(|v, _, _, cx| {
                 if v.selected_entry().is_some_and(|e| !e.is_dir) {
                     v.confirm_delete = true;
+                    v.naming = None;
                     cx.notify();
                 }
             })));
@@ -520,6 +632,7 @@ impl Browser {
                     .on_click(cx.listener(move |v, ev: &ClickEvent, _, cx| {
                         if v.selected != Some(i) {
                             v.confirm_delete = false;
+                            v.naming = None;
                         }
                         v.selected = Some(i);
                         if ev.click_count() >= 2 {
@@ -557,6 +670,47 @@ impl Browser {
                     .when(empty, |d| d.flex().items_center().justify_center().child(muted(empty_text, t)))
                     .when(!empty, |d| d.child(rows))),
             )
+    }
+
+    fn naming_bar(&mut self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let n = self.naming.as_ref()?;
+        let (label, go, symbol) = if n.entry.is_some() { (tr("New Name"), tr("Rename"), "edit") } else { (tr("Name of the New Folder"), tr("Create"), "folder") };
+        let field = line_input(&n.text, "", t);
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .mx_4()
+                .mb_3()
+                .px_3()
+                .py_2()
+                .rounded(px(t.radius))
+                .border_1()
+                .border_color(with_alpha(t.accent, 0.5))
+                .bg(with_alpha(t.accent, 0.08))
+                .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
+                    "enter" => {
+                        cx.stop_propagation();
+                        v.finish_naming(cx);
+                    }
+                    "escape" => {
+                        cx.stop_propagation();
+                        v.naming = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }))
+                .child(icon(symbol, t.accent, 16.0))
+                .child(div().text_sm().child(label))
+                .child(div().flex_1().min_w(px(160.0)).child(field))
+                .child(button("rb-name-yes", go, ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.finish_naming(cx))))
+                .child(button("rb-name-no", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| {
+                    v.naming = None;
+                    cx.notify();
+                }))),
+        )
     }
 
     fn confirm_bar(&mut self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -648,7 +802,7 @@ impl Browser {
         let progress = if self.busy { Some((self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))) } else { None };
         let toolbar = self.toolbar(&t, cx);
         let crumbs = self.breadcrumb(&t, cx);
-        let confirm = self.confirm_bar(&t, cx);
+        let confirm = self.confirm_bar(&t, cx).or_else(|| self.naming_bar(&t, cx));
         let list = self.list_view(&t, cx);
         let status = status_line(&self.status, self.busy, self.error, progress, &t);
         let busy = self.busy;

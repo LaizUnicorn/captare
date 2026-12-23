@@ -30,7 +30,7 @@ mod analyze;
 mod browser;
 
 pub use analyze::{analyze_image, open_analyze};
-pub use browser::open_remote_browser;
+pub use browser::{open_remote_browser, pick_folder};
 
 use crate::ui::dialogs::IMAGE_FILTER;
 const SECRET_KEY: &str = "ai.api_key";
