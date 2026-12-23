@@ -40,6 +40,9 @@ About page and, when there is an update, in the update window.
 - Remote Storage Browser: make folders and rename. A Browse button in the destination settings
   chooses the folder uploads go to. Nothing on the server is ever replaced
 - Imgur uploads to an account can go into an album
+- Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
+  Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
+  default
 - Custom uploaders are made and changed in a form. The JSON is still there, one click away
 
 ### Improved
@@ -49,6 +52,13 @@ About page and, when there is an update, in the update window.
 - Captures of an HDR monitor keep their colors instead of coming out washed out (Windows)
 - Big files go to S3 in parts, so files over 5 GB work and a lost connection repeats one part
   only
+
+### Fixed
+
+- After an update Captare's window opens in front of the others, also when you kept working
+  while it was installed. It opened behind them. Only a full-screen program stays in front
+- Videos start playing at once in the previews. They showed a picture from their middle, jumped
+  to the first one, and stood still for a moment while the sound was started
 
 ## 0.1.33 - 2026-12-23
 

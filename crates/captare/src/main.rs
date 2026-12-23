@@ -14,6 +14,7 @@ mod archiving_remote;
 mod found_files;
 mod backup;
 mod backup_mirror;
+mod browser;
 mod changelog;
 mod cli;
 mod command;
@@ -56,6 +57,12 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::from(cli::code::FAILURE),
         };
+    }
+    if browser::asked(&args) {
+        let stderr = env_logger::Builder::new().parse_filters("error").build();
+        captare_core::logs::init(Box::new(stderr), log::LevelFilter::Error, captare_core::logs::Logging::peek());
+        harden_process();
+        return if browser::answer().is_ok() { ExitCode::SUCCESS } else { ExitCode::from(cli::code::FAILURE) };
     }
     // Before anything is printed.
     #[cfg(windows)]

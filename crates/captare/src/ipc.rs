@@ -440,7 +440,16 @@ pub fn spawn_instance() -> anyhow::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    let child = c.spawn().context("starting Captare")?;
+    // Started for a browser, this program ends with the browser's job; Captare must not.
+    #[cfg(windows)]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB.0);
+        c.spawn().or_else(|_| c.creation_flags(0).spawn())
+    };
+    #[cfg(not(windows))]
+    let child = c.spawn();
+    let child = child.context("starting Captare")?;
     log::info!("Captare isn't running: started it in the background (pid {})", child.id());
     Ok(child)
 }

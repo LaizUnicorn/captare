@@ -2529,6 +2529,49 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
     .detach();
 }
 
+/// Shorten `url`, copy the short link and say so.
+async fn shorten_and_copy(url: String, task: &TaskSettings, cx: &mut AsyncApp) {
+    match shorten(url.clone(), task, cx).await {
+        Ok(s) => {
+            record_short_link(&url, &s, task, cx).await;
+            let s2 = s.url.clone();
+            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await {
+                log::warn!("{}the short link was not copied: {e:#}", trail::current());
+            }
+            cx.update(|cx| notify_text_for(task, tr("Short URL copied"), s.url, cx));
+        }
+        Err(e) => cx.update(|cx| error(tr("Shortening failed"), &e, cx)),
+    }
+}
+
+/// What the browser extension was clicked for.
+pub fn from_browser(ask: crate::browser::Ask, cx: &mut App) {
+    use crate::browser::Ask;
+    if uploads_off(cx) {
+        return;
+    }
+    let task_no = Task::current_or_new();
+    match ask {
+        Ask::UploadText(text) => upload_text(text, None, cx),
+        Ask::Shorten(url) => {
+            let task = AppState::config(cx).task_for(None);
+            task_no.spawn(cx, async move |cx| shorten_and_copy(url, &task, cx).await).detach();
+        }
+        Ask::UploadLink(url) => {
+            let settings = AppState::config(cx).upload.clone();
+            task_no
+                .spawn(cx, async move |cx| {
+                    let r = cx.background_spawn(task_no.follow(async move { crate::ui::tools::download(&url, &settings, &Default::default()) })).await;
+                    cx.update(|cx| match r {
+                        Ok(path) => upload_files(vec![path], None, cx),
+                        Err(e) => error(tr("Download failed"), &e, cx),
+                    });
+                })
+                .detach();
+        }
+    }
+}
+
 /// Upload what was dropped on a window: files, or text.
 pub fn upload_dropped(paths: &gpui::ExternalPaths, workflow: Option<String>, cx: &mut App) {
     if !paths.paths().is_empty() {
@@ -2642,17 +2685,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                 let trimmed = t.trim().to_string();
                 let is_url = url_like(&trimmed);
                 if is_url && shorten_urls {
-                    match shorten(trimmed.clone(), &task, cx).await {
-                        Ok(s) => {
-                            record_short_link(&trimmed, &s, &task, cx).await;
-                            let s2 = s.url.clone();
-                            if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(s2) }).await {
-                                log::warn!("{task_no}the short link was not copied: {e:#}");
-                            }
-                            cx.update(|cx| notify_text_for(&task, tr("Short URL copied"), s.url, cx));
-                        }
-                        Err(e) => cx.update(|cx| error(tr("Shortening failed"), &e, cx)),
-                    }
+                    shorten_and_copy(trimmed, &task, cx).await;
                 } else if !trimmed.is_empty() && text_as_file {
                     // "Upload clipboard text as a file": to the file destination, as a .txt.
                     let (entry, data) = headless::text_file_upload(t);

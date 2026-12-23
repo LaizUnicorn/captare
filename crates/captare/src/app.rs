@@ -123,6 +123,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         })
         .detach();
         crate::shell_integration::repair(cx);
+        // Also for a browser that is new, or Captare in another place.
+        if AppState::config(cx).general.browser_extension && crate::browser::supported() {
+            cx.background_spawn(async { crate::trail::failed("cannot set up the browser extension", crate::browser::set(true)) }).detach();
+        }
 
         // Only now: a second copy that just hands over a command isn't a run of its own.
         let last_run = crate::crash::begin(&about);
@@ -196,19 +200,15 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         match initial {
             Some(c) => commands.from("the command line").send(c),
             None if first_run => {
-                // After an update the window comes to the front, unless the user is busy
-                // in another app: then it opens behind it and a notification says so.
+                // After an update the window comes to the front, also when the user went on
+                // working while it was installed: they asked for it. Only a full-screen
+                // program (a game, a presentation) keeps its place; a notification then
+                // says where the window is.
                 let updated = crate::updater::updated_from().is_some();
                 crate::updater::mark_first_run_done();
-                #[cfg(windows)]
-                let busy = updated && captare_capture::user_busy(30);
-                #[cfg(not(windows))]
-                let busy = {
-                    let _ = updated;
-                    false
-                };
+                let busy = updated && ui::toast::fullscreen_in_front();
                 if busy {
-                    log::debug!("another program is in use: the window opens behind it");
+                    log::debug!("a full-screen program is in front: the window opens behind it");
                     ui::main_window::open_next_behind();
                     #[cfg(windows)]
                     ui::main_window::keep_behind(captare_capture::foreground_window(), cx);
@@ -220,7 +220,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                 }
                 commands.send(Command::ShowMain { page: None });
                 if !busy {
-                    ui::main_window::bring_to_front_when_open(cx);
+                    ui::main_window::bring_to_front_when_open(updated, cx);
                 }
             }
             // `--background` (autostart) opens no window while a tray icon can appear; if
@@ -233,7 +233,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             // Opened by the user: in front of the other windows.
             None if !start_in_tray || !has_tray => {
                 commands.send(Command::ShowMain { page: None });
-                ui::main_window::bring_to_front_when_open(cx);
+                ui::main_window::bring_to_front_when_open(false, cx);
             }
             None => {}
         }
@@ -834,6 +834,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
         Command::Run { action, workflow } => run_action(action, workflow, cx),
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
+        Command::FromBrowser { ask } => pipeline::from_browser(ask, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         // Decoded off the UI thread: a large picture must not freeze every window meanwhile.

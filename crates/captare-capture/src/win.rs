@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RemovePropW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     DrawIconEx, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, GA_ROOT, GetIconInfo, HCURSOR, ICONINFO, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    DI_NORMAL, GA_ROOT, GetIconInfo, HCURSOR, ICONINFO, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     GetClientRect, GetWindowRect, GWL_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZE,
 };
 
@@ -906,19 +906,12 @@ pub fn frameless_window(hwnd: isize) {
     }
 }
 
-/// Whether the user is busy in another app right now: keyboard or mouse input in the
-/// last `idle_secs` seconds, or a full-screen app (a game, a presentation, a video) in
-/// front. A window that opens by itself then should not take the focus.
-pub fn user_busy(idle_secs: u32) -> bool {
-    use windows::Win32::System::SystemInformation::GetTickCount;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+/// A full-screen program (game, video, presentation) is in front. A window that opens by
+/// itself then should not take the focus.
+pub fn fullscreen_in_front() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
     // SAFETY: out-structs that live for the calls; window handles are only queried.
     unsafe {
-        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        if GetLastInputInfo(&mut li).as_bool() && GetTickCount().wrapping_sub(li.dwTime) < idle_secs.saturating_mul(1000) {
-            return true;
-        }
         let fg = GetForegroundWindow();
         if fg.0.is_null() || fg == GetShellWindow() {
             return false;
@@ -1001,11 +994,6 @@ pub fn set_topmost(hwnd: isize, on: bool) {
     }
 }
 
-/// A full-screen program (game, video, presentation) is in front.
-pub fn fullscreen_in_front() -> bool {
-    user_busy(0)
-}
-
 /// The window in front now (a raw handle; 0 for none).
 pub fn foreground_window() -> isize {
     // SAFETY: no arguments; only reads which window is in front.
@@ -1035,11 +1023,17 @@ pub fn force_foreground(hwnd: isize) {
         let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
         let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = BringWindowToTop(hwnd);
-        if !SetForegroundWindow(hwnd).as_bool() {
-            log::debug!("Windows did not bring a window to the front");
-        }
+        let done = SetForegroundWindow(hwnd).as_bool();
         if attached {
             let _ = AttachThreadInput(me, fg_thread, false);
+        }
+        if !done {
+            log::debug!("Windows did not give a window the focus");
+            // Then at least above the others, where the user sees it.
+            if is_own_window(hwnd.0 as isize) && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                set_topmost(hwnd.0 as isize, true);
+                set_topmost(hwnd.0 as isize, false);
+            }
         }
     }
 }

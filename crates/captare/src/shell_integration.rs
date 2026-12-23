@@ -28,6 +28,7 @@ pub fn uninstall() -> anyhow::Result<()> {
     #[cfg(windows)]
     {
         shell::remove_all(&std::env::current_exe()?, &places(), &crate::ui::autostart::startup())?;
+        crate::browser::set(false)?;
         captare_capture::notify::unregister_app_id()?;
     }
     Ok(())

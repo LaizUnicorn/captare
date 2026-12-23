@@ -32,6 +32,10 @@ pub enum Command {
         #[serde(default)]
         workflow: Option<String>,
     },
+    /// From the browser extension.
+    FromBrowser {
+        ask: crate::browser::Ask,
+    },
     EditImage {
         path: PathBuf,
     },
@@ -369,6 +373,11 @@ impl std::fmt::Display for Command {
             Command::UploadPaths { paths, workflow } => match &paths[..] {
                 [p] => write!(f, "upload {}{}", p.display(), wf(workflow)),
                 _ => write!(f, "upload {} files or folders{}", paths.len(), wf(workflow)),
+            },
+            Command::FromBrowser { ask } => match ask {
+                crate::browser::Ask::UploadLink(u) => write!(f, "upload {} from the browser", crate::trail::link(u)),
+                crate::browser::Ask::UploadText(t) => write!(f, "upload text from the browser ({} characters)", t.chars().count()),
+                crate::browser::Ask::Shorten(u) => write!(f, "shorten {} from the browser", crate::trail::link(u)),
             },
             Command::EditImage { path } => write!(f, "edit {}", path.display()),
             Command::PinImage { path } => write!(f, "pin {}", path.display()),

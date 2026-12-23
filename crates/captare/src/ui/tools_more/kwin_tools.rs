@@ -71,6 +71,36 @@ const TOGGLE_SCRIPT: &str = r#"
 })();
 "#;
 
+/// Brings the window of `@PID@` to the front, unless another program is full screen.
+#[cfg(target_os = "linux")]
+const ACTIVATE_SCRIPT: &str = r#"
+(function () {
+  var list = allWindows(), six = !!workspace.windowList;
+  var front = six ? workspace.activeWindow : workspace.activeClient;
+  if (front && front.fullScreen && front.pid !== @PID@) return report(false);
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i];
+    if (w.pid !== @PID@ || !w.normalWindow) continue;
+    if (six) workspace.activeWindow = w; else workspace.activeClient = w;
+    return report(true);
+  }
+  report(false);
+})();
+"#;
+
+/// On KDE Plasma, put Captare's window in front and give it the focus: after an update no
+/// click or launcher opened it, and KWin would only mark it in the task bar.
+#[cfg(target_os = "linux")]
+pub fn activate_own_window() {
+    if !is_kde() {
+        return;
+    }
+    match dbus::run_script(&ACTIVATE_SCRIPT.replace("@PID@", &std::process::id().to_string())) {
+        Ok(r) => log::debug!("KWin put the window in front: {r}"),
+        Err(e) => log::warn!("KWin did not put the window in front: {e:#}"),
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod dbus {
     use std::sync::atomic::{AtomicU32, Ordering};

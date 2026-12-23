@@ -129,13 +129,23 @@ pub fn open_next_behind() {
 
 /// Bring the main window to the front once it is open, even though no click opened it
 /// (the start after installing or updating, launched by the installer): Windows would
-/// otherwise only flash its taskbar button.
-pub fn bring_to_front_when_open(cx: &mut App) {
-    when_open(cx, |hwnd| {
+/// otherwise only flash its taskbar button. `restarted`: by its own update, so on Wayland
+/// without the token a launcher gives; on KDE Plasma, KWin is then asked for it.
+pub fn bring_to_front_when_open(restarted: bool, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    let executor = cx.background_executor().clone();
+    when_open(cx, move |hwnd| {
         #[cfg(windows)]
-        captare_capture::force_foreground(hwnd);
+        {
+            let _ = restarted;
+            captare_capture::force_foreground(hwnd);
+        }
         #[cfg(not(windows))]
-        let _ = hwnd;
+        let _ = (hwnd, restarted);
+        #[cfg(target_os = "linux")]
+        if restarted {
+            executor.spawn(async { crate::ui::tools_more::activate_own_window() }).detach();
+        }
     });
 }
 

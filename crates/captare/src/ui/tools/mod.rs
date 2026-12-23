@@ -550,7 +550,7 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
             anyhow::bail!("server returned HTTP {status}");
         }
         let name = current.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into());
-        let mut name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
+        let name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
         let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
         let mut body = resp.into_body().into_with_config().limit(MAX).reader();
         let (mut bytes, mut part) = (Vec::new(), [0u8; 64 * 1024]);
@@ -564,19 +564,25 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
             }
         }
         log::debug!("{}downloaded {} bytes ({})", crate::trail::current(), bytes.len(), content_type.as_deref().unwrap_or("no type"));
-        // A name without an extension ("…/image?id=3") gets one from the content, so the
-        // file is routed to the right destination (image host vs file host).
-        if std::path::Path::new(&name).extension().is_none()
-            && let Some(ext) = extension_for(&bytes, content_type.as_deref())
-        {
-            name = format!("{name}.{ext}");
-        }
-        let dir = captare_core::paths::runtime_dir().join("downloads");
-        captare_core::fsutil::ensure_private_dir(&dir)?;
-        remove_old_downloads(&dir);
-        return Ok(captare_core::fsutil::write_unique(&dir.join(name), &bytes)?);
+        return keep_download(&name, &bytes, content_type.as_deref());
     }
     anyhow::bail!("too many redirects")
+}
+
+/// Write `bytes` into the folder of [`download`]. A name without an extension
+/// ("…/image?id=3") gets one from the content, so the file is routed to the right
+/// destination (image host vs file host).
+pub(crate) fn keep_download(name: &str, bytes: &[u8], content_type: Option<&str>) -> anyhow::Result<PathBuf> {
+    let mut name = name.to_string();
+    if std::path::Path::new(&name).extension().is_none()
+        && let Some(ext) = extension_for(bytes, content_type)
+    {
+        name = format!("{name}.{ext}");
+    }
+    let dir = captare_core::paths::runtime_dir().join("downloads");
+    captare_core::fsutil::ensure_private_dir(&dir)?;
+    remove_old_downloads(&dir);
+    Ok(captare_core::fsutil::write_unique(&dir.join(name), bytes)?)
 }
 
 /// Downloads are only kept until their upload is done; on Windows and macOS the folder

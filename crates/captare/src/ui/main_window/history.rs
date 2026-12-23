@@ -1037,13 +1037,16 @@ impl MainWindow {
             }
             None => (None, None, true, false, false, None),
         };
+        let starting = player.as_ref().is_some_and(|p| p.read(cx).is_starting());
         let image_path = match (e.kind, &source) {
             _ if picture.is_some() => source.clone(),
+            _ if starting => None,
             // Almost every PNG is a still: no need to wait for the answer.
             (EntryKind::Image, Some(f)) if still || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) => Some(f.clone()),
             _ => thumb,
         };
-        // A thumbnail stands in at the full size, so nothing jumps when the playing starts.
+        // An animation's thumbnail (its first picture) stands in at the full size, so nothing
+        // jumps when the playing starts.
         let size = size.filter(|_| image_path.is_some());
         let arrow = |id: &'static str, ic: &'static str, d: i64, cx: &mut Context<Self>| {
             div()
@@ -1064,9 +1067,10 @@ impl MainWindow {
                     cx.notify();
                 }))
         };
-        let zoomable = image_path.is_some();
+        let zoomable = image_path.is_some() || starting;
         let center: gpui::AnyElement = match image_path {
             Some(p) => self.zoomable_image(p, picture, size, sf, cx),
+            None if starting => div().into_any_element(),
             None => div()
                 .flex()
                 .flex_col()

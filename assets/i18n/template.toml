@@ -220,6 +220,33 @@
 # crates/captare/src/backup.rs
 "Backup Made" = "Backup Made"
 
+# crates/captare/src/browser.rs
+"Only web links (http and https) can be sent to Captare" = "Only web links (http and https) can be sent to Captare"
+
+# crates/captare/src/browser.rs
+"This picture can't be read from the page" = "This picture can't be read from the page"
+
+# crates/captare/src/browser.rs
+"Upload pictures, links and text with the Captare app" = "Upload pictures, links and text with the Captare app"
+
+# crates/captare/src/browser.rs, crates/captare/src/shell_integration.rs
+"Upload with Captare" = "Upload with Captare"
+
+# crates/captare/src/browser.rs
+"Upload Text with Captare" = "Upload Text with Captare"
+
+# crates/captare/src/browser.rs
+"Upload Linked File with Captare" = "Upload Linked File with Captare"
+
+# crates/captare/src/browser.rs
+"Shorten Link with Captare" = "Shorten Link with Captare"
+
+# crates/captare/src/browser.rs
+"Shorten Page Link with Captare" = "Shorten Page Link with Captare"
+
+# crates/captare/src/browser.rs
+"Captare was not found. Turn on Browser Extension in its settings again." = "Captare was not found. Turn on Browser Extension in its settings again."
+
 # crates/captare/src/deleting.rs
 "The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings."
 
@@ -924,6 +951,15 @@
 "Larger than {limit} MB. The limit can be changed in Settings." = "Larger than {limit} MB. The limit can be changed in Settings."
 
 # crates/captare/src/pipeline.rs
+"Short URL copied" = "Short URL copied"
+
+# crates/captare/src/pipeline.rs
+"Shortening failed" = "Shortening failed"
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/entry_menu.rs
+"Download failed" = "Download failed"
+
+# crates/captare/src/pipeline.rs
 "An image" = "An image"
 
 # crates/captare/src/pipeline.rs
@@ -934,12 +970,6 @@
 
 # crates/captare/src/pipeline.rs
 "Clipboard image unreadable" = "Clipboard image unreadable"
-
-# crates/captare/src/pipeline.rs
-"Short URL copied" = "Short URL copied"
-
-# crates/captare/src/pipeline.rs
-"Shortening failed" = "Shortening failed"
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/tools/mod.rs
 "Clipboard is empty" = "Clipboard is empty"
@@ -1018,9 +1048,6 @@
 
 # crates/captare/src/render.rs
 "Unknown" = "Unknown"
-
-# crates/captare/src/shell_integration.rs
-"Upload with Captare" = "Upload with Captare"
 
 # crates/captare/src/shell_integration.rs
 "Edit with Captare" = "Edit with Captare"
@@ -2467,9 +2494,6 @@
 "Downloaded" = "Downloaded"
 
 # crates/captare/src/ui/entry_menu.rs
-"Download failed" = "Download failed"
-
-# crates/captare/src/ui/entry_menu.rs
 "Short link copied" = "Short link copied"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs
@@ -3031,7 +3055,7 @@
 # crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Not Active" = "Not Active"
 
-# crates/captare/src/ui/main_window/pages/about.rs
+# crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Open Folder" = "Open Folder"
 
 # crates/captare/src/ui/main_window/pages/about.rs
@@ -4506,6 +4530,24 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "The settings were not reset" = "The settings were not reset"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Browser" = "Browser"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Browser Extension" = "Browser Extension"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"\"Upload with Captare\" in the right-click menu of Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox: for pictures, videos, links and text" = "\"Upload with Captare\" in the right-click menu of Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox: for pictures, videos, links and text"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Cannot set up the browser extension" = "Cannot set up the browser extension"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Add It to the Browser" = "Add It to the Browser"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"On the browser's extensions page, turn on Developer Mode, choose Load Unpacked and pick this folder. Firefox: about:debugging > This Firefox > Load Temporary Add-on, until Firefox is closed" = "On the browser's extensions page, turn on Developer Mode, choose Load Unpacked and pick this folder. Firefox: about:debugging > This Firefox > Load Temporary Add-on, until Firefox is closed"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Show in Explorer's Right-Click Menu" = "Show in Explorer's Right-Click Menu"

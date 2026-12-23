@@ -66,6 +66,8 @@ pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::chann
 }
 
 pub use crate::ui::tools_remote::analyze_image;
+#[cfg(target_os = "linux")]
+pub use kwin_tools::activate_own_window;
 pub use kwin_tools::mark_mouse_while_recording;
 
 // ---------------------------------------------------------------------------------------

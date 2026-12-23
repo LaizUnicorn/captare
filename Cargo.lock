@@ -1210,6 +1210,7 @@ version = "0.1.33"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base64 0.22.1",
  "captare-capture",
  "captare-core",
  "captare-image",

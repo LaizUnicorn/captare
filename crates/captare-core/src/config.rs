@@ -434,6 +434,8 @@ pub struct General {
     /// opens the window). Named `start_in_tray` so the `start_minimized = true` that builds
     /// with it on by default wrote is ignored.
     pub start_in_tray: bool,
+    /// The browser extension may start Captare and hand it links, text and pictures.
+    pub browser_extension: bool,
     /// Closing the main window keeps Captare running in the tray; off, it quits.
     pub close_to_tray: bool,
     /// Look for a new release once a day (the app offers to install it).
@@ -610,6 +612,7 @@ impl Default for General {
             show_tray_icon: true,
             sidebar_logo: false,
             start_in_tray: false,
+            browser_extension: false,
             delete_to_trash: true,
             remember_window_size: true,
             remember_window_position: true,

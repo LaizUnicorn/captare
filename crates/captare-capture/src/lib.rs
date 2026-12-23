@@ -52,7 +52,7 @@ pub use util::WakePipe;
 #[cfg(windows)]
 pub use win::{
     WorkArea, activate_window, animations_enabled, cursor_logical, exclude_from_capture, force_foreground, foreground_window, frameless_window, fullscreen_in_front, is_elevated, key_for_symbol, light_taskbar, logical_unit, passive_frame, passive_overlay, pressed_special_key, print_file, raise_overlay, move_and_size, run_elevated, scroll_area, set_topmost, toast_window,
-    mark_mouse, marking_mouse, set_above, set_borderless, user_busy, window_frame, window_parts, window_with_alpha, work_areas,
+    mark_mouse, marking_mouse, set_above, set_borderless, window_frame, window_parts, window_with_alpha, work_areas,
 };
 
 /// Pointer position in global logical coordinates, where the desktop tells it (KDE,

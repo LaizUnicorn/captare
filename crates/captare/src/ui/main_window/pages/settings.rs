@@ -711,6 +711,9 @@ impl MainWindow {
         if captare_capture::shell::supported() {
             cards.push(shell_settings(t));
         }
+        if crate::browser::supported() {
+            cards.push(browser_settings(AppState::config(cx).general.browser_extension, t));
+        }
         cards.push(
             card(Some(tr("Files")), t)
                 .child(row(
@@ -1243,6 +1246,38 @@ fn save_copy(c: &Config, dir: &std::path::Path) -> anyhow::Result<std::path::Pat
     Ok(path)
 }
 
+/// The browser extension: on and off, and how to add it.
+fn browser_settings(on: bool, t: &Theme) -> Rows {
+    card(Some(tr("Browser")), t)
+        .child(row(
+            tr("Browser Extension"),
+            Some(tr("\"Upload with Captare\" in the right-click menu of Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox: for pictures, videos, links and text")),
+            switch("browser-extension", on, t).on_click(move |_, _, cx| {
+                cx.spawn(async move |cx| {
+                    let r = cx.background_spawn(async move { crate::browser::set(!on) }).await;
+                    cx.update(|cx| match r {
+                        Ok(()) => {
+                            AppState::update_config(cx, |c| c.general.browser_extension = !on);
+                            cx.refresh_windows();
+                        }
+                        Err(e) => crate::pipeline::error(tr("Cannot set up the browser extension"), &e, cx),
+                    });
+                })
+                .detach();
+            }),
+            t,
+        ))
+        .when(on, |c| {
+            c.child(row(
+                tr("Add It to the Browser"),
+                Some(tr("On the browser's extensions page, turn on Developer Mode, choose Load Unpacked and pick this folder. Firefox: about:debugging > This Firefox > Load Temporary Add-on, until Firefox is closed")),
+                icon_text_button("browser-folder", "folder", tr("Open Folder"), ButtonKind::Normal, t)
+                    .on_click(|_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: crate::browser::folder() })),
+                t,
+            ))
+        })
+}
+
 /// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
 fn shell_settings(t: &Theme) -> Rows {
     use crate::i18n::n_;
@@ -1329,7 +1364,7 @@ fn file_manager_label(id: &str) -> String {
 
 /// The groups of cards on the Settings page, by their (English) titles.
 const SECTIONS: [(&str, &[&str]); 4] = [
-    (crate::i18n::n_("General"), &[crate::i18n::n_("General"), crate::i18n::n_("Updates"), crate::i18n::n_("Tray Icon"), crate::i18n::n_("Actions Toolbar"), crate::i18n::n_("Windows Integration"), crate::i18n::n_("Files"), crate::i18n::n_("Debug Log")]),
+    (crate::i18n::n_("General"), &[crate::i18n::n_("General"), crate::i18n::n_("Updates"), crate::i18n::n_("Tray Icon"), crate::i18n::n_("Actions Toolbar"), crate::i18n::n_("Windows Integration"), crate::i18n::n_("Browser"), crate::i18n::n_("Files"), crate::i18n::n_("Debug Log")]),
     (crate::i18n::n_("Capture"), &[crate::i18n::n_("Capture")]),
     (crate::i18n::n_("Uploads"), &[crate::i18n::n_("Uploads & Privacy")]),
     (crate::i18n::n_("History & Storage"), &[crate::i18n::n_("History"), crate::i18n::n_("Archive"), crate::i18n::n_("Backup"), crate::i18n::n_("Export and Import")]),
