@@ -833,7 +833,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
     let logical = match (opts.region, &opts.monitor) {
         (Some(r), _) => on_screen(&layout, r, "the region")?,
         (None, None) if opts.window => {
-            let chosen = opts.window_id.as_ref().and_then(|id| super::super::linux::x11::X11Backend::new().ok()?.windows().ok()?.into_iter().find(|w| w.id == *id));
+            let chosen = opts.window_id.as_ref().and_then(|id| super::super::linux::x11::X11Backend::new().ok()?.windows_list().ok()?.into_iter().find(|w| w.id == *id));
             let w = chosen.map_or_else(super::super::linux::active_window, |w| Ok(Some(w)))?.ok_or_else(|| anyhow!("the window manager reports no active window (_NET_ACTIVE_WINDOW)"))?;
             w.logical
         }
@@ -885,7 +885,7 @@ mod tests {
     }
 
     fn plan(source: Source, format: VideoFormat, codec: VideoCodec) -> Plan {
-        Plan { source, codec, format, fps: 30, quality: 23, cursor: true, intermediate: is_animated_image(format), upscale: Upscale::default(), output: PathBuf::from("/v/out.mp4"), log: PathBuf::from("/r/log") }
+        Plan { source, codec, format, fps: 30, quality: 23, cursor: true, intermediate: is_animated_image(format), upscale: Upscale::default(), output: PathBuf::from("/v/out.mp4"), sound: Default::default(), log: PathBuf::from("/r/log") }
     }
 
     fn args(c: &Command) -> Vec<String> {

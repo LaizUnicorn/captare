@@ -34,7 +34,7 @@ About page and, when there is an update, in the update window.
   wheel does nothing
 - Transparent Windows (Windows): a captured window keeps its see-through parts, round corners
   and shadow
-- Mouse Highlighter, Borderless Window and Keep Window Above now work on Windows. The highlighter
+- Mouse Highlighter, Borderless Window and Keep Above Others now work on Windows. The highlighter
   can run while recording only
 - By File Type, in Task Settings > Uploads: send some file types to another destination
 - Custom uploaders are made and changed in a form. The JSON is still there, one click away
