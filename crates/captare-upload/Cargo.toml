@@ -26,6 +26,7 @@ uuid.workspace = true
 rand.workspace = true
 quick-xml = "0.42"
 sha1.workspace = true
+md-5.workspace = true
 flate2 = "1"
 aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

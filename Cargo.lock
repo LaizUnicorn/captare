@@ -1421,6 +1421,7 @@ dependencies = [
  "image",
  "lettre",
  "log",
+ "md-5 0.10.6",
  "pbkdf2 0.12.2",
  "quick-xml 0.42.0",
  "rand 0.9.5",

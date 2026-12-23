@@ -9,11 +9,12 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use captare_core::config::Secrets;
 use captare_core::naming::{self, NameContext};
 
 use crate::http::{io_problem, pct, snippet};
+use crate::transfer::{self, Unfinished};
 use crate::FieldKind::*;
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
@@ -167,15 +168,6 @@ impl Uploader for Ftp {
         r.handle = crate::remote::handle([("path", Some(path.join("/")))]);
         Ok(r)
     }
-}
-
-fn data_reader(data: &UploadData) -> Result<Box<dyn Read + Send>> {
-    Ok(match data {
-        UploadData::File { path, .. } => Box::new(std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?),
-        UploadData::Bytes { data, .. } => Box::new(std::io::Cursor::new(data.as_ref().clone())),
-        UploadData::Text { text, .. } => Box::new(std::io::Cursor::new(text.clone().into_bytes())),
-        UploadData::Url(_) => bail!("cannot upload a URL over FTP"),
-    })
 }
 
 /// Reads while reporting progress and honouring cancellation.
@@ -381,10 +373,43 @@ fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user:
         }
         ftp.cwd(s).map_err(|e| anyhow!("cannot enter remote folder {s:?}: {e}"))?;
     }
-    let mut r = Progress { inner: data_reader(data)?, sent: 0, total: data.len().unwrap_or(0), ctx };
+    let server = format!("ftp {host}:{port}");
+    let unfinished = Unfinished::name(&format!("{server}/{}", segs.join("/")), file);
+    if !transfer::stores_directly(&server) {
+        match ftp_store(&mut ftp, ctx, segs, &unfinished.name, data)? {
+            Some(()) if ftp_into_place(&mut ftp, &unfinished.name, file)? => {
+                ftp_quit(&mut ftp);
+                return Ok(());
+            }
+            Some(()) => {
+                if let Err(e) = ftp.rm(&unfinished.name) {
+                    log_ftp_error("DELE", &e);
+                }
+            }
+            None => {}
+        }
+        transfer::store_directly(&server);
+    }
+    ftp_store(&mut ftp, ctx, segs, file, data)?.ok_or_else(|| anyhow!("FTP upload failed: the server refused the file"))?;
+    ftp_quit(&mut ftp);
+    Ok(())
+}
+
+/// Whether the server itself said no (the connection still works).
+fn ftp_refused(e: &suppaftp::FtpError) -> bool {
+    matches!(e, suppaftp::FtpError::UnexpectedResponse(_))
+}
+
+/// Store `data` as `name` in the current folder and check its size there. `None`: the
+/// server doesn't take a file with that name.
+fn ftp_store(ftp: &mut suppaftp::RustlsFtpStream, ctx: &UploadContext, segs: &[String], name: &str, data: &UploadData) -> Result<Option<()>> {
+    let mut r = Progress { inner: data.reader()?, sent: 0, total: data.len().unwrap_or(0), ctx };
     let start = Instant::now();
-    log::debug!("ftp: storing {file} in {:?} ({} bytes)", segs.join("/"), r.total);
-    let mut out = ftp.put_with_stream(file).inspect_err(|e| log_ftp_error("STOR", e)).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
+    log::debug!("ftp: storing {name} in {:?} ({} bytes)", segs.join("/"), r.total);
+    let mut out = match ftp.put_with_stream(name).inspect_err(|e| log_ftp_error("STOR", e)) {
+        Err(e) if ftp_refused(&e) && name.ends_with(".part") => return Ok(None),
+        out => out.map_err(|e| anyhow!("FTP upload failed: {e}"))?,
+    };
     limit_stalls(out.get_ref().get_ref(), ctx)?;
     let copied = std::io::copy(&mut r, &mut out);
     copied
@@ -394,10 +419,38 @@ fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user:
     out.finish().inspect_err(|e| log_ftp_error("end of the transfer", e)).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
     log::debug!("ftp: {} bytes stored in {} ms", r.sent, start.elapsed().as_millis());
     // SIZE is an extension: a server without it just isn't asked further.
-    let stored = ftp.size(file).inspect_err(|e| log::debug!("ftp: the server doesn't tell the size: {}", snippet(&e.to_string()))).ok();
+    let stored = ftp.size(name).inspect_err(|e| log::debug!("ftp: the server doesn't tell the size: {}", snippet(&e.to_string()))).ok();
     super::check_stored("The FTP server", Some(r.sent), stored.map(|n| n as u64))?;
-    ftp_quit(&mut ftp);
-    Ok(())
+    Ok(Some(()))
+}
+
+/// Give the finished upload `from` its name. `false`: the server can't do that; what was
+/// there is still there.
+fn ftp_into_place(ftp: &mut suppaftp::RustlsFtpStream, from: &str, to: &str) -> Result<bool> {
+    let mut rename = |a: &str, b: &str| match ftp.rename(a, b).inspect_err(|e| log_ftp_error("renaming", e)) {
+        Ok(()) => Ok(true),
+        Err(e) if ftp_refused(&e) => Ok(false),
+        Err(e) => Err(anyhow!("FTP upload failed: {e}")),
+    };
+    // Most servers replace a file of that name.
+    if rename(from, to)? {
+        return Ok(true);
+    }
+    // The others need it out of the way; it goes only once the new one is there.
+    let old = format!(".{to}.old");
+    if !rename(to, &old)? {
+        return Ok(false);
+    }
+    if rename(from, to)? {
+        if let Err(e) = ftp.rm(&old) {
+            log_ftp_error("DELE", &e);
+        }
+        return Ok(true);
+    }
+    if !rename(&old, to)? {
+        bail!("the FTP server renamed {to} to {old} but not back");
+    }
+    Ok(false)
 }
 
 /// Accepts any certificate (opt-in for self-signed FTPS servers only).
@@ -551,16 +604,89 @@ pub(crate) async fn sftp_connect(
     Ok(SftpConn { session, sftp })
 }
 
+/// `what`, unless the server says nothing for as long as an upload may stall.
+async fn limited<T>(ctx: &UploadContext<'_>, what: &str, f: impl Future<Output = T>) -> Result<T> {
+    tokio::time::timeout(crate::http::stall_timeout(ctx.settings), f).await.map_err(|_| anyhow!("SFTP: the server stopped answering ({what})"))
+}
+
+/// Write `data` into the new file `f` at `path` and check its size there.
+async fn sftp_write(ctx: &UploadContext<'_>, sftp: &russh_sftp::client::SftpSession, mut f: russh_sftp::client::fs::File, path: &str, total: u64, data: &UploadData) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let start = Instant::now();
+    log::debug!("sftp: storing {path} ({total} bytes)");
+    let mut reader = data.reader()?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut sent = 0u64;
+    loop {
+        ctx.check_cancel()?;
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        limited(ctx, "writing", f.write_all(&buf[..n])).await?.inspect_err(|e| log::debug!("sftp: transfer stopped after {sent} of {total} bytes: {e}"))?;
+        sent += n as u64;
+        (ctx.progress)(sent, total);
+    }
+    limited(ctx, "writing", f.flush()).await??;
+    // Onto the server's disk, where it can do that.
+    if let Err(e) = limited(ctx, "writing to its disk", f.sync_all()).await? {
+        log::debug!("sftp: the server can't write the file through to its disk: {e}");
+    }
+    limited(ctx, "closing the file", f.shutdown()).await??;
+    let stored = limited(ctx, "reading the size", sftp.metadata(path)).await?;
+    let stored = stored.inspect_err(|e| log::debug!("sftp: the server doesn't tell the size: {e}")).ok().and_then(|m| m.size);
+    super::check_stored("The SFTP server", Some(sent), stored)?;
+    log::debug!("sftp: {sent} bytes stored in {} ms", start.elapsed().as_millis());
+    Ok(())
+}
+
+/// Give the finished upload `from` its name. `false`: the server can't do that; what was
+/// there is still there.
+async fn sftp_into_place(ctx: &UploadContext<'_>, sftp: &russh_sftp::client::SftpSession, from: &str, to: &str, old: &str) -> Result<bool> {
+    use russh_sftp::client::error::Error::Status;
+    // In one step, replacing a file of that name.
+    match limited(ctx, "renaming", sftp.posix_rename(from, to)).await? {
+        Ok(true) => return Ok(true),
+        Ok(false) | Err(Status(_)) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let rename = async |a: &str, b: &str| -> Result<bool> {
+        match limited(ctx, "renaming", sftp.rename(a, b)).await? {
+            Ok(()) => Ok(true),
+            Err(Status(s)) => {
+                log::debug!("sftp: renaming {a} to {b} refused: {}", s.error_message);
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
+        }
+    };
+    if rename(from, to).await? {
+        return Ok(true);
+    }
+    // A file of that name is in the way; it goes only once the new one is there.
+    if !rename(to, old).await? {
+        return Ok(false);
+    }
+    if rename(from, to).await? {
+        if let Err(e) = limited(ctx, "removing the older file", sftp.remove_file(old)).await? {
+            log::debug!("sftp: {old} stays: {e}");
+        }
+        return Ok(true);
+    }
+    if !rename(old, to).await? {
+        bail!("the SFTP server renamed {to} to {old} but not back");
+    }
+    Ok(false)
+}
+
 /// Upload over SFTP. Returns the server fingerprint when it was not pinned yet.
 fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[String], file: &str, data: &UploadData) -> Result<Option<String>> {
     let pinned = pinned_host_key(ctx);
     let seen = Arc::new(std::sync::Mutex::new(None));
     let total = data.len().unwrap_or(0);
-    let mut reader = data_reader(data)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let seen2 = seen.clone();
     rt.block_on(async move {
-        use tokio::io::AsyncWriteExt;
         let conn = sftp_connect(ctx, host, port, user, seen2).await?;
         let sftp = &conn.sftp;
         let mut dir = String::from(if is_absolute(ctx.options) { "" } else { "." });
@@ -576,25 +702,32 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
             }
         }
         let target = format!("{dir}/{file}");
-        let start = Instant::now();
-        log::debug!("sftp: storing {target} ({total} bytes)");
-        let mut f = sftp.create(&target).await.map_err(|e| anyhow!("cannot create {target}: {e}"))?;
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut sent = 0u64;
-        loop {
-            ctx.check_cancel()?;
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+        let server = format!("sftp {host}:{port}");
+        let unfinished = Unfinished::name(&format!("{server}/{dir}"), file);
+        let mut done = false;
+        if !transfer::stores_directly(&server) {
+            let part = format!("{dir}/{}", unfinished.name);
+            match limited(ctx, "creating the file", sftp.create(&part)).await? {
+                Ok(f) => {
+                    let sent = sftp_write(ctx, sftp, f, &part, total, data).await;
+                    if sent.is_ok() {
+                        done = sftp_into_place(ctx, sftp, &part, &target, &format!("{dir}/.{file}.old")).await?;
+                    }
+                    if !done && let Ok(Err(e)) = limited(ctx, "removing the unfinished file", sftp.remove_file(&part)).await {
+                        log::debug!("sftp: {part} stays: {e}");
+                    }
+                    sent?;
+                }
+                Err(e) => log::debug!("sftp: cannot create {part}: {e}"),
             }
-            f.write_all(&buf[..n]).await.inspect_err(|e| log::debug!("sftp: transfer stopped after {sent} of {total} bytes: {e}"))?;
-            sent += n as u64;
-            (ctx.progress)(sent, total);
+            if !done {
+                transfer::store_directly(&server);
+            }
         }
-        f.shutdown().await?;
-        let stored = sftp.metadata(&target).await.inspect_err(|e| log::debug!("sftp: the server doesn't tell the size: {e}")).ok().and_then(|m| m.size);
-        super::check_stored("The SFTP server", Some(sent), stored)?;
-        log::debug!("sftp: {sent} bytes stored in {} ms", start.elapsed().as_millis());
+        if !done {
+            let f = limited(ctx, "creating the file", sftp.create(&target)).await?.map_err(|e| anyhow!("cannot create {target}: {e}"))?;
+            sftp_write(ctx, sftp, f, &target, total, data).await?;
+        }
         conn.close().await;
         Ok::<(), anyhow::Error>(())
     })?;
@@ -605,6 +738,7 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn url_building() {
@@ -657,7 +791,22 @@ mod tests {
         assert_eq!(std::fs::read(std::path::Path::new(v[3]).join("a/127.0.0.1/s.png")).unwrap(), b"SFTP DATA");
         // Pinned key accepted; a different pinned key is refused.
         env.secrets.set("ftp.host_key", pinned);
-        assert!(Ftp.upload(&env.ctx(), &data).unwrap().updated_secrets.is_empty());
+        let folder = std::path::Path::new(v[3]).join("a/127.0.0.1");
+        for new in ["SECOND, LONGER DATA", "3rd"] {
+            let data = UploadData::Text { text: new.into(), name: "s.png".into() };
+            assert!(Ftp.upload(&env.ctx(), &data).unwrap().updated_secrets.is_empty());
+            assert_eq!(std::fs::read_to_string(folder.join("s.png")).unwrap(), new);
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing beside it");
+        }
+        // Stopped halfway: the older file is untouched.
+        let half = AtomicBool::new(false);
+        let stop = |sent: u64, _: u64| half.store(sent > 0, std::sync::atomic::Ordering::Relaxed);
+        let big = UploadData::Bytes { data: Arc::new(vec![7; 1 << 20]), name: "s.png".into(), mime: "image/png".into() };
+        assert!(Ftp.upload(&UploadContext { progress: &stop, cancel: &half, ..env.ctx() }, &big).is_err());
+        if !transfer::stores_directly(&format!("sftp 127.0.0.1:{}", v[0])) {
+            assert_eq!(std::fs::read_to_string(folder.join("s.png")).unwrap(), "3rd");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing beside it");
+        }
         env.secrets.set("ftp.host_key", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         let e = format!("{:#}", Ftp.upload(&env.ctx(), &data).unwrap_err());
         assert!(e.contains("host key changed"), "{e}");
@@ -665,49 +814,104 @@ mod tests {
 
     type Session = (Vec<String>, Vec<u8>);
 
-    /// Minimal in-process FTP server for one session; sends the commands and stored bytes.
-    fn mock_ftp() -> (u16, std::sync::mpsc::Receiver<Session>) {
-        mock_ftp_telling(None)
+    /// What [`mock_ftp_with`] does differently from a usual server.
+    #[derive(Default, Clone)]
+    struct Odd {
+        /// The size it says files have.
+        size: Option<usize>,
+        /// No renaming at all.
+        no_rename: bool,
+        /// Refuses to rename onto a file that is there.
+        no_replace: bool,
+        /// Refuses names that start with a dot.
+        no_dots: bool,
+        /// The connections break after this many bytes of the file.
+        hang_up: Option<u64>,
+        /// Files that are there already.
+        files: std::collections::BTreeMap<String, Vec<u8>>,
     }
 
-    /// [`mock_ftp`] that says files have `size` bytes (`None`: the truth).
-    fn mock_ftp_telling(size: Option<usize>) -> (u16, std::sync::mpsc::Receiver<Session>) {
+    /// Minimal in-process FTP server for one session; sends the commands and the last
+    /// stored bytes.
+    fn mock_ftp() -> (u16, std::sync::mpsc::Receiver<Session>) {
+        let (port, rx) = mock_ftp_with(Odd::default());
+        let (tx, out) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((log, files)) = rx.recv() {
+                let _ = tx.send((log, files.into_values().next_back().unwrap_or_default()));
+            }
+        });
+        (port, out)
+    }
+
+    type Files = std::collections::BTreeMap<String, Vec<u8>>;
+
+    fn mock_ftp_with(odd: Odd) -> (u16, std::sync::mpsc::Receiver<(Vec<String>, Files)>) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let ctrl = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = ctrl.local_addr().unwrap().port();
-        let (tx, rx) = std::sync::mpsc::channel::<Session>();
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let (s, _) = ctrl.accept().unwrap();
             let mut w = s.try_clone().unwrap();
             let mut r = BufReader::new(s);
             let mut log = Vec::new();
-            let mut stored = Vec::new();
-            let data = TcpListener::bind("127.0.0.1:0").unwrap();
-            let dport = data.local_addr().unwrap().port();
+            let mut files = odd.files.clone();
+            let mut from = String::new();
+            let mut data = None;
             w.write_all(b"220 mock\r\n").unwrap();
             loop {
                 let mut line = String::new();
-                if r.read_line(&mut line).unwrap() == 0 {
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
                     break;
                 }
                 let cmd = line.trim_end().to_string();
                 log.push(cmd.clone());
-                let verb = cmd.split(' ').next().unwrap_or("").to_ascii_uppercase();
-                let reply = match verb.as_str() {
+                let (verb, arg) = cmd.split_once(' ').unwrap_or((&cmd, ""));
+                let arg = arg.to_string();
+                let reply = match verb.to_ascii_uppercase().as_str() {
                     "USER" => "331 pw\r\n".to_string(),
                     "PASS" => "230 ok\r\n".to_string(),
                     "TYPE" => "200 ok\r\n".to_string(),
-                    "SIZE" => format!("213 {}\r\n", size.unwrap_or(stored.len())),
+                    "SIZE" => match (odd.size, files.get(&arg)) {
+                        (Some(n), _) => format!("213 {n}\r\n"),
+                        (None, Some(f)) => format!("213 {}\r\n", f.len()),
+                        _ => "550 no such file\r\n".to_string(),
+                    },
                     "MKD" => "257 made\r\n".to_string(),
                     "CWD" => "250 ok\r\n".to_string(),
-                    "EPSV" => format!("229 Entering Extended Passive Mode (|||{dport}|)\r\n"),
+                    "EPSV" => {
+                        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+                        let port = l.local_addr().unwrap().port();
+                        data = Some(l);
+                        format!("229 Entering Extended Passive Mode (|||{port}|)\r\n")
+                    }
+                    "STOR" if odd.no_dots && arg.starts_with('.') => "553 name not allowed\r\n".to_string(),
                     "STOR" => {
                         w.write_all(b"150 go\r\n").unwrap();
-                        let (mut d, _) = data.accept().unwrap();
-                        std::io::Read::read_to_end(&mut d, &mut stored).unwrap();
+                        let (d, _) = data.take().unwrap().accept().unwrap();
+                        let mut got = Vec::new();
+                        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(d, odd.hang_up.unwrap_or(u64::MAX)), &mut got);
+                        files.insert(arg, got);
+                        if odd.hang_up.is_some() {
+                            break;
+                        }
                         "226 done\r\n".to_string()
                     }
+                    "RNFR" if odd.no_rename => "502 no\r\n".to_string(),
+                    "RNFR" if !files.contains_key(&arg) => "550 no such file\r\n".to_string(),
+                    "RNFR" => {
+                        from = arg;
+                        "350 to what\r\n".to_string()
+                    }
+                    "RNTO" if odd.no_replace && files.contains_key(&arg) => "550 exists\r\n".to_string(),
+                    "RNTO" => {
+                        let f = files.remove(&from).unwrap();
+                        files.insert(arg, f);
+                        "250 ok\r\n".to_string()
+                    }
+                    "DELE" => if files.remove(&arg).is_some() { "250 ok\r\n" } else { "550 no such file\r\n" }.to_string(),
                     "QUIT" => {
                         w.write_all(b"221 bye\r\n").unwrap();
                         break;
@@ -716,9 +920,36 @@ mod tests {
                 };
                 w.write_all(reply.as_bytes()).unwrap();
             }
-            tx.send((log, stored)).unwrap();
+            let _ = tx.send((log, files));
         });
         (port, rx)
+    }
+
+    /// What was there is replaced only by a whole file, on every kind of server.
+    #[test]
+    fn an_upload_takes_its_place_only_when_whole() {
+        let old = Files::from([("a.txt".to_string(), b"old".to_vec())]);
+        let data = UploadData::Text { text: "new text".into(), name: "a.txt".into() };
+        let up = |odd: Odd| {
+            let (port, rx) = mock_ftp_with(odd);
+            let r = Ftp.upload(&ftp_env(port, "x").ctx(), &data);
+            let (log, files) = rx.recv().unwrap();
+            (r, log, files)
+        };
+        let new = Files::from([("a.txt".to_string(), b"new text".to_vec())]);
+        for odd in [Odd::default(), Odd { no_replace: true, ..Default::default() }, Odd { no_rename: true, ..Default::default() }, Odd { no_dots: true, ..Default::default() }] {
+            for files in [old.clone(), Files::new()] {
+                let (r, log, files) = up(Odd { files, ..odd.clone() });
+                r.unwrap();
+                assert_eq!(files, new, "{log:?}");
+            }
+        }
+        // Cut short, or the connection lost: the older file is untouched.
+        for odd in [Odd { size: Some(3), ..Default::default() }, Odd { hang_up: Some(2), ..Default::default() }] {
+            let (r, log, files) = up(Odd { files: old.clone(), ..odd });
+            assert!(crate::is_retryable(&r.unwrap_err()));
+            assert_eq!(files["a.txt"], b"old", "{log:?}");
+        }
     }
 
     fn ftp_env(port: u16, subfolder: &str) -> crate::mock::Env {
@@ -746,7 +977,7 @@ mod tests {
     #[test]
     fn a_cut_off_copy_is_an_error() {
         let data = UploadData::Text { text: "12345".into(), name: "a.txt".into() };
-        let up = |size| Ftp.upload(&ftp_env(mock_ftp_telling(size).0, "x").ctx(), &data);
+        let up = |size| Ftp.upload(&ftp_env(mock_ftp_with(Odd { size, ..Default::default() }).0, "x").ctx(), &data);
         assert!(up(None).is_ok());
         let e = up(Some(3)).unwrap_err();
         assert!(format!("{e:#}").contains("3 of 5 bytes") && crate::is_retryable(&e), "{e:#}");
@@ -873,6 +1104,6 @@ mod tests {
         assert_eq!(stored, b"HELLO FTP");
         assert!(log.iter().any(|l| l == "USER bob"));
         assert!(log.iter().any(|l| l == "MKD shots") && log.iter().any(|l| l == "CWD shots"));
-        assert!(log.iter().any(|l| l == "STOR a.png"));
+        assert!(log.iter().any(|l| l == "STOR .a.png.part") && log.iter().any(|l| l == "RNTO a.png"), "{log:?}");
     }
 }

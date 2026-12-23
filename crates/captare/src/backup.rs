@@ -531,6 +531,10 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             if up.size.is_some_and(|n| n != made.size) {
                 bail!("the uploaded backup {name} has the wrong size");
             }
+            // Older backups go below: without a size to compare, it is read back first.
+            if up.size.is_none() {
+                crate::archiving_remote::same_there(env, id, up, &made.path, &work, &CANCEL).context("checking the uploaded backup")?;
+            }
             log::debug!("{name} is on {id} ({} ms)", ms(t));
             let _ = std::fs::remove_file(&made.path);
             s.name = name;

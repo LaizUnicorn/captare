@@ -135,47 +135,46 @@ impl Multipart {
     }
 
     pub fn content_length(&self) -> io::Result<u64> {
-        let mut n = 0u64;
-        for p in &self.parts {
-            n += self.part_header(p).len() as u64;
-            n += match &p.body {
-                PartBody::Bytes(b) => b.len() as u64,
-                PartBody::File(path) => std::fs::metadata(path)?.len(),
-            };
-            n += 2;
-        }
-        Ok(n + self.closing().len() as u64)
+        Ok(self.reader()?.1)
     }
 
-    /// A reader producing the encoded body. Files are opened now and streamed lazily;
-    /// each file contributes exactly the length reported by [`Self::content_length`].
-    pub fn reader(&self) -> io::Result<Box<dyn Read + Send>> {
+    /// A reader producing the encoded body, and how long that is. Files are opened now and
+    /// streamed lazily; one that is changed meanwhile is an error.
+    pub fn reader(&self) -> io::Result<(Box<dyn Read + Send>, u64)> {
         let mut q: VecDeque<Box<dyn Read + Send>> = VecDeque::new();
+        let mut len = 0;
         for p in &self.parts {
-            q.push_back(Box::new(Cursor::new(self.part_header(p).into_bytes())));
+            let head = self.part_header(p).into_bytes();
+            len += head.len() as u64 + 2;
+            q.push_back(Box::new(Cursor::new(head)));
             match &p.body {
-                PartBody::Bytes(b) => q.push_back(Box::new(Cursor::new(ArcBytes(b.clone())))),
+                PartBody::Bytes(b) => {
+                    len += b.len() as u64;
+                    q.push_back(Box::new(Cursor::new(ArcBytes(b.clone()))));
+                }
                 PartBody::File(path) => {
-                    let f = std::fs::File::open(path)?;
-                    let len = f.metadata()?.len();
-                    q.push_back(Box::new(ExactReader { inner: f.take(len), remaining: len }));
+                    let f = crate::transfer::Steady::open(path)?;
+                    len += f.left();
+                    q.push_back(Box::new(f));
                 }
             }
             q.push_back(Box::new(Cursor::new(b"\r\n".to_vec())));
         }
-        q.push_back(Box::new(Cursor::new(self.closing().into_bytes())));
-        Ok(Box::new(Chain { q }))
+        let end = self.closing().into_bytes();
+        len += end.len() as u64;
+        q.push_back(Box::new(Cursor::new(end)));
+        Ok((Box::new(Chain { q }), len))
     }
 
     /// Encode fully into memory (small bodies, tests).
     pub fn to_vec(&self) -> io::Result<Vec<u8>> {
         let mut v = Vec::new();
-        self.reader()?.read_to_end(&mut v)?;
+        self.reader()?.0.read_to_end(&mut v)?;
         Ok(v)
     }
 }
 
-struct ArcBytes(Arc<Vec<u8>>);
+pub(crate) struct ArcBytes(pub(crate) Arc<Vec<u8>>);
 impl AsRef<[u8]> for ArcBytes {
     fn as_ref(&self) -> &[u8] {
         &self.0
@@ -196,26 +195,6 @@ impl Read for Chain {
             self.q.pop_front();
         }
         Ok(0)
-    }
-}
-
-/// Errors if the file shrinks while being uploaded (Content-Length would be wrong).
-struct ExactReader<R> {
-    inner: R,
-    remaining: u64,
-}
-
-impl<R: Read> Read for ExactReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.remaining == 0 {
-            return Ok(0);
-        }
-        let n = self.inner.read(buf)?;
-        if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file changed during upload"));
-        }
-        self.remaining -= n as u64;
-        Ok(n)
     }
 }
 

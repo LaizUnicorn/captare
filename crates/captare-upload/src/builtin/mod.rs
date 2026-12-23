@@ -134,6 +134,22 @@ pub(crate) fn check_stored(service: &str, sent: Option<u64>, stored: Option<u64>
     Ok(())
 }
 
+/// The error of a service that answered `status`: refusals (4xx) are final, a busy or broken
+/// server is asked again (see [`crate::is_retryable`]).
+pub(crate) fn failed(status: u16, message: String) -> anyhow::Error {
+    crate::HttpStatus { status, message }.into()
+}
+
+/// A checksum in a service's JSON answer, in hex or base64.
+pub(crate) fn json_hash(v: &serde_json::Value) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let s = v.as_str()?;
+    if s.len() >= 32 && s.len().is_multiple_of(2) && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return hex::decode(s).ok();
+    }
+    base64::engine::general_purpose::STANDARD.decode(s).ok().filter(|h| !h.is_empty())
+}
+
 /// A size in a service's JSON answer: a number, or a number as text.
 pub(crate) fn json_size(v: &serde_json::Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))

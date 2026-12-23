@@ -15,6 +15,7 @@ pub mod share;
 pub mod sigv4;
 pub mod sxcu;
 pub mod syntax;
+pub(crate) mod transfer;
 
 #[cfg(test)]
 mod e2e;
@@ -121,11 +122,20 @@ impl UploadData {
     /// The payload as an HTTP body (streamed for files).
     pub(crate) fn as_body(&self) -> http::Body {
         match self {
-            UploadData::File { path, .. } => http::Body::File(path.clone()),
+            UploadData::File { path, .. } => http::Body::File(path.clone(), 0),
             UploadData::Bytes { data, .. } => http::Body::Bytes(data.as_ref().clone()),
             UploadData::Text { text, .. } => http::Body::Bytes(text.as_bytes().to_vec()),
             UploadData::Url(u) => http::Body::Bytes(u.as_bytes().to_vec()),
         }
+    }
+
+    /// [`Self::as_body`] without the first `from` bytes.
+    pub(crate) fn rest(&self, from: u64) -> Result<http::Body> {
+        Ok(match self {
+            UploadData::File { path, .. } => http::Body::File(path.clone(), from),
+            _ if from == 0 => self.as_body(),
+            _ => http::Body::Bytes(self.range(from, u64::MAX)?),
+        })
     }
 
     /// The same data under a random name, as the "random file names" setting asks for (a

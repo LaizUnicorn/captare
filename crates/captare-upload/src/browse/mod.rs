@@ -42,6 +42,7 @@ use local::*;
 use onedrive::*;
 use s3::*;
 use webdav::*;
+pub(crate) use webdav::webdav_size;
 use xml::*;
 
 /// The largest file a download to `dest` may be: what its disk has room for.
@@ -331,7 +332,21 @@ pub fn download(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, 
         let size = std::fs::metadata(dest).map_or("unknown size".to_string(), |m| format!("{} bytes", m.len()));
         (log::Level::Info, format!(", {size} in {}", dest.display()))
     };
-    logged(id, "downloading", path, saved, || download_inner(registry, id, ctx, path, dest))
+    logged(id, "downloading", path, saved, || {
+        let mut tries = 0;
+        loop {
+            match download_inner(registry, id, ctx, path, dest) {
+                // Over HTTP a broken download goes on by itself; FTP and SFTP begin again.
+                Err(e) if account_base(id).unwrap_or(id) == "ftp" && tries < ctx.settings.retries.min(5) && crate::is_retryable(&e) => {
+                    ctx.check_cancel()?;
+                    tries += 1;
+                    log::warn!("{id}: the download failed, trying again ({tries}/{}): {e:#}", ctx.settings.retries);
+                    crate::transfer::pause(tries, ctx.cancel)?;
+                }
+                r => return r,
+            }
+        }
+    })
 }
 
 fn download_inner(registry: &Registry, id: &str, ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {

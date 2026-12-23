@@ -1,15 +1,18 @@
 //! Self-managed storage: S3-compatible object storage, WebDAV (Nextcloud/ownCloud) and
 //! a local directory served by your own web server.
 
+use std::io::Read as _;
+
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use captare_core::config::Secrets;
 use captare_core::naming::{self, NameContext};
 use ureq::http::Method;
 
-use super::{base, json_str, need};
+use super::{base, failed, json_str, need};
 use crate::http::{pct, snippet, Request};
 use crate::sigv4::{self, Credentials};
+use crate::transfer::PartFile;
 use crate::FieldKind::*;
 use crate::{has_fields, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
@@ -147,7 +150,9 @@ impl Uploader for S3 {
         let resp = ctx.send(req)?;
         if !resp.is_success() {
             let code = crate::syntax::xml_path(&resp.body, "//Message").unwrap_or_else(|_| snippet(&resp.body));
-            bail!("S3 upload failed (HTTP {}): {code}", resp.status);
+            // Answered with 400, but only for now: too slow, or damaged on the way.
+            let again = resp.status == 400 && ["RequestTimeout", "BadDigest", "XAmzContentSHA256Mismatch", "IncompleteBody"].iter().any(|c| resp.body.contains(&format!("<Code>{c}<")));
+            return Err(failed(if again { 503 } else { resp.status }, format!("S3 upload failed (HTTP {}): {code}", resp.status)));
         }
         let public = ctx.opt("public_url");
         let expiry: u64 = ctx.opt("signed_url_expiry").trim().parse().unwrap_or(0);
@@ -220,7 +225,7 @@ impl Uploader for WebDav {
             cur = format!("{cur}/{}", pct(s));
             let r = ctx.send(Request::new(Method::from_bytes(b"MKCOL")?, cur.clone()).header("Authorization", auth.clone()))?;
             if !(r.is_success() || matches!(r.status, 405 | 409 | 301)) {
-                bail!("WebDAV: cannot create folder (HTTP {})", r.status);
+                return Err(failed(r.status, format!("WebDAV: cannot create folder (HTTP {})", r.status)));
             }
             match r.status {
                 405 | 301 => log::debug!("webdav: folder {s} exists (HTTP {})", r.status),
@@ -240,7 +245,14 @@ impl Uploader for WebDav {
                 .body(data.as_body()),
         )?;
         if !resp.is_success() {
-            bail!("WebDAV upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
+            // 423: locked for now.
+            let status = if resp.status == 423 { 503 } else { resp.status };
+            return Err(failed(status, format!("WebDAV upload failed (HTTP {}): {}", resp.status, snippet(&resp.body))));
+        }
+        match crate::browse::webdav_size(ctx, &rel) {
+            Ok(stored) => super::check_stored("The WebDAV server", data.len(), stored)?,
+            Err(e) if crate::is_cancelled(&e) => log::debug!("webdav: stopped after the file was stored"),
+            Err(e) => log::debug!("webdav: the server doesn't tell the size: {e:#}"),
         }
         log::debug!("webdav: stored {rel} (HTTP {})", resp.status);
         let server = ctx.opt("nextcloud_server");
@@ -281,25 +293,6 @@ impl Uploader for WebDav {
 }
 
 // ------------------------------------------------------------------------------ Local / shared folder
-
-/// Copy `src` into `out` with progress, stopping when the upload is cancelled.
-fn copy_file(ctx: &UploadContext, src: &std::path::Path, out: &mut std::fs::File) -> Result<u64> {
-    use std::io::{Read, Write};
-    let mut f = std::fs::File::open(src).with_context(|| format!("cannot open {}", src.display()))?;
-    let total = f.metadata()?.len();
-    let mut buf = vec![0u8; 1024 * 1024];
-    let mut done = 0;
-    loop {
-        ctx.check_cancel()?;
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            return Ok(done);
-        }
-        out.write_all(&buf[..n])?;
-        done += n as u64;
-        (ctx.progress)(done, total);
-    }
-}
 
 /// Copy into a directory (local web root, or a mounted SMB/NFS share) and build a URL.
 pub struct LocalFolder {
@@ -360,23 +353,24 @@ impl Uploader for LocalFolder {
         }
         let start = std::time::Instant::now();
         let written = match data {
-            UploadData::File { path, .. } => {
-                let (p, mut f) = captare_core::fsutil::create_unique(&target)?;
-                // To the disk before it counts as stored: a network folder that drops out or
-                // a full disk says so here.
-                let copied = copy_file(ctx, path, &mut f).and_then(|sent| {
-                    f.sync_all()?;
-                    super::check_stored(self.name, Some(sent), Some(f.metadata()?.len()))
-                });
-                if let Err(e) = copied {
-                    // Nothing half-written stays behind under the file's name.
-                    drop(f);
-                    log::debug!("{}: copying to {} stopped after {} ms", self.id, p.display(), start.elapsed().as_millis());
-                    if let Err(e) = std::fs::remove_file(&p) {
-                        log::warn!("{}: the unfinished copy {} stays behind: {e}", self.id, p.display());
+            // Under its name only once it is whole and on the disk.
+            UploadData::File { .. } => {
+                let mut part = PartFile::create(&target, u64::MAX)?;
+                let mut r = data.reader()?;
+                let total = data.len().unwrap_or(0);
+                let mut buf = vec![0u8; 1024 * 1024];
+                loop {
+                    ctx.check_cancel()?;
+                    let n = r.read(&mut buf)?;
+                    if n == 0 {
+                        break;
                     }
-                    return Err(e);
+                    part.write(&buf[..n])?;
+                    (ctx.progress)(part.written, total);
                 }
+                let sent = part.written;
+                let p = part.commit_unique()?;
+                super::check_stored(self.name, Some(sent), Some(std::fs::metadata(&p)?.len()))?;
                 p
             }
             UploadData::Bytes { data, .. } => captare_core::fsutil::write_unique(&target, data)?,
