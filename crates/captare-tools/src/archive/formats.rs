@@ -82,14 +82,21 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-/// Open a member's file and check it is still the size it was when planned.
-fn open_member(m: &Member) -> Result<File> {
-    let f = File::open(&m.path).with_context(|| format!("can't read {}", m.path.display()))?;
+/// Open a member's file and check it is still the size it was when planned. `None`: it is
+/// gone, and may be.
+fn open_member(m: &Member) -> Result<Option<File>> {
+    let f = match File::open(&m.path) {
+        Err(e) if m.may_go && e.kind() == io::ErrorKind::NotFound => {
+            log::debug!("{} is gone; left out", m.path.display());
+            return Ok(None);
+        }
+        f => f.with_context(|| format!("can't read {}", m.path.display()))?,
+    };
     let len = f.metadata()?.len();
     if len != m.size {
         bail!("{} changed while archiving", m.path.display());
     }
-    Ok(f)
+    Ok(Some(f))
 }
 
 fn finish_hash(m: &Member, r: HashRead<impl Read>) -> Result<Hashed> {
@@ -126,7 +133,8 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
             w.set_content_methods(methods);
             for m in members {
                 check_cancel(cancel)?;
-                let mut r = HashRead::new(open_member(m)?, m.size);
+                let Some(f) = open_member(m)? else { continue };
+                let mut r = HashRead::new(f, m.size);
                 // One block per file: a single file is quick to take out again.
                 w.push_archive_entry(ArchiveEntry::from_path(&m.path, m.name.clone()), Some(&mut r)).map_err(|e| anyhow!("7z: {e}"))?;
                 hashed.push(finish_hash(m, r)?);
@@ -144,6 +152,7 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
             let mut w = zip::ZipWriter::new(BufWriter::new(file));
             for m in members {
                 check_cancel(cancel)?;
+                let Some(f) = open_member(m)? else { continue };
                 let mut opts = SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Deflated)
                     .compression_level(Some(level))
@@ -153,7 +162,7 @@ pub(crate) fn write(format: ArchiveFormat, level: ArchiveLevel, password: Option
                     opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
                 }
                 w.start_file(m.name.as_str(), opts)?;
-                let mut r = HashRead::new(open_member(m)?, m.size);
+                let mut r = HashRead::new(f, m.size);
                 io::copy(&mut r, &mut w)?;
                 hashed.push(finish_hash(m, r)?);
             }
@@ -252,7 +261,7 @@ fn write_tar<W: Write>(w: W, members: &[Member], cancel: &AtomicBool, hashed: &m
     let mut b = tar::Builder::new(w);
     for m in members {
         check_cancel(cancel)?;
-        let f = open_member(m)?;
+        let Some(f) = open_member(m)? else { continue };
         let meta = f.metadata()?;
         let mut h = tar::Header::new_gnu();
         h.set_metadata(&meta);

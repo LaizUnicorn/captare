@@ -486,7 +486,7 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
         }
         let modified = SystemTime::from(e.modified.ok_or_else(|| anyhow!("{} has no date", e.name))?);
         std::fs::File::options().write(true).open(&local)?.set_modified(modified)?;
-        members.push(Member { path: local, name, size, modified });
+        members.push(Member { path: local, name, size, modified, may_go: false });
     }
     // Pick a name not taken on the destination.
     let listed = env.with(id, None, cancel, |reg, ctx| browse::list(reg, id, ctx, &g.dir.path))?;

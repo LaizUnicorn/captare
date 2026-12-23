@@ -395,6 +395,7 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                     save(&m)?;
                 }
             }
+            Err(_) if member.is_gone() => log::debug!("mirror backup: {} is gone; left out", member.name),
             Err(e) => {
                 log::log!(level(log::Level::Warn), "mirror backup: {} not sent: {e:#}", member.name);
                 errors.push(format!("{}: {e:#}", member.name));
