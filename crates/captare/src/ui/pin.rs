@@ -2,15 +2,15 @@
 //!
 //! Drag to move (compositor-driven interactive move, so it feels native), wheel to zoom,
 //! Ctrl+wheel for opacity, double-click or Esc to close, right-click for actions.
-//! On X11/Windows/macOS the window is kept above others; on Wayland the compositor
-//! decides stacking (Captare ships a KWin rule that keeps `…Captare.Pin` windows above).
+//! On X11, Windows and macOS the window is kept above others; on Wayland the compositor
+//! decides (KWin: "Keep Above Others" in the window's own menu, or a window rule).
 
 use gpui::AppContext as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, RenderImage, ScrollWheelEvent, Window, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, RenderImage, ScrollWheelEvent, Window, WindowBounds, WindowOptions, canvas, div,
     point, prelude::*, px, size,
 };
 use image::RgbaImage;
@@ -24,7 +24,9 @@ pub struct Pin {
     render: Arc<RenderImage>,
     zoom: f32,
     opacity: f32,
-    base_size: (f32, f32),
+    /// The image's size in pixels, and the least and most it can be zoomed.
+    pixels: (f32, f32),
+    zooms: (f32, f32),
     menu: bool,
     path: Option<PathBuf>,
     focus: FocusHandle,
@@ -32,8 +34,10 @@ pub struct Pin {
 
 impl Pin {
     fn set_zoom(&mut self, z: f32, window: &mut Window) {
-        self.zoom = z.clamp(0.1, 8.0);
-        window.resize(size(px(self.base_size.0 * self.zoom), px(self.base_size.1 * self.zoom)));
+        self.zoom = z.clamp(self.zooms.0, self.zooms.1);
+        // By the scale of the monitor it is on now.
+        let k = self.zoom / window.scale_factor().max(0.5);
+        window.resize(size(px(self.pixels.0 * k), px(self.pixels.1 * k)));
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -73,27 +77,40 @@ impl Pin {
         .detach();
     }
 
+    /// Annotate. A pinned file is read again, as it can have changed since: saving puts the
+    /// result in its place. A picture that is only in this pin stays pinned until the edited
+    /// one is done with, so cancelling the editor doesn't lose it.
     fn edit(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let img = (*self.image).clone();
-        let mode = match &self.path {
-            Some(p) => crate::ui::editor::EditorMode::File(p.clone()),
-            None => crate::ui::editor::EditorMode::Pipeline,
-        };
-        let rx = crate::ui::editor::open(img, mode.clone(), cx);
-        if matches!(mode, crate::ui::editor::EditorMode::Pipeline) {
-            let task = crate::state::AppState::config(cx).task.clone();
-            cx.spawn(async move |_, cx| {
-                if let Ok(Some(img)) = rx.await {
-                    let mut t = task;
-                    t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AnnotateImage);
-                    if let Err(e) = crate::pipeline::process_image(img, Default::default(), t, cx).await {
-                        cx.update(|cx| crate::pipeline::error(tr("Task failed"), &e, cx));
+        use crate::ui::editor::EditorMode;
+        let (image, path, pin) = (self.image.clone(), self.path.clone(), window.window_handle());
+        let task = crate::state::AppState::config(cx).task.clone();
+        cx.spawn(async move |_, cx| {
+            if let Some(p) = path {
+                let p2 = p.clone();
+                match cx.background_spawn(async move { captare_image::encode::open(&p2) }).await {
+                    Ok(img) => {
+                        cx.update(|cx| {
+                            drop(crate::ui::editor::open(img, EditorMode::File(p), cx));
+                            let _ = pin.update(cx, |_, w, _| w.remove_window());
+                        });
+                        return;
                     }
+                    Err(e) => log::warn!("the pinned file can't be read again, its picture is edited: {e:#}"),
                 }
-            })
-            .detach();
-        }
-        window.remove_window();
+            }
+            let rx = cx.update(|cx| crate::ui::editor::open((*image).clone(), EditorMode::Pipeline, cx));
+            if let Ok(Some(img)) = rx.await {
+                let mut t = task;
+                t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AnnotateImage);
+                match crate::pipeline::process_image(img, Default::default(), t, cx).await {
+                    Ok(_) => cx.update(|cx| {
+                        let _ = pin.update(cx, |_, w, _| w.remove_window());
+                    }),
+                    Err(e) => cx.update(|cx| crate::pipeline::error(tr("Task failed"), &e, cx)),
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -195,6 +212,12 @@ fn pin_size((iw, ih): (f32, f32), scale: f32, (maxw, maxh): (f32, f32)) -> ((f32
     (base, fit)
 }
 
+/// The least and most a pin of a `w`×`h` image can be zoomed: down to a tenth (or to what
+/// fits the screen), up to eight times (or the largest window the GPU takes).
+fn zoom_limits((w, h): (f32, f32), fit: f32) -> (f32, f32) {
+    (fit.min(0.1), (16000.0 / w.max(h).max(1.0)).clamp(fit, 8.0))
+}
+
 pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
     let (iw, ih) = (image.width() as f32, image.height() as f32);
     let display = crate::ui::window::primary_area(cx);
@@ -211,8 +234,10 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        kind: WindowKind::PopUp,
+        kind: crate::ui::window::tool_kind(),
         is_resizable: false,
+        // Tiny pictures too: Windows makes no window narrower than a title bar otherwise.
+        window_min_size: Some(size(px(1.0), px(1.0))),
         is_minimizable: false,
         focus: true,
         show: true,
@@ -240,7 +265,7 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
             log::debug!("pin opened at scale {scale}, not {guess}: resized");
             window.resize(size(px(base.0 * fit), px(base.1 * fit)));
         }
-        cx.new(|_| Pin { image: Arc::new(image), render, zoom: fit, opacity: 1.0, base_size: base, menu: false, path, focus })
+        cx.new(|_| Pin { image: Arc::new(image), render, zoom: fit, opacity: 1.0, pixels: (iw, ih), zooms: zoom_limits((iw, ih), fit), menu: false, path, focus })
     });
     match res {
         Ok(h) => {
@@ -250,7 +275,7 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
             pins.push(h.into());
             PINS.with(|p| p.borrow_mut().extend(pins));
         }
-        Err(e) => log::error!("cannot open pin window: {e:#}"),
+        Err(e) => crate::pipeline::error(tr("Cannot open the window"), &e, cx),
     }
 }
 
@@ -280,6 +305,15 @@ mod tests {
         // Too big: shrunk to fit.
         let ((w, h), fit) = pin_size((4000.0, 1000.0), 1.0, (2000.0, 800.0));
         assert_eq!((w, h, fit), (4000.0, 1000.0, 0.5));
+    }
+
+    #[test]
+    fn zooming_never_jumps_or_outgrows_the_gpu() {
+        assert_eq!(zoom_limits((800.0, 600.0), 1.0), (0.1, 8.0));
+        // A long scrolling capture that fits only at 5 %: zooming out doesn't enlarge it.
+        let (min, max) = zoom_limits((1000.0, 16000.0), 0.05);
+        assert_eq!((min, max), (0.05, 1.0));
+        assert!(zoom_limits((1000.0, 60000.0), 0.3).1 >= 0.3);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use captare_core::effects::{Anchor, ImageEffect, Rgba as CRgba};
 use captare_core::fsutil;
 use gpui::AppContext as _;
 use gpui::{
-    App, Bounds, Context, ElementId, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, ResizeEdge, Window, WindowBounds, WindowKind,
+    App, Bounds, Context, ElementId, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, ResizeEdge, Window, WindowBounds,
     WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use image::RgbaImage;
@@ -78,7 +78,7 @@ impl ExtraTool {
     }
 }
 
-use crate::ui::dialogs::{IMAGE_FILTER, VIDEO_FILTER};
+use crate::ui::dialogs::{FILM_FILTER, IMAGE_FILTER};
 
 pub fn open(tool: ExtraTool, cx: &mut App) {
     open_files(tool, vec![], cx);
@@ -119,7 +119,7 @@ pub fn open_files(tool: ExtraTool, files: Vec<PathBuf>, cx: &mut App) {
         })
     });
     if let Err(e) = res {
-        log::error!("cannot open {}: {e:#}", tool.title());
+        crate::pipeline::error(tr("Cannot open the window"), &e, cx);
     }
 }
 

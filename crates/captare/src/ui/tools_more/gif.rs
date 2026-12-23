@@ -101,7 +101,7 @@ pub(super) struct GifTrimmer {
 }
 
 pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
-    let opts = window_options(tr("GIF Trimmer"), 820.0, 700.0, (600.0, 480.0), cx);
+    let opts = window_options(tr("Animated GIF Trimmer"), 820.0, 700.0, (600.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
             let mut v = GifTrimmer::new();
@@ -239,11 +239,10 @@ impl GifTrimmer {
             let r = cx
                 .background_spawn(async move {
                     let bytes = encode_gif(&frames, &order)?;
-                    let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), &name, "GIF", "gif")? else {
+                    let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), &name, "GIF", "gif")? else {
                         return Ok(None);
                     };
-                    captare_core::fsutil::atomic_write(&path, &bytes, 0o644)?;
-                    Ok::<_, anyhow::Error>(Some((path, bytes.len())))
+                    Ok::<_, anyhow::Error>(Some((to.write(&bytes)?, bytes.len())))
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {

@@ -393,6 +393,9 @@ fn ftp_upload(ctx: &UploadContext, proto: Protocol, host: &str, port: u16, user:
     log_data_tls(out.get_mut());
     out.finish().inspect_err(|e| log_ftp_error("end of the transfer", e)).map_err(|e| anyhow!("FTP upload failed: {e}"))?;
     log::debug!("ftp: {} bytes stored in {} ms", r.sent, start.elapsed().as_millis());
+    // SIZE is an extension: a server without it just isn't asked further.
+    let stored = ftp.size(file).inspect_err(|e| log::debug!("ftp: the server doesn't tell the size: {}", snippet(&e.to_string()))).ok();
+    super::check_stored("The FTP server", Some(r.sent), stored.map(|n| n as u64))?;
     ftp_quit(&mut ftp);
     Ok(())
 }
@@ -589,6 +592,8 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
             (ctx.progress)(sent, total);
         }
         f.shutdown().await?;
+        let stored = sftp.metadata(&target).await.inspect_err(|e| log::debug!("sftp: the server doesn't tell the size: {e}")).ok().and_then(|m| m.size);
+        super::check_stored("The SFTP server", Some(sent), stored)?;
         log::debug!("sftp: {sent} bytes stored in {} ms", start.elapsed().as_millis());
         conn.close().await;
         Ok::<(), anyhow::Error>(())
@@ -662,6 +667,11 @@ mod tests {
 
     /// Minimal in-process FTP server for one session; sends the commands and stored bytes.
     fn mock_ftp() -> (u16, std::sync::mpsc::Receiver<Session>) {
+        mock_ftp_telling(None)
+    }
+
+    /// [`mock_ftp`] that says files have `size` bytes (`None`: the truth).
+    fn mock_ftp_telling(size: Option<usize>) -> (u16, std::sync::mpsc::Receiver<Session>) {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let ctrl = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -688,6 +698,7 @@ mod tests {
                     "USER" => "331 pw\r\n".to_string(),
                     "PASS" => "230 ok\r\n".to_string(),
                     "TYPE" => "200 ok\r\n".to_string(),
+                    "SIZE" => format!("213 {}\r\n", size.unwrap_or(stored.len())),
                     "MKD" => "257 made\r\n".to_string(),
                     "CWD" => "250 ok\r\n".to_string(),
                     "EPSV" => format!("229 Entering Extended Passive Mode (|||{dport}|)\r\n"),
@@ -729,6 +740,16 @@ mod tests {
         assert_eq!(Ftp.upload(&env.ctx(), &data).unwrap().url.as_deref(), Some("https://i.example/a.txt"));
         let cwd: Vec<String> = rx.recv().unwrap().0.into_iter().filter(|l| l.starts_with("CWD")).collect();
         assert_eq!(cwd, ["CWD /", "CWD srv", "CWD img"]);
+    }
+
+    /// A file the server cut short isn't uploaded, whatever it answered to the transfer.
+    #[test]
+    fn a_cut_off_copy_is_an_error() {
+        let data = UploadData::Text { text: "12345".into(), name: "a.txt".into() };
+        let up = |size| Ftp.upload(&ftp_env(mock_ftp_telling(size).0, "x").ctx(), &data);
+        assert!(up(None).is_ok());
+        let e = up(Some(3)).unwrap_err();
+        assert!(format!("{e:#}").contains("3 of 5 bytes") && crate::is_retryable(&e), "{e:#}");
     }
 
     /// A server that accepts and then says nothing (a wrong port) must not block forever.

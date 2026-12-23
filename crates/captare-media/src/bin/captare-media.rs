@@ -20,6 +20,7 @@ Usage:
   captare-media still --max-pixels N INPUT                      an AVIF/HEIF/JPEG XL/JPEG 2000 picture as BGRA to stdout (8-byte size header)
   captare-media probe INPUT                                     key=value lines: duration, width, height, fps, codec, audio
   captare-media sound --from SECS INPUT                         48 kHz stereo s16le to stdout
+                       Linux: --play 1 plays it on the default output instead
   captare-media record --source dda|gdi [--output-index N] --rect X,Y,W,H --fps F --cursor 0|1
                        --encoder x264|x265|vp9|nvidia|amd|intel --codec h264|hevc --quality Q
                        --format mp4|mp4-faststart|mkv|webm|lossless [--scale 1-4] [--scale-filter sharp|smooth] OUTPUT
@@ -317,6 +318,12 @@ fn run() -> Result<()> {
                 writeln!(out, "codec={}", a.codec)?;
             }
             writeln!(out, "audio={}", u8::from(r.audio.is_some()))?;
+        }
+        #[cfg(target_os = "linux")]
+        "sound" if args.num("play", 0.0)? != 0.0 => {
+            let mut out = captare_media::linux::speaker::Speaker::open()?;
+            captare_media::play::sound(args.input()?, args.num("from", 0.0)?.max(0.0), &stop, &mut out)?;
+            out.finish()?;
         }
         "sound" => {
             let mut out = std::io::BufWriter::with_capacity(1 << 16, stdout.lock());

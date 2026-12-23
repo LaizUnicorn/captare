@@ -7,7 +7,7 @@ impl ExtraView {
         let (title, multiple, directory, filters): (&'static str, bool, bool, crate::ui::dialogs::Filter) = match slot {
             Pick::Inputs => (tr("Choose Images"), true, false, IMAGE_FILTER),
             Pick::Single => (tr("Choose an image"), false, false, IMAGE_FILTER),
-            Pick::Video => (tr("Choose a Video"), false, false, VIDEO_FILTER),
+            Pick::Video => (tr("Choose a Video"), false, false, FILM_FILTER),
             Pick::OutDir => (tr("Choose Output Folder"), false, true, &[]),
             Pick::WatermarkImage => (tr("Choose Watermark Image"), false, false, IMAGE_FILTER),
             Pick::Compare(_) => (tr("Choose Image"), false, false, IMAGE_FILTER),
@@ -539,13 +539,12 @@ impl ExtraView {
         let name = self.files.first().and_then(|p| p.file_stem()).map(|s| format!("{}_beautified.png", s.to_string_lossy())).unwrap_or_else(|| "beautified.png".into());
         self.job(
             cx,
-            move |_, _| {
-                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save Image"), &name, "PNG", "png")? else {
+            move |cancel, _| {
+                let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save Image"), &name, "PNG", "png")? else {
                     return Ok(None);
                 };
                 let png = captare_image::encode::encode_png(&img())?;
-                fsutil::atomic_write(&path, &png, 0o644)?;
-                Ok(Some(path))
+                write_unless_cancelled(&to, &png, &cancel).map(Some)
             },
             |v, p, _| {
                 if let Some(p) = p {
@@ -600,13 +599,12 @@ impl ExtraView {
         let name = self.files.first().and_then(|p| p.file_stem()).map(|s| format!("{}.ico", s.to_string_lossy())).unwrap_or_else(|| "icon.ico".into());
         self.job(
             cx,
-            move |_, _| {
+            move |cancel, _| {
                 let bytes = encode_ico(&src, &sizes)?;
-                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save Icon"), &name, tr("Icon"), "ico")? else {
+                let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save Icon"), &name, tr("Icon"), "ico")? else {
                     return Ok(None);
                 };
-                fsutil::atomic_write(&path, &bytes, 0o644)?;
-                Ok(Some(path))
+                write_unless_cancelled(&to, &bytes, &cancel).map(Some)
             },
             |v, p, _| {
                 if let Some(p) = p {
@@ -660,10 +658,10 @@ impl ExtraView {
             cx,
             move |cancel, count| {
                 let bytes = build_gif(&files, delay, scale, looping, &cancel, &count)?;
-                let Some(path) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), "animation.gif", "GIF", "gif")? else {
+                let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), "animation.gif", "GIF", "gif")? else {
                     return Ok(None);
                 };
-                fsutil::atomic_write(&path, &bytes, 0o644)?;
+                let path = write_unless_cancelled(&to, &bytes, &cancel)?;
                 Ok(Some((path, bytes.len())))
             },
             |v, r, _| {
@@ -676,6 +674,11 @@ impl ExtraView {
 
     pub(super) fn trim(&mut self, cx: &mut Context<Self>) {
         let (Some(input), Some(info)) = (self.files.first().cloned(), self.video.as_ref()) else {
+            // None chosen, still being read, or not readable (that reason stays).
+            if self.files.is_empty() || self.status.is_empty() {
+                self.status = tr("Choose a file first").into();
+                cx.notify();
+            }
             return;
         };
         let (start, end) = (self.t_start.max(0.0), self.t_end.min(info.duration_secs.max(0.0)));
@@ -686,6 +689,7 @@ impl ExtraView {
         // Copying the streams only works for what captare-media can cut (MP4, Matroska);
         // AVI, WMV, FLV, GIF... are re-encoded instead of failing every time.
         let copy = self.copy_streams && captare_media::remux::can_copy(&input);
+        let converted = self.copy_streams && !copy;
         self.job(
             cx,
             move |cancel, _| {
@@ -710,10 +714,21 @@ impl ExtraView {
                     Ok(out)
                 }
             },
-            |v, out, cx| {
+            move |v, out, cx| {
                 v.status = trf!("Saved {path}", path = out.display());
+                if converted {
+                    v.status += &format!(" · {}", tr("This type can't be cut without converting it, so it was re-encoded."));
+                }
                 crate::ui::tools::reveal(out, cx);
             },
         );
     }
+}
+
+/// Write what a save dialog was for, unless Cancel was pressed while it was open.
+fn write_unless_cancelled(to: &crate::ui::dialogs::SaveTarget, data: &[u8], cancel: &AtomicBool) -> anyhow::Result<PathBuf> {
+    if cancel.load(Ordering::Relaxed) {
+        anyhow::bail!("cancelled");
+    }
+    to.write(data)
 }

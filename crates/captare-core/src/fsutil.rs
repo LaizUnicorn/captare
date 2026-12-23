@@ -137,6 +137,19 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     Ok(())
 }
 
+/// [`atomic_write`] over a file of the user's, which keeps its permissions (a private one
+/// isn't readable by others afterwards); a new file gets the usual ones.
+pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).map_or(0o644, |m| m.permissions().mode() & 0o777)
+    };
+    #[cfg(not(unix))]
+    let mode = 0o644;
+    atomic_write(path, data, mode)
+}
+
 /// Create (truncating any stale leftover) a private 0600 scratch file such as a
 /// download's `.part` sibling, refusing to follow a symlink planted at that path.
 pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
@@ -433,5 +446,9 @@ mod tests {
         atomic_write(&p, b"k=1", 0o600).unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read(&p).unwrap(), b"k=1");
+        // Replaced by a save: still private.
+        replace(&p, b"k=2").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&p).unwrap(), b"k=2");
     }
 }

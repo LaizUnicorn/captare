@@ -2985,7 +2985,6 @@
 "Retry Failed Uploads" = "Réessayer les envois échoués"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "Réessayer après une courte pause avant de signaler un échec"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Demander avant d'envoyer beaucoup de fichiers"
@@ -4207,7 +4206,6 @@
 "Failed: {error}" = "Échec : {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "Téléchargé, envoi en cours…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "Décoder un code QR"
@@ -4648,7 +4646,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "La sortie ICO contient les tailles 16, 32, 48 et 256 px. Les fichiers existants ne sont jamais écrasés."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "Supprime les métadonnées EXIF, GPS, appareil photo et texte en réencodant chaque image. Les copies nettoyées sont enregistrées sous <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Ajouter des images…"
@@ -4741,7 +4738,6 @@
 "GIF has no frames" = "Le GIF ne contient aucune image"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "Découpe de GIF"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "Ouvrir un GIF"
@@ -7725,3 +7721,31 @@
 "Progress Shown For" = "Durée d'affichage de la progression"
 "Seconds before it fades; it closes sooner when the work is done" = "Secondes avant le fondu ; se ferme plus tôt quand le travail est terminé"
 "{n} file under way…" = { one = "{n} fichier en cours…", other = "{n} fichiers en cours…" }
+"No text found" = "Aucun texte trouvé"
+"Captare keeps it and sends it by itself when that works again." = "Captare le garde et l'envoie de lui-même dès que cela fonctionne à nouveau."
+"It is kept in Settings, under Unsent Uploads." = "Il est gardé dans les Paramètres, sous Envois en attente."
+"Its file can't be found or read" = "Son fichier est introuvable ou illisible"
+"The custom uploader asks for something." = "L'uploader personnalisé demande quelque chose."
+"The upload was sent or discarded already." = "L'envoi a déjà été effectué ou abandonné."
+"{n} upload is still not sent" = { one = "{n} envoi n'est toujours pas effectué", other = "{n} envois ne sont toujours pas effectués" }
+"The Debug Log says why." = "Le journal de débogage indique pourquoi."
+"Unsent Uploads" = "Envois en attente"
+"Discard {n} unsent upload?" = { one = "Abandonner {n} envoi en attente ?", other = "Abandonner {n} envois en attente ?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "Ils ne seront plus envoyés. Vos propres fichiers restent où ils sont ; ce qui n'a jamais été enregistré comme fichier est perdu."
+"Cannot open the window" = "Impossible d'ouvrir la fenêtre"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "Réessayer avant de signaler un échec : après 2 secondes, puis 10, puis 30"
+"Send Failed Uploads Later" = "Envoyer plus tard les envois échoués"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "Si la connexion ou le serveur était en cause : Captare garde l'envoi et l'effectue de lui-même dès que cela fonctionne à nouveau, même après un redémarrage"
+"{n} upload failed and is kept until it is sent or discarded" = { one = "{n} envoi a échoué et est gardé jusqu'à son envoi ou son abandon", other = "{n} envois ont échoué et sont gardés jusqu'à leur envoi ou leur abandon" }
+"Send Now" = "Envoyer maintenant"
+"Discard All" = "Tout abandonner"
+"The expected hash is of another type: choose its algorithm" = "Le hachage attendu est d'un autre type : choisissez son algorithme"
+"This type can't be cut without converting it, so it was re-encoded." = "Ce type ne peut pas être coupé sans conversion, il a donc été réencodé."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} pixels, c'est trop grand pour un GIF. Choisissez une échelle plus petite."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Supprime les métadonnées EXIF, GPS, d'appareil photo et de texte. JPEG, PNG et WebP gardent leur image exacte ; les autres types sont réencodés. Les copies propres sont enregistrées sous <name>_clean.<ext>."
+"Replace {n} file?" = { one = "Remplacer {n} fichier ?", other = "Remplacer {n} fichiers ?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "Le dossier contient déjà des fichiers portant ces noms. L'envoi les remplace, et ils ne peuvent pas être récupérés."
+"Replace" = "Remplacer"
+"The folder can't be shown" = "Le dossier ne peut pas être affiché"
+"No Uploader Is Turned On" = "Aucun service d'envoi n'est activé"
+"Choose one under Destinations." = "Choisissez-en un dans Destinations."

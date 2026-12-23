@@ -102,7 +102,7 @@ impl TaskWindow {
                         let id = u.id();
                         let ready = u.is_configured(&c.uploader_options(&id), &st.secrets);
                         let name = if ready { u.name() } else { trf!("{name} (not set up)", name = u.name()) };
-                        self.choice(name, current == id, TaskGroup::Destinations, move |c| *destination(&mut c.task, k) = id.clone())
+                        self.choice(name, current == id, TaskGroup::Destinations, move |c| crate::command::switch(destination(&mut c.task, k), id.clone()))
                     })
                     .collect()
             }
@@ -206,7 +206,7 @@ impl TaskWindow {
                 .into_iter()
                 .map(|s| {
                     let id = s.id.clone();
-                    self.choice(s.name, c.share_service == id, TaskGroup::AfterUpload, move |c| c.share_service = id.clone())
+                    self.choice(s.name, c.share_service == id, TaskGroup::AfterUpload, move |c| crate::command::switch(&mut c.share_service, id.clone()))
                 })
                 .collect(),
         }

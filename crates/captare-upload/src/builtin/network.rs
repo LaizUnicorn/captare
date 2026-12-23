@@ -168,6 +168,7 @@ impl Uploader for Smb {
             if let Some(e) = err {
                 return Err(e.into());
             }
+            super::check_stored("The network share", Some(sent), Some(written))?;
             Ok::<String, anyhow::Error>(path)
         })?;
         let home = ctx.opt("http_home");

@@ -294,9 +294,22 @@ impl std::fmt::Display for UploadsDisabled {
 
 impl std::error::Error for UploadsDisabled {}
 
-/// Whether `e` is the refusal of an upload while "Disable Uploads" is on.
+/// The uploader for this kind of upload is turned off (none is chosen): nothing was sent.
+#[derive(Debug)]
+pub struct NoUploader;
+
+impl std::fmt::Display for NoUploader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no uploader is turned on for this: choose one under Destinations")
+    }
+}
+
+impl std::error::Error for NoUploader {}
+
+/// Whether `e` is the refusal of an upload while "Disable Uploads" is on, or while its
+/// uploader is turned off.
 pub fn is_disabled(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.is::<UploadsDisabled>())
+    e.chain().any(|c| c.is::<UploadsDisabled>() || c.is::<NoUploader>())
 }
 
 /// Refuse when "Disable Uploads" is on. Every upload, shortening and sharing goes

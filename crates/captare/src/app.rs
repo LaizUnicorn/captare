@@ -174,6 +174,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         crate::archiving::start(cx);
         crate::backup::start(cx);
         crate::integrity::start(cx);
+        crate::unsent::start(cx);
         crate::menu_model::refresh(cx);
         if AppState::config(cx).actions_toolbar.open_at_start {
             ui::actions_toolbar::open(cx);
@@ -832,6 +833,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RetrySave { id, save_as } => pipeline::retry_save(id, save_as, cx),
+        Command::RetryUpload { id } => crate::unsent::try_again(id, cx),
+        Command::DiscardUpload { id } => crate::unsent::discard(&id, cx),
         Command::AcceptFile { path } => crate::integrity::accept(path, cx),
         Command::CopyText { text } => {
             report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_text(text), cx);

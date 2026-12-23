@@ -13,6 +13,8 @@ pub const IMAGE_FILTER: Filter = &[(n_("Images"), &["png", "jpg", "jpeg", "webp"
 pub const INSERT_IMAGE_FILTER: Filter = &[(n_("Images"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])];
 /// Videos the converter, thumbnailer and trimmer accept.
 pub const VIDEO_FILTER: Filter = &[(n_("Videos"), &["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "gif"])];
+/// Videos the trimmer and the thumbnailer accept (a GIF has its own trimmer).
+pub const FILM_FILTER: Filter = &[(n_("Videos"), &["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv"])];
 pub const GIF_FILTER: Filter = &[("GIF", &["gif"])];
 pub const TOML_FILTER: Filter = &[("TOML", &["toml"])];
 
@@ -45,13 +47,54 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
 /// A save dialog for a file that is always written in one format (`ext`): a name typed
 /// without that extension, or with another one, gets it, so the file's name says what it
 /// holds (PNG bytes never end up in a ".jpg").
-pub fn save_file_dialog_as(title: &str, suggested_name: &str, filter_name: &str, ext: &str) -> anyhow::Result<Option<PathBuf>> {
+pub fn save_file_dialog_as(title: &str, suggested_name: &str, filter_name: &str, ext: &str) -> anyhow::Result<Option<SaveTarget>> {
     let path = save_file_dialog(title, suggested_name, &[(filter_name, &[ext])])?;
     Ok(path.map(|p| with_own_extension(p, ext)))
 }
 
-fn with_own_extension(p: PathBuf, ext: &str) -> PathBuf {
-    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) { p } else { p.with_extension(ext) }
+/// Where a save dialog's file goes.
+#[derive(Debug, PartialEq)]
+pub struct SaveTarget {
+    path: PathBuf,
+    /// The dialog's own answer: it asked before replacing a file of that name.
+    asked: bool,
+}
+
+impl SaveTarget {
+    /// The file the user chose in the dialog, under this very name.
+    pub fn chosen(path: PathBuf) -> SaveTarget {
+        SaveTarget { path, asked: true }
+    }
+
+    /// The name was changed after the dialog.
+    pub fn renamed(path: PathBuf) -> SaveTarget {
+        SaveTarget { path, asked: false }
+    }
+
+    /// Write `data` and return where it went. A file the dialog didn't ask about is never
+    /// replaced: the new one is called "name (1)" then.
+    pub fn write(&self, data: &[u8]) -> anyhow::Result<PathBuf> {
+        if self.asked {
+            captare_core::fsutil::replace(&self.path, data)?;
+            return Ok(self.path.clone());
+        }
+        Ok(captare_core::fsutil::write_unique(&self.path, data)?)
+    }
+}
+
+fn with_own_extension(p: PathBuf, ext: &str) -> SaveTarget {
+    let has = p.extension().map(|e| e.to_string_lossy().to_lowercase());
+    match has {
+        Some(e) if e == ext => SaveTarget::chosen(p),
+        // Another kind of picture: that ending goes. Anything else after a dot is part of the
+        // name ("trip 2026.12").
+        Some(e) if IMAGE_FILTER[0].1.contains(&e.as_str()) => SaveTarget::renamed(p.with_extension(ext)),
+        _ => {
+            let mut name = p.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".{ext}"));
+            SaveTarget::renamed(p.with_file_name(name))
+        }
+    }
 }
 
 /// Close the message windows opened by [`show_message`] with this heading (e.g. a hint
@@ -196,8 +239,23 @@ mod tests {
 
     #[test]
     fn a_file_saved_in_one_format_gets_its_extension() {
-        assert_eq!(with_own_extension(PathBuf::from("a/shot"), "png"), PathBuf::from("a/shot.png"));
-        assert_eq!(with_own_extension(PathBuf::from("a/shot.PNG"), "png"), PathBuf::from("a/shot.PNG"));
-        assert_eq!(with_own_extension(PathBuf::from("a/shot.jpg"), "png"), PathBuf::from("a/shot.png"));
+        assert_eq!(with_own_extension(PathBuf::from("a/shot"), "png"), SaveTarget::renamed("a/shot.png".into()));
+        assert_eq!(with_own_extension(PathBuf::from("a/shot.PNG"), "png"), SaveTarget::chosen("a/shot.PNG".into()));
+        assert_eq!(with_own_extension(PathBuf::from("a/shot.jpg"), "png"), SaveTarget::renamed("a/shot.png".into()));
+        assert_eq!(with_own_extension(PathBuf::from("a/trip 2026.12"), "png"), SaveTarget::renamed("a/trip 2026.12.png".into()));
+    }
+
+    /// The dialog asked about "photo.jpg": the "photo.png" that is there stays.
+    #[test]
+    fn a_file_the_dialog_did_not_ask_about_is_never_replaced() {
+        let d = tempfile::tempdir().unwrap();
+        let there = d.path().join("photo.png");
+        std::fs::write(&there, b"old").unwrap();
+        let p = with_own_extension(d.path().join("photo.jpg"), "png").write(b"new").unwrap();
+        assert_eq!((std::fs::read(&there).unwrap(), std::fs::read(&p).unwrap()), (b"old".to_vec(), b"new".to_vec()));
+        assert_eq!(p, d.path().join("photo (1).png"));
+        // Chosen by its own name, after the dialog's question.
+        assert_eq!(with_own_extension(there.clone(), "png").write(b"new").unwrap(), there);
+        assert_eq!(std::fs::read(&there).unwrap(), b"new");
     }
 }

@@ -305,7 +305,7 @@ fn format_of(path: &Path) -> Option<ImageFormat> {
 fn write_as(path: &Path, img: &RgbaImage, mut opts: EncodeOptions) -> anyhow::Result<PathBuf> {
     if let Some(format) = format_of(path) {
         opts.format = format;
-        captare_core::fsutil::atomic_write(path, &captare_image::encode::encode(img, &opts)?, 0o644)?;
+        captare_core::fsutil::replace(path, &captare_image::encode::encode(img, &opts)?)?;
         return Ok(path.to_path_buf());
     }
     opts.format = ImageFormat::Png;
@@ -322,7 +322,7 @@ pub(crate) fn replace_file(path: &Path, img: &RgbaImage, mut opts: EncodeOptions
     match format_of(path) {
         Some(format) if !captare_image::encode::holds_several(path) && !richer_than_8_bit(path) => {
             opts.format = format;
-            captare_core::fsutil::atomic_write(path, &captare_image::encode::encode(img, &opts)?, 0o644)?;
+            captare_core::fsutil::replace(path, &captare_image::encode::encode(img, &opts)?)?;
             Ok(path.to_path_buf())
         }
         _ => {

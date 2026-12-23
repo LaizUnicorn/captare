@@ -1230,6 +1230,9 @@ pub struct UploadSettings {
     pub copy_formats: Vec<crate::result_format::CopyFormat>,
     /// Try a failed upload again this many times (ShareX's upload retry count).
     pub retries: u32,
+    /// Keep an upload that failed because of the connection or the server, and send it
+    /// when that works again, also after a restart.
+    pub send_later: bool,
     /// Ask before uploading more files than this at once (0 = never ask).
     pub confirm_file_count: u32,
     /// Ask before uploading a file larger than this many MB (0 = never ask).
@@ -1254,6 +1257,7 @@ impl Default for UploadSettings {
             custom_uploader_guide: None,
             copy_formats: Vec::new(),
             retries: 1,
+            send_later: true,
             confirm_file_count: 10,
             confirm_file_size_mb: 0,
         }

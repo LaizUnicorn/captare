@@ -38,6 +38,7 @@ impl MainWindow {
             let c = AppState::config(cx);
             (c.general.clone(), c.capture.clone(), c.upload.clone(), c.history.clone())
         };
+        let unsent = crate::unsent::count();
         let update_time_ok = crate::updater::parse_check_time(&general.update_check_time).is_some();
         let update_time = self.bound_text("update-time", general.update_check_time.clone(), "00:00", |c, v| c.general.update_check_time = v.trim().to_string(), window, cx);
         let ent = cx.entity();
@@ -442,7 +443,7 @@ impl MainWindow {
                 ))
                 .child(row(
                     tr("Retry Failed Uploads"),
-                    Some(tr("Try again after a short pause before reporting a failure")),
+                    Some(tr("Try again before reporting a failure: after 2 seconds, then 10, then 30")),
                     segmented(
                         "retries",
                         &[(0u32, tr("Off")), (1, "1×"), (2, "2×"), (3, "3×")],
@@ -455,6 +456,28 @@ impl MainWindow {
                     ),
                     t,
                 ))
+                .child(row(
+                    tr("Send Failed Uploads Later"),
+                    Some(tr("When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart")),
+                    switch("send-later", upload.send_later, t).on_click(|_, _, cx| {
+                        AppState::update_config(cx, |c| c.upload.send_later = !c.upload.send_later);
+                        crate::unsent::plan(cx);
+                        cx.refresh_windows();
+                    }),
+                    t,
+                ))
+                .when(unsent > 0, |c| {
+                    c.child(row(
+                        tr("Unsent Uploads"),
+                        Some(&trn!("{n} upload failed and is kept until it is sent or discarded", "{n} uploads failed and are kept until they are sent or discarded", unsent)),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("unsent-send", tr("Send Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::unsent::send_all(cx)))
+                            .child(button("unsent-discard", tr("Discard All"), ButtonKind::Danger, t).on_click(|_, _, cx| crate::unsent::discard_all(cx))),
+                        t,
+                    ))
+                })
                 .child(row(
                     tr("Ask Before Uploading Many Files"),
                     Some(tr("When more files than this are uploaded at once")),

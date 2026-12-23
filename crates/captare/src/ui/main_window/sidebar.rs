@@ -12,20 +12,23 @@ const NO_LOGO_H: f32 = 8.0;
 const ROW_H: f32 = 34.0;
 const LIGHT_ROW_H: f32 = 28.0;
 const SEP_H: f32 = 9.0;
+/// The sections at the top whose rows are drawn at full size: what Captare does, and what
+/// happens to its results. The settings and folders after them are smaller and lighter.
+const MAIN_SECTIONS: usize = 2;
 /// Between two rows (`gap_0p5`) and below the last (`pb_2`).
 const GAP: f32 = 2.0;
 const BOTTOM: f32 = 8.0;
 
 /// How tall the window must be to show every entry, each on one line.
 pub(super) fn height(items: &[(Nav, &'static str, &'static str)], logo: bool) -> f32 {
-    let mut light = false;
+    let mut section = 0;
     let rows: f32 = items
         .iter()
         .map(|(n, ..)| {
             if matches!(n, Nav::Sep) {
-                light = true;
+                section += 1;
                 SEP_H
-            } else if light {
+            } else if section >= MAIN_SECTIONS {
                 LIGHT_ROW_H
             } else {
                 ROW_H
@@ -65,14 +68,15 @@ impl MainWindow {
             _ => None,
         };
         let mut nav = div().id("nav").flex_1().min_h_0().flex().flex_col().gap_0p5().px_2().pb_2().overflow_y_scroll().track_scroll(&self.nav_scroll);
-        let mut light = false;
+        let mut section = 0;
         let mut seen: Vec<Page> = Vec::new();
         for (i, (n, ic, label)) in nav_items(cx).into_iter().enumerate() {
             if matches!(n, Nav::Sep) {
-                light = true;
+                section += 1;
                 nav = nav.child(div().h(px(SEP_H)).flex_none().flex().items_center().px_3().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))));
                 continue;
             }
+            let light = section >= MAIN_SECTIONS;
             let sel = match &n {
                 Nav::Page(p) => {
                     let first = !seen.contains(p);

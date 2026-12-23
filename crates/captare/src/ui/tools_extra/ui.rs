@@ -267,7 +267,7 @@ impl ExtraView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(muted(tr("Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>."), &t))
+                .child(muted(tr("Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>."), &t))
                 .child(self.files_header(tr("Add Images…"), &t, cx))
                 .child(self.file_list(false, &t, cx))
                 .child(card(None, &t).child(self.output_row(&t, cx)))

@@ -140,6 +140,11 @@ pub fn compare(a: &str, b: &str) -> bool {
     a.as_bytes().ct_eq(b.as_bytes()).into()
 }
 
+/// Whether both digests are as long: those of different lengths are of different algorithms.
+pub fn same_length(a: &str, b: &str) -> bool {
+    normalize_digest(a).len() == normalize_digest(b).len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +152,8 @@ mod tests {
     #[test]
     fn vectors() {
         let d = b"abc";
+        assert!(!same_length(&hash_bytes(Algorithm::Md5, d), &hash_bytes(Algorithm::Sha256, d)));
+        assert!(same_length("AA:BB file.png", "ccdd"));
         assert_eq!(hash_bytes(Algorithm::Crc32, d), "352441c2");
         assert_eq!(hash_bytes(Algorithm::Md5, d), "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(hash_bytes(Algorithm::Sha1, d), "a9993e364706816aba3e25717850c26c9cd0d89d");

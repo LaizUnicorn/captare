@@ -185,6 +185,8 @@ fn same_step(last: Option<(&'static str, Instant)>, key: &'static str) -> bool {
 
 pub(super) struct PhotoEditor {
     path: Option<PathBuf>,
+    /// Counts the files opened, to tell a late one from the one chosen last.
+    load_gen: u64,
     source: Option<Arc<RgbaImage>>,
     base: Option<Arc<RgbaImage>>,
     edits: Edits,
@@ -293,6 +295,7 @@ impl PhotoEditor {
     fn new(done: Option<oneshot::Sender<Option<RgbaImage>>>, cx: &mut Context<Self>) -> Self {
         PhotoEditor {
             path: None,
+            load_gen: 0,
             source: None,
             base: None,
             edits: Edits::default(),
@@ -323,10 +326,15 @@ impl PhotoEditor {
 
     fn load_path(&mut self, p: PathBuf, cx: &mut Context<Self>) {
         self.status = tr("Loading…").into();
+        self.load_gen += 1;
+        let generation = self.load_gen;
         cx.spawn(async move |this, cx| {
             let p2 = p.clone();
             let r = cx.background_spawn(async move { captare_image::encode::open(&p2) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 match r {
                     Ok(img) => {
                         v.path = Some(p);

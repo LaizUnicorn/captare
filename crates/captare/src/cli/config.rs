@@ -192,7 +192,12 @@ fn check_meaning(new: &Config, key: &str, registry: &captare_upload::Registry) -
         Some(v) => v.as_str().into_iter().collect::<Vec<_>>(),
         None => vec![],
     };
+    // Empty: that uploader is turned off (a fallback can't be empty).
+    let off = !path.contains(&"fallbacks");
     for id in ids {
+        if id.is_empty() && off {
+            continue;
+        }
         if !registry.get(id).is_some_and(|u| u.kinds().contains(&kind)) {
             bail!("invalid value for `{key}`: no such destination {id:?} (see `captare destinations list`)");
         }
@@ -477,7 +482,9 @@ mod tests {
         assert!(ok("recording.fps", "60") && ok("recording.gif_fps", "10"));
         assert!(!ok("recording.fps", "0") && !ok("recording.gif_fps", "500"));
         assert!(ok("task.image_destination", "catbox") && ok("task.url_shortener", "is_gd"));
-        assert!(!ok("task.image_destination", "nope") && !ok("task.image_destination", "is_gd") && !ok("task.file_destination", ""));
+        assert!(!ok("task.image_destination", "nope") && !ok("task.image_destination", "is_gd"));
+        // Turned off.
+        assert!(ok("task.file_destination", ""));
         assert!(ok("general.play_sounds", "false"));
     }
 

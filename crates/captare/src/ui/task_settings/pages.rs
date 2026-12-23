@@ -292,7 +292,7 @@ impl TaskWindow {
 
     fn destinations(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
         let registry = AppState::get(cx).registry.clone();
-        let name = |id: &str| registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string());
+        let name = |id: &str| if id.is_empty() { tr("None").to_string() } else { registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string()) };
         let task = &c.task;
         let kinds = [
             (0u8, tr("Images"), &task.image_destination, &task.fallbacks.image),

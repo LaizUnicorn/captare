@@ -7,6 +7,15 @@ struct Ruler {
     cursor: Option<f32>,
     opacity: f32,
     focus: FocusHandle,
+    /// Its length when the last turn had to shorten it: (as it was, as shown).
+    shortened: Option<(f32, f32)>,
+}
+
+/// How long a ruler of `length` is after a turn, with `room` from its corner to the screen's
+/// edge: its buttons and grip are at the far end.
+fn turned(length: f32, shortened: Option<(f32, f32)>, room: f32) -> f32 {
+    let full = shortened.filter(|(_, shown)| (shown - length).abs() < 1.5).map_or(length, |(full, _)| full);
+    full.min(room.max(200.0))
 }
 
 pub(super) fn open_ruler(cx: &mut App) {
@@ -15,7 +24,7 @@ pub(super) fn open_ruler(cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        kind: WindowKind::PopUp,
+        kind: crate::ui::window::tool_kind(),
         is_resizable: true,
         is_minimizable: false,
         focus: true,
@@ -34,10 +43,10 @@ pub(super) fn open_ruler(cx: &mut App) {
     let res = cx.open_window(opts, |window, cx| {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        cx.new(|_| Ruler { vertical: false, cursor: None, opacity: 0.92, focus })
+        cx.new(|_| Ruler { vertical: false, cursor: None, opacity: 0.92, focus, shortened: None })
     });
     if let Err(e) = res {
-        log::error!("cannot open ruler: {e:#}");
+        crate::pipeline::error(tr("Cannot open the window"), &e, cx);
     }
 }
 
@@ -45,7 +54,17 @@ impl Ruler {
     fn toggle_orientation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vertical = !self.vertical;
         let s = window.viewport_size();
-        window.resize(size(s.height, s.width));
+        let (length, across) = if self.vertical { (s.width, s.height) } else { (s.height, s.width) };
+        // (Wayland doesn't say where a window is: the whole screen counts there.)
+        let room = window.display(cx).map(|d| (d.bounds(), window.bounds().origin)).map_or(f32::MAX, |(screen, at)| {
+            let r = if self.vertical { screen.bottom() - at.y } else { screen.right() - at.x };
+            f32::from(r) - 8.0
+        });
+        let length = f32::from(length);
+        let new = turned(length, self.shortened, room);
+        let full = turned(length, self.shortened, f32::MAX);
+        self.shortened = (new < full).then_some((full, new));
+        window.resize(if self.vertical { size(across, px(new)) } else { size(px(new), across) });
         cx.notify();
     }
 }
@@ -165,5 +184,20 @@ impl Render for Ruler {
             });
         let grip = if vertical { grip.bottom_0().left_0().w_full().h(px(6.0)) } else { grip.right_0().top_0().h_full().w(px(6.0)) };
         root.child(controls).child(grip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turned;
+
+    #[test]
+    fn a_turned_ruler_stays_on_the_screen() {
+        assert_eq!(turned(800.0, None, 1200.0), 800.0);
+        assert_eq!(turned(800.0, None, 540.0), 540.0);
+        // Turned back: as long as before, unless it was resized meanwhile.
+        assert_eq!(turned(540.0, Some((800.0, 540.0)), 1200.0), 800.0);
+        assert_eq!(turned(400.0, Some((800.0, 540.0)), 1200.0), 400.0);
+        assert_eq!(turned(800.0, None, 10.0), 200.0);
     }
 }

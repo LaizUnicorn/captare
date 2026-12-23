@@ -25,6 +25,8 @@ use crate::i18n::tr;
 use crate::state::AppState;
 use crate::trail::{self, Task, ms};
 use crate::ui::overlay::{self, OverlayMode, QuickAction};
+use crate::ui::dialogs::SaveTarget;
+use crate::unsent::{Afterwards, upload_or_keep};
 
 /// Metadata carried along with a captured image.
 #[derive(Clone, Default)]
@@ -204,6 +206,17 @@ pub fn uploads_off(cx: &App) -> bool {
     off
 }
 
+/// Whether `task`'s uploader for `kind` is turned off, and say so (for an upload the user
+/// asked for; captures just aren't uploaded).
+pub fn uploader_off(task: &TaskSettings, kind: DataKind, cx: &App) -> bool {
+    let off = headless::destination(task, kind).is_empty();
+    if off {
+        log::info!("not uploaded: no {kind:?} uploader is turned on");
+        notify_text(tr("No Uploader Is Turned On"), tr("Choose one under Destinations."), cx);
+    }
+    off
+}
+
 /// [`notify_text`] for what a workflow's capture, recording or upload did: with the
 /// workflow's own notification switch and pop-up settings.
 pub fn notify_text_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, cx: &App) {
@@ -251,6 +264,14 @@ pub fn error(title: &str, err: &anyhow::Error, cx: &App) {
 fn show_error_with(title: &str, err: &anyhow::Error, actions: Vec<(Command, &str)>, cx: &App) {
     play(captare_tools::sound::Sound::Error, cx);
     show_notification(title.to_string(), format!("{err:#}"), None, None, actions, true, None, cx);
+}
+
+/// The alert for upload `id`, which failed and is kept (see [`crate::unsent`]): until
+/// [`crate::ui::toast::done`] with `pop`.
+pub fn alert_unsent(id: &str, body: String, pop: u64, own: Option<&captare_core::config::NotificationSettings>, cx: &App) {
+    play(captare_tools::sound::Sound::Error, cx);
+    let actions = vec![(Command::RetryUpload { id: id.to_string() }, tr("Try Again")), (Command::DiscardUpload { id: id.to_string() }, tr("Discard"))];
+    show_notification_busy(tr("Upload failed").to_string(), body, None, None, actions, true, own, Some(pop), None, cx);
 }
 
 /// Show an error that is in the log already.
@@ -1044,7 +1065,10 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
         QuickAction::Default => {}
         QuickAction::Copy => task.after_capture = vec![T::CopyImageToClipboard],
         QuickAction::Save => task.after_capture = vec![T::SaveImageToFile, T::CopyFilePathToClipboard],
-        QuickAction::Upload => task.after_capture = vec![T::SaveImageToFile, T::UploadImage],
+        QuickAction::Upload => {
+            cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
+            task.after_capture = vec![T::SaveImageToFile, T::UploadImage]
+        }
         QuickAction::Edit => {
             task.after_capture.retain(|t| *t != T::AnnotateImage);
             task.after_capture.insert(0, T::AnnotateImage);
@@ -1080,6 +1104,9 @@ pub fn upload_image(image: RgbaImage, uploaded: impl FnOnce(&mut App) + 'static,
         return;
     }
     let mut task = AppState::config(cx).task.clone();
+    if uploader_off(&task, DataKind::Image, cx) {
+        return;
+    }
     task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
     Task::start().spawn(cx, async move |cx| {
         let r = process_image(image, CaptureMeta::default(), task, cx).await;
@@ -1138,6 +1165,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         match chosen {
             Some(tasks) => {
                 log::info!("{t}tasks chosen in the window: {tasks:?}");
+                if tasks.contains(&T::UploadImage) {
+                    cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
+                }
                 task.after_capture = tasks
             }
             None => {
@@ -1146,7 +1176,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             }
         }
     }
-    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+    if task.image_destination.is_empty() || cx.update(|cx| AppState::config(cx).upload.disabled) {
         task.after_capture = without_uploads(t, &task.after_capture);
     }
     let task = task;
@@ -1269,9 +1299,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         let chosen = cx.background_spawn(async move { crate::ui::dialogs::save_file_dialog(tr("Save Screenshot"), &suggested, &[(tr("Image"), &[ext_s.as_str()])]) }).await;
         match chosen {
             Ok(Some(p)) => {
-                let (p, format) = save_as_target(p, enc.format);
+                let (to, format) = save_as_target(p, enc.format);
                 let (bytes, img, c) = (enc.bytes.clone(), image.clone(), config.clone());
-                let p2 = p.clone();
                 let r = cx
                     .background_spawn(async move {
                         // A different extension typed in the dialog gets that format.
@@ -1284,11 +1313,11 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                                 &captare_image::encode::EncodeOptions { format, jpeg_quality: o.jpeg_quality, png_compression: o.png_compression },
                             )?)
                         };
-                        fsutil::atomic_write(&p2, &bytes, 0o644).map_err(anyhow::Error::from)
+                        to.write(&bytes)
                     })
                     .await;
                 match r {
-                    Ok(()) => {
+                    Ok(p) => {
                         log::info!("{t}saved to {} ({}), as chosen", p.display(), format.extension());
                         written.push(p.clone());
                         saved = Some(p);
@@ -1446,7 +1475,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                     if config.ocr.show_result_window {
                         crate::ui::tools::open_text_result(tr("Recognized Text"), text.clone(), cx);
                     } else {
-                        notify_text_for(&task, tr("Text recognized"), truncate(&text, 200), cx);
+                        let title = if text.trim().is_empty() { tr("No text found") } else { tr("Text recognized") };
+                        notify_text_for(&task, title, truncate(&text, 200), cx);
                     }
                 });
             }
@@ -1521,14 +1551,12 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             // No file could be written.
             None => UploadData::Bytes { data: enc.bytes.clone(), name: name.clone(), mime: enc.format.mime().to_string() },
         };
-        let result = if name.is_empty() { Err(anyhow!("upload cancelled")) } else { upload(data, DataKind::Image, &utask, cx).await };
+        let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary };
+        let result = if name.is_empty() { Err(anyhow!("upload cancelled")) } else { upload_or_keep(data, DataKind::Image, &utask, then, cx).await };
         match result {
             Ok(r) => uploaded = Some(r),
             Err(_) if name.is_empty() => {} // cancelled in the before-upload window
-            Err(e) => {
-                upload_error = Some(format!("Upload failed: {e:#}"));
-                cx.update(|cx| error(tr("Upload failed"), &e, cx));
-            }
+            Err(e) => upload_error = Some(format!("Upload failed: {e:#}")),
         }
     }
     if let Some(r) = uploaded.clone() {
@@ -1641,7 +1669,8 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
     (saved, failed)
 }
 
-/// The after-capture tasks without the upload ones ("Disable Uploads" is on).
+/// The after-capture tasks without the upload ones ("Disable Uploads" is on, or the
+/// uploader is turned off).
 fn without_uploads(t: impl std::fmt::Display, tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
     let v = AfterCaptureTask::without_uploads(tasks);
     if v != tasks {
@@ -1782,10 +1811,10 @@ fn file_needs(tasks: &[AfterCaptureTask]) -> (bool, bool) {
 
 /// The path and format for a "Save As" choice: a name typed without an extension gets
 /// the configured one; a known image extension picks that format.
-fn save_as_target(p: PathBuf, default: ImageFormat) -> (PathBuf, ImageFormat) {
+fn save_as_target(p: PathBuf, default: ImageFormat) -> (SaveTarget, ImageFormat) {
     match p.extension().map(|e| e.to_string_lossy().into_owned()) {
-        None => (p.with_extension(default.extension()), default),
-        Some(e) => (p, format_for_ext(&e).unwrap_or(default)),
+        None => (SaveTarget::renamed(p.with_extension(default.extension())), default),
+        Some(e) => (SaveTarget::chosen(p), format_for_ext(&e).unwrap_or(default)),
     }
 }
 
@@ -1871,12 +1900,19 @@ pub use crate::headless::{remove_all_thumbnails, thumbnail_path};
 
 /// Upload `data` to the task's destination for `kind`.
 pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
-    Task::current_or_new().follow(upload_now(data, kind, task, cx)).await
+    let shown = data.name().to_string();
+    Task::current_or_new().follow(upload_now(Arc::new(data), kind, task, &shown, true, cx)).await
 }
 
-async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
+/// [`upload`], as part of the current task. `shown`: its name for the user (it can be sent
+/// under a random one). `ask`: a custom uploader may ask the user something; without it,
+/// one that does counts as cancelled.
+pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &TaskSettings, shown: &str, ask: bool, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     let t = trail::current();
     let dest = headless::destination(task, kind);
+    if dest.is_empty() {
+        return Err(captare_upload::NoUploader.into());
+    }
     log::debug!("{t}{} goes to the {kind:?} destination, {dest}", headless::describe(&data));
     let (registry, chain, secrets, settings) = cx.update(|cx| {
         let st = AppState::get(cx);
@@ -1904,17 +1940,13 @@ async fn upload_now(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
     };
     let bar = cx.update(|cx| {
         let name = AppState::get(cx).registry.get(&dest).map(|u| u.name()).unwrap_or_else(|| dest.clone());
-        let what = match &data {
-            UploadData::File { name, .. } | UploadData::Bytes { name, .. } | UploadData::Text { name, .. } => name.clone(),
-            UploadData::Url(u) => u.clone(),
-        };
-        crate::ui::progress::begin(&name, &what, progress_settings(task, cx), cx)
+        crate::ui::progress::begin(&name, shown, progress_settings(task, cx), cx)
     });
     // Custom uploaders may ask the user ({inputbox}, {select}) or show text ({outputbox}).
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
         .background_spawn(t.follow(async move {
-            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, &interactor, bar))
+            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), bar))
         }))
         .await;
     cx.update(|cx| {
@@ -1939,12 +1971,12 @@ fn run_upload(
     secrets: &Secrets,
     settings: &UploadSettings,
     data: &UploadData,
-    interactor: &crate::ui::uploader_prompt::Interactor,
+    interactor: Option<&crate::ui::uploader_prompt::Interactor>,
     bar: crate::ui::progress::UploadId,
 ) -> anyhow::Result<UploadResult> {
     let cancel = CancelFlag::register();
     let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
-    let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
+    let interact = |i: captare_upload::syntax::Interaction| interactor?.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
     headless::upload_with_retries(registry, dest, &ctx, data)
 }
@@ -2000,7 +2032,7 @@ fn take_slot(running: &std::sync::atomic::AtomicU32, limit: u32) -> bool {
     running.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < limit.max(1)).then_some(n + 1)).is_ok()
 }
 
-fn upload_generation() -> u64 {
+pub(crate) fn upload_generation() -> u64 {
     UPLOAD_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
 }
 
@@ -2037,6 +2069,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     // Shortened when asked, or when it is longer than the auto-shorten length.
     let too_long = out.auto_shorten_length > 0 && r.url.as_ref().is_some_and(|u| u.chars().count() > out.auto_shorten_length as usize);
     if (has(U::ShortenUrl) || too_long)
+        && !task.url_shortener.is_empty()
         && r.short_url.is_none()
         && let Some(url) = r.url.clone()
     {
@@ -2083,6 +2116,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
             cx.update(|cx| crate::ui::tools::open_qr(u, cx));
         }
         if has(U::ShareUrl)
+            && !cx.update(|cx| AppState::config(cx).share_service.is_empty())
             && let Err(e) = share(url.clone(), cx).await
         {
             cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
@@ -2151,6 +2185,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         let device = opts.get("device_iden").and_then(|v| v.as_str()).map(str::to_string);
         (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device)
     });
+    if svc.is_empty() {
+        return Err(anyhow!("no URL sharing service is turned on: choose one under Destinations"));
+    }
     log::info!("{}sharing the link with {svc}", trail::current());
     if svc.starts_with("custom:") {
         // A custom uploader's URL sharing service: the request is the share.
@@ -2343,13 +2380,11 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                     continue;
                 }
             };
-            let result = upload(plan.data, plan.kind, &task, cx).await;
+            let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original };
+            let result = upload_or_keep(plan.data, plan.kind, &task, then, cx).await;
             f.cleanup();
-            match result {
-                Ok(r) => {
-                    after_upload(r, &task, plan.entry, cx).await;
-                }
-                Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+            if let Ok(r) = result {
+                after_upload(r, &task, plan.entry, cx).await;
             }
         }
         log::debug!("{t}all files done");
@@ -2366,11 +2401,9 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
     log::info!("{t}upload of text ({} characters){}", text.chars().count(), trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
         let (entry, data) = headless::text_upload(text);
-        match upload(data, DataKind::Text, &task, cx).await {
-            Ok(r) => {
-                after_upload(r, &task, entry, cx).await;
-            }
-            Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+        let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
+        if let Ok(r) = upload_or_keep(data, DataKind::Text, &task, then, cx).await {
+            after_upload(r, &task, entry, cx).await;
         }
     })
     .detach();
@@ -2381,12 +2414,23 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
     if uploads_off(cx) {
         return;
     }
+    cx.spawn(async move |cx| {
+        let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
+        cx.update(|cx| upload_content(content, workflow, cx));
+    })
+    .detach();
+}
+
+/// Upload `content`, read from the clipboard before (Clipboard Viewer: what it shows).
+pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::ClipboardContent>, workflow: Option<String>, cx: &mut App) {
+    if uploads_off(cx) {
+        return;
+    }
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let us = AppState::config(cx).with_task(&task).upload;
     let (shorten_urls, text_as_file) = (us.shorten_clipboard_urls, us.clipboard_text_as_file);
     let task_no = Task::start();
     task_no.spawn(cx, async move |cx| {
-        let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
         use captare_capture::clipboard::ClipboardContent as C;
         log::info!(
             "{task_no}upload from the clipboard{}: {}",
@@ -2403,6 +2447,8 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
             Ok(C::Image { data, .. }) => {
                 let img = cx.background_spawn(async move { captare_image::encode::decode(&data) }).await;
                 match img {
+                    // It stays on the clipboard.
+                    Ok(_) if cx.update(|cx| uploader_off(&task, DataKind::Image, cx)) => {}
                     Ok(img) => {
                         let mut t = task.clone();
                         t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
@@ -2432,11 +2478,9 @@ pub fn upload_clipboard(workflow: Option<String>, cx: &mut App) {
                 } else if !trimmed.is_empty() && text_as_file {
                     // "Upload clipboard text as a file": to the file destination, as a .txt.
                     let (entry, data) = headless::text_file_upload(t);
-                    match upload(data, DataKind::File, &task, cx).await {
-                        Ok(r) => {
-                            after_upload(r, &task, entry, cx).await;
-                        }
-                        Err(e) => cx.update(|cx| error(tr("Upload failed"), &e, cx)),
+                    let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
+                    if let Ok(r) = upload_or_keep(data, DataKind::File, &task, then, cx).await {
+                        after_upload(r, &task, entry, cx).await;
                     }
                 } else if !trimmed.is_empty() {
                     cx.update(|cx| upload_text(t, workflow.clone(), cx));
@@ -2467,7 +2511,8 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
 async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
     use AfterCaptureTask as T;
     let t = trail::current();
-    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+    let host = if kind == EntryKind::Image { DataKind::Image } else { DataKind::File };
+    if headless::destination(&task, host).is_empty() || cx.update(|cx| AppState::config(cx).upload.disabled) {
         task.after_capture = without_uploads(t, &task.after_capture);
     }
     let task = task;
@@ -2535,7 +2580,8 @@ async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings,
         if go {
             let mime = captare_upload::mime_for_path(&path).to_string();
             let data = UploadData::File { path: path.clone(), name, mime };
-            match upload(data, dkind, &utask, cx).await {
+            let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
+            match upload_or_keep(data, dkind, &utask, then, cx).await {
                 Ok(r) => {
                     let id = entry.id;
                     let r = after_upload(r, &task, entry, cx).await;
@@ -2552,10 +2598,7 @@ async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings,
                     out.file = Some(path).filter(|p| p.exists());
                     return out;
                 }
-                Err(e) => {
-                    out.errors.push(format!("Upload failed: {e:#}"));
-                    cx.update(|cx| error(tr("Upload failed"), &e, cx));
-                }
+                Err(e) => out.errors.push(format!("Upload failed: {e:#}")),
             }
         }
     }
@@ -2641,11 +2684,11 @@ mod tests {
     #[test]
     fn save_as_picks_format_from_extension() {
         let png = ImageFormat::Png;
-        assert_eq!(save_as_target("/x/shot".into(), png), (PathBuf::from("/x/shot.png"), png));
-        assert_eq!(save_as_target("/x/shot.JPG".into(), png), (PathBuf::from("/x/shot.JPG"), ImageFormat::Jpeg));
-        assert_eq!(save_as_target("/x/shot.webp".into(), ImageFormat::Jpeg), (PathBuf::from("/x/shot.webp"), ImageFormat::Webp));
+        assert_eq!(save_as_target("/x/shot".into(), png), (SaveTarget::renamed("/x/shot.png".into()), png));
+        assert_eq!(save_as_target("/x/shot.JPG".into(), png), (SaveTarget::chosen("/x/shot.JPG".into()), ImageFormat::Jpeg));
+        assert_eq!(save_as_target("/x/shot.webp".into(), ImageFormat::Jpeg), (SaveTarget::chosen("/x/shot.webp".into()), ImageFormat::Webp));
         // Unknown extension: the name is kept, the configured format is written.
-        assert_eq!(save_as_target("/x/shot.v2".into(), png), (PathBuf::from("/x/shot.v2"), png));
+        assert_eq!(save_as_target("/x/shot.v2".into(), png), (SaveTarget::chosen("/x/shot.v2".into()), png));
     }
 
     #[test]

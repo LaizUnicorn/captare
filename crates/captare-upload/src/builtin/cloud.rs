@@ -111,7 +111,9 @@ impl Uploader for Dropbox {
         if !resp.is_success() {
             bail!("Dropbox upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
         }
-        let stored = resp.json().ok().and_then(|m| json_str(&m, &["path_display"]).map(str::to_string)).unwrap_or_else(|| {
+        let answer = resp.json().unwrap_or_default();
+        super::check_stored("Dropbox", data.len(), super::json_size(&answer["size"]))?;
+        let stored = json_str(&answer, &["path_display"]).map(str::to_string).unwrap_or_else(|| {
             log::debug!("dropbox: the answer does not say where the file is, taking the path that was asked for");
             path.clone()
         });
@@ -263,6 +265,7 @@ impl Uploader for OneDrive {
             }
             last.ok_or_else(|| anyhow!("empty upload"))?.json()?
         };
+        super::check_stored("OneDrive", Some(size), super::json_size(&item["size"]))?;
         let id = json_str(&item, &["id"]).ok_or_else(|| anyhow!("OneDrive returned no item id"))?.to_string();
         let url = json_str(&item, &["webUrl"]).map(str::to_string);
         // "shot 1.png" when the name was taken.
@@ -379,12 +382,13 @@ impl Uploader for GoogleDrive {
         }
         let file = google_resumable(
             ctx,
-            &format!("{api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink,webContentLink"),
+            &format!("{api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,size,webViewLink,webContentLink"),
             &auth,
             &meta,
             data,
         )
         .context("Google Drive")?;
+        super::check_stored("Google Drive", data.len(), super::json_size(&file["size"]))?;
         let id = json_str(&file, &["id"]).ok_or_else(|| anyhow!("Google Drive returned no file id"))?.to_string();
         log::debug!("google_drive: stored {}, making it public: {}", if folder.trim().is_empty() { "in My Drive" } else { "in the configured folder" }, ctx.opt_bool("public", true));
         let shared = if ctx.opt_bool("public", true) {
@@ -557,6 +561,7 @@ impl Uploader for GoogleCloudStorage {
         if !r.is_success() {
             bail!("Google Cloud Storage upload failed (HTTP {}): {}", r.status, snippet(&r.body));
         }
+        super::check_stored("Google Cloud Storage", data.len(), super::json_size(&r.json().unwrap_or_default()["size"]))?;
         let enc = key.split('/').map(pct).collect::<Vec<_>>().join("/");
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("https://storage.googleapis.com/{bucket}/{enc}") } else { format!("{}/{enc}", super::base(&custom)) };
@@ -618,6 +623,7 @@ impl Uploader for BoxCom {
             bail!("Box upload failed (HTTP {}): {}", r.status, snippet(&r.body));
         }
         let v = r.json()?;
+        super::check_stored("Box", data.len(), super::json_size(&v["entries"][0]["size"]))?;
         let id = v.pointer("/entries/0/id").and_then(|x| x.as_str()).ok_or_else(|| anyhow!("Box returned no file id"))?.to_string();
         let url = Some(format!("https://app.box.com/file/{id}"));
         let mut res = UploadResult { url, host: "Box".into(), response: crate::truncate(&v.to_string(), 4096), updated_secrets: updated, ..Default::default() };

@@ -283,7 +283,7 @@ impl Uploader for WebDav {
 // ------------------------------------------------------------------------------ Local / shared folder
 
 /// Copy `src` into `out` with progress, stopping when the upload is cancelled.
-fn copy_file(ctx: &UploadContext, src: &std::path::Path, out: &mut std::fs::File) -> Result<()> {
+fn copy_file(ctx: &UploadContext, src: &std::path::Path, out: &mut std::fs::File) -> Result<u64> {
     use std::io::{Read, Write};
     let mut f = std::fs::File::open(src).with_context(|| format!("cannot open {}", src.display()))?;
     let total = f.metadata()?.len();
@@ -293,7 +293,7 @@ fn copy_file(ctx: &UploadContext, src: &std::path::Path, out: &mut std::fs::File
         ctx.check_cancel()?;
         let n = f.read(&mut buf)?;
         if n == 0 {
-            return Ok(());
+            return Ok(done);
         }
         out.write_all(&buf[..n])?;
         done += n as u64;
@@ -362,7 +362,13 @@ impl Uploader for LocalFolder {
         let written = match data {
             UploadData::File { path, .. } => {
                 let (p, mut f) = captare_core::fsutil::create_unique(&target)?;
-                if let Err(e) = copy_file(ctx, path, &mut f) {
+                // To the disk before it counts as stored: a network folder that drops out or
+                // a full disk says so here.
+                let copied = copy_file(ctx, path, &mut f).and_then(|sent| {
+                    f.sync_all()?;
+                    super::check_stored(self.name, Some(sent), Some(f.metadata()?.len()))
+                });
+                if let Err(e) = copied {
                     // Nothing half-written stays behind under the file's name.
                     drop(f);
                     log::debug!("{}: copying to {} stopped after {} ms", self.id, p.display(), start.elapsed().as_millis());

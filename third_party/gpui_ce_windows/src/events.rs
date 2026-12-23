@@ -214,6 +214,11 @@ impl WindowsWindowInner {
                 + boarder_offset.width_offset.get();
             minmax_info.ptMinTrackSize.y = min_size.height.scale(scale_factor).as_f32() as i32
                 + boarder_offset.height_offset.get();
+            // Captare: Windows' own limit is about the size of the desktop. A window only
+            // the program resizes (a pinned picture, zoomed in) gets the size it asks for.
+            if !self.is_resizable {
+                minmax_info.ptMaxTrackSize = POINT { x: 32_000, y: 32_000 };
+            }
         }
         Some(0)
     }
@@ -1057,6 +1062,12 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        // Captare: `press_frame` posted this for a press GPUI had already. Given again it
+        // counted as a click elsewhere (a double-click was never one), or was taken by the
+        // view that asked.
+        if button == MouseButton::Left && self.state.frame_press_posted.take() {
+            return None;
+        }
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
             let mut cursor_point = POINT {

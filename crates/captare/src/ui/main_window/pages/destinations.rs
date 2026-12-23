@@ -66,10 +66,10 @@ impl MainWindow {
                     .on_click(move |_, _, cx| {
                         let id = id2.clone();
                         AppState::update_config(cx, |c| match kind {
-                            DataKind::Image => c.task.image_destination = id,
-                            DataKind::Text => c.task.text_destination = id,
-                            DataKind::File => c.task.file_destination = id,
-                            DataKind::Url => c.task.url_shortener = id,
+                            DataKind::Image => crate::command::switch(&mut c.task.image_destination, id),
+                            DataKind::Text => crate::command::switch(&mut c.task.text_destination, id),
+                            DataKind::File => crate::command::switch(&mut c.task.file_destination, id),
+                            DataKind::Url => crate::command::switch(&mut c.task.url_shortener, id),
                         });
                         cx.refresh_windows();
                     })
