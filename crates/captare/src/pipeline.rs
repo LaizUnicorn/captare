@@ -527,10 +527,10 @@ pub struct Selected {
 async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSettings>, cx: &mut AsyncApp) -> anyhow::Result<Option<Selected>> {
     let t = trail::current();
     let own = task.and_then(|t| t.capture.clone());
-    let (cap, backend, deco, shadow) = cx.update(|cx| {
+    let (cap, backend, deco, shadow, see_through) = cx.update(|cx| {
         let st = AppState::get(cx);
         let c = own.unwrap_or_else(|| (&st.config.capture).into());
-        (st.capturer.clone(), st.config.capture.backend, c.window_decorations, c.window_shadow)
+        (st.capturer.clone(), st.config.capture.backend, c.window_decorations, c.window_shadow, cfg!(windows) && c.window_transparent)
     });
     let region = cx.update(|cx| task.and_then(|t| t.region.clone()).unwrap_or_else(|| AppState::config(cx).region.clone()));
     let snap = region.snap_to_windows || kind == CaptureKind::WindowPick;
@@ -578,6 +578,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     };
     let mode = match kind {
         CaptureKind::RegionFreehand => OverlayMode::Freehand,
+        CaptureKind::RegionEllipse => OverlayMode::Ellipse,
         CaptureKind::WindowPick if !windows.is_empty() => OverlayMode::Window,
         CaptureKind::WindowPick => {
             // No window list on this platform: let the compositor pick.
@@ -648,6 +649,8 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     };
     // A drawn region has no window of its own: the one it shows most of.
     let window = res.window.clone().or_else(|| window_in(&shown, region, None));
+    // A whole window was picked: its transparency comes from the live screen.
+    let picked = window.clone().filter(|w| see_through && !w.part && w.logical == region && polygon.is_none() && extra.is_empty());
     let annotations = res.annotations.clone();
     let image = cx
         .background_spawn(async move {
@@ -674,6 +677,19 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
             anyhow::Ok(img)
         })
         .await?;
+    let image = match picked {
+        Some(w) => {
+            // The overlay goes first.
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            cx.background_spawn(async move {
+                captare_capture::activate_window(&w.id);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                captare_capture::window_with_alpha(&w.id, &image, shadow).unwrap_or(image)
+            })
+            .await
+        }
+        None => image,
+    };
     Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region) }, action: res.action }))
 }
 
@@ -714,7 +730,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
         (st.capturer.clone(), st.config.capture.backend, cursor.unwrap_or(shows_cursor(&st.config, workflow.as_deref())), c.window_decorations)
     });
     match kind {
-        CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
+        CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionEllipse | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
             let Some(sel) = select_region(kind, cursor_on, Some(&task), cx).await? else {
                 return Ok(Outcome::cancelled());
             };
@@ -771,13 +787,21 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
             let image = at_capture_resolution(image, &task, cx).await;
             process_image(image, CaptureMeta { area: Some(area), ..meta }, task, cx).await
         }
-        CaptureKind::ActiveWindow => {
-            let shadow = cx.update(|cx| task.capture.clone().unwrap_or_else(|| (&AppState::config(cx).capture).into()).window_shadow);
+        CaptureKind::ActiveWindow | CaptureKind::CustomWindow => {
+            let title = (kind == CaptureKind::CustomWindow).then(|| cx.update(|cx| AppState::config(cx).capture.custom_window.clone()));
+            let (shadow, see_through) = cx.update(|cx| {
+                let c = task.capture.clone().unwrap_or_else(|| (&AppState::config(cx).capture).into());
+                (c.window_shadow, c.window_transparent)
+            });
             let shot = cx
                 .background_spawn(async move {
                     AppState::with_capturer(&cap, backend, |c| {
                         c.set_window_shadow(shadow);
-                        c.capture_active_window(cursor_on, deco)
+                        let shot = match title {
+                            Some(t) => c.capture_window_named(&t, cursor_on, deco)?,
+                            None => c.capture_active_window(cursor_on, deco)?,
+                        };
+                        Ok(if see_through { with_alpha(shot, shadow) } else { shot })
                     })
                 })
                 .await?;
@@ -791,6 +815,14 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
             process_image(image, meta, task, cx).await
         }
     }
+}
+
+/// A captured window with its own transparency, where that can be had.
+pub(crate) fn with_alpha(mut shot: captare_capture::WindowShot, shadow: bool) -> captare_capture::WindowShot {
+    if let Some(img) = shot.info.as_ref().and_then(|w| captare_capture::window_with_alpha(&w.id, &shot.image, shadow)) {
+        shot.image = img;
+    }
+    shot
 }
 
 /// `image` at the Resolution set for screenshots (Capture settings of `task`): the screen's
@@ -857,7 +889,7 @@ pub fn select(kind: CaptureKind, ov: CaptureOverrides, reply: Responder, cx: &mu
                 Ok(None) => select_region(CaptureKind::Region, cursor_on, None, cx).await.map(|s| s.map(|s| s.image)),
                 Err(e) => Err(e),
             },
-            CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
+            CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionEllipse | CaptureKind::RegionTransparent | CaptureKind::WindowPick => {
                 select_region(kind, cursor_on, None, cx).await.map(|s| s.map(|s| s.image))
             }
             other => Err(anyhow!("{} is not an interactive capture", HotkeyActionId(other))),
@@ -1026,6 +1058,16 @@ pub async fn run_overlay_cursor(
     mouse: overlay::OverlayCursor,
     cx: &mut AsyncApp,
 ) -> Option<overlay::OverlayResult> {
+    // Only the monitor the mouse is on (not where it isn't known).
+    let shots = if settings.one_monitor && shots.len() > 1 && mode != OverlayMode::Ruler {
+        let at = cx.background_spawn(async { captare_capture::cursor_logical() }).await;
+        match at.and_then(|(x, y)| shots.iter().find(|s| s.monitor.logical.contains(x, y))) {
+            Some(s) => Arc::new(vec![s.clone()]),
+            None => shots,
+        }
+    } else {
+        shots
+    };
     let rx = cx.update(|cx| {
         // One overlay at a time (e.g. a delayed capture finishing while another is open).
         if AppState::get(cx).overlay_open {
@@ -1575,7 +1617,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         let mut utask = task.clone();
         if has(T::ShowBeforeUploadWindow) {
             let img = image.clone();
-            let (n, d) = (name.clone(), task.image_destination.clone());
+            let (n, d) = (name.clone(), headless::destination_of(&task, DataKind::Image, &name));
             let rx = cx.update(|cx| crate::ui::task_windows::before_upload_window(Some(&img), n, DataKind::Image, d, cx));
             match rx.await.ok().flatten() {
                 Some((n, d)) => {
@@ -1957,7 +1999,7 @@ pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
 /// (see [`crate::ui::same_names`]); elsewhere a taken one gets a number.
 pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &TaskSettings, shown: &str, ask: bool, settled: bool, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     let t = trail::current();
-    let dest = headless::destination(task, kind);
+    let dest = headless::destination_of(task, kind, data.name());
     if dest.is_empty() {
         return Err(captare_upload::NoUploader.into());
     }
@@ -2414,7 +2456,7 @@ async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx
     }
     let mut by_dest = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, f) in files.iter().enumerate() {
-        let dest = headless::destination(task, headless::data_kind(&f.path));
+        let dest = headless::destination_of(task, headless::data_kind(&f.path), &names[i]);
         if !dest.is_empty() {
             by_dest.entry(dest).or_default().push(i);
         }
@@ -2694,7 +2736,7 @@ async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings,
         let mut utask = task.clone();
         let mut go = true;
         if has(T::ShowBeforeUploadWindow) {
-            let d = if dkind == DataKind::Image { task.image_destination.clone() } else { task.file_destination.clone() };
+            let d = headless::destination_of(&task, dkind, &name);
             let rx = cx.update(|cx| crate::ui::task_windows::before_upload_window(None, name.clone(), dkind, d, cx));
             match rx.await.ok().flatten() {
                 Some((n, d)) => {

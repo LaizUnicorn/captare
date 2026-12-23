@@ -124,7 +124,7 @@ impl Render for OverlayView {
         let center_color = s.pixel_at(cursor.0, cursor.1);
         let size_label = s.size_label();
         let ruler_text = s.ruler_text();
-        let show_toolbar = mode == OverlayMode::Region && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
+        let show_toolbar = matches!(mode, OverlayMode::Region | OverlayMode::Ellipse) && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
         // Only the monitor holding most of the selection shows its action bar (every
         // surface would otherwise draw one, clamped to its own edge).
         let bar_monitor = selection.and_then(|r| {
@@ -138,10 +138,10 @@ impl Render for OverlayView {
         let show_toolbar = show_toolbar && bar_monitor.is_none_or(|m| m == self.monitor.logical);
         let show_info = s.settings.show_info;
         let hint = match mode {
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
                 tr("Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel")
             }
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
             OverlayMode::Freehand => tr("Draw a shape around the area · Esc to cancel"),
             OverlayMode::Window => tr("Click a window to capture it · Esc to cancel"),
             OverlayMode::ColorPicker => tr("Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel"),
@@ -244,6 +244,8 @@ impl Render for OverlayView {
         let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
+        // The shape inside the area.
+        let round: Vec<Point<Pixels>> = selection.filter(|_| mode == OverlayMode::Ellipse && !s.whole).map(session::ellipse).unwrap_or_default().into_iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
 
         let closing = s.closing;
@@ -292,6 +294,19 @@ impl Render for OverlayView {
                     this.refocus(window, cx);
                 }),
             )
+            .map(|d| {
+                // Those that can be given something to do.
+                let others = [MouseButton::Middle, MouseButton::Navigate(gpui::NavigationDirection::Back), MouseButton::Navigate(gpui::NavigationDirection::Forward)];
+                others.into_iter().fold(d, |d, b| {
+                    d.on_mouse_down(
+                        b,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            let p = this.global(ev.position);
+                            this.session.update(cx, |s, cx| s.on_down(p, ev.button, ev.modifiers, ev.click_count, window, cx));
+                        }),
+                    )
+                })
+            })
             // Moves and the release reach the surface the press was on even when the
             // pointer is over another monitor (Windows keeps the mouse there during a
             // drag), so they are taken wherever the pointer is.
@@ -399,6 +414,15 @@ impl Render for OverlayView {
                                 for h in hs {
                                     let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
                                     window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                                }
+                            }
+                            if !round.is_empty() && !closing {
+                                let mut pb = PathBuilder::stroke(px(1.5));
+                                pb.move_to(round[0]);
+                                round[1..].iter().for_each(|p| pb.line_to(*p));
+                                pb.close();
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, accent);
                                 }
                             }
                             if free_local.len() > 1 {

@@ -11,6 +11,8 @@ pub enum CaptureKind {
     Region,
     /// Interactive freehand / polygon region.
     RegionFreehand,
+    /// Interactive elliptical region.
+    RegionEllipse,
     /// Region selected over the live (not frozen) desktop.
     RegionTransparent,
     /// Re-capture the last selected region.
@@ -27,6 +29,8 @@ pub enum CaptureKind {
     ActiveWindow,
     /// Pick a window interactively.
     WindowPick,
+    /// The window whose title or program contains the text set for it.
+    CustomWindow,
 }
 
 /// Everything a hotkey / tray entry / CLI command can trigger. Mirrors ShareX's
@@ -146,6 +150,8 @@ impl HotkeyAction {
                 CaptureKind::Region => "region".into(),
                 CaptureKind::RegionFreehand => "region-freehand".into(),
                 CaptureKind::RegionTransparent => "region-transparent".into(),
+                CaptureKind::RegionEllipse => "region-ellipse".into(),
+                CaptureKind::CustomWindow => "custom-window".into(),
                 CaptureKind::LastRegion => "last-region".into(),
                 CaptureKind::CustomRegion => "custom-region".into(),
                 CaptureKind::Fullscreen => "fullscreen".into(),
@@ -173,6 +179,8 @@ impl HotkeyAction {
             "region" => return cap(CaptureKind::Region),
             "region-freehand" => return cap(CaptureKind::RegionFreehand),
             "region-transparent" => return cap(CaptureKind::RegionTransparent),
+            "region-ellipse" => return cap(CaptureKind::RegionEllipse),
+            "custom-window" => return cap(CaptureKind::CustomWindow),
             "last-region" => return cap(CaptureKind::LastRegion),
             "custom-region" => return cap(CaptureKind::CustomRegion),
             "fullscreen" => return cap(CaptureKind::Fullscreen),
@@ -206,6 +214,8 @@ impl HotkeyAction {
                 CaptureKind::Region => "Capture Region",
                 CaptureKind::RegionFreehand => "Capture Freehand Region",
                 CaptureKind::RegionTransparent => "Capture Region (Transparent)",
+                CaptureKind::RegionEllipse => "Capture Ellipse Region",
+                CaptureKind::CustomWindow => "Capture Window by Title",
                 CaptureKind::LastRegion => "Capture Last Region",
                 CaptureKind::CustomRegion => "Capture Custom Region",
                 CaptureKind::Fullscreen => "Capture Entire Screen",
@@ -316,6 +326,8 @@ impl HotkeyAction {
             Capture(C::ActiveMonitor),
             Capture(C::ActiveWindow),
             Capture(C::WindowPick),
+            Capture(C::RegionEllipse),
+            Capture(C::CustomWindow),
             StartAutoCapture,
             StopAutoCapture,
             AutoCapture,
@@ -570,6 +582,9 @@ pub struct TaskSettings {
     /// secondary uploaders).
     #[serde(skip_serializing_if = "Fallbacks::is_empty")]
     pub fallbacks: Fallbacks,
+    /// File types that go to a destination of their own (ShareX's uploader filters).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_type: Vec<TypeRoute>,
     /// Delay before capturing, seconds.
     pub capture_delay: f32,
     pub show_cursor: bool,
@@ -702,12 +717,31 @@ impl From<&crate::config::OutputSettings> for ImageOverride {
     }
 }
 
+/// Files of these types go to `destination`, not to the one for images, text or files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeRoute {
+    /// As typed: `mp4, .mov *.zip`.
+    pub types: String,
+    pub destination: String,
+}
+
+impl TaskSettings {
+    /// The destination set for the type of the file `name`.
+    pub fn route(&self, name: &str) -> Option<&str> {
+        let ext = std::path::Path::new(name).extension()?.to_string_lossy().to_lowercase();
+        let has = |t: &str| t.split([',', ';', ' ']).any(|t| t.trim().trim_start_matches('*').trim_start_matches('.').to_lowercase() == ext);
+        self.by_type.iter().find(|r| !r.destination.is_empty() && has(&r.types)).map(|r| r.destination.as_str())
+    }
+}
+
 /// Capture settings a workflow can set for itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureOverride {
     pub window_decorations: bool,
     pub window_shadow: bool,
+    pub window_transparent: bool,
     pub play_shutter_sound: bool,
     pub capture_animation: bool,
     pub resolution: crate::config::CaptureResolution,
@@ -725,6 +759,7 @@ impl From<&crate::config::CaptureSettings> for CaptureOverride {
         Self {
             window_decorations: c.window_decorations,
             window_shadow: c.window_shadow,
+            window_transparent: c.window_transparent,
             play_shutter_sound: c.play_shutter_sound,
             capture_animation: c.capture_animation,
             resolution: c.resolution,
@@ -777,6 +812,7 @@ impl Default for TaskSettings {
                 AfterCaptureTask::SaveImageToFile,
             ],
             after_upload: vec![AfterUploadTask::CopyUrlToClipboard, AfterUploadTask::ShowNotification],
+            by_type: Vec::new(),
             image_destination: "catbox".into(),
             text_destination: "paste_rs".into(),
             file_destination: "catbox".into(),

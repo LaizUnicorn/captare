@@ -25,11 +25,27 @@ About page and, when there is an update, in the update window.
 - Record Audio Only saves what you hear or say as an M4A file
 - A Restart button on the recording bar starts the same recording again
 - Follow a Moving Window (Windows): a recorded window stays in the video when you move it
+- Capture an ellipse, or a window picked by part of its title
+- Region selection snaps to panels inside windows, or to every button and field (Windows). Hold
+  Ctrl while drawing to move the selection
+- Region selection on only the monitor with the mouse, and a choice of what the right, middle
+  and side mouse buttons do in it
+- Scrolling Capture can scroll with the scroll bar, the arrow key or Page Down where the mouse
+  wheel does nothing
+- Transparent Windows (Windows): a captured window keeps its see-through parts, round corners
+  and shadow
+- Mouse Highlighter, Borderless Window and Keep Window Above now work on Windows. The highlighter
+  can run while recording only
+- By File Type, in Task Settings > Uploads: send some file types to another destination
+- Custom uploaders are made and changed in a form. The JSON is still there, one click away
 
 ### Improved
 
 - Discarding or restarting a recording asks on the bar first. Task Settings > Screen Recording
   turns the question off
+- Captures of an HDR monitor keep their colors instead of coming out washed out (Windows)
+- Big files go to S3 in parts, so files over 5 GB work and a lost connection repeats one part
+  only
 
 ## 0.1.33 - 2026-12-23
 

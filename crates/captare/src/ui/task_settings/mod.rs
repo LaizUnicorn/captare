@@ -146,14 +146,17 @@ impl TaskPage {
                 .map(|a| tr(a.label()))
                 .chain([tr("Link Format"), tr("Notification Text"), tr("Rewrite Links Matching"), tr("Force HTTPS"), tr("Shorten Long Links"), tr("Share URL"), tr("Your Copy Formats")])
                 .collect(),
-            TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("Fallbacks When an Upload Fails")],
+            TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("By File Type"), tr("Fallbacks When an Upload Fails")],
             TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Next Counter Number")],
             TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Sounds")],
             TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Remove Private Metadata"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],
-            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
+            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
             TaskPage::Region => vec![
                 tr("Snap Selection to Windows"),
+                tr("Snap Inside Windows"),
+                tr("Only the Monitor With the Mouse"),
+                tr("Mouse Buttons"),
                 tr("Capture on Mouse Release"),
                 tr("Annotation Toolbar"),
                 tr("Quick Action Toolbar"),
@@ -193,7 +196,7 @@ impl TaskPage {
                 tr("Animated Format"),
                 tr("Animated Frame Rate"),
             ],
-            TaskPage::Scrolling => vec![tr("Scroll Automatically"), tr("Start at the Top"), tr("Scroll Amount"), tr("Wait Between Frames"), tr("Use the Real Mouse Wheel"), tr("Most Frames"), tr("Show the Result First")],
+            TaskPage::Scrolling => vec![tr("Scroll Automatically"), tr("Start at the Top"), tr("Scroll Amount"), tr("Wait Between Frames"), tr("Scroll With"), tr("Use the Real Mouse Wheel"), tr("Most Frames"), tr("Show the Result First")],
             TaskPage::Ocr => vec![tr("Recognizer"), tr("Language"), tr("OCR Languages"), tr("Copy Text to Clipboard"), tr("Show Result Window"), tr("Single Line")],
             TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File")],
             TaskPage::Actions => vec![tr("Program"), tr("Arguments"), tr("Add Action")],

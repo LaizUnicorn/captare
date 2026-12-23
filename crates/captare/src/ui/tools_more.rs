@@ -66,6 +66,7 @@ pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::chann
 }
 
 pub use crate::ui::tools_remote::analyze_image;
+pub use kwin_tools::mark_mouse_while_recording;
 
 // ---------------------------------------------------------------------------------------
 // Shared helpers.

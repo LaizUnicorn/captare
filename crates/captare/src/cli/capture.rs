@@ -248,7 +248,7 @@ fn upload_image(config: &Config, task: &captare_core::TaskSettings, data: &Uploa
 
 /// Whether the kind needs the user to select something on screen.
 pub fn interactive(kind: CaptureKind) -> bool {
-    matches!(kind, CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick)
+    matches!(kind, CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionEllipse | CaptureKind::RegionTransparent | CaptureKind::WindowPick)
 }
 
 /// Get the image: without the app when no selection is needed, else via the app.
@@ -300,10 +300,19 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
             let shot = c.capture_monitor(idx, cursor)?;
             Ok((shot.image, active_window(&c)))
         }
+        CaptureKind::CustomWindow => {
+            c.set_window_shadow(config.capture.window_shadow);
+            let mut shot = c.capture_window_named(&config.capture.custom_window, cursor, deco)?;
+            if config.capture.window_transparent {
+                shot = crate::pipeline::with_alpha(shot, config.capture.window_shadow);
+            }
+            Ok((shot.image, shot.info))
+        }
         CaptureKind::ActiveWindow => {
             let shot = {
                 c.set_window_shadow(config.capture.window_shadow);
-                c.capture_active_window(cursor, deco)?
+                let shot = c.capture_active_window(cursor, deco)?;
+                if config.capture.window_transparent { crate::pipeline::with_alpha(shot, config.capture.window_shadow) } else { shot }
             };
             Ok((shot.image, shot.info))
         }

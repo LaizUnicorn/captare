@@ -474,6 +474,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 crate::ui::webcam::open(&settings_for(workflow.as_deref(), cx).webcam, place, cx)
             })
         };
+        cx.update(|cx| crate::ui::tools_more::mark_mouse_while_recording(!audio, cx));
         let outlines = borders.clone();
         let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, outlines.clone(), cam, cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
@@ -552,6 +553,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
 /// clicks on the bar, and a window can't be reached while it handles its own click (the bar
 /// then stayed on the screen until Captare was closed).
 fn close_windows(bar: Option<WindowHandle<Bar>>, borders: Vec<WindowHandle<Border>>, cam: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+    crate::ui::tools_more::mark_mouse_while_recording(false, cx);
     cx.defer(move |cx| {
         let handles = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.into_iter().map(Into::into)).chain(cam);
         for h in handles {

@@ -68,6 +68,11 @@ windows = { version = "0.61", features = [
     "Win32_System_SystemInformation",
     "Win32_Storage_Xps",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

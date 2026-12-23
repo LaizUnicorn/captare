@@ -1,6 +1,8 @@
 //! Selection state machine of the overlay session: hit testing, mouse and keyboard
 //! handling, and finishing or cancelling the capture.
 
+use captare_core::config::{RegionClick, SnapInside};
+
 use super::*;
 
 impl Session {
@@ -105,7 +107,7 @@ impl Session {
                     }
                     (RectF::from_points((x0, y0), (x1, y1)).to_rect(), Some(self.freehand.clone()))
                 } else if let Some(s) = self.selection.filter(|s| s.w >= 1.0 && s.h >= 1.0) {
-                    (s.to_rect(), None)
+                    (s.to_rect(), (self.mode == OverlayMode::Ellipse && !self.whole).then(|| ellipse(s)))
                 } else if let Some(w) = &window {
                     (w.logical, None)
                 } else if let Some(m) = self.layout.monitor_at(self.cursor.0.floor() as i32, self.cursor.1.floor() as i32) {
@@ -182,6 +184,49 @@ impl Session {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// What a mouse button other than the left one does (Settings > Region Selection).
+    fn clicked(&mut self, act: RegionClick, p: (f32, f32), cx: &mut Context<Self>) {
+        // Nothing to capture in the other overlays: there the buttons only take back.
+        let regions = matches!(self.mode, OverlayMode::Region | OverlayMode::Freehand | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent);
+        let area = match act {
+            RegionClick::CaptureFullscreen => Some(self.layout.bounds()),
+            RegionClick::CaptureMonitor => self.layout.monitor_at(p.0.floor() as i32, p.1.floor() as i32).map(|m| m.logical),
+            RegionClick::CaptureLastRegion => self.last_region.filter(|r| !self.layout.clamp(r).is_empty()),
+            _ => None,
+        };
+        match act {
+            RegionClick::Nothing => {}
+            RegionClick::Back => self.step_back(cx),
+            RegionClick::Cancel => self.cancel(cx),
+            _ if !regions || self.dragging() => {}
+            _ => {
+                if let Some(r) = area {
+                    self.selection = Some(RectF::from_rect(r));
+                    self.freehand.clear();
+                    self.whole = true;
+                    self.finish(QuickAction::Default, cx);
+                }
+            }
+        }
+    }
+
+    /// Take back the last thing: the drag, the selected shape, the area, then the capture.
+    fn step_back(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.adrag.is_some() {
+            return self.cancel_adrag(cx);
+        }
+        if self.drag.take().is_some() {
+            if self.mode == OverlayMode::Freehand {
+                self.freehand.clear();
+            }
+            return;
+        }
+        if self.selected_shape.take().is_none() && self.selection.take().is_none() {
+            self.cancel(cx);
+        }
+    }
+
     pub(super) fn on_down(&mut self, p: (f32, f32), button: MouseButton, modifiers: gpui::Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = p;
         if self.emoji_at.take().is_some() {
@@ -193,33 +238,16 @@ impl Session {
             cx.notify();
             return;
         }
-        if button == MouseButton::Right {
-            // During a drag: cancel just that drag.
-            if self.adrag.is_some() {
-                self.cancel_adrag(cx);
-                cx.notify();
-                return;
-            }
-            if self.drag.take().is_some() {
-                if self.mode == OverlayMode::Freehand {
-                    self.freehand.clear();
-                }
-                cx.notify();
-                return;
-            }
-            // Right click: deselect the shape, then the region; cancel when nothing is selected.
-            if self.selected_shape.take().is_some() {
-                cx.notify();
-                return;
-            }
-            if self.selection.take().is_none() {
-                self.cancel(cx);
-            }
-            cx.notify();
-            return;
-        }
         if button != MouseButton::Left {
-            return;
+            let c = &self.settings;
+            let act = match button {
+                MouseButton::Right => c.right_click,
+                MouseButton::Middle => c.middle_click,
+                MouseButton::Navigate(gpui::NavigationDirection::Back) => c.back_click,
+                MouseButton::Navigate(gpui::NavigationDirection::Forward) => c.forward_click,
+                _ => return,
+            };
+            return self.clicked(act, p, cx);
         }
         if self.annotating() {
             return self.annotate_down(p, click_count, window, cx);
@@ -228,7 +256,7 @@ impl Session {
             OverlayMode::ColorPicker => return self.finish(QuickAction::Default, cx),
             OverlayMode::Ruler => {
                 self.ruler = Some((p, p));
-                self.drag = Some(Drag::New { anchor: p });
+                self.drag = Some(Drag::New { anchor: p, held: modifiers.control || modifiers.platform });
             }
             OverlayMode::Freehand => {
                 self.freehand = vec![p];
@@ -251,7 +279,7 @@ impl Session {
                         self.extra.push(s);
                     }
                     self.selection = None;
-                    self.drag = Some(Drag::New { anchor: p });
+                    self.drag = Some(Drag::New { anchor: p, held: modifiers.control || modifiers.platform });
                 }
             }
         }
@@ -282,7 +310,7 @@ impl Session {
     }
 
     pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
-        self.cursor = p;
+        let before = std::mem::replace(&mut self.cursor, p);
         self.toolbar_follow(p);
         if let Some(g) = self.toolbar_grab {
             self.toolbar_pos = Some((p.0 - g.0, p.1 - g.1));
@@ -293,7 +321,15 @@ impl Session {
             return self.annotate_move(p, modifiers, cx);
         }
         match self.drag {
-            Some(Drag::New { anchor }) => {
+            Some(Drag::New { anchor, held }) => {
+                // Ctrl moves the area while it is drawn, as in ShareX.
+                let ctrl = modifiers.control || modifiers.platform;
+                let anchor = if ctrl && !held && self.selection.is_some() && self.mode != OverlayMode::Ruler {
+                    moved_anchor(anchor, before, p, self.layout.bounds())
+                } else {
+                    anchor
+                };
+                self.drag = Some(Drag::New { anchor, held: held && ctrl });
                 if self.mode == OverlayMode::Ruler {
                     let mut end = p;
                     if modifiers.shift {
@@ -340,7 +376,7 @@ impl Session {
             Some(Drag::Freehand) | None => {}
         }
         if self.drag.is_none() {
-            self.refresh_hover();
+            self.refresh_hover(cx);
         }
         cx.notify();
     }
@@ -352,21 +388,49 @@ impl Session {
 
     /// A key was pressed before the mouse's place is known: go on from the centre of the
     /// primary monitor.
-    fn settle_pointer(&mut self) {
+    fn settle_pointer(&mut self, cx: &mut Context<Self>) {
         if !self.pointer_known()
             && let Some(m) = self.layout.primary().map(|m| m.logical)
         {
             self.cursor = (m.x as f32 + m.w as f32 / 2.0, m.y as f32 + m.h as f32 / 2.0);
-            self.refresh_hover();
+            self.refresh_hover(cx);
         }
     }
 
     /// Pick the window under the cursor again, when windows are being picked (no area
     /// selected, not annotating).
-    pub(super) fn refresh_hover(&mut self) {
+    pub(super) fn refresh_hover(&mut self, cx: &mut Context<Self>) {
         if self.selection.is_none() && !self.annotating() && (self.settings.snap_to_windows || self.mode == OverlayMode::Window) {
             self.hovered_window = self.window_at(self.cursor.0, self.cursor.1);
+            self.look_into(cx);
         }
+    }
+
+    /// Find the parts of the hovered window the selection can snap to: only of windows the mouse
+    /// is on, each once, off this thread.
+    fn look_into(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(windows) || self.mode == OverlayMode::Window || self.settings.snap_inside == SnapInside::Nothing {
+            return;
+        }
+        let Some(id) = self.hovered_window.and_then(|i| self.windows.get(i)).map(|w| w.id.clone()) else { return };
+        if !self.looked_into.insert(id.clone()) {
+            return;
+        }
+        let controls = self.settings.snap_inside == SnapInside::Controls;
+        cx.spawn(async move |this, cx| {
+            let of = id.clone();
+            let parts = cx.background_spawn(async move { captare_capture::window_parts(&of, controls) }).await;
+            let _ = this.update(cx, |s, cx| {
+                // Before the window's own entries: the smallest under the mouse is taken.
+                let Some(at) = s.windows.iter().position(|w| w.id == id).filter(|_| !parts.is_empty()) else { return };
+                let window = s.windows[at].clone();
+                s.windows.splice(at..at, parts.into_iter().map(|logical| WindowInfo { logical, part: true, ..window.clone() }));
+                s.hovered_window = None;
+                s.refresh_hover(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The button went up at `p`: take that last position first (the release can come
@@ -392,7 +456,7 @@ impl Session {
             Some(Drag::Resize { handle, .. }) => Some(resize(handle)),
             Some(Drag::Move { .. }) => Some(CursorStyle::ClosedHand),
             Some(_) => None,
-            None if self.adrag.is_none() && self.toolbar_grab.is_none() && matches!(self.mode, OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent) => {
+            None if self.adrag.is_none() && self.toolbar_grab.is_none() && matches!(self.mode, OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent) => {
                 self.handle_at(self.cursor).map(resize)
             }
             None => None,
@@ -412,7 +476,7 @@ impl Session {
         // A click takes the window under the release point. The hover is only followed
         // while no button is down, and the press can come before any move at all (the
         // overlay opened under a still pointer), so what it holds may be another window.
-        self.refresh_hover();
+        self.refresh_hover(cx);
         match (self.mode, drag) {
             (OverlayMode::Window, _) => return self.finish(QuickAction::Default, cx),
             (OverlayMode::Freehand, Some(Drag::Freehand)) => {
@@ -427,7 +491,7 @@ impl Session {
             }
             (OverlayMode::Ruler, _) => {}
             (_, Some(Drag::New { .. })) => {
-                let toolbar = self.annotate || (self.settings.quick_annotate && self.mode == OverlayMode::Region);
+                let toolbar = self.annotate || (self.settings.quick_annotate && matches!(self.mode, OverlayMode::Region | OverlayMode::Ellipse));
                 if self.selection.is_none() {
                     // Plain click: capture the window (or monitor) under the cursor.
                     return self.finish(QuickAction::Default, cx);
@@ -442,7 +506,7 @@ impl Session {
     }
 
     pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        self.settle_pointer();
+        self.settle_pointer(cx);
         let k = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
         let step = if m.shift { 10.0 } else { 1.0 };
@@ -527,7 +591,7 @@ impl Session {
                     let b = self.layout.bounds();
                     self.cursor.0 = (self.cursor.0 + dx / sx.max(0.1) as f32).clamp(b.x as f32, (b.right() as f32 - 0.5).max(b.x as f32));
                     self.cursor.1 = (self.cursor.1 + dy / sy.max(0.1) as f32).clamp(b.y as f32, (b.bottom() as f32 - 0.5).max(b.y as f32));
-                    self.refresh_hover();
+                    self.refresh_hover(cx);
                 }
             }
             key if self.annotate && !ctrl && !m.alt && ATool::by_key(key).is_some() => {
@@ -594,6 +658,20 @@ pub(super) fn snap_size(dragged: (f32, f32), sizes: &[[u32; 2]], scale: f32) -> 
 pub(super) fn drag_rect(anchor: (f32, f32), p: (f32, f32)) -> RectF {
     let (ax, ay, bx, by) = (anchor.0.floor(), anchor.1.floor(), p.0.floor(), p.1.floor());
     RectF { x: ax.min(bx), y: ay.min(by), w: (bx - ax).abs() + 1.0, h: (by - ay).abs() + 1.0 }
+}
+
+/// Where the start of a drag goes when the area moves along with the pointer from `before` to
+/// `p`; it stays on the screens.
+pub(super) fn moved_anchor(anchor: (f32, f32), before: (f32, f32), p: (f32, f32), b: captare_core::Rect) -> (f32, f32) {
+    let to = |a: f32, d: f32, low: i32, high: i32| (a + d).clamp(low as f32, (high as f32 - 0.5).max(low as f32));
+    (to(anchor.0, p.0 - before.0, b.x, b.right()), to(anchor.1, p.1 - before.1, b.y, b.bottom()))
+}
+
+/// The ellipse inside `r`, as a polygon fine enough to look round.
+pub(super) fn ellipse(r: RectF) -> Vec<(f32, f32)> {
+    let (rx, ry) = (r.w / 2.0, r.h / 2.0);
+    let n = ((rx.max(ry) * 2.0) as usize).clamp(32, 720);
+    (0..n).map(|i| (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (r.x + rx + rx * c, r.y + ry + ry * s)).collect()
 }
 
 /// [`drag_rect`] made square (Shift), on the side of the anchor the pointer is on.
@@ -663,6 +741,24 @@ fn same_place(pos: (f32, f32), size: (f32, f32), old: captare_core::Rect, new: c
 
 #[cfg(test)]
 mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn the_area_moves_while_it_is_drawn() {
+        let b = captare_core::Rect::new(0, 0, 100, 100);
+        assert_eq!(moved_anchor((10.0, 10.0), (30.0, 30.0), (35.0, 28.0), b), (15.0, 8.0));
+        assert_eq!(moved_anchor((10.0, 90.0), (30.0, 95.0), (5.0, 99.0), b), (0.0, 94.0));
+        assert_eq!(moved_anchor((10.0, 98.0), (30.0, 95.0), (30.0, 99.0), b), (10.0, 99.5));
+    }
+
+    #[test]
+    fn an_ellipse_touches_the_sides_of_its_area() {
+        let e = ellipse(RectF { x: 10.0, y: 20.0, w: 200.0, h: 100.0 });
+        let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+        assert!(near(e.iter().map(|p| p.0).fold(f32::MAX, f32::min), 10.0) && near(e.iter().map(|p| p.0).fold(f32::MIN, f32::max), 210.0));
+        assert!(near(e.iter().map(|p| p.1).fold(f32::MAX, f32::min), 20.0) && near(e.iter().map(|p| p.1).fold(f32::MIN, f32::max), 120.0));
+    }
+
     #[test]
     fn a_dragged_toolbar_keeps_its_place_on_the_next_monitor() {
         use captare_core::Rect;

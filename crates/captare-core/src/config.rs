@@ -51,12 +51,47 @@ pub struct Config {
     /// The debug log.
     pub logging: crate::logs::Logging,
     pub integrity: crate::integrity::Integrity,
+    /// Captare's own mouse highlighter (Windows).
+    pub mouse_highlighter: MouseHighlighter,
     /// The bar of actions that stays on the screen.
     pub actions_toolbar: ActionsToolbar,
     /// Set when the settings file couldn't be read and these are the defaults: saving
     /// them never replaces that file.
     #[serde(skip)]
     pub load_error: Option<Unreadable>,
+}
+
+/// The marks where the mouse is pressed. Whether it is on is not kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MouseHighlighter {
+    /// Growing rings, not dots.
+    pub rings: bool,
+    /// Left, right and middle button.
+    pub buttons: [bool; 3],
+    pub colors: [[u8; 3]; 3],
+    /// Always a spot under the pointer.
+    pub spot: bool,
+    pub spot_color: [u8; 3],
+    pub size: u32,
+    pub millis: u32,
+    /// On while something is recorded.
+    pub while_recording: bool,
+}
+
+impl Default for MouseHighlighter {
+    fn default() -> Self {
+        Self {
+            rings: true,
+            buttons: [true; 3],
+            colors: [[54, 169, 225], [89, 184, 106], [242, 193, 78]],
+            spot: false,
+            spot_color: [242, 193, 78],
+            size: 60,
+            millis: 500,
+            while_recording: false,
+        }
+    }
 }
 
 /// Put `group` of `c` into a workflow's own settings.
@@ -73,6 +108,7 @@ fn store(t: &mut TaskSettings, c: &Config, group: TaskGroup) {
             (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
             (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
             t.fallbacks = d.fallbacks.clone();
+            t.by_type = d.by_type.clone();
         }
         G::Files => {
             (t.subfolder_template, t.filename_template) = (c.task.subfolder_template.clone(), c.task.filename_template.clone());
@@ -616,8 +652,12 @@ pub struct CaptureSettings {
     /// Include window decorations/shadow when capturing a window.
     pub window_decorations: bool,
     pub window_shadow: bool,
+    /// Window captures keep the window's own transparency (Windows).
+    pub window_transparent: bool,
     /// Fixed region for `CaptureKind::CustomRegion` (x, y, w, h in global logical px).
     pub custom_region: Option<[i32; 4]>,
+    /// `CaptureKind::CustomWindow` takes the topmost window whose title or program contains this.
+    pub custom_window: String,
     /// Last region selected, stored for `CaptureKind::LastRegion`.
     pub last_region: Option<[i32; 4]>,
     /// Pixels per unit of `last_region` when it was stored (0: not known). On Windows the
@@ -686,7 +726,9 @@ impl Default for CaptureSettings {
             delay_once: false,
             window_decorations: true,
             window_shadow: false,
+            window_transparent: false,
             custom_region: None,
+            custom_window: String::new(),
             last_region: None,
             last_region_unit: 0.0,
             play_shutter_sound: true,
@@ -734,6 +776,15 @@ pub struct RegionSettings {
     pub show_info: bool,
     pub show_fps: bool,
     pub snap_to_windows: bool,
+    /// What inside a window the selection snaps to as well (Windows).
+    pub snap_inside: SnapInside,
+    /// The overlay covers only the monitor the mouse is on; the others stay as they are.
+    pub one_monitor: bool,
+    /// What the other mouse buttons do in the overlay.
+    pub right_click: RegionClick,
+    pub middle_click: RegionClick,
+    pub back_click: RegionClick,
+    pub forward_click: RegionClick,
     /// Allow multiple rectangles in one capture (combined into one image).
     pub multi_region: bool,
     /// Show the quick annotation toolbar inside the region overlay.
@@ -762,6 +813,12 @@ impl Default for RegionSettings {
             show_info: true,
             show_fps: false,
             snap_to_windows: true,
+            snap_inside: SnapInside::Panels,
+            one_monitor: false,
+            right_click: RegionClick::Back,
+            middle_click: RegionClick::Nothing,
+            back_click: RegionClick::Nothing,
+            forward_click: RegionClick::Nothing,
             multi_region: false,
             quick_annotate: true,
             annotation_toolbar: true,
@@ -771,6 +828,35 @@ impl Default for RegionSettings {
             color_format: "$hex".into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapInside {
+    /// Only whole windows and their content.
+    Nothing,
+    /// The parts Windows itself knows: child windows.
+    #[default]
+    Panels,
+    /// Buttons, lists and pictures too: the program is asked for them (UI Automation).
+    Controls,
+}
+
+/// What a mouse button does while a region is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionClick {
+    Nothing,
+    /// Take back the last thing: the drag, the selected shape, the area, then the capture.
+    Back,
+    Cancel,
+    CaptureFullscreen,
+    CaptureMonitor,
+    CaptureLastRegion,
+}
+
+impl RegionClick {
+    pub const ALL: [RegionClick; 6] = [RegionClick::Nothing, RegionClick::Back, RegionClick::Cancel, RegionClick::CaptureFullscreen, RegionClick::CaptureMonitor, RegionClick::CaptureLastRegion];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -832,6 +918,18 @@ pub enum VideoCodec {
     Hevc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollWith {
+    #[default]
+    Wheel,
+    /// The scroll bar's own messages, for old programs that ignore the wheel.
+    ScrollBar,
+    /// Keys, which go to the window that has the focus.
+    ArrowDown,
+    PageDown,
+}
+
 /// Scrolling capture (ShareX's "Scrolling capture" options).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -850,13 +948,15 @@ pub struct ScrollingSettings {
     /// Scroll with the real mouse wheel: the pointer moves over the area while it runs.
     /// Off: wheel messages go to the window, which most programs accept.
     pub real_wheel: bool,
+    /// What scrolls the content.
+    pub scroll_with: ScrollWith,
     /// Show the result before it goes through the after-capture tasks.
     pub show_result: bool,
 }
 
 impl Default for ScrollingSettings {
     fn default() -> Self {
-        Self { auto_scroll: true, scroll_to_top: true, scroll_amount: 2, scroll_delay_ms: 450, max_frames: 60, real_wheel: false, show_result: true }
+        Self { auto_scroll: true, scroll_to_top: true, scroll_amount: 2, scroll_delay_ms: 450, max_frames: 60, real_wheel: false, scroll_with: ScrollWith::Wheel, show_result: true }
     }
 }
 
@@ -1455,6 +1555,7 @@ impl Default for Config {
     fn default() -> Self {
         use HotkeyAction as A;
         Self {
+            mouse_highlighter: MouseHighlighter::default(),
             general: General::default(),
             capture: CaptureSettings::default(),
             region: RegionSettings::default(),
@@ -1946,6 +2047,7 @@ impl Config {
             let s = &mut c.capture;
             s.window_decorations = k.window_decorations;
             s.window_shadow = k.window_shadow;
+            s.window_transparent = k.window_transparent;
             s.play_shutter_sound = k.play_shutter_sound;
             s.capture_animation = k.capture_animation;
             s.resolution = k.resolution;
@@ -2028,6 +2130,7 @@ impl Config {
                     (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
                     (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
                     t.fallbacks = d.fallbacks.clone();
+                    t.by_type = d.by_type.clone();
                 }
                 G::Files => {
                     (t.subfolder_template, t.filename_template) = (self.task.subfolder_template.clone(), self.task.filename_template.clone());
@@ -2119,6 +2222,7 @@ impl Config {
                 file_destination: c.task.file_destination,
                 url_shortener: c.task.url_shortener,
                 fallbacks: c.task.fallbacks,
+                by_type: c.task.by_type,
                 ..d.task
             },
             effect_presets: c.effect_presets,

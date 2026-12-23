@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -158,13 +158,25 @@ fn wide(field: gpui::Div) -> gpui::Div {
     div().w(px(440.0)).max_w_full().child(field)
 }
 
+/// What a mouse button does in the region selection.
+pub(super) fn region_click(a: RegionClick) -> &'static str {
+    match a {
+        RegionClick::Nothing => tr("Nothing"),
+        RegionClick::Back => tr("Undo, Then Cancel"),
+        RegionClick::Cancel => tr("Cancel the Capture"),
+        RegionClick::CaptureFullscreen => tr("Capture the Whole Screen"),
+        RegionClick::CaptureMonitor => tr("Capture This Monitor"),
+        RegionClick::CaptureLastRegion => tr("Capture the Last Region"),
+    }
+}
+
 impl TaskWindow {
     pub(super) fn page_cards(&mut self, page: TaskPage, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         match page {
             TaskPage::Task => self.hotkey_page(t, window, cx),
             TaskPage::AfterCapture => self.after_capture(c, t, window, cx),
             TaskPage::AfterUpload => self.after_upload(c, t, window, cx),
-            TaskPage::Destinations => self.destinations(c, t, cx),
+            TaskPage::Destinations => self.destinations(c, t, window, cx),
             TaskPage::Files => self.files(c, t, window, cx),
             TaskPage::Notifications => self.notifications(c, t, window, cx),
             TaskPage::Image => self.image(c, t, window, cx),
@@ -406,7 +418,7 @@ impl TaskWindow {
         })
     }
 
-    fn destinations(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
+    fn destinations(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         let registry = AppState::get(cx).registry.clone();
         let name = |id: &str| if id.is_empty() { tr("None").to_string() } else { registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string()) };
         let task = &c.task;
@@ -429,7 +441,40 @@ impl TaskWindow {
             button("ts-dest-setup", tr("Open"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::main_window::show(Some(crate::command::Page::Destinations), cx)),
             t,
         ));
-        vec![main, fallbacks]
+        vec![main, self.by_type(c, t, window, cx), fallbacks]
+    }
+
+    /// File types with a destination of their own.
+    fn by_type(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        use TaskGroup::Destinations as G;
+        let mut d = card(Some(tr("By File Type")), t).child(div().pb_1().child(muted(tr("Files of these types go to a destination of their own, for example mp4, mov to a video host. It has no fallbacks."), t)));
+        for (i, r) in c.task.by_type.iter().enumerate() {
+            let set = move |c: &mut Config, v| {
+                if let Some(r) = c.task.by_type.get_mut(i) {
+                    r.types = v;
+                }
+            };
+            let types = self.text(&format!("route-{i}"), r.types.clone(), "mp4, mov", G, set, window, cx);
+            let name = match r.destination.as_str() {
+                "" => tr("Choose…").to_string(),
+                id => AppState::get(cx).registry.get(id).map_or_else(|| id.to_string(), |u| u.name()),
+            };
+            let target = self.target.clone();
+            let remove = move |c: &mut Config| {
+                if i < c.task.by_type.len() {
+                    c.task.by_type.remove(i);
+                }
+            };
+            let line = div().flex().items_center().gap_2().py_1().child(div().flex_1().min_w_0().child(types)).child(self.pick(Pick::TypeRoute(i), name, t, cx)).child(
+                icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("ts-route-del-{i}").into())).on_click(move |_, _, cx| target.edit(G, remove, cx)),
+            );
+            d = d.child(block(r.types.clone(), line));
+        }
+        let target = self.target.clone();
+        d.when(c.task.by_type.len() < 32, |d| {
+            let add = |c: &mut Config| c.task.by_type.push(Default::default());
+            d.child(block(tr("Add File Types"), div().pt_1().flex().child(button("ts-route-add", tr("Add File Types"), ButtonKind::Normal, t).on_click(move |_, _, cx| target.edit(G, add, cx)))))
+        })
     }
 
     fn files(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -692,9 +737,17 @@ impl TaskWindow {
             ))
             .child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
             .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            .when(cfg!(windows), |d| {
+                d.child(row(
+                    tr("Transparent Windows"),
+                    Some(tr("Window captures keep round corners and see-through parts, without what is behind the window. The window flickers for a moment")),
+                    self.toggle("seethrough", k.window_transparent, G, |c| c.capture.window_transparent = !c.capture.window_transparent, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Window Shadow"),
-                Some(tr("Include the window's drop shadow in window captures (KDE Plasma)")),
+                Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
                 self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
                 t,
             ))
@@ -725,6 +778,7 @@ impl TaskWindow {
         // One of each, whatever hotkey is used.
         if self.defaults() {
             cards.push(self.custom_region(c, t, window, cx));
+            cards.push(self.custom_window(c, t, window, cx));
             cards.push(self.auto_capture(c, t, cx));
         }
         cards
@@ -750,6 +804,22 @@ impl TaskWindow {
             tr("Area"),
             Some(tr("Left, top, width and height. The Custom Region capture always takes this area; while it is empty, you select one each time")),
             div().flex().items_center().gap_2().w(px(440.0)).max_w_full().child(div().flex_1().min_w_0().child(field)).child(select),
+            t,
+        ))
+    }
+
+    /// The window "Capture Window by Title" takes; the same for every hotkey.
+    fn custom_window(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        let (edited, field) = edited_text_field("ts-custom-window".into(), &c.capture.custom_window, tr("Part of the title").into(), window, cx);
+        if let Some(typed) = edited {
+            AppState::get_mut(cx).config.capture.custom_window = typed;
+            crate::ui::main_window::save_soon(cx);
+            notify_after_draw(cx);
+        }
+        card(Some(tr("Window by Title")), t).child(row(
+            tr("Title"),
+            Some(tr("The Window by Title capture takes the topmost window with this in its title, or in its program's name")),
+            div().w(px(280.0)).max_w_full().child(field),
             t,
         ))
     }
@@ -820,6 +890,20 @@ impl TaskWindow {
         vec![
             card(Some(tr("Region Selection")), t)
                 .child(row(tr("Snap Selection to Windows"), None, self.toggle("snap", r.snap_to_windows, G, |c| c.region.snap_to_windows = !c.region.snap_to_windows, t), t))
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Snap Inside Windows"),
+                        Some(tr("Panels are parts Windows knows itself. Buttons asks each program under the mouse for its buttons and lists; browsers can take a moment and use more memory afterwards")),
+                        self.choose("snapin", &[(SnapInside::Nothing, tr("Off")), (SnapInside::Panels, tr("Panels")), (SnapInside::Controls, tr("Panels and Buttons"))], &r.snap_inside, G, |c, v| c.region.snap_inside = v, t),
+                        t,
+                    ))
+                })
+                .child(row(
+                    tr("Only the Monitor With the Mouse"),
+                    Some(tr("The other monitors stay as they are while you select")),
+                    self.toggle("onemon", r.one_monitor, G, |c| c.region.one_monitor = !c.region.one_monitor, t),
+                    t,
+                ))
                 .child(row(
                     tr("Capture on Mouse Release"),
                     Some(tr("Only when the annotation toolbar and the quick action toolbar are off")),
@@ -833,6 +917,11 @@ impl TaskWindow {
                 .child(row(tr("Dim the Screen"), Some(tr("How dark the area outside the selection gets")), self.step("dim", format!("{dim} %"), 52.0, G, dimmer, t, cx), t))
                 .child(row(tr("Crosshair"), None, self.toggle("cross", r.show_crosshair, G, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
                 .child(row(tr("Selection Info"), None, self.toggle("info", r.show_info, G, |c| c.region.show_info = !c.region.show_info, t), t)),
+            card(Some(tr("Mouse Buttons")), t)
+                .child(row(tr("Right Button"), None, self.pick(Pick::RegionClick(0), region_click(r.right_click), t, cx), t))
+                .child(row(tr("Middle Button"), None, self.pick(Pick::RegionClick(1), region_click(r.middle_click), t, cx), t))
+                .child(row(tr("Back Button"), None, self.pick(Pick::RegionClick(2), region_click(r.back_click), t, cx), t))
+                .child(row(tr("Forward Button"), None, self.pick(Pick::RegionClick(3), region_click(r.forward_click), t, cx), t)),
             card(Some(tr("Magnifier")), t)
                 .child(row(tr("Magnifier in Region Selection"), None, self.toggle("mag", r.show_magnifier, G, |c| c.region.show_magnifier = !c.region.show_magnifier, t), t))
                 .group(magnifier, false, |g| {
@@ -1037,11 +1126,24 @@ impl TaskWindow {
                         t,
                     ))
                     .child(row(
+                        tr("Scroll With"),
+                        Some(tr("For windows the mouse wheel doesn't move. Keys go to the window, which becomes the active one")),
+                        self.choose(
+                            "sc-with",
+                            &[(ScrollWith::Wheel, tr("Mouse Wheel")), (ScrollWith::ScrollBar, tr("Scroll Bar")), (ScrollWith::ArrowDown, tr("Arrow Keys")), (ScrollWith::PageDown, tr("Page Down"))],
+                            &s.scroll_with,
+                            G,
+                            |c, v| c.scrolling.scroll_with = v,
+                            t,
+                        ),
+                        t,
+                    ))
+                    .when(s.scroll_with == ScrollWith::Wheel, |g| g.child(row(
                         tr("Use the Real Mouse Wheel"),
                         Some(tr("For programs that ignore scrolling from outside; the pointer moves over the area while it runs")),
                         self.toggle("sc-real", s.real_wheel, G, |c| c.scrolling.real_wheel = !c.scrolling.real_wheel, t),
                         t,
-                    ))
+                    )))
             })
             .child(row(
                 tr("Most Frames"),

@@ -1,5 +1,5 @@
 //! Custom uploader settings: the `.sxcu` uploaders in the uploaders folder, with
-//! import, a JSON editor, a test upload, export, delete and "use as destination", plus
+//! import, an editor (a form or the JSON), a test upload, export, delete and "use as destination", plus
 //! a step-by-step guide, a syntax reference and templates.
 
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use captare_upload::sxcu::{self, CustomUploader, Template};
 use captare_upload::{UploadContext, UploadData, UploadResult};
 use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_area};
 
+use super::custom_uploader_form::Draft;
 use crate::i18n::n_;
 use crate::ui::main_window::*;
 use crate::ui::motion;
@@ -26,6 +27,8 @@ struct Editing {
     path: Option<PathBuf>,
     initial: String,
     generation: u64,
+    /// The form, instead of the JSON.
+    draft: Option<Draft>,
 }
 
 #[derive(Clone)]
@@ -53,6 +56,10 @@ pub(in crate::ui::main_window) struct CustomState {
 }
 
 impl CustomState {
+    pub(super) fn draft_mut(&mut self) -> Option<&mut Draft> {
+        self.editing.as_mut()?.draft.as_mut()
+    }
+
     /// Re-read the folder next time the page is shown.
     pub(in crate::ui::main_window) fn invalidate(&mut self) {
         self.rows = None;
@@ -104,12 +111,15 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
                 }
             }
             fix(&mut c.share_service, &captare_core::Config::default().share_service);
+            // A file type whose uploader is gone goes to the usual destination again.
+            c.task.by_type.iter_mut().for_each(|r| fix(&mut r.destination, ""));
             fix(&mut c.task.image_destination, &defaults.image_destination);
             fix(&mut c.task.text_destination, &defaults.text_destination);
             fix(&mut c.task.file_destination, &defaults.file_destination);
             fix(&mut c.task.url_shortener, &defaults.url_shortener);
             for w in c.workflows.iter_mut() {
                 if let Some(t) = &mut w.task {
+                    t.by_type.iter_mut().for_each(|r| fix(&mut r.destination, ""));
                     fix(&mut t.image_destination, &defaults.image_destination);
                     fix(&mut t.text_destination, &defaults.text_destination);
                     fix(&mut t.file_destination, &defaults.file_destination);
@@ -251,7 +261,30 @@ impl MainWindow {
 
     fn edit_custom(&mut self, path: Option<PathBuf>, initial: String, cx: &mut Context<Self>) {
         self.custom.generation += 1;
-        self.custom.editing = Some(Editing { path, initial, generation: self.custom.generation });
+        // A file with a mistake in it can only be shown as it is.
+        let draft = sxcu::parse(&initial).ok().map(Draft::new);
+        self.custom.editing = Some(Editing { path, initial, generation: self.custom.generation, draft });
+        self.custom.status = None;
+        cx.notify();
+    }
+
+    /// Between the form and the JSON (`json`: as it is now); what was changed goes along.
+    fn switch_editor(&mut self, form: bool, json: &str, cx: &mut Context<Self>) {
+        let Some(ed) = self.custom.editing.as_mut().filter(|e| e.draft.is_some() != form) else { return };
+        if form {
+            match sxcu::parse(json) {
+                Ok(u) => ed.draft = Some(Draft::new(u)),
+                Err(e) => {
+                    self.custom.status = Some(Status::Err(format!("{e:#}")));
+                    return cx.notify();
+                }
+            }
+        } else if let Some(d) = ed.draft.take() {
+            ed.initial = sxcu::export(&d.uploader());
+        }
+        // New fields, which start from what is there now.
+        self.custom.generation += 1;
+        ed.generation = self.custom.generation;
         self.custom.status = None;
         cx.notify();
     }
@@ -623,13 +656,23 @@ impl MainWindow {
             let key = ElementId::Name(format!("cu-json-{}", ed.generation).into());
             let init = ed.initial.clone();
             let state = EditableTextState::use_keyed_init(key, window, cx, move |_, _| StringStorage::from(init));
-            let (s_save, s_test) = (state.clone(), state.clone());
-            let s_insert = state.clone();
+            let s_insert = ed.draft.is_none().then(|| state.clone());
+            // What is in the editor now.
+            let now = {
+                let (draft, state) = (ed.draft.clone(), state.clone());
+                move |cx: &App| draft.as_ref().map_or_else(|| state.read(cx).as_str().to_string(), |d| sxcu::export(&d.uploader()))
+            };
+            let (now_save, now_test) = (now.clone(), now.clone());
             let syntax_open = self.custom.syntax_open;
             let syntax_fold = motion::fold("cu-syntax-fold", syntax_open, window, cx);
-            card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
-                .child(muted(tr("The file is ShareX's .sxcu format: what you save here also works in ShareX, and ShareX files work here."), t))
-                .child(
+            let me = cx.entity();
+            let modes = segmented("cu-mode", &[(true, tr("Form")), (false, tr("JSON"))], &ed.draft.is_some(), move |form, cx| {
+                let json = now(cx);
+                me.update(cx, |mw, cx| mw.switch_editor(form, &json, cx));
+            }, t);
+            let fields = if ed.draft.is_some() {
+                self.uploader_form(ed.generation, t, window, cx)
+            } else {
                     // The frame carries border and padding; the text area inside clips and
                     // scrolls, so long unbroken values (tokens, URLs) stop at the padding
                     // instead of running into the border.
@@ -655,8 +698,12 @@ impl MainWindow {
                                 .text_xs()
                                 .text_color(t.text)
                                 .font_family("monospace"),
-                        ),
-                )
+                        )
+            };
+            card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
+                .child(muted(tr("The file is ShareX's .sxcu format: what you save here also works in ShareX, and ShareX files work here."), t))
+                .child(div().flex().pb_1().child(modes))
+                .child(fields)
                 .child(
                     div()
                         .flex()
@@ -664,10 +711,10 @@ impl MainWindow {
                         .pt_2()
                         .flex_wrap()
                         .child(button("cu-save", tr("Save"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
-                            let json = s_save.read(cx).as_str().to_string();
+                            let json = now_save(cx);
                             mw.save_custom(json, cx);
                         })))
-                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(s_test.read(cx).as_str()) {
+                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(&now_test(cx)) {
                             Ok(u) => mw.test_custom(u, cx),
                             Err(e) => {
                                 crate::trail::error("custom uploader not tested", &sxcu::without_quotes(&e));
@@ -879,7 +926,8 @@ fn template_text(t: Template) -> (&'static str, &'static str) {
 }
 
 /// The syntax reference under the editor: click a function to insert it at the caret.
-fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Context<MainWindow>) -> gpui::Div {
+/// `state`: where a click puts it; without one it is copied.
+fn syntax_help(state: Option<gpui::Entity<EditableTextState>>, t: &Theme, cx: &mut Context<MainWindow>) -> gpui::Div {
     let items: [(&str, &str); 14] = [
         ("{response}", tr("The whole answer.")),
         ("{responseurl}", tr("The final address, after redirects.")),
@@ -921,10 +969,13 @@ fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Conte
                         .truncate()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .tooltip(text_tooltip(tr("Insert at the cursor")))
+                        .tooltip(text_tooltip(if st.is_some() { tr("Insert at the cursor") } else { tr("Copy") }))
                         .child(token)
                         .on_click(cx.listener(move |_, _, window, cx| {
-                            st.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, token, window, cx));
+                            match &st {
+                                Some(st) => st.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, token, window, cx)),
+                                None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(token.to_string())),
+                            }
                         })),
                 ))
                 .child(div().flex_1().min_w(px(160.0)).text_xs().text_color(t.text_muted).child(soft_wrap(desc))),

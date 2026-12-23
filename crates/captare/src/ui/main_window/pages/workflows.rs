@@ -80,7 +80,8 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
     match a {
         A::Capture(C::Fullscreen) => "fullscreen",
         A::Capture(C::ActiveMonitor | C::Monitor(_)) => "monitor",
-        A::Capture(C::ActiveWindow) => "window",
+        A::Capture(C::ActiveWindow | C::CustomWindow) => "window",
+        A::Capture(C::RegionEllipse) => "ellipse",
         A::Capture(C::WindowPick) => "select",
         A::Capture(C::RegionFreehand) => "freehand",
         A::Capture(C::CustomRegion) => "crop",

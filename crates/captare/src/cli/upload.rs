@@ -141,7 +141,7 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
-            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
+            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
             anyhow::ensure!(!dest.is_empty(), captare_upload::NoUploader);
             res.destination = dest.clone();
             out.info(format!("Uploading {input} to {dest}…"));

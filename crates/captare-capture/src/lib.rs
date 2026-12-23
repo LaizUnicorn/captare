@@ -52,7 +52,7 @@ pub use util::WakePipe;
 #[cfg(windows)]
 pub use win::{
     WorkArea, activate_window, animations_enabled, cursor_logical, exclude_from_capture, force_foreground, foreground_window, frameless_window, fullscreen_in_front, is_elevated, key_for_symbol, light_taskbar, logical_unit, passive_frame, passive_overlay, pressed_special_key, print_file, raise_overlay, move_and_size, run_elevated, scroll_area, set_topmost, toast_window,
-    user_busy, work_areas,
+    mark_mouse, marking_mouse, set_above, set_borderless, user_busy, window_frame, window_parts, window_with_alpha, work_areas,
 };
 
 /// Pointer position in global logical coordinates, where the desktop tells it (KDE,
@@ -75,8 +75,92 @@ pub fn can_auto_scroll() -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn scroll_area(_area: captare_core::Rect, _notches: i32, _real_wheel: bool) -> anyhow::Result<()> {
+pub fn scroll_area(_area: captare_core::Rect, _notches: i32, _with: ScrollMethod) -> anyhow::Result<()> {
     anyhow::bail!("automatic scrolling is not available on this system")
+}
+
+/// What the mouse highlighter ([`mark_mouse`]) shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MouseMarks {
+    /// Growing rings, not dots.
+    pub rings: bool,
+    /// The colors of the left, right and middle button; `None`: not shown.
+    pub buttons: [Option<[u8; 3]>; 3],
+    /// Always a spot of this color under the pointer.
+    pub spot: Option<[u8; 3]>,
+    /// The width, in unscaled pixels.
+    pub size: u32,
+    /// How long a mark stays after the button is let go.
+    pub millis: u32,
+}
+
+/// Turn Captare's own mouse highlighter on, change it, or turn it off (Windows; KDE Plasma has
+/// effects of its own).
+#[cfg(not(windows))]
+pub fn mark_mouse(_marks: Option<MouseMarks>) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this system")
+}
+
+#[cfg(not(windows))]
+pub fn marking_mouse() -> bool {
+    false
+}
+
+/// Whether the border was taken off the window `id`, and whether it is kept above the others.
+#[cfg(not(windows))]
+pub fn window_frame(_id: &str) -> Option<(bool, bool)> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn set_borderless(_id: &str, _on: bool, _keep_taskbar: bool) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this system")
+}
+
+#[cfg(not(windows))]
+pub fn set_above(_id: &str, _on: bool) -> anyhow::Result<()> {
+    anyhow::bail!("not available on this system")
+}
+
+/// See the Windows version.
+#[cfg(not(windows))]
+pub fn window_with_alpha(_id: &str, _picture: &RgbaImage, _shadow: bool) -> Option<RgbaImage> {
+    None
+}
+
+/// How [`scroll_area`] scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollMethod {
+    /// Wheel messages to the window; the pointer stays where it is.
+    Wheel,
+    /// The system wheel, with the pointer over the area.
+    RealWheel,
+    /// Scroll bar messages to the window.
+    ScrollBar,
+    /// Keys, to the window under the area once it has the focus.
+    ArrowDown,
+    PageDown,
+}
+
+/// The parts of the window `id` ([`WindowInfo::id`]) a selection can snap to, the smallest
+/// first, in global logical coordinates: its child windows, and with `controls` what the program
+/// tells about its buttons, lists and so on. Can take a while: programs that don't answer are
+/// given up after two seconds.
+#[cfg(not(windows))]
+pub fn window_parts(_id: &str, _controls: bool) -> Vec<captare_core::Rect> {
+    Vec::new()
+}
+
+/// The topmost window of `list` whose title or program contains `text`, whatever the case.
+fn named<'a>(list: &'a [WindowInfo], text: &str) -> Option<&'a WindowInfo> {
+    let text = text.trim().to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&text);
+    if text.is_empty() {
+        return None;
+    }
+    let own = std::process::id();
+    let whole = || list.iter().filter(|w| !w.part && w.pid != Some(own));
+    whole().find(|w| has(&w.title)).or_else(|| whole().find(|w| has(&w.app_id)))
 }
 
 fn env_var(k: &str) -> Option<String> {
@@ -489,6 +573,37 @@ impl Capturer {
 
     /// The focused window (title and program name; the rectangle may be empty), for
     /// `%pn` / `%t` file names. `None` when the desktop does not say.
+    /// Capture the topmost window whose title (or else program) contains `text`. On Windows it is
+    /// brought to the front first; elsewhere what is above it is in the picture.
+    pub fn capture_window_named(&self, text: &str, cursor: bool, decorations: bool) -> Result<WindowShot> {
+        if text.trim().is_empty() {
+            anyhow::bail!("no window title is set: Task Settings > Screenshot > Window by Title");
+        }
+        let list = self.windows()?;
+        let w = named(&list, text).ok_or_else(|| anyhow::anyhow!("no open window has \"{}\" in its title", text.trim()))?;
+        #[cfg(windows)]
+        {
+            if win::activate_window(&w.id) {
+                // It has to be drawn in front first.
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            self.capture_active_window(cursor, decorations)
+        }
+        #[cfg(not(windows))]
+        {
+            if w.active {
+                return self.capture_active_window(cursor, decorations);
+            }
+            let shots = self.capture_monitors(cursor)?;
+            let layout = captare_core::Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() };
+            let area = layout.clamp(&w.logical);
+            if area.is_empty() {
+                anyhow::bail!("the window \"{}\" is not on any monitor", w.title);
+            }
+            Ok(WindowShot { info: Some(w.clone()), image: stitch(&shots, area), scale: layout.max_scale_in(&area) })
+        }
+    }
+
     pub fn active_window(&self) -> Result<Option<WindowInfo>> {
         let w = self.inner.active_window()?;
         match &w {

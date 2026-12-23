@@ -356,12 +356,16 @@ pub enum CaptureTarget {
     Region,
     /// Draw a freehand region (interactive)
     RegionFreehand,
+    /// Select an ellipse (interactive)
+    RegionEllipse,
     /// Select a region over the live screen (interactive)
     RegionTransparent,
     /// The last selected region again
     LastRegion,
     /// The custom region from the settings
     CustomRegion,
+    /// The window whose title contains the text from the settings
+    CustomWindow,
 }
 
 impl CaptureTarget {
@@ -376,6 +380,8 @@ impl CaptureTarget {
             CaptureTarget::Region => K::Region,
             CaptureTarget::RegionFreehand => K::RegionFreehand,
             CaptureTarget::RegionTransparent => K::RegionTransparent,
+            CaptureTarget::RegionEllipse => K::RegionEllipse,
+            CaptureTarget::CustomWindow => K::CustomWindow,
             CaptureTarget::LastRegion => K::LastRegion,
             CaptureTarget::CustomRegion => K::CustomRegion,
         }

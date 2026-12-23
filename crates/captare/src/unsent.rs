@@ -212,7 +212,7 @@ pub fn random_names(task: &TaskSettings, cx: &App) -> bool {
 
 /// [`upload_settled`], once the user chose another name if `data`'s is taken there.
 pub async fn upload_or_keep(data: UploadData, kind: DataKind, task: &TaskSettings, then: Afterwards, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
-    let dest = crate::headless::destination(task, kind);
+    let dest = crate::headless::destination_of(task, kind, data.name());
     if dest.is_empty() || matches!(data, UploadData::Url(_)) || cx.update(|cx| random_names(task, cx)) {
         return upload_settled(data, kind, task, then, cx).await;
     }

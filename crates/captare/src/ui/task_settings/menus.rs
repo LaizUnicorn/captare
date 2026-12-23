@@ -1,7 +1,7 @@
 //! The drop-down lists of the Task Settings window.
 
 use captare_core::{AfterCaptureTask, TaskSettings};
-use captare_core::config::{Device, ToastClickAction, ToastPlacement};
+use captare_core::config::{Device, RegionClick, ToastClickAction, ToastPlacement};
 use captare_upload::DataKind;
 
 use super::*;
@@ -23,12 +23,16 @@ pub(super) enum Pick {
     Effects,
     /// The preset of "Beautify Image".
     Beautify,
+    /// The destination for the file types at this place.
+    TypeRoute(usize),
     /// The service of "Share URL".
     Share,
     /// What the quick task at this place does: ticks add or remove.
     Quick(usize),
     /// The frame rate of videos (false) or animations (true).
     Fps(bool),
+    /// What a mouse button does in the region selection: right, middle, back, forward.
+    RegionClick(u8),
     /// The output whose sound is recorded.
     Speaker,
     Microphone,
@@ -109,6 +113,23 @@ impl TaskWindow {
                         let ready = u.is_configured(&c.uploader_options(&id), &st.secrets);
                         let name = if ready { u.name() } else { trf!("{name} (not set up)", name = u.name()) };
                         self.choice(name, current == id, TaskGroup::Destinations, move |c| crate::command::switch(destination(&mut c.task, k), id.clone()))
+                    })
+                    .collect()
+            }
+            Pick::TypeRoute(i) => {
+                let current = c.task.by_type.get(i).map(|r| r.destination.clone()).unwrap_or_default();
+                let st = AppState::get(cx);
+                st.registry
+                    .list(DataKind::File)
+                    .into_iter()
+                    .filter(|u| u.id() == current || u.is_configured(&c.uploader_options(&u.id()), &st.secrets))
+                    .map(|u| {
+                        let id = u.id();
+                        self.choice(u.name(), current == id, TaskGroup::Destinations, move |c| {
+                            if let Some(r) = c.task.by_type.get_mut(i) {
+                                r.destination = id.clone();
+                            }
+                        })
                     })
                     .collect()
             }
@@ -221,6 +242,14 @@ impl TaskWindow {
                     items.insert(0, self.choice(trf!("{n} fps", n = fixed), true, TaskGroup::Recording, move |c| set(c, fixed, false)));
                 }
                 items
+            }
+            Pick::RegionClick(b) => {
+                fn of(c: &mut Config, b: u8) -> &mut RegionClick {
+                    let r = &mut c.region;
+                    [&mut r.right_click, &mut r.middle_click, &mut r.back_click, &mut r.forward_click].into_iter().nth(b.min(3) as usize).expect("four buttons")
+                }
+                let now = *of(&mut c.clone(), b);
+                RegionClick::ALL.into_iter().map(|a| self.choice(super::pages::region_click(a), a == now, TaskGroup::Region, move |c| *of(c, b) = a)).collect()
             }
             Pick::Speaker => self.devices(&self.speakers, false, &c.recording.speaker_device, tr("Default Output"), |c, d| c.recording.speaker_device = d),
             Pick::Microphone => self.devices(&self.speakers, true, &c.recording.microphone_device, tr("Default Microphone"), |c, d| c.recording.microphone_device = d),

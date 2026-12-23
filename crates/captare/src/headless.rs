@@ -293,6 +293,16 @@ pub fn destination(task: &TaskSettings, kind: DataKind) -> String {
     }
 }
 
+/// Where the file `name` goes: the destination set for its type, else the one for `kind`. None
+/// while the uploader for `kind` is turned off.
+pub fn destination_of(task: &TaskSettings, kind: DataKind, name: &str) -> String {
+    let main = destination(task, kind);
+    if main.is_empty() || kind == DataKind::Url {
+        return main;
+    }
+    task.route(name).map_or(main, str::to_string)
+}
+
 /// The fallback list for `kind`.
 pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
     match kind {
@@ -307,6 +317,8 @@ pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
 /// configured one is used alone: the fallbacks belong to the configured one, and the file
 /// must not end up somewhere the user didn't choose.
 pub fn pick_destination(task: &mut TaskSettings, kind: DataKind, dest: String) {
+    // Chosen for this file, whatever its type.
+    task.by_type.clear();
     if dest == destination(task, kind) {
         return;
     }
@@ -342,6 +354,10 @@ pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, tas
         return Vec::new();
     }
     let mut chain = vec![(dest.to_string(), config.uploader_options(dest))];
+    if dest != destination(task, kind) {
+        // One set for the file's type: the fallbacks belong to the other.
+        return chain;
+    }
     for f in fallbacks(task, kind) {
         if chain.iter().any(|(d, _)| d == f) {
             continue;
@@ -755,7 +771,7 @@ impl Uploads<'_> {
 
     /// Upload to the task's destination for `kind`, then to its fallbacks.
     pub fn upload_for(&self, task: &TaskSettings, kind: DataKind, data: &UploadData) -> anyhow::Result<UploadResult> {
-        let chain = upload_chain(self.registry, self.config, self.secrets, task, kind, &destination(task, kind));
+        let chain = upload_chain(self.registry, self.config, self.secrets, task, kind, &destination_of(task, kind, data.name()));
         upload_through(&chain, &|| self.cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| self.upload(d, data))
     }
 
@@ -1121,6 +1137,19 @@ mod tests {
         assert_eq!(task.image_destination, "private");
         assert!(task.fallbacks.image.is_empty());
         assert_eq!(task.fallbacks.file, ["c"]);
+    }
+
+    #[test]
+    fn a_file_type_can_have_its_own_destination() {
+        let route = |types: &str, d: &str| captare_core::task::TypeRoute { types: types.into(), destination: d.into() };
+        let mut task = TaskSettings { image_destination: "a".into(), file_destination: "b".into(), by_type: vec![route("", "x"), route("mp4, *.MOV;.gif", "v"), route("zip", "")], ..TaskSettings::default() };
+        let to = |t: &TaskSettings, k, n: &str| destination_of(t, k, n);
+        assert_eq!([to(&task, DataKind::File, "a.mov"), to(&task, DataKind::Image, "b.GIF"), to(&task, DataKind::Image, "c.png"), to(&task, DataKind::File, "d.zip"), to(&task, DataKind::File, "mp4")], ["v", "v", "a", "b", "b"]);
+        // Turned off stays off, and one chosen for this upload counts.
+        task.image_destination.clear();
+        assert_eq!(to(&task, DataKind::Image, "b.gif"), "");
+        pick_destination(&mut task, DataKind::File, "b".into());
+        assert_eq!(to(&task, DataKind::File, "a.mov"), "b");
     }
 
     #[test]

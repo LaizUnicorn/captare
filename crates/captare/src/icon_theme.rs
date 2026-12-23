@@ -175,6 +175,8 @@ pub fn names(name: &str) -> &'static [&'static str] {
         "last" | "history" => &["view-history", "document-open-recent"],
         "home" => &["go-home", "user-home"],
         "record" => &["media-record"],
+        "sound" => &["audio-volume-high"],
+        "restart" => &["view-refresh", "media-playlist-repeat"],
         "gif" => &["image-gif", "video-x-generic"],
         "stop" => &["media-playback-stop"],
         "scroll" => &["transform-move-vertical", "go-down"],

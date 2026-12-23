@@ -210,6 +210,9 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     monitors.push(run(tr("Active Monitor"), A::Capture(C::ActiveMonitor), cx));
 
     let mut windows = vec![run(tr("Active Window"), A::Capture(C::ActiveWindow), cx), run(tr("Pick Window…"), A::Capture(C::WindowPick), cx)];
+    if !c.capture.custom_window.trim().is_empty() {
+        windows.push(run(trf!("Window \"{title}\"", title = shorten(c.capture.custom_window.trim(), 40)), A::Capture(C::CustomWindow), cx));
+    }
     let open = &live(cx).windows;
     if !open.is_empty() {
         windows.push(Entry::Separator);
@@ -229,6 +232,7 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Region…"), A::Capture(C::Region), cx),
         run(tr("Region (Transparent)…"), A::Capture(C::RegionTransparent), cx),
         run(tr("Region (Freehand)…"), A::Capture(C::RegionFreehand), cx),
+        run(tr("Region (Ellipse)…"), A::Capture(C::RegionEllipse), cx),
         run(tr("Last Region"), A::Capture(C::LastRegion), cx),
         run(tr("Custom Region"), A::Capture(C::CustomRegion), cx),
         Entry::Separator,
