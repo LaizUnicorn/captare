@@ -512,8 +512,8 @@ enum Nav {
     Sep,
 }
 
-/// The sidebar menu (ShareX's main window menu strip) as shown now. Entries after the
-/// first separator are drawn lighter. Rows that are hidden are left out here, not when
+/// The sidebar menu (ShareX's main window menu strip) as shown now. The first two
+/// sections (see `sidebar::MAIN_SECTIONS`) are drawn larger than the ones after them. Rows that are hidden are left out here, not when
 /// drawing, so a row's place in this list is its place in the sidebar (the flyouts are
 /// placed beside their row by it).
 fn nav_items(cx: &App) -> Vec<(Nav, &'static str, &'static str)> {
@@ -530,11 +530,12 @@ fn all_nav_items() -> Vec<(Nav, &'static str, &'static str)> {
         (Nav::Page(Page::History), "home", tr("Home")),
         (Nav::Flyout(Flyout::Capture), "region", tr("Capture")),
         (Nav::Flyout(Flyout::Upload), "upload", tr("Upload")),
+        (Nav::Flyout(Flyout::Workflows), "workflow", tr("Workflows")),
+        (Nav::Flyout(Flyout::Tools), "tools", tr("Tools")),
+        (Nav::Sep, "", ""),
         (Nav::Flyout(Flyout::AfterCapture), "tasks", tr("After Capture Tasks")),
         (Nav::Flyout(Flyout::AfterUpload), "share", tr("After Upload Tasks")),
         (Nav::Flyout(Flyout::Destinations), "cloud", tr("Destinations")),
-        (Nav::Flyout(Flyout::Tools), "tools", tr("Tools")),
-        (Nav::Flyout(Flyout::Workflows), "workflow", tr("Workflows")),
         (Nav::Sep, "", ""),
         (Nav::Page(Page::Effects), "effects", tr("Image Effects…")),
         (Nav::Page(Page::Settings), "settings", tr("Application Settings…")),

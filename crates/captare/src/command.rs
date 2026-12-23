@@ -212,11 +212,6 @@ pub enum Setting {
 }
 
 impl Setting {
-    /// Whether it turns something on or off, rather than choosing one of several.
-    pub fn is_switch(&self) -> bool {
-        !matches!(self, Setting::Delay(_) | Setting::EffectsPreset(_) | Setting::Destination(..) | Setting::ShareService(_) | Setting::FrameRate { .. })
-    }
-
     pub fn apply(self, c: &mut captare_core::Config) {
         use captare_upload::DataKind as K;
         match self {
@@ -245,15 +240,21 @@ impl Setting {
             Setting::ToolbarLock => c.actions_toolbar.lock_position = !c.actions_toolbar.lock_position,
             Setting::ToolbarOnTop => c.actions_toolbar.stay_on_top = !c.actions_toolbar.stay_on_top,
             Setting::ToolbarAtStart => c.actions_toolbar.open_at_start = !c.actions_toolbar.open_at_start,
-            Setting::Delay(s) => c.task.capture_delay = s as f32,
+            // Choosing what is on already turns it off.
+            Setting::Delay(s) => c.task.capture_delay = if c.task.capture_delay == s as f32 { 0.0 } else { s as f32 },
             Setting::EffectsPreset(n) => c.task.effects_preset = Some(n),
-            Setting::Destination(K::Image, id) => c.task.image_destination = id,
-            Setting::Destination(K::Text, id) => c.task.text_destination = id,
-            Setting::Destination(K::File, id) => c.task.file_destination = id,
-            Setting::Destination(K::Url, id) => c.task.url_shortener = id,
-            Setting::ShareService(id) => c.share_service = id,
+            Setting::Destination(K::Image, id) => switch(&mut c.task.image_destination, id),
+            Setting::Destination(K::Text, id) => switch(&mut c.task.text_destination, id),
+            Setting::Destination(K::File, id) => switch(&mut c.task.file_destination, id),
+            Setting::Destination(K::Url, id) => switch(&mut c.task.url_shortener, id),
+            Setting::ShareService(id) => switch(&mut c.share_service, id),
         }
     }
+}
+
+/// Use uploader or sharing service `id`, or none (empty) when it is the one in use.
+pub fn switch(current: &mut String, id: String) {
+    *current = if *current == id { String::new() } else { id };
 }
 
 /// `captare status` as reported by the running instance.
@@ -453,6 +454,31 @@ impl Commands {
             if let (_, Some(r), _) = e.into_inner() {
                 r.send(Reply::error("Captare is shutting down"));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choosing_what_is_on_turns_it_off() {
+        use captare_upload::DataKind as K;
+        let mut c = captare_core::Config::default();
+        c.task.image_destination = "catbox".into();
+        for want in ["", "catbox"] {
+            Setting::Destination(K::Image, "catbox".into()).apply(&mut c);
+            assert_eq!(c.task.image_destination, want);
+        }
+        Setting::Destination(K::Image, "imgur".into()).apply(&mut c);
+        assert_eq!(c.task.image_destination, "imgur", "another one is switched to");
+        c.share_service = "email".into();
+        Setting::ShareService("email".into()).apply(&mut c);
+        assert_eq!(c.share_service, "");
+        for want in [3.0, 0.0] {
+            Setting::Delay(3).apply(&mut c);
+            assert_eq!(c.task.capture_delay, want);
         }
     }
 }

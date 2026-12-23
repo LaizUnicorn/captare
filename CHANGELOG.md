@@ -19,6 +19,14 @@ About page and, when there is an update, in the update window.
 
 ### Improved
 
+- The menu on the left is grouped: Home, Capture, Upload, Workflows and Tools come first, then
+  After Capture Tasks, After Upload Tasks and Destinations in a section of their own
+- Choosing the uploader, URL shortener or sharing service that is on turns it off, and choosing
+  it again turns it on; captures are not uploaded while their uploader is off, and one that
+  was only going to be uploaded is saved instead
+- Menus stay open after you choose something in them, such as an uploader, so you see what is
+  on and can set more; a click elsewhere closes them, and the tray menu no longer closes
+  when the pointer leaves it
 - Retry Failed Uploads waits longer between tries (2, 10, then 30 seconds)
 - Remote Storage Browser asks before an upload replaces files of the same name, and one file
   that fails no longer keeps the others from being sent

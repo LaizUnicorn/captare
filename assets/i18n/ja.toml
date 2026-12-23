@@ -7748,3 +7748,5 @@
 "The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "フォルダーに同じ名前のファイルがすでにあります。アップロードすると置き換えられ、元に戻せません。"
 "Replace" = "置き換える"
 "The folder can't be shown" = "フォルダーを表示できません"
+"No Uploader Is Turned On" = "オンのアップローダーがありません"
+"Choose one under Destinations." = "「アップロード先」で選んでください。"

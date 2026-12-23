@@ -206,6 +206,17 @@ pub fn uploads_off(cx: &App) -> bool {
     off
 }
 
+/// Whether `task`'s uploader for `kind` is turned off, and say so (for an upload the user
+/// asked for; captures just aren't uploaded).
+pub fn uploader_off(task: &TaskSettings, kind: DataKind, cx: &App) -> bool {
+    let off = headless::destination(task, kind).is_empty();
+    if off {
+        log::info!("not uploaded: no {kind:?} uploader is turned on");
+        notify_text(tr("No Uploader Is Turned On"), tr("Choose one under Destinations."), cx);
+    }
+    off
+}
+
 /// [`notify_text`] for what a workflow's capture, recording or upload did: with the
 /// workflow's own notification switch and pop-up settings.
 pub fn notify_text_for(task: &TaskSettings, summary: impl Into<String>, body: impl Into<String>, cx: &App) {
@@ -1054,7 +1065,10 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
         QuickAction::Default => {}
         QuickAction::Copy => task.after_capture = vec![T::CopyImageToClipboard],
         QuickAction::Save => task.after_capture = vec![T::SaveImageToFile, T::CopyFilePathToClipboard],
-        QuickAction::Upload => task.after_capture = vec![T::SaveImageToFile, T::UploadImage],
+        QuickAction::Upload => {
+            cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
+            task.after_capture = vec![T::SaveImageToFile, T::UploadImage]
+        }
         QuickAction::Edit => {
             task.after_capture.retain(|t| *t != T::AnnotateImage);
             task.after_capture.insert(0, T::AnnotateImage);
@@ -1090,6 +1104,9 @@ pub fn upload_image(image: RgbaImage, uploaded: impl FnOnce(&mut App) + 'static,
         return;
     }
     let mut task = AppState::config(cx).task.clone();
+    if uploader_off(&task, DataKind::Image, cx) {
+        return;
+    }
     task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
     Task::start().spawn(cx, async move |cx| {
         let r = process_image(image, CaptureMeta::default(), task, cx).await;
@@ -1148,6 +1165,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         match chosen {
             Some(tasks) => {
                 log::info!("{t}tasks chosen in the window: {tasks:?}");
+                if tasks.contains(&T::UploadImage) {
+                    cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
+                }
                 task.after_capture = tasks
             }
             None => {
@@ -1156,7 +1176,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             }
         }
     }
-    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+    if task.image_destination.is_empty() || cx.update(|cx| AppState::config(cx).upload.disabled) {
         task.after_capture = without_uploads(t, &task.after_capture);
     }
     let task = task;
@@ -1649,7 +1669,8 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
     (saved, failed)
 }
 
-/// The after-capture tasks without the upload ones ("Disable Uploads" is on).
+/// The after-capture tasks without the upload ones ("Disable Uploads" is on, or the
+/// uploader is turned off).
 fn without_uploads(t: impl std::fmt::Display, tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
     let v = AfterCaptureTask::without_uploads(tasks);
     if v != tasks {
@@ -1889,6 +1910,9 @@ pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &
 pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &TaskSettings, shown: &str, ask: bool, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     let t = trail::current();
     let dest = headless::destination(task, kind);
+    if dest.is_empty() {
+        return Err(captare_upload::NoUploader.into());
+    }
     log::debug!("{t}{} goes to the {kind:?} destination, {dest}", headless::describe(&data));
     let (registry, chain, secrets, settings) = cx.update(|cx| {
         let st = AppState::get(cx);
@@ -2045,6 +2069,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     // Shortened when asked, or when it is longer than the auto-shorten length.
     let too_long = out.auto_shorten_length > 0 && r.url.as_ref().is_some_and(|u| u.chars().count() > out.auto_shorten_length as usize);
     if (has(U::ShortenUrl) || too_long)
+        && !task.url_shortener.is_empty()
         && r.short_url.is_none()
         && let Some(url) = r.url.clone()
     {
@@ -2091,6 +2116,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
             cx.update(|cx| crate::ui::tools::open_qr(u, cx));
         }
         if has(U::ShareUrl)
+            && !cx.update(|cx| AppState::config(cx).share_service.is_empty())
             && let Err(e) = share(url.clone(), cx).await
         {
             cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
@@ -2159,6 +2185,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         let device = opts.get("device_iden").and_then(|v| v.as_str()).map(str::to_string);
         (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device)
     });
+    if svc.is_empty() {
+        return Err(anyhow!("no URL sharing service is turned on: choose one under Destinations"));
+    }
     log::info!("{}sharing the link with {svc}", trail::current());
     if svc.starts_with("custom:") {
         // A custom uploader's URL sharing service: the request is the share.
@@ -2418,6 +2447,8 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
             Ok(C::Image { data, .. }) => {
                 let img = cx.background_spawn(async move { captare_image::encode::decode(&data) }).await;
                 match img {
+                    // It stays on the clipboard.
+                    Ok(_) if cx.update(|cx| uploader_off(&task, DataKind::Image, cx)) => {}
                     Ok(img) => {
                         let mut t = task.clone();
                         t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
@@ -2480,7 +2511,8 @@ pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx
 async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
     use AfterCaptureTask as T;
     let t = trail::current();
-    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+    let host = if kind == EntryKind::Image { DataKind::Image } else { DataKind::File };
+    if headless::destination(&task, host).is_empty() || cx.update(|cx| AppState::config(cx).upload.disabled) {
         task.after_capture = without_uploads(t, &task.after_capture);
     }
     let task = task;

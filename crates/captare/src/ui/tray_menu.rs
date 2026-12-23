@@ -256,8 +256,6 @@ impl TrayMenu {
                 .into_any_element();
         }
         let Some(cmd) = it.cmd else { return d.into_any_element() };
-        // A choice among several goes back to where it shows what was chosen.
-        let choice = !keep && matches!(&cmd, Command::Set { setting } if !setting.is_switch());
         d.on_click(cx.listener(move |v, _, window, cx| {
             let from = match v.menu {
                 Menu::Tray => "the tray menu",
@@ -265,13 +263,7 @@ impl TrayMenu {
                 Menu::FrameRate { .. } => "the recording bar",
             };
             AppState::get(cx).commands.from(from).send(cmd.clone());
-            if choice && matches!(v.menu, Menu::FrameRate { .. }) {
-                TrayMenu::close(window);
-            } else if choice {
-                let mut p = v.path.clone();
-                p.pop();
-                v.go(p, window, cx);
-            } else if !keep {
+            if !keep {
                 TrayMenu::close(window);
             }
         }))
@@ -457,7 +449,8 @@ fn open_menu(menu: Menu, x: i32, y: i32, cx: &mut App) {
                 captare_capture::exclude_from_capture(hwnd);
             }
             cx.set_global(OpenMenu(Some(handle)));
-            // Close once the pointer has been away for a moment (never entered: longer).
+            // Without the focus (not every desktop gives it): close once the pointer has been
+            // away for a moment (never entered: longer).
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -469,9 +462,11 @@ fn open_menu(menu: Menu, x: i32, y: i32, cx: &mut App) {
                         if w.is_window_hovered() {
                             v.last_hover = Some(Instant::now());
                         }
-                        // Clicking anywhere else takes the focus away: close, like a menu.
+                        // Open until a click elsewhere takes the focus away, like a menu; the
+                        // pointer may leave it.
                         if w.is_window_active() {
                             v.was_active = true;
+                            return true;
                         } else if v.was_active {
                             return false;
                         }

@@ -120,7 +120,9 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
             None => UploadData::Bytes { data: bytes.clone(), name, mime: format.mime().to_string() },
         };
         let dest = headless::destination(&task, DataKind::Image);
-        out.info(format!("Uploading to {dest}…"));
+        if !dest.is_empty() {
+            out.info(format!("Uploading to {dest}…"));
+        }
         match upload_image(&config, &task, &data) {
             Ok(r) => {
                 headless::fill_urls(&mut entry, &r);

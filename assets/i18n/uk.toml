@@ -7748,3 +7748,5 @@
 "The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "У папці вже є файли з такими назвами. Завантаження замінить їх, і повернути їх буде неможливо."
 "Replace" = "Замінити"
 "The folder can't be shown" = "Не вдається показати папку"
+"No Uploader Is Turned On" = "Жоден завантажувач не ввімкнено"
+"Choose one under Destinations." = "Виберіть його в розділі «Призначення»."

@@ -69,9 +69,10 @@ impl Item {
         self
     }
 
-    /// The menu stays open after it: one of several things to switch on and off.
+    /// The menu stays open after it, to show what is on now and to set more: it closes with
+    /// a click elsewhere. (The recording bar's frame rates are a menu of one choice.)
     pub fn keeps_open(&self) -> bool {
-        matches!(&self.cmd, Some(Command::Set { setting }) if setting.is_switch())
+        matches!(&self.cmd, Some(Command::Set { setting }) if !matches!(setting, Setting::FrameRate { .. }))
     }
 
     /// Its submenu for menus where a row can't be a switch and open a submenu too: its own
@@ -482,14 +483,14 @@ fn destination(label: &str, icon: &'static str, kind: DataKind, cx: &App) -> Ent
         }
         items.push(i.set(Setting::Destination(kind, id)).into());
     }
-    let name = st.registry.get(current).map(|u| u.name().to_string()).unwrap_or_else(|| current.clone());
+    let name = if current.is_empty() { tr("None").to_string() } else { st.registry.get(current).map(|u| u.name().to_string()).unwrap_or_else(|| current.clone()) };
     Item::new(label, icon).sub(items).detail(name, Tone::Accent).into()
 }
 
 pub fn destinations(cx: &App) -> Vec<Entry> {
     let current = &AppState::config(cx).share_service;
     let services = AppState::get(cx).registry.share_targets();
-    let name = services.iter().find(|s| s.id == *current).map(|s| s.name.to_string()).unwrap_or_else(|| current.clone());
+    let name = if current.is_empty() { tr("None").to_string() } else { services.iter().find(|s| s.id == *current).map(|s| s.name.to_string()).unwrap_or_else(|| current.clone()) };
     let shares = services.iter().map(|s| Item::new(s.name.to_string(), "share").set(Setting::ShareService(s.id.to_string())).checked(s.id == *current).into()).collect();
     vec![
         destination(tr("Image Uploader"), "image", DataKind::Image, cx),
@@ -740,10 +741,11 @@ mod tests {
     }
 
     #[test]
-    fn checklists_stay_open_and_choices_close() {
+    fn settings_leave_the_menu_open() {
         assert!(Item::new("", "").set(Setting::ShowCursor).keeps_open());
         assert!(Item::new("", "").set(Setting::AfterUpload(AfterUploadTask::OpenUrl)).keeps_open());
-        assert!(!Item::new("", "").set(Setting::Delay(3)).keeps_open());
+        assert!(Item::new("", "").set(Setting::Delay(3)).keeps_open());
+        assert!(Item::new("", "").set(Setting::Destination(DataKind::Image, "imgur".into())).keeps_open());
         assert!(!Item::new("", "").cmd(Command::ShowArchive).keeps_open());
         let rate = Setting::FrameRate { gif: false, workflow: None, fps: 60, monitor: false };
         assert!(!Item::new("", "").set(rate).keeps_open());

@@ -7733,3 +7733,5 @@
 "The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "폴더에 같은 이름의 파일이 이미 있습니다. 업로드하면 바뀌며 되돌릴 수 없습니다."
 "Replace" = "바꾸기"
 "The folder can't be shown" = "폴더를 표시할 수 없음"
+"No Uploader Is Turned On" = "켜져 있는 업로더가 없습니다"
+"Choose one under Destinations." = "대상에서 하나를 선택하세요."

@@ -300,8 +300,13 @@ pub fn keep_typed_name(task: &mut TaskSettings, global: &UploadSettings) {
 }
 
 /// `dest` with its options, then each fallback for `kind` that exists, is set up and
-/// is not already in the list.
+/// is not already in the list. Empty when the uploader is turned off (`dest` is empty):
+/// its fallbacks are not used either.
 pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, task: &TaskSettings, kind: DataKind, dest: &str) -> Vec<(String, toml::Table)> {
+    if dest.is_empty() {
+        log::info!("{}no {kind:?} uploader is turned on", trail::current());
+        return Vec::new();
+    }
     let mut chain = vec![(dest.to_string(), config.uploader_options(dest))];
     for f in fallbacks(task, kind) {
         if chain.iter().any(|(d, _)| d == f) {
@@ -421,6 +426,9 @@ pub fn upload_through(
     stopped: &dyn Fn() -> bool,
     one: &mut dyn FnMut(&str, &toml::Table) -> anyhow::Result<UploadResult>,
 ) -> anyhow::Result<UploadResult> {
+    if chain.is_empty() {
+        return Err(captare_upload::NoUploader.into());
+    }
     let mut first: Option<anyhow::Error> = None;
     let mut failed = Vec::new();
     for (i, (dest, opts)) in chain.iter().enumerate() {
@@ -864,6 +872,19 @@ mod tests {
         let png = UploadData::Bytes { data: std::sync::Arc::new(b"PNG".to_vec()), name: "a.png".into(), mime: "image/png".into() };
         let r = ups.upload_for(&task, DataKind::Image, &png);
         (r, rx.try_iter().map(|r| r.path).collect())
+    }
+
+    #[test]
+    fn a_turned_off_uploader_sends_nothing() {
+        let config = Config::default();
+        let (registry, secrets) = (Registry::new(vec![]), Secrets::default());
+        let mut task = TaskSettings { image_destination: String::new(), ..TaskSettings::default() };
+        task.fallbacks.image = vec!["catbox".into()];
+        let chain = upload_chain(&registry, &config, &secrets, &task, DataKind::Image, &destination(&task, DataKind::Image));
+        assert!(chain.is_empty(), "its fallbacks are off too");
+        let e = upload_through(&chain, &|| false, &mut |_, _| panic!("nothing is sent")).unwrap_err();
+        // Neither kept nor tried again.
+        assert!(captare_upload::is_disabled(&e), "{e:#}");
     }
 
     #[test]

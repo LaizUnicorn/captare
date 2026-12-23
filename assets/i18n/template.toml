@@ -593,6 +593,9 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/destinations.rs
 "Needs setup" = "Needs setup"
 
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/widgets.rs
+"None" = "None"
+
 # crates/captare/src/menu_model.rs
 "Image Uploader" = "Image Uploader"
 
@@ -712,6 +715,12 @@
 
 # crates/captare/src/pipeline.rs
 "Turn it back on in Settings, under Uploads & Privacy." = "Turn it back on in Settings, under Uploads & Privacy."
+
+# crates/captare/src/pipeline.rs
+"No Uploader Is Turned On" = "No Uploader Is Turned On"
+
+# crates/captare/src/pipeline.rs
+"Choose one under Destinations." = "Choose one under Destinations."
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/history_window/views.rs
 "Try Again" = "Try Again"
@@ -1865,9 +1874,6 @@
 
 # crates/captare/src/ui/editor/panels.rs
 "Both" = "Both"
-
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/widgets.rs
-"None" = "None"
 
 # crates/captare/src/ui/editor/panels.rs
 "Curved (Drag the Center Handle to Bend)" = "Curved (Drag the Center Handle to Bend)"

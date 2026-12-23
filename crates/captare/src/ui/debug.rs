@@ -124,7 +124,7 @@ impl LogWindow {
 
     fn upload(&mut self, cx: &mut Context<Self>) {
         let text = self.text();
-        if text.is_empty() {
+        if text.is_empty() || crate::pipeline::uploader_off(&AppState::config(cx).task, captare_upload::DataKind::Text, cx) {
             return;
         }
         let dest = {
