@@ -5,6 +5,7 @@ pub(crate) mod ftp;
 mod hosts;
 mod hosts_extra;
 mod network;
+pub(crate) use network::smb_names;
 pub(crate) mod selfhosted;
 mod shorteners;
 pub(crate) mod storage;

@@ -7742,9 +7742,6 @@
 "This type can't be cut without converting it, so it was re-encoded." = "此类型不转换就无法剪切，因此已重新编码。"
 "{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} 像素对 GIF 来说太大。请选择更小的比例。"
 "Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "移除 EXIF、GPS、相机和文本元数据。JPEG、PNG 和 WebP 保持画面完全不变；其他类型会重新编码。干净的副本保存为 <name>_clean.<ext>。"
-"Replace {n} file?" = { other = "替换 {n} 个文件？" }
-"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "文件夹中已有同名文件。上传会替换它们，且无法恢复。"
-"Replace" = "替换"
 "The folder can't be shown" = "无法显示该文件夹"
 "No Uploader Is Turned On" = "没有开启任何上传服务"
 "Choose one under Destinations." = "请在“目标”中选择一个。"

@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn a_typed_name_is_not_replaced() {
         use captare_upload::mock::{Reply, serve};
-        let (base, rx) = serve(4, |_| Reply { status: 201, headers: vec![], body: String::new() });
+        let (base, rx) = serve(6, |_| Reply { status: 201, headers: vec![], body: String::new() });
         let mut config = Config::default();
         config.upload.timeout_secs = 10;
         assert!(config.upload.random_file_name, "the default");
@@ -728,7 +728,7 @@ mod tests {
         let opts = UploadOptions { stdin_named: true, text: true, ..UploadOptions::default() };
         let res = upload_files(&env, &files, &opts, &|_, _| {}, Out { json: true, quiet: true });
         assert_eq!(res[0].error, None);
-        // Each upload is followed by the question how much of it is stored.
+        // Before each upload the names there are looked at, after it how much of it is stored.
         let paths: Vec<String> = rx.try_iter().filter(|r| r.method == "PUT").map(|r| r.path).collect();
         assert_eq!(paths, ["/report.bin", "/notes.txt"]);
     }

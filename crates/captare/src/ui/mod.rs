@@ -27,6 +27,7 @@ pub mod player;
 pub mod progress;
 pub mod reading;
 pub mod recording;
+pub mod same_names;
 pub mod scroll_capture;
 pub mod task_settings;
 pub mod task_windows;

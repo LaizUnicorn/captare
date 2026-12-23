@@ -54,6 +54,40 @@ fn parse_smb(raw: &str) -> Result<(String, u16, String, Vec<String>)> {
     Ok((host, port, share, rest))
 }
 
+/// How to sign in to the share of the settings.
+fn smb_config(ctx: &UploadContext, host: &str, port: u16) -> smb2::ClientConfig {
+    smb2::ClientConfig {
+        addr: format!("{host}:{port}"),
+        timeout: Duration::from_secs(20),
+        username: ctx.opt("username"),
+        password: ctx.secret("smb", "password").unwrap_or("").to_string(),
+        domain: ctx.opt("domain"),
+        ..Default::default()
+    }
+}
+
+/// The names in the folder uploads go to now.
+pub(crate) fn smb_names(ctx: &UploadContext) -> Result<Vec<String>> {
+    let (host, port, share, mut segs) = parse_smb(&ctx.opt("address"))?;
+    crate::http::guard_test_host(&host)?;
+    segs.extend(remote_segments(&ctx.opt_explicit("subfolder", "%y-%mo"), &host));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async {
+        let mut client = smb2::SmbClient::connect(smb_config(ctx, &host, port)).await.map_err(|e| anyhow!("SMB connect/login failed: {e}"))?;
+        let mut tree = client.connect_share(&share).await.map_err(|e| anyhow!("cannot open share {share:?}: {e}"))?;
+        let found = client.list_directory(&mut tree, &segs.join("/")).await;
+        if let Err(e) = client.disconnect_share(&tree).await {
+            log::debug!("smb: disconnecting failed: {e}");
+        }
+        match found {
+            Ok(v) => Ok(v.into_iter().map(|e| e.name).collect()),
+            // No folder yet.
+            Err(e) if e.kind() == smb2::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(anyhow!("cannot list {}: {e}", segs.join("/"))),
+        }
+    })
+}
+
 /// Write `data` as the file `path` on the share.
 async fn smb_write(ctx: &UploadContext<'_>, client: &mut smb2::SmbClient, tree: &smb2::Tree, path: &str, data: &UploadData) -> Result<()> {
     let start = Instant::now();
@@ -123,14 +157,7 @@ impl Uploader for Smb {
         let mut segs = base_path;
         segs.extend(remote_segments(&ctx.opt_explicit("subfolder", "%y-%mo"), &host));
         let file = captare_core::fsutil::sanitize_file_name(data.name());
-        let cfg = smb2::ClientConfig {
-            addr: format!("{host}:{port}"),
-            timeout: Duration::from_secs(20),
-            username: ctx.opt("username"),
-            password: ctx.secret("smb", "password").unwrap_or("").to_string(),
-            domain: ctx.opt("domain"),
-            ..Default::default()
-        };
+        let cfg = smb_config(ctx, &host, port);
         let start = Instant::now();
         let ms = || start.elapsed().as_millis();
         let account = if cfg.username.is_empty() { "a guest" } else { &cfg.username };
@@ -226,14 +253,7 @@ impl Uploader for Smb {
         if path.split('/').any(|s| s == ".." || s.is_empty()) {
             bail!("invalid SMB path");
         }
-        let cfg = smb2::ClientConfig {
-            addr: format!("{host}:{port}"),
-            timeout: Duration::from_secs(20),
-            username: ctx.opt("username"),
-            password: ctx.secret("smb", "password").unwrap_or("").to_string(),
-            domain: ctx.opt("domain"),
-            ..Default::default()
-        };
+        let cfg = smb_config(ctx, &host, port);
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(async {
             let mut client = smb2::SmbClient::connect(cfg).await.map_err(|e| anyhow!("SMB connect/login failed: {e}"))?;

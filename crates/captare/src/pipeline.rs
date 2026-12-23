@@ -1937,13 +1937,14 @@ pub use crate::headless::{remove_all_thumbnails, remove_thumbnail, thumbnail_pat
 /// Upload `data` to the task's destination for `kind`.
 pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     let shown = data.name().to_string();
-    Task::current_or_new().follow(upload_now(Arc::new(data), kind, task, &shown, true, cx)).await
+    Task::current_or_new().follow(upload_now(Arc::new(data), kind, task, &shown, true, false, cx)).await
 }
 
 /// [`upload`], as part of the current task. `shown`: its name for the user (it can be sent
 /// under a random one). `ask`: a custom uploader may ask the user something; without it,
-/// one that does counts as cancelled.
-pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &TaskSettings, shown: &str, ask: bool, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
+/// one that does counts as cancelled. `settled`: its name is free on the main destination
+/// (see [`crate::ui::same_names`]); elsewhere a taken one gets a number.
+pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &TaskSettings, shown: &str, ask: bool, settled: bool, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     let t = trail::current();
     let dest = headless::destination(task, kind);
     if dest.is_empty() {
@@ -1982,7 +1983,7 @@ pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &Tas
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
         .background_spawn(t.follow(async move {
-            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), bar))
+            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), settled && d == dest, bar))
         }))
         .await;
     cx.update(|cx| {
@@ -2008,13 +2009,14 @@ fn run_upload(
     settings: &UploadSettings,
     data: &UploadData,
     interactor: Option<&crate::ui::uploader_prompt::Interactor>,
+    settled: bool,
     bar: crate::ui::progress::UploadId,
 ) -> anyhow::Result<UploadResult> {
     let cancel = CancelFlag::register();
     let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor?.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
-    headless::upload_with_retries(registry, dest, &ctx, data)
+    if settled { headless::upload_with_retries(registry, dest, &ctx, data) } else { headless::upload_beside(registry, dest, &ctx, data) }
 }
 
 /// "Stop all uploads": every running upload or shortening registers its own cancel flag
@@ -2392,13 +2394,41 @@ async fn confirm_batch(files: &[PathBuf], settings: &UploadSettings, cx: &mut As
     answer.confirmed
 }
 
+/// The names to upload `files` under: their own, or what the user chose for those that are
+/// taken. One question for all files of a destination. `None`: cancelled.
+async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx: &mut AsyncApp) -> Option<Vec<String>> {
+    let mut names: Vec<String> = files.iter().map(|f| f.original.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+    if cx.update(|cx| crate::unsent::random_names(task, cx)) {
+        return Some(names);
+    }
+    let mut by_dest = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, f) in files.iter().enumerate() {
+        let dest = headless::destination(task, headless::data_kind(&f.path));
+        if !dest.is_empty() {
+            by_dest.entry(dest).or_default().push(i);
+        }
+    }
+    for (dest, at) in by_dest {
+        let place = cx.update(|cx| crate::ui::same_names::Place::of(&dest, cx));
+        let new = crate::ui::same_names::settle(place, at.iter().map(|&i| names[i].clone()).collect(), cx).await?;
+        for (i, n) in at.into_iter().zip(new) {
+            names[i] = n;
+        }
+    }
+    Some(names)
+}
+
 fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, cx: &mut App) {
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let generation = upload_generation();
     let t = Task::current_or_new();
     t.spawn(cx, async move |cx| {
         let count = files.len();
-        for (i, f) in files.into_iter().enumerate() {
+        let Some(names) = settle_batch(&files, &task, cx).await else {
+            log::info!("{t}not uploaded: cancelled in the question about taken names");
+            return files.iter().for_each(crate::import::Prepared::cleanup);
+        };
+        for (i, (f, name)) in files.into_iter().zip(names).enumerate() {
             if count > 1 {
                 log::debug!("{t}file {} of {count}: {}", i + 1, f.original.display());
             }
@@ -2417,7 +2447,7 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                 }
             };
             let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original };
-            let result = upload_or_keep(plan.data, plan.kind, &task, then, cx).await;
+            let result = crate::unsent::upload_settled(plan.data.renamed(name), plan.kind, &task, then, cx).await;
             f.cleanup();
             if let Ok(r) = result {
                 after_upload(r, &task, plan.entry, cx).await;

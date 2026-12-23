@@ -145,7 +145,8 @@ impl UploadData {
         self.renamed(random_name(self.name()))
     }
 
-    fn renamed(&self, name: String) -> UploadData {
+    /// The same data under another name.
+    pub fn renamed(&self, name: String) -> UploadData {
         match self {
             UploadData::File { path, mime, .. } => UploadData::File { path: path.clone(), name, mime: mime.clone() },
             UploadData::Bytes { data, mime, .. } => UploadData::Bytes { data: data.clone(), name, mime: mime.clone() },

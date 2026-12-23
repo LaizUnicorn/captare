@@ -91,8 +91,9 @@ impl S3 {
         anyhow!("S3 {what} failed (HTTP {}): {msg}", r.status)
     }
 
-    pub(super) fn list(&self, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    /// The entries of `dir` whose names begin with `start`.
+    pub(super) fn list(&self, ctx: &UploadContext, dir: &str, start: &str) -> Result<Vec<RemoteEntry>> {
+        let prefix = if dir.is_empty() { start.to_string() } else { format!("{dir}/{start}") };
         let mut out = Vec::new();
         let mut token: Option<String> = None;
         for n in 1..=100 {

@@ -11,6 +11,9 @@ About page and, when there is an update, in the update window.
   time between captures, when to stop, and waiting for uploads to finish. It starts and stops
   there too
 - Custom Region, in Task Settings > Screenshot: type the area or select it on the screen
+- Uploads never replace a file of the same name. Captare shows which names are taken and lets you
+  change them one by one, or give all files of the upload one new name. Where nobody can be
+  asked, such as on the command line, the new file gets a number
 
 ## 0.1.33 - 2026-12-23
 

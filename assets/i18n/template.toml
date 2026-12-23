@@ -100,7 +100,7 @@
 # crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/unsent.rs
 "Discard" = "Discard"
 
-# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/remote_manage.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs, crates/captare/src/unsent.rs
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/remote_manage.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs, crates/captare/src/unsent.rs
 "Cancel" = "Cancel"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -234,6 +234,9 @@
 
 # crates/captare/src/deleting.rs
 "You can restore it from the trash." = "You can restore it from the trash."
+
+# crates/captare/src/headless.rs
+"A file named {name} was there already, so this one is named {new}" = "A file named {name} was there already, so this one is named {new}"
 
 # crates/captare/src/headless.rs
 "failed {n} times" = "failed {n} times"
@@ -635,7 +638,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs
 "Capture" = "Capture"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Upload" = "Upload"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/main_window/pages/workflows.rs
@@ -2574,7 +2577,7 @@
 # crates/captare/src/ui/entry_menu.rs
 "Image Dimensions" = "Image Dimensions"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/task_windows.rs
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/task_windows.rs
 "File Name" = "File Name"
 
 # crates/captare/src/ui/entry_menu.rs
@@ -4729,7 +4732,7 @@
 # crates/captare/src/ui/pin.rs
 "Original Size (0)" = "Original Size (0)"
 
-# crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/mod.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/mod.rs, crates/captare/src/ui/tools_extra/ruler.rs
+# crates/captare/src/ui/pin.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/tools/mod.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/mod.rs, crates/captare/src/ui/tools_extra/ruler.rs
 "Cannot open the window" = "Cannot open the window"
 
 # crates/captare/src/ui/player.rs
@@ -4839,6 +4842,24 @@
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Stop and Save"
+
+# crates/captare/src/ui/same_names.rs
+"Same File Names" = "Same File Names"
+
+# crates/captare/src/ui/same_names.rs
+"Taken" = "Taken"
+
+# crates/captare/src/ui/same_names.rs
+"New name" = "New name"
+
+# crates/captare/src/ui/same_names.rs
+"Files with these names are already on {host}. Both are kept: choose other names for the new ones." = "Files with these names are already on {host}. Both are kept: choose other names for the new ones."
+
+# crates/captare/src/ui/same_names.rs
+"One Name for All" = "One Name for All"
+
+# crates/captare/src/ui/same_names.rs
+"Name {n} File" = { one = "Name {n} File", other = "Name All {n} Files" }
 
 # crates/captare/src/ui/scroll_capture.rs
 "Scrolling capture" = "Scrolling capture"
@@ -6903,15 +6924,6 @@
 
 # crates/captare/src/ui/tools_remote/browser.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Remote Storage Browser" = "Remote Storage Browser"
-
-# crates/captare/src/ui/tools_remote/browser.rs
-"Replace {n} file?" = { one = "Replace {n} file?", other = "Replace {n} files?" }
-
-# crates/captare/src/ui/tools_remote/browser.rs
-"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "The folder has files with these names already. Uploading replaces them, and they can't be brought back."
-
-# crates/captare/src/ui/tools_remote/browser.rs
-"Replace" = "Replace"
 
 # crates/captare/src/ui/tools_remote/browser.rs
 "{n} folder" = { one = "{n} folder", other = "{n} folders" }

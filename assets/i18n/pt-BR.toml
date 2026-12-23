@@ -7742,9 +7742,6 @@
 "This type can't be cut without converting it, so it was re-encoded." = "Este tipo não pode ser cortado sem conversão, por isso foi recodificado."
 "{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} pixels é grande demais para um GIF. Escolha uma escala menor."
 "Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Remove metadados EXIF, GPS, da câmera e de texto. JPEG, PNG e WebP mantêm a imagem exata; os outros tipos são recodificados. As cópias limpas são salvas como <name>_clean.<ext>."
-"Replace {n} file?" = { one = "Substituir {n} arquivo?", other = "Substituir {n} arquivos?" }
-"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "A pasta já tem arquivos com esses nomes. O envio os substitui, e eles não podem ser recuperados."
-"Replace" = "Substituir"
 "The folder can't be shown" = "Não é possível mostrar a pasta"
 "No Uploader Is Turned On" = "Nenhum serviço de envio está ativado"
 "Choose one under Destinations." = "Escolha um em Destinos."
