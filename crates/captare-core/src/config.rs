@@ -114,9 +114,10 @@ fn store(t: &mut TaskSettings, c: &Config, group: TaskGroup) {
         G::Files => {
             (t.subfolder_template, t.filename_template) = (c.task.subfolder_template.clone(), c.task.filename_template.clone());
             t.screenshots_dir = Some(c.output.screenshots_dir.clone());
+            t.if_exists = c.task.if_exists;
         }
         G::Notifications => {
-            t.general = Some(GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds });
+            t.general = Some(GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds, sounds: c.general.sounds.clone() });
             t.notifications = Some(c.notifications.clone());
         }
         G::Image => t.image = Some(ImageOverride::from(&c.output)),
@@ -282,12 +283,14 @@ pub enum ToastClickAction {
     Annotate,
     Upload,
     PinToScreen,
+    /// Delete the file, after a question.
+    DeleteFile,
     /// Do nothing (the pop-up stays).
     Nothing,
 }
 
 impl ToastClickAction {
-    pub const ALL: [ToastClickAction; 12] = [
+    pub const ALL: [ToastClickAction; 13] = [
         ToastClickAction::Close,
         ToastClickAction::OpenUrl,
         ToastClickAction::OpenFile,
@@ -299,6 +302,7 @@ impl ToastClickAction {
         ToastClickAction::Annotate,
         ToastClickAction::Upload,
         ToastClickAction::PinToScreen,
+        ToastClickAction::DeleteFile,
         ToastClickAction::Nothing,
     ];
 
@@ -315,6 +319,7 @@ impl ToastClickAction {
             ToastClickAction::Annotate => "Annotate",
             ToastClickAction::Upload => "Upload",
             ToastClickAction::PinToScreen => "Pin to Screen",
+            ToastClickAction::DeleteFile => "Delete File",
             ToastClickAction::Nothing => "Nothing",
         }
     }
@@ -357,6 +362,36 @@ pub struct NotificationSettings {
     pub left_click: ToastClickAction,
     pub right_click: ToastClickAction,
     pub middle_click: ToastClickAction,
+    /// The buttons of a pop-up about a capture or an upload; none chosen: those that fit it.
+    #[serde(deserialize_with = "crate::task::lenient_list", skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<ToastClickAction>,
+}
+
+/// Which sounds play while [`General::play_sounds`] is on, and the user's own ones (a file;
+/// empty: Captare's). The shutter has its switch in the capture settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    pub finished: bool,
+    /// After what isn't a capture or an upload: a color copied, a text or QR code read, a
+    /// custom action done.
+    pub action: bool,
+    pub error: bool,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub capture_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub finished_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub action_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub error_file: PathBuf,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        let none = PathBuf::new;
+        Self { finished: true, action: false, error: true, capture_file: none(), finished_file: none(), action_file: none(), error_file: none() }
+    }
 }
 
 impl Default for NotificationSettings {
@@ -376,6 +411,7 @@ impl Default for NotificationSettings {
             left_click: ToastClickAction::OpenUrl,
             right_click: ToastClickAction::Close,
             middle_click: ToastClickAction::Annotate,
+            buttons: Vec::new(),
         }
     }
 }
@@ -450,6 +486,7 @@ pub struct General {
     pub autostart: bool,
     pub show_notifications: bool,
     pub play_sounds: bool,
+    pub sounds: SoundSettings,
     pub hotkey_backend: HotkeyBackend,
     pub hotkeys_enabled: bool,
     /// Action triggered by left-clicking the tray icon.
@@ -629,6 +666,7 @@ impl Default for General {
             autostart: false,
             show_notifications: true,
             play_sounds: true,
+            sounds: SoundSettings::default(),
             hotkey_backend: HotkeyBackend::Auto,
             hotkeys_enabled: true,
             tray_click_action: HotkeyAction::Capture(CaptureKind::Region),
@@ -1475,6 +1513,11 @@ pub struct UploadSettings {
     pub clipboard_text_as_file: bool,
     /// Upload URLs found in clipboard to the URL shortener.
     pub shorten_clipboard_urls: bool,
+    /// Pictures uploaded as files (chosen, dropped, from a watch folder or the browser) go
+    /// through the after-capture tasks first.
+    pub tasks_for_files: bool,
+    /// The same for a picture uploaded from the clipboard.
+    pub tasks_for_clipboard: bool,
     /// HTTP(S) proxy, e.g. `http://127.0.0.1:8080`.
     pub proxy: Option<String>,
     /// Custom Uploaders page: whether the "How to Add a Custom Uploader" guide is
@@ -1510,6 +1553,8 @@ impl Default for UploadSettings {
             strip_metadata: true,
             clipboard_text_as_file: false,
             shorten_clipboard_urls: false,
+            tasks_for_files: false,
+            tasks_for_clipboard: false,
             proxy: None,
             custom_uploader_guide: None,
             copy_formats: Vec::new(),
@@ -1574,6 +1619,16 @@ pub struct WatchFolder {
     pub recursive: bool,
     #[serde(default)]
     pub move_to_screenshots_dir: bool,
+    /// The workflow whose settings its files are uploaded with (`None`: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+}
+
+impl WatchFolder {
+    /// Whether new files in `dir` are seen.
+    pub fn sees(&self, dir: &Path) -> bool {
+        dir == self.path || (self.recursive && dir.starts_with(&self.path))
+    }
 }
 
 impl Default for Config {
@@ -2083,10 +2138,13 @@ impl Config {
             c.upload.random_file_name = u.random_file_name;
             c.upload.clipboard_text_as_file = u.clipboard_text_as_file;
             c.upload.shorten_clipboard_urls = u.shorten_clipboard_urls;
+            c.upload.tasks_for_files = u.tasks_for_files;
+            c.upload.tasks_for_clipboard = u.tasks_for_clipboard;
         }
         if let Some(g) = &task.general {
             c.general.show_notifications = g.show_notifications;
             c.general.play_sounds = g.play_sounds;
+            c.general.sounds = g.sounds.clone();
         }
         if let Some(n) = &task.notifications {
             c.notifications = n.clone();
@@ -2107,6 +2165,22 @@ impl Config {
             c.actions = a.clone();
         }
         c
+    }
+
+    /// The watch folder that sees `file`: the innermost one.
+    pub fn watch_folder_of(&self, file: &Path) -> Option<&WatchFolder> {
+        let parent = file.parent()?;
+        self.watch_folders.iter().filter(|w| w.sees(parent)).max_by_key(|w| w.path.components().count())
+    }
+
+    /// The workflow `old` has another name now: what names it follows.
+    pub fn workflow_renamed(&mut self, old: &str, new: &str) {
+        if old == new || self.workflows.iter().any(|w| w.name == old) {
+            return;
+        }
+        for w in self.watch_folders.iter_mut().filter(|w| w.workflow.as_deref() == Some(old)) {
+            w.workflow = Some(new.to_string());
+        }
     }
 
     /// Effective task settings for an action, honouring workflow overrides.
@@ -2161,6 +2235,7 @@ impl Config {
                 G::Files => {
                     (t.subfolder_template, t.filename_template) = (self.task.subfolder_template.clone(), self.task.filename_template.clone());
                     t.screenshots_dir = None;
+                    t.if_exists = self.task.if_exists;
                 }
                 G::Notifications => (t.general, t.notifications) = (None, None),
                 G::Image => t.image = None,
@@ -3047,5 +3122,24 @@ mod tests {
         assert_eq!(o.resolution, CaptureResolution::X2);
         let old_override: crate::task::CaptureOverride = toml::from_str("window_shadow = true\n").unwrap();
         assert_eq!(old_override.resolution, CaptureResolution::Native);
+    }
+
+    #[test]
+    fn watch_folders_follow_their_workflow() {
+        let mut c = Config::default();
+        let folder = |p: &str, recursive, workflow: Option<&str>| WatchFolder { path: p.into(), filter: String::new(), recursive, move_to_screenshots_dir: false, workflow: workflow.map(Into::into) };
+        c.watch_folders = vec![folder("in", true, None), folder("in/art", false, Some("Art"))];
+        let of = |c: &Config, p: &str| c.watch_folder_of(Path::new(p)).map(|w| w.workflow.clone());
+        assert_eq!(of(&c, "in/a.png"), Some(None));
+        assert_eq!(of(&c, "in/art/a.png"), Some(Some("Art".into())));
+        assert_eq!(of(&c, "in/art/x/a.png"), Some(None));
+        assert_eq!(of(&c, "out/a.png"), None);
+        c.workflows[0].name = "Paintings".into();
+        c.workflow_renamed("Art", "Paintings");
+        assert_eq!(of(&c, "in/art/a.png"), Some(Some("Paintings".into())));
+        // Settings from before have none of this.
+        let old: Config = Config::parse("[[watch_folders]]\npath = \"in\"\n[notifications]\nwidth = 400\n").unwrap();
+        assert_eq!((old.watch_folders[0].workflow.clone(), old.notifications.buttons.len(), old.general.sounds.finished, old.general.sounds.action), (None, 0, true, false));
+        assert_eq!(old.task.if_exists, crate::task::IfExists::KeepBoth);
     }
 }

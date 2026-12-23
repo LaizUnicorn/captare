@@ -70,6 +70,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         height: Some(image.height()),
         auto_increment: config.output.auto_increment + 1,
         read_files: true,
+        name: None,
     };
     // "%i" counts every capture, as in the app.
     save_counter(ctx.auto_increment);

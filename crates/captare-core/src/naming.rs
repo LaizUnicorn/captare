@@ -28,6 +28,8 @@ pub struct NameContext {
     /// `%rf{file}` reads the file. Only for templates the user wrote for their own files:
     /// an uploader someone else made could send the line anywhere.
     pub read_files: bool,
+    /// The file has a name already (without an extension): templates don't make another.
+    pub name: Option<String>,
 }
 
 /// Tokens sorted longest-first so that e.g. `%mon2` wins over `%mon` and `%mo`.
@@ -230,6 +232,9 @@ pub fn program_name(app_id: &str) -> String {
 /// Expand a file-name template into a safe file name (no extension). Separators left
 /// dangling by empty tokens (e.g. `%pn_…` with no program) are trimmed.
 pub fn file_name(template: &str, ctx: &NameContext) -> String {
+    if let Some(name) = ctx.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        return crate::fsutil::sanitize_file_name(name);
+    }
     let expanded = expand(template, ctx);
     let tidy = expanded.trim_matches(|c: char| matches!(c, '_' | '-' | ' ' | '.'));
     let name = crate::fsutil::sanitize_file_name(if tidy.is_empty() { &expanded } else { tidy });
@@ -364,5 +369,13 @@ mod tests {
         let t = Local.with_ymd_and_hms(2026, 3, 7, 14, 5, 9).unwrap();
         let ctx = NameContext { window_title: Some("../../etc/a\\b\nc".into()), process_name: Some("..".into()), ..Default::default() };
         assert_eq!(expand_at("%t/%pn", &ctx, t), ".._.._etc_a_b_c/__");
+    }
+
+    #[test]
+    fn a_name_of_its_own_is_kept() {
+        let ctx = |n: &str| NameContext { name: Some(n.into()), ..Default::default() };
+        assert_eq!(file_name("%y", &ctx("100%y a")), "100%y a");
+        assert!(!file_name("%y", &ctx("../x")).contains('/'));
+        assert_eq!(file_name("fixed", &ctx(" ")), "fixed");
     }
 }

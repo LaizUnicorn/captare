@@ -15,6 +15,10 @@ pub(super) enum Pick {
     Placement,
     /// The pop-up's click action: 0 left, 1 right, 2 middle button.
     Click(u8),
+    /// The pop-up's buttons: ticks add or remove.
+    Buttons,
+    /// The settings the files of the watch folder at this place are uploaded with.
+    Watch(usize),
     /// A destination: 0 images, 1 text, 2 files, 3 URL shortener.
     Dest(u8),
     /// The fallback destinations for a kind (same numbering): ticks add or remove.
@@ -101,6 +105,36 @@ impl TaskWindow {
                         })
                     })
                     .collect()
+            }
+            Pick::Buttons => {
+                let now = c.notifications.buttons.clone();
+                let target = self.target.clone();
+                let mut items = vec![MenuItem::action(tr("Automatic"), move |_, cx| target.edit(TaskGroup::Notifications, |c| c.notifications.buttons.clear(), cx)).checked(now.is_empty()), MenuItem::Separator];
+                items.extend(ToastClickAction::ALL.into_iter().filter(|a| *a != ToastClickAction::Nothing).map(|a| {
+                    self.choice(crate::ui::toast::action_label(a), now.contains(&a), TaskGroup::Notifications, move |c| {
+                        let b = &mut c.notifications.buttons;
+                        if b.contains(&a) { b.retain(|x| *x != a) } else { b.push(a) }
+                    })
+                    .keep_open(true)
+                }));
+                items
+            }
+            Pick::Watch(i) => {
+                let now = c.watch_folders.get(i).and_then(|w| w.workflow.clone());
+                let pick = |label: SharedString, to: Option<String>| {
+                    let on = now == to;
+                    MenuItem::action(label, move |_, cx| {
+                        super::actions::watch_edit(cx, |c| {
+                            if let Some(w) = c.watch_folders.get_mut(i) {
+                                w.workflow = to.clone();
+                            }
+                        })
+                    })
+                    .checked(on)
+                };
+                let mut items = vec![pick(tr("Default Settings").into(), None)];
+                items.extend(c.workflows.iter().map(|w| pick(w.name.clone().into(), Some(w.name.clone()))));
+                items
             }
             Pick::Dest(k) => {
                 let current = crate::headless::destination(&c.task, kind_of(k)).to_string();
@@ -293,7 +327,10 @@ impl TaskWindow {
     fn set_task(&mut self, action: captare_core::HotkeyAction, cx: &mut Context<Self>) {
         let Some(i) = self.target.index(AppState::config(cx)) else { return };
         AppState::update_config(cx, |c| {
+            let old = c.workflows[i].name.clone();
             crate::ui::main_window::set_row_task(&mut c.workflows, Some(i), action);
+            let new = c.workflows[i].name.clone();
+            c.workflow_renamed(&old, &new);
         });
         if let Some(w) = AppState::config(cx).workflows.get(i) {
             self.target = Target::Workflow(i, w.name.clone());

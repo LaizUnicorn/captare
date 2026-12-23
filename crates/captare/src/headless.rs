@@ -621,21 +621,41 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
 /// where it is: its watch folder doesn't move files, or the file would land in a watched
 /// folder (it would come back as a new file and be uploaded again).
 pub fn watch_move_target(config: &Config, file: &Path) -> Option<PathBuf> {
-    let parent = file.parent()?;
-    let watched = |dir: &Path, w: &captare_core::config::WatchFolder| dir == w.path || (w.recursive && dir.starts_with(&w.path));
-    // The innermost watch folder that sees the file.
-    let folder = config.watch_folders.iter().filter(|w| watched(parent, w)).max_by_key(|w| w.path.components().count())?;
+    let folder = config.watch_folder_of(file)?;
     if !folder.move_to_screenshots_dir {
         return None;
     }
-    let base = config.task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&config.output.screenshots_dir);
-    let sub = naming::expand(&config.task.subfolder_template, &NameContext::default());
-    let dir = if sub.trim().is_empty() { base.clone() } else { fsutil::safe_join(base, &sub).ok()? };
-    if config.watch_folders.iter().any(|w| watched(&dir, w)) {
+    let dir = save_dir(config, &config.task_for(folder.workflow.as_deref()))?;
+    if config.watch_folders.iter().any(|w| w.sees(&dir)) {
         log::warn!("{} is not moved: the screenshots folder {} is a watch folder too", file.display(), dir.display());
         return None;
     }
     Some(dir)
+}
+
+/// The folder `task` saves screenshots in now.
+pub fn save_dir(config: &Config, task: &TaskSettings) -> Option<PathBuf> {
+    let base = task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&config.output.screenshots_dir);
+    let sub = naming::expand(&task.subfolder_template, &NameContext::default());
+    if sub.trim().is_empty() { Some(base.clone()) } else { fsutil::safe_join(base, &sub).ok() }
+}
+
+/// Whether a picture uploaded as a file can go through `task`'s after-capture tasks: never
+/// when it would be saved into a watch folder, where it would come back as a new file.
+pub fn tasks_fit_files(config: &Config, task: &TaskSettings) -> bool {
+    use captare_core::task::AfterCaptureTask as T;
+    let saves = crate::pipeline::file_needs(&task.after_capture).0 || task.after_capture.contains(&T::SaveThumbnailToFile);
+    !saves || save_dir(config, task).is_some_and(|d| !config.watch_folders.iter().any(|w| w.sees(&d)))
+}
+
+/// `file` decoded when it is a picture that doesn't move (an animation would lose all but
+/// one of its pictures).
+pub fn still_picture(file: &Path) -> anyhow::Result<Option<RgbaImage>> {
+    let format = file.extension().and_then(|e| format_for_ext(&e.to_string_lossy()));
+    if format.is_none_or(|f| f == ImageFormat::Gif) || captare_tools::playback::animation_size(file, &captare_image::encode::limits())?.is_some() {
+        return Ok(None);
+    }
+    captare_image::encode::open(file).map(Some)
 }
 
 /// Move `file` into `dir` under its own name, or a free one like "name (1).png" when that
@@ -879,9 +899,9 @@ mod tests {
         let o = task.upload.clone().unwrap();
         assert!(!o.random_file_name && o.clipboard_text_as_file);
         // A workflow's own settings stay its own.
-        let mut task = TaskSettings { upload: Some(captare_core::task::UploadOverride { random_file_name: true, clipboard_text_as_file: false, shorten_clipboard_urls: true }), ..Default::default() };
+        let mut task = TaskSettings { upload: Some(captare_core::task::UploadOverride { random_file_name: true, clipboard_text_as_file: false, shorten_clipboard_urls: true, ..Default::default() }), ..Default::default() };
         keep_typed_name(&mut task, &global);
-        assert_eq!(task.upload, Some(captare_core::task::UploadOverride { random_file_name: false, clipboard_text_as_file: false, shorten_clipboard_urls: true }));
+        assert_eq!(task.upload, Some(captare_core::task::UploadOverride { random_file_name: false, clipboard_text_as_file: false, shorten_clipboard_urls: true, ..Default::default() }));
         assert!(!Config::default().with_task(&task).upload.random_file_name);
     }
 
@@ -1024,7 +1044,7 @@ mod tests {
         let mut config = Config::default();
         config.output.screenshots_dir = shots.clone();
         config.task.subfolder_template = String::new();
-        let folder = |path: &Path, recursive: bool, mv: bool| WatchFolder { path: path.to_path_buf(), filter: String::new(), recursive, move_to_screenshots_dir: mv };
+        let folder = |path: &Path, recursive: bool, mv: bool| WatchFolder { path: path.to_path_buf(), filter: String::new(), recursive, move_to_screenshots_dir: mv, workflow: None };
         config.watch_folders = vec![folder(&watched, true, true), folder(&watched.join("keep"), false, false)];
         assert_eq!(watch_move_target(&config, &watched.join("a.png")), Some(shots.clone()));
         assert_eq!(watch_move_target(&config, &watched.join("deep/a.png")), Some(shots.clone()), "recursive");
@@ -1223,5 +1243,41 @@ mod tests {
         }
         assert_eq!(format_for_ext("JPEG"), Some(ImageFormat::Jpeg));
         assert_eq!(format_for_ext("exe"), None);
+    }
+
+    #[test]
+    fn after_capture_tasks_never_feed_a_watch_folder() {
+        use captare_core::config::WatchFolder;
+        use captare_core::task::AfterCaptureTask as T;
+        let t = tempfile::tempdir().unwrap();
+        let mut c = Config::default();
+        c.output.screenshots_dir = t.path().join("shots");
+        let task = |tasks: Vec<T>| TaskSettings { after_capture: tasks, ..Default::default() };
+        let folder = |path: PathBuf, recursive| WatchFolder { path, filter: String::new(), recursive, move_to_screenshots_dir: false, workflow: None };
+        c.watch_folders = vec![folder(t.path().join("in"), true)];
+        assert!(tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        // Screenshots are saved in a folder per month below it.
+        c.watch_folders = vec![folder(t.path().to_path_buf(), true)];
+        assert!(!tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        assert!(!tasks_fit_files(&c, &task(vec![T::SaveThumbnailToFile])));
+        assert!(tasks_fit_files(&c, &task(vec![T::AddImageEffects, T::UploadImage])));
+        c.watch_folders = vec![folder(t.path().join("shots"), false)];
+        assert!(tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        assert!(!tasks_fit_files(&c, &TaskSettings { subfolder_template: String::new(), ..task(vec![T::SaveImageToFile]) }));
+    }
+
+    #[test]
+    fn only_still_pictures_go_through_the_tasks() {
+        let t = tempfile::tempdir().unwrap();
+        let png = t.path().join("a.png");
+        std::fs::write(&png, captare_image::encode::encode_png(&RgbaImage::new(3, 2)).unwrap()).unwrap();
+        assert_eq!(still_picture(&png).unwrap().unwrap().dimensions(), (3, 2));
+        for (name, data) in [("b.gif", &b"GIF89a"[..]), ("c.txt", b"x"), ("d", b"x")] {
+            let p = t.path().join(name);
+            std::fs::write(&p, data).unwrap();
+            assert!(still_picture(&p).unwrap().is_none(), "{name}");
+        }
+        std::fs::write(&png, b"not a picture").unwrap();
+        assert!(still_picture(&png).is_err());
     }
 }

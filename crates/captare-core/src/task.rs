@@ -593,6 +593,8 @@ pub struct TaskSettings {
     /// Subfolder template (relative to the output directory), e.g. `"%y-%mo"`.
     pub subfolder_template: String,
     pub filename_template: String,
+    /// What happens when a screenshot's name is taken in its folder.
+    pub if_exists: IfExists,
     /// What is copied, opened and shown after an upload, and the link rules.
     pub output: crate::result_format::ResultOutput,
     /// A workflow's own screenshots folder (`None`: the global one).
@@ -635,6 +637,20 @@ pub struct TaskSettings {
     /// above, and switching the group on again brings them back.
     #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<TaskGroup>,
+}
+
+/// What to do when a file with a screenshot's name is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IfExists {
+    /// The new one gets a number.
+    #[default]
+    KeepBoth,
+    Ask,
+    /// The old one goes to the Recycle Bin.
+    Replace,
+    /// The new one isn't saved.
+    Skip,
 }
 
 /// The parts of the task settings a workflow can have for itself, each on its own switch.
@@ -776,6 +792,8 @@ pub struct UploadOverride {
     pub random_file_name: bool,
     pub clipboard_text_as_file: bool,
     pub shorten_clipboard_urls: bool,
+    pub tasks_for_files: bool,
+    pub tasks_for_clipboard: bool,
 }
 
 impl Default for UploadOverride {
@@ -786,7 +804,13 @@ impl Default for UploadOverride {
 
 impl From<&crate::config::UploadSettings> for UploadOverride {
     fn from(u: &crate::config::UploadSettings) -> Self {
-        Self { random_file_name: u.random_file_name, clipboard_text_as_file: u.clipboard_text_as_file, shorten_clipboard_urls: u.shorten_clipboard_urls }
+        Self {
+            random_file_name: u.random_file_name,
+            clipboard_text_as_file: u.clipboard_text_as_file,
+            shorten_clipboard_urls: u.shorten_clipboard_urls,
+            tasks_for_files: u.tasks_for_files,
+            tasks_for_clipboard: u.tasks_for_clipboard,
+        }
     }
 }
 
@@ -796,11 +820,12 @@ impl From<&crate::config::UploadSettings> for UploadOverride {
 pub struct GeneralOverride {
     pub show_notifications: bool,
     pub play_sounds: bool,
+    pub sounds: crate::config::SoundSettings,
 }
 
 impl Default for GeneralOverride {
     fn default() -> Self {
-        Self { show_notifications: true, play_sounds: true }
+        Self { show_notifications: true, play_sounds: true, sounds: Default::default() }
     }
 }
 
@@ -822,6 +847,7 @@ impl Default for TaskSettings {
             effects_preset: None,
             subfolder_template: "%y-%mo".into(),
             filename_template: DEFAULT_FILENAME_TEMPLATE.into(),
+            if_exists: IfExists::KeepBoth,
             output: Default::default(),
             fallbacks: Default::default(),
             screenshots_dir: None,

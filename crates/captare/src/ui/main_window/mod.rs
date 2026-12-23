@@ -618,6 +618,36 @@ pub(crate) fn forget_entries(ids: Vec<i64>, cx: &mut App) {
     delete_entries(ids.into_iter().map(|id| (id, None)).collect(), cx);
 }
 
+/// Ask, then delete `file` and its entries in History.
+pub(crate) fn ask_delete_file(file: PathBuf, cx: &mut App) {
+    let hist = AppState::get(cx).history.clone();
+    let consequence = crate::deleting::consequence(AppState::config(cx).general.delete_to_trash);
+    cx.spawn(async move |cx| {
+        let question = crate::ui::confirm::Confirm {
+            title: tr("Delete File").into(),
+            heading: trn!("Delete {n} file from disk?", "Delete {n} files from disk?", 1),
+            warning: Vec::new(),
+            message: consequence.into(),
+            details: vec![file.display().to_string()],
+            changes: Vec::new(),
+            confirm: tr("Delete").into(),
+            cancel: tr("Cancel").into(),
+            danger: true,
+            checkbox: None,
+            type_to_confirm: None,
+        };
+        if !crate::ui::confirm::ask(question, cx).await.confirmed {
+            return;
+        }
+        let f = file.clone();
+        let ids = cx.background_spawn(async move { hist.lock().ok().and_then(|h| h.ids_for_file(&f).ok()).unwrap_or_default() }).await;
+        // Without an entry only the file goes (no entry has the number 0).
+        let ids = if ids.is_empty() { vec![0] } else { ids };
+        cx.update(|cx| delete_entries(ids.into_iter().map(|id| (id, Some(file.clone()))).collect(), cx));
+    })
+    .detach();
+}
+
 /// Delete history entries (and their files, where given) off the UI thread. An entry whose
 /// file can't be deleted stays.
 fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {

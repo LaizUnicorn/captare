@@ -714,6 +714,19 @@ pub fn apply_config(before: &Config, cx: &mut App) {
 }
 
 /// Watch the configured folders again (after they changed).
+/// [`restart_watchers`] once nothing was typed for a moment.
+pub fn restart_watchers_soon(cx: &mut App) {
+    static TYPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mine = TYPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        if TYPED.load(std::sync::atomic::Ordering::Relaxed) == mine {
+            cx.update(restart_watchers);
+        }
+    })
+    .detach();
+}
+
 pub fn restart_watchers(cx: &mut App) {
     AppState::get_mut(cx)._watcher = None;
     start_watchers(cx);
@@ -741,7 +754,10 @@ fn start_watchers(cx: &mut App) {
     // the settings of that moment), then uploaded. Ends with the watcher.
     cx.spawn(async move |cx| {
         while let Some(p) = new_files.next().await {
-            let target = cx.update(|cx| crate::headless::watch_move_target(AppState::config(cx), &p));
+            let (target, workflow) = cx.update(|cx| {
+                let c = AppState::config(cx);
+                (crate::headless::watch_move_target(c, &p), c.watch_folder_of(&p).and_then(|w| w.workflow.clone()))
+            });
             let p = match target {
                 Some(dir) => {
                     let from = p.clone();
@@ -757,7 +773,7 @@ fn start_watchers(cx: &mut App) {
                 }
                 None => p,
             };
-            commands.send(Command::UploadPaths { paths: vec![p], workflow: None });
+            commands.send(Command::UploadPaths { paths: vec![p], workflow });
         }
     })
     .detach();

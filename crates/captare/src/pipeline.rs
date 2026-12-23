@@ -35,6 +35,8 @@ pub struct CaptureMeta {
     /// What the capture shows (logical), when it is not one window: file names are named
     /// after the window that shows most of it. `None` with no window: the whole screen.
     pub area: Option<Rect>,
+    /// The name the picture has already, without its extension (an uploaded file).
+    pub name: Option<String>,
 }
 
 /// What file names say about the captured program (`%pn`, as in ShareX, and `%t`), for
@@ -161,8 +163,13 @@ fn show_notification_busy(
             Command::OpenUrl { url } => Some(url.clone()),
             _ => None,
         });
-        let buttons = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
-        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, error: must_show, settings: own.cloned(), while_busy, progress };
+        let mut buttons: Vec<_> = actions.into_iter().map(|(c, l)| (c, l.to_string())).collect();
+        // The user's own choice of buttons, for what they can act on.
+        let picks = if must_show || while_busy.is_some() || progress.is_some() { Vec::new() } else { crate::ui::toast::fitting(&ns.buttons, file.as_deref(), url.is_some()) };
+        if !picks.is_empty() {
+            buttons.clear();
+        }
+        let spec = crate::ui::toast::Spec { summary, body, image, file, url, buttons, picks, error: must_show, settings: own.cloned(), while_busy, progress };
         st.commands.send(Command::Toast { spec: Box::new(spec) });
         return;
     }
@@ -292,9 +299,32 @@ pub fn show_error(title: &str, err: &anyhow::Error, cx: &App) {
 }
 
 fn play(sound: captare_tools::sound::Sound, cx: &App) {
-    if AppState::config(cx).general.play_sounds {
-        captare_tools::sound::play(sound);
+    let g = &AppState::config(cx).general;
+    play_chosen(g.play_sounds, &g.sounds, sound);
+}
+
+/// Play `sound` as the settings have it: with a switch of its own and maybe the user's file.
+fn play_chosen(on: bool, s: &captare_core::config::SoundSettings, sound: captare_tools::sound::Sound) {
+    use captare_tools::sound::{Sound, play, play_own};
+    let (wanted, file) = match sound {
+        Sound::Shutter => (true, Some(&s.capture_file)),
+        Sound::TaskCompleted => (s.finished, Some(&s.finished_file)),
+        Sound::Action => (s.action, Some(&s.action_file)),
+        Sound::Error => (s.error, Some(&s.error_file)),
+        Sound::RecordStart | Sound::RecordStop => (true, None),
+    };
+    if !on || !wanted {
+        return;
     }
+    match file.filter(|f| !f.as_os_str().is_empty()) {
+        Some(f) => play_own(sound, f.clone()),
+        None => play(sound),
+    }
+}
+
+/// The sound after something that isn't a capture or an upload.
+pub fn play_action(cx: &App) {
+    play(captare_tools::sound::Sound::Action, cx);
 }
 
 /// [`notify`] with a workflow's own notification switch.
@@ -306,8 +336,9 @@ pub fn notify_for(task: &TaskSettings, summary: impl Into<String>, body: impl In
 
 /// [`play`] with a workflow's own sound switch.
 pub fn play_for(task: &TaskSettings, sound: captare_tools::sound::Sound, cx: &App) {
-    if task.general.as_ref().map_or(AppState::config(cx).general.play_sounds, |g| g.play_sounds) {
-        captare_tools::sound::play(sound);
+    match &task.general {
+        Some(g) => play_chosen(g.play_sounds, &g.sounds, sound),
+        None => play(sound, cx),
     }
 }
 
@@ -593,7 +624,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
                 .await;
             match picked {
                 Ok(shot) => {
-                    let meta = CaptureMeta { window: shot.info.clone(), area: None };
+                    let meta = CaptureMeta { window: shot.info.clone(), ..Default::default() };
                     return Ok(Some(Selected { image: shot.image, meta, action: QuickAction::Default }));
                 }
                 // Cancelled in the desktop's picker: like Escape in the overlay.
@@ -691,7 +722,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         }
         None => image,
     };
-    Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region) }, action: res.action }))
+    Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region), name: None }, action: res.action }))
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
@@ -811,7 +842,7 @@ async fn capture_inner(kind: CaptureKind, workflow: Option<String>, task: TaskSe
                 None => log::debug!("{t}captured the active window; the desktop doesn't tell which"),
             }
             captured(&shot.info.iter().map(|w| w.logical).collect::<Vec<_>>(), &task, cx);
-            let meta = CaptureMeta { window: shot.info.clone(), area: None };
+            let meta = CaptureMeta { window: shot.info.clone(), ..Default::default() };
             let image = at_capture_resolution(shot.image, &task, cx).await;
             process_image(image, meta, task, cx).await
         }
@@ -1333,7 +1364,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     // The workflow's own folder and image settings, where it has them.
     let config = cx.update(|cx| AppState::config(cx).with_task(&task));
     let named = window_names(&task, meta.window, meta.area, cx).await;
-    let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, ..named };
+    let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, name: meta.name, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 
     // Told about when it takes a while: a very large picture, a slow disk or network folder.
@@ -1374,8 +1405,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let mut temporary = false;
     // Not being able to save must not cost the user the capture or the other tasks.
     let mut save_error: Option<String> = None;
+    // Not saved because its name is taken: neither are the tasks that need the file run.
+    let mut skipped = false;
     if has(T::SaveImageToFile) {
-        (saved, save_error) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
+        (saved, save_error, skipped) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
         written.extend(saved.clone());
     }
     drop(saving);
@@ -1415,12 +1448,12 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             Err(e) => cx.update(|cx| error(tr("Save As failed"), &e, cx)),
         }
     }
-    if saved.is_none() && needs_file {
+    if saved.is_none() && needs_file && !skipped {
         // Copy file / path / folder and Show in file manager hand the file itself to the
         // user, so it is kept in the screenshots folder; upload, print and custom actions
         // only need a temporary copy.
         if keep_file && save_error.is_none() {
-            (saved, save_error) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
+            (saved, save_error, skipped) = save_capture(&task, &ctx, ext, &enc.bytes, &config, cx).await;
             written.extend(saved.clone());
         } else {
             // Temporary copies skip the subfolder: no empty folders pile up in the runtime dir.
@@ -1466,6 +1499,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
 
     // Saved nowhere, not even in Captare's own folder: kept for the alert's Try Again.
     if saved.is_none()
+        && !skipped
         && keep_file
         && let Some(err) = &save_error
     {
@@ -1565,6 +1599,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                     }
                 }
                 cx.update(|cx| {
+                    if !text.trim().is_empty() {
+                        play_action(cx);
+                    }
                     if config.ocr.show_result_window {
                         crate::ui::tools::open_recognized((*image).clone(), lines, config.ocr.single_line, cx);
                     } else {
@@ -1592,6 +1629,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                     }
                 })
                 .detach();
+                play_action(cx);
                 crate::ui::tools::open_text_result(tr("QR Code"), codes.join("\n\n"), cx);
             }
         });
@@ -1728,9 +1766,14 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
 }
 
 /// Save a capture in the screenshots folder, or a copy in Captare's own folder when that
-/// fails (shown to the user). Returns the file and what went wrong.
-async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str, bytes: &Arc<Vec<u8>>, config: &Config, cx: &mut AsyncApp) -> (Option<PathBuf>, Option<String>) {
+/// fails (shown to the user). Returns the file, what went wrong, and whether it is not
+/// saved because its name is taken.
+async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str, bytes: &Arc<Vec<u8>>, config: &Config, cx: &mut AsyncApp) -> (Option<PathBuf>, Option<String>, bool) {
     let t = trail::current();
+    let Some(ctx) = &settle_name(task, ctx, ext, config, cx).await else {
+        log::info!("{t}not saved: a file with its name is there");
+        return (None, None, true);
+    };
     let (task, ctx, bytes, dir, spare) = (task.clone(), ctx.clone(), bytes.clone(), config.output.screenshots_dir.clone(), config.output.spare_dirs());
     let (hist, integrity) = (cx.update(|cx| AppState::get(cx).history.clone()), config.integrity.clone());
     let (saved, failed) = cx
@@ -1759,7 +1802,44 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
             format!("{e:#}")
         }
     });
-    (saved, failed)
+    (saved, failed, false)
+}
+
+/// What to call a capture whose name may be taken, as the settings say (`None`: don't save
+/// it). Saving never overwrites: a file to be replaced goes to the Recycle Bin here, and
+/// when it can't, both are kept.
+async fn settle_name(task: &TaskSettings, ctx: &NameContext, ext: &'static str, config: &Config, cx: &mut AsyncApp) -> Option<NameContext> {
+    use captare_core::task::IfExists as E;
+    use crate::ui::file_exists::Answer;
+    if task.if_exists == E::KeepBoth {
+        return Some(ctx.clone());
+    }
+    // One name for all of this: templates can hold the time or something random.
+    let mut ctx = NameContext { name: Some(naming::file_name(&task.filename_template, ctx)), ..ctx.clone() };
+    let (tk, dir) = (task.clone(), config.output.screenshots_dir.clone());
+    loop {
+        let (tk, c, dir) = (tk.clone(), ctx.clone(), dir.clone());
+        let there = cx.background_spawn(async move { headless::output_path(&tk, &c, ext, &dir).ok().filter(|p| p.symlink_metadata().is_ok()) }).await;
+        let Some(path) = there else { return Some(ctx) };
+        let answer = match task.if_exists {
+            E::KeepBoth => Answer::KeepBoth,
+            E::Replace => Answer::Replace,
+            E::Skip => Answer::Skip,
+            E::Ask => crate::ui::file_exists::ask(path.clone(), cx).await,
+        };
+        match answer {
+            Answer::KeepBoth => return Some(ctx),
+            Answer::Skip => return None,
+            Answer::Name(n) => ctx.name = Some(n),
+            Answer::Replace => {
+                log::info!("{}{} is replaced: the old file goes to the Recycle Bin", trail::current(), path.display());
+                if let Err(e) = cx.background_spawn(async move { crate::deleting::delete(&path, true) }).await {
+                    cx.update(|cx| error(tr("The old file can't be replaced, so both are kept"), &e, cx));
+                }
+                return Some(ctx);
+            }
+        }
+    }
 }
 
 /// The after-capture tasks without the upload ones ("Disable Uploads" is on, or the
@@ -1895,7 +1975,7 @@ fn hands_file_out(tasks: &[AfterCaptureTask], recording: bool) -> bool {
 
 /// Which after-capture tasks need the image as a file: `(keep, any)`. `keep` tasks hand
 /// the file itself to the user (so it must stay on disk); the others only read it.
-fn file_needs(tasks: &[AfterCaptureTask]) -> (bool, bool) {
+pub(crate) fn file_needs(tasks: &[AfterCaptureTask]) -> (bool, bool) {
     use AfterCaptureTask as T;
     let has = |t: T| tasks.contains(&t);
     let keep = has(T::SaveImageToFile) || has(T::CopyFileToClipboard) || has(T::CopyFilePathToClipboard) || has(T::CopyFolderPathToClipboard) || has(T::ShowInFileManager);
@@ -1938,9 +2018,10 @@ async fn run_actions(config: &Config, path: &Path, cx: &mut AsyncApp) {
             actions.iter().filter_map(run).collect()
         }))
         .await;
-    if !failed.is_empty() {
-        cx.update(|cx| error(tr("Custom action failed"), &anyhow!(failed.join("\n")), cx));
-    }
+    cx.update(|cx| match failed.is_empty() {
+        true => play_action(cx),
+        false => error(tr("Custom action failed"), &anyhow!(failed.join("\n")), cx),
+    });
 }
 
 /// Delete the files written for this capture after a successful upload, and drop the
@@ -2473,10 +2554,27 @@ async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx
     Some(names)
 }
 
+/// `task` with its after-capture tasks, and an upload among them.
+fn and_upload(task: &TaskSettings) -> TaskSettings {
+    let mut t = task.clone();
+    if !t.after_capture.contains(&AfterCaptureTask::UploadImage) {
+        t.after_capture.push(AfterCaptureTask::UploadImage);
+    }
+    t
+}
+
 fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, cx: &mut App) {
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let generation = upload_generation();
     let t = Task::current_or_new();
+    let tasks = AppState::config(cx).with_task(&task).upload.tasks_for_files;
+    let tasks = tasks && {
+        let fit = headless::tasks_fit_files(AppState::config(cx), &task);
+        if !fit {
+            log::warn!("{t}the after-capture tasks don't run on uploaded files: they save into a watch folder");
+        }
+        fit
+    };
     t.spawn(cx, async move |cx| {
         let count = files.len();
         let Some(names) = settle_batch(&files, &task, cx).await else {
@@ -2492,6 +2590,22 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                 log::info!("{t}{} not uploaded: uploads were stopped", f.original.display());
                 f.cleanup();
                 continue;
+            }
+            if tasks {
+                let path = f.path.clone();
+                match cx.background_spawn(async move { headless::still_picture(&path) }).await {
+                    Ok(Some(image)) => {
+                        let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned());
+                        let r = process_image(image, CaptureMeta { name: stem, ..Default::default() }, and_upload(&task), cx).await;
+                        f.cleanup();
+                        if let Err(e) = r {
+                            cx.update(|cx| error(tr("Upload failed"), &e, cx));
+                        }
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(e) => log::warn!("{t}{} can't be read as a picture, so it is uploaded as it is: {e:#}", f.original.display()),
+                }
             }
             let plan = match headless::plan_file(&f.path, &f.original) {
                 Ok(p) => p,
@@ -2650,7 +2764,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
     }
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let us = AppState::config(cx).with_task(&task).upload;
-    let (shorten_urls, text_as_file) = (us.shorten_clipboard_urls, us.clipboard_text_as_file);
+    let (shorten_urls, text_as_file, tasks) = (us.shorten_clipboard_urls, us.clipboard_text_as_file, us.tasks_for_clipboard);
     let task_no = Task::start();
     task_no.spawn(cx, async move |cx| {
         use captare_capture::clipboard::ClipboardContent as C;
@@ -2672,8 +2786,10 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                     // It stays on the clipboard.
                     Ok(_) if cx.update(|cx| uploader_off(&task, DataKind::Image, cx)) => {}
                     Ok(img) => {
-                        let mut t = task.clone();
-                        t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
+                        let mut t = and_upload(&task);
+                        if !tasks {
+                            t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
+                        }
                         if let Err(e) = process_image(img, CaptureMeta::default(), t, cx).await {
                             cx.update(|cx| error(tr("Upload failed"), &e, cx));
                         }

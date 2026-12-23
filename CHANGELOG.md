@@ -62,6 +62,13 @@ About page and, when there is an update, in the update window.
 - 157 more image effects, with their options: frames and borders, film and print looks, glitches,
   mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
   presets that use them can be imported
+- Watch folders can have the settings of a hotkey each (destination, tasks, names) and list which
+  files count
+- Pictures uploaded as files, from a watch folder or the clipboard can go through the after-capture
+  tasks first (Task Settings, Uploads)
+- If the File Exists: keep both, ask, replace (the old file goes to the Recycle Bin) or don't save
+- Your own sounds for captures, finished tasks, actions and errors, each with its own switch
+- Choose the buttons of notifications, and Delete File as a button or click
 - Measure finds the edges of what is under the mouse: point at a button or a gap and its size shows
 - Hash Checker can compare two files
 - Tools have more options, and keep them: alignment, spacing, rows and background in Image

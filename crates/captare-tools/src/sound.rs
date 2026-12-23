@@ -14,9 +14,35 @@
 pub enum Sound {
     Shutter,
     TaskCompleted,
+    /// Something else is done: a color copied, a text read.
+    Action,
     Error,
     RecordStart,
     RecordStop,
+}
+
+/// The file types a sound of the user's own can have.
+pub const OWN_TYPES: &[&str] = if cfg!(windows) {
+    &["wav"]
+} else if cfg!(target_os = "macos") {
+    &["wav", "aiff", "aif", "mp3", "m4a"]
+} else {
+    &["wav", "oga", "ogg", "flac"]
+};
+
+/// Play the user's own file for `s`, or `s` when it isn't there. Off this thread: the file
+/// can be on a drive that takes long to answer.
+pub fn play_own(s: Sound, file: std::path::PathBuf) {
+    let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
+        if !file.is_file() {
+            log::warn!("the {s:?} sound {} isn't there; playing Captare's", file.display());
+            return imp::play(s);
+        }
+        imp::play_file(s, &file);
+    });
+    if let Err(e) = started {
+        log::debug!("the {s:?} sound wasn't played: {e}");
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -29,6 +55,7 @@ mod imp {
         match s {
             Sound::Shutter => &["screen-capture", "camera-shutter"],
             Sound::TaskCompleted => &["complete", "message"],
+            Sound::Action => &["dialog-information", "message"],
             Sound::Error => &["dialog-error", "dialog-warning"],
             Sound::RecordStart => &["service-login", "device-added"],
             Sound::RecordStop => &["service-logout", "device-removed"],
@@ -128,6 +155,18 @@ mod imp {
         pid.parse().ok()
     }
 
+    pub fn play_file(s: Sound, file: &std::path::Path) {
+        let Some(player) = crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay")) else {
+            log::debug!("the {s:?} sound wasn't played: there is no pw-play or paplay");
+            return;
+        };
+        let mut c = Command::new(player);
+        // `./` keeps a name that starts with a dash from being an option.
+        c.arg(if file.is_absolute() { file.to_path_buf() } else { std::path::Path::new(".").join(file) });
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        super::spawn_and_reap(c);
+    }
+
     pub fn play(s: Sound) {
         let mut cmd = match (find_file(s).or_else(|| own_file(s)), crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay"))) {
             (Some(file), Some(player)) => {
@@ -191,12 +230,19 @@ mod imp {
     use std::path::Path;
     use std::process::{Command, Stdio};
 
+    pub fn play_file(_: Sound, file: &Path) {
+        let mut c = Command::new("/usr/bin/afplay");
+        c.arg(std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf())).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        super::spawn_and_reap(c);
+    }
+
     pub fn play(s: Sound) {
         let screen_capture = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
         let file = match s {
             Sound::Shutter if Path::new(screen_capture).is_file() => screen_capture.to_string(),
             Sound::Shutter => "/System/Library/Sounds/Tink.aiff".into(),
             Sound::TaskCompleted => "/System/Library/Sounds/Glass.aiff".into(),
+            Sound::Action => "/System/Library/Sounds/Purr.aiff".into(),
             Sound::Error => "/System/Library/Sounds/Basso.aiff".into(),
             Sound::RecordStart => "/System/Library/Sounds/Pop.aiff".into(),
             Sound::RecordStop => "/System/Library/Sounds/Bottle.aiff".into(),
@@ -217,7 +263,7 @@ mod imp {
     use windows::core::PCWSTR;
     use std::sync::{Condvar, Mutex};
     use std::time::{Duration, Instant};
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_FLAGS, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_FILENAME, SND_FLAGS, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
 
     /// One sound at a time, each to its end: an asynchronous PlaySound stops the sound
     /// already playing, which cut the shutter off with the "completed" sound a few
@@ -267,6 +313,17 @@ mod imp {
         played
     }
 
+    /// Blocks until the sound has ended.
+    pub fn play_file(s: Sound, file: &std::path::Path) {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = file.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the (synchronous) call.
+        let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_SYNC | SND_NODEFAULT) }.as_bool());
+        if !played {
+            log::warn!("the {s:?} sound {} wasn't played: it isn't a WAV file Windows can play, or there is no sound output", file.display());
+        }
+    }
+
     pub fn play(s: Sound) {
         let own: Option<&'static [u8]> = match s {
             Sound::Shutter => Some(super::own::shutter()),
@@ -289,6 +346,7 @@ mod imp {
         }
         let alias = match s {
             Sound::Shutter | Sound::TaskCompleted => unreachable!("Captare's own sounds"),
+            Sound::Action => "SystemAsterisk",
             Sound::Error => "SystemHand",
             Sound::RecordStart => "DeviceConnect",
             Sound::RecordStop => "DeviceDisconnect",

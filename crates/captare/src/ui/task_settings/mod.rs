@@ -151,8 +151,8 @@ impl TaskPage {
                 .chain([tr("Link Format"), tr("Notification Text"), tr("Rewrite Links Matching"), tr("Force HTTPS"), tr("Shorten Long Links"), tr("Share URL"), tr("Your Copy Formats")])
                 .collect(),
             TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("By File Type"), tr("Fallbacks When an Upload Fails")],
-            TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Next Counter Number")],
-            TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Sounds")],
+            TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("If the File Exists"), tr("Next Counter Number")],
+            TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Buttons"), tr("Sounds"), tr("Finished"), tr("Action"), tr("Error")],
             TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Remove Private Metadata"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],
             TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
@@ -202,9 +202,9 @@ impl TaskPage {
             ],
             TaskPage::Scrolling => vec![tr("Scroll Automatically"), tr("Start at the Top"), tr("Scroll Amount"), tr("Wait Between Frames"), tr("Scroll With"), tr("Use the Real Mouse Wheel"), tr("Most Frames"), tr("Show the Result First")],
             TaskPage::Ocr => vec![tr("Recognizer"), tr("Language"), tr("OCR Languages"), tr("Copy Text to Clipboard"), tr("Show Result Window"), tr("Single Line")],
-            TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File")],
+            TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File"), tr("After Capture Tasks for Picture Files"), tr("After Capture Tasks for Copied Pictures")],
             TaskPage::Actions => vec![tr("Program"), tr("Arguments"), tr("Add Action")],
-            TaskPage::WatchFolders => vec![tr("Add Folder…"), tr("Include Subfolders"), tr("Move to Screenshots Folder")],
+            TaskPage::WatchFolders => vec![tr("Add Folder…"), tr("Include Subfolders"), tr("Upload With"), tr("Move to Screenshots Folder")],
             TaskPage::Pin => vec![tr("Size"), tr("Opacity"), tr("Opens In"), tr("Border"), tr("Shadow")],
         }
     }

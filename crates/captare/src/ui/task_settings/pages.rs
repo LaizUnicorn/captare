@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, SoundSettings, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -16,6 +16,7 @@ fn resolutions() -> [(CaptureResolution, &'static str); 5] {
 fn resolution_filters() -> [(ResolutionFilter, &'static str); 2] {
     [(ResolutionFilter::Sharp, tr("Sharp")), (ResolutionFilter::Smooth, tr("Smooth"))]
 }
+use captare_core::task::IfExists;
 use captare_core::{AfterCaptureTask, AfterUploadTask};
 
 use super::menus::Pick;
@@ -189,7 +190,7 @@ impl TaskWindow {
             TaskPage::Pin => self.pin(c, t, cx),
             TaskPage::Upload => self.uploads(c, t),
             TaskPage::Actions => self.actions(c, t, window, cx),
-            TaskPage::WatchFolders => super::actions::watch_folders(c, t),
+            TaskPage::WatchFolders => self.watch_folders(c, t, window, cx),
         }
     }
 
@@ -205,6 +206,7 @@ impl TaskWindow {
             if let Some(w) = AppState::get_mut(cx).config.workflows.get_mut(i) {
                 w.name = now.clone();
             }
+            AppState::get_mut(cx).config.workflow_renamed(&w.name, &now);
             self.target = Target::Workflow(i, now);
             crate::ui::main_window::save_soon(cx);
             notify_after_draw(cx);
@@ -506,7 +508,7 @@ impl TaskWindow {
         let name = self.text("fname", c.task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, G, |c, v| c.task.filename_template = v, window, cx);
         let next = c.output.auto_increment + 1;
         let preview = {
-            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next, read_files: true };
+            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next, read_files: true, name: None };
             let s = captare_core::naming::expand(&c.task.subfolder_template, &ctx);
             let n = captare_core::naming::file_name(&c.task.filename_template, &ctx);
             format!("{}/{}{}.{}", c.output.screenshots_dir.display(), if s.is_empty() { String::new() } else { format!("{s}/") }, n, c.output.format.extension())
@@ -526,8 +528,14 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Subfolder"), Some(tr("%y year · %mo month · %wy week · %d day")), wide(sub), t))
-            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra random · %t window title · %i counter")), wide(name), t))
+            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra{6} random · %t window title · %i{4} counter · %radjective%ranimal such as BraveFox")), wide(name), t))
             .child(div().w_full().min_w_0().pb_2().text_xs().text_color(t.text_muted).truncate().child(preview))
+            .child(row(
+                tr("If the File Exists"),
+                Some(if cfg!(windows) { tr("For screenshots. A replaced file goes to the Recycle Bin") } else { tr("For screenshots. A replaced file goes to the trash") }),
+                self.choose("exists", &[(IfExists::KeepBoth, tr("Keep Both")), (IfExists::Ask, tr("Ask")), (IfExists::Replace, tr("Replace")), (IfExists::Skip, tr("Don't Save"))], &c.task.if_exists, G, |c, v| c.task.if_exists = v, t),
+                t,
+            ))
             // One counter for all captures.
             .when(self.defaults(), |d| {
                 d.child(row(
@@ -557,6 +565,12 @@ impl TaskWindow {
             let s = c.notifications.duration + dir as f32 * if shift { 5.0 } else { 0.5 };
             c.notifications.duration = (s * 2.0).round().clamp(1.0, 240.0) / 2.0;
         };
+        let sounds = fold("ts-sounds", c.general.play_sounds, window, cx);
+        let s = &c.general.sounds;
+        let capture = self.sound("capture", &s.capture_file, None, |s| &mut s.capture_file, t);
+        let finished = self.sound("finished", &s.finished_file, Some((s.finished, |s| s.finished = !s.finished)), |s| &mut s.finished_file, t);
+        let action = self.sound("action", &s.action_file, Some((s.action, |s| s.action = !s.action)), |s| &mut s.action_file, t);
+        let failed = self.sound("error", &s.error_file, Some((s.error, |s| s.error = !s.error)), |s| &mut s.error_file, t);
         // 0 (until done), then 2 to 600 seconds.
         let progress_longer = |c: &mut Config, dir: i64, shift: bool| {
             let s = c.notifications.progress_duration as i64 + dir * if shift { 10 } else { 1 };
@@ -605,6 +619,12 @@ impl TaskWindow {
                         .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
                         .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
                         .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+                        .child(row(
+                            tr("Buttons"),
+                            Some(tr("On pop-ups about a capture or an upload, in the order you tick them")),
+                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| crate::ui::toast::action_label(*a)).collect::<Vec<_>>().join(", ") }, t, cx),
+                            t,
+                        ))
                 })
                 .child(row(
                     tr("Progress of Big Files"),
@@ -635,7 +655,49 @@ impl TaskWindow {
                 })
                 .child(block(tr("Show a Test Notification"), div().flex().pt_1().pb_2().child(test)))
             })
-            .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", c.general.play_sounds, G, |c| c.general.play_sounds = !c.general.play_sounds, t), t))]
+            .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", c.general.play_sounds, G, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
+            .group(sounds, false, |d| {
+                d.child(row(tr("Capture Sound"), Some(tr("Its switch, Shutter Sound, is under Screenshot")), capture, t))
+                    .child(row(tr("Finished"), Some(tr("When a capture or upload is done")), finished, t))
+                    .child(row(tr("Action"), Some(tr("When a color was copied, a text or QR code read, or a custom action is done")), action, t))
+                    .child(row(tr("Error"), None, failed, t))
+            })]
+    }
+
+    /// A sound's own file with the buttons to choose it or go back to Captare's, and its switch.
+    #[allow(clippy::type_complexity)]
+    fn sound(&self, id: &'static str, file: &std::path::Path, on: Option<(bool, fn(&mut SoundSettings))>, of: fn(&mut SoundSettings) -> &mut std::path::PathBuf, t: &Theme) -> gpui::Div {
+        use TaskGroup::Notifications as G;
+        let own = !file.as_os_str().is_empty();
+        let target = self.target.clone();
+        let choose = button(ElementId::Name(format!("ts-sound-{id}").into()), tr("Choose…"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+            let target = target.clone();
+            cx.spawn(async move |cx| {
+                let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Sound"), false, false, &[(tr("Sound"), captare_tools::sound::OWN_TYPES)]) }).await;
+                cx.update(|cx| match r {
+                    Ok(files) => {
+                        if let Some(f) = files.into_iter().next() {
+                            captare_tools::sound::play_own(captare_tools::sound::Sound::Action, f.clone());
+                            target.edit(G, |c| *of(&mut c.general.sounds) = f, cx);
+                        }
+                    }
+                    Err(e) => crate::pipeline::error(tr("File dialog failed"), &e, cx),
+                });
+            })
+            .detach();
+        });
+        let target = self.target.clone();
+        let name = if own { file.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { tr("Captare's own").to_string() };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().max_w(px(180.0)).min_w_0().truncate().text_xs().text_color(t.text_muted).child(name))
+            .when(own, |d| {
+                d.child(icon_button("undo", tr("Captare's own"), t).id(ElementId::Name(format!("ts-sound-{id}-own").into())).on_click(move |_, _, cx| target.edit(G, |c| *of(&mut c.general.sounds) = Default::default(), cx)))
+            })
+            .child(choose)
+            .children(on.map(|(on, flip)| self.toggle(&format!("sound-{id}-on"), on, G, move |c| flip(&mut c.general.sounds), t)))
     }
 
     fn image(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -1239,6 +1301,18 @@ impl TaskWindow {
                 tr("Upload Clipboard Text as File"),
                 Some(tr("Send copied text to the file destination as a .txt file instead of the text destination")),
                 self.toggle("text-file", u.clipboard_text_as_file, G, |c| c.upload.clipboard_text_as_file = !c.upload.clipboard_text_as_file, t),
+                t,
+            ))
+            .child(row(
+                tr("After Capture Tasks for Picture Files"),
+                Some(tr("Run the tasks of a screenshot (effects, actions, copying…) on pictures uploaded as files: chosen, dropped, from the browser or a watch folder. The original stays as it is")),
+                self.toggle("tasks-files", u.tasks_for_files, G, |c| c.upload.tasks_for_files = !c.upload.tasks_for_files, t),
+                t,
+            ))
+            .child(row(
+                tr("After Capture Tasks for Copied Pictures"),
+                Some(tr("The same for a picture uploaded from the clipboard; off, it is saved and uploaded")),
+                self.toggle("tasks-clip", u.tasks_for_clipboard, G, |c| c.upload.tasks_for_clipboard = !c.upload.tasks_for_clipboard, t),
                 t,
             ))]
     }

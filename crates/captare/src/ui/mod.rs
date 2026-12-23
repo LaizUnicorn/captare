@@ -12,6 +12,7 @@ pub mod drag_out;
 pub mod editor;
 pub mod effects;
 pub mod emoji;
+pub mod file_exists;
 pub mod entry_menu;
 pub mod history_window;
 pub mod keys;
