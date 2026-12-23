@@ -61,7 +61,7 @@ pub fn open_file(tool: MoreTool, file: Option<PathBuf>, cx: &mut App) {
 }
 
 /// Photo editor as an after-capture step: resolves to the edited image, or `None` if cancelled.
-pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::channel::oneshot::Receiver<Option<image::RgbaImage>> {
+pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::channel::oneshot::Receiver<crate::ui::editor::Edited> {
     photo::open_pipeline(image, cx)
 }
 

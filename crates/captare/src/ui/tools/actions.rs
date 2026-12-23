@@ -34,7 +34,7 @@ pub fn region_then(u: RegionUse, workflow: Option<String>, cx: &mut App) {
         let mut task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
         task.after_capture = match u {
             RegionUse::Ocr => vec![AfterCaptureTask::PerformOcr],
-            RegionUse::Pin => vec![AfterCaptureTask::PinToScreen],
+            RegionUse::Pin => cx.update(|cx| pipeline::only_and_save_for(AfterCaptureTask::PinToScreen, &task, cx)),
             RegionUse::Qr => vec![AfterCaptureTask::ScanQrCode],
             RegionUse::Ruler => return,
         };
@@ -165,8 +165,9 @@ pub fn scan_screen_qr(cx: &mut App) {
     .detach();
 }
 
-/// `None` toggles; `Some(true)` starts (no-op if running); `Some(false)` stops.
-pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
+/// `None` toggles; `Some(true)` starts (no-op if running); `Some(false)` stops. The captures
+/// have the task settings of `workflow`.
+pub fn set_auto_capture(want: Option<bool>, workflow: Option<String>, cx: &mut App) {
     let flag = AppState::get(cx).auto_capture_running.clone();
     let running = flag.load(Ordering::SeqCst);
     let start = want.unwrap_or(!running);
@@ -189,7 +190,7 @@ pub fn set_auto_capture(want: Option<bool>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut n = 0u32;
         while flag.load(Ordering::SeqCst) {
-            cx.update(|cx| pipeline::capture(ac.kind, None, cx));
+            cx.update(|cx| pipeline::capture(ac.kind, workflow.clone(), cx));
             n += 1;
             if ac.repeat_limit > 0 && n >= ac.repeat_limit {
                 log::info!("auto capture ended after {n} captures");

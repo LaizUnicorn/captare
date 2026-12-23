@@ -29,7 +29,7 @@ impl Editor {
         self.prefs.last_bounds = Some((f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height)));
     }
 
-    pub(super) fn close(&mut self, result: Option<RgbaImage>, window: &mut Window) {
+    pub(super) fn close(&mut self, result: Edited, window: &mut Window) {
         self.remember_bounds(window);
         self.save_prefs();
         if let Some(tx) = self.done.take() {
@@ -51,7 +51,7 @@ impl Editor {
                 if e.prefs.auto_copy {
                     copy_image(img.clone(), cx, |_| {});
                 }
-                e.close(Some(img), window);
+                e.close(Edited::Done(img), window);
             }),
             EditorMode::File(p) => {
                 if self.prefs.auto_copy {
@@ -107,12 +107,13 @@ impl Editor {
                         // Drawn on while it was being written: that part isn't saved.
                         if e.revision == revision {
                             e.dirty = false;
+                            e.copied = None;
                         }
                         e.revision == revision && e.text_edit.is_none()
                     });
                     crate::pipeline::notify(tr("Image saved"), p.display().to_string(), Some(p), vec![], cx);
                     if let (Some(w), Ok(true)) = (close, all_saved) {
-                        let _ = w.update(cx, |_, window, cx| this.update(cx, |e, _| e.close(None, window)));
+                        let _ = w.update(cx, |_, window, cx| this.update(cx, |e, _| e.close(Edited::Cancelled, window)));
                     }
                 }
                 Err(err) => crate::pipeline::error(tr("Save failed"), &err, cx),
@@ -146,6 +147,7 @@ impl Editor {
     pub(super) fn action_copy(&mut self, cx: &mut Context<Self>) {
         self.finish_text(cx);
         let revision = self.revision;
+        self.copied = Some(self.doc.clone());
         let this = cx.entity().downgrade();
         copy_doc(self.doc.clone(), cx, move |cx| {
             let _ = this.update(cx, |e, _| {
@@ -159,7 +161,7 @@ impl Editor {
 
     pub(super) fn action_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Before anything closes the editor.
-        if crate::pipeline::uploads_off(cx) {
+        if crate::pipeline::uploads_off(cx) || crate::pipeline::uploader_off(&AppState::config(cx).task, captare_upload::DataKind::Image, cx) {
             return;
         }
         self.finish_text(cx);
@@ -167,7 +169,7 @@ impl Editor {
         self.with_output(window, cx, move |e, img, window, cx| {
             log::info!("editor: uploading the image ({}×{})", img.width(), img.height());
             if matches!(e.mode, EditorMode::Pipeline) || e.prefs.auto_close {
-                e.close(None, window);
+                e.close(Edited::Cancelled, window);
             }
             let this = cx.entity().downgrade();
             let uploaded = move |cx: &mut App| {

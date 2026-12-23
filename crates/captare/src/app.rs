@@ -1165,9 +1165,9 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
     }
     match action {
         A::Capture(kind) => pipeline::capture(kind, workflow, cx),
-        A::AutoCapture => ui::tools::set_auto_capture(None, cx),
-        A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), cx),
-        A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), cx),
+        A::AutoCapture => ui::tools::set_auto_capture(None, workflow, cx),
+        A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), workflow, cx),
+        A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), None, cx),
         A::ScrollingCapture => ui::tools::scrolling_capture(workflow, cx),
         A::Ocr => ui::tools::region_then(ui::tools::RegionUse::Ocr, workflow, cx),
         A::ScreenRecord => ui::recording::start(false, ui::recording::Target::Region, workflow, cx),
