@@ -1928,7 +1928,7 @@ async fn record_history(entry: &HistoryEntry, image: Option<Arc<RgbaImage>>, cx:
     cx.background_spawn(trail::current().follow(async move { headless::record_history(&hist, &settings, &entry, image.as_deref()) })).await
 }
 
-pub use crate::headless::{remove_all_thumbnails, thumbnail_path};
+pub use crate::headless::{remove_all_thumbnails, remove_thumbnail, thumbnail_path};
 
 /// Upload `data` to the task's destination for `kind`.
 pub async fn upload(data: UploadData, kind: DataKind, task: &TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {

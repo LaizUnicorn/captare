@@ -3119,7 +3119,7 @@
 "Maximum Entries" = "Maksymalna liczba wpisów"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"The oldest entries are removed beyond this" = "Najstarsze wpisy powyżej tego limitu są usuwane"
+"The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to" = "Najstarsze wpisy powyżej tego limitu są usuwane. Wszystko nie ma limitu i pokazuje też pozostałe pliki z folderów, w których zapisuje Captare"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "Podgląd obrazu"

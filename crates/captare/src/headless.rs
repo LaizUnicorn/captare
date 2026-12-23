@@ -122,8 +122,18 @@ pub fn format_for_ext(ext: &str) -> Option<ImageFormat> {
     })
 }
 
+/// Where the thumbnail of an entry is: a small JPEG, or a PNG (transparent, or made by an
+/// older version).
 pub fn thumbnail_path(id: i64) -> PathBuf {
-    paths::thumbnails_dir().join(format!("{id}.png"))
+    let dir = paths::thumbnails_dir();
+    Some(dir.join(format!("{id}.jpg"))).filter(|p| p.exists()).unwrap_or_else(|| dir.join(format!("{id}.png")))
+}
+
+pub fn remove_thumbnail(id: i64) {
+    let dir = paths::thumbnails_dir();
+    for ext in ["jpg", "png"] {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
+    }
 }
 
 /// Delete every cached history thumbnail (used by "Clear History").
@@ -133,7 +143,7 @@ pub fn remove_all_thumbnails() {
     };
     for e in rd.flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "png") && e.file_type().is_ok_and(|t| t.is_file()) {
+        if p.extension().is_some_and(|x| x == "png" || x == "jpg") && e.file_type().is_ok_and(|t| t.is_file()) {
             let _ = std::fs::remove_file(p);
         }
     }
@@ -160,7 +170,7 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
             log::debug!("{t}{} old history entries removed (limit {})", trimmed.len(), settings.max_entries);
         }
         for old in trimmed {
-            let _ = std::fs::remove_file(thumbnail_path(old));
+            remove_thumbnail(old);
         }
         id
     };
@@ -187,32 +197,50 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
 fn write_thumbnail(id: i64, img: &RgbaImage) -> anyhow::Result<PathBuf> {
     let dir = paths::thumbnails_dir();
     fsutil::ensure_private_dir(&dir)?;
-    let png = captare_image::encode::encode_png(&captare_image::encode::thumbnail(img, 320, 200))?;
-    let path = dir.join(format!("{id}.png"));
-    fsutil::atomic_write(&path, &png, 0o600)?;
+    let small = captare_image::encode::thumbnail(img, 320, 200);
+    // A JPEG is a third of the size of a PNG, but has no transparency.
+    let (ext, data) = if small.pixels().all(|p| p[3] == 255) {
+        ("jpg", captare_image::encode::encode(&small, &captare_image::encode::EncodeOptions { format: ImageFormat::Jpeg, jpeg_quality: 85, ..Default::default() })?)
+    } else {
+        ("png", captare_image::encode::encode_png(&small)?)
+    };
+    let path = dir.join(format!("{id}.{ext}"));
+    fsutil::atomic_write(&path, &data, 0o600)?;
     Ok(path)
 }
 
 /// The picture an entry shows in the history: its thumbnail, else for an image the file
-/// itself when it is small enough to decode for a card. A larger image without one (an
-/// animation recorded before animations had thumbnails, or one saved with thumbnails off)
-/// gets its thumbnail made now, when thumbnails are kept: once, from its first frame.
+/// itself when it is small enough to decode for a card. An image or video without one (found
+/// in a capture folder, or saved with thumbnails off) gets its thumbnail made now, when
+/// thumbnails are kept: once, from its first frame or a video's middle.
 pub fn entry_picture(id: i64, kind: EntryKind, file: Option<&Path>, keep_thumbnails: bool) -> Option<PathBuf> {
     let thumb = thumbnail_path(id);
     if thumb.exists() {
         return Some(thumb);
     }
-    let file = file.filter(|p| kind == EntryKind::Image && p.is_file())?;
-    if small_file(file) {
+    let file = file.filter(|p| matches!(kind, EntryKind::Image | EntryKind::Video) && p.is_file())?;
+    let make = keep_thumbnails && id > 0;
+    // Drawing the file itself each time costs more than one small picture made once, unless
+    // the file is small too.
+    if kind == EntryKind::Image && std::fs::metadata(file).is_ok_and(|m| m.len() < if make { 128 * 1024 } else { 8 * 1024 * 1024 }) {
         return Some(file.to_path_buf());
     }
-    let made = image_frame(file).filter(|_| keep_thumbnails && id > 0).and_then(|img| {
+    // Files no picture can be made of: not tried again at every look.
+    static UNREADABLE: std::sync::Mutex<std::collections::BTreeSet<i64>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let unreadable = || UNREADABLE.lock().unwrap_or_else(|e| e.into_inner());
+    if !make || unreadable().contains(&id) {
+        return Some(file.to_path_buf()).filter(|p| kind == EntryKind::Image && small_file(p));
+    }
+    let made = if kind == EntryKind::Video { video_frame(file) } else { image_frame(file) }.and_then(|img| {
         write_thumbnail(id, &img).inspect_err(|e| log::warn!("{}history entry {id} has no thumbnail: {e:#}", trail::current())).ok()
     });
     if made.is_some() {
         log::debug!("{}thumbnail made for history entry {id} ({})", trail::current(), file.display());
+    } else {
+        unreadable().insert(id);
     }
-    made
+    // A format only the window can read, perhaps.
+    made.or_else(|| Some(file.to_path_buf()).filter(|p| kind == EntryKind::Image && small_file(p)))
 }
 
 /// Image files small enough to decode for a card as they are.
@@ -1066,6 +1094,8 @@ mod tests {
 
     #[test]
     fn records_history_with_limit() {
+        // Removes the thumbnails of the entries it removes, which a backup may be packing.
+        let _one = crate::backup::tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let h = std::sync::Mutex::new(History::open_in_memory().unwrap());
         let mut s = HistorySettings { max_entries: 2, ..HistorySettings::default() };
         for i in 0..3 {

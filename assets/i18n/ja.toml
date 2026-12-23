@@ -3135,7 +3135,7 @@
 "Maximum Entries" = "最大項目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"The oldest entries are removed beyond this" = "これを超えると古い項目から削除されます"
+"The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to" = "これを超えると古い項目から削除されます。「すべて」は無制限で、Captare の保存先フォルダーにあるほかのファイルも表示します"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "画像のプレビュー"

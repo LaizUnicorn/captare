@@ -711,7 +711,7 @@ impl HistoryWindow {
         }
         log::info!("history: removing {} entries", ids.len());
         for id in &ids {
-            let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(*id));
+            crate::pipeline::remove_thumbnail(*id);
         }
         self.entries.retain(|x| !ids.contains(&x.id));
         self.with_history(cx, move |h| ids.iter().try_for_each(|id| h.delete(*id)).map_err(Into::into));
@@ -828,7 +828,7 @@ impl HistoryWindow {
             Action::Remove => {
                 log::info!("history: entry {id} removed, its file stays");
                 self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
-                let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                crate::pipeline::remove_thumbnail(id);
                 self.entries.retain(|x| x.id != id);
                 self.drop_missing();
             }
@@ -852,7 +852,7 @@ impl HistoryWindow {
                     }
                     log::info!("history: entry {id} removed, its file deleted");
                     self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
-                    let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                    crate::pipeline::remove_thumbnail(id);
                     self.entries.retain(|x| x.id != id);
                     self.drop_missing();
                 }

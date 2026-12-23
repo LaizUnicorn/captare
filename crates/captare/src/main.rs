@@ -11,6 +11,7 @@ mod i18n;
 mod app;
 mod archiving;
 mod archiving_remote;
+mod found_files;
 mod backup;
 mod backup_mirror;
 mod changelog;
