@@ -344,10 +344,10 @@
 # crates/captare/src/menu_model.rs
 "Monitor {n} ({width}×{height})" = "Monitor {n} ({width}×{height})"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/pages.rs
 "Active Monitor" = "Active Monitor"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/pages.rs
 "Active Window" = "Active Window"
 
 # crates/captare/src/menu_model.rs
@@ -356,7 +356,7 @@
 # crates/captare/src/menu_model.rs
 "Just Once" = "Just Once"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/editor/menus.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fullscreen" = "Fullscreen"
 
 # crates/captare/src/menu_model.rs
@@ -374,10 +374,10 @@
 # crates/captare/src/menu_model.rs
 "Region (Freehand)…" = "Region (Freehand)…"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/pages.rs
 "Last Region" = "Last Region"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Custom Region" = "Custom Region"
 
 # crates/captare/src/menu_model.rs
@@ -713,7 +713,7 @@
 # crates/captare/src/menu_model.rs
 "Record" = "Record"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/task_settings/pages.rs
 "Stop" = "Stop"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -1884,7 +1884,7 @@
 # crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/gif.rs
 "End" = "End"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/gif.rs
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/gif.rs
 "Start" = "Start"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -3295,7 +3295,7 @@
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Anyone with a link can download from {name}, so backups there are always encrypted" = "Anyone with a link can download from {name}, so backups there are always encrypted"
 
-# crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
 "Never" = "Never"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
@@ -5092,6 +5092,21 @@
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Enlarge With" = "Enlarge With"
 
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Auto Capture" = "Auto Capture"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"What to Capture" = "What to Capture"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Time Between Captures" = "Time Between Captures"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Stop After" = "Stop After"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Wait for Uploads" = "Wait for Uploads"
+
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Snap Selection to Windows" = "Snap Selection to Windows"
 
@@ -5241,6 +5256,12 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Week" = "Week"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"{n} s" = "{n} s"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"{n} min" = "{n} min"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "What this hotkey does" = "What this hotkey does"
@@ -5517,6 +5538,27 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Sharp keeps text and edges crisp; Smooth blends the pixels, for photos" = "Sharp keeps text and edges crisp; Smooth blends the pixels, for photos"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Select on Screen" = "Select on Screen"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Area" = "Area"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Left, top, width and height. The Custom Region capture always takes this area; while it is empty, you select one each time" = "Left, top, width and height. The Custom Region capture always takes this area; while it is empty, you select one each time"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Capture Again and Again" = "Capture Again and Again"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Changes to the settings below apply from the next start" = "Changes to the settings below apply from the next start"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"The number of captures" = "The number of captures"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Take the next capture only when the earlier ones are saved and uploaded" = "Take the next capture only when the earlier ones are saved and uploaded"
 
 # crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/color_picker.rs
 "Decimal" = "Decimal"
@@ -7098,9 +7140,6 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Stop Auto Capture" = "Stop Auto Capture"
-
-# captare-core: HotkeyAction (tray, hotkeys, menus)
-"Auto Capture" = "Auto Capture"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Text Capture (OCR)" = "Text Capture (OCR)"

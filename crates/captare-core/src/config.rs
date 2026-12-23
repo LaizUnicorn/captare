@@ -1338,12 +1338,15 @@ impl Default for UploadSettings {
 pub struct AutoCaptureSettings {
     pub interval_secs: f32,
     pub kind: CaptureKind,
+    /// Stop after this many captures (0: go on until stopped).
     pub repeat_limit: u32,
+    /// Leave a capture out while earlier ones are still being saved or uploaded.
+    pub wait_for_uploads: bool,
 }
 
 impl Default for AutoCaptureSettings {
     fn default() -> Self {
-        Self { interval_secs: 60.0, kind: CaptureKind::Fullscreen, repeat_limit: 0 }
+        Self { interval_secs: 60.0, kind: CaptureKind::Fullscreen, repeat_limit: 0, wait_for_uploads: false }
     }
 }
 

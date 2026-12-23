@@ -171,7 +171,7 @@ fn mark(r: &[Running], now: Instant) -> Progress {
     Progress::Percent((done as f64 / total as f64 * 100.0) as u8)
 }
 
-fn idle() -> bool {
+pub fn idle() -> bool {
     RUNNING.lock().map_or(true, |r| r.is_empty())
 }
 

@@ -3,6 +3,15 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- Auto Capture has its settings in the app, in Task Settings > Screenshot: what to capture, the
+  time between captures, when to stop, and waiting for uploads to finish. It starts and stops
+  there too
+- Custom Region, in Task Settings > Screenshot: type the area or select it on the screen
+
 ## 0.1.33 - 2026-12-23
 
 ### Added
