@@ -28,6 +28,25 @@ impl Session {
         Some(shot.image.get_pixel(px as u32, py as u32).0)
     }
 
+    /// Measure what is under the mouse, unless a line is drawn or a click holds the last one.
+    fn follow_edges(&mut self) {
+        if self.mode != OverlayMode::Ruler || self.ruler.is_some() || self.edges_held {
+            return;
+        }
+        let (x, y) = self.cursor;
+        self.edges = self.shot_for(x, y).and_then(|shot| {
+            let (sx, sy) = shot.monitor.scale_xy();
+            let (ox, oy) = (shot.monitor.logical.x as f32, shot.monitor.logical.y as f32);
+            let (px, py) = (((x - ox) * sx as f32).floor(), ((y - oy) * sy as f32).floor());
+            if px < 0.0 || py < 0.0 {
+                return None;
+            }
+            let [l, t, r, b] = reach(&shot.image, px as u32, py as u32, self.tolerance)?;
+            let at = |v: u32, scale: f64, from: f32| from + v as f32 / scale as f32;
+            Some(Edges { at: self.cursor, left: at(l, sx, ox), right: at(r, sx, ox), top: at(t, sy, oy), bottom: at(b, sy, oy), size: (r - l, b - t) })
+        });
+    }
+
     pub(super) fn window_at(&self, x: f32, y: f32) -> Option<usize> {
         // `windows` is in stacking order, topmost first, each window preceded by its
         // client area (`part`); picking a window takes whole windows only. Floored, not
@@ -255,6 +274,8 @@ impl Session {
         match self.mode {
             OverlayMode::ColorPicker => return self.finish(QuickAction::Default, cx),
             OverlayMode::Ruler => {
+                // A click after a line only takes the line away.
+                self.edges_held |= self.ruler.is_some();
                 self.ruler = Some((p, p));
                 self.drag = Some(Drag::New { anchor: p, held: modifiers.control || modifiers.platform });
             }
@@ -311,6 +332,7 @@ impl Session {
 
     pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.cursor, p);
+        self.follow_edges();
         self.toolbar_follow(p);
         if let Some(g) = self.toolbar_grab {
             self.toolbar_pos = Some((p.0 - g.0, p.1 - g.1));
@@ -489,7 +511,13 @@ impl Session {
                 }
                 return self.finish(QuickAction::Default, cx);
             }
-            (OverlayMode::Ruler, _) => {}
+            (OverlayMode::Ruler, _) => {
+                if self.ruler.is_some_and(|(a, b)| (a.0 - b.0).abs() < 1.0 && (a.1 - b.1).abs() < 1.0) {
+                    self.ruler = None;
+                    self.edges_held = !self.edges_held;
+                    self.follow_edges();
+                }
+            }
             (_, Some(Drag::New { .. })) => {
                 let toolbar = self.annotate || (self.settings.quick_annotate && matches!(self.mode, OverlayMode::Region | OverlayMode::Ellipse));
                 if self.selection.is_none() {
@@ -606,6 +634,11 @@ impl Session {
 
     pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
         let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
+        if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) && dy != 0.0 {
+            self.tolerance = if dy > 0.0 { self.tolerance.saturating_add(4) } else { self.tolerance.saturating_sub(4) };
+            self.follow_edges();
+            return cx.notify();
+        }
         if dy > 0.0 {
             self.magnifier_zoom = (self.magnifier_zoom + 2).min(40);
         } else if dy < 0.0 {
@@ -615,7 +648,9 @@ impl Session {
     }
 
     pub(super) fn ruler_text(&self) -> Option<String> {
-        let (a, b) = self.ruler?;
+        let Some((a, b)) = self.ruler else {
+            return self.edges.map(|e| trf!("{width} × {height} px", width = e.size.0, height = e.size.1));
+        };
         // In screen pixels, as the size label and screenshots count them.
         let (sx, sy) = self.shot_for(a.0, a.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));
         let dx = (b.0 - a.0) * sx as f32;
@@ -739,9 +774,36 @@ fn same_place(pos: (f32, f32), size: (f32, f32), old: captare_core::Rect, new: c
     (axis(pos.0, size.0, (old.x, old.w), (new.x, new.w)), axis(pos.1, size.1, (old.y, old.h), (new.y, new.h)))
 }
 
+/// How far a color reaches left, up, right and down from a pixel: the first and one past
+/// the last pixel each way that is like it.
+pub(super) fn reach(img: &image::RgbaImage, x: u32, y: u32, tolerance: u8) -> Option<[u32; 4]> {
+    let from = img.get_pixel_checked(x, y)?.0;
+    let like = |x: u32, y: u32| img.get_pixel(x, y).0.iter().zip(from).take(3).all(|(a, b)| a.abs_diff(b) <= tolerance);
+    let left = (0..x).rev().take_while(|x| like(*x, y)).last().unwrap_or(x);
+    let top = (0..y).rev().take_while(|y| like(x, *y)).last().unwrap_or(y);
+    let right = (x + 1..img.width()).take_while(|x| like(*x, y)).last().unwrap_or(x) + 1;
+    let bottom = (y + 1..img.height()).take_while(|y| like(x, *y)).last().unwrap_or(y) + 1;
+    Some([left, top, right, bottom])
+}
+
 #[cfg(test)]
 mod snap_tests {
     use super::*;
+
+    #[test]
+    fn colors_are_followed_to_their_edges() {
+        let mut img = image::RgbaImage::from_pixel(50, 40, image::Rgba([240, 240, 240, 255]));
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            if (10..30).contains(&x) && (5..12).contains(&y) {
+                *p = image::Rgba([200 + (x % 3) as u8, 0, 0, 255]);
+            }
+        }
+        assert_eq!(reach(&img, 15, 8, 4), Some([10, 5, 30, 12]));
+        assert_eq!(reach(&img, 15, 8, 0), Some([15, 5, 16, 12]));
+        assert_eq!(reach(&img, 0, 0, 4), Some([0, 0, 50, 40]));
+        assert_eq!(reach(&img, 49, 8, 255), Some([0, 0, 50, 40]));
+        assert_eq!(reach(&img, 50, 8, 4), None);
+    }
 
     #[test]
     fn the_area_moves_while_it_is_drawn() {

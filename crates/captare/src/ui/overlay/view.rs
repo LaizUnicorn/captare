@@ -80,7 +80,7 @@ impl Render for OverlayView {
         let cursor = s.cursor;
         let on_this_monitor = self.monitor.logical.contains(cursor.0.floor() as i32, cursor.1.floor() as i32);
         let dragging = s.drag.is_some() || s.adrag.is_some();
-        let ruler = s.ruler;
+        let (ruler, edges) = (s.ruler, s.edges.filter(|_| s.ruler.is_none()));
         let annotate = s.annotate;
         let tool = s.tool;
         let drawing_tool = s.annotating() && tool != ATool::Select;
@@ -145,7 +145,7 @@ impl Render for OverlayView {
             OverlayMode::Freehand => tr("Draw a shape around the area · Esc to cancel"),
             OverlayMode::Window => tr("Click a window to capture it · Esc to cancel"),
             OverlayMode::ColorPicker => tr("Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel"),
-            OverlayMode::Ruler => tr("Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"),
+            OverlayMode::Ruler => tr("Point at something or drag to measure · Click holds · Ctrl+Wheel: color tolerance · Shift snaps angle · Ctrl+C copies · Esc to close"),
         };
         let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
         let cursor_monitor = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| m.name == self.monitor.name);
@@ -247,6 +247,8 @@ impl Render for OverlayView {
         // The shape inside the area.
         let round: Vec<Point<Pixels>> = selection.filter(|_| mode == OverlayMode::Ellipse && !s.whole).map(session::ellipse).unwrap_or_default().into_iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
+        let edges_local = edges.map(|e| [(e.left, e.at.1), (e.right, e.at.1), (e.at.0, e.top), (e.at.0, e.bottom)].map(|(x, y)| self.local(x, y)));
+        let label_at = ruler_local.map(|(_, b)| b).or(edges.map(|e| self.local(e.at.0, e.at.1)));
 
         let closing = s.closing;
         let shapes_empty = s.shapes.is_empty();
@@ -448,6 +450,18 @@ impl Render for OverlayView {
                                     window.paint_quad(fill(Bounds::centered_at(p, size(px(7.0), px(7.0))), accent).corner_radii(px(3.5)));
                                 }
                             }
+                            if let Some([l, r, t, b]) = edges_local {
+                                let bar = |a: gpui::Point<Pixels>, b: gpui::Point<Pixels>| fill(Bounds::from_corners(a, b), accent);
+                                let (one, cap) = (px(1.0), px(5.0));
+                                window.paint_quad(bar(l, point(r.x, r.y + one)));
+                                window.paint_quad(bar(t, point(b.x + one, b.y)));
+                                for p in [l, r] {
+                                    window.paint_quad(bar(point(p.x, p.y - cap), point(p.x + one, p.y + cap)));
+                                }
+                                for p in [t, b] {
+                                    window.paint_quad(bar(point(p.x - cap, p.y), point(p.x + cap, p.y + one)));
+                                }
+                            }
                             let c = with_alpha(accent, 0.55);
                             if cross_h {
                                 let y = px(f32::from(cur_local.y).floor());
@@ -474,7 +488,7 @@ impl Render for OverlayView {
                 let y = if s.origin.y > px(28.0) { s.origin.y - px(26.0) } else { s.origin.y + px(4.0) };
                 root = root.child(div().absolute().left(s.origin.x).top(y).child(label(text)));
             }
-            if let (Some(text), Some((_, b))) = (ruler_text, ruler_local) {
+            if let (Some(text), Some(b)) = (ruler_text, label_at) {
                 root = root.child(div().absolute().left(b.x + px(12.0)).top(b.y + px(12.0)).child(label(text)));
             }
             if on_this_monitor

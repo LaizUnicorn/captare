@@ -23,6 +23,7 @@ use image::RgbaImage;
 use crate::i18n::{n_, tr};
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::tools::options::{GifQuality, ORIGINAL, Options, named};
 use crate::ui::widgets::*;
 
 mod jobs;
@@ -313,10 +314,8 @@ struct ExtraView {
     ico_sizes: Vec<u32>,
     // Metadata
     meta: Vec<(String, String)>,
-    // GIF
-    gif_delay: u32,
-    gif_scale: u32,
-    gif_loop: bool,
+    /// The Image Converter's and GIF Maker's options.
+    o: Options,
     // Video
     video: Option<captare_tools::video::ProbeInfo>,
     t_start: f64,
@@ -372,9 +371,7 @@ impl ExtraView {
             cmp_bounds: Bounds::default(),
             ico_sizes: vec![16, 32, 48, 256],
             meta: Vec::new(),
-            gif_delay: 500,
-            gif_scale: 100,
-            gif_loop: true,
+            o: Options::load(),
             video: None,
             t_start: 0.0,
             t_end: 0.0,

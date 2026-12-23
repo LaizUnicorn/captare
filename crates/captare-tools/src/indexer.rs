@@ -36,13 +36,36 @@ pub struct IndexOptions {
     pub include_files: bool,
     pub show_sizes: bool,
     pub follow_symlinks: bool,
+    /// Name the folder by its whole path.
+    pub full_path: bool,
+    /// Text: indent with spaces instead of drawing lines.
+    pub plain: bool,
+    /// JSON on one line.
+    pub compact: bool,
+    /// HTML: used instead of the built-in style.
+    pub css: Option<String>,
+    /// A line at the end (HTML and text).
+    pub footer: Option<String>,
     /// Stops the walk with an error once set.
     pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for IndexOptions {
     fn default() -> Self {
-        Self { format: IndexFormat::Html, max_depth: 0, include_hidden: false, include_files: true, show_sizes: true, follow_symlinks: false, cancel: None }
+        Self {
+            format: IndexFormat::Html,
+            max_depth: 0,
+            include_hidden: false,
+            include_files: true,
+            show_sizes: true,
+            follow_symlinks: false,
+            full_path: false,
+            plain: false,
+            compact: false,
+            css: None,
+            footer: None,
+            cancel: None,
+        }
     }
 }
 
@@ -176,11 +199,18 @@ pub fn index(root: &Path, opts: &IndexOptions) -> Result<String> {
     if !opts.show_sizes {
         strip_sizes(&mut tree);
     }
+    if opts.full_path {
+        tree.name = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()).display().to_string();
+    }
     Ok(match opts.format {
+        IndexFormat::Json if opts.compact => serde_json::to_string(&tree)?,
         IndexFormat::Json => serde_json::to_string_pretty(&tree)?,
         IndexFormat::Text => {
             let mut s = String::new();
-            text(&tree, "", true, true, opts.show_sizes, &mut s);
+            text(&tree, "", true, true, opts, &mut s);
+            if let Some(end) = &opts.footer {
+                let _ = writeln!(s, "\n{end}");
+            }
             s
         }
         IndexFormat::Xml => {
@@ -188,7 +218,7 @@ pub fn index(root: &Path, opts: &IndexOptions) -> Result<String> {
             xml(&tree, 0, &mut s);
             s
         }
-        IndexFormat::Html => html(&tree, opts.show_sizes),
+        IndexFormat::Html => html(&tree, opts),
     })
 }
 
@@ -208,19 +238,21 @@ pub fn human_size(b: u64) -> String {
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
 }
 
-fn text(n: &Node, prefix: &str, root: bool, last: bool, sizes: bool, out: &mut String) {
-    let label = if sizes { format!("{} ({})", n.name, human_size(n.size.unwrap_or(0))) } else { n.name.clone() };
+fn text(n: &Node, prefix: &str, root: bool, last: bool, opts: &IndexOptions, out: &mut String) {
+    let label = if opts.show_sizes { format!("{} ({})", n.name, human_size(n.size.unwrap_or(0))) } else { n.name.clone() };
     // Control characters in names could forge lines or terminal escapes.
     let label: String = label.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
     if root {
         let _ = writeln!(out, "{label}{}", if n.is_dir { "/" } else { "" });
+    } else if opts.plain {
+        let _ = writeln!(out, "{prefix}    {label}{}", if n.is_dir { "/" } else { "" });
     } else {
         let _ = writeln!(out, "{prefix}{}{label}{}", if last { "└── " } else { "├── " }, if n.is_dir { "/" } else { "" });
     }
-    let child_prefix = if root { String::new() } else { format!("{prefix}{}", if last { "    " } else { "│   " }) };
+    let child_prefix = if root { String::new() } else { format!("{prefix}{}", if last || opts.plain { "    " } else { "│   " }) };
     let len = n.children.len();
     for (i, c) in n.children.iter().enumerate() {
-        text(c, &child_prefix, false, i + 1 == len, sizes, out);
+        text(c, &child_prefix, false, i + 1 == len, opts, out);
     }
 }
 
@@ -277,7 +309,23 @@ fn html_node(n: &Node, sizes: bool, open: bool, out: &mut String) {
     }
 }
 
-fn html(tree: &Node, sizes: bool) -> String {
+const STYLE: &str = r#":root{--bg:#fafafa;--fg:#1f2328;--muted:#6e7781;--line:#d0d7de;--accent:#0969da;--hover:#eaeef2}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#30363d;--accent:#4493f8;--hover:#161b22}}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:960px;margin:0 auto}
+h1{font-size:20px;font-weight:600;margin:0 0 4px} p.meta{color:var(--muted);margin:0 0 16px}
+ul{list-style:none;margin:0;padding-left:20px;border-left:1px solid var(--line)}
+li{margin:0} summary{cursor:pointer;padding:2px 6px;border-radius:6px;display:flex;gap:12px;align-items:baseline}
+summary:hover,.file:hover{background:var(--hover)}
+.file{padding:2px 6px 2px 22px;border-radius:6px;display:flex;gap:12px}
+.name{flex:1;overflow-wrap:anywhere} .dir{font-weight:600;color:var(--accent)}
+.size,.count{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}"#;
+
+fn html(tree: &Node, opts: &IndexOptions) -> String {
+    let sizes = opts.show_sizes;
+    // Nothing in a style sheet may end the style element.
+    let css = opts.css.as_deref().map_or_else(|| STYLE.to_string(), |c| c.replace("</", "<\\/"));
+    let footer = opts.footer.as_deref().map(|f| format!("<p class=\"meta footer\">{}</p>\n", escape(f))).unwrap_or_default();
     let mut body = String::new();
     html_node(tree, sizes, true, &mut body);
     format!(
@@ -287,21 +335,11 @@ fn html(tree: &Node, sizes: bool) -> String {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Index of {title}</title>
 <style>
-:root{{--bg:#fafafa;--fg:#1f2328;--muted:#6e7781;--line:#d0d7de;--accent:#0969da;--hover:#eaeef2}}
-@media (prefers-color-scheme: dark){{:root{{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#30363d;--accent:#4493f8;--hover:#161b22}}}}
-body{{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
-main{{max-width:960px;margin:0 auto}}
-h1{{font-size:20px;font-weight:600;margin:0 0 4px}} p.meta{{color:var(--muted);margin:0 0 16px}}
-ul{{list-style:none;margin:0;padding-left:20px;border-left:1px solid var(--line)}}
-li{{margin:0}} summary{{cursor:pointer;padding:2px 6px;border-radius:6px;display:flex;gap:12px;align-items:baseline}}
-summary:hover,.file:hover{{background:var(--hover)}}
-.file{{padding:2px 6px 2px 22px;border-radius:6px;display:flex;gap:12px}}
-.name{{flex:1;overflow-wrap:anywhere}} .dir{{font-weight:600;color:var(--accent)}}
-.size,.count{{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}}
+{css}
 </style></head><body><main>
 <h1>Index of {title}</h1><p class="meta">{dirs} folders, {files} files{total}</p>
 {body}
-</main></body></html>
+{footer}</main></body></html>
 "#,
         title = escape(&tree.name),
         dirs = tree.dir_count,
@@ -363,6 +401,20 @@ mod tests {
         assert!(t.contains("└── ") && t.contains(".hidden"));
         let shallow = index(d.path(), &IndexOptions { format: IndexFormat::Text, max_depth: 1, ..Default::default() }).unwrap();
         assert!(!shallow.contains("a.txt"));
+    }
+
+    #[test]
+    fn looks_can_be_chosen() {
+        let d = fixture();
+        let made = |o: IndexOptions| index(d.path(), &o).unwrap();
+        let t = made(IndexOptions { format: IndexFormat::Text, plain: true, full_path: true, footer: Some("The end".into()), ..Default::default() });
+        assert!(!t.contains('│') && !t.contains("── ") && t.contains("\n        a.txt") && t.ends_with("\nThe end\n"), "{t}");
+        assert!(t.starts_with(&d.path().display().to_string()), "{t}");
+        let j = made(IndexOptions { format: IndexFormat::Json, compact: true, ..Default::default() });
+        assert_eq!(j.lines().count(), 1);
+        let h = made(IndexOptions { css: Some("p{color:red}</style><script>".into()), footer: Some("<b>".into()), ..Default::default() });
+        assert!(h.contains("p{color:red}") && h.matches("</style>").count() == 1 && !h.contains("--accent") && h.contains("&lt;b&gt;"), "{h}");
+        assert!(made(IndexOptions::default()).contains(":root{--bg:"));
     }
 
     #[test]

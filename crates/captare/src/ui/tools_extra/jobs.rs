@@ -439,6 +439,10 @@ impl ExtraView {
                     ExtraTool::StripMetadata => ("_clean", ext_of(f)),
                     _ => ("", ext_of(f)),
                 };
+                if tool == ExtraTool::ImageConverter {
+                    let folder = self.out_dir.clone().or_else(|| f.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+                    return Ok((f.clone(), folder.join(fsutil::sanitize_file_name(&format!("{}.{ext}", named(&self.o.convert.name, f))))));
+                }
                 Ok((f.clone(), self.output_path_for(f, suffix, &ext)?))
             })
             .collect::<anyhow::Result<Vec<_>>>()
@@ -456,9 +460,13 @@ impl ExtraView {
         let conv = self.conv;
         let effects = self.watermark_effects();
         let png_compression = AppState::config(cx).output.png_compression;
+        let how = self.o.convert.clone();
         self.job(
             cx,
             move |cancel, count| {
+                if tool == ExtraTool::ImageConverter {
+                    Options::keep(|all| all.convert = how.clone());
+                }
                 // An unreadable mark would be left out of every picture.
                 if let Some(Some(p)) = &mark {
                     captare_image::encode::open(p)?;
@@ -484,7 +492,8 @@ impl ExtraView {
                         _ => (img, false),
                     };
                     let (out, bytes) = match (tool, conv) {
-                        (ExtraTool::ImageConverter, ConvFormat::Ico) => (out.clone(), encode_ico(&img, &[16, 32, 48, 256])?),
+                        (ExtraTool::ImageConverter, ConvFormat::Ico) => (out.clone(), encode_ico(&prepared(img, None, &how), &[16, 32, 48, 256])?),
+                        (ExtraTool::ImageConverter, ConvFormat::Img(f)) => (out.clone(), convert_image(img, f, &how)?),
                         _ => {
                             let out = writable_name(out);
                             let bytes = encode_as(&img, format_for_path(&out), quality, png_compression)?;
@@ -654,11 +663,12 @@ impl ExtraView {
             return cx.notify();
         }
         let files = self.files.clone();
-        let (delay, scale, looping) = (self.gif_delay.clamp(20, 60_000), self.gif_scale.clamp(5, 400), self.gif_loop);
+        let o = self.o.gif.clone();
         self.job(
             cx,
             move |cancel, count| {
-                let bytes = build_gif(&files, delay, scale, looping, &cancel, &count)?;
+                Options::keep(|all| all.gif = o.clone());
+                let bytes = build_gif(&files, &o, &cancel, &count)?;
                 let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), "animation.gif", "GIF", "gif")? else {
                     return Ok(None);
                 };

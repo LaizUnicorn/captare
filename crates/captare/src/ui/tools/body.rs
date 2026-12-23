@@ -1,5 +1,6 @@
 //! The per-tool body of the tool window, and its small form helpers.
 
+use super::options::{Options, named};
 use super::*;
 use crate::i18n::n_;
 
@@ -193,16 +194,35 @@ impl ToolView {
                 let opts: Vec<(usize, &'static str)> = algs.iter().enumerate().map(|(i, a)| (i, a.name())).collect();
                 let ent = cx.entity();
                 let expected = self.text_of(&self.text, cx);
-                let verdict = (!expected.trim().is_empty() && !self.s.result.is_empty()).then(|| match captare_tools::hash::compare(&expected, &self.s.result) {
+                let two = self.s.two_files;
+                let verdict = (!two && !expected.trim().is_empty() && !self.s.result.is_empty()).then(|| match captare_tools::hash::compare(&expected, &self.s.result) {
                     true => badge(tr("✓ Hashes match"), t.success),
                     false if !captare_tools::hash::same_length(&expected, &self.s.result) => badge(tr("The expected hash is of another type: choose its algorithm"), t.warning),
                     false => badge(tr("✗ Hashes differ"), t.danger),
                 });
+                let verdict = verdict.or_else(|| {
+                    (two && !self.s.result.is_empty() && !self.s.second_hash.is_empty()).then(|| {
+                        if self.s.result == self.s.second_hash { badge(tr("✓ The files are the same"), t.success) } else { badge(tr("✗ The files differ"), t.danger) }
+                    })
+                });
+                let second = self.s.second.as_ref().map_or(tr("Nothing Selected").to_string(), |p| p.display().to_string());
+                let set_second = |v: &mut ToolView, f: Option<PathBuf>| {
+                    v.s.second = f;
+                    v.s.input_changed();
+                };
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(self.file_row(n_("Choose File…"), false, &[], &t, cx))
+                    .when(two, |d| {
+                        let pick = icon_text_button("second", "file", tr("Choose Second File…"), ButtonKind::Normal, &t).on_click(cx.listener(move |v, _, _, cx| v.choose(tr("Choose"), false, &[], set_second, cx)));
+                        d.child(div().flex().items_center().gap_3().child(pick).child(div().flex_1().min_w_0().truncate().text_sm().text_color(t.text_muted).child(second)))
+                    })
+                    .child(self.choice("with", tr("Compare With"), &[(false, tr("A Hash")), (true, tr("Another File"))], &two, |v, b| {
+                        v.s.two_files = b;
+                        v.s.input_changed();
+                    }, &t, cx))
                     .child(segmented(
                         "alg",
                         &opts,
@@ -218,40 +238,23 @@ impl ToolView {
                     ).self_start())
                     .child(div().flex().items_center().gap_2().child(button("calc", tr("Compute"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
                     .when(!self.s.result.is_empty(), |d| {
-                        let r = self.s.result.clone();
-                        d.child(card(Some(tr("Hash")), &t).child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family("monospace").child(breakable(&r))).child(
-                            icon_button("copy", tr("Copy"), &t).on_click(move |_, _, cx| {
-                                let s = r.clone();
-                                cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
-                            }),
-                        )))
+                        let hashes = [("copy", self.s.result.clone()), ("copy-second", self.s.second_hash.clone())];
+                        d.child(card(Some(tr("Hash")), &t).children(hashes.into_iter().filter(|(_, h)| !h.is_empty()).map(|(id, h)| {
+                            div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family("monospace").child(breakable(&h))).child(
+                                icon_button("copy", tr("Copy"), &t).id(id).on_click(move |_, _, cx| {
+                                    let s = h.clone();
+                                    cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
+                                }),
+                            )
+                        })))
                     })
-                    .child(self.line(&self.text.clone(), tr("Paste the Expected Hash to Compare"), &t))
+                    .when(!two, |d| d.child(self.line(&self.text.clone(), tr("Paste the Expected Hash to Compare"), &t)))
                     .children(verdict)
                     .into_any_element()
             }
             Tool::Combiner => {
-                let ent = cx.entity();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .size_full()
-                    .child(self.file_row(n_("Add Images…"), true, IMAGE_FILTER, &t, cx))
-                    .child(segmented(
-                        "orient",
-                        &[(false, tr("Side by Side")), (true, tr("Stacked"))],
-                        &self.s.vertical,
-                        move |v, cx| {
-                            ent.update(cx, |t, cx| {
-                                t.s.vertical = v;
-                                cx.notify();
-                            })
-                        },
-                        &t,
-                    ).self_start())
-                    .child(div().flex().items_center().gap_2().child(button("go", tr("Combine"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
-                    .into_any_element()
+                let form = self.combiner_ui(&t, cx);
+                self.form(form, tr("Combine"), &t, cx)
             }
             Tool::Splitter => div()
                 .flex()
@@ -260,16 +263,13 @@ impl ToolView {
                 .child(self.file_row(n_("Choose Image…"), false, IMAGE_FILTER, &t, cx))
                 .child(self.stepper(n_("Rows"), self.s.rows, 1, 50, |v, n| v.s.rows = n, &t, cx))
                 .child(self.stepper(n_("Columns"), self.s.cols, 1, 50, |v, n| v.s.cols = n, &t, cx))
+                .child(self.folder_row(&self.s.second, |v, f| v.s.second = f, &t, cx))
                 .child(div().flex().items_center().gap_2().child(button("go", tr("Split"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
                 .into_any_element(),
-            Tool::Thumbnailer => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.file_row(n_("Add Images…"), true, IMAGE_FILTER, &t, cx))
-                .child(self.stepper(n_("Max Width (px)"), self.s.width, 16, 4096, |v, n| v.s.width = n, &t, cx))
-                .child(div().flex().items_center().gap_2().child(button("go", tr("Create Thumbnails"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
-                .into_any_element(),
+            Tool::Thumbnailer => {
+                let form = self.thumbs_ui(&t, cx);
+                self.form(form, tr("Create Thumbnails"), &t, cx)
+            }
             Tool::VideoConverter => {
                 use captare_tools::video::ConvertPreset;
                 let presets = ConvertPreset::all();
@@ -319,36 +319,18 @@ impl ToolView {
                     )
                     .into_any_element()
             }
-            Tool::VideoThumbnailer => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.file_row(n_("Choose Video…"), false, crate::ui::dialogs::FILM_FILTER, &t, cx))
-                .child(self.stepper(n_("Frames"), self.s.count, 1, 100, |v, n| v.s.count = n, &t, cx))
-                .child(self.stepper(n_("Columns"), self.s.cols.max(1), 1, 10, |v, n| v.s.cols = n, &t, cx))
-                .child(div().flex().items_center().gap_2().child(button("go", tr("Create Contact Sheet"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
-                .into_any_element(),
+            Tool::VideoThumbnailer => {
+                let form = self.sheet_ui(&t, cx);
+                self.form(form, if self.o.sheet.separate { tr("Save Pictures") } else { tr("Create Contact Sheet") }, &t, cx)
+            }
             Tool::DirectoryIndexer => {
-                let ent = cx.entity();
+                let form = self.index_ui(&t, cx);
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(self.file_row(n_("Choose Folder…"), false, &[], &t, cx).id("dir"))
-                    .child(segmented(
-                        "fmt",
-                        &[(0usize, "HTML"), (1, tr("Text")), (2, "JSON"), (3, "XML")],
-                        &self.s.index_format,
-                        move |i, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.s.index_format = i;
-                                v.s.input_changed();
-                                cx.notify();
-                            })
-                        },
-                        &t,
-                    ).self_start())
-                    .child(div().flex().items_center().gap_2().child(button("go", tr("Create Index"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
+                    .size_full()
+                    .child(self.form(form, tr("Create Index"), &t, cx))
                     .when(!self.s.result.is_empty(), |d| {
                         let p = PathBuf::from(&self.s.result);
                         let p2 = p.clone();
@@ -446,7 +428,23 @@ impl ToolView {
             Tool::HashChecker => {
                 let f = self.s.files[0].clone();
                 let alg = Algorithm::all()[self.s.algorithm];
-                self.job_with_progress(cx, move |cancel, p| captare_tools::hash::hash_file(alg, &f, &|done, total| set_progress(&p, done, total), &cancel), |v, h, _| v.s.result = h);
+                let second = self.s.second.clone().filter(|_| self.s.two_files);
+                if self.s.two_files && second.is_none() {
+                    self.s.status = tr("Choose a second file first").into();
+                    return cx.notify();
+                }
+                self.job_with_progress(
+                    cx,
+                    move |cancel, p| {
+                        let size = |f: &Path| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                        let first = size(&f);
+                        let all = first + second.as_deref().map_or(0, size);
+                        let hash = captare_tools::hash::hash_file(alg, &f, &|done, _| set_progress(&p, done, all), &cancel)?;
+                        let other = second.map(|s| captare_tools::hash::hash_file(alg, &s, &|done, _| set_progress(&p, first + done, all), &cancel)).transpose()?;
+                        Ok((hash, other.unwrap_or_default()))
+                    },
+                    |v, (hash, other), _| (v.s.result, v.s.second_hash) = (hash, other),
+                );
             }
             Tool::Combiner => {
                 let files = self.s.files.clone();
@@ -454,10 +452,11 @@ impl ToolView {
                     self.s.status = tr("Add at least two images").into();
                     return cx.notify();
                 }
-                let vertical = self.s.vertical;
+                let o = self.o.combine.clone();
                 self.job_with_progress(
                     cx,
                     move |cancel, p| {
+                        Options::keep(|all| all.combine = o.clone());
                         let mut imgs = Vec::with_capacity(files.len());
                         for (i, f) in files.iter().enumerate() {
                             if cancel.load(Ordering::Relaxed) {
@@ -466,13 +465,14 @@ impl ToolView {
                             imgs.push(captare_image::encode::open(f)?);
                             set_progress(&p, i as u64 + 1, files.len() as u64 + 1);
                         }
-                        captare_image::tools::combine(
-                            &imgs,
-                            if vertical { captare_image::tools::Orientation::Vertical } else { captare_image::tools::Orientation::Horizontal },
-                            captare_image::tools::Align::Center,
-                            0,
-                            captare_core::effects::Rgba::TRANSPARENT,
-                        )
+                        use captare_image::tools::{Align as To, Orientation, combine_wrapped};
+                        let align = match o.align {
+                            options::Align::Start => To::Start,
+                            options::Align::Center => To::Center,
+                            options::Align::End => To::End,
+                        };
+                        let direction = if o.stacked { Orientation::Vertical } else { Orientation::Horizontal };
+                        combine_wrapped(&imgs, direction, align, o.spacing, o.wrap, o.background.color(imgs.first()))
                     },
                     |v, img, cx| {
                         v.s.status = trf!("Combined into {width} × {height}", width = img.width(), height = img.height());
@@ -482,7 +482,7 @@ impl ToolView {
             }
             Tool::Splitter => {
                 let f = self.s.files[0].clone();
-                let (r, c) = (self.s.rows, self.s.cols);
+                let (r, c, folder) = (self.s.rows, self.s.cols, self.s.second.clone());
                 self.job_with_progress(
                     cx,
                     move |cancel, p| {
@@ -490,7 +490,7 @@ impl ToolView {
                         let tiles = captare_image::tools::split(&img, r, c);
                         let stem = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                         // A new folder each run, so tiles of an earlier split never mix in.
-                        let dir = create_unique_dir(&f.parent().unwrap_or(std::path::Path::new(".")).join(format!("{stem}_tiles")))?;
+                        let dir = create_unique_dir(&folder.as_deref().or(f.parent()).unwrap_or(std::path::Path::new(".")).join(format!("{stem}_tiles")))?;
                         for (i, t) in tiles.iter().enumerate() {
                             if cancel.load(Ordering::Relaxed) {
                                 anyhow::bail!("cancelled");
@@ -509,24 +509,36 @@ impl ToolView {
             }
             Tool::Thumbnailer => {
                 let files = self.s.files.clone();
-                let w = self.s.width;
+                let o = self.o.thumbs.clone();
+                let beside = o.folder.is_none();
                 self.job_with_progress(
                     cx,
                     move |cancel, p| {
+                        Options::keep(|all| all.thumbs = o.clone());
+                        if let Some(d) = &o.folder {
+                            captare_core::fsutil::ensure_dir(d, 0o755)?;
+                        }
                         let mut n = 0u64;
                         Ok(each_file(&files, |f| f, &cancel, |f| {
                             n += 1;
                             set_progress(&p, n - 1, files.len() as u64);
                             let img = captare_image::encode::open(f)?;
-                            let th = captare_image::encode::thumbnail(&img, w, 0);
-                            let png = captare_image::encode::encode_png(&th)?;
-                            let stem = f.file_stem().unwrap_or_default().to_string_lossy();
-                            Ok(captare_core::fsutil::write_unique(&f.with_file_name(format!("{stem}_thumb.png")), &png)?)
+                            let th = captare_image::encode::thumbnail(&img, o.width, o.height);
+                            let (ext, bytes) = if o.jpeg {
+                                let how = captare_image::encode::EncodeOptions { format: captare_core::config::ImageFormat::Jpeg, jpeg_quality: o.quality.clamp(1, 100) as u8, ..Default::default() };
+                                ("jpg", captare_image::encode::encode(&th, &how)?)
+                            } else {
+                                ("png", captare_image::encode::encode_png(&th)?)
+                            };
+                            let name = format!("{}_thumb.{ext}", named(options::ORIGINAL, f));
+                            let to = o.folder.as_ref().map_or_else(|| f.with_file_name(&name), |d| d.join(&name));
+                            Ok(captare_core::fsutil::write_unique(&to, &bytes)?)
                         }))
                     },
-                    |v, (done, failed), _| {
+                    move |v, (done, failed), _| {
                         let n = done.len();
-                        v.s.status = batch_status(trn!("Created {n} thumbnail next to the original", "Created {n} thumbnails next to the originals", n), n, &failed);
+                        let text = if beside { trn!("Created {n} thumbnail next to the original", "Created {n} thumbnails next to the originals", n) } else { trn!("Created {n} thumbnail", "Created {n} thumbnails", n) };
+                        v.s.status = batch_status(text, n, &failed);
                     },
                 );
             }
@@ -556,33 +568,44 @@ impl ToolView {
             }
             Tool::VideoThumbnailer => {
                 let f = self.s.files[0].clone();
-                let (count, cols) = (self.s.count, self.s.cols.max(1));
-                self.job_with_progress(
-                    cx,
-                    move |cancel, p| {
-                        let o = captare_tools::video::ThumbnailOptions { count, columns: cols, width: 320, add_timestamps: true, padding: 8 };
-                        let mut frames = captare_tools::video::extract_frames_with(&f, &o, &|x| set_progress(&p, (x * 1000.0) as u64, 1000), &cancel)?;
-                        if o.add_timestamps {
-                            for (secs, img) in &mut frames {
-                                stamp_time(img, *secs);
-                            }
-                        }
-                        Ok(captare_tools::video::contact_sheet(&frames, cols, o.padding, [24, 24, 27, 255]))
-                    },
-                    |v, img, cx| {
+                let o = self.o.sheet.clone();
+                self.job_with_progress(cx, move |cancel, p| video_pictures(&f, &o, &p, &cancel), |v, made, cx| match made {
+                    Pictures::Sheet(img) => {
                         v.s.status = trf!("Contact sheet {width} × {height}", width = img.width(), height = img.height());
                         process(img, cx)
-                    },
-                );
+                    }
+                    Pictures::Files(n, dir) => {
+                        v.s.status = trn!("Saved {n} picture to {folder}", "Saved {n} pictures to {folder}", n, folder = dir.display());
+                        reveal(dir, cx);
+                    }
+                });
             }
             Tool::DirectoryIndexer => {
                 use captare_tools::indexer::{IndexFormat, IndexOptions};
                 let dir = self.s.files[0].clone();
-                let format = [IndexFormat::Html, IndexFormat::Text, IndexFormat::Json, IndexFormat::Xml][self.s.index_format];
+                let format = [IndexFormat::Html, IndexFormat::Text, IndexFormat::Json, IndexFormat::Xml][self.o.index.format.min(3)];
+                let o = self.o.index.clone();
                 self.job(
                     cx,
                     move |cancel| {
-                        let s = captare_tools::indexer::index(&dir, &IndexOptions { format, cancel: Some(cancel), ..Default::default() })?;
+                        Options::keep(|all| all.index = o.clone());
+                        let css = o.css.as_ref().filter(|_| format == IndexFormat::Html).map(|p| read_css(p)).transpose()?;
+                        let footer = o.footer.then(|| trf!("Made with Captare on {date}", date = chrono::Local::now().format("%Y-%m-%d %H:%M")));
+                        let how = IndexOptions {
+                            format,
+                            max_depth: o.depth,
+                            include_hidden: o.hidden,
+                            include_files: o.files,
+                            show_sizes: o.sizes,
+                            full_path: o.full_path,
+                            plain: o.plain,
+                            compact: o.compact,
+                            css,
+                            footer,
+                            cancel: Some(cancel),
+                            ..Default::default()
+                        };
+                        let s = captare_tools::indexer::index(&dir, &how)?;
                         let out = captare_core::paths::runtime_dir().join("index");
                         captare_core::fsutil::ensure_private_dir(&out)?;
                         let name = format!("{}_index.{}", dir.file_name().unwrap_or_default().to_string_lossy(), format.extension());
@@ -597,6 +620,19 @@ impl ToolView {
             }
             _ => {}
         }
+    }
+
+    /// A tool's form, scrolling when the window is small, over its main button.
+    fn form(&mut self, form: gpui::Div, run: &'static str, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h_0()
+            .child(crate::ui::scroll::scrolls("form-bar", form.id("form").flex_1().min_h_0().flex().flex_col().gap_3()))
+            .child(div().flex().items_center().gap_2().child(button("go", run, ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(t, cx)))
+            .into_any_element()
     }
 
     pub(super) fn area(&self, state: &Entity<EditableTextState>, placeholder: &'static str, t: &Theme) -> impl IntoElement + use<> {
@@ -854,6 +890,72 @@ fn create_unique_dir(base: &Path) -> anyhow::Result<PathBuf> {
     anyhow::bail!("could not find a free folder name for {}", base.display())
 }
 
+enum Pictures {
+    Sheet(RgbaImage),
+    Files(usize, PathBuf),
+}
+
+/// Pictures of a video: on one sheet, or as files in a new folder beside it.
+fn video_pictures(video: &Path, o: &options::Sheet, p: &Progress, cancel: &AtomicBool) -> anyhow::Result<Pictures> {
+    use captare_tools::video::{SheetLook, ThumbnailOptions, contact_sheet, extract_frames_with, format_timestamp, probe};
+    Options::keep(|all| all.sheet = o.clone());
+    let what = ThumbnailOptions { count: o.count, width: o.width, random: o.random };
+    let mut frames = extract_frames_with(video, &what, &|x| set_progress(p, (x * 1000.0) as u64, 1000), cancel)?;
+    if o.times {
+        for (secs, img) in &mut frames {
+            stamp_time(img, *secs);
+        }
+    }
+    if o.separate {
+        let own = named(options::ORIGINAL, video);
+        let dir = create_unique_dir(&video.with_file_name(format!("{own}_pictures")))?;
+        for (secs, img) in &frames {
+            let name = format!("{own}_{}.png", format_timestamp(*secs).replace(':', "-"));
+            captare_core::fsutil::write_unique(&dir.join(name), &captare_image::encode::encode_png(img)?)?;
+        }
+        return Ok(Pictures::Files(frames.len(), dir));
+    }
+    let header = if o.info {
+        let v = probe(video)?;
+        let size = std::fs::metadata(video).map(|m| m.len()).unwrap_or(0);
+        let text = format!(
+            "{}\n{} · {}\n{} × {} · {} fps · {}",
+            video.file_name().unwrap_or_default().to_string_lossy(),
+            human_size(size),
+            format_timestamp(v.duration_secs),
+            v.width,
+            v.height,
+            (v.fps * 100.0).round() / 100.0,
+            v.codec
+        );
+        text_strip(&text)
+    } else {
+        None
+    };
+    let look = SheetLook { columns: o.columns, padding: o.padding, spacing: o.spacing, background: SHEET_COLOR, header, shadow: o.shadow, border: o.border };
+    Ok(Pictures::Sheet(contact_sheet(&frames, &look)?))
+}
+
+const SHEET_COLOR: [u8; 4] = [24, 24, 27, 255];
+
+/// White text on the sheet's color; none without any font.
+fn text_strip(text: &str) -> Option<RgbaImage> {
+    let (w, h) = captare_image::text::measure(text, 15.0, "sans-serif", false);
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let mut pm = captare_image::to_pixmap(&RgbaImage::from_pixel((w.ceil() as u32).clamp(1, 16_384), h.ceil() as u32, image::Rgba(SHEET_COLOR)))?;
+    captare_image::text::draw_text(&mut pm, text, 0.0, 0.0, 15.0, captare_image::Rgba([235, 235, 235, 255]), "sans-serif", false, false);
+    Some(captare_image::from_pixmap(&pm))
+}
+
+/// A style sheet for the index, which goes into the page.
+fn read_css(p: &Path) -> anyhow::Result<String> {
+    captare_tools::proc::require_file(p)?;
+    anyhow::ensure!(std::fs::metadata(p)?.len() <= 1 << 20, tr("The style sheet is too large"));
+    Ok(String::from_utf8_lossy(&std::fs::read(p)?).into_owned())
+}
+
 /// Draw the frame's time (`M:SS`) in its bottom-right corner on a dark backdrop.
 fn stamp_time(img: &mut RgbaImage, secs: f64) {
     let label = captare_tools::video::format_timestamp(secs);
@@ -908,6 +1010,12 @@ mod tests {
         assert_eq!(a, base);
         assert_eq!(b, d.path().join("shot_tiles (2)"));
         assert!(b.is_dir() && std::fs::read_dir(&b).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn the_sheets_header_is_readable() {
+        let Some(strip) = text_strip("clip.mp4\n1 MB") else { return };
+        assert!(strip.height() > 20 && strip.pixels().any(|p| p.0[0] > 200));
     }
 
     #[test]

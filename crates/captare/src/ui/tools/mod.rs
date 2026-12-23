@@ -25,6 +25,7 @@ mod color_picker;
 mod recognized;
 pub use recognized::open_recognized;
 mod monitor_test;
+pub(crate) mod options;
 
 pub use actions::*;
 pub use monitor_test::monitor_test;
@@ -77,7 +78,8 @@ impl Tool {
             Tool::QrCode => (520.0, 560.0),
             Tool::Recognized => (980.0, 600.0),
             Tool::UploadText | Tool::TextResult | Tool::ClipboardViewer => (620.0, 480.0),
-            Tool::Combiner | Tool::VideoConverter | Tool::VideoThumbnailer => (620.0, 520.0),
+            Tool::Combiner | Tool::VideoConverter => (620.0, 520.0),
+            Tool::VideoThumbnailer | Tool::DirectoryIndexer => (620.0, 640.0),
             _ => (560.0, 420.0),
         }
     }
@@ -103,15 +105,15 @@ struct S {
     hsv: (f32, f32, f32),
     /// Colors picked, typed or copied before, newest first.
     recent_colors: Vec<Color>,
-    vertical: bool,
     algorithm: usize,
     preset: usize,
     video: VideoQuality,
-    index_format: usize,
     rows: u32,
     cols: u32,
-    count: u32,
-    width: u32,
+    /// Hash Checker: compare with a second file, and that file with its hash.
+    two_files: bool,
+    second: Option<PathBuf>,
+    second_hash: String,
     title: String,
     sv_bounds: Bounds<gpui::Pixels>,
     hue_bounds: Bounds<gpui::Pixels>,
@@ -126,6 +128,7 @@ impl S {
         self.progress = None;
         self.status.clear();
         self.result.clear();
+        self.second_hash.clear();
     }
 
     /// Show the code of a text, or nothing when there is none.
@@ -146,6 +149,7 @@ impl Drop for ToolView {
 pub struct ToolView {
     tool: Tool,
     s: S,
+    o: options::Options,
     text: Entity<EditableTextState>,
     /// The workflow whose task settings (destinations, after-upload tasks) the window's
     /// uploads and links use: the one of the hotkey that opened it, if any.
@@ -169,7 +173,8 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
         cx.new(|cx| {
             let mut v = ToolView {
                 tool,
-                s: S { rows: 2, cols: 2, count: 12, width: 256, hsv: (210.0, 0.7, 0.9), ..Default::default() },
+                s: S { rows: 2, cols: 2, hsv: (210.0, 0.7, 0.9), ..Default::default() },
+                o: options::Options::load(),
                 text: cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)),
                 workflow: None,
             };
@@ -199,7 +204,7 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
                 v.text.update(cx, |s, cx| s.emplace(&t, cx));
             }
             if let Some(i) = crate::debug_hooks::parse::<usize>(crate::debug_hooks::OPTION) {
-                (v.s.algorithm, v.s.preset, v.s.index_format) = (i.min(Algorithm::all().len() - 1), i.min(captare_tools::video::ConvertPreset::all().len() - 1), i.min(3));
+                (v.s.algorithm, v.s.preset, v.o.index.format) = (i.min(Algorithm::all().len() - 1), i.min(captare_tools::video::ConvertPreset::all().len() - 1), i.min(3));
             }
             if crate::debug_hooks::flag(crate::debug_hooks::RUN) {
                 cx.spawn(async move |this, cx| this.update(cx, |v, cx| v.run_main(cx))).detach();

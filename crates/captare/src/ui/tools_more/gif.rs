@@ -66,15 +66,58 @@ fn plan(delays: &[u32], start: usize, end: usize, speed: f32, reverse: bool) -> 
     v
 }
 
-fn encode_gif(frames: &[GifFrame], order: &[(usize, u32)]) -> anyhow::Result<Vec<u8>> {
+/// What is kept of every frame, and how large it is saved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    /// Pixels cut off: left, top, right, bottom.
+    cut: [u32; 4],
+    /// In percent.
+    scale: u32,
+}
+
+impl Shape {
+    const WHOLE: Shape = Shape { cut: [0; 4], scale: 100 };
+
+    /// The part kept of a `w`×`h` frame (x, y, width, height), at least one pixel.
+    fn area(self, w: u32, h: u32) -> (u32, u32, u32, u32) {
+        let [l, t, r, b] = self.cut;
+        let (x, y) = (l.min(w.saturating_sub(1)), t.min(h.saturating_sub(1)));
+        (x, y, (w - x).saturating_sub(r).max(1), (h - y).saturating_sub(b).max(1))
+    }
+
+    fn size(self, w: u32, h: u32) -> (u32, u32) {
+        let (_, _, w, h) = self.area(w, h);
+        let k = |n: u32| ((n as f64 * self.scale as f64 / 100.0).round() as u32).max(1);
+        (k(w), k(h))
+    }
+
+    fn cropped(self, img: &RgbaImage) -> RgbaImage {
+        let (x, y, w, h) = self.area(img.width(), img.height());
+        image::imageops::crop_imm(img, x, y, w, h).to_image()
+    }
+
+    fn apply(self, img: &RgbaImage) -> RgbaImage {
+        if self == Shape::WHOLE {
+            return img.clone();
+        }
+        let (w, h) = self.size(img.width(), img.height());
+        captare_image::ops::resize(&self.cropped(img), w, h, image::imageops::FilterType::Lanczos3)
+    }
+}
+
+fn encode_gif(frames: &[GifFrame], order: &[(usize, u32)], shape: Shape) -> anyhow::Result<Vec<u8>> {
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Frame};
+    let (w, h) = frames.first().map_or((1, 1), |f| shape.size(f.image.width(), f.image.height()));
+    if !captare_image::size_ok(w, h) || w.max(h) > 65_535 {
+        anyhow::bail!(trf!("{width} × {height} pixels is too large for a GIF. Choose a smaller scale.", width = w, height = h));
+    }
     let mut out = Vec::new();
     {
         let mut enc = GifEncoder::new_with_speed(&mut out, 10);
         enc.set_repeat(Repeat::Infinite)?;
         for &(i, d) in order {
-            enc.encode_frame(Frame::from_parts(frames[i].image.clone(), 0, 0, Delay::from_numer_denom_ms(d, 1)))?;
+            enc.encode_frame(Frame::from_parts(shape.apply(&frames[i].image), 0, 0, Delay::from_numer_denom_ms(d, 1)))?;
         }
     }
     Ok(out)
@@ -91,6 +134,7 @@ pub(super) struct GifTrimmer {
     end: usize,
     speed: f32,
     reverse: bool,
+    shape: Shape,
     previews: [Option<Arc<RenderImage>>; 2],
     preview_gen: u64,
     /// Counts the files opened, to tell a late one from the current one.
@@ -127,6 +171,7 @@ impl GifTrimmer {
             end: 0,
             speed: 1.0,
             reverse: false,
+            shape: Shape::WHOLE,
             previews: [None, None],
             preview_gen: 0,
             load_gen: 0,
@@ -140,6 +185,8 @@ impl GifTrimmer {
     fn begin_load(&mut self, p: PathBuf) -> u64 {
         self.frames = None;
         (self.start, self.end) = (0, 0);
+        // The next GIF has other edges.
+        self.shape.cut = [0; 4];
         for o in std::mem::take(&mut self.previews) {
             self.stale.push(o);
         }
@@ -196,7 +243,7 @@ impl GifTrimmer {
         };
         self.preview_gen += 1;
         let generation = self.preview_gen;
-        let (s, e) = (self.start, self.end);
+        let (s, e, shape) = (self.start, self.end, self.shape);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(40)).await;
             if this.update(cx, |v, _| v.preview_gen != generation).unwrap_or(true) {
@@ -204,7 +251,7 @@ impl GifTrimmer {
             }
             let imgs = cx
                 .background_spawn(async move {
-                    let r = |i: usize| crate::images::into_render(captare_image::encode::thumbnail(&frames[i].image, 480, 360));
+                    let r = |i: usize| crate::images::into_render(captare_image::encode::thumbnail(&shape.cropped(&frames[i].image), 480, 360));
                     [r(s), r(e)]
                 })
                 .await;
@@ -231,6 +278,7 @@ impl GifTrimmer {
         }
         let delays: Vec<u32> = frames.iter().map(|f| f.delay_ms).collect();
         let order = plan(&delays, self.start, self.end, self.speed, self.reverse);
+        let shape = self.shape;
         let name = format!("{}_trimmed.gif", stem_of(self.path.as_ref(), "animation"));
         self.busy = true;
         self.status = tr("Encoding GIF…").into();
@@ -238,7 +286,7 @@ impl GifTrimmer {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
-                    let bytes = encode_gif(&frames, &order)?;
+                    let bytes = encode_gif(&frames, &order, shape)?;
                     let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Save GIF"), &name, "GIF", "gif")? else {
                         return Ok(None);
                     };
@@ -259,6 +307,20 @@ impl GifTrimmer {
             });
         })
         .detach();
+    }
+
+    /// Change how much is cut off one side, in steps of 10 pixels.
+    fn cut_row(&self, side: usize, size: (u32, u32), t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let (id, label) = [("cut-l", tr("Cut Off Left (px)")), ("cut-t", tr("Cut Off Top (px)")), ("cut-r", tr("Cut Off Right (px)")), ("cut-b", tr("Cut Off Bottom (px)"))][side];
+        let now = self.shape.cut[side];
+        let across = if side.is_multiple_of(2) { size.0 } else { size.1 };
+        let most = across.saturating_sub(self.shape.cut[(side + 2) % 4] + 1);
+        let control = stepper(id, now.to_string(), 64.0, false, t, cx, move |v: &mut GifTrimmer, dir, _, cx| {
+            v.shape.cut[side] = if dir < 0 { now.saturating_sub(10) } else { (now + 10).min(most) };
+            v.refresh(cx);
+            cx.notify();
+        });
+        row(label, None, control, t)
     }
 
     fn frame_ctrl(&self, which: usize, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -376,7 +438,24 @@ impl GifTrimmer {
                                 })),
                                 &t,
                             ))
-                            .child(muted(trn!("Result: {n} frame · {duration} · loops forever", "Result: {n} frames · {duration} · loops forever", order.len(), duration = fmt_ms(out_ms)), &t)),
+                            .children((0..4).map(|side| self.cut_row(side, (w, h), &t, cx)).collect::<Vec<_>>())
+                            .child(row(
+                                tr("Scale (%)"),
+                                None,
+                                stepper("gif-scale", self.shape.scale.to_string(), 64.0, false, &t, cx, |v: &mut GifTrimmer, dir, _, cx| {
+                                    v.shape.scale = if dir < 0 { v.shape.scale.saturating_sub(5).max(5) } else { (v.shape.scale + 5).min(400) };
+                                    cx.notify();
+                                }),
+                                &t,
+                            ))
+                            .child(muted(
+                                format!(
+                                    "{} · {}",
+                                    trf!("{width} × {height}", width = self.shape.size(w, h).0, height = self.shape.size(w, h).1),
+                                    trn!("Result: {n} frame · {duration} · loops forever", "Result: {n} frames · {duration} · loops forever", order.len(), duration = fmt_ms(out_ms))
+                                ),
+                                &t,
+                            )),
                     )
                     .child(div().flex().justify_end().child(button("save", tr("Save Trimmed GIF…"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.save(cx)))))
             }
@@ -414,6 +493,17 @@ mod tests {
     }
 
     #[test]
+    fn frames_are_cut_and_scaled() {
+        let img = RgbaImage::from_fn(40, 20, |x, _| image::Rgba([if x < 10 { 255 } else { 0 }, 0, 0, 255]));
+        let s = Shape { cut: [10, 0, 10, 4], scale: 50 };
+        assert_eq!((s.area(40, 20), s.size(40, 20)), ((10, 0, 20, 16), (10, 8)));
+        let out = s.apply(&img);
+        assert_eq!((out.dimensions(), out.get_pixel(0, 0).0), ((10, 8), [0, 0, 0, 255]));
+        assert_eq!(Shape { cut: [90, 90, 90, 90], scale: 5 }.size(40, 20), (1, 1));
+        assert_eq!(Shape::WHOLE.apply(&img), img);
+    }
+
+    #[test]
     fn plan_trims_scales_and_reverses() {
         let d = [100, 110, 120, 130, 140];
         assert_eq!(plan(&d, 1, 3, 1.0, false), vec![(1, 110), (2, 120), (3, 130)]);
@@ -435,7 +525,7 @@ mod tests {
     #[test]
     fn missing_delays_are_read_as_browsers_do() {
         for (stored, shown) in [(0, 100), (10, 100), (20, 20), (110, 110)] {
-            let bytes = encode_gif(&frames(2), &[(0, stored), (1, stored)]).unwrap();
+            let bytes = encode_gif(&frames(2), &[(0, stored), (1, stored)], Shape::WHOLE).unwrap();
             assert_eq!(decode_gif(&bytes).unwrap()[0].delay_ms, shown, "{stored} ms");
         }
     }
@@ -444,7 +534,7 @@ mod tests {
     fn trimmed_gif_round_trip() {
         let f = frames(5);
         let order = plan(&f.iter().map(|f| f.delay_ms).collect::<Vec<_>>(), 1, 3, 1.0, true);
-        let bytes = encode_gif(&f, &order).unwrap();
+        let bytes = encode_gif(&f, &order, Shape::WHOLE).unwrap();
         assert_eq!(&bytes[0..6], b"GIF89a");
         let back = decode_gif(&bytes).unwrap();
         assert_eq!(back.len(), 3);

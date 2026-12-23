@@ -62,6 +62,14 @@ About page and, when there is an update, in the update window.
 - 157 more image effects, with their options: frames and borders, film and print looks, glitches,
   mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
   presets that use them can be imported
+- Measure finds the edges of what is under the mouse: point at a button or a gap and its size shows
+- Hash Checker can compare two files
+- Tools have more options, and keep them: alignment, spacing, rows and background in Image
+  Combiner; depth, hidden files, sizes, full path and your own style sheet in Directory Indexer;
+  height, format and folder in Image Thumbnailer; separate pictures, random moments, file
+  details, spacing, shadow and border in Video Thumbnailer; compression, transparency, background
+  and file names in Image Converter; cropping, scale, quality and repeats in the GIF tools; an
+  output folder in Image Splitter
 
 ### Improved
 

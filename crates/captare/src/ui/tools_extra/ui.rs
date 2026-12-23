@@ -200,6 +200,62 @@ impl ExtraView {
         )
     }
 
+    fn gif_quality_row(&self, now: GifQuality, set: fn(&mut ExtraView, GifQuality), t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let ent = cx.entity();
+        let pick = move |q, cx: &mut App| {
+            ent.update(cx, |v, cx| {
+                set(v, q);
+                cx.notify();
+            })
+        };
+        row(tr("Color Quality"), None, segmented("gif-quality", &GifQuality::choices(), &now, pick, t), t)
+    }
+
+    fn convert_card(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        use captare_core::config::PngCompression as Png;
+        let (name, field) = edited_text_field(ElementId::Name("conv-name".into()), &self.o.convert.name, ORIGINAL.into(), window, cx);
+        if let Some(name) = name {
+            self.o.convert.name = name;
+        }
+        let o = self.o.convert.clone();
+        let format = match self.conv {
+            ConvFormat::Img(f) => Some(f),
+            ConvFormat::Ico => None,
+        };
+        let opaque = matches!(format, Some(ImageFormat::Jpeg | ImageFormat::Bmp));
+        let ent = cx.entity();
+        let compress = move |c, cx: &mut App| {
+            ent.update(cx, |v, cx| {
+                v.o.convert.png = c;
+                cx.notify();
+            })
+        };
+        let mut colors = div().flex().gap_1();
+        for (c, name) in WM_COLORS {
+            colors = colors.child(
+                color_swatch(ElementId::Name(format!("bg-{c:x}").into()), gpui::rgb(*c), 22.0, true, if *c == o.background { t.accent } else { t.border }).tooltip(tooltip_text(tr(name))).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.o.convert.background = *c;
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        card(Some(tr("Convert To")), t)
+            .child(self.format_picker(t, cx, true))
+            .when(format == Some(ImageFormat::Jpeg), |d| d.child(Self::stepper("q", tr("JPEG Quality"), o.quality, (1, 100, 5), |v, n| v.o.convert.quality = n, t, cx)))
+            .when(format == Some(ImageFormat::Png), |d| {
+                let levels = [(Png::Fast, tr("Fast")), (Png::Default, tr("Normal")), (Png::Best, tr("Smallest File"))];
+                d.child(row(tr("PNG Compression"), None, segmented("png-level", &levels, &o.png, compress, t), t))
+            })
+            .when(format == Some(ImageFormat::Gif), |d| d.child(self.gif_quality_row(o.gif_quality, |v, q| v.o.convert.gif_quality = q, t, cx)))
+            .when(!opaque, |d| d.child(self.toggle_row("alpha", tr("Keep Transparency"), o.transparency, |v, b| v.o.convert.transparency = b, t, cx)))
+            .when(opaque || !o.transparency, |d| d.child(row(tr("Background"), Some(tr("Behind the see-through parts of a picture")), colors, t)))
+            .child(row(tr("File Name"), Some(tr("$filename is the picture's own name")), div().w(px(220.0)).child(field), t))
+            .child(self.output_row(t, cx))
+            .child(muted(tr("ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten."), t))
+    }
+
     pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = Theme::get(cx).clone();
         match self.tool {
@@ -254,13 +310,7 @@ impl ExtraView {
                 .gap_3()
                 .child(self.files_header(tr("Add Images…"), &t, cx))
                 .child(self.file_list(false, &t, cx))
-                .child(
-                    card(Some(tr("Convert To")), &t)
-                        .child(self.format_picker(&t, cx, true))
-                        .child(Self::stepper("q", tr("JPEG Quality"), self.quality, (1, 100, 5), |v, n| v.quality = n, &t, cx))
-                        .child(self.output_row(&t, cx))
-                        .child(muted(tr("ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten."), &t)),
-                )
+                .child(self.convert_card(&t, window, cx))
                 .child(self.run_button("run", tr("Convert"), &t, cx, |v, cx| v.run_batch(cx)))
                 .into_any_element(),
             ExtraTool::StripMetadata => div()
@@ -286,9 +336,11 @@ impl ExtraView {
                 .child(self.file_list(true, &t, cx))
                 .child(
                     card(Some(tr("Animation")), &t)
-                        .child(Self::stepper("delay", tr("Frame Delay (ms)"), self.gif_delay, (20, 60000, 50), |v, n| v.gif_delay = n, &t, cx))
-                        .child(Self::stepper("scale", tr("Scale (%)"), self.gif_scale, (5, 400, 5), |v, n| v.gif_scale = n, &t, cx))
-                        .child(self.toggle_row("loop", tr("Loop Forever"), self.gif_loop, |v, b| v.gif_loop = b, &t, cx))
+                        .child(Self::stepper("delay", tr("Frame Delay (ms)"), self.o.gif.delay, (20, 60000, 50), |v, n| v.o.gif.delay = n, &t, cx))
+                        .child(Self::stepper("scale", tr("Scale (%)"), self.o.gif.scale, (5, 400, 5), |v, n| v.o.gif.scale = n, &t, cx))
+                        .child(self.toggle_row("loop", tr("Loop Forever"), self.o.gif.forever, |v, b| v.o.gif.forever = b, &t, cx))
+                        .when(!self.o.gif.forever, |d| d.child(Self::stepper("plays", tr("Times to Play"), self.o.gif.plays, (1, 1000, 1), |v, n| v.o.gif.plays = n, &t, cx)))
+                        .child(self.gif_quality_row(self.o.gif.quality, |v, q| v.o.gif.quality = q, &t, cx))
                         .child(muted(tr("Frames are fitted into the first frame's size, centered, in list order."), &t)),
                 )
                 .child(self.run_button("run", tr("Create GIF…"), &t, cx, |v, cx| v.make_gif(cx)))

@@ -273,7 +273,7 @@ pub fn video_frame(p: &Path) -> Option<RgbaImage> {
         log::debug!("{}no thumbnail for {}: Captare's media helper is missing", trail::current(), p.display());
         return None;
     }
-    let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
+    let opts = captare_tools::video::ThumbnailOptions { count: 1, width: 640, random: false };
     match captare_tools::video::extract_frames(p, &opts) {
         Ok(mut frames) => frames.pop().map(|(_, img)| img),
         Err(e) => {

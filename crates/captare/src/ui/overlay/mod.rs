@@ -361,6 +361,11 @@ pub struct Session {
     /// For the mouse button that captures it.
     last_region: Option<Rect>,
     ruler: Option<((f32, f32), (f32, f32))>,
+    /// Measure: how far the color under the mouse reaches, and whether a click holds it.
+    edges: Option<Edges>,
+    edges_held: bool,
+    /// How different (0-255) a color may be before it counts as an edge.
+    tolerance: u8,
     magnifier_zoom: u32,
     done: Option<oneshot::Sender<Option<OverlayResult>>>,
     handles: Vec<AnyWindowHandle>,
@@ -507,6 +512,9 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         whole: false,
         last_region: crate::state::AppState::config(cx).capture.last_region_in(captare_capture::logical_unit()).map(Rect::from_array),
         ruler: None,
+        edges: None,
+        edges_held: false,
+        tolerance: 8,
         done: Some(tx),
         handles: vec![],
         closing: false,
@@ -902,6 +910,18 @@ pub(crate) fn open_overlay_window<V: 'static + Render>(
         }
         r => r,
     }
+}
+
+/// What Measure found around the mouse, in the overlay's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Edges {
+    at: (f32, f32),
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    /// In screen pixels.
+    size: (u32, u32),
 }
 
 #[cfg(test)]
