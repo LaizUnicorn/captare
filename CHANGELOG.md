@@ -3,6 +3,13 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- Copy and Pin to Screen in the toolbar of a selected region skipped Save Image to File: the
+  capture had a History entry but no file. It is saved too now when that task is on
+
 ## 0.1.31 - 2026-12-22
 
 ### Added

@@ -1057,13 +1057,20 @@ pub async fn run_overlay_cursor(
 static OVERLAY_CLOSED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(170 + 150);
 
+/// Copy and Pin to Screen in the selection's toolbar: `one` instead of the task list, but
+/// the picture is still saved when "Save Image to File" is on.
+fn only_and_save(one: AfterCaptureTask, tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
+    let save = AfterCaptureTask::SaveImageToFile;
+    [one].into_iter().chain(tasks.contains(&save).then_some(save)).collect()
+}
+
 async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
     use AfterCaptureTask as T;
     // The overlay flashes the selection itself while closing.
     captured(&[], &task, cx);
     match action {
         QuickAction::Default => {}
-        QuickAction::Copy => task.after_capture = vec![T::CopyImageToClipboard],
+        QuickAction::Copy => task.after_capture = only_and_save(T::CopyImageToClipboard, &task.after_capture),
         QuickAction::Save => task.after_capture = vec![T::SaveImageToFile, T::CopyFilePathToClipboard],
         QuickAction::Upload => {
             cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
@@ -1073,7 +1080,7 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
             task.after_capture.retain(|t| *t != T::AnnotateImage);
             task.after_capture.insert(0, T::AnnotateImage);
         }
-        QuickAction::Pin => task.after_capture = vec![T::PinToScreen],
+        QuickAction::Pin => task.after_capture = only_and_save(T::PinToScreen, &task.after_capture),
         QuickAction::Ocr => task.after_capture = vec![T::PerformOcr],
         QuickAction::Qr => task.after_capture = vec![T::ScanQrCode],
     }
@@ -2627,6 +2634,14 @@ async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings,
 mod tests {
     use super::*;
     use AfterCaptureTask as T;
+
+    #[test]
+    fn copy_and_pin_still_save_when_saving_is_on() {
+        for one in [T::CopyImageToClipboard, T::PinToScreen] {
+            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::SaveImageToFile, T::UploadImage]), [one, T::SaveImageToFile]);
+            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage]), [one], "saving is off");
+        }
+    }
 
     #[test]
     fn only_the_latest_unsaved_captures_are_kept() {
