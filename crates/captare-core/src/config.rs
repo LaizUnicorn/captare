@@ -1576,9 +1576,9 @@ impl Default for Config {
                 Workflow::new(A::Ocr, Some("Meta+Shift+T")),
                 Workflow::new(A::ScreenColorPicker, Some("Meta+Shift+C")),
             ],
-            effect_presets: vec![EffectPreset {
-                name: "Showcase".into(),
-                effects: vec![
+            effect_presets: vec![EffectPreset::new(
+                "Showcase",
+                [
                     ImageEffect::RoundedCorners { radius: 10 },
                     ImageEffect::Shadow { radius: 24.0, offset_x: 0, offset_y: 12, color: Rgba([0, 0, 0, 110]) },
                     ImageEffect::BackgroundGradient {
@@ -1589,7 +1589,7 @@ impl Default for Config {
                         radius: 0,
                     },
                 ],
-            }],
+            )],
             actions: vec![CustomAction {
                 name: "Optimize PNG (Oxipng)".into(),
                 program: "oxipng".into(),

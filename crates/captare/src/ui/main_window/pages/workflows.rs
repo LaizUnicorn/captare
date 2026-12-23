@@ -999,7 +999,7 @@ mod tests {
     #[test]
     fn the_preset_shown_is_the_one_applied() {
         use captare_core::effects::EffectPreset;
-        let c = captare_core::Config { effect_presets: ["A", "B"].map(|n| EffectPreset { name: n.into(), effects: vec![] }).into(), ..Default::default() };
+        let c = captare_core::Config { effect_presets: ["A", "B"].map(|n| EffectPreset::new(n, [])).into(), ..Default::default() };
         let used = |p: Option<&str>| preset_in_use(&c, &captare_core::TaskSettings { effects_preset: p.map(Into::into), ..Default::default() });
         assert_eq!(used(None).as_deref(), Some("A"));
         assert_eq!(used(Some("B")).as_deref(), Some("B"));

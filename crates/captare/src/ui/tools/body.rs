@@ -126,6 +126,7 @@ impl ToolView {
                 .child(muted(tr("They go to your configured image / file host"), &t).px_3().text_center())
                 .into_any_element(),
             Tool::ColorPicker => self.color_picker(&t, window, cx),
+            Tool::Recognized => self.recognized(&t, cx),
             Tool::QrCode => {
                 #[cfg(debug_assertions)]
                 if let Some(t) = crate::debug_hooks::value(crate::debug_hooks::TEXT)

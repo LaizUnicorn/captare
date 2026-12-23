@@ -47,7 +47,7 @@ pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, area:
         None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => recorded_window(area, cx).await,
         None => None,
     };
-    NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), ..Default::default() }
+    NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), read_files: true, ..Default::default() }
 }
 
 /// The window that shows most of `area`: what a window above another covers doesn't count for
@@ -1277,8 +1277,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                 if task.effects_preset.as_ref().is_some_and(|n| *n != p.name) {
                     log::warn!("{t}there is no effects preset {:?}; using {:?}", task.effects_preset.as_deref().unwrap_or_default(), p.name);
                 }
-                let what = format!("{:?} ({} effects)", p.name, p.effects.len());
-                image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.effects) }).await;
+                let what = format!("{:?} ({} effects)", p.name, p.active().len());
+                image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.active()) }).await;
                 log::debug!("{t}effects preset {what} applied, now {}×{} ({} ms)", image.width(), image.height(), ms(at));
             }
             None => {
@@ -1296,7 +1296,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
             Some(p) => {
                 let at = std::time::Instant::now();
                 let name = p.name.clone();
-                image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.effects) }).await;
+                image = cx.background_spawn(async move { captare_image::effects::apply(image, &p.active()) }).await;
                 log::debug!("{t}beautified with {name:?}, now {}×{} ({} ms)", image.width(), image.height(), ms(at));
             }
             None => {
@@ -1550,9 +1550,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         let at = std::time::Instant::now();
         let img = image.clone();
         let ocr = config.ocr.clone();
-        let text = cx.background_spawn(async move { captare_tools::ocr::recognize(&img, &ocr, &ocr.languages, ocr.single_line) }).await;
-        match text {
-            Ok(text) => {
+        let lines = cx.background_spawn(async move { captare_tools::ocr::read(&img, &ocr) }).await;
+        match lines {
+            Ok(lines) => {
+                let text = captare_tools::ocr::text_of(&lines, config.ocr.single_line);
                 log::info!("{t}text recognized: {} characters ({} ms)", text.chars().count(), ms(at));
                 if entry.id > 0 && !text.trim().is_empty() {
                     keep_recognized_text(entry.id, text.clone(), cx).await;
@@ -1565,7 +1566,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                 }
                 cx.update(|cx| {
                     if config.ocr.show_result_window {
-                        crate::ui::tools::open_text_result(tr("Recognized Text"), text.clone(), cx);
+                        crate::ui::tools::open_recognized((*image).clone(), lines, config.ocr.single_line, cx);
                     } else {
                         let title = if text.trim().is_empty() { tr("No text found") } else { tr("Text recognized") };
                         notify_text_for(&task, title, truncate(&text, 200), cx);

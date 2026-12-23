@@ -9,7 +9,7 @@ use gpui::AppContext as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use captare_core::effects::{ANCHORS, EffectPreset, Gradient, ImageEffect, ParamInfo, ParamKind, Rgba as CRgba};
+use captare_core::effects::{ANCHORS, EffectPreset, EffectStep, Gradient, ImageEffect, ParamInfo, ParamKind, Rgba as CRgba};
 use captare_core::Config;
 use gpui::{App, Bounds, Context, ElementId, Global, RenderImage, Window, WindowHandle, canvas, div, prelude::*, px, size};
 use image::RgbaImage;
@@ -182,7 +182,7 @@ impl EffectsView {
         self.in_flight = true;
         let generation = self.generation;
         let src = self.image.as_ref().map(|(i, _)| i.clone());
-        let effects = self.preset.effects.clone();
+        let effects = self.preset.active();
         cx.spawn(async move |this, cx| {
             let img = cx
                 .background_spawn(async move {
@@ -253,7 +253,7 @@ impl EffectsView {
 
     fn set(&mut self, i: usize, key: &str, value: Value, cx: &mut Context<Self>) {
         if let Some(e) = self.preset.effects.get_mut(i)
-            && e.set_param(key, value)
+            && e.effect.set_param(key, value)
         {
             self.changed(cx);
         }
@@ -381,7 +381,7 @@ impl EffectsView {
 
     /// A control for one parameter of effect `i`.
     fn control(&mut self, i: usize, p: &ParamInfo, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let v = self.preset.effects[i].get_param(p.key);
+        let v = self.preset.effects[i].effect.get_param(p.key);
         let key = p.key;
         match &p.kind {
             ParamKind::Int { min, max, step } => {
@@ -540,7 +540,7 @@ impl EffectsView {
             list = list.child(div().p_3().rounded(px(t.radius)).border_1().border_color(with_alpha(t.border, 0.6)).child(muted(tr("No effects yet. Add one below."), &t)));
         }
         for i in 0..n_effects {
-            let e = self.preset.effects[i].clone();
+            let EffectStep { enabled, effect: e } = self.preset.effects[i].clone();
             let sel = self.selected == Some(i);
             let mut params = div().flex().flex_col().gap_1();
             let fold = motion::fold(ElementId::Name(format!("fx-fold-{i}").into()), sel, window, cx);
@@ -572,9 +572,10 @@ impl EffectsView {
                                 cx.notify();
                             }))
                             .child(motion::fold_arrow("chevron-right", 0.5, fold.progress, t.text_muted, 14.0))
-                            .child(category_badge(e.category(), 24.0, &t))
+                            .child(category_badge(e.category(), 24.0, &t).when(!enabled, |d| d.opacity(0.4)))
                             .child(
                                 div()
+                                    .when(!enabled, |d| d.opacity(0.5))
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
@@ -582,6 +583,15 @@ impl EffectsView {
                                     .gap_1p5()
                                     .child(div().flex_none().text_xs().text_color(t.text_muted).child(format!("{}.", i + 1)))
                                     .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(tr(e.name()))),
+                            )
+                            .child(
+                                switch(ElementId::Name(format!("fx-on-{i}").into()), enabled, &t).tooltip(tooltip_text(if enabled { tr("Turn Off") } else { tr("Turn On") })).on_click(cx.listener(move |v, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(e) = v.preset.effects.get_mut(i) {
+                                        e.enabled = !e.enabled;
+                                        v.changed(cx);
+                                    }
+                                })),
                             )
                             .child(
                                 icon_button("chevron-up", tr("Move Up"), &t)
@@ -744,7 +754,7 @@ impl EffectsView {
                             .when(can_apply, |d| {
                                 d.child(button("apply", tr("Apply"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
                                     let Some((src, _)) = v.image.clone() else { return };
-                                    let effects = v.preset.effects.clone();
+                                    let effects = v.preset.active();
                                     if let Some(f) = v.on_apply.clone() {
                                         cx.spawn(async move |_, cx| {
                                             let img = cx.background_spawn(async move { captare_image::effects::apply((*src).clone(), &effects) }).await;
@@ -952,7 +962,7 @@ impl EffectsView {
                     )
                     .on_click(cx.listener(move |v, _, _, cx| {
                         log::debug!("image effect added: {} (#{j} in the list)", e.name());
-                        v.preset.effects.push(e.clone());
+                        v.preset.effects.push(e.clone().into());
                         v.selected = Some(v.preset.effects.len() - 1);
                         v.adding = false;
                         v.changed(cx);
@@ -1271,7 +1281,7 @@ mod tests {
     }
 
     fn config() -> Config {
-        Config { effect_presets: vec![EffectPreset { name: "A".into(), effects: vec![ImageEffect::Grayscale] }, EffectPreset { name: "B".into(), effects: vec![] }], ..Default::default() }
+        Config { effect_presets: vec![EffectPreset::new("A", [ImageEffect::Grayscale]), EffectPreset::new("B", [])], ..Default::default() }
     }
 
     #[test]
@@ -1342,7 +1352,7 @@ mod tests {
         let mut c = config();
         let text = export_preset(&c.effect_presets[0]);
         assert_eq!(import_presets(&mut c, &text).unwrap(), vec!["A (2)".to_string()]);
-        assert_eq!(c.effect_presets[2].effects, vec![ImageEffect::Grayscale]);
+        assert_eq!(c.effect_presets[2].effects, vec![ImageEffect::Grayscale.into()]);
         let list = serde_json::to_string(&vec![c.effect_presets[1].clone()]).unwrap();
         assert_eq!(import_presets(&mut c, &list).unwrap(), vec!["B (2)".to_string()]);
         let toml_text = "[[effect_presets]]\nname = \"T\"\n[[effect_presets.effects]]\ntype = \"grayscale\"\n";

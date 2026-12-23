@@ -121,6 +121,34 @@ impl Color {
         Self::from_hcx(h, c, x, l - c / 2.0)
     }
 
+    /// The color with these percentages of ink.
+    pub fn from_cmyk(c: f32, m: f32, y: f32, k: f32) -> Color {
+        let part = |v: f32| ((1.0 - v.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0)) * 255.0).round() as u8;
+        Color::rgb(part(c), part(m), part(y))
+    }
+
+    /// Parse text of the kind `kind` (`rgb`, `hsl`, `hsv`, `cmyk`), also as bare numbers:
+    /// "210, 50%, 40%". Anything else as [`Color::parse`] reads it.
+    pub fn parse_as(kind: &str, s: &str) -> Option<Color> {
+        let lower = s.trim().to_ascii_lowercase();
+        let inner = lower.strip_prefix(kind).unwrap_or(&lower).trim();
+        let inner = inner.strip_prefix('(').unwrap_or(inner);
+        let inner = inner.strip_suffix(')').unwrap_or(inner);
+        let n: Option<Vec<f32>> = inner.split([',', ' ']).filter(|p| !p.is_empty()).map(|p| p.trim_end_matches("deg").trim_end_matches(['%', '°']).parse::<f32>().ok().filter(|v| v.is_finite())).collect();
+        let whole = |v: f32| (0.0..=360.0).contains(&v);
+        let percent = |v: &f32| (0.0..=100.0).contains(v);
+        match (kind, n.as_deref()) {
+            ("hsl", Some([h, s, l])) if whole(*h) && percent(s) && percent(l) => Some(Color::from_hsl(*h, s / 100.0, l / 100.0)),
+            ("hsv", Some([h, s, v])) if whole(*h) && percent(s) && percent(v) => Some(Color::from_hsv(*h, s / 100.0, v / 100.0)),
+            ("cmyk", Some(n @ [c, m, y, k])) if n.iter().all(percent) => Some(Color::from_cmyk(c / 100.0, m / 100.0, y / 100.0, k / 100.0)),
+            ("rgb", Some(n @ [r, g, b])) if n.iter().all(|v| (0.0..=255.0).contains(v)) => Some(Color::rgb(r.round() as u8, g.round() as u8, b.round() as u8)),
+            ("hsv" | "cmyk", _) => None,
+            // "369" is a color here, not a number.
+            ("hex", _) => parse_hex(lower.trim_start_matches('#')).or_else(|| Color::parse(s)),
+            _ => Color::parse(s),
+        }
+    }
+
     /// Parse `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(…)`, `rgba(…)`, `hsl(…)`, a decimal
     /// integer, or a CSS color name.
     pub fn parse(s: &str) -> Option<Color> {
@@ -383,6 +411,24 @@ mod tests {
         assert_eq!(Color::parse("rgb(300,0,0)"), None);
         assert_eq!(Color::parse("#ggg"), None);
         assert_eq!(Color::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn typed_values() {
+        let c = Color::rgb(51, 102, 153);
+        for (kind, text) in [
+            ("hex", "#336699"), ("hex", "369"), ("rgb", "51, 102 153"), ("rgb", "rgb(51,102,153)"), ("hsl", "hsl(210, 50%, 40%)"), ("hsl", "210 50 40"),
+            ("hsv", "210°, 66.67%, 60%"), ("hsv", "hsv(210, 66.67, 60)"), ("cmyk", "66.67, 33.33, 0, 40"), ("decimal", "3368601"),
+        ] {
+            assert_eq!(Color::parse_as(kind, text), Some(c), "{kind} {text}");
+        }
+        for (kind, text) in [("rgb", "300, 0, 0"), ("hsv", "210, 50"), ("cmyk", "1, 2, 3"), ("cmyk", "0, 0, 0, 400"), ("hsv", "red"), ("hex", "#12"), ("hsl", "")] {
+            assert_eq!(Color::parse_as(kind, text), None, "{kind} {text}");
+        }
+        for c in [Color::rgb(0, 0, 0), Color::rgb(255, 255, 255), Color::rgb(12, 200, 99)] {
+            let (a, b, d, k) = c.cmyk();
+            assert_eq!(Color::from_cmyk(a, b, d, k), c);
+        }
     }
 
     #[test]

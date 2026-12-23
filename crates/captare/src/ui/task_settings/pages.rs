@@ -505,7 +505,7 @@ impl TaskWindow {
         let name = self.text("fname", c.task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, G, |c, v| c.task.filename_template = v, window, cx);
         let next = c.output.auto_increment + 1;
         let preview = {
-            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next };
+            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next, read_files: true };
             let s = captare_core::naming::expand(&c.task.subfolder_template, &ctx);
             let n = captare_core::naming::file_name(&c.task.filename_template, &ctx);
             format!("{}/{}{}.{}", c.output.screenshots_dir.display(), if s.is_empty() { String::new() } else { format!("{s}/") }, n, c.output.format.extension())

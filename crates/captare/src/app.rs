@@ -1196,6 +1196,15 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), workflow, cx),
         A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), None, cx),
         A::ScrollingCapture => ui::tools::scrolling_capture(workflow, cx),
+        // Debug builds only: a picture file instead of a region, for visual checks.
+        #[cfg(debug_assertions)]
+        A::Ocr if !crate::debug_hooks::files().is_empty() => {
+            let ocr = AppState::config(cx).ocr.clone();
+            if let Some(img) = crate::debug_hooks::files().first().and_then(|p| captare_image::encode::open(p).ok()) {
+                let lines = captare_tools::ocr::read(&img, &ocr).inspect_err(|e| log::error!("{e:#}")).unwrap_or_default();
+                ui::tools::open_recognized(img, lines, ocr.single_line, cx);
+            }
+        }
         A::Ocr => ui::tools::region_then(ui::tools::RegionUse::Ocr, workflow, cx),
         A::ScreenRecord => ui::recording::start(false, ui::recording::Target::Region, workflow, cx),
         A::ScreenRecordGif => ui::recording::start(true, ui::recording::Target::Region, workflow, cx),

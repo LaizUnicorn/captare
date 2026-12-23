@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod archive;
 pub mod color;
+pub mod effects_sharex;
 pub mod hash;
 pub mod indexer;
 pub mod monitor_test;

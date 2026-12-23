@@ -41,6 +41,14 @@ About page and, when there is an update, in the update window.
   chooses the folder uploads go to. Nothing on the server is ever replaced
 - Imgur uploads to an account can go into an album
 - MEGA as a destination. Files are encrypted on your computer before they are sent
+- Import ShareX's effect presets (`.sxie`) with their pictures, and turn single effects of a
+  preset off without losing their settings
+- More codes for file names: `%ra{10}` for ten random characters, `%i{4}` for a counter with
+  zeros in front, random words, animals and emoji, a line of a text file, and counters in other
+  number systems
+- The text recognition window shows the picture with a box around every line. Pick lines there, and
+  search for the text or translate it in your browser
+- Color Picker: type a color in any format, and pick from the recent ones
 - Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
   Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
   default

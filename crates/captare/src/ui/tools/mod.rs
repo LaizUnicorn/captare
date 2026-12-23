@@ -22,6 +22,8 @@ use crate::ui::widgets::*;
 mod actions;
 mod body;
 mod color_picker;
+mod recognized;
+pub use recognized::open_recognized;
 mod monitor_test;
 
 pub use actions::*;
@@ -44,6 +46,7 @@ pub enum Tool {
     DirectoryIndexer,
     ClipboardViewer,
     TextResult,
+    Recognized,
 }
 
 impl Tool {
@@ -64,6 +67,7 @@ impl Tool {
             Tool::DirectoryIndexer => tr("Directory Indexer"),
             Tool::ClipboardViewer => tr("Clipboard Viewer"),
             Tool::TextResult => tr("Result"),
+            Tool::Recognized => tr("Recognized Text"),
         }
     }
     fn size(self) -> (f32, f32) {
@@ -71,6 +75,7 @@ impl Tool {
             Tool::DropZone => (320.0, 240.0),
             Tool::ColorPicker => (560.0, 470.0),
             Tool::QrCode => (520.0, 560.0),
+            Tool::Recognized => (980.0, 600.0),
             Tool::UploadText | Tool::TextResult | Tool::ClipboardViewer => (620.0, 480.0),
             Tool::Combiner | Tool::VideoConverter | Tool::VideoThumbnailer => (620.0, 520.0),
             _ => (560.0, 420.0),
@@ -91,10 +96,13 @@ struct S {
     image: Option<Arc<RenderImage>>,
     stale: crate::ui::tools_more::Stale,
     image_raw: Option<Arc<RgbaImage>>,
+    recognized: recognized::Recognized,
     /// What the Clipboard Viewer shows.
     clipboard: Option<captare_capture::clipboard::ClipboardContent>,
     color: Option<Color>,
     hsv: (f32, f32, f32),
+    /// Colors picked, typed or copied before, newest first.
+    recent_colors: Vec<Color>,
     vertical: bool,
     algorithm: usize,
     preset: usize,
@@ -168,7 +176,11 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
                 cx.observe(&v.text, |v: &mut ToolView, _, cx| v.update_qr(cx)).detach();
             }
             if tool == Tool::ColorPicker {
-                v.s.color = Some(Color::from_hsv(v.s.hsv.0, v.s.hsv.1, v.s.hsv.2));
+                v.s.recent_colors = color_picker::recent();
+                match v.s.recent_colors.first().copied() {
+                    Some(c) => v.set_color(c),
+                    None => v.s.color = Some(Color::from_hsv(v.s.hsv.0, v.s.hsv.1, v.s.hsv.2)),
+                }
             }
             if tool == Tool::ClipboardViewer {
                 v.refresh_clipboard(cx);

@@ -630,7 +630,7 @@ impl Editor {
                         ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false }),
                         ImageOp::Shadow => fx(flat, &E::Shadow { radius: 18.0, offset_x: 0, offset_y: 8, color: R([0, 0, 0, 120]) }),
                         ImageOp::Showcase => match presets.iter().find(|p| p.name == "Showcase") {
-                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            Some(p) => captare_image::effects::apply(flat, &p.active()),
                             None => captare_image::effects::apply(
                                 flat,
                                 &[
@@ -641,7 +641,7 @@ impl Editor {
                             ),
                         },
                         ImageOp::Preset(i) => match presets.get(i) {
-                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            Some(p) => captare_image::effects::apply(flat, &p.active()),
                             None => flat,
                         },
                         ImageOp::Grayscale => fx(flat, &E::Grayscale),
