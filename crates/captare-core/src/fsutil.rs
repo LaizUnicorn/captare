@@ -161,6 +161,31 @@ pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
     secure_open(OpenOptions::new().write(true).create_new(true), 0o600).open(path)
 }
 
+/// Everything written to `f` onto the disk: a full disk or a network folder that drops out
+/// says so here. Some network folders can't do that at all: no error.
+pub fn to_disk(f: &fs::File) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    match f.sync_all() {
+        // Windows: "Incorrect function", "The request is not supported".
+        Err(e) if matches!(e.kind(), Unsupported | InvalidInput) || (cfg!(windows) && matches!(e.raw_os_error(), Some(1 | 50))) => {
+            log::debug!("this folder can't write a file through to the disk: {e}");
+            Ok(())
+        }
+        r => r,
+    }
+}
+
+/// Rename a finished file to its place (replacing what is there), and the renaming onto the
+/// disk too.
+pub fn move_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)?;
+    #[cfg(unix)]
+    if let Some(d) = to.parent().and_then(|d| fs::File::open(d).ok()) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 /// Create a new file without following symlinks and without clobbering an existing file.
 /// If `path` exists, ` (1)`, ` (2)`, … is appended to the stem until a free name is found.
 pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {

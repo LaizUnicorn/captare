@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.33 - 2026-12-23
 
 ### Added
 
@@ -29,6 +29,16 @@ About page and, when there is an update, in the update window.
 
 ### Improved
 
+- Downloads go on where they stopped after a lost connection, and a file appears under its name
+  only once all of it is there
+- Uploads to OneDrive, Google Drive, YouTube and Dropbox go on where they stopped. Dropbox takes
+  files over 150 MB
+- Uploads over FTP, SFTP and to network shares get their name only once they are whole, where the
+  server allows renaming, so a lost connection doesn't leave half a file in place of a good one
+- Stored copies are compared with their checksum on Dropbox, Google Drive, Google Cloud Storage,
+  Box and Azure, and with their size on WebDAV
+- A file that is changed while it is uploaded is sent again
+- Before archiving deletes files on a destination, the whole archive is read back and compared
 - History is made for millions of files: searches, filters and Home use indexes, and Home keeps
   only the entries near the screen in memory. It no longer stops at 50,000 entries
 - New thumbnails are saved as JPEG, about a third of the size
@@ -36,6 +46,8 @@ About page and, when there is an update, in the update window.
 
 ### Fixed
 
+- Two downloads of the same name at the same time could mix into one damaged file
+- Uploads a destination refuses for good (such as a wrong password) are not tried again and again
 - A backup no longer fails when a thumbnail is removed while it runs: only that thumbnail is
   left out. A capture that is missing is still reported
 

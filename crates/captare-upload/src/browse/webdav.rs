@@ -92,6 +92,23 @@ pub(super) fn propfind(ctx: &UploadContext, path: &str, depth: &str) -> Result<V
     Ok(out)
 }
 
+/// The size the server says the file at `path` has (`None`: it doesn't say).
+pub(crate) fn webdav_size(ctx: &UploadContext, path: &str) -> Result<Option<u64>> {
+    let r = ctx.send(
+        Request::new(Method::from_bytes(b"PROPFIND")?, webdav_url(ctx, path))
+            .header("Authorization", webdav_auth(ctx)?)
+            .header("Depth", "0")
+            .header("Content-Type", "application/xml; charset=utf-8")
+            .body(crate::http::Body::Bytes(PROPFIND_BODY.as_bytes().to_vec())),
+    )?;
+    if r.status != 207 {
+        return Ok(None);
+    }
+    let doc = Xml::parse(&r.body)?;
+    let size = doc.root().all("response").flat_map(|resp| resp.all("propstat")).filter(|ps| ps.text_of("status").is_none_or(|s| s.contains(" 200"))).find_map(|ps| ps.child("prop")?.text_of("getcontentlength")?.parse().ok());
+    Ok(size)
+}
+
 pub(super) fn webdav_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
     propfind(ctx, dir, "1")
 }

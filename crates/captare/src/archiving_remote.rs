@@ -461,6 +461,22 @@ pub fn run_destination(env: &Env, id: &str, opts: &Options, history: &Mutex<Hist
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// Read `up` back from destination `id` and compare it with `local`, byte for byte.
+pub fn same_there(env: &Env, id: &str, up: &RemoteEntry, local: &Path, work: &Path, cancel: &AtomicBool) -> Result<()> {
+    use captare_tools::hash::{hash_file, Algorithm::Blake3};
+    let back = work.join("check.tmp");
+    let same = (|| {
+        env.with(id, None, cancel, |reg, ctx| browse::download(reg, id, ctx, &up.path, &back)).with_context(|| format!("reading {} back", up.name))?;
+        Ok(hash_file(Blake3, &back, &|_, _| {}, cancel)? == hash_file(Blake3, local, &|_, _| {}, cancel)?)
+    })();
+    let _ = std::fs::remove_file(&back);
+    match same {
+        Ok(true) => Ok(()),
+        Ok(false) => bail!("{} arrived damaged", up.name),
+        Err(e) => Err(e),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mutex<History>, ours: &Ours, cancel: &AtomicBool, work: &Path) -> Result<(archive::Archived, Removed, u64)> {
     let t = std::time::Instant::now();
@@ -508,7 +524,9 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     if up.size.is_some_and(|s| s != made.size) {
         bail!("the uploaded archive {archive_name} has the wrong size; the originals were kept");
     }
-    log::debug!("{archive_name} is on {id}, {}", if up.size.is_some() { "with the right size" } else { "which doesn't tell its size" });
+    // The originals are deleted below: only once every byte of the archive is known to be there.
+    same_there(env, id, up, &made.path, work, cancel).context("checking the uploaded archive; the originals were kept")?;
+    log::debug!("{archive_name} is whole on {id} ({} ms)", ms(t));
     // Record where every file went, then delete the originals.
     let display = archive_key(id, &g.dir, &archive_name);
     let remote = RemoteArchive { dest: id.to_string(), path: up.path.clone(), size: Some(made.size) };
@@ -746,6 +764,30 @@ mod tests {
         put("shots/a.png", b"first");
         assert_eq!(run(), (1, 1));
         assert_eq!(zips().len(), 2);
+    }
+
+    /// Originals go only when what is on the destination is the archive, byte for byte.
+    #[test]
+    fn an_archive_is_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        let mut o = toml::Table::new();
+        o.insert("directory".into(), toml::Value::String(dir.path().join("share").to_str().unwrap().into()));
+        config.uploaders.insert("shared_folder".into(), o);
+        let env = Env { registry: std::sync::Arc::new(Registry::new(vec![])), config, secrets: Secrets::default() };
+        std::fs::create_dir_all(dir.path().join("share")).unwrap();
+        let made = dir.path().join("made.zip");
+        std::fs::write(&made, b"12345").unwrap();
+        let cancel = AtomicBool::new(false);
+        for (there, ok) in [(Some(b"12345"), true), (Some(b"12346"), false), (None, false)] {
+            let _ = std::fs::remove_file(dir.path().join("share/a.zip"));
+            if let Some(b) = there {
+                std::fs::write(dir.path().join("share/a.zip"), b).unwrap();
+            }
+            let r = same_there(&env, "shared_folder", &entry("a.zip", None), &made, dir.path(), &cancel);
+            assert_eq!(r.is_ok(), ok, "{r:?}");
+            assert!(!dir.path().join("check.tmp").exists());
+        }
     }
 
     #[test]

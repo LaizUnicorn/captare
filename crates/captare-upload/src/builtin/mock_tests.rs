@@ -491,7 +491,7 @@ fn s3_presigned_link_and_errors() {
 
 #[test]
 fn webdav_and_nextcloud_share() {
-    let (base, rx) = serve(4, |r| match r.method.as_str() {
+    let (base, rx) = serve(5, |r| match r.method.as_str() {
         "MKCOL" if r.path == "/dav/a" => Reply { status: 405, headers: vec![], body: String::new() },
         "MKCOL" => Reply { status: 201, headers: vec![], body: String::new() },
         "PUT" => Reply { status: 201, headers: vec![], body: String::new() },
@@ -507,6 +507,9 @@ fn webdav_and_nextcloud_share() {
     assert_eq!(rx.recv().unwrap().path, "/dav/a/b%20c");
     let put = rx.recv().unwrap();
     assert_eq!((put.method.as_str(), put.path.as_str()), ("PUT", "/dav/a/b%20c/shot.png"));
+    // How much of it is stored; this server doesn't say.
+    let ask = rx.recv().unwrap();
+    assert_eq!((ask.method.as_str(), ask.path.as_str(), ask.header("depth")), ("PROPFIND", "/dav/a/b%20c/shot.png", Some("0")));
     let share = rx.recv().unwrap();
     assert_eq!(share.header("ocs-apirequest"), Some("true"));
     let f = form(&share);
@@ -516,7 +519,7 @@ fn webdav_and_nextcloud_share() {
 
 #[test]
 fn webdav_public_url_template() {
-    let (base, _rx) = serve(2, |r| Reply { status: if r.method == "MKCOL" { 201 } else { 204 }, headers: vec![], body: String::new() });
+    let (base, _rx) = serve(3, |r| Reply { status: if r.method == "MKCOL" { 201 } else { 204 }, headers: vec![], body: String::new() });
     let env = env_with(&base, &[("url", &base), ("username", "bob"), ("path", "x"), ("public_url", "https://files.example/{path}")], &[("webdav.password", "pw")]);
     assert_eq!(run("webdav", &env, &png()).unwrap().url.as_deref(), Some("https://files.example/x/shot.png"));
 }
@@ -1513,4 +1516,170 @@ fn flickr_asks_older_sign_ins_to_sign_in_again() {
     assert_eq!(get(&form(&req), "method").as_deref(), Some("flickr.photos.delete"));
     assert!(req.header("authorization").is_some_and(|a| a.starts_with("OAuth ")));
     assert_eq!(act("flickr", &env, &kept("https://flic.kr/p/2", &[("photo_id", "P2")]), RemoteAction::Delete).unwrap(), Done::Done);
+}
+
+// ------------------------------------------------------------------------------ broken connections and damaged copies
+
+fn big(len: usize) -> UploadData {
+    let data = (0..len).map(|i| (i % 251) as u8).collect();
+    UploadData::Bytes { data: Arc::new(data), name: "big.mp4".into(), mime: "video/mp4".into() }
+}
+
+fn bytes(d: &UploadData) -> Vec<u8> {
+    d.range(0, u64::MAX).unwrap()
+}
+
+fn status(status: u16, headers: &[(&str, &str)], body: &str) -> Reply {
+    Reply { status, headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), body: body.into() }
+}
+
+/// `bytes 5-9/10` → 5.
+fn range_start(r: &Received) -> usize {
+    r.header("content-range").and_then(|v| v.trim_start_matches("bytes ").split('-').next()?.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn onedrive_goes_on_after_a_failed_part() {
+    let data = big(12 << 20);
+    let store = Arc::new(Mutex::new((Vec::<u8>::new(), 0)));
+    let kept = store.clone();
+    let (base, _rx) = serve_self(6, move |r, me| {
+        let mut s = kept.lock().unwrap();
+        if r.path.ends_with(":/createUploadSession") {
+            return Reply::ok(&format!(r#"{{"uploadUrl":"{me}/session/abc"}}"#));
+        }
+        if r.method == "GET" {
+            return Reply::ok(&format!(r#"{{"nextExpectedRanges":["{}-"]}}"#, s.0.len()));
+        }
+        s.1 += 1;
+        if s.1 == 2 {
+            // Only some of the second part arrived.
+            s.0.extend_from_slice(&r.body[..1000]);
+            return status(503, &[], "busy");
+        }
+        assert_eq!(range_start(r), s.0.len());
+        s.0.extend_from_slice(&r.body);
+        if s.0.len() == 12 << 20 { status(201, &[], r#"{"id":"I","size":12582912,"webUrl":"https://o.example/I"}"#) } else { status(202, &[], "{}") }
+    });
+    let mut env = env_with(&base, &[], &[("onedrive.client_id", "c"), ("onedrive.access_token", "TOK")]);
+    env.options.insert("share".into(), false.into());
+    env.settings.retries = 2;
+    run("onedrive", &env, &data).unwrap();
+    assert!(store.lock().unwrap().0 == bytes(&data));
+}
+
+#[test]
+fn google_goes_on_where_the_connection_broke() {
+    // What the service says it has: some, nothing, or everything (only the answer was lost).
+    for have in [Some(1000), None, Some(5000)] {
+        let data = big(5000);
+        let store = Arc::new(Mutex::new((Vec::<u8>::new(), 0)));
+        let kept = store.clone();
+        let done = r#"{"id":"VID123"}"#;
+        let (base, _rx) = serve_self(4, move |r, me| {
+            let mut s = kept.lock().unwrap();
+            if r.path.starts_with("/upload/youtube") {
+                return status(200, &[("Location", &format!("{me}/session/1"))], "");
+            }
+            if r.header("content-range") == Some("bytes */5000") {
+                return match s.0.len() {
+                    5000 => Reply::ok(done),
+                    0 => status(308, &[], ""),
+                    n => status(308, &[("Range", &format!("bytes=0-{}", n - 1))], ""),
+                };
+            }
+            s.1 += 1;
+            if s.1 == 1 {
+                s.0 = r.body[..have.unwrap_or(0)].to_vec();
+                return status(503, &[], "busy");
+            }
+            assert_eq!(range_start(r), s.0.len());
+            s.0.extend_from_slice(&r.body);
+            Reply::ok(done)
+        });
+        let mut env = env_with(&base, &[("privacy", "private"), ("short_link", "false")], &[("youtube.client_id", "c"), ("youtube.access_token", "TOK")]);
+        env.settings.retries = 2;
+        let r = run("youtube", &env, &data).unwrap();
+        assert_eq!(r.url.as_deref(), Some("https://www.youtube.com/watch?v=VID123"));
+        assert!(store.lock().unwrap().0 == bytes(&data), "{have:?}");
+    }
+}
+
+#[test]
+fn dropbox_sends_big_files_in_parts() {
+    let data = big((40 << 20) + 5);
+    let hash = hex::encode(data.dropbox_hash().unwrap());
+    let store = Arc::new(Mutex::new((Vec::<u8>::new(), 0)));
+    let kept = store.clone();
+    let size = data.len().unwrap();
+    let (base, _rx) = serve(5, move |r| {
+        let mut s = kept.lock().unwrap();
+        let arg: serde_json::Value = serde_json::from_str(r.header("dropbox-api-arg").unwrap_or("null")).unwrap();
+        if r.path.ends_with("/start") {
+            s.0 = r.body.clone();
+            return Reply::ok(r#"{"session_id":"S"}"#);
+        }
+        if !r.path.contains("/upload_session/") {
+            return Reply::ok(r#"{"url":"https://www.dropbox.com/scl/fi/k/big.mp4?dl=0"}"#);
+        }
+        assert_eq!(arg["cursor"]["session_id"], "S");
+        if arg["cursor"]["offset"].as_u64() != Some(s.0.len() as u64) {
+            return status(409, &[], &format!(r#"{{"error":{{".tag":"incorrect_offset","correct_offset":{}}}}}"#, s.0.len()));
+        }
+        s.0.extend_from_slice(&r.body);
+        s.1 += 1;
+        if s.1 == 1 {
+            // It has the part; the answer got lost.
+            return status(500, &[], "oops");
+        }
+        assert!(r.path.ends_with("/finish") && arg["commit"]["path"].as_str().is_some_and(|p| p.ends_with("big.mp4")), "{arg}");
+        Reply::ok(&format!(r#"{{"size":{size},"content_hash":"{hash}","path_display":"/big.mp4","id":"id:1"}}"#))
+    });
+    let mut env = env_with(&base, &[], &[("dropbox.client_id", "c"), ("dropbox.access_token", "TOK")]);
+    env.settings.retries = 2;
+    run("dropbox", &env, &data).unwrap();
+    assert!(store.lock().unwrap().0 == bytes(&data));
+}
+
+#[test]
+fn a_damaged_copy_is_an_error() {
+    use base64::Engine;
+    use md5::Digest;
+    let good = md5::Md5::digest(b"PNGDATA").to_vec();
+    let bad = md5::Md5::digest(b"PNGDATE").to_vec();
+    for (hash, ok) in [(good, true), (bad, false)] {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&hash);
+        let (base, _rx) = serve(1, move |_| Reply::ok(&format!(r#"{{"name":"shot.png","size":"7","md5Hash":"{b64}"}}"#)));
+        let r = run("gcs", &env_with(&base, &[("bucket", "pics")], &[("gcs.client_id", "c"), ("gcs.access_token", "TOK")]), &png());
+        assert_eq!(r.is_ok(), ok, "{r:?}");
+        if let Err(e) = r {
+            assert!(crate::is_retryable(&e) && format!("{e:#}").contains("damaged"), "{e:#}");
+        }
+    }
+}
+
+#[test]
+fn webdav_checks_the_stored_size() {
+    for (size, ok) in [("7", true), ("3", false)] {
+        let (base, _rx) = serve(2, move |r| match r.method.as_str() {
+            "PUT" => status(201, &[], ""),
+            _ => status(207, &[], &format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/shot.png</d:href><d:propstat><d:prop><d:getcontentlength>{size}</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#)),
+        });
+        let r = run("webdav", &env_with(&base, &[("url", &base), ("username", "bob"), ("path", "")], &[("webdav.password", "pw")]), &png());
+        assert_eq!(r.is_ok(), ok, "{r:?}");
+    }
+}
+
+/// A refusal is final; a busy server is asked again.
+#[test]
+fn only_passing_failures_are_tried_again() {
+    let slow = "<Error><Code>RequestTimeout</Code></Error>";
+    for (code, body, again) in [(403, "no", false), (507, "full", true), (503, "busy", true), (400, slow, true), (400, "bad", false)] {
+        let (base, _rx) = serve(1, move |_| status(code, &[], body));
+        let mut env = env_with(&base, &[("bucket", "pics"), ("region", "eu-west-1")], &[("s3.access_key", "A"), ("s3.secret_key", "S")]);
+        env.options.insert("endpoint".into(), base.clone().into());
+        env.options.insert("path_style".into(), true.into());
+        let e = run("s3", &env, &png()).unwrap_err();
+        assert_eq!(crate::is_retryable(&e), again, "{code} {body}: {e:#}");
+    }
 }

@@ -9,7 +9,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
 use super::storage::{encode_key, object_key};
-use super::{base, json_str, need};
+use super::{base, failed, json_str, need};
 use crate::http::{pct, snippet, Request};
 use crate::multipart::Multipart;
 use crate::FieldKind::*;
@@ -27,12 +27,12 @@ fn b64() -> base64::engine::GeneralPurpose {
 pub struct Azure;
 
 /// Shared Key signature for a Put Blob request (API version 2021-08-06).
-pub(crate) fn azure_shared_key(account: &str, key_b64: &str, content_length: u64, content_type: &str, ms_headers: &[(&str, &str)], resource: &str) -> Result<String> {
+pub(crate) fn azure_shared_key(account: &str, key_b64: &str, content_length: u64, md5: &str, content_type: &str, ms_headers: &[(&str, &str)], resource: &str) -> Result<String> {
     let mut hs: Vec<(String, String)> = ms_headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string())).collect();
     hs.sort();
     let canon_headers: String = hs.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
     let len = if content_length == 0 { String::new() } else { content_length.to_string() };
-    let sts = format!("PUT\n\n\n{len}\n\n{content_type}\n\n\n\n\n\n\n{canon_headers}/{account}{resource}");
+    let sts = format!("PUT\n\n\n{len}\n{md5}\n{content_type}\n\n\n\n\n\n\n{canon_headers}/{account}{resource}");
     let key = b64().decode(key_b64.trim()).context("Azure account key is not valid base64")?;
     let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(|_| anyhow!("invalid key"))?;
     mac.update(sts.as_bytes());
@@ -85,7 +85,9 @@ impl Uploader for Azure {
         let mime = data.mime().to_string();
         let ms = [("x-ms-blob-type", "BlockBlob"), ("x-ms-date", date.as_str()), ("x-ms-version", "2021-08-06")];
         let mut req_url = format!("{host}{resource}");
-        let mut req = Request::put(req_url.clone()).header("Content-Type", mime.clone());
+        // Azure refuses the upload when what arrives has another checksum.
+        let md5 = b64().encode(data.hash::<md5::Md5>()?);
+        let mut req = Request::put(req_url.clone()).header("Content-Type", mime.clone()).header("Content-MD5", md5.clone());
         for (k, v) in ms {
             req = req.header(k, v);
         }
@@ -95,13 +97,15 @@ impl Uploader for Azure {
             req.url = req_url;
         } else {
             let key = need(ctx.secret("azure", "access_key"), "Azure account key")?;
-            let auth = azure_shared_key(&account, key, data.len().unwrap_or(0), &mime, &ms, &resource)?;
+            let auth = azure_shared_key(&account, key, data.len().unwrap_or(0), &md5, &mime, &ms, &resource)?;
             req = req.header("Authorization", auth);
         }
         let r = ctx.send(req.body(data.as_body()))?;
         if !r.is_success() {
             let msg = crate::syntax::xml_path(&r.body, "//Message").unwrap_or_else(|_| snippet(&r.body));
-            bail!("Azure upload failed (HTTP {}): {msg}", r.status);
+            // A damaged transfer is refused with 400: sent again.
+            let status = if r.body.contains("Md5Mismatch") { 503 } else { r.status };
+            return Err(failed(status, format!("Azure upload failed (HTTP {}): {msg}", r.status)));
         }
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("https://{account}.blob.core.windows.net{resource}") } else { format!("{}/{blob}", base(&custom)) };
@@ -127,26 +131,7 @@ pub(crate) fn b2_key_bucket(auth: &serde_json::Value, bucket: &str) -> Result<Op
 }
 
 fn sha1_of(data: &UploadData) -> Result<String> {
-    use sha1::Digest;
-    use std::io::Read;
-    let mut h = sha1::Sha1::new();
-    match data {
-        UploadData::File { path, .. } => {
-            let mut f = std::fs::File::open(path)?;
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                h.update(&buf[..n]);
-            }
-        }
-        UploadData::Bytes { data, .. } => h.update(data.as_slice()),
-        UploadData::Text { text, .. } => h.update(text.as_bytes()),
-        UploadData::Url(_) => bail!("cannot store a URL"),
-    }
-    Ok(hex::encode(h.finalize()))
+    Ok(hex::encode(data.hash::<sha1::Sha1>()?))
 }
 
 impl Uploader for BackblazeB2 {
@@ -183,7 +168,7 @@ impl Uploader for BackblazeB2 {
         let api = ctx.api("https://api.backblazeb2.com");
         let a = ctx.send(Request::get(format!("{api}/b2api/v2/b2_authorize_account")).header("Authorization", basic))?;
         if !a.is_success() {
-            bail!("B2 authorization failed (HTTP {}): {}", a.status, snippet(&a.body));
+            return Err(failed(a.status, format!("B2 authorization failed (HTTP {}): {}", a.status, snippet(&a.body))));
         }
         let av = a.json()?;
         let token = json_str(&av, &["authorizationToken"]).ok_or_else(|| anyhow!("B2: no token"))?.to_string();
@@ -313,7 +298,7 @@ impl Uploader for Seafile {
         let m = Multipart::new().data("file", data).text("parent_dir", &dir).text("replace", "0");
         let up = ctx.send(Request::post(format!("{link}?ret-json=1")).header("Authorization", auth.clone()).multipart(m))?;
         if !up.is_success() {
-            bail!("Seafile upload failed (HTTP {}): {}", up.status, snippet(&up.body));
+            return Err(failed(up.status, format!("Seafile upload failed (HTTP {}): {}", up.status, snippet(&up.body))));
         }
         let stored = up.json().ok().and_then(|v| v.pointer("/0/name").and_then(|n| n.as_str()).map(str::to_string)).unwrap_or_else(|| data.name().to_string());
         let file_path = if dir == "/" { format!("/{stored}") } else { format!("{dir}/{stored}") };
@@ -429,7 +414,7 @@ impl Uploader for Immich {
             .text("filename", data.name());
         let r = ctx.send(Request::post(format!("{server}/api/assets")).header("x-api-key", key.clone()).header("Accept", "application/json").multipart(m))?;
         if !r.is_success() {
-            bail!("Immich upload failed (HTTP {}): {}", r.status, snippet(&r.body));
+            return Err(failed(r.status, format!("Immich upload failed (HTTP {}): {}", r.status, snippet(&r.body))));
         }
         let id = json_str(&r.json()?, &["id"]).ok_or_else(|| anyhow!("Immich returned no asset id"))?.to_string();
         log::debug!("immich: {} (HTTP {})", if r.status == 200 { "the server has this file already" } else { "stored" }, r.status);
@@ -564,7 +549,7 @@ impl Uploader for Plik {
         let path = format!("/file/{}/{}/{}", pct(&id), pct(&file_id), pct(data.name()));
         let up = ctx.send(Request::post(format!("{server}{path}")).header("X-UploadToken", token.clone()).multipart(Multipart::new().data("file", data)))?;
         if !up.is_success() {
-            bail!("Plik upload failed (HTTP {}): {}", up.status, snippet(&up.body));
+            return Err(failed(up.status, format!("Plik upload failed (HTTP {}): {}", up.status, snippet(&up.body))));
         }
         let mut res = UploadResult::with_url("Plik", format!("{server}{path}"), &up.body);
         // The upload's own token removes it (when it was made removable).

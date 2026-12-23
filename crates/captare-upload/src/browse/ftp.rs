@@ -6,6 +6,7 @@ use suppaftp::{FtpError, FtpResult, RustlsFtpStream, Status};
 
 use super::*;
 use crate::builtin::ftp::{ftp_connect, ftp_quit, is_absolute, limit_stalls, log_data_tls, log_ftp_error, public_url, sftp_connect, Protocol, Target};
+use crate::transfer::PartFile;
 
 fn url_for(ctx: &UploadContext, host: &str, path: &str) -> String {
     let segs: Vec<String> = segments(&parent(path)).unwrap_or_default();
@@ -193,7 +194,7 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
                 (ctx.progress)(part.written, total.max(part.written));
             }
             part.complete(total)?;
-            part.commit()
+            part.commit().map(|_| ())
         });
     }
     let mut ftp = ftp_connect(ctx, t.proto, &t.host, t.port, &t.user)?;
@@ -225,59 +226,5 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     // Only now: a transfer that was cut off must not take the place of a file at `dest`.
     fin?;
     part.complete(total)?;
-    part.commit()
-}
-
-/// A download written to a `.part` sibling and renamed on success.
-struct PartFile {
-    tmp: PathBuf,
-    dest: PathBuf,
-    f: Option<std::fs::File>,
-    written: u64,
-    /// The most there is room for.
-    max: u64,
-}
-
-impl PartFile {
-    fn create(dest: &Path, max: u64) -> Result<PartFile> {
-        let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination"))?.to_string_lossy().into_owned();
-        let tmp = dest.with_file_name(format!(".{name}.part"));
-        let f = captare_core::fsutil::create_private_file(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-        Ok(PartFile { tmp, dest: dest.to_path_buf(), f: Some(f), written: 0, max })
-    }
-    fn write(&mut self, b: &[u8]) -> Result<()> {
-        use std::io::Write;
-        self.written += b.len() as u64;
-        if self.written > self.max {
-            return Err(crate::http::no_room(self.written, self.max));
-        }
-        self.f.as_mut().ok_or_else(|| anyhow!("closed"))?.write_all(b)?;
-        Ok(())
-    }
-    /// All of the `total` bytes the server announced (0: it didn't) are here.
-    fn complete(&self, total: u64) -> Result<()> {
-        if self.written < total {
-            bail!("the server sent only {} of {total} bytes", self.written);
-        }
-        Ok(())
-    }
-    fn commit(mut self) -> Result<()> {
-        if let Some(Err(e)) = self.f.take().map(|f| f.sync_all()) {
-            log::debug!("cannot flush {} to disk: {e}", self.tmp.display());
-        }
-        std::fs::rename(&self.tmp, &self.dest).with_context(|| format!("cannot write {}", self.dest.display()))?;
-        log::debug!("sftp: {} bytes written to {}", self.written, self.dest.display());
-        Ok(())
-    }
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if self.f.is_some() {
-            log::debug!("sftp: download stopped after {} bytes", self.written);
-            if let Err(e) = std::fs::remove_file(&self.tmp) {
-                log::debug!("the unfinished download {} is not removed: {e}", self.tmp.display());
-            }
-        }
-    }
+    part.commit().map(|_| ())
 }

@@ -5,11 +5,12 @@ use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::Secrets;
 use ureq::http::Method;
 
-use super::{json_str, storage::object_key};
-use crate::http::{pct, snippet, Body, Request};
+use super::{failed, json_str, storage::object_key};
+use crate::http::{pct, snippet, Body, Monitor, Request};
 use crate::oauth::{self, Flow, Provider};
 use crate::FieldKind::*;
 use crate::remote::{handle, ok_or_gone, Done, Remote, RemoteAction};
+use crate::transfer::{check_hash, pause};
 use crate::{Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
 const ALL_FILES: &[DataKind] = &[DataKind::Image, DataKind::File, DataKind::Text];
@@ -21,23 +22,6 @@ fn signed_in(id: &str, s: &Secrets) -> bool {
 fn with_fields(mut base: Vec<SettingField>, extra: Vec<SettingField>) -> Vec<SettingField> {
     base.extend(extra);
     base
-}
-
-/// Raw bytes for chunked uploads (files are read lazily chunk by chunk).
-fn read_range(data: &UploadData, offset: u64, len: u64) -> Result<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
-    match data {
-        UploadData::File { path, .. } => {
-            let mut f = std::fs::File::open(path)?;
-            f.seek(SeekFrom::Start(offset))?;
-            let mut buf = Vec::with_capacity(len as usize);
-            f.take(len).read_to_end(&mut buf)?;
-            Ok(buf)
-        }
-        UploadData::Bytes { data, .. } => Ok(data[offset as usize..(offset + len) as usize].to_vec()),
-        UploadData::Text { text, .. } => Ok(text.as_bytes()[offset as usize..(offset + len) as usize].to_vec()),
-        UploadData::Url(_) => bail!("cannot upload a URL as a file"),
-    }
 }
 
 // ------------------------------------------------------------------------------ Dropbox
@@ -58,6 +42,77 @@ pub(crate) fn dropbox_arg(v: &serde_json::Value) -> String {
         }
     }
     out
+}
+
+/// Larger files go up in parts of this size, so a lost connection costs only one of them
+/// (and a single request may have 150 MB at most).
+const DROPBOX_PART: u64 = 16 << 20;
+
+/// Upload `data` with an upload session; `commit` says where it goes. The answer is the
+/// one to the last part.
+fn dropbox_in_parts(ctx: &UploadContext, content: &str, auth: &str, commit: &serde_json::Value, data: &UploadData) -> Result<crate::http::Response> {
+    let size = data.len().unwrap_or(0);
+    let stamp = data.stamp()?;
+    log::debug!("dropbox: sending {size} bytes in {} parts", size.div_ceil(DROPBOX_PART));
+    let mut session = String::new();
+    let (mut off, mut tries) = (0, 0);
+    loop {
+        ctx.check_cancel()?;
+        let len = DROPBOX_PART.min(size - off);
+        let part = data.range(off, len)?;
+        // Changed since the first part: the parts would not belong together.
+        data.unchanged_since(stamp)?;
+        let last = off + len == size;
+        let cursor = serde_json::json!({"session_id": session, "offset": off});
+        let (step, arg) = if session.is_empty() {
+            ("start", serde_json::json!({"close": false}))
+        } else if last {
+            ("finish", serde_json::json!({"cursor": cursor, "commit": commit}))
+        } else {
+            ("append_v2", serde_json::json!({"cursor": cursor, "close": false}))
+        };
+        let progress = |sent: u64, _: u64| (ctx.progress)(off + sent.min(len), size);
+        let r = ctx.http()?.send(
+            Request::post(format!("{content}/2/files/upload_session/{step}"))
+                .header("Authorization", auth)
+                .header("Dropbox-API-Arg", dropbox_arg(&arg))
+                .header("Content-Type", "application/octet-stream")
+                .body(Body::Bytes(part)),
+            &Monitor { progress: &progress, cancel: ctx.cancel },
+        );
+        let e = match r {
+            Ok(r) if r.is_success() => {
+                if step == "finish" {
+                    return Ok(r);
+                }
+                if step == "start" {
+                    session = json_str(&r.json()?, &["session_id"]).ok_or_else(|| anyhow!("Dropbox: no upload session: {}", snippet(&r.body)))?.to_string();
+                }
+                off += len;
+                tries = 0;
+                continue;
+            }
+            Ok(r) => {
+                // The part had arrived and only the answer got lost: go on where Dropbox is.
+                let v = r.json().unwrap_or_default();
+                let at = ["/error/correct_offset", "/error/lookup_failed/correct_offset"].iter().find_map(|p| v.pointer(p)?.as_u64());
+                if let Some(at) = at.filter(|at| *at != off && *at < size && tries < ctx.settings.retries) {
+                    log::debug!("dropbox: it has {at} bytes, going on there");
+                    off = at;
+                    tries += 1;
+                    continue;
+                }
+                failed(r.status, format!("Dropbox upload failed (HTTP {}): {}", r.status, snippet(&r.body)))
+            }
+            Err(e) => e,
+        };
+        if tries >= ctx.settings.retries || !crate::is_retryable(&e) {
+            return Err(e);
+        }
+        tries += 1;
+        log::warn!("dropbox: a part failed at byte {off}, trying again ({tries}/{}): {e:#}", ctx.settings.retries);
+        pause(tries, ctx.cancel)?;
+    }
 }
 
 impl Uploader for Dropbox {
@@ -96,23 +151,25 @@ impl Uploader for Dropbox {
         let (token, updated) = oauth::bearer(ctx, "dropbox", &oauth::DROPBOX)?;
         let auth = format!("Bearer {token}");
         let path = format!("/{}", object_key(ctx.opt_explicit("path", "/Captare/%y-%mo").trim_start_matches('/'), data.name()));
-        if data.len().unwrap_or(0) > 150 * 1024 * 1024 {
-            bail!("Dropbox single uploads are limited to 150 MB");
-        }
         let arg = serde_json::json!({"path": path, "mode": "add", "autorename": true, "mute": true});
         let content = ctx.api("https://content.dropboxapi.com");
-        let resp = ctx.send(
-            Request::post(format!("{content}/2/files/upload"))
-                .header("Authorization", auth.clone())
-                .header("Dropbox-API-Arg", dropbox_arg(&arg))
-                .header("Content-Type", "application/octet-stream")
-                .body(data.as_body()),
-        )?;
+        let resp = if data.len().unwrap_or(0) > DROPBOX_PART {
+            dropbox_in_parts(ctx, &content, &auth, &arg, data)?
+        } else {
+            ctx.send(
+                Request::post(format!("{content}/2/files/upload"))
+                    .header("Authorization", auth.clone())
+                    .header("Dropbox-API-Arg", dropbox_arg(&arg))
+                    .header("Content-Type", "application/octet-stream")
+                    .body(data.as_body()),
+            )?
+        };
         if !resp.is_success() {
-            bail!("Dropbox upload failed (HTTP {}): {}", resp.status, snippet(&resp.body));
+            return Err(failed(resp.status, format!("Dropbox upload failed (HTTP {}): {}", resp.status, snippet(&resp.body))));
         }
         let answer = resp.json().unwrap_or_default();
         super::check_stored("Dropbox", data.len(), super::json_size(&answer["size"]))?;
+        check_hash("Dropbox", super::json_hash(&answer["content_hash"]), || data.dropbox_hash())?;
         let stored = json_str(&answer, &["path_display"]).map(str::to_string).unwrap_or_else(|| {
             log::debug!("dropbox: the answer does not say where the file is, taking the path that was asked for");
             path.clone()
@@ -181,6 +238,54 @@ impl Uploader for Dropbox {
 
 pub struct OneDrive;
 
+/// Send `data` to an upload session in parts; one that fails is sent again from where the
+/// server is. Returns the stored item.
+fn onedrive_parts(ctx: &UploadContext, session: &str, data: &UploadData, size: u64, chunk: u64) -> Result<serde_json::Value> {
+    let stamp = data.stamp()?;
+    let (mut off, mut tries) = (0, 0);
+    loop {
+        ctx.check_cancel()?;
+        let len = chunk.min(size - off);
+        let part = data.range(off, len)?;
+        // Changed since the first part: the parts would not belong together.
+        data.unchanged_since(stamp)?;
+        // The progress of the whole file, not of this part.
+        let progress = |sent: u64, _: u64| (ctx.progress)(off + sent.min(len), size);
+        // The session URL is pre-authorized: no Authorization header.
+        let r = ctx.http()?.send(
+            Request::put(session).header("Content-Range", format!("bytes {off}-{}/{size}", off + len - 1)).body(Body::Bytes(part)),
+            &Monitor { progress: &progress, cancel: ctx.cancel },
+        );
+        let e = match r {
+            Ok(r) if r.is_success() => {
+                off += len;
+                tries = 0;
+                (ctx.progress)(off, size);
+                log::debug!("onedrive: {off} of {size} bytes accepted");
+                if off == size {
+                    return r.json();
+                }
+                continue;
+            }
+            // It has this part already (416): the question below tells where it is.
+            Ok(r) => failed(if r.status == 416 { 503 } else { r.status }, format!("OneDrive chunk upload failed (HTTP {}): {}", r.status, snippet(&r.body))),
+            Err(e) => e,
+        };
+        if tries >= ctx.settings.retries || !crate::is_retryable(&e) {
+            return Err(e);
+        }
+        tries += 1;
+        log::warn!("onedrive: a part failed at byte {off}, trying again ({tries}/{}): {e:#}", ctx.settings.retries);
+        pause(tries, ctx.cancel)?;
+        // `{"nextExpectedRanges": ["12345-55232"]}`; unknown: this part again.
+        let next = ctx.send(Request::get(session)).ok().filter(|r| r.is_success()).and_then(|r| r.json().ok());
+        if let Some(at) = next.as_ref().and_then(|v| v["nextExpectedRanges"][0].as_str()?.split('-').next()?.parse::<u64>().ok()).filter(|at| *at < size) {
+            log::debug!("onedrive: it has {at} bytes, going on there");
+            off = at;
+        }
+    }
+}
+
 impl Uploader for OneDrive {
     fn id(&self) -> String {
         "onedrive".into()
@@ -227,7 +332,7 @@ impl Uploader for OneDrive {
                     .body(data.as_body()),
             )?;
             if !r.is_success() {
-                bail!("OneDrive upload failed (HTTP {}): {}", r.status, snippet(&r.body));
+                return Err(failed(r.status, format!("OneDrive upload failed (HTTP {}): {}", r.status, snippet(&r.body))));
             }
             r.json()?
         } else {
@@ -240,30 +345,7 @@ impl Uploader for OneDrive {
             // Chunks must be multiples of 320 KiB.
             const CHUNK: u64 = 320 * 1024 * 32;
             log::debug!("onedrive: sending {size} bytes in {} parts", size.div_ceil(CHUNK));
-            let mut off = 0;
-            let mut last = None;
-            while off < size {
-                ctx.check_cancel()?;
-                let len = CHUNK.min(size - off);
-                let chunk = read_range(data, off, len)?;
-                // The progress of the whole file, not of this part.
-                let progress = |sent: u64, _: u64| (ctx.progress)(off + sent.min(len), size);
-                // The session URL is pre-authorized: no Authorization header.
-                let r = ctx.http()?.send(
-                    Request::put(session.clone())
-                        .header("Content-Range", format!("bytes {off}-{}/{size}", off + len - 1))
-                        .body(Body::Bytes(chunk)),
-                    &crate::http::Monitor { progress: &progress, cancel: ctx.cancel },
-                )?;
-                if !r.is_success() {
-                    bail!("OneDrive chunk upload failed (HTTP {}): {}", r.status, snippet(&r.body));
-                }
-                (ctx.progress)(off + len, size);
-                off += len;
-                log::debug!("onedrive: {off} of {size} bytes accepted");
-                last = Some(r);
-            }
-            last.ok_or_else(|| anyhow!("empty upload"))?.json()?
+            onedrive_parts(ctx, &session, data, size, CHUNK)?
         };
         super::check_stored("OneDrive", Some(size), super::json_size(&item["size"]))?;
         let id = json_str(&item, &["id"]).ok_or_else(|| anyhow!("OneDrive returned no item id"))?.to_string();
@@ -311,9 +393,17 @@ impl Uploader for OneDrive {
 
 // ------------------------------------------------------------------------------ Google (shared)
 
-/// Google resumable upload: POST metadata, then PUT the body to the session URL.
+/// Google's refusals; "too many requests" also comes as a 403.
+fn google_failed(what: &str, r: &crate::http::Response) -> anyhow::Error {
+    let busy = r.status == 403 && ["rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"].iter().any(|s| r.body.contains(s));
+    failed(if busy { 429 } else { r.status }, format!("{what} (HTTP {}): {}", r.status, snippet(&r.body)))
+}
+
+/// Google resumable upload: POST metadata, then PUT the body to the session URL. After a
+/// lost connection it goes on with what is missing.
 fn google_resumable(ctx: &UploadContext, init_url: &str, auth: &str, meta: &serde_json::Value, data: &UploadData) -> Result<serde_json::Value> {
     let size = data.len().unwrap_or(0);
+    let stamp = data.stamp()?;
     let r = ctx.send(
         Request::post(init_url)
             .header("Authorization", auth)
@@ -322,15 +412,49 @@ fn google_resumable(ctx: &UploadContext, init_url: &str, auth: &str, meta: &serd
             .json(meta),
     )?;
     if !r.is_success() {
-        bail!("upload session failed (HTTP {}): {}", r.status, snippet(&r.body));
+        return Err(google_failed("upload session failed", &r));
     }
     let session = r.header("location").ok_or_else(|| anyhow!("no upload session URL"))?.to_string();
     log::debug!("google: upload session open, sending {size} bytes");
-    let up = ctx.send(Request::put(session).header("Content-Type", data.mime().to_string()).body(data.as_body()))?;
-    if !up.is_success() {
-        bail!("upload failed (HTTP {}): {}", up.status, snippet(&up.body));
+    let (mut off, mut tries) = (0, 0);
+    loop {
+        // Changed since the first part: the parts would not belong together.
+        data.unchanged_since(stamp)?;
+        let mut req = Request::put(session.clone()).header("Content-Type", data.mime().to_string());
+        if off > 0 {
+            req = req.header("Content-Range", format!("bytes {off}-{}/{size}", size - 1));
+        }
+        let progress = |sent: u64, _: u64| (ctx.progress)(off + sent, size);
+        let mut e = match ctx.http()?.send(req.body(data.rest(off)?), &Monitor { progress: &progress, cancel: ctx.cancel }) {
+            Ok(up) if up.is_success() => return up.json(),
+            Ok(up) => google_failed("upload failed", &up),
+            Err(e) => e,
+        };
+        // Where it stopped; asked until it answers.
+        off = loop {
+            if tries >= ctx.settings.retries || !crate::is_retryable(&e) {
+                return Err(e);
+            }
+            tries += 1;
+            log::warn!("google: the upload stopped, trying to go on ({tries}/{}): {e:#}", ctx.settings.retries);
+            pause(tries, ctx.cancel)?;
+            match ctx.send(Request::put(session.clone()).header("Content-Range", format!("bytes */{size}")).body(Body::Bytes(Vec::new()))) {
+                // All of it had arrived; only the answer got lost.
+                Ok(r) if r.is_success() => return r.json(),
+                // `Range: bytes=0-42`: the first 43 bytes are there (no Range: none).
+                Ok(r) if r.status == 308 => match r.header("range") {
+                    None => break 0,
+                    Some(v) => match v.trim().strip_prefix("bytes=0-").and_then(|n| n.parse::<u64>().ok()) {
+                        Some(n) if n + 1 < size => break n + 1,
+                        _ => return Err(e),
+                    },
+                },
+                Ok(r) => e = google_failed("upload failed", &r),
+                Err(next) => e = next,
+            }
+        };
+        log::debug!("google: it has {off} bytes, going on there");
     }
-    up.json()
 }
 
 // ------------------------------------------------------------------------------ Google Drive
@@ -382,13 +506,14 @@ impl Uploader for GoogleDrive {
         }
         let file = google_resumable(
             ctx,
-            &format!("{api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,size,webViewLink,webContentLink"),
+            &format!("{api}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,size,md5Checksum,webViewLink,webContentLink"),
             &auth,
             &meta,
             data,
         )
         .context("Google Drive")?;
         super::check_stored("Google Drive", data.len(), super::json_size(&file["size"]))?;
+        check_hash("Google Drive", super::json_hash(&file["md5Checksum"]), || data.hash::<md5::Md5>())?;
         let id = json_str(&file, &["id"]).ok_or_else(|| anyhow!("Google Drive returned no file id"))?.to_string();
         log::debug!("google_drive: stored {}, making it public: {}", if folder.trim().is_empty() { "in My Drive" } else { "in the configured folder" }, ctx.opt_bool("public", true));
         let shared = if ctx.opt_bool("public", true) {
@@ -559,9 +684,11 @@ impl Uploader for GoogleCloudStorage {
                 .body(data.as_body()),
         )?;
         if !r.is_success() {
-            bail!("Google Cloud Storage upload failed (HTTP {}): {}", r.status, snippet(&r.body));
+            return Err(google_failed("Google Cloud Storage upload failed", &r));
         }
-        super::check_stored("Google Cloud Storage", data.len(), super::json_size(&r.json().unwrap_or_default()["size"]))?;
+        let stored = r.json().unwrap_or_default();
+        super::check_stored("Google Cloud Storage", data.len(), super::json_size(&stored["size"]))?;
+        check_hash("Google Cloud Storage", super::json_hash(&stored["md5Hash"]), || data.hash::<md5::Md5>())?;
         let enc = key.split('/').map(pct).collect::<Vec<_>>().join("/");
         let custom = ctx.opt("public_url");
         let url = if custom.trim().is_empty() { format!("https://storage.googleapis.com/{bucket}/{enc}") } else { format!("{}/{enc}", super::base(&custom)) };
@@ -620,10 +747,11 @@ impl Uploader for BoxCom {
         let up = ctx.api("https://upload.box.com");
         let r = ctx.send(Request::post(format!("{up}/api/2.0/files/content")).header("Authorization", auth.clone()).multipart(m))?;
         if !r.is_success() {
-            bail!("Box upload failed (HTTP {}): {}", r.status, snippet(&r.body));
+            return Err(failed(r.status, format!("Box upload failed (HTTP {}): {}", r.status, snippet(&r.body))));
         }
         let v = r.json()?;
         super::check_stored("Box", data.len(), super::json_size(&v["entries"][0]["size"]))?;
+        check_hash("Box", super::json_hash(&v["entries"][0]["sha1"]), || data.hash::<sha1::Sha1>())?;
         let id = v.pointer("/entries/0/id").and_then(|x| x.as_str()).ok_or_else(|| anyhow!("Box returned no file id"))?.to_string();
         let url = Some(format!("https://app.box.com/file/{id}"));
         let mut res = UploadResult { url, host: "Box".into(), response: crate::truncate(&v.to_string(), 4096), updated_secrets: updated, ..Default::default() };

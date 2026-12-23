@@ -18,6 +18,7 @@ use ureq::http;
 use url::Url;
 
 use crate::multipart::Multipart;
+use crate::transfer::{self, PartFile, Steady};
 
 pub const MAX_REDIRECTS: u32 = 5;
 pub const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
@@ -353,14 +354,16 @@ fn log_answer(call: &Call, host: &str, status: u16, headers: &[(String, String)]
 }
 
 /// Request body. Re-creatable so 307/308 redirects can replay it.
+#[derive(Clone)]
 pub enum Body {
     Empty,
     Bytes(Vec<u8>),
-    /// Raw file contents streamed from disk.
-    File(PathBuf),
+    /// Raw file contents streamed from disk, from this byte on.
+    File(PathBuf, u64),
     Multipart(Multipart),
 }
 
+#[derive(Clone)]
 pub struct Request {
     pub method: http::Method,
     pub url: String,
@@ -517,6 +520,8 @@ impl Call {
 pub struct Http {
     agent: ureq::Agent,
     timeout: Duration,
+    /// How often a download that broke off goes on ("Retry Failed Uploads").
+    retries: u32,
     pub allow_insecure: bool,
 }
 
@@ -554,7 +559,7 @@ impl Http {
             let proxy = ureq::Proxy::new(p.trim()).map_err(|e| anyhow!("invalid proxy: {e}"))?;
             b = b.proxy(Some(proxy));
         }
-        Ok(Http { agent: b.build().into(), timeout, allow_insecure: settings.allow_insecure_http })
+        Ok(Http { agent: b.build().into(), timeout, retries: settings.retries.min(5), allow_insecure: settings.allow_insecure_http })
     }
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
@@ -579,29 +584,35 @@ impl Http {
 
     /// Send `req` (following validated redirects) and stream a successful body into
     /// `dest`, failing when it exceeds `max` bytes. Progress is reported while reading.
-    /// The file is written to a temporary sibling first and only renamed on success.
+    /// The file is written to a temporary sibling first and only renamed when all of it is
+    /// there. When the connection is lost it goes on where it stopped, or from the start
+    /// when the server can't do that or its file is another one by then.
     pub fn download(&self, req: Request, mon: &Monitor, dest: &std::path::Path, max: u64) -> Result<u64> {
-        self.send_with(req, mon, true, |mut resp, url, call| {
-            let status = resp.status().as_u16();
-            if !(200..300).contains(&status) {
-                let headers = header_list(&resp);
-                let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
-                log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &body);
-                bail!("server returned HTTP {status}: {}", snippet(&String::from_utf8_lossy(&body)));
+        let start = Instant::now();
+        let mut part = PartFile::create(dest, max)?;
+        let mut whole = Whole::default();
+        let mut tries = 0;
+        loop {
+            // Not compressed on the way: the size and the place to go on are the file's own.
+            let mut r = req.clone().header("Accept-Encoding", "identity");
+            if part.written > 0 {
+                r = r.header("Range", format!("bytes={}-", part.written)).header("If-Range", whole.etag.clone());
             }
-            let total = resp
-                .headers()
-                .get("content-length")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            log::debug!("#{}: HTTP {status} after {} ms, downloading {total} bytes (0: size unknown), room for {max}", call.id, call.start.elapsed().as_millis());
-            if total > max {
-                return Err(no_room(total, max));
+            let got = self.send_with(r, mon, true, |resp, url, call| receive(resp, url, call, &mut part, &mut whole, mon));
+            let Err(e) = got else { break };
+            if tries >= self.retries || mon.cancel.load(Ordering::Relaxed) || !crate::is_retryable(&e) {
+                return Err(e);
             }
-            let reader = resp.into_body().into_reader();
-            copy_capped(reader, dest, max, total, mon.progress, mon.cancel)
-        })
+            tries += 1;
+            if !whole.can_go_on() {
+                part.restart()?;
+            }
+            log::warn!("the download stopped, going on from byte {} ({tries}/{}): {e:#}", part.written, self.retries);
+            transfer::pause(tries, mon.cancel)?;
+        }
+        let n = part.commit()?;
+        log::debug!("downloaded {n} bytes to {} ({} ms)", dest.display(), start.elapsed().as_millis());
+        Ok(n)
     }
 
     fn send_with<R>(
@@ -680,7 +691,7 @@ impl Http {
         let body = match &req.body {
             Body::Empty => "no body".to_string(),
             Body::Bytes(_) => format!("{len} bytes"),
-            Body::File(p) => format!("{len} bytes from {}", p.display()),
+            Body::File(p, _) => format!("{len} bytes from {}", p.display()),
             Body::Multipart(m) => format!("{len} bytes of multipart ({})", m.names().join(", ")),
         };
         let headers: Vec<String> = req
@@ -703,14 +714,14 @@ impl Http {
         let (reader, len): (Option<Box<dyn Read + Send>>, u64) = match &req.body {
             Body::Empty => (None, 0),
             Body::Bytes(v) => (Some(Box::new(io::Cursor::new(v.clone()))), v.len() as u64),
-            Body::File(p) => {
-                let f = std::fs::File::open(p).with_context(|| format!("cannot open {}", p.display()))?;
-                let len = f.metadata()?.len();
-                (Some(Box::new(f.take(len))), len)
+            Body::File(p, from) => {
+                let f = Steady::open_at(p, *from).with_context(|| format!("cannot open {}", p.display()))?;
+                let len = f.left();
+                (Some(Box::new(f)), len)
             }
             Body::Multipart(m) => {
-                let len = m.content_length()?;
-                (Some(m.reader()?), len)
+                let (r, len) = m.reader()?;
+                (Some(r), len)
             }
         };
         self.log_request(req, url, len, call);
@@ -796,70 +807,107 @@ fn header_list(resp: &http::Response<ureq::Body>) -> Vec<(String, String)> {
 /// A download of `size` bytes does not fit in the `max` bytes there is room for.
 pub(crate) fn no_room(size: u64, max: u64) -> anyhow::Error {
     let mb = |n: u64| n.div_ceil(1 << 20);
-    anyhow!("not enough free disk space: the file has {} MB, there is room for {} MB", mb(size), max >> 20)
+    // Refused: another try finds no more room.
+    crate::Refused(format!("not enough free disk space: the file has {} MB, there is room for {} MB", mb(size), max >> 20)).into()
+}
+
+/// The file a download is about, as its first answer told.
+#[derive(Default)]
+struct Whole {
+    /// Its size (0: unknown).
+    size: u64,
+    /// Names exactly these bytes (empty: the server gave no such name).
+    etag: String,
+}
+
+impl Whole {
+    /// Whether what is here can be told to belong to the rest that comes later.
+    fn can_go_on(&self) -> bool {
+        self.size > 0 && !self.etag.is_empty()
+    }
+}
+
+/// Where the part of a 206 answer starts, and the size of the whole file:
+/// `bytes 100-199/200`.
+fn content_range(v: &str) -> Option<(u64, u64)> {
+    let (range, size) = v.trim().strip_prefix("bytes")?.trim_start().split_once('/')?;
+    let (from, to) = range.split_once('-')?;
+    let (from, to, size) = (from.trim().parse().ok()?, to.trim().parse::<u64>().ok()?, size.trim().parse().ok()?);
+    (to.checked_add(1) == Some(size)).then_some((from, size))
+}
+
+/// Add the body of `resp` to `part`: all of the file, or the rest of it when that was asked for.
+fn receive(mut resp: http::Response<ureq::Body>, url: &Url, call: &Call, part: &mut PartFile, whole: &mut Whole, mon: &Monitor) -> Result<()> {
+    let status = resp.status().as_u16();
+    let get = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string());
+    // A weak one (`W/"…"`) names files that are only alike.
+    let etag = get("etag").filter(|e| e.starts_with('"')).unwrap_or_default();
+    if status == 206 {
+        let rest = get("content-range").as_deref().and_then(content_range);
+        if part.written == 0 || rest != Some((part.written, whole.size)) || (!etag.is_empty() && etag != whole.etag) {
+            // Other bytes than those asked for: never put together with what is here.
+            *whole = Whole::default();
+            bail!("the server sent another part of the file than the one asked for");
+        }
+        log::debug!("#{}: going on from byte {} of {}", call.id, part.written, whole.size);
+    } else if (200..300).contains(&status) {
+        // The whole file, also when only the rest was asked for.
+        part.restart()?;
+        let size = get("content-length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        log::debug!("#{}: HTTP {status} after {} ms, downloading {size} bytes (0: size unknown), room for {}", call.id, call.start.elapsed().as_millis(), part.max());
+        if size > part.max() {
+            return Err(no_room(size, part.max()));
+        }
+        *whole = Whole { size, etag };
+    } else {
+        let headers = header_list(&resp);
+        let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
+        log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &body);
+        let message = format!("server returned HTTP {status}: {}", snippet(&String::from_utf8_lossy(&body)));
+        if status == 416 && part.written > 0 {
+            // There is no such rest: from the start.
+            *whole = Whole::default();
+            bail!(message);
+        }
+        return Err(crate::HttpStatus { status, message }.into());
+    }
+    fill(part, resp.into_body().into_reader(), whole.size, mon.progress, mon.cancel)
+}
+
+/// Write all `reader` gives into `part`, which then has `total` bytes (0 = unknown).
+fn fill(part: &mut PartFile, mut reader: impl Read, total: u64, progress: &(dyn Fn(u64, u64) + Sync), cancel: &AtomicBool) -> Result<()> {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::Cancelled("download cancelled").into());
+        }
+        let n = match reader.read(&mut buf) {
+            Ok(0) => return part.complete(total),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                log::debug!("download stopped after {} of {total} bytes: {}", part.written, io_problem(&e));
+                return Err(anyhow!("download failed: {}", sanitize_error(&e.to_string())));
+            }
+        };
+        part.write(&buf[..n])?;
+        progress(part.written, total.max(part.written));
+    }
 }
 
 /// Stream `reader` into `dest` (via a `.part` sibling renamed on success), at most `max`
 /// bytes, reporting progress against `total` (0 = unknown) and honouring `cancel`.
 pub fn copy_capped(
-    mut reader: impl Read,
+    reader: impl Read,
     dest: &std::path::Path,
     max: u64,
     total: u64,
     progress: &(dyn Fn(u64, u64) + Sync),
     cancel: &AtomicBool,
 ) -> Result<u64> {
-    use std::io::Write;
-    let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination path"))?.to_string_lossy().into_owned();
-    let tmp = dest.with_file_name(format!(".{name}.part"));
-    let start = Instant::now();
-    let res = (|| -> Result<u64> {
-        let mut f = captare_core::fsutil::create_private_file(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut done = 0u64;
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(crate::Cancelled("download cancelled").into());
-            }
-            let n = match reader.read(&mut buf) {
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    log::debug!("download of {name} stopped after {done} of {total} bytes: {}", io_problem(&e));
-                    return Err(anyhow!("download failed: {}", sanitize_error(&e.to_string())));
-                }
-            };
-            if n == 0 {
-                break;
-            }
-            done += n as u64;
-            if done > max {
-                return Err(no_room(total.max(done), max));
-            }
-            f.write_all(&buf[..n])?;
-            progress(done, total.max(done));
-        }
-        f.flush()?;
-        if let Err(e) = f.sync_all() {
-            log::debug!("cannot flush {} to disk: {e}", tmp.display());
-        }
-        Ok(done)
-    })();
-    match res {
-        Ok(n) => {
-            std::fs::rename(&tmp, dest).with_context(|| format!("cannot write {}", dest.display()))?;
-            log::debug!("downloaded {n} bytes to {} ({} ms)", dest.display(), start.elapsed().as_millis());
-            Ok(n)
-        }
-        Err(e) => {
-            if let Err(e) = std::fs::remove_file(&tmp)
-                && e.kind() != io::ErrorKind::NotFound
-            {
-                log::warn!("cannot remove the unfinished download {}: {e}", tmp.display());
-            }
-            Err(e)
-        }
-    }
+    let mut part = PartFile::create(dest, max)?;
+    fill(&mut part, reader, total, progress, cancel)?;
+    part.commit()
 }
 
 /// Remove anything that looks like a URL query from an error string.
@@ -913,6 +961,7 @@ pub fn pct(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     /// One connection whose request head is read before `f` gets it.
     fn raw_server(f: impl FnOnce(std::net::TcpStream) + Send + 'static) -> String {
@@ -981,6 +1030,111 @@ mod tests {
         });
         assert!(http.send(Request::post(silent).body(Body::Bytes(vec![7; 1 << 20])), &mon).is_err());
         assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    }
+
+    /// A server for a file of 100,000 bytes that hangs up after `cut` bytes of the first
+    /// answer; `rest` answers what comes after that. Returns the requested ranges.
+    fn broken_download(etag: &'static str, rest: fn(&str, &[u8]) -> Vec<u8>) -> (Result<Vec<u8>>, Vec<String>) {
+        use std::io::{BufRead, Write};
+        let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        let (sent, body) = (data.clone(), std::sync::Arc::new(Mutex::new(Vec::new())));
+        let asked = body.clone();
+        std::thread::spawn(move || {
+            for (i, s) in l.incoming().map_while(Result::ok).enumerate() {
+                let mut s = s;
+                let mut range = String::new();
+                for line in std::io::BufReader::new(s.try_clone().unwrap()).lines().map_while(Result::ok) {
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(": ")
+                        && k.eq_ignore_ascii_case("range")
+                    {
+                        range = v.to_string();
+                    }
+                }
+                asked.lock().unwrap().push(range.clone());
+                if i == 0 {
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n{etag}Connection: close\r\n\r\n").as_bytes());
+                    let _ = s.write_all(&sent[..40_000]);
+                } else {
+                    let _ = s.write_all(&rest(&range, &sent));
+                }
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("f.bin");
+        let settings = captare_core::config::UploadSettings { retries: 2, ..crate::mock::insecure_settings() };
+        let cancel = AtomicBool::new(false);
+        let r = Http::new(&settings).unwrap().download(Request::get(url), &Monitor { progress: &|_, _| {}, cancel: &cancel }, &dest, 1 << 20);
+        let r = r.map(|n| {
+            assert_eq!(n, 100_000);
+            std::fs::read(&dest).unwrap()
+        });
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), usize::from(r.is_ok()), "nothing unfinished stays");
+        if let Ok(got) = &r {
+            assert_eq!(got, &data);
+        }
+        let asked = body.lock().unwrap().clone();
+        (r, asked)
+    }
+
+    fn whole(_: &str, data: &[u8]) -> Vec<u8> {
+        [b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n", data].concat()
+    }
+
+    #[test]
+    fn a_broken_download_goes_on_where_it_stopped() {
+        let (r, asked) = broken_download("ETag: \"v1\"\r\n", |range, data| {
+            let from: usize = range.trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap();
+            let head = format!("HTTP/1.1 206 Partial\r\nContent-Length: {}\r\nContent-Range: bytes {from}-99999/100000\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n", 100_000 - from);
+            [head.as_bytes(), &data[from..]].concat()
+        });
+        r.unwrap();
+        assert!(asked.len() == 2 && asked[1].starts_with("bytes=") && asked[1] != "bytes=0-", "{asked:?}");
+    }
+
+    #[test]
+    fn a_download_starts_over_when_the_rest_is_not_certain() {
+        // The server sends the whole file again, or gave nothing to know the file by.
+        for etag in ["ETag: \"v1\"\r\n", "ETag: W/\"v1\"\r\n", ""] {
+            let (r, asked) = broken_download(etag, whole);
+            r.unwrap();
+            assert_eq!(asked.len(), 2, "{asked:?}");
+            assert_eq!(asked[1].is_empty(), !etag.starts_with("ETag: \""), "{asked:?}");
+        }
+        // A part of another version of the file is never added to the first.
+        let (r, asked) = broken_download("ETag: \"v1\"\r\n", |range, data| {
+            if range.is_empty() {
+                return whole(range, data);
+            }
+            let from: usize = range.trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap();
+            let head = format!("HTTP/1.1 206 Partial\r\nContent-Length: {}\r\nContent-Range: bytes {from}-99999/100000\r\nETag: \"v2\"\r\nConnection: close\r\n\r\n", 100_000 - from);
+            [head.as_bytes(), &vec![0; 100_000 - from]].concat()
+        });
+        r.unwrap();
+        assert_eq!(asked.len(), 3, "{asked:?}");
+    }
+
+    #[test]
+    fn a_download_that_stays_broken_leaves_nothing() {
+        let (r, asked) = broken_download("", |_, _| b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\nabc".to_vec());
+        assert!(r.is_err());
+        assert_eq!(asked.len(), 3);
+        // The server's "no" is final.
+        let (r, asked) = broken_download("", |_, _| b"HTTP/1.1 403 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        assert!(r.is_err());
+        assert_eq!(asked.len(), 2);
+    }
+
+    #[test]
+    fn content_ranges() {
+        assert_eq!(content_range("bytes 5-9/10"), Some((5, 10)));
+        for bad in ["bytes 5-8/10", "bytes 5-9/*", "bytes */10", "5-9/10", "bytes 5-18446744073709551615/0", ""] {
+            assert_eq!(content_range(bad), None, "{bad}");
+        }
     }
 
     #[test]

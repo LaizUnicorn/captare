@@ -1,7 +1,6 @@
 //! Network shares and mail: native SMB2/3, shared folders (any mounted path - SMB,
 //! NFS, sshfs, …) and email (SMTP).
 
-use std::io::Read;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -10,6 +9,7 @@ use captare_core::config::Secrets;
 use super::ftp::remote_segments;
 use super::storage::LocalFolder;
 use crate::http::pct;
+use crate::transfer::{self, Unfinished};
 use crate::FieldKind::*;
 use crate::{has_fields, Category, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
@@ -54,6 +54,43 @@ fn parse_smb(raw: &str) -> Result<(String, u16, String, Vec<String>)> {
     Ok((host, port, share, rest))
 }
 
+/// Write `data` as the file `path` on the share.
+async fn smb_write(ctx: &UploadContext<'_>, client: &mut smb2::SmbClient, tree: &smb2::Tree, path: &str, data: &UploadData) -> Result<()> {
+    let start = Instant::now();
+    let mut reader = data.reader()?;
+    let total = data.len().unwrap_or(0);
+    let mut sent = 0u64;
+    let mut err: Option<std::io::Error> = None;
+    let mut next = || -> Option<std::result::Result<Vec<u8>, std::io::Error>> {
+        if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Some(Err(std::io::Error::other("upload cancelled")));
+        }
+        let mut buf = vec![0u8; 1024 * 1024];
+        match reader.read(&mut buf) {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                sent += n as u64;
+                (ctx.progress)(sent, total);
+                Some(Ok(buf))
+            }
+            Err(e) => {
+                err = Some(std::io::Error::new(e.kind(), e.to_string()));
+                Some(Err(e))
+            }
+        }
+    };
+    log::debug!("smb: storing {path} ({total} bytes)");
+    let written = client.write_file_streamed(tree, path, &mut next).await;
+    // This computer's side: the file can't be read, or was changed.
+    if let Some(e) = err {
+        return Err(e.into());
+    }
+    let written = written.inspect_err(|e| log::debug!("smb: writing failed after {} ms ({:?})", start.elapsed().as_millis(), e.kind())).context("SMB write failed")?;
+    log::debug!("smb: {written} bytes stored in {} ms", start.elapsed().as_millis());
+    super::check_stored("The network share", Some(sent), Some(written))
+}
+
 impl Uploader for Smb {
     fn id(&self) -> String {
         "smb".into()
@@ -86,13 +123,6 @@ impl Uploader for Smb {
         let mut segs = base_path;
         segs.extend(remote_segments(&ctx.opt_explicit("subfolder", "%y-%mo"), &host));
         let file = captare_core::fsutil::sanitize_file_name(data.name());
-        let mut reader: Box<dyn Read + Send> = match data {
-            UploadData::File { path, .. } => Box::new(std::fs::File::open(path)?),
-            UploadData::Bytes { data, .. } => Box::new(std::io::Cursor::new(data.as_ref().clone())),
-            UploadData::Text { text, .. } => Box::new(std::io::Cursor::new(text.clone().into_bytes())),
-            UploadData::Url(_) => bail!("cannot store a URL on a share"),
-        };
-        let total = data.len().unwrap_or(0);
         let cfg = smb2::ClientConfig {
             addr: format!("{host}:{port}"),
             timeout: Duration::from_secs(20),
@@ -132,43 +162,44 @@ impl Uploader for Smb {
                     Err(e) => log::debug!("smb: creating folder {dir} failed, going on: {e}"),
                 }
             }
-            let path = if dir.is_empty() { file.clone() } else { format!("{dir}/{file}") };
-            let mut sent = 0u64;
-            let mut err: Option<std::io::Error> = None;
-            let mut next = || -> Option<std::result::Result<Vec<u8>, std::io::Error>> {
-                if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    return Some(Err(std::io::Error::other("upload cancelled")));
-                }
-                let mut buf = vec![0u8; 1024 * 1024];
-                match reader.read(&mut buf) {
-                    Ok(0) => None,
-                    Ok(n) => {
-                        buf.truncate(n);
-                        sent += n as u64;
-                        (ctx.progress)(sent, total);
-                        Some(Ok(buf))
-                    }
+            let in_dir = |name: &str| if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
+            let path = in_dir(&file);
+            let server = format!("smb {host}:{port}/{share}");
+            let unfinished = Unfinished::name(&format!("{server}/{dir}"), &file);
+            let refused = |e: &smb2::Error| matches!(e.kind(), smb2::ErrorKind::AccessDenied | smb2::ErrorKind::InvalidName | smb2::ErrorKind::Unsupported);
+            let mut done = false;
+            if !transfer::stores_directly(&server) {
+                let part = in_dir(&unfinished.name);
+                match smb_write(ctx, &mut client, &tree, &part, data).await {
+                    Ok(()) => match client.rename_with(&tree, &part, &path, smb2::RenameOptions::new().replace_if_exists(true)).await {
+                        Ok(()) => done = true,
+                        Err(e) if refused(&e) => log::debug!("smb: renaming {part} refused ({:?}): {e}", e.kind()),
+                        Err(e) => return Err(e).context("SMB: cannot give the file its name"),
+                    },
+                    // The name is refused; anything else is this upload's problem.
+                    Err(e) if e.downcast_ref::<smb2::Error>().is_some_and(refused) => log::debug!("smb: cannot store {part}: {e:#}"),
                     Err(e) => {
-                        err = Some(std::io::Error::new(e.kind(), e.to_string()));
-                        Some(Err(e))
+                        if let Err(e) = client.delete_file(&tree, &part).await {
+                            log::debug!("smb: {part} stays: {e}");
+                        }
+                        return Err(e);
                     }
                 }
-            };
-            log::debug!("smb: storing {path} ({total} bytes)");
-            let written = client
-                .write_file_streamed(&tree, &path, &mut next)
-                .await
-                .inspect_err(|e| log::debug!("smb: writing failed after {} ms ({:?})", ms(), e.kind()))
-                .map_err(|e| anyhow!("SMB write failed: {e}"))?;
-            log::debug!("smb: {written} bytes stored after {} ms", ms());
+                if !done {
+                    if let Err(e) = client.delete_file(&tree, &part).await {
+                        log::debug!("smb: {part} stays: {e}");
+                    }
+                    transfer::store_directly(&server);
+                }
+            }
+            if !done {
+                smb_write(ctx, &mut client, &tree, &path, data).await?;
+            }
+            log::debug!("smb: {path} is in its place after {} ms", ms());
             match client.disconnect_share(&tree).await {
                 Ok(_) => log::debug!("smb: disconnected"),
                 Err(e) => log::debug!("smb: disconnecting failed: {e}"),
             }
-            if let Some(e) = err {
-                return Err(e.into());
-            }
-            super::check_stored("The network share", Some(sent), Some(written))?;
             Ok::<String, anyhow::Error>(path)
         })?;
         let home = ctx.opt("http_home");

@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.32
+Version:        0.1.33
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Wed Dec 23 2026 Captare contributors - 0.1.33-1
+- Recycle Bin, text search in screenshots, second folder, safer uploads and downloads
+
 * Wed Dec 23 2026 Captare contributors - 0.1.32-1
 - Copy, Pin to Screen and the editors no longer lose a capture that should be saved
 
