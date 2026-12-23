@@ -17,6 +17,11 @@ About page and, when there is an update, in the update window.
 - New thumbnails are saved as JPEG, about a third of the size
 - Files without a thumbnail get one when they are first shown, videos too
 
+### Fixed
+
+- A backup no longer fails when a thumbnail is removed while it runs: only that thumbnail is
+  left out. A capture that is missing is still reported
+
 ## 0.1.32 - 2026-12-23
 
 ### Fixed

@@ -282,7 +282,7 @@ fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> boo
             if meta.is_dir() {
                 visit(&path, &inner, keep, skip, seen, out, depth + 1);
             } else if meta.is_file() && keep(&name, &meta) && seen.insert(path.clone()) {
-                out.push(Member { path, name: inner, size: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) });
+                out.push(Member { path, name: inner, size: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), may_go: false });
             }
         }
     }
@@ -313,8 +313,11 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
         let _ = std::fs::remove_file(&copy);
         history.lock().map_err(|_| anyhow!("the history database is unavailable"))?.copy_to(&copy).context("copying the history database")?;
         let meta = std::fs::metadata(&copy)?;
-        out.push(Member { path: copy, name: "History/history.sqlite3".into(), size: meta.len(), modified: meta.modified().unwrap_or_else(|_| SystemTime::now()) });
+        out.push(Member { path: copy, name: "History/history.sqlite3".into(), size: meta.len(), modified: meta.modified().unwrap_or_else(|_| SystemTime::now()), may_go: false });
+        let before = out.len();
         walk(&captare_core::paths::thumbnails_dir(), "History/thumbnails", &|_, m| newer(m), &skip, &mut seen, &mut out);
+        // Thumbnails come and go with the entries of the history while a backup runs.
+        out[before..].iter_mut().for_each(|m| m.may_go = true);
     }
     if b.include_settings {
         let before = out.len();
@@ -793,6 +796,8 @@ pub(crate) mod tests {
         assert_eq!(names(&cfg), ["Screenshots/2025-12.7z"]);
         cfg.backup.include_history = true;
         assert!(names(&cfg).contains(&"History/history.sqlite3".to_string()));
+        // Only thumbnails may be missing by the time they are packed.
+        assert!(collect(&cfg, None, &h, &work).unwrap().iter().all(|m| m.may_go == m.name.starts_with("History/thumbnails/")));
         // Changes only: nothing is newer than now.
         assert!(collect(&cfg, Some(SystemTime::now() + Duration::from_secs(60)), &h, &work).unwrap().iter().all(|m| m.name.starts_with("History/")));
     }

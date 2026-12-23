@@ -296,10 +296,37 @@ fn a_long_name_comes_out_with_its_extension() {
     let src = dir.path().join("src");
     file(&src, b"long", 400 * DAY);
     let m = fs::metadata(&src).unwrap();
-    let g = Group { dir: dir.path().to_path_buf(), stem: "a".into(), members: vec![Member { path: src, name: name.clone(), size: 4, modified: m.modified().unwrap() }], folder: None };
+    let g = Group { dir: dir.path().to_path_buf(), stem: "a".into(), members: vec![Member { path: src, name: name.clone(), size: 4, modified: m.modified().unwrap(), may_go: false }], folder: None };
     let a = make(&g, &Options { format: ArchiveFormat::TarZst, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
     let out = extract(&a.path, &name, &Unlock::default(), dir.path(), dir.path()).unwrap();
     assert_eq!(out.extension().unwrap(), "png");
+}
+
+#[test]
+fn only_a_file_that_may_go_is_left_out_when_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = |name: &str, may_go| {
+        let path = dir.path().join(name);
+        file(&path, b"data", 400 * DAY);
+        let m = fs::metadata(&path).unwrap();
+        Member { path, name: name.into(), size: 4, modified: m.modified().unwrap(), may_go }
+    };
+    let members = vec![member("a.png", false), member("thumb.jpg", true), member("b.png", false)];
+    fs::remove_file(&members[1].path).unwrap();
+    let mut g = Group { dir: dir.path().to_path_buf(), stem: "a".into(), members, folder: None };
+    for format in [ArchiveFormat::SevenZ, ArchiveFormat::Zip, ArchiveFormat::TarZst] {
+        let opts = Options { format, level: ArchiveLevel::Fast, lock: Lock::None };
+        let a = make(&g, &opts, &AtomicBool::new(false)).unwrap();
+        let names: Vec<String> = list(&a.path, &Unlock::default(), dir.path()).unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["a.png", "b.png"], "{format:?}");
+        // A file of the user's that is gone still ends the run, and leaves no archive.
+        g.members[1].may_go = false;
+        g.stem = "failed".into();
+        assert!(make(&g, &opts, &AtomicBool::new(false)).is_err(), "{format:?}");
+        assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("failed")));
+        g.members[1].may_go = true;
+        g.stem = "a".into();
+    }
 }
 
 #[test]

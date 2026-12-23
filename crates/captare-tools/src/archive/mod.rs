@@ -80,6 +80,16 @@ pub struct Member {
     pub name: String,
     pub size: u64,
     pub modified: SystemTime,
+    /// Left out when it is gone by the time it is packed, instead of ending the run. Only for
+    /// what Captare can make again (a thumbnail), never for a file of the user's.
+    pub may_go: bool,
+}
+
+impl Member {
+    /// Whether this file may be missing, and is.
+    pub fn is_gone(&self) -> bool {
+        self.may_go && matches!(self.path.try_exists(), Ok(false))
+    }
 }
 
 /// One archive to make: a whole period folder, or a month of loose files.
@@ -232,7 +242,7 @@ fn visit(dir: &Path, is_root: bool, cutoff: SystemTime, known: &dyn Fn(&Path) ->
                 log::info!("not archiving {}: it holds a private key", e.path().display());
                 continue;
             }
-            files.push(Member { path: e.path(), name, size: meta.len(), modified });
+            files.push(Member { path: e.path(), name, size: meta.len(), modified, may_go: false });
         } else {
             log::trace!("not archiving {}: hidden, a system file or an archive", e.path().display());
         }
