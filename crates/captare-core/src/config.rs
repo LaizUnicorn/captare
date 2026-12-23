@@ -1098,6 +1098,8 @@ pub struct HistorySettings {
     pub keep_thumbnails: bool,
     /// Where clicking a history item shows it: full screen (as ShareX) or in the window.
     pub preview_mode: PreviewMode,
+    /// The screen (or the page) shows faintly through the dark around the previewed picture.
+    pub preview_see_through: bool,
     /// Remembered view options of the History window.
     #[serde(default)]
     pub window: HistoryViewPrefs,
@@ -1133,6 +1135,7 @@ impl Default for HistorySettings {
             max_entries: 10_000,
             keep_thumbnails: true,
             preview_mode: PreviewMode::Fullscreen,
+            preview_see_through: true,
             window: HistoryViewPrefs::default(),
             home_view: HomeView::default(),
             type_to_clear: true,

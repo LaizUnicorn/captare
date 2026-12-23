@@ -7856,3 +7856,9 @@
 "Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "第一个文件夹无法写入时（例如驱动器未连接），截图和录制会保存到这里"
 
 "Edit Quick Tasks…" = "编辑快捷任务…"
+
+"Preview Background" = "预览背景"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "图片周围的深色区域。半透明会隐约显示后面的内容"
+
+"See-Through" = "半透明"

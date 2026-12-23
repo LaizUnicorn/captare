@@ -638,6 +638,21 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(
+                    tr("Preview Background"),
+                    Some(tr("The dark area around the picture. See-Through lets what is behind it show faintly")),
+                    segmented(
+                        "preview-background",
+                        &[(true, tr("See-Through")), (false, tr("Solid"))],
+                        &history.preview_see_through,
+                        move |v, cx| {
+                            AppState::update_config(cx, |c| c.history.preview_see_through = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
                     tr("Preview Quality"),
                     Some(tr("High: a picture shrunk to fit is resized carefully, as sharp as the file. Fast: the graphics card shrinks it, which is quicker but can make text look rough")),
                     segmented(

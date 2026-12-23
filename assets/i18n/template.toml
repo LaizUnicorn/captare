@@ -1863,7 +1863,7 @@
 # crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/editor/render.rs
 "{n} Selected" = { one = "{n} Selected", other = "{n} Selected" }
 
-# crates/captare/src/ui/editor/panels.rs, captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
 "Solid" = "Solid"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: image effect option (Image Effects)
@@ -4233,6 +4233,15 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Inside the Window" = "Inside the Window"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Preview Background" = "Preview Background"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "The dark area around the picture. See-Through lets what is behind it show faintly"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"See-Through" = "See-Through"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Preview Quality" = "Preview Quality"

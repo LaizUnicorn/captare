@@ -1096,7 +1096,7 @@ impl MainWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(with_alpha(gpui::rgb(0x000000), 0.88))
+            .bg(with_alpha(gpui::rgb(0x000000), if AppState::config(cx).history.preview_see_through { 0.88 } else { 1.0 }))
             .cursor_pointer()
             // Clicking anywhere in the preview (except the controls) closes it; when
             // zoomed in, clicks on the image (and drags) don't.

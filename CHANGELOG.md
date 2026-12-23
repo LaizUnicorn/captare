@@ -22,6 +22,8 @@ About page and, when there is an update, in the update window.
 - Quick Tasks can be changed, added, sorted and removed, in Task Settings > After Capture
 - Printing with your own page layout: margins, rotate, shrink or enlarge to fit, center, and
   the printer window (Windows) or the default printer
+- Preview Background, in Settings > History: See-Through or Solid. The full-screen preview is now
+  see-through on Windows too, as on Linux
 - Reset Settings puts every setting and hotkey back to its default. The settings used until
   then are saved in a file first, and files, History, accounts and folders stay
 

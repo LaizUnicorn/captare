@@ -75,8 +75,15 @@ fn open_surface(main: Entity<MainWindow>, layout: Option<captare_core::geometry:
     };
     let mut opts = crate::ui::overlay::overlay_window_options(bounds, display);
     opts.app_id = Some(format!("{}.Preview", captare_core::APP_ID));
+    // Always able to show what is behind it: the setting can change while it is open.
+    #[cfg(windows)]
+    {
+        opts.windows_window_background = gpui::WindowsWindowBackground::Transparent;
+    }
     let main2 = main.clone();
     let res = cx.open_window(opts, move |window, cx| {
+        #[cfg(windows)]
+        window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
         let view = cx.new(|cx| {
             // Mirror the main window; close once its preview is dismissed.
             let observe = cx.observe_in(&main2, window, |_: &mut FullscreenPreview, main, window, cx| {

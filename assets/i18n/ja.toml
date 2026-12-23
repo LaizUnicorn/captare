@@ -7856,3 +7856,9 @@
 "Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "ドライブが接続されていないなど、1 つ目のフォルダーに書き込めない間、キャプチャと録画はここに保存されます"
 
 "Edit Quick Tasks…" = "クイックタスクを編集…"
+
+"Preview Background" = "プレビューの背景"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "画像のまわりの暗い部分です。半透明にすると後ろがうっすら見えます"
+
+"See-Through" = "半透明"
