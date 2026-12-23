@@ -206,7 +206,9 @@ pub(super) struct PhotoEditor {
     img_rect: Rc<Cell<Bounds<Pixels>>>,
     status: String,
     busy: bool,
-    done: Option<oneshot::Sender<Option<RgbaImage>>>,
+    done: Option<oneshot::Sender<crate::ui::editor::Edited>>,
+    /// The picture of a capture as it was last copied.
+    copied: Option<RgbaImage>,
     pipeline: bool,
     close: bool,
     focus: FocusHandle,
@@ -234,7 +236,7 @@ pub(super) fn open(file: Option<PathBuf>, cx: &mut App) {
     }
 }
 
-pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Option<RgbaImage>> {
+pub(super) fn open_pipeline(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<crate::ui::editor::Edited> {
     let (tx, rx) = oneshot::channel();
     let opts = window_options(tr("Photo Editor"), 1120.0, 760.0, (720.0, 480.0), cx);
     let res = crate::ui::window::open(cx, opts, move |window, cx| {
@@ -271,7 +273,7 @@ fn ask_on_close(view: &gpui::Entity<PhotoEditor>, window: &mut Window, cx: &mut 
         }
         view.update(cx, |v, _| {
             if let Some(tx) = v.done.take() {
-                let _ = tx.send(None);
+                let _ = tx.send(v.copied.take().map_or(crate::ui::editor::Edited::Cancelled, |img| crate::ui::editor::Edited::Copied(Box::new(captare_image::annotate::Document::new(img)))));
             }
         });
         true
@@ -292,7 +294,7 @@ impl PhotoEditor {
         ask_discard(&self.asking.clone(), window, cx, move |_, cx| this.update(cx, |v, cx| v.pick(cx)));
     }
 
-    fn new(done: Option<oneshot::Sender<Option<RgbaImage>>>, cx: &mut Context<Self>) -> Self {
+    fn new(done: Option<oneshot::Sender<crate::ui::editor::Edited>>, cx: &mut Context<Self>) -> Self {
         PhotoEditor {
             path: None,
             load_gen: 0,
@@ -315,6 +317,7 @@ impl PhotoEditor {
             busy: false,
             pipeline: done.is_some(),
             done,
+            copied: None,
             close: false,
             focus: cx.focus_handle(),
         }
@@ -548,6 +551,7 @@ impl PhotoEditor {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         self.full_res(cx, tr("Rendering…"), |v, img, cx| {
+            v.copied = v.done.is_some().then(|| img.clone());
             v.io(img, cx, |img| copy_png(&img).map(|_| Some(tr("Copied to clipboard").to_string())));
             Ok(())
         });
@@ -556,7 +560,7 @@ impl PhotoEditor {
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.full_res(cx, tr("Applying…"), |v, img, cx| {
             if let Some(tx) = v.done.take() {
-                let _ = tx.send(Some(img));
+                let _ = tx.send(crate::ui::editor::Edited::Done(img));
             }
             v.close = true;
             cx.notify();

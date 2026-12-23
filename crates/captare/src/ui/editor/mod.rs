@@ -320,7 +320,9 @@ pub struct Editor {
     pan: (f32, f32),
     drag: Option<Drag>,
     text_edit: Option<(Option<usize>, IPoint, Entity<EditableTextState>)>,
-    done: Option<oneshot::Sender<Option<RgbaImage>>>,
+    done: Option<oneshot::Sender<Edited>>,
+    /// The picture as it was last copied, until it is saved.
+    copied: Option<Document>,
     mode: EditorMode,
     focus: FocusHandle,
     canvas: Bounds<Pixels>,
@@ -355,7 +357,7 @@ fn c(v: u32, a: u8) -> CRgba {
 }
 
 impl Editor {
-    fn new(base: RgbaImage, mode: EditorMode, done: Option<oneshot::Sender<Option<RgbaImage>>>, cx: &mut Context<Self>) -> Self {
+    fn new(base: RgbaImage, mode: EditorMode, done: Option<oneshot::Sender<Edited>>, cx: &mut Context<Self>) -> Self {
         let prefs = Prefs::load();
         let tool = prefs.tool.as_deref().and_then(Tool::by_key).unwrap_or(Tool::Rectangle);
         let mut e = Editor {
@@ -383,6 +385,7 @@ impl Editor {
             drag: None,
             text_edit: None,
             done,
+            copied: None,
             mode,
             focus: cx.focus_handle(),
             canvas: Bounds::default(),
@@ -608,8 +611,18 @@ fn window_options(img_w: u32, img_h: u32, prefs: &Prefs, cx: &App) -> WindowOpti
     opts
 }
 
-/// Open the editor. The receiver resolves with the final image, or `None` if cancelled.
-pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiver<Option<RgbaImage>> {
+/// How an editor was closed.
+pub enum Edited {
+    /// Continue with this image.
+    Done(RgbaImage),
+    /// Closed without continuing, after this was copied: a capture is still saved then, when
+    /// saving is on (see [`crate::pipeline::save_copied`]).
+    Copied(Box<Document>),
+    Cancelled,
+}
+
+/// Open the editor. The receiver resolves when it is closed.
+pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiver<Edited> {
     let (tx, rx) = oneshot::channel();
     let what = match &mode {
         EditorMode::File(p) => p.display().to_string(),
@@ -644,7 +657,7 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
                 e.remember_bounds(window);
                 e.save_prefs();
                 if let Some(tx) = e.done.take() {
-                    let _ = tx.send(None);
+                    let _ = tx.send(e.copied.take().map_or(Edited::Cancelled, |d| Edited::Copied(Box::new(d))));
                 }
             });
             true

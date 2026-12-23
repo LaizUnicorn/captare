@@ -1058,10 +1058,32 @@ static OVERLAY_CLOSED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sy
 const OVERLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(170 + 150);
 
 /// Copy and Pin to Screen in the selection's toolbar: `one` instead of the task list, but
-/// the picture is still saved when "Save Image to File" is on.
-fn only_and_save(one: AfterCaptureTask, tasks: &[AfterCaptureTask]) -> Vec<AfterCaptureTask> {
+/// the picture is still saved when "Save Image to File" is on, or when it is saved because
+/// it can't be uploaded (`no_uploads`).
+fn only_and_save(one: AfterCaptureTask, tasks: &[AfterCaptureTask], no_uploads: bool) -> Vec<AfterCaptureTask> {
     let save = AfterCaptureTask::SaveImageToFile;
+    let tasks = if no_uploads { AfterCaptureTask::without_uploads(tasks) } else { tasks.to_vec() };
     [one].into_iter().chain(tasks.contains(&save).then_some(save)).collect()
+}
+
+/// [`only_and_save`] for a capture with `task`, as uploading is set now.
+pub fn only_and_save_for(one: AfterCaptureTask, task: &TaskSettings, cx: &App) -> Vec<AfterCaptureTask> {
+    only_and_save(one, &task.after_capture, task.image_destination.is_empty() || AppState::config(cx).upload.disabled)
+}
+
+/// A capture was copied in the editor, which was then closed: save what was copied when
+/// saving is on. Nothing else of `task` runs.
+pub async fn save_copied(doc: captare_image::annotate::Document, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
+    let t = trail::current();
+    let save = AfterCaptureTask::SaveImageToFile;
+    if !cx.update(|cx| only_and_save_for(AfterCaptureTask::CopyImageToClipboard, &task, cx)).contains(&save) {
+        log::info!("{t}closed the editor after copying the image; saving is off");
+        return Ok(Outcome::cancelled());
+    }
+    log::info!("{t}closed the editor after copying the image: it is saved");
+    task.after_capture = vec![save];
+    let image = cx.background_spawn(async move { doc.render() }).await;
+    Box::pin(process_image(image, meta, task, cx)).await
 }
 
 async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, mut task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
@@ -1070,7 +1092,7 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
     captured(&[], &task, cx);
     match action {
         QuickAction::Default => {}
-        QuickAction::Copy => task.after_capture = only_and_save(T::CopyImageToClipboard, &task.after_capture),
+        QuickAction::Copy => task.after_capture = cx.update(|cx| only_and_save_for(T::CopyImageToClipboard, &task, cx)),
         QuickAction::Save => task.after_capture = vec![T::SaveImageToFile, T::CopyFilePathToClipboard],
         QuickAction::Upload => {
             cx.update(|cx| uploader_off(&task, DataKind::Image, cx));
@@ -1080,7 +1102,7 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
             task.after_capture.retain(|t| *t != T::AnnotateImage);
             task.after_capture.insert(0, T::AnnotateImage);
         }
-        QuickAction::Pin => task.after_capture = only_and_save(T::PinToScreen, &task.after_capture),
+        QuickAction::Pin => task.after_capture = cx.update(|cx| only_and_save_for(T::PinToScreen, &task, cx)),
         QuickAction::Ocr => task.after_capture = vec![T::PerformOcr],
         QuickAction::Qr => task.after_capture = vec![T::ScanQrCode],
     }
@@ -1156,6 +1178,7 @@ fn log_outcome(t: Task, o: &Outcome, started: std::time::Instant) {
 }
 
 async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, cx: &mut AsyncApp) -> anyhow::Result<Outcome> {
+    use crate::ui::editor::Edited;
     use AfterCaptureTask as T;
     let t = trail::current();
     let mut image = image;
@@ -1230,9 +1253,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     }
     if has(T::OpenInPhotoEditor) {
         let rx = cx.update(|cx| crate::ui::tools_more::photo_editor_for(image, cx));
-        match rx.await.ok().flatten() {
-            Some(img) => image = img,
-            None => {
+        match rx.await {
+            Ok(Edited::Done(img)) => image = img,
+            Ok(Edited::Copied(doc)) => return save_copied(*doc, meta, task, cx).await,
+            _ => {
                 log::info!("{t}closed the photo editor without using the image");
                 return Ok(Outcome::cancelled());
             }
@@ -1241,9 +1265,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     }
     if has(T::AnnotateImage) {
         let rx = cx.update(|cx| crate::ui::editor::open(image, crate::ui::editor::EditorMode::Pipeline, cx));
-        match rx.await.ok().flatten() {
-            Some(img) => image = img,
-            None => {
+        match rx.await {
+            Ok(Edited::Done(img)) => image = img,
+            Ok(Edited::Copied(doc)) => return save_copied(*doc, meta, task, cx).await,
+            _ => {
                 log::info!("{t}closed the editor without using the image");
                 return Ok(Outcome::cancelled());
             }
@@ -2638,8 +2663,9 @@ mod tests {
     #[test]
     fn copy_and_pin_still_save_when_saving_is_on() {
         for one in [T::CopyImageToClipboard, T::PinToScreen] {
-            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::SaveImageToFile, T::UploadImage]), [one, T::SaveImageToFile]);
-            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage]), [one], "saving is off");
+            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::SaveImageToFile, T::UploadImage], false), [one, T::SaveImageToFile]);
+            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage], false), [one], "saving is off");
+            assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage], true), [one, T::SaveImageToFile], "saved instead of uploaded");
         }
     }
 

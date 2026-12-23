@@ -3,12 +3,18 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.32 - 2026-12-23
 
 ### Fixed
 
-- Copy and Pin to Screen in the toolbar of a selected region skipped Save Image to File: the
-  capture had a History entry but no file. It is saved too now when that task is on
+- Upload in the annotation editor lost the capture when the image uploader was turned off: the
+  editor stays open now
+- Copy in the annotation or photo editor, then closing it, dropped the capture. It is
+  saved now when Save Image to File is on
+- Copy and Pin to Screen on a selected region, and the Pin to Screen action, skipped Save Image
+  to File: the capture had a History entry but no file. It is saved too now when that task
+  is on
+- Auto Capture started by a workflow uses that workflow's own task settings
 
 ## 0.1.31 - 2026-12-22
 

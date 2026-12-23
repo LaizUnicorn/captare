@@ -259,7 +259,13 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
         match cx.update(|cx| result_window(img, cx)).await {
             Ok(Choice::Use(img)) => img,
             Ok(Choice::Edit(img)) => match cx.update(|cx| crate::ui::editor::open(img, crate::ui::editor::EditorMode::Pipeline, cx)).await {
-                Ok(Some(img)) => img,
+                Ok(crate::ui::editor::Edited::Done(img)) => img,
+                Ok(crate::ui::editor::Edited::Copied(doc)) => {
+                    if let Err(e) = pipeline::save_copied(*doc, Default::default(), task, cx).await {
+                        cx.update(|cx| pipeline::error(tr("Task failed"), &e, cx));
+                    }
+                    return;
+                }
                 _ => return log::info!("{t}scrolling capture dropped: the editor was cancelled"),
             },
             _ => return log::info!("{t}scrolling capture dropped: the result window was closed"),

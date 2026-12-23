@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "captare"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "captare-capture"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "captare-codecs"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "cc",
@@ -1299,14 +1299,14 @@ dependencies = [
 
 [[package]]
 name = "captare-console"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "captare-core"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "blake3",
  "chrono",
@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "captare-image"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "captare-media"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "captare-codecs",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "captare-tools"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "age",
  "anyhow",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "captare-upload"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",

@@ -99,7 +99,8 @@ impl Pin {
                 }
             }
             let rx = cx.update(|cx| crate::ui::editor::open((*image).clone(), EditorMode::Pipeline, cx));
-            if let Ok(Some(img)) = rx.await {
+            // (Copied and closed: the pin still has the picture.)
+            if let Ok(crate::ui::editor::Edited::Done(img)) = rx.await {
                 let mut t = task;
                 t.after_capture.retain(|x| *x != captare_core::AfterCaptureTask::AnnotateImage);
                 match crate::pipeline::process_image(img, Default::default(), t, cx).await {
