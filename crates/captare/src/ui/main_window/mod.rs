@@ -1003,6 +1003,15 @@ impl Render for MainWindow {
                     cx.notify();
                     return;
                 }
+                // Home: Ctrl+V uploads what is on the clipboard.
+                let m = &ev.keystroke.modifiers;
+                if mw.page == Page::History && mw.preview.is_none() && mw.focus.is_focused(window) && (m.control || m.platform) && !m.shift && !m.alt && ev.keystroke.key == "v" {
+                    if !ev.is_held {
+                        crate::pipeline::paste_to_upload(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if mw.focus.is_focused(window) && mw.history_key(ev, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1026,6 +1035,11 @@ impl Render for MainWindow {
                     cx.notify();
                 }
             }))
+            .drag_over::<gpui::ExternalPaths>({
+                let a = t.accent;
+                move |s, _, _, _| s.bg(with_alpha(a, 0.18))
+            })
+            .on_drop(|paths: &gpui::ExternalPaths, _, cx| crate::pipeline::upload_dropped(paths, None, cx))
             .relative()
             .size_full()
             .flex()

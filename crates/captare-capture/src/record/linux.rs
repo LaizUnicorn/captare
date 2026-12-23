@@ -34,6 +34,11 @@ use super::finish::{keep_beside, name_beside, replace_file, set_aside, Kept};
 use super::{even, is_animated_image, media, path_arg, Recorder, RecordingOptions, SoundSource, StopMode, Upscale};
 
 pub(super) fn start(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
+    if opts.audio_only {
+        media()?;
+        let plan = plan(&opts, Source::Blank);
+        return start_helper(opts, plan, None, None);
+    }
     match crate::session_kind() {
         crate::SessionKind::Wayland => start_wayland(opts, prepared),
         _ => start_x11(opts),
@@ -124,6 +129,8 @@ enum Source {
     X11 { display: String, rect: Rect },
     /// The portal's stream: `frame` pixels, cut to `crop`.
     PipeWire { node: u32, frame: (i32, i32), crop: Option<Rect> },
+    /// Black pictures: only the sound counts.
+    Blank,
 }
 
 /// One way to run the helper; each run (the first and one per resume) uses it.
@@ -138,6 +145,7 @@ struct Plan {
     intermediate: bool,
     /// Videos are enlarged while they are encoded (animations when they are made).
     upscale: Upscale,
+    sound: super::SoundOptions,
     /// The file the user gets: only it gets the index at the front.
     output: PathBuf,
     /// The helper's messages.
@@ -151,6 +159,9 @@ fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool) 
     c.arg("record");
     let rect = |r: &Rect| format!("{},{},{},{}", r.x, r.y, r.w, r.h);
     match &p.source {
+        Source::Blank => {
+            c.args(["--source", "blank"]);
+        }
         Source::X11 { display, rect: r } => {
             c.args(["--source", "x11", "--display", display, "--rect", &rect(r)]);
         }
@@ -183,7 +194,15 @@ fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool) 
         }
     };
     for s in sound {
-        c.arg(if s.source == SoundSource::System { "--sound-system" } else { "--sound-mic" }).arg(path_arg(&s.path));
+        let option = if s.source == SoundSource::System { "--sound-system" } else { "--sound-mic" };
+        c.arg(option).arg(path_arg(&s.path));
+        let (device, volume) = p.sound.of(s.source);
+        if !device.is_empty() {
+            c.args([&format!("{option}-device"), device]);
+        }
+        if volume != 1.0 {
+            c.args([&format!("{option}-volume"), &volume.to_string()]);
+        }
     }
     if !sound.is_empty() && !on {
         c.args(["--sound-off", "1"]);
@@ -312,7 +331,11 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
             return Err(e);
         }
     };
-    log::info!("recording with captare-media ({})", if matches!(plan.source, Source::X11 { .. }) { "X11" } else { "PipeWire" });
+    log::info!("recording with captare-media ({})", match plan.source {
+        Source::X11 { .. } => "X11",
+        Source::PipeWire { .. } => "PipeWire",
+        Source::Blank => "sound only",
+    });
     for s in &missing {
         log::warn!("cannot record {s:?} sound: {}", last_line(&plan.log));
     }
@@ -418,7 +441,22 @@ impl AudioMux {
     /// Mux the sound with the finished video into `output` and remove the temporary files.
     /// When there is no usable sound (or muxing fails) the video is saved without it rather
     /// than lost, and the sound goes to WAV files beside it, which are returned.
-    pub fn finish(mut self, output: &Path, format: VideoFormat) -> Result<Vec<PathBuf>> {
+    pub fn finish(mut self, output: &Path, format: VideoFormat, sound_only: bool) -> Result<Vec<PathBuf>> {
+        if sound_only {
+            let tracks = self.joined();
+            if tracks.is_empty() {
+                let _ = std::fs::remove_file(&self.video);
+                bail!("no sound was recorded");
+            }
+            let r = mux_sound(&self.video, &tracks, output, format, true);
+            let _ = std::fs::remove_file(&self.video);
+            let Err(e) = r else {
+                remove(&tracks);
+                return Ok(Vec::new());
+            };
+            let _ = std::fs::remove_file(output);
+            return Err(Kept { reason: format!("the recording could not be saved: {e:#}"), files: save_wavs(&tracks, output) }.into());
+        }
         // Never switched on: the video is the recording.
         if !self.used {
             return if self.video == output { Ok(Vec::new()) } else { replace_file(&self.video, output).map(|_| Vec::new()) };
@@ -428,7 +466,7 @@ impl AudioMux {
             let sound = save_wavs(&tracks, output);
             log::warn!("recording saved without sound: {e:#}");
             return Ok(sound);
-        } else if tracks.is_empty() { Err(anyhow!("no sound was recorded")) } else { mux_sound(&self.video, &tracks, output, format) };
+        } else if tracks.is_empty() { Err(anyhow!("no sound was recorded")) } else { mux_sound(&self.video, &tracks, output, format, false) };
         let Err(e) = r else {
             remove(&tracks);
             let _ = std::fs::remove_file(&self.video);
@@ -475,7 +513,7 @@ impl Drop for AudioMux {
 /// The sound tracks (two are mixed) with the finished `video` into `output`, as the WASAPI
 /// tracks are on Windows: `captare-media mux-sound` (amix normalize=0, AAC 160k, Opus 128k
 /// for WebM, cut to the shorter of picture and sound).
-fn mux_sound(video: &Path, tracks: &[RawSound], output: &Path, format: VideoFormat) -> Result<()> {
+fn mux_sound(video: &Path, tracks: &[RawSound], output: &Path, format: VideoFormat, sound_only: bool) -> Result<()> {
     let mut c = Command::new(media()?);
     c.args(["mux-sound", "--video"]).arg(path_arg(video)).arg("--output").arg(path_arg(output));
     for t in tracks {
@@ -486,6 +524,9 @@ fn mux_sound(video: &Path, tracks: &[RawSound], output: &Path, format: VideoForm
     c.args(["--sound", if format == VideoFormat::Webm { "opus" } else { "aac" }]);
     if format == VideoFormat::Mp4 {
         c.args(["--faststart", "1"]);
+    }
+    if sound_only {
+        c.args(["--sound-only", "1"]);
     }
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let out = super::run_logged(&mut c)?;
@@ -535,6 +576,23 @@ fn save_wavs(tracks: &[RawSound], output: &Path) -> Vec<PathBuf> {
             }
         })
         .collect()
+}
+
+/// How `opts` are recorded from `source` ([`start_helper`] names the log).
+fn plan(opts: &RecordingOptions, source: Source) -> Plan {
+    Plan {
+        source,
+        codec: opts.codec,
+        format: opts.format,
+        fps: opts.fps,
+        quality: software(opts),
+        cursor: opts.show_cursor,
+        intermediate: is_animated_image(opts.format),
+        upscale: opts.upscale,
+        sound: opts.sound.clone(),
+        output: opts.output.clone(),
+        log: PathBuf::new(),
+    }
 }
 
 /// The quality for the helper, and a note when the encoder asked for is not one Linux has.
@@ -755,18 +813,7 @@ fn start_wayland(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<R
         bail!("invalid stream size");
     }
     let crop = crop.filter(|c| c.w >= 2 && c.h >= 2 && c.x >= 0 && c.y >= 0);
-    let plan = Plan {
-        source: Source::PipeWire { node: cast.node, frame: (fw, fh), crop },
-        codec: opts.codec,
-        format: opts.format,
-        fps: opts.fps,
-        quality: software(&opts),
-        cursor: opts.show_cursor,
-        intermediate: is_animated_image(opts.format),
-        upscale: opts.upscale,
-        output: opts.output.clone(),
-        log: PathBuf::new(),
-    };
+    let plan = plan(&opts, Source::PipeWire { node: cast.node, frame: (fw, fh), crop });
     let keep = Arc::new(Mutex::new(cast.keep));
     start_helper(opts, plan, Some(cast.fd), Some(keep))
 }
@@ -786,7 +833,8 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
     let logical = match (opts.region, &opts.monitor) {
         (Some(r), _) => on_screen(&layout, r, "the region")?,
         (None, None) if opts.window => {
-            let w = super::super::linux::active_window()?.ok_or_else(|| anyhow!("the window manager reports no active window (_NET_ACTIVE_WINDOW)"))?;
+            let chosen = opts.window_id.as_ref().and_then(|id| super::super::linux::x11::X11Backend::new().ok()?.windows().ok()?.into_iter().find(|w| w.id == *id));
+            let w = chosen.map_or_else(super::super::linux::active_window, |w| Ok(Some(w)))?.ok_or_else(|| anyhow!("the window manager reports no active window (_NET_ACTIVE_WINDOW)"))?;
             w.logical
         }
         // Full screen: every monitor (the bounding box).
@@ -808,18 +856,7 @@ fn start_x11(opts: RecordingOptions) -> Result<Recorder> {
         bail!("unexpected DISPLAY value");
     }
     log::debug!("recording {} (pixels {}) of {display}", crate::util::rect_text(&logical), crate::util::rect_text(&phys));
-    let plan = Plan {
-        source: Source::X11 { display, rect: phys },
-        codec: opts.codec,
-        format: opts.format,
-        fps: opts.fps,
-        quality: software(&opts),
-        cursor: opts.show_cursor,
-        intermediate: is_animated_image(opts.format),
-        upscale: opts.upscale,
-        output: opts.output.clone(),
-        log: PathBuf::new(),
-    };
+    let plan = plan(&opts, Source::X11 { display, rect: phys });
     start_helper(opts, plan, None, None)
 }
 

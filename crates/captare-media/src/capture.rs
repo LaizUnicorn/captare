@@ -25,13 +25,20 @@ pub enum Source {
     /// GDI; the rectangle in virtual-screen pixels.
     #[cfg(windows)]
     Gdi { x: i32, y: i32, w: u32, h: u32 },
+    /// GDI again, of a window wherever it is moved (its handle). The pictures keep the size it
+    /// had at first.
+    #[cfg(windows)]
+    Window { hwnd: isize, w: u32, h: u32 },
+    /// Black pictures: only the sound is recorded.
+    Blank { w: u32, h: u32 },
 }
 
 impl Source {
     pub fn size(&self) -> (u32, u32) {
         match *self {
             #[cfg(windows)]
-            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } => (w, h),
+            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } | Source::Window { w, h, .. } => (w, h),
+            Source::Blank { w, h } => (w, h),
         }
     }
 }
@@ -41,6 +48,9 @@ enum Grabber {
     Dda(crate::win::dda::Dda),
     #[cfg(windows)]
     Gdi(crate::win::gdi::Gdi),
+    #[cfg(windows)]
+    Window(crate::win::gdi::Gdi, isize),
+    Blank(usize),
 }
 
 impl Grabber {
@@ -50,6 +60,12 @@ impl Grabber {
             Source::Dda { output, x, y, w, h } => Grabber::Dda(crate::win::dda::Dda::new(output, crate::win::dda::Area { x, y, w, h }, cursor)?),
             #[cfg(windows)]
             Source::Gdi { x, y, w, h } => Grabber::Gdi(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?),
+            #[cfg(windows)]
+            Source::Window { hwnd, w, h } => {
+                let (x, y) = crate::win::gdi::window_place(hwnd).ok_or_else(|| anyhow::anyhow!("the window is gone"))?;
+                Grabber::Window(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?, hwnd)
+            }
+            Source::Blank { w, h } => Grabber::Blank(w as usize * h as usize * 4),
         })
     }
 
@@ -77,6 +93,22 @@ impl Grabber {
             }
             #[cfg(windows)]
             Grabber::Gdi(g) => g.grab(buf),
+            #[cfg(windows)]
+            Grabber::Window(g, hwnd) => {
+                // Closed or minimized: the last picture stays.
+                if let Some((x, y)) = crate::win::gdi::window_place(*hwnd) {
+                    g.move_to(x, y);
+                    g.grab(buf)?;
+                }
+                Ok(())
+            }
+            Grabber::Blank(n) => {
+                if first {
+                    buf.clear();
+                    buf.extend([0, 0, 0, 255].iter().cycle().take(*n));
+                }
+                Ok(())
+            }
         }
     }
 }

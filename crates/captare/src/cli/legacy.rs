@@ -160,7 +160,7 @@ pub fn only_for_running(cmd: &Command) -> bool {
     match cmd {
         Command::Quit => true,
         Command::Run { action, .. } => {
-            matches!(action, A::Exit | A::StopRecording | A::AbortRecording | A::PauseRecording | A::StopUploads | A::StopAutoCapture | A::PinToScreenCloseAll | A::ToggleHotkeys)
+            matches!(action, A::Exit | A::StopRecording | A::AbortRecording | A::RestartRecording | A::PauseRecording | A::StopUploads | A::StopAutoCapture | A::PinToScreenCloseAll | A::ToggleHotkeys)
         }
         _ => false,
     }

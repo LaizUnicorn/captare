@@ -406,6 +406,8 @@ pub struct General {
     pub update_check_time: String,
     /// Show a "!" on the tray icon while an update is available.
     pub update_badge: bool,
+    /// Captare never opens a webcam, nor looks which ones there are.
+    pub block_webcam: bool,
     pub autostart: bool,
     pub show_notifications: bool,
     pub play_sounds: bool,
@@ -583,6 +585,7 @@ impl Default for General {
             check_updates: true,
             update_check_time: "00:00".into(),
             update_badge: true,
+            block_webcam: false,
             autostart: false,
             show_notifications: true,
             play_sounds: true,
@@ -888,6 +891,57 @@ pub struct RecordingSettings {
     pub resolution: CaptureResolution,
     /// How enlarged videos and animations are filled in.
     pub resolution_filter: ResolutionFilter,
+    /// The output whose sound is recorded, and the microphone (empty: the default ones).
+    pub speaker_device: Device,
+    pub microphone_device: Device,
+    /// How loud they are recorded, in percent (0-200).
+    pub system_volume: u32,
+    pub microphone_volume: u32,
+    /// Windows: a recorded window is followed when it is moved.
+    pub follow_window: bool,
+    /// Discarding or restarting a recording from its bar or a shortcut asks first.
+    pub confirm_discard: bool,
+    /// The webcam in a small window while recording (never while
+    /// [`General::block_webcam`] is on).
+    pub webcam: Webcam,
+}
+
+/// A device chosen by the user: what the system knows it by, and its name to show while it
+/// isn't connected. No ID: the default one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+/// How the webcam is shown while recording.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Webcam {
+    pub show: bool,
+    pub device: Device,
+    /// The width of its window.
+    pub size: u32,
+    pub corner: Corner,
+    /// Round, not rectangular.
+    pub round: bool,
+}
+
+impl Default for Webcam {
+    fn default() -> Self {
+        Webcam { show: false, device: Device::default(), size: 220, corner: Corner::default(), round: true }
+    }
 }
 
 impl Default for RecordingSettings {
@@ -911,6 +965,13 @@ impl Default for RecordingSettings {
             output_dir: paths::default_recordings_dir(),
             resolution: CaptureResolution::Native,
             resolution_filter: ResolutionFilter::Sharp,
+            speaker_device: Device::default(),
+            microphone_device: Device::default(),
+            system_volume: 100,
+            microphone_volume: 100,
+            follow_window: false,
+            confirm_discard: true,
+            webcam: Webcam::default(),
         }
     }
 }
@@ -1306,6 +1367,8 @@ pub struct UploadSettings {
     pub confirm_file_count: u32,
     /// Ask before uploading a file larger than this many MB (0 = never ask).
     pub confirm_file_size_mb: u32,
+    /// Ask before Ctrl+V on Home uploads what is on the clipboard.
+    pub confirm_paste: bool,
 }
 
 impl Default for UploadSettings {
@@ -1329,6 +1392,7 @@ impl Default for UploadSettings {
             send_later: true,
             confirm_file_count: 10,
             confirm_file_size_mb: 0,
+            confirm_paste: true,
         }
     }
 }

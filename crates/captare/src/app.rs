@@ -88,6 +88,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         set_file_manager(&config.general.file_manager);
         let show_tray = config.general.show_tray_icon;
         let start_in_tray = config.general.start_in_tray;
+        captare_capture::webcam::set_blocked(config.general.block_webcam);
         cx.set_global(AppState {
             config,
             secrets,
@@ -674,6 +675,7 @@ pub fn set_file_manager(id: &str) {
 /// `before`: the one it replaced.
 pub fn apply_config(before: &Config, cx: &mut App) {
     captare_core::logs::configure(AppState::config(cx).logging.clone());
+    captare_capture::webcam::set_blocked(AppState::config(cx).general.block_webcam);
     // Extra accounts of a destination are destinations of their own.
     let registry = captare_upload::Registry::load(AppState::config(cx));
     AppState::get_mut(cx).registry = Arc::new(registry);
@@ -957,6 +959,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                 R::ActiveWindow => T::ActiveWindow,
                 R::CustomRegion => T::CustomRegion,
                 R::LastRegion => T::LastRegion,
+                R::Audio => T::Audio,
             };
             ui::recording::start_with(gif, t, workflow, reply, false, cx);
         }
@@ -1202,7 +1205,9 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::ScreenRecordGifActiveWindow => ui::recording::start(true, ui::recording::Target::ActiveWindow, workflow, cx),
         A::StartScreenRecordLastRegion => ui::recording::start(false, ui::recording::Target::LastRegion, workflow, cx),
         A::StopRecording => ui::recording::stop(false, cx),
-        A::AbortRecording => ui::recording::stop(true, cx),
+        A::AbortRecording => ui::recording::discard(ui::recording::Ask::Discard, cx),
+        A::RestartRecording => ui::recording::discard(ui::recording::Ask::Restart, cx),
+        A::RecordAudio => ui::recording::start(false, ui::recording::Target::Audio, workflow, cx),
         A::PauseRecording => ui::recording::pause_with(None, None, cx),
         A::ScreenRecordGifLastRegion => ui::recording::start(true, ui::recording::Target::LastRegion, workflow, cx),
         A::UploadFile | A::UploadFolder => {

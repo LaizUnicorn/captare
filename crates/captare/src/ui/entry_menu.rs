@@ -74,7 +74,8 @@ fn existing(e: &HistoryEntry) -> Option<PathBuf> {
     e.file_path.clone().filter(|p| p.is_file())
 }
 
-fn files(entries: &[HistoryEntry]) -> Vec<PathBuf> {
+/// The files of `entries` that are there.
+pub fn files(entries: &[HistoryEntry]) -> Vec<PathBuf> {
     entries.iter().filter_map(existing).collect()
 }
 

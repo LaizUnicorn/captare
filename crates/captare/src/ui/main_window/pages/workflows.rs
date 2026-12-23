@@ -43,6 +43,8 @@ impl Group {
             | A::StartScreenRecordLastRegion
             | A::ScreenRecordGifLastRegion
             | A::PauseRecording
+            | A::RecordAudio
+            | A::RestartRecording
             | A::AbortRecording => Group::ScreenRecord,
             A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::StopUploads | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl => Group::Upload,
             A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
@@ -89,6 +91,8 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::Ocr => "ocr",
         A::ScreenRecordGif | A::ScreenRecordGifCustomRegion | A::ScreenRecordGifActiveWindow | A::ScreenRecordGifLastRegion => "gif",
         A::PauseRecording => "pause",
+        A::RecordAudio => "sound",
+        A::RestartRecording => "restart",
         A::StopRecording | A::AbortRecording | A::StopUploads => "stop",
         A::ScreenRecord | A::ScreenRecordActiveWindow | A::ScreenRecordFullscreen | A::ScreenRecordCustomRegion | A::StartScreenRecordLastRegion => "record",
         A::UploadClipboard | A::UploadClipboardWithViewer | A::ClipboardViewer | A::PinToScreenFromClipboard => "clipboard",

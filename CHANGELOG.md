@@ -14,6 +14,22 @@ About page and, when there is an update, in the update window.
 - Uploads never replace a file of the same name. Captare shows which names are taken and lets you
   change them one by one, or give all files of the upload one new name. Where nobody can be
   asked, such as on the command line, the new file gets a number
+- Drag captures from Home or History into other programs, drop files, text or links anywhere on
+  the main window to upload them, and press Ctrl+V on Home to upload what you copied (Captare asks
+  first)
+- Recordings: choose which output and which microphone are recorded, and how loud
+- Recordings: show your webcam in a small window while recording, round or rectangular, in any
+  corner. Off by default
+- Block the Webcam, in Settings > Uploads & Privacy: Captare then never opens a webcam, nor looks
+  for one
+- Record Audio Only saves what you hear or say as an M4A file
+- A Restart button on the recording bar starts the same recording again
+- Follow a Moving Window (Windows): a recorded window stays in the video when you move it
+
+### Improved
+
+- Discarding or restarting a recording asks on the bar first. Task Settings > Screen Recording
+  turns the question off
 
 ## 0.1.33 - 2026-12-23
 

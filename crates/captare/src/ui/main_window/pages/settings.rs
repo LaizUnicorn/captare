@@ -438,6 +438,12 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(
+                    tr("Block the Webcam"),
+                    Some(tr("Captare never opens a webcam or looks for one, whatever recordings are set to show. Turning this on also ends a webcam in use.")),
+                    self.toggle("webcam-block", general.block_webcam, |c| c.general.block_webcam = !c.general.block_webcam, t),
+                    t,
+                ))
+                .child(row(
                     tr("Metadata in Outside Images"),
                     Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
                     segmented(
@@ -547,6 +553,12 @@ impl MainWindow {
                         },
                         t,
                     ),
+                    t,
+                ))
+                .child(row(
+                    tr("Ask Before Uploading the Clipboard"),
+                    Some(tr("When you press Ctrl+V on Home")),
+                    self.toggle("confirm-paste", upload.confirm_paste, |c| c.upload.confirm_paste = !c.upload.confirm_paste, t),
                     t,
                 ))
                 .child(row(

@@ -79,6 +79,12 @@ enum Source {
     /// GDI; `rect` in physical virtual-screen pixels.
     #[cfg(windows)]
     Gdi { rect: Rect },
+    /// GDI, on a window wherever it is moved; `rect` is where it was at first.
+    #[cfg(windows)]
+    Window { hwnd: usize, rect: Rect },
+    /// Black pictures: only the sound counts.
+    #[cfg(windows)]
+    Blank,
     /// avfoundation screen `screen`, cropped to `crop` (the display's physical pixels).
     #[cfg(target_os = "macos")]
     Avf { screen: usize, crop: Rect },
@@ -110,12 +116,22 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     #[cfg(target_os = "macos")]
     let backend = crate::macos::MacBackend::new()?;
     let layout = backend.layout()?;
+    // The window the video stays on.
+    #[cfg(windows)]
+    let mut followed = None;
     // "Record Active Window": the focused window's frame, kept on screen.
     // A region is kept to the desktop too (a part off every screen would be black).
-    let target = if let Some(r) = opts.region {
+    let target = if opts.audio_only {
+        None
+    } else if let Some(r) = opts.region {
         Some(on_screen(&layout, r, "the region")?)
     } else if opts.window {
-        let w = backend.active_window()?.filter(|w| !w.logical.is_empty()).ok_or_else(|| anyhow!("no active window to record"))?;
+        let chosen = opts.window_id.as_ref().and_then(|id| backend.windows().ok()?.into_iter().find(|w| !w.part && w.id == *id));
+        let w = chosen.map_or_else(|| backend.active_window(), |w| Ok(Some(w)))?.filter(|w| !w.logical.is_empty()).ok_or_else(|| anyhow!("no active window to record"))?;
+        #[cfg(windows)]
+        if opts.follow_window {
+            followed = usize::from_str_radix(w.id.trim_start_matches("0x"), 16).ok().map(|hwnd| (hwnd, crate::win::to_screen_pixels(w.logical)));
+        }
         Some(on_screen(&layout, w.logical, "the active window")?)
     } else {
         None
@@ -156,7 +172,11 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
 
     let hw = if animated || opts.format == VideoFormat::Webm { None } else { resolve_hw(opts.encoder, opts.codec)? };
     #[cfg(windows)]
-    let find = |hw| sources(pixels, &crate::win::dxgi_outputs(), hw);
+    let find = |hw| match followed {
+        _ if opts.audio_only => vec![Source::Blank],
+        Some((hwnd, r)) => vec![Source::Window { hwnd, rect: Rect::new(r.x, r.y, even(r.w).max(2), even(r.h).max(2)) }],
+        None => sources(pixels, &crate::win::dxgi_outputs(), hw),
+    };
     #[cfg(target_os = "macos")]
     let find = |_| sources(region, &layout, &monitor);
     #[cfg(windows)]
@@ -192,7 +212,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         };
         // The sound starts with the video, so the two stay in step.
         #[cfg(windows)]
-        let sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), &id, opts.sound_on()));
+        let sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), opts.sound.clone(), &id, opts.sound_on()));
         std::thread::sleep(Duration::from_millis(500));
         if !matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
@@ -452,6 +472,14 @@ fn command(p: &Plan, out: &Path) -> Result<Command> {
         #[cfg(windows)]
         Source::Gdi { rect: r } => {
             c.args(["--source", "gdi", "--rect", &rect(r)]);
+        }
+        #[cfg(windows)]
+        Source::Window { hwnd, rect: r } => {
+            c.args(["--source", "window", "--window", &hwnd.to_string(), "--rect", &rect(r)]);
+        }
+        #[cfg(windows)]
+        Source::Blank => {
+            c.args(["--source", "blank", "--rect", "0,0,32,32"]);
         }
         #[cfg(target_os = "macos")]
         Source::Avf { .. } => bail!("recording is not available on macOS"),

@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -875,6 +875,47 @@ impl TaskWindow {
         };
         let dir = self.folder(dir, t, window, cx);
         let off = |n: u32, s: String| if n == 0 { tr("Off").to_string() } else { s };
+        // Which devices, and how loud.
+        let named = |d: &captare_core::config::Device, default: &'static str| if d.id.is_empty() { default.to_string() } else { d.name.clone() };
+        let volume = |v: u32, dir: i64, shift: bool| stepped(v, dir, if shift { 25 } else { 5 }, 0, 200);
+        let sound = card(Some(tr("Sound Devices")), t)
+            .child(row(tr("Output Device"), Some(tr("System audio is what this device plays")), self.pick(Pick::Speaker, named(&r.speaker_device, tr("Default Output")), t, cx), t))
+            .child(row(
+                tr("System Volume"),
+                None,
+                self.step("rsysvol", format!("{} %", r.system_volume), 52.0, G, move |c, dir, shift| c.recording.system_volume = volume(c.recording.system_volume, dir, shift), t, cx),
+                t,
+            ))
+            .child(row(tr("Microphone Device"), None, self.pick(Pick::Microphone, named(&r.microphone_device, tr("Default Microphone")), t, cx), t))
+            .child(row(
+                tr("Microphone Volume"),
+                None,
+                self.step("rmicvol", format!("{} %", r.microphone_volume), 52.0, G, move |c, dir, shift| c.recording.microphone_volume = volume(c.recording.microphone_volume, dir, shift), t, cx),
+                t,
+            ));
+        let blocked = c.general.block_webcam;
+        let shown = r.webcam.show && !blocked;
+        let details = fold("ts-webcam", shown, window, cx);
+        let w = &r.webcam;
+        let corners = [(Corner::TopLeft, tr("Top Left")), (Corner::TopRight, tr("Top Right")), (Corner::BottomLeft, tr("Bottom Left")), (Corner::BottomRight, tr("Bottom Right"))];
+        let webcam = card(Some(tr("Webcam")), t)
+            .child(row(
+                tr("Show the Webcam"),
+                Some(if blocked { tr("Blocked: Settings > Uploads & Privacy > Block the Webcam is on") } else { tr("In a small window over what is recorded; drag it where you want it") }),
+                self.toggle("cam", shown, G, move |c| {
+                    if !blocked {
+                        c.recording.webcam.show = !c.recording.webcam.show;
+                    }
+                }, t)
+                .when(blocked, |d| d.opacity(0.4)),
+                t,
+            ))
+            .group(details, false, |g| {
+                g.child(row(tr("Webcam"), None, self.pick(Pick::Camera, named(&w.device, tr("First Webcam Found")), t, cx), t))
+                    .child(row(tr("Size"), None, self.step("camsize", format!("{} px", w.size), 60.0, G, |c, dir, shift| c.recording.webcam.size = stepped(c.recording.webcam.size, dir, if shift { 100 } else { 20 }, 80, 800), t, cx), t))
+                    .child(row(tr("Corner"), None, self.choose("camcorner", &corners, &w.corner, G, |c, v| c.recording.webcam.corner = v, t), t))
+                    .child(row(tr("Shape"), None, self.choose("camshape", &[(true, tr("Round")), (false, tr("Rectangle"))], &w.round, G, |c, v| c.recording.webcam.round = v, t), t))
+            });
         let limit = |c: &mut Config, dir: i64, shift: bool| c.recording.max_duration = stepped(c.recording.max_duration, dir, if shift { 60 } else { 5 }, 0, 6 * 3600);
         vec![
             card(Some(tr("Screen Recording")), t)
@@ -891,6 +932,20 @@ impl TaskWindow {
                     self.step("rlimit", off(r.max_duration, format!("{}:{:02}", r.max_duration / 60, r.max_duration % 60)), 52.0, G, limit, t, cx),
                     t,
                 ))
+                .child(row(
+                    tr("Ask Before Discarding"),
+                    Some(tr("Discarding or restarting a recording asks on the bar first")),
+                    self.toggle("rconfirm", r.confirm_discard, G, |c| c.recording.confirm_discard = !c.recording.confirm_discard, t),
+                    t,
+                ))
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Follow a Moving Window"),
+                        Some(tr("A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area")),
+                        self.toggle("rfollow", r.follow_window, G, |c| c.recording.follow_window = !c.recording.follow_window, t),
+                        t,
+                    ))
+                })
                 .child(row(tr("Save Recordings To"), None, dir, t))
                 .child(row(
                     tr("Resolution"),
@@ -937,6 +992,8 @@ impl TaskWindow {
                     self.toggle("mic", r.microphone(), G, |c| c.recording.set_sources(c.recording.system_audio(), !c.recording.microphone()), t),
                     t,
                 )),
+            sound,
+            webcam,
             card(Some(tr("Animations")), t)
                 .child(row(tr("Animated Format"), None, self.choose("gf", &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")], &r.gif_format, G, |c, v| c.recording.gif_format = v, t), t))
                 .child(row(

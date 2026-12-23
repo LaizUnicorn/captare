@@ -36,6 +36,7 @@ pub mod services;
 pub mod shell;
 pub mod taskbar;
 pub mod trash;
+pub mod webcam;
 mod util;
 
 #[cfg(target_os = "linux")]

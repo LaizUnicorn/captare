@@ -1,7 +1,7 @@
 //! The drop-down lists of the Task Settings window.
 
 use captare_core::{AfterCaptureTask, TaskSettings};
-use captare_core::config::{ToastClickAction, ToastPlacement};
+use captare_core::config::{Device, ToastClickAction, ToastPlacement};
 use captare_upload::DataKind;
 
 use super::*;
@@ -29,6 +29,10 @@ pub(super) enum Pick {
     Quick(usize),
     /// The frame rate of videos (false) or animations (true).
     Fps(bool),
+    /// The output whose sound is recorded.
+    Speaker,
+    Microphone,
+    Camera,
 }
 
 fn kind_of(k: u8) -> DataKind {
@@ -218,6 +222,9 @@ impl TaskWindow {
                 }
                 items
             }
+            Pick::Speaker => self.devices(&self.speakers, false, &c.recording.speaker_device, tr("Default Output"), |c, d| c.recording.speaker_device = d),
+            Pick::Microphone => self.devices(&self.speakers, true, &c.recording.microphone_device, tr("Default Microphone"), |c, d| c.recording.microphone_device = d),
+            Pick::Camera => self.devices(&self.cameras, false, &c.recording.webcam.device, tr("First Webcam Found"), |c, d| c.recording.webcam.device = d),
             Pick::Share => AppState::get(cx)
                 .registry
                 .share_targets()
@@ -228,6 +235,29 @@ impl TaskWindow {
                 })
                 .collect(),
         }
+    }
+
+    /// The devices of a kind, the default one first.
+    fn devices(&self, found: &Found, microphone: bool, now: &Device, default: &'static str, set: fn(&mut Config, Device)) -> Vec<MenuItem> {
+        let item = |d: Device, name: SharedString| self.choice(name, d.id == now.id, TaskGroup::Recording, move |c| set(c, d.clone()));
+        let mut items = vec![item(Device::default(), default.into()), MenuItem::Separator];
+        let mut listed = Vec::new();
+        match found {
+            Found::Looking => items.push(MenuItem::action(tr("Looking for devices…"), |_, _| {}).enabled(false)),
+            Found::None(why) => items.push(MenuItem::action(why.clone(), |_, _| {}).enabled(false)),
+            Found::Some(all) => {
+                listed = all.iter().filter(|(m, ..)| *m == microphone).map(|(_, id, name)| Device { id: id.clone(), name: name.clone() }).collect();
+                if listed.is_empty() {
+                    items.push(MenuItem::action(tr("None found"), |_, _| {}).enabled(false));
+                }
+            }
+        }
+        // The chosen one stays in the list while it isn't connected.
+        if !now.id.is_empty() && *found != Found::Looking && !listed.iter().any(|d| d.id == now.id) {
+            items.push(item(now.clone(), trf!("{name} (not connected)", name = now.name).into()));
+        }
+        items.extend(listed.into_iter().map(|d| item(d.clone(), d.name.into())));
+        items
     }
 
     /// Give the hotkey another task; a name that just said what the task was follows it.

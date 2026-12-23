@@ -58,6 +58,10 @@ pub enum HotkeyAction {
     /// Pause the recording, or resume it when paused.
     PauseRecording,
     ScreenRecordGifLastRegion,
+    /// Record only the sound.
+    RecordAudio,
+    /// Throw the recording away and start again with the same area.
+    RestartRecording,
     // ---- Upload
     UploadFile,
     UploadFolder,
@@ -227,6 +231,8 @@ impl HotkeyAction {
             StartScreenRecordLastRegion => "Record Last Region",
             PauseRecording => "Pause or Resume Recording",
             ScreenRecordGifLastRegion => "Record Last Region (GIF)",
+            RecordAudio => "Record Audio Only",
+            RestartRecording => "Restart Recording",
             UploadFile => "Upload File",
             UploadFolder => "Upload Folder",
             UploadClipboard => "Upload from Clipboard",
@@ -327,6 +333,8 @@ impl HotkeyAction {
             AbortRecording,
             PauseRecording,
             ScreenRecordGifLastRegion,
+            RecordAudio,
+            RestartRecording,
             UploadFile,
             UploadFolder,
             UploadClipboardWithViewer,

@@ -164,7 +164,7 @@ pub fn menu_item(e: Entry) -> MenuItem {
 /// An entry that runs an action, with its shortcut. Those that end a recording work only
 /// while one runs.
 fn run(label: impl Into<String>, a: HotkeyAction, cx: &App) -> Entry {
-    let enabled = (!matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx))
+    let enabled = (!matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::RestartRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx))
         && !(a.uploads() && AppState::config(cx).upload.disabled);
     Item { shortcut: shortcut_for(&a, cx), enabled, ..Item::new(label, action_icon(&a)) }.cmd(Command::run(a)).into()
 }
@@ -237,8 +237,10 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Record Active Window"), A::ScreenRecordActiveWindow, cx),
         run(tr("Record Entire Screen"), A::ScreenRecordFullscreen, cx),
         run(tr("Record Last Region"), A::StartScreenRecordLastRegion, cx),
+        run(tr("Record Audio Only"), A::RecordAudio, cx),
         run(tr("Stop Recording"), A::StopRecording, cx),
         run(tr("Pause or Resume Recording"), A::PauseRecording, cx),
+        run(tr("Restart Recording"), A::RestartRecording, cx),
         run(tr("Abort Recording"), A::AbortRecording, cx),
         Entry::Separator,
         run(tr("Scrolling Capture…"), A::ScrollingCapture, cx),
@@ -605,6 +607,7 @@ fn starts_recording(a: &HotkeyAction) -> bool {
             | A::ScreenRecordGifActiveWindow
             | A::StartScreenRecordLastRegion
             | A::ScreenRecordGifLastRegion
+            | A::RecordAudio
     )
 }
 

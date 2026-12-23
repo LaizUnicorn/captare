@@ -607,6 +607,19 @@ impl HistoryWindow {
     }
 
     /// The selected entries, in list order.
+    /// Let an entry's file, or those of the whole selection, be dragged into another program.
+    fn draggable(&self, el: gpui::Stateful<gpui::Div>, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let view = cx.weak_entity();
+        crate::ui::drag_out::drag_out(el, move |cx| {
+            view.update(cx, |hw, _| {
+                let all = hw.is_marked(id);
+                let entries: Vec<HistoryEntry> = hw.entries.iter().filter(|e| e.id == id || (all && hw.is_marked(e.id))).cloned().collect();
+                crate::ui::entry_menu::files(&entries)
+            })
+            .unwrap_or_default()
+        })
+    }
+
     fn marked_entries(&self) -> Vec<HistoryEntry> {
         self.entries.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect()
     }

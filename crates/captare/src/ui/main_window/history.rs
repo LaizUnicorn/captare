@@ -394,8 +394,7 @@ impl MainWindow {
         let marked = self.marked.contains(&id);
         let group: SharedString = format!("hcard-{id}").into();
         let accent = t.accent;
-        div()
-            .id(ElementId::Name(format!("hist-{id}").into()))
+        self.draggable(div().id(ElementId::Name(format!("hist-{id}").into())), id, cx)
             .group(group.clone())
             .min_w_0()
             .flex()
@@ -533,7 +532,19 @@ impl MainWindow {
                     mw.open_history_menu(id, ev.position, window, cx);
                 }),
             );
-        (row, group, menu_open, lit)
+        (self.draggable(row, id, cx), group, menu_open, lit)
+    }
+
+    /// Let an entry's file, or those of all marked ones, be dragged into another program.
+    fn draggable(&self, el: gpui::Stateful<gpui::Div>, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let view = cx.weak_entity();
+        crate::ui::drag_out::drag_out(el, move |cx| {
+            view.update(cx, |mw, cx| {
+                let ids = if mw.marked.contains(&id) { mw.marked.iter().copied().collect() } else { [id].into() };
+                crate::ui::entry_menu::files(&mw.entries_of(&ids, cx))
+            })
+            .unwrap_or_default()
+        })
     }
 
     /// The exclamation mark of an entry whose file is gone, damaged or was never saved, with

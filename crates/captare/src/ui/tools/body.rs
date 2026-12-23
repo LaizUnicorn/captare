@@ -119,7 +119,7 @@ impl ToolView {
                     move |s, _, _, _| s.bg(with_alpha(a, 0.18))
                 })
                 .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| {
-                    pipeline::upload_files(paths.paths().to_vec(), v.workflow.clone(), cx);
+                    pipeline::upload_dropped(paths, v.workflow.clone(), cx);
                 }))
                 .child(icon("drop", t.accent, 40.0))
                 .child(div().px_3().text_center().text_color(t.text).child(tr("Drop files here to upload")))

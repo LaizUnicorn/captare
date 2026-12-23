@@ -853,6 +853,9 @@ pub struct RecordTargetArgs {
     /// Record the last selected region
     #[arg(long)]
     pub last_region: bool,
+    /// Record only the sound, into an M4A file
+    #[arg(long, conflicts_with = "gif")]
+    pub audio: bool,
 }
 
 impl RecordTargetArgs {
@@ -866,6 +869,8 @@ impl RecordTargetArgs {
             T::CustomRegion
         } else if self.last_region {
             T::LastRegion
+        } else if self.audio {
+            T::Audio
         } else {
             T::Region
         }

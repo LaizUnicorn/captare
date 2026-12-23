@@ -1228,6 +1228,7 @@ dependencies = [
  "futures",
  "gpui-ce",
  "gpui_ce_elements",
+ "gpui_ce_linux",
  "gpui_ce_platform",
  "gpui_ce_wgpu",
  "gpui_ce_windows",

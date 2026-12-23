@@ -70,6 +70,17 @@ pub fn window_in(windows: &[WindowInfo], area: Rect, skip: Option<u32>) -> Optio
     Some(shown[k].clone())
 }
 
+/// The focused window, if the desktop says which it is.
+pub async fn active_window(cx: &mut AsyncApp) -> Option<WindowInfo> {
+    let t = trail::current();
+    let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
+    let found = cx.background_spawn(async move { AppState::with_capturer(&cap, backend, |c| c.active_window()) }).await;
+    found.unwrap_or_else(|e| {
+        log::debug!("{t}the focused window is not known: {e:#}");
+        None
+    })
+}
+
 /// The window a recording without one of its own is named after: the one that shows most of
 /// `area`, or for the whole screen (`None`) the active one. That can be Captare, when the
 /// recording was started from its menu: then the one that shows most of the screen beside it.
@@ -2471,6 +2482,64 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
         if let Ok(r) = upload_or_keep(data, DataKind::Text, &task, then, cx).await {
             after_upload(r, &task, entry, cx).await;
         }
+    })
+    .detach();
+}
+
+/// Upload what was dropped on a window: files, or text.
+pub fn upload_dropped(paths: &gpui::ExternalPaths, workflow: Option<String>, cx: &mut App) {
+    if !paths.paths().is_empty() {
+        return upload_files(paths.paths().to_vec(), workflow, cx);
+    }
+    #[cfg(windows)]
+    let text = gpui_ce_windows::take_dropped_text();
+    #[cfg(target_os = "linux")]
+    let text = gpui_ce_linux::take_dropped_text();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let text: Option<String> = None;
+    if let Some(t) = text {
+        upload_content(Ok(captare_capture::clipboard::ClipboardContent::Text(t)), workflow, cx);
+    }
+}
+
+/// Ctrl+V on Home: upload what is on the clipboard, after a question (it can hold anything).
+pub fn paste_to_upload(cx: &mut App) {
+    use captare_capture::clipboard::ClipboardContent as C;
+    if uploads_off(cx) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let content = cx.background_spawn(async { captare_capture::clipboard::get() }).await;
+        let details = match &content {
+            // Said as for every other upload.
+            Ok(C::Empty) | Err(_) => Vec::new(),
+            Ok(C::Image { .. }) => vec![tr("An image").to_string()],
+            Ok(C::Files(f)) => f.iter().take(50).map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).collect(),
+            Ok(C::Text(t)) => t.lines().filter(|l| !l.trim().is_empty()).take(5).map(|l| l.chars().take(200).collect()).collect(),
+        };
+        if !details.is_empty() && cx.update(|cx| AppState::config(cx).upload.confirm_paste) {
+            let spec = crate::ui::confirm::Confirm {
+                title: tr("Upload").into(),
+                heading: tr("Upload what is on the clipboard?").into(),
+                warning: Vec::new(),
+                message: String::new(),
+                details,
+                changes: Vec::new(),
+                confirm: tr("Upload").into(),
+                cancel: tr("Cancel").into(),
+                danger: false,
+                checkbox: Some(tr("Don't ask again").into()),
+                type_to_confirm: None,
+            };
+            let answer = crate::ui::confirm::ask(spec, cx).await;
+            if !answer.confirmed {
+                return;
+            }
+            if answer.checked {
+                cx.update(|cx| AppState::update_config(cx, |c| c.upload.confirm_paste = false));
+            }
+        }
+        cx.update(|cx| upload_content(content, None, cx));
     })
     .detach();
 }

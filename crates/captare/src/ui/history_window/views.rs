@@ -273,8 +273,8 @@ impl HistoryWindow {
                 None => d.flex_1().min_w_0(),
             }
         };
-        let mut r = div()
-            .id(ElementId::Name(format!("hw-row-{id}").into()))
+        let mut r = self
+            .draggable(div().id(ElementId::Name(format!("hw-row-{id}").into())), id, cx)
             .w_full()
             .flex()
             .items_center()
@@ -347,8 +347,7 @@ impl HistoryWindow {
                 None => icon(kind_icon(e.kind), t.text_muted, 32.0).into_any_element(),
             };
             grid = grid.child(
-                div()
-                    .id(ElementId::Name(format!("hw-card-{id}").into()))
+                self.draggable(div().id(ElementId::Name(format!("hw-card-{id}").into())), id, cx)
                     .w(px(w))
                     .flex()
                     .flex_col()

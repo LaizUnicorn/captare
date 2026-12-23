@@ -44,6 +44,8 @@ mod mpeg12;
 mod mpeg4;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 mod soft;
+#[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+pub mod camera;
 #[cfg(all(windows, feature = "worker"))]
 pub mod capture;
 #[cfg(feature = "worker")]

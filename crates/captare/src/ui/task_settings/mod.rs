@@ -182,6 +182,14 @@ impl TaskPage {
                 tr("Frame Rate"),
                 tr("System Audio"),
                 tr("Microphone"),
+                tr("Output Device"),
+                tr("Microphone Device"),
+                tr("System Volume"),
+                tr("Microphone Volume"),
+                tr("Follow a Moving Window"),
+                tr("Ask Before Discarding"),
+                tr("Show the Webcam"),
+                tr("Webcam"),
                 tr("Animated Format"),
                 tr("Animated Frame Rate"),
             ],
@@ -257,6 +265,20 @@ pub struct TaskWindow {
     search: (u32, String),
     /// The title the window has.
     titled: String,
+    /// The sound devices and webcams, looked for when their list is opened.
+    speakers: Found,
+    cameras: Found,
+}
+
+/// Devices to choose from.
+#[derive(Default, Clone, PartialEq)]
+enum Found {
+    /// Not known yet.
+    #[default]
+    Looking,
+    None(String),
+    /// Whether it is a microphone, ID and name.
+    Some(Vec<(bool, String, String)>),
 }
 
 /// A folder setting (see [`TaskWindow::folder`]).
@@ -359,6 +381,8 @@ fn show(target: Target, page: Option<TaskPage>, search: Option<String>, cx: &mut
                 drafts: HashMap::new(),
                 search: (0, search.unwrap_or_default()),
                 titled,
+                speakers: Found::Looking,
+                cameras: Found::Looking,
             }
         })
     });
@@ -474,10 +498,43 @@ impl TaskWindow {
                     w.menu.close();
                 } else {
                     w.menu.show(which, Anchor::Point(ev.position()));
+                    w.look_for(which, cx);
                     w.focus.focus(window, cx);
                 }
                 cx.notify();
             }))
+    }
+
+    /// Find the devices the list `which` offers.
+    fn look_for(&mut self, which: menus::Pick, cx: &mut Context<Self>) {
+        use captare_capture::record::{SoundSource, sound_devices};
+        let camera = match which {
+            menus::Pick::Camera => true,
+            menus::Pick::Speaker | menus::Pick::Microphone => false,
+            _ => return,
+        };
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async move {
+                let list = if camera {
+                    captare_capture::webcam::list().map(|v| v.into_iter().map(|c| (false, c.id, c.name)).collect::<Vec<_>>())
+                } else {
+                    sound_devices().map(|v| v.into_iter().map(|d| (d.source == SoundSource::Microphone, d.id, d.name)).collect())
+                };
+                match list {
+                    Ok(v) => Found::Some(v),
+                    Err(e) => {
+                        log::warn!("no list of {}: {e:#}", if camera { "webcams" } else { "sound devices" });
+                        Found::None(e.to_string())
+                    }
+                }
+            });
+            let found = found.await;
+            let _ = this.update(cx, |w, cx| {
+                *(if camera { &mut w.cameras } else { &mut w.speakers }) = found;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The switch between a hotkey's own settings and the defaults, above a page.

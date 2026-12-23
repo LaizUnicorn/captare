@@ -284,6 +284,7 @@ pub enum RecordTarget {
     ActiveWindow,
     CustomRegion,
     LastRegion,
+    Audio,
 }
 
 /// How a command ended, as sent back to a waiting CLI.

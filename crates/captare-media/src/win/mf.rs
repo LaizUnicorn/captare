@@ -8,7 +8,7 @@
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{E_NOTIMPL, HMODULE};
-use windows::Win32::Media::MediaFoundation::{IMFActivate, IMFAttributes, IMFByteStream, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader, MF_VERSION, MFSTARTUP_FULL, MFT_ENUM_FLAG, MFT_REGISTER_TYPE_INFO};
+use windows::Win32::Media::MediaFoundation::{IMFActivate, IMFAttributes, IMFByteStream, IMFMediaBuffer, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader, MF_VERSION, MFSTARTUP_FULL, MFT_ENUM_FLAG, MFT_REGISTER_TYPE_INFO};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, IStream};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::core::{Error, GUID, HRESULT, Interface, PCSTR, PCWSTR, Result, s, w};
@@ -51,6 +51,8 @@ struct Functions {
     byte_stream_on_stream: unsafe extern "system" fn(In, Out) -> HRESULT,
     enumerate: unsafe extern "system" fn(GUID, u32, *const MFT_REGISTER_TYPE_INFO, *const MFT_REGISTER_TYPE_INFO, *mut *mut Option<IMFActivate>, *mut u32) -> HRESULT,
     reader_from_url: unsafe extern "system" fn(PCWSTR, In, Out) -> HRESULT,
+    reader_from_source: unsafe extern "system" fn(In, In, Out) -> HRESULT,
+    device_sources: Option<unsafe extern "system" fn(In, *mut *mut Option<IMFActivate>, *mut u32) -> HRESULT>,
     reader_from_stream: unsafe extern "system" fn(In, In, Out) -> HRESULT,
 }
 
@@ -78,6 +80,9 @@ fn functions() -> Option<&'static Functions> {
                     byte_stream_on_stream: find!(platform, "MFCreateMFByteStreamOnStream"),
                     enumerate: find!(platform, "MFTEnumEx"),
                     reader_from_url: find!(reader, "MFCreateSourceReaderFromURL"),
+                    reader_from_source: find!(reader, "MFCreateSourceReaderFromMediaSource"),
+                    // Only the camera needs it.
+                    device_sources: dll(w!("mf.dll")).and_then(|d| named(d, s!("MFEnumDeviceSources"))).map(|f| std::mem::transmute(f)),
                     reader_from_stream: find!(reader, "MFCreateSourceReaderFromByteStream"),
                 })
             }
@@ -174,6 +179,28 @@ pub fn MFCreateSourceReaderFromURL(url: &windows::core::HSTRING, attrs: &IMFAttr
 pub fn MFCreateSourceReaderFromByteStream(stream: &IMFByteStream, attrs: &IMFAttributes) -> Result<IMFSourceReader> {
     // SAFETY: live arguments; makes a reader.
     unsafe { made(|f, out| (f.reader_from_stream)(stream.as_raw(), attrs.as_raw(), out)) }
+}
+
+#[allow(non_snake_case)]
+pub fn MFCreateSourceReaderFromMediaSource(source: &IMFMediaSource, attrs: &IMFAttributes) -> Result<IMFSourceReader> {
+    // SAFETY: live arguments; makes a reader.
+    unsafe { made(|f, out| (f.reader_from_source)(source.as_raw(), attrs.as_raw(), out)) }
+}
+
+/// The capture devices `attrs` asks for.
+pub fn device_sources(attrs: &IMFAttributes) -> Result<Vec<IMFActivate>> {
+    let f = functions().and_then(|f| f.device_sources).ok_or_else(missing)?;
+    let (mut list, mut n) = (std::ptr::null_mut(), 0);
+    // SAFETY: MF fills an array it allocates; each entry is taken over and the array freed.
+    unsafe {
+        f(attrs.as_raw(), &mut list, &mut n).ok()?;
+        if list.is_null() {
+            return Ok(Vec::new());
+        }
+        let all = (0..n as usize).filter_map(|i| (*list.add(i)).take()).collect();
+        windows::Win32::System::Com::CoTaskMemFree(Some(list as *const _));
+        Ok(all)
+    }
 }
 
 /// The decoders or encoders of a kind.

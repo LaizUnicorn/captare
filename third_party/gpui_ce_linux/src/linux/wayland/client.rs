@@ -100,7 +100,9 @@ use crate::linux::{
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
     wayland::{
-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+        clipboard::{
+            ALLOWED_TEXT_MIME_TYPES, Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES,
+        },
         cursor::Cursor,
         serial::{Serial, SerialKind, SerialTracker},
         to_shape,
@@ -727,7 +729,8 @@ impl WaylandClientStatePtr {
         let source =
             data_device_manager.create_data_source(&state.globals.qh, DataSourceKind::Drag);
         source.offer(FILE_LIST_MIME_TYPE.to_string());
-        source.set_actions(DndAction::Copy | DndAction::Move);
+        // Captare: copies only, so no program can move the originals away.
+        source.set_actions(DndAction::Copy);
         data_device.start_drag(Some(&source), surface, None, serial.as_raw());
 
         state.external_drag = Some(ExternalDrag {
@@ -3114,8 +3117,23 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);
 
+                    // Captare: files, else text (see `take_dropped_text`).
+                    let offers = |mime: &str| {
+                        state
+                            .data_offers
+                            .iter()
+                            .any(|o| o.inner.id() == data_offer.id() && o.has_mime_type(mime))
+                    };
+                    let text_type = ALLOWED_TEXT_MIME_TYPES
+                        .into_iter()
+                        .find(|mime| !offers(FILE_LIST_MIME_TYPE) && offers(mime));
+                    if let Some(mime) = text_type {
+                        data_offer.accept(serial, Some(mime.to_string()));
+                    }
+                    crate::set_dropped_text(None);
+
                     let pipe = Pipe::new().unwrap();
-                    data_offer.receive(FILE_LIST_MIME_TYPE.to_string(), unsafe {
+                    data_offer.receive(text_type.unwrap_or(FILE_LIST_MIME_TYPE).to_string(), unsafe {
                         BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
                     });
                     let fd = pipe.read;
@@ -3142,8 +3160,21 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 }
                             };
 
+                            // A link dragged from a browser is a list of addresses.
+                            let links = || {
+                                file_list
+                                    .lines()
+                                    .filter(|l| l.starts_with("http://") || l.starts_with("https://"))
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            };
+                            let text = match text_type {
+                                Some(_) => file_list.clone(),
+                                None => links(),
+                            };
                             let paths: SmallVec<[_; 2]> = file_list
                                 .lines()
+                                .filter(|_| text.is_empty())
                                 .filter_map(|path| Url::parse(path).log_err())
                                 .filter_map(|url| match url.to_file_path() {
                                     Ok(url) => Some(url),
@@ -3155,8 +3186,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 .collect();
                             let position = Point::new(x.into(), y.into());
 
-                            // Prevent dropping text from other programs.
-                            if paths.is_empty() {
+                            // Nothing that can be taken.
+                            if paths.is_empty() && text.trim().is_empty() {
                                 data_offer.destroy();
                                 return;
                             }
@@ -3165,6 +3196,9 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 return;
                             };
                             let mut state = client.borrow_mut();
+                            if paths.is_empty() {
+                                crate::set_dropped_text(Some(text));
+                            }
                             let input = state.drag.complete_uri_read(
                                 uri_read_generation,
                                 data_offer,

@@ -3,12 +3,28 @@
 //! drawn with DrawIcon at its hot spot).
 
 use anyhow::{Result, bail};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC,
     HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, DrawIcon, GetCursorInfo, GetIconInfo, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, DrawIcon, GetCursorInfo, GetIconInfo, GetWindowRect, ICONINFO, IsIconic, IsWindow};
+
+/// The top left corner of a window as it is seen (without its invisible edges), in physical
+/// pixels. `None` while it is closed or minimized.
+pub fn window_place(hwnd: isize) -> Option<(i32, i32)> {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: plain calls; a handle that is no window (any more) only makes them fail.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).or_else(|_| GetWindowRect(hwnd, &mut r)).ok()?;
+        Some((r.left, r.top))
+    }
+}
 
 pub struct Gdi {
     x: i32,
@@ -63,6 +79,11 @@ impl Gdi {
             let old = SelectObject(mem, bmp.into());
             Ok(Gdi { x, y, w, h, draw_mouse, screen, mem, bmp, old, bits: bits.cast() })
         }
+    }
+
+    /// Grab the same size from `x, y` from now on.
+    pub fn move_to(&mut self, x: i32, y: i32) {
+        (self.x, self.y) = (x, y);
     }
 
     /// Grab the screen now into `out` (BGRA, opaque, rows tightly packed).
