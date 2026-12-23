@@ -114,6 +114,7 @@ impl Editor {
             .child(heading(tr("File"), theme))
             .child(item("op-new", "plus", tr("New Image…"), "Ctrl+N", theme).on_click(run(|e, _, _| e.open_dialog(Dialog::NewImage))))
             .child(item("op-open", "folder", tr("Open Image…"), "Ctrl+O", theme).on_click(run(|e, _, cx| e.action_open(cx))))
+            .child(item("op-recent", "history", tr("Recent Images…"), "", theme).on_click(run(|e, _, _| e.open_dialog(Dialog::Recent))))
             // In the middle of the visible (cropped) part, as pasted pictures are.
             .child(item("op-insf", "image", tr("Insert Image File…"), "", theme).on_click(run(|e, _, cx| {
                 let at = e.visible_centre();
@@ -194,13 +195,18 @@ impl Editor {
         panel(theme)
             .top(px(46.0))
             .right(px(200.0))
-            .w(px(300.0))
+            .w(px(350.0))
             .child(heading(tr("Editor"), theme))
             .child(toggle("o-remember", tr("Remember Tool Options"), p.remember, |p| p.remember = !p.remember, cx))
             .child(toggle("o-fit", tr("Zoom to Fit on Open"), p.zoom_to_fit, |p| p.zoom_to_fit = !p.zoom_to_fit, cx))
             .child(toggle("o-copy", tr("Auto Copy Image to Clipboard"), p.auto_copy, |p| p.auto_copy = !p.auto_copy, cx))
             .child(toggle("o-close", tr("Auto Close Editor on Task"), p.auto_close, |p| p.auto_close = !p.auto_close, cx))
             .child(toggle("o-select", tr("Switch to Selection Tool After Drawing"), p.select_after_draw, |p| p.select_after_draw = !p.select_after_draw, cx))
+            .child(toggle("o-grow", tr("Grow the Canvas When Drawing Past the Edge"), p.grow_canvas, |p| p.grow_canvas = !p.grow_canvas, cx))
+            .child(item("o-keys", "keyboard", tr("Tool Shortcuts…"), "", theme).on_click(cx.listener(|e, _, _, cx| {
+                e.open_dialog(Dialog::Shortcuts);
+                cx.notify();
+            })))
             .child(toggle("o-fps", tr("Show FPS"), p.show_fps, |p| p.show_fps = !p.show_fps, cx))
             .child(heading(tr("Grid"), theme))
             .child(toggle("o-grid", tr("Show Grid"), p.show_grid, |p| p.show_grid = !p.show_grid, cx))

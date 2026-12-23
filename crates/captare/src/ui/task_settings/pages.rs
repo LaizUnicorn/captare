@@ -186,6 +186,7 @@ impl TaskWindow {
             TaskPage::Recording => self.recording(c, t, window, cx),
             TaskPage::Scrolling => self.scrolling(c, t, window, cx),
             TaskPage::Ocr => self.ocr(c, t, window, cx),
+            TaskPage::Pin => self.pin(c, t, cx),
             TaskPage::Upload => self.uploads(c, t),
             TaskPage::Actions => self.actions(c, t, window, cx),
             TaskPage::WatchFolders => super::actions::watch_folders(c, t),
@@ -1152,6 +1153,35 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Show the Result First"), Some(tr("Check the stitched image before the after-capture tasks")), self.toggle("sc-show", s.show_result, G, |c| c.scrolling.show_result = !c.scrolling.show_result, t), t))]
+    }
+
+    fn pin(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
+        // Shown for the defaults only, where the group has no meaning.
+        use TaskGroup::Image as G;
+        let p = &c.pin;
+        let places = [
+            (None, tr("Middle")),
+            (Some(Corner::TopLeft), tr("Top Left")),
+            (Some(Corner::TopRight), tr("Top Right")),
+            (Some(Corner::BottomLeft), tr("Bottom Left")),
+            (Some(Corner::BottomRight), tr("Bottom Right")),
+        ];
+        vec![card(Some(tr("Pin to Screen")), t)
+            .child(row(
+                tr("Size"),
+                Some(tr("When it opens; the mouse wheel changes it. Pictures larger than the screen are made smaller")),
+                self.step("pin-scale", format!("{} %", p.scale), 64.0, G, |c, dir, shift| c.pin.scale = stepped(c.pin.scale, dir, if shift { 50 } else { 10 }, 10, 800), t, cx),
+                t,
+            ))
+            .child(row(
+                tr("Opacity"),
+                Some(tr("When it opens; Ctrl and the mouse wheel change it")),
+                self.step("pin-opacity", format!("{} %", p.opacity), 64.0, G, |c, dir, shift| c.pin.opacity = stepped(c.pin.opacity, dir, if shift { 20 } else { 5 }, 15, 100), t, cx),
+                t,
+            ))
+            .child(row(tr("Opens In"), cfg!(target_os = "linux").then(|| tr("On Wayland the desktop decides")), self.choose("pin-corner", &places, &p.corner, G, |c, v| c.pin.corner = v, t), t))
+            .child(row(tr("Border"), None, self.step("pin-border", format!("{} px", p.border), 64.0, G, |c, dir, _| c.pin.border = stepped(c.pin.border, dir, 1, 0, 20), t, cx), t))
+            .child(row(tr("Shadow"), None, self.toggle("pin-shadow", p.shadow, G, |c| c.pin.shadow = !c.pin.shadow, t), t))]
     }
 
     fn ocr(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {

@@ -48,6 +48,12 @@ About page and, when there is an update, in the update window.
   number systems
 - The text recognition window shows the picture with a box around every line. Pick lines there, and
   search for the text or translate it in your browser
+- Editor: the canvas grows when you draw past its edge (Options turns it off), a crop can be
+  adjusted before it is applied, four arrow styles, recent images, and your own tool shortcuts
+- Pins: size, opacity, corner of the screen, border and shadow, in Task Settings > Pin to Screen
+- Image Beautifier: your own picture or nothing as the background, fixed proportions such as 16:9,
+  inner padding, and evening out uneven edges. It remembers your settings
+- Video Converter: quality, width and frame rate
 - Color Picker: type a color in any format, and pick from the recent ones
 - Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
   Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by

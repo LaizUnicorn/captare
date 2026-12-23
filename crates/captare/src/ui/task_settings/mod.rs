@@ -43,6 +43,8 @@ pub enum TaskPage {
     Actions,
     /// Only in the window of the defaults: folders are watched whatever hotkey is used.
     WatchFolders,
+    /// Only in the window of the defaults: a pin has no hotkey's settings.
+    Pin,
 }
 
 impl TaskPage {
@@ -53,7 +55,7 @@ impl TaskPage {
         [
             (n_("Task"), &[Task, AfterCapture, AfterUpload, Destinations, Actions]),
             (n_("General"), &[Files, Notifications]),
-            (n_("Image"), &[Image, Effects]),
+            (n_("Image"), &[Image, Effects, Pin]),
             (n_("Capture"), &[Capture, Region, Recording, Scrolling, Ocr]),
             (n_("Upload"), &[Upload, WatchFolders]),
         ]
@@ -77,6 +79,7 @@ impl TaskPage {
             TaskPage::Upload => tr("Uploads"),
             TaskPage::Actions => tr("Actions"),
             TaskPage::WatchFolders => tr("Watch Folders"),
+            TaskPage::Pin => tr("Pin to Screen"),
         }
     }
 
@@ -98,6 +101,7 @@ impl TaskPage {
             TaskPage::Upload => "upload",
             TaskPage::Actions => "workflow",
             TaskPage::WatchFolders => "folder",
+            TaskPage::Pin => "pin",
         }
     }
 
@@ -105,7 +109,7 @@ impl TaskPage {
     fn group(self) -> Option<TaskGroup> {
         use TaskGroup as G;
         Some(match self {
-            TaskPage::Task | TaskPage::WatchFolders => return None,
+            TaskPage::Task | TaskPage::WatchFolders | TaskPage::Pin => return None,
             TaskPage::AfterCapture => G::AfterCapture,
             TaskPage::AfterUpload => G::AfterUpload,
             TaskPage::Destinations => G::Destinations,
@@ -127,7 +131,7 @@ impl TaskPage {
     fn shown(self, hotkey: bool) -> bool {
         match self {
             TaskPage::Task => hotkey,
-            TaskPage::WatchFolders => !hotkey,
+            TaskPage::WatchFolders | TaskPage::Pin => !hotkey,
             _ => true,
         }
     }
@@ -201,6 +205,7 @@ impl TaskPage {
             TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File")],
             TaskPage::Actions => vec![tr("Program"), tr("Arguments"), tr("Add Action")],
             TaskPage::WatchFolders => vec![tr("Add Folder…"), tr("Include Subfolders"), tr("Move to Screenshots Folder")],
+            TaskPage::Pin => vec![tr("Size"), tr("Opacity"), tr("Opens In"), tr("Border"), tr("Shadow")],
         }
     }
 

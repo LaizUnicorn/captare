@@ -88,7 +88,11 @@ fn div_icon_button(name: &'static str, id: ElementId, theme: &Theme) -> Stateful
 
 /// Tool-palette toggle button (selected state uses the accent).
 pub fn tool_button(name: &'static str, tooltip: &'static str, selected: bool, theme: &Theme) -> Stateful<Div> {
-    let b = icon_button(name, tooltip, theme);
+    selectable(icon_button(name, tooltip, theme), selected, theme)
+}
+
+/// The look of a toggle button (the accent when it is on).
+pub fn selectable(b: Stateful<Div>, selected: bool, theme: &Theme) -> Stateful<Div> {
     if selected { b.bg(theme.selection_bg()).border_1().border_color(with_alpha(theme.accent, 0.7)) } else { b }
 }
 

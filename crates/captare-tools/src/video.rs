@@ -136,6 +136,12 @@ impl ConvertPreset {
         }
     }
 
+    /// Whether [`ConvertOptions::quality`] changes anything.
+    pub fn has_quality(self) -> bool {
+        use ConvertPreset::*;
+        matches!(self, Mp4H264 | Mp4H265 | WebmVp9 | WebmAv1 | Webp)
+    }
+
     pub fn is_audio(self) -> bool {
         matches!(self, ConvertPreset::Mp3 | ConvertPreset::Opus | ConvertPreset::Wav)
     }

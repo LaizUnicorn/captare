@@ -28,6 +28,7 @@ pub struct Config {
     pub actions: Vec<CustomAction>,
     pub history: HistorySettings,
     pub ocr: OcrSettings,
+    pub pin: PinSettings,
     pub upload: UploadSettings,
     pub auto_capture: AutoCaptureSettings,
     pub watch_folders: Vec<WatchFolder>,
@@ -1421,6 +1422,27 @@ impl Default for OcrSettings {
     }
 }
 
+/// How "Pin to Screen" shows a picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinSettings {
+    /// Size it opens at, in percent (less when it doesn't fit the screen).
+    pub scale: u32,
+    /// In percent.
+    pub opacity: u32,
+    /// The corner of the screen it opens in; none: the middle.
+    pub corner: Option<Corner>,
+    /// Width of the border in pixels; 0: none.
+    pub border: u32,
+    pub shadow: bool,
+}
+
+impl Default for PinSettings {
+    fn default() -> Self {
+        Self { scale: 100, opacity: 100, corner: None, border: 1, shadow: false }
+    }
+}
+
 /// The text recognizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1558,6 +1580,7 @@ impl Default for Config {
     fn default() -> Self {
         use HotkeyAction as A;
         Self {
+            pin: PinSettings::default(),
             mouse_highlighter: MouseHighlighter::default(),
             general: General::default(),
             capture: CaptureSettings::default(),

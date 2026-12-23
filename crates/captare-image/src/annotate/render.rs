@@ -222,19 +222,66 @@ pub(super) fn point_back(pts: &[Point], len: f32) -> Point {
     t.last().copied().unwrap_or(pts[0])
 }
 
-pub(super) fn arrow_head(tip: Point, from: Point, len: f32) -> Option<Path> {
+pub(super) fn arrow_head(tip: Point, from: Point, len: f32, style: ArrowStyle) -> Option<Path> {
     let d = tip.sub(from).norm();
     let n = d.perp();
     let base = tip.sub(d.mul(len));
-    let notch = tip.sub(d.mul(len * 0.78));
+    let notch = tip.sub(d.mul(len * if style == ArrowStyle::Classic { 0.78 } else { 1.0 }));
     let hw = len * 0.48;
     let l = base.add(n.mul(hw));
     let r = base.sub(n.mul(hw));
     let mut pb = PathBuilder::new();
+    if style == ArrowStyle::Open {
+        pb.move_to(l.x, l.y);
+        pb.line_to(tip.x, tip.y);
+        pb.line_to(r.x, r.y);
+        return pb.finish();
+    }
     pb.move_to(tip.x, tip.y);
     pb.line_to(l.x, l.y);
     pb.line_to(notch.x, notch.y);
     pb.line_to(r.x, r.y);
+    pb.close();
+    pb.finish()
+}
+
+/// Draw an arrow head in the shape's style and color.
+fn paint_head(pm: &mut Pixmap, s: &Shape, tip: Point, from: Point, tf: Transform) {
+    let (style, paint, sw) = (s.style.arrow_style, paint_of(s.style.stroke), s.stroke_w());
+    let Some(p) = arrow_head(tip, from, s.head_len(), style) else { return };
+    if style == ArrowStyle::Open {
+        let line = Stroke { line_cap: LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..stroke_of(sw) };
+        pm.stroke_path(&p, &paint, &line, tf, None);
+        return;
+    }
+    pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+    if matches!(s.kind, ShapeKind::Arrow { .. }) {
+        // A thin same-color stroke rounds the head's corners slightly.
+        pm.stroke_path(&p, &paint, &stroke_of((sw * 0.25).min(2.0)), tf, None);
+    }
+}
+
+/// A line along `pts` whose half width goes from `from` to `to`.
+fn tapered(pts: &[Point], from: f32, to: f32) -> Option<Path> {
+    let total: f32 = pts.windows(2).map(|w| w[0].dist(w[1])).sum();
+    if pts.len() < 2 || total <= 0.0 {
+        return None;
+    }
+    let (mut left, mut right, mut done) = (Vec::new(), Vec::new(), 0.0);
+    for (i, p) in pts.iter().enumerate() {
+        if i > 0 {
+            done += pts[i - 1].dist(*p);
+        }
+        let n = pts[(i + 1).min(pts.len() - 1)].sub(pts[i.saturating_sub(1)]).norm().perp();
+        let hw = from + (to - from) * done / total;
+        left.push(p.add(n.mul(hw)));
+        right.push(p.sub(n.mul(hw)));
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(left[0].x, left[0].y);
+    for p in left[1..].iter().chain(right.iter().rev()) {
+        pb.line_to(p.x, p.y);
+    }
     pb.close();
     pb.finish()
 }
@@ -400,13 +447,20 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
             let mut shaft = pts.clone();
             let at_end = matches!(head, ArrowHead::End | ArrowHead::Both);
             let at_start = matches!(head, ArrowHead::Start | ArrowHead::Both);
-            if at_end {
+            // An open head has nothing to hide the end of the shaft, so that goes to the tip.
+            let open = s.style.arrow_style == ArrowStyle::Open;
+            if at_end && !open {
                 shaft = trim_polyline(&shaft, hl * 0.7, false);
             }
-            if at_start {
+            if at_start && !open {
                 shaft = trim_polyline(&shaft, hl * 0.7, true);
             }
-            if shaft.len() >= 2
+            if s.style.arrow_style == ArrowStyle::Tapered && !(at_start && at_end) {
+                let ends = if at_start { (0.5, 0.1) } else { (0.1, 0.5) };
+                if let Some(p) = tapered(&shaft, sw * ends.0, sw * ends.1) {
+                    pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                }
+            } else if shaft.len() >= 2
                 && let Some(p) = polyline_path(&shaft)
             {
                 pm.stroke_path(&p, &paint, &outline_stroke(s), tf, None);
@@ -420,11 +474,7 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
                 heads.push((s.start, point_back(&rev, hl)));
             }
             for (tip, from) in heads {
-                if let Some(p) = arrow_head(tip, from, hl) {
-                    pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
-                    // A thin same-color stroke rounds the head's corners slightly.
-                    pm.stroke_path(&p, &paint, &stroke_of((sw * 0.25).min(2.0)), tf, None);
-                }
+                paint_head(pm, s, tip, from, tf);
             }
         }
         ShapeKind::Freehand { points } | ShapeKind::FreehandArrow { points } | ShapeKind::Highlighter { points } => {
@@ -440,9 +490,7 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
                 {
                     let hl = s.head_len();
                     let tip = *points.last().expect("len >= 2");
-                    if let Some(h) = arrow_head(tip, point_back(points, hl), hl) {
-                        pm.fill_path(&h, &paint_of(s.style.stroke), FillRule::Winding, tf, None);
-                    }
+                    paint_head(pm, s, tip, point_back(points, hl), tf);
                 }
             }
         }

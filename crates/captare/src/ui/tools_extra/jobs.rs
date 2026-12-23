@@ -10,6 +10,7 @@ impl ExtraView {
             Pick::Video => (tr("Choose a Video"), false, false, FILM_FILTER),
             Pick::OutDir => (tr("Choose Output Folder"), false, true, &[]),
             Pick::WatermarkImage => (tr("Choose Watermark Image"), false, false, IMAGE_FILTER),
+            Pick::Backdrop => (tr("Choose Background Image"), false, false, IMAGE_FILTER),
             Pick::Compare(_) => (tr("Choose Image"), false, false, IMAGE_FILTER),
         };
         cx.spawn(async move |this, cx| {
@@ -52,6 +53,12 @@ impl ExtraView {
                 self.load_video(cx);
             }
             Pick::OutDir => self.out_dir = files.into_iter().next(),
+            Pick::Backdrop => {
+                if let Some(p) = files.into_iter().next() {
+                    (self.bt.image, self.bt.background) = (Some(p), Backdrop::Image);
+                    self.refresh_preview(cx);
+                }
+            }
             Pick::WatermarkImage => {
                 self.wm_image = files.into_iter().next();
                 self.refresh_preview(cx);
@@ -192,16 +199,8 @@ impl ExtraView {
     }
 
     pub(super) fn beautify_effects(&self) -> Vec<ImageEffect> {
-        let (_, from, to) = BG_PRESETS[self.bt_preset.min(BG_PRESETS.len() - 1)];
-        let mut fx = Vec::new();
-        if self.bt_radius > 0 {
-            fx.push(ImageEffect::RoundedCorners { radius: self.bt_radius });
-        }
-        if self.bt_shadow {
-            fx.push(ImageEffect::Shadow { radius: 24.0, offset_x: 0, offset_y: 12, color: CRgba([0, 0, 0, 110]) });
-        }
-        fx.push(ImageEffect::BackgroundGradient { from: crgba(from, 255), to: crgba(to, 255), angle: 135.0, padding: self.bt_padding, radius: 0 });
-        fx
+        let edge = self.source.as_ref().and_then(|s| s.get_pixel_checked(0, 0)).map_or(CRgba::TRANSPARENT, |p| CRgba(p.0));
+        self.bt.effects(edge)
     }
 
     pub(super) fn watermark_effects(&self) -> Vec<ImageEffect> {
@@ -529,6 +528,8 @@ impl ExtraView {
             return Some(Box::new(move || img));
         }
         let (src, effects) = (self.source.clone()?, self.beautify_effects());
+        // What was used is what it opens with next time.
+        self.bt.save();
         Some(Box::new(move || Arc::new(captare_image::effects::apply((*src).clone(), &effects))))
     }
 

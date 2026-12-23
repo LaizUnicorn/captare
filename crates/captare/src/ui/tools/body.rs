@@ -275,6 +275,21 @@ impl ToolView {
                 let presets = ConvertPreset::all();
                 let opts: Vec<(usize, &'static str)> = presets.iter().enumerate().map(|(i, p)| (i, tr(p.name()))).collect();
                 let ent = cx.entity();
+                let (now, preset) = (self.s.video, presets[self.s.preset]);
+                let view = cx.entity();
+                let options = |id: &'static str, label: &'static str, opts: &[(VideoQuality, &'static str)]| {
+                    let ent = view.clone();
+                    let set = move |q, cx: &mut App| {
+                        ent.update(cx, |v: &mut ToolView, cx| {
+                            v.s.video = q;
+                            cx.notify();
+                        })
+                    };
+                    row(label, None, segmented(id, opts, &now, set, &t), &t)
+                };
+                let quality = [(30, tr("Small File")), (23, tr("Normal")), (18, tr("High")), (12, tr("Very High"))].map(|(quality, n)| (VideoQuality { quality, ..now }, n));
+                let widths = [(None, tr("Original")), (Some(3840), "3840"), (Some(1920), "1920"), (Some(1280), "1280"), (Some(854), "854"), (Some(480), "480")].map(|(width, n)| (VideoQuality { width, ..now }, n));
+                let rates = [(None, tr("Original")), (Some(60), "60"), (Some(30), "30"), (Some(24), "24"), (Some(15), "15"), (Some(10), "10")].map(|(fps, n)| (VideoQuality { fps, ..now }, n));
                 div()
                     .flex()
                     .flex_col()
@@ -292,6 +307,8 @@ impl ToolView {
                         },
                         &t,
                     )))
+                    .when(preset.has_quality(), |d| d.child(options("video-quality", tr("Quality"), &quality)))
+                    .when(!preset.is_audio(), |d| d.child(options("video-width", tr("Width (px)"), &widths)).child(options("video-fps", tr("Frames per Second"), &rates)))
                     .child(
                         div()
                             .flex()
@@ -516,7 +533,7 @@ impl ToolView {
             Tool::VideoConverter => {
                 use captare_tools::video::ConvertPreset;
                 let f = self.s.files[0].clone();
-                let preset = ConvertPreset::all()[self.s.preset];
+                let (preset, q) = (ConvertPreset::all()[self.s.preset], self.s.video);
                 let out = f.with_extension(preset.extension());
                 let out = if out == f { f.with_file_name(format!("{}_converted.{}", f.file_stem().unwrap_or_default().to_string_lossy(), preset.extension())) } else { out };
                 self.job_with_progress(
@@ -524,7 +541,7 @@ impl ToolView {
                     move |cancel, p| {
                         let (out, file) = captare_core::fsutil::create_unique(&out)?;
                         drop(file);
-                        let opts = captare_tools::video::ConvertOptions { preset, ..Default::default() };
+                        let opts = captare_tools::video::ConvertOptions { preset, quality: q.quality, width: q.width, fps: q.fps, ..Default::default() };
                         let r = captare_tools::video::convert(&f, &out, &opts, &|x| set_progress(&p, (x * 1000.0) as u64, 1000), &cancel);
                         if r.is_err() {
                             let _ = std::fs::remove_file(&out);

@@ -96,6 +96,9 @@ pub fn open_files(tool: ExtraTool, files: Vec<PathBuf>, cx: &mut App) {
         crate::ui::window::trace_first_frame(tool.title(), window);
         cx.new(|cx| {
             let mut v = ExtraView::new(tool);
+            if tool == ExtraTool::ImageBeautifier {
+                v.bt = Beautify::load();
+            }
             // Debug builds only (empty in release): preload files for visual checks
             // without file dialogs.
             let files = if files.is_empty() { crate::debug_hooks::files() } else { files };
@@ -167,6 +170,91 @@ const BG_PRESETS: &[(&str, u32, u32)] = &[
     (n_("Paper"), 0xf1f5f9, 0xe2e8f0),
 ];
 
+/// The beautifier's options, kept between sessions.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Beautify {
+    background: Backdrop,
+    preset: usize,
+    image: Option<PathBuf>,
+    padding: u32,
+    /// More of the picture's own edge color around it.
+    inset: u32,
+    /// Cut off the uneven empty edges of the picture first.
+    smart: bool,
+    radius: u32,
+    shadow: bool,
+    /// Width to height of the result; none: as the picture is.
+    ratio: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Backdrop {
+    Gradient,
+    Image,
+    Transparent,
+}
+
+impl Default for Beautify {
+    fn default() -> Self {
+        Beautify { background: Backdrop::Gradient, preset: 0, image: None, padding: 64, inset: 0, smart: false, radius: 12, shadow: true, ratio: None }
+    }
+}
+
+const RATIOS: &[(Option<(u32, u32)>, &str)] =
+    &[(None, n_("Automatic")), (Some((16, 9)), "16:9"), (Some((4, 3)), "4:3"), (Some((3, 2)), "3:2"), (Some((1, 1)), "1:1"), (Some((4, 5)), "4:5"), (Some((9, 16)), "9:16"), (Some((2, 1)), "2:1")];
+
+impl Beautify {
+    fn path() -> PathBuf {
+        captare_core::paths::data_dir().join("beautifier.json")
+    }
+
+    fn load() -> Beautify {
+        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).inspect_err(|e| log::warn!("the beautifier's options can't be read, using the defaults: {e}")).ok()).unwrap_or_default()
+    }
+
+    fn save(&self) {
+        let json = serde_json::to_vec_pretty(self).unwrap_or_default();
+        if let Err(e) = captare_core::fsutil::atomic_write(&Self::path(), &json, 0o600) {
+            log::warn!("cannot save the beautifier's options: {e:#}");
+        }
+    }
+
+    /// The effects for a picture whose top left pixel is `edge`.
+    fn effects(&self, edge: CRgba) -> Vec<ImageEffect> {
+        let mut fx = Vec::new();
+        if self.smart {
+            // As ShareX tells an edge from the content.
+            fx.push(ImageEffect::AutoCrop { tolerance: 30 });
+        }
+        if self.inset > 0 {
+            fx.push(ImageEffect::Padding { size: self.inset, color: edge });
+        }
+        if self.radius > 0 {
+            fx.push(ImageEffect::RoundedCorners { radius: self.radius });
+        }
+        if self.shadow {
+            fx.push(ImageEffect::Shadow { radius: 24.0, offset_x: 0, offset_y: 12, color: CRgba([0, 0, 0, 110]) });
+        }
+        if self.padding > 0 {
+            fx.push(ImageEffect::Padding { size: self.padding, color: CRgba::TRANSPARENT });
+        }
+        if let Some((w, h)) = self.ratio {
+            fx.push(ImageEffect::ForceProportions { proportional_width: w, proportional_height: h, method: captare_core::effects::ProportionsMethod::Grow, grow_fill_color: CRgba::TRANSPARENT });
+        }
+        match (self.background, &self.image) {
+            (Backdrop::Image, Some(p)) => fx.push(ImageEffect::DrawBackgroundImage { path: p.to_string_lossy().into_owned(), center: true, tile: false }),
+            (Backdrop::Gradient, _) => {
+                let (_, from, to) = BG_PRESETS[self.preset.min(BG_PRESETS.len() - 1)];
+                fx.push(ImageEffect::BackgroundGradient { from: crgba(from, 255), to: crgba(to, 255), angle: 45.0, padding: 0, radius: 0 });
+            }
+            _ => {}
+        }
+        fx
+    }
+}
+
 fn crgba(v: u32, a: u8) -> CRgba {
     CRgba([(v >> 16) as u8, (v >> 8) as u8, v as u8, a])
 }
@@ -200,10 +288,7 @@ struct ExtraView {
     wm_use_image: bool,
     wm_image: Option<PathBuf>,
     // Beautifier
-    bt_preset: usize,
-    bt_padding: u32,
-    bt_radius: u32,
-    bt_shadow: bool,
+    bt: Beautify,
     // Shared preview
     source: Option<Arc<RgbaImage>>,
     result: Option<Arc<RgbaImage>>,
@@ -268,10 +353,7 @@ impl ExtraView {
             wm_opacity: 80,
             wm_use_image: false,
             wm_image: None,
-            bt_preset: 0,
-            bt_padding: 64,
-            bt_radius: 12,
-            bt_shadow: true,
+            bt: Beautify::default(),
             source: None,
             result: None,
             preview: None,
@@ -317,6 +399,7 @@ enum Pick {
     Video,
     OutDir,
     WatermarkImage,
+    Backdrop,
     Compare(usize),
 }
 
@@ -399,13 +482,39 @@ mod view_tests {
     fn the_output_has_the_settings_of_now() {
         let mut v = ExtraView::new(ExtraTool::ImageBeautifier);
         v.source = picture(20, 10);
-        (v.bt_radius, v.bt_shadow) = (0, false);
+        (v.bt.radius, v.bt.shadow) = (0, false);
         for padding in [8, 24] {
-            v.bt_padding = padding;
+            v.bt.padding = padding;
             assert_eq!(v.finished().unwrap()().dimensions(), (20 + 2 * padding, 10 + 2 * padding));
         }
         v.result = picture(3, 3);
         assert_eq!(v.finished().unwrap()().dimensions(), (3, 3), "a ready preview is used");
+    }
+
+    #[test]
+    fn beautified_shapes() {
+        // A 20×10 dark box, off centre on white.
+        let mut img = RgbaImage::from_pixel(60, 40, image::Rgba([255, 255, 255, 255]));
+        for y in 5..15 {
+            for x in 30..50 {
+                img.put_pixel(x, y, image::Rgba([20, 20, 20, 255]));
+            }
+        }
+        let plain = Beautify { radius: 0, shadow: false, padding: 10, ..Default::default() };
+        let make = |b: &Beautify| captare_image::effects::apply(img.clone(), &b.effects(CRgba([255, 255, 255, 255])));
+        assert_eq!(make(&plain).dimensions(), (80, 60));
+        let smart = make(&Beautify { smart: true, inset: 4, background: Backdrop::Transparent, ..plain.clone() });
+        assert_eq!(smart.dimensions(), (48, 38));
+        assert_eq!((smart.get_pixel(0, 0)[3], smart.get_pixel(12, 12).0, smart.get_pixel(14, 14).0), (0, [255; 4], [20, 20, 20, 255]));
+        for (w, h) in [(16, 9), (1, 1), (9, 16)] {
+            let (a, b) = make(&Beautify { ratio: Some((w, h)), ..plain.clone() }).dimensions();
+            assert!(a >= 80 && b >= 60 && (a as f32 / b as f32 - w as f32 / h as f32).abs() < 0.03, "{a}×{b}");
+        }
+        // A picture that is gone leaves it see-through, not broken.
+        let gone = make(&Beautify { background: Backdrop::Image, image: Some("/nonexistent.png".into()), ..plain });
+        assert_eq!((gone.dimensions(), gone.get_pixel(0, 0)[3]), ((80, 60), 0));
+        // Options saved by another version load.
+        assert_eq!(serde_json::from_str::<Beautify>(r#"{"padding":9,"new":1}"#).unwrap(), Beautify { padding: 9, ..Default::default() });
     }
 
     #[test]

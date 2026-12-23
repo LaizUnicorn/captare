@@ -106,6 +106,7 @@ struct S {
     vertical: bool,
     algorithm: usize,
     preset: usize,
+    video: VideoQuality,
     index_format: usize,
     rows: u32,
     cols: u32,
@@ -221,6 +222,21 @@ pub fn open_text_result(title: &str, text: String, cx: &mut App) {
         },
         cx,
     );
+}
+
+/// The Video Converter's options besides the format.
+#[derive(Clone, Copy, PartialEq)]
+struct VideoQuality {
+    /// As a CRF: less is better.
+    quality: u32,
+    width: Option<u32>,
+    fps: Option<u32>,
+}
+
+impl Default for VideoQuality {
+    fn default() -> Self {
+        VideoQuality { quality: 23, width: None, fps: None }
+    }
 }
 
 pub fn open_qr(text: String, cx: &mut App) {

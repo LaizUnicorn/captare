@@ -69,7 +69,7 @@ impl ExtraView {
     pub(super) fn beautifier_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut presets = div().flex().flex_wrap().gap_2();
         for (i, (name, from, to)) in BG_PRESETS.iter().enumerate() {
-            let sel = i == self.bt_preset;
+            let sel = self.bt.background == Backdrop::Gradient && i == self.bt.preset;
             presets = presets.child(
                 div()
                     .id(ElementId::Name(format!("bg-{i}").into()))
@@ -82,22 +82,66 @@ impl ExtraView {
                     .cursor_pointer()
                     .tooltip(tooltip_text(tr(name)))
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.bt_preset = i;
+                        (v.bt.preset, v.bt.background) = (i, Backdrop::Gradient);
                         v.refresh_preview(cx);
                         cx.notify();
                     })),
             );
         }
+        let own = self.bt.background == Backdrop::Image;
+        let clear = self.bt.background == Backdrop::Transparent;
+        let backdrops = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .pt_2()
+            .child(
+                icon_text_button("bg-image", "image", tr("Your Image…"), if own { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+                    .when_some(self.bt.image.as_ref(), |b, p| b.tooltip(text_tooltip(p.display().to_string())))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        // The one chosen before first; the button again picks another.
+                        if v.bt.background != Backdrop::Image && v.bt.image.as_ref().is_some_and(|p| p.is_file()) {
+                            v.bt.background = Backdrop::Image;
+                            v.refresh_preview(cx);
+                            cx.notify();
+                        } else {
+                            v.pick(Pick::Backdrop, cx);
+                        }
+                    })),
+            )
+            .child(button("bg-none", tr("Transparent"), if clear { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(cx.listener(|v, _, _, cx| {
+                v.bt.background = Backdrop::Transparent;
+                v.refresh_preview(cx);
+                cx.notify();
+            })));
+        let ratios: Vec<(Option<(u32, u32)>, &'static str)> = RATIOS.iter().map(|(r, n)| (*r, tr(n))).collect();
+        let ent = cx.entity();
+        let ratio = segmented(
+            "bt-ratio",
+            &ratios,
+            &self.bt.ratio,
+            move |r, cx| {
+                ent.update(cx, |v, cx| {
+                    v.bt.ratio = r;
+                    v.refresh_preview(cx);
+                    cx.notify();
+                })
+            },
+            t,
+        );
         let has = self.source.is_some();
         let side = self
             .side_panel(t)
             .child(icon_text_button("pick", "image", tr("Choose Image…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(Pick::Single, cx))))
-            .child(card(Some(tr("Background")), t).child(presets))
+            .child(card(Some(tr("Background")), t).child(presets).child(backdrops))
+            .child(card(Some(tr("Proportions")), t).child(ratio))
             .child(
                 card(Some(tr("Frame")), t)
-                    .child(Self::stepper("pad", tr("Padding (px)"), self.bt_padding, (0, 400, 8), |v, n| v.bt_padding = n, t, cx))
-                    .child(Self::stepper("rad", tr("Corner Radius"), self.bt_radius, (0, 100, 2), |v, n| v.bt_radius = n, t, cx))
-                    .child(self.toggle_row("shadow", tr("Drop Shadow"), self.bt_shadow, |v, b| v.bt_shadow = b, t, cx)),
+                    .child(Self::stepper("pad", tr("Padding (px)"), self.bt.padding, (0, 400, 8), |v, n| v.bt.padding = n, t, cx))
+                    .child(Self::stepper("inset", tr("Inner Padding (px)"), self.bt.inset, (0, 200, 4), |v, n| v.bt.inset = n, t, cx))
+                    .child(self.toggle_row("smart", tr("Even Out the Edges"), self.bt.smart, |v, b| v.bt.smart = b, t, cx))
+                    .child(Self::stepper("rad", tr("Corner Radius"), self.bt.radius, (0, 100, 2), |v, n| v.bt.radius = n, t, cx))
+                    .child(self.toggle_row("shadow", tr("Drop Shadow"), self.bt.shadow, |v, b| v.bt.shadow = b, t, cx)),
             )
             .child(div().flex().flex_wrap().gap_2().when(has, |d| {
                 d.child(icon_text_button("copy", "copy", tr("Copy"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.copy_result(cx))))

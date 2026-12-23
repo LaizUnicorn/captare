@@ -165,6 +165,11 @@ impl Render for Editor {
         let zoom = self.effective_zoom(window.scale_factor());
         self.last_zoom = zoom;
         let img_rect = self.image_rect(zoom);
+        // The picture on the screen until the grown canvas is rendered.
+        let pic_rect = match self.shown_at {
+            Some([x, y, w, h]) => Bounds::new(point(img_rect.origin.x + px(x * zoom), img_rect.origin.y + px(y * zoom)), size(px(w * zoom), px(h * zoom))),
+            None => img_rect,
+        };
         // While a shape's text is edited, the image without that shape.
         let rendered = self.text_under.clone().or_else(|| self.rendered.clone());
         let accent = theme.accent;
@@ -214,6 +219,7 @@ impl Render for Editor {
             Some(Drag::Marquee { start, end, .. }) => Some((self.to_screen(*start, zoom), self.to_screen(*end, zoom), false)),
             _ => None,
         };
+        let crop_box = self.crop_box.map(|(a, b)| Bounds::from_corners(self.to_screen(a, zoom), self.to_screen(b, zoom)));
         let single = self.sel.len() == 1;
         // Each selected shape's outline and handles (`true`: the rotation handle).
         type Handles = Vec<(gpui::Point<Pixels>, bool)>;
@@ -278,7 +284,7 @@ impl Render for Editor {
                     }
                     None => {
                         if let Some(img) = rendered.clone() {
-                            let _ = window.paint_image(bounds, img_rect, Default::default(), 0.0, img, 0, false);
+                            let _ = window.paint_image(bounds, pic_rect, Default::default(), 0.0, img, 0, false);
                         }
                     }
                 }
@@ -316,6 +322,24 @@ impl Render for Editor {
                         window.paint_quad(fill(r, with_alpha(accent, 0.12)));
                     }
                     window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed));
+                }
+                if let Some(r) = crop_box {
+                    // Dark where the image will be cut away.
+                    let (i, shade) = (img_rect, gpui::Rgba::new(0.0, 0.0, 0.0, 0.5));
+                    for cut in [
+                        Bounds::from_corners(i.origin, point(i.right(), r.top())),
+                        Bounds::from_corners(point(i.left(), r.bottom()), i.bottom_right()),
+                        Bounds::from_corners(point(i.left(), r.top()), point(r.left(), r.bottom())),
+                        Bounds::from_corners(point(r.right(), r.top()), point(i.right(), r.bottom())),
+                    ] {
+                        window.paint_quad(fill(cut, shade));
+                    }
+                    window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Solid));
+                    let c = r.center();
+                    for at in [(r.left(), r.top()), (c.x, r.top()), (r.right(), r.top()), (r.left(), c.y), (r.right(), c.y), (r.left(), r.bottom()), (c.x, r.bottom()), (r.right(), r.bottom())] {
+                        let hb = Bounds::centered_at(point(at.0, at.1), size(px(9.0), px(9.0)));
+                        window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(2.0)).border_widths(px(1.5)).border_color(accent));
+                    }
                 }
                 for (b, handles) in &selection {
                     window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));

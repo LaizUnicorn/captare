@@ -59,6 +59,10 @@ impl Editor {
     pub(super) fn open_dialog(&mut self, d: Dialog) {
         self.dialog_keep_ratio = true;
         self.dialog_color = if d == Dialog::NewImage { CRgba::WHITE } else { CRgba::TRANSPARENT };
+        self.key_for = None;
+        if d == Dialog::Recent {
+            self.recent = recent::list();
+        }
         self.menu = Some(Menu::Dialog(d));
     }
 
@@ -102,6 +106,89 @@ impl Editor {
             cx.notify();
         }));
         match d {
+            Dialog::Recent => {
+                let hover = theme.surface_hover;
+                let rows = self.recent.iter().enumerate().map(|(i, p)| {
+                    let p = p.clone();
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let folder = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                    div()
+                        .id(gpui::ElementId::Name(format!("recent-{i}").into()))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .tooltip(crate::ui::widgets::text_tooltip(p.display().to_string()))
+                        .child(div().text_sm().truncate().child(name))
+                        .child(div().text_xs().text_color(theme.text_muted).truncate().child(folder))
+                        .on_click(cx.listener(move |e, _, _, cx| {
+                            e.menu = None;
+                            open_file(p.clone(), cx);
+                            cx.notify();
+                        }))
+                });
+                let none = self.recent.is_empty();
+                card = card
+                    .child(div().text_base().child(tr("Recent Images")))
+                    .child(if none { div().text_sm().text_color(theme.text_muted).child(tr("No image files opened yet")) } else { div().flex().flex_col().children(rows) })
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .when(!none, |d| {
+                                d.child(button("dlg-forget", tr("Clear List"), ButtonKind::Normal, theme).on_click(cx.listener(|e, _, _, cx| {
+                                    recent::clear();
+                                    e.recent.clear();
+                                    cx.notify();
+                                })))
+                            })
+                            .child(cancel),
+                    );
+            }
+            Dialog::Shortcuts => {
+                let mut rows = div().flex().flex_wrap().gap_x_4().gap_y_1();
+                for (t, ic, ..) in Tool::ALL.iter().flatten() {
+                    let (t, waiting) = (*t, self.key_for == Some(*t));
+                    let name = t.tip(&Default::default());
+                    let name = name.rfind(['(', '（']).map_or(name.to_string(), |i| name[..i].trim_end().to_string());
+                    let key = if waiting { "…".to_string() } else { t.key_in(&self.prefs.keys).to_uppercase() };
+                    rows = rows.child(
+                        div().w(px(230.0)).flex().items_center().gap_2().child(icon(ic, theme.text_muted, 15.0)).child(div().flex_1().min_w_0().truncate().text_sm().child(name)).child(
+                            button(gpui::ElementId::Name(format!("key-{}", t.key()).into()), key, if waiting { ButtonKind::Primary } else { ButtonKind::Normal }, theme).w(px(44.0)).on_click(
+                                cx.listener(move |e, _, window, cx| {
+                                    e.key_for = (e.key_for != Some(t)).then_some(t);
+                                    e.focus.focus(window, cx);
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                    );
+                }
+                card = card
+                    .w(px(520.0))
+                    .child(div().text_base().child(tr("Tool Shortcuts")))
+                    .child(div().text_xs().text_color(theme.text_muted).child(tr("Click a key, then press the letter or the number (2 to 9) you want. A key in use is swapped.")))
+                    .child(rows)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(button("dlg-keys-reset", tr("Reset"), ButtonKind::Normal, theme).on_click(cx.listener(|e, _, _, cx| {
+                                e.key_for = None;
+                                e.prefs.keys.clear();
+                                e.save_prefs();
+                                cx.notify();
+                            })))
+                            .child(button("dlg-ok", tr("Done"), ButtonKind::Primary, theme).on_click(cx.listener(|e, _, _, cx| {
+                                e.menu = None;
+                                e.key_for = None;
+                                cx.notify();
+                            }))),
+                    );
+            }
             Dialog::ImageSize => {
                 let (ws, w_el) = field("dlg-iw", region.w.to_string(), window, cx);
                 let (hs, h_el) = field("dlg-ih", region.h.to_string(), window, cx);
