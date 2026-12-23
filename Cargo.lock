@@ -1410,6 +1410,7 @@ dependencies = [
 name = "captare-upload"
 version = "0.1.33"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm 0.10.3",
  "anyhow",
  "base64 0.22.1",
@@ -1424,6 +1425,7 @@ dependencies = [
  "lettre",
  "log",
  "md-5 0.10.6",
+ "num-bigint 0.4.8",
  "pbkdf2 0.12.2",
  "quick-xml 0.42.0",
  "rand 0.9.5",

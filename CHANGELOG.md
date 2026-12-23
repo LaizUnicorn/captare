@@ -40,6 +40,7 @@ About page and, when there is an update, in the update window.
 - Remote Storage Browser: make folders and rename. A Browse button in the destination settings
   chooses the folder uploads go to. Nothing on the server is ever replaced
 - Imgur uploads to an account can go into an album
+- MEGA as a destination. Files are encrypted on your computer before they are sent
 - Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
   Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
   default

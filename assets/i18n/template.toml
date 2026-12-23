@@ -8399,6 +8399,12 @@
 "Create an Open Shared Link" = "Create an Open Shared Link"
 
 # captare-upload: uploader setting (Destination Settings)
+"Two-Factor Code" = "Two-Factor Code"
+
+# captare-upload: uploader setting (Destination Settings)
+"Create a Link" = "Create a Link"
+
+# captare-upload: uploader setting (Destination Settings)
 "Privacy" = "Privacy"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -8772,6 +8778,18 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "0 = All Files" = "0 = All Files"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Stays on this computer; MEGA gets a proof made from it" = "Stays on this computer; MEGA gets a proof made from it"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Only if your account uses one, for the first upload. The sign-in is remembered after that" = "Only if your account uses one, for the first upload. The sign-in is remembered after that"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Made if it is missing. Empty: the top of the Cloud Drive" = "Made if it is missing. Empty: the top of the Cloud Drive"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Anyone with the link can open the file. Off: it is only in your account" = "Anyone with the link can open the file. Off: it is only in your account"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Register an application at https://www.mediafire.com/developers/" = "Register an application at https://www.mediafire.com/developers/"

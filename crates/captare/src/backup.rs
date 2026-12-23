@@ -129,7 +129,7 @@ fn is_private(u: &dyn captare_upload::Uploader) -> bool {
     if ["transfersh", "mediafire", "sendspace", "pomf"].contains(&b) {
         return false;
     }
-    ["smb", "email", "box"].contains(&b) || matches!(u.category(), Storage | SelfHosted)
+    ["smb", "email", "box", "mega"].contains(&b) || matches!(u.category(), Storage | SelfHosted)
 }
 
 /// Destinations that take only pictures or videos, or push to devices: no place for backups.

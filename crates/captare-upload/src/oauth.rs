@@ -749,14 +749,14 @@ mod tests {
 
     #[test]
     fn form_encoded_token_reply() {
-        let resp = Response { status: 200, headers: vec![], body: "access_token=abc&login=me".into(), url: String::new(), sent_body: false };
+        let resp = Response { status: 200, headers: vec![], body: "access_token=abc&login=me".into(), binary: None, url: String::new(), sent_body: false };
         assert_eq!(parse_tokens(&resp).unwrap().access_token, "abc");
-        let bad = Response { status: 400, headers: vec![], body: r#"{"error":"invalid_grant"}"#.into(), url: String::new(), sent_body: false };
+        let bad = Response { status: 400, headers: vec![], body: r#"{"error":"invalid_grant"}"#.into(), binary: None, url: String::new(), sent_body: false };
         let e = parse_tokens(&bad).unwrap_err();
         assert!(e.to_string().contains("invalid_grant"));
         // Refused: the same request would be refused again.
         assert!(!crate::is_retryable(&e));
-        let busy = Response { status: 503, headers: vec![], body: "busy".into(), url: String::new(), sent_body: false };
+        let busy = Response { status: 503, headers: vec![], body: "busy".into(), binary: None, url: String::new(), sent_body: false };
         assert!(crate::is_retryable(&parse_tokens(&busy).unwrap_err()));
     }
 

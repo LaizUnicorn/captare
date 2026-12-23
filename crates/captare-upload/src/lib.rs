@@ -1026,7 +1026,7 @@ mod tests {
             "imgur", "catbox", "litterbox", "0x0", "uguu", "pomf", "imgbb", "s3", "webdav", "localhost", "gist",
             "pastebin", "paste_rs", "dpaste", "hastebin", "is_gd", "v_gd", "tinyurl", "dagd", "kutt", "yourls", "shlink",
             "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish", "lambda", "sendspace",
-            "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "youtube", "mediafire", "gcs", "azure",
+            "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "mega", "youtube", "mediafire", "gcs", "azure",
             "b2", "ftp", "smb", "shared_folder", "seafile", "immich", "plik", "email", "paste_ee", "privatebin",
             "onetimesecret", "paste2", "upaste", "slexy", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
         ] {

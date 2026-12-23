@@ -99,7 +99,7 @@ screen.
 | | |
 |---|---|
 | **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
-| **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
+| **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MEGA, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
 | **Your Own Server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
 | **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |
 | **Short Links** | is.gd, v.gd, TinyURL, da.gd, Bitly, Kutt, YOURLS, Shlink, Polr and more |

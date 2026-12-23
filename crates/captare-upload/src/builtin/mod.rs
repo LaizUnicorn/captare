@@ -4,6 +4,7 @@ pub(crate) mod cloud;
 pub(crate) mod ftp;
 mod hosts;
 mod hosts_extra;
+mod mega;
 mod network;
 pub(crate) use network::smb_names;
 pub(crate) mod selfhosted;
@@ -49,6 +50,7 @@ pub fn all() -> Vec<Arc<dyn Uploader>> {
         Arc::new(cloud::GoogleDrive),
         Arc::new(cloud::OneDrive),
         Arc::new(cloud::BoxCom),
+        Arc::new(mega::Mega),
         Arc::new(cloud::YouTube),
         Arc::new(hosts_extra::MediaFire),
         // Object storage
