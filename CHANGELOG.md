@@ -3,7 +3,7 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.33 - 2026-12-23
 
 ### Added
 
@@ -33,8 +33,8 @@ About page and, when there is an update, in the update window.
   only once all of it is there
 - Uploads to OneDrive, Google Drive, YouTube and Dropbox go on where they stopped. Dropbox takes
   files over 150 MB
-- Uploads over FTP, SFTP and to network shares get their name only once they are whole, so a lost
-  connection never leaves half a file in the place of a good one
+- Uploads over FTP, SFTP and to network shares get their name only once they are whole, where the
+  server allows renaming, so a lost connection doesn't leave half a file in place of a good one
 - Stored copies are compared with their checksum on Dropbox, Google Drive, Google Cloud Storage,
   Box and Azure, and with their size on WebDAV
 - A file that is changed while it is uploaded is sent again
