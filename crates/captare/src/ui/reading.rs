@@ -86,6 +86,16 @@ fn read(w: Waiting) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
+    /// Needs a text recognizer (Windows with one of its languages, or Tesseract).
+    #[test]
+    #[ignore]
+    fn the_text_of_a_picture_is_read() {
+        let f = PathBuf::from(std::env::var_os("CAPTARE_TEST_PICTURE").expect("a picture with text on it"));
+        let text = read(Waiting { id: 1, image: None, file: Some(f), ocr: OcrSettings::default() }).unwrap();
+        println!("read: {text:?}");
+        assert!(!text.trim().is_empty());
+    }
+
     #[test]
     fn only_a_few_pictures_wait_in_memory() {
         let mut q = Queue { waiting: VecDeque::new(), running: false };

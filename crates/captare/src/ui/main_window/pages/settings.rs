@@ -1176,10 +1176,13 @@ fn ask_reset(cx: &mut App) {
                 title: tr("Reset Settings").into(),
                 heading: tr("Put every setting and hotkey back to its default?").into(),
                 warning: Vec::new(),
-                message: tr("The settings used now are saved in a file first; Import Settings brings them back.").into(),
-                details: vec![
-                    tr("These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups.").into(),
-                ],
+                // Not among the details: those are cut at the window's edge.
+                message: format!(
+                    "{}\n\n{}",
+                    tr("The settings used now are saved in a file first; Import Settings brings them back."),
+                    tr("These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups.")
+                ),
+                details: Vec::new(),
                 changes: Vec::new(),
                 confirm: tr("Reset Settings").into(),
                 cancel: tr("Cancel").into(),
